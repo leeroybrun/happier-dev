@@ -49,11 +49,13 @@ export function revealInScrollSource(
           options: Readonly<{ y: number; animated: boolean }>,
         ) => void;
         getInnerViewNode?: () => unknown;
+        getInnerViewRef?: () => unknown;
       }
     | null
     | undefined;
   node.measureLayout?.(
-    scroll?.getInnerViewNode?.() ?? scroll,
+    // The inner node is a numeric handle, which native measuring refuses; the ref is the content view itself.
+    scroll?.getInnerViewRef?.() ?? scroll?.getInnerViewNode?.() ?? scroll,
     (_x, y) => {
       scroll?.scrollTo?.({
         y: Math.max(0, y - 120),

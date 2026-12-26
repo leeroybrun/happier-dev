@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Platform } from 'react-native';
 
 import { useDestinationFocusSignal } from '@/components/appShell/workspace/destinationInstanceContext';
 import { readPressFocusReturnTarget, restoreFocusToBestTarget, type FocusReturnTarget } from '@/keyboard/focusReturn';
@@ -12,7 +13,8 @@ export { PaneRegionProvider, usePaneRegion, type PaneRegion } from './paneRegion
 let lastFocusedRegion: PaneKeyboardRegion | null = null;
 
 function findFirstPaneControl(root: unknown) {
-    return typeof HTMLElement !== 'undefined' && root instanceof HTMLElement
+    // React Native also defines HTMLElement, without a document or DOM queries.
+    return Platform.OS === 'web' && typeof HTMLElement !== 'undefined' && root instanceof HTMLElement
         ? findFirstWebFocusableElement(root) : null;
 }
 
@@ -53,7 +55,7 @@ export function usePaneRegionFocusBoundary(
                 const additionalRoot = additionalRootRef?.current;
                 return {
                     visible: currentVisible.current,
-                    containsFocus: typeof HTMLElement !== 'undefined'
+                    containsFocus: Platform.OS === 'web' && typeof HTMLElement !== 'undefined'
                         ? (root instanceof HTMLElement && root.contains(document.activeElement))
                             || (additionalRoot instanceof HTMLElement && additionalRoot.contains(document.activeElement))
                         : lastFocusedRegion === region,
