@@ -142,8 +142,7 @@ describe('plugin Action current intent through the registered daemon ingress', (
             version: 1, installationId: 'approval-installation', createdAt: 1, publicKey: '', privateKey: '',
         });
         vi.spyOn(runtimeLease, 'acquireAuthoritativePluginRuntimeRegistryLease').mockImplementation(async () => ({
-            registry: fixture.registry, source: 'ephemeral', durableRevision: -1, release: async () => {},
-            resolveCurrentPluginMaterializationRef: fixture.lease.resolveCurrentPluginMaterializationRef,
+            ...fixture.lease, release: async () => {},
         }));
         const stored: TargetActionApprovalRequestV1[] = [];
         const rows = new Map<string, Record<string, unknown>>();

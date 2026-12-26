@@ -47,8 +47,9 @@ export async function deriveMountedPluginInvocationCaller(input: Readonly<{
         'readPluginOccurrenceId' | 'readPluginSourceCustody' | 'isPluginOccurrenceCurrent'>;
     /** Current authenticated Account selection, independent of Machine materialization. */
     resolveAccountExecutionSelection?: (pluginId: string) => Promise<PluginAccountExecutionSelectionV1>;
-    resolveCurrentPluginMaterializationRef?: NonNullable<
-        ResolvedExecutablePluginRuntimeRegistry['resolveCurrentPluginMaterializationRef']
+    /** Mounted presentation is bound to the admitted occurrence, even if it runs no daemon code. */
+    resolveAdmittedPluginMaterializationRef?: NonNullable<
+        ResolvedExecutablePluginRuntimeRegistry['resolveAdmittedPluginMaterializationRef']
     >;
     resolveExecutionOriginContext?: () => Promise<Readonly<{ serverIdentityId: string; machineId: string }> | null> | Readonly<{ serverIdentityId: string; machineId: string }> | null;
 }>): Promise<
@@ -166,7 +167,7 @@ export async function deriveMountedPluginInvocationCaller(input: Readonly<{
     }
     if (materialization !== undefined) {
         try {
-            const current = input.resolveCurrentPluginMaterializationRef?.(pluginId) ?? null;
+            const current = input.resolveAdmittedPluginMaterializationRef?.(pluginId) ?? null;
             if (current === null || !arePluginMachineMaterializationRefsEqual(current, materialization)) {
                 return Object.freeze({ status: 'unavailable' as const });
             }
@@ -304,7 +305,7 @@ export async function deriveMountedPluginInvocationCaller(input: Readonly<{
             if (materialization !== undefined) {
                 try {
                     liveMaterialization = input
-                        .resolveCurrentPluginMaterializationRef?.(pluginId)
+                        .resolveAdmittedPluginMaterializationRef?.(pluginId)
                         ?? null;
                 } catch {
                     return false;

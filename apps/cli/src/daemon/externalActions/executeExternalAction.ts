@@ -1266,7 +1266,7 @@ async function executeAdmittedExternalAction(input: ExecuteExternalActionInput, 
         mountedCaller = await deriveMountedPluginInvocationCaller({
           request: { machineId: input.currentMachineId, invocationSurface: input.surface ?? 'ui', invocation },
           registry: pluginRuntimeLease.registry,
-          resolveCurrentPluginMaterializationRef: pluginRuntimeLease.resolveCurrentPluginMaterializationRef,
+          resolveAdmittedPluginMaterializationRef: pluginRuntimeLease.resolveAdmittedPluginMaterializationRef,
           resolveExecutionOriginContext: input.resolvePluginExecutionOriginContext,
           resolveAccountExecutionSelection: async pluginId => {
             const runtime = readRequesterAccountActionContext(requesterContext?.authorization);

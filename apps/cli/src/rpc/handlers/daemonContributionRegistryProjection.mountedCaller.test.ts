@@ -7,7 +7,7 @@ import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { accountSettingsParse } from '@happier-dev/protocol';
 import { TriageSourcesContributionProtocolV1 } from '@happier-dev/triage-protocol/v1';
 import type { DaemonPluginMountedInvocationV1 } from '@happier-dev/protocol/plugins/actions/daemonInvocationV1';
-import { DaemonPluginStructuredMessageActionExecuteResponseSchema } from '@happier-dev/protocol/daemon/contributionRegistryProjection';
+import { DaemonContributionRegistryProjectionDescribeResponseSchema, DaemonPluginStructuredMessageActionExecuteResponseSchema } from '@happier-dev/protocol/daemon/contributionRegistryProjection';
 import { definePlugin, type JsonValue } from '@happier-dev/plugin-sdk';
 import { defineContributionProtocol } from '@happier-dev/plugin-sdk/contributions';
 import { defineProtocolObject } from '@happier-dev/plugin-sdk/protocol';
@@ -29,6 +29,8 @@ import { invokeAccountMachineSourceAction } from '@/plugins/runtime/invocation/a
 import { createActionExecutor, createHostReviewedChildPortV1 } from '@happier-dev/protocol/actions/actionExecutor';
 import { ACTION_INVOKE_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { createCommittedContributedActionInvoker } from '@/plugins/runtime/invocation/actions/createCommittedContributedActionDeps';
+import { executeContributedAction } from '@/plugins/runtime/invocation/actions/executeContributedAction';
+import { deriveMountedPluginInvocationCaller } from '@/plugins/runtime/invocation/mountedPluginInvocationCaller';
 import { createActionAutomationPortV1 } from '@happier-dev/protocol/actions/executor/actionAutomationAdmission';
 import type { ActionSettlementV1 } from '@happier-dev/protocol/actions/executor/actionSettlement';
 import { getSharedBlockingApprovalCoordinator } from '@happier-dev/protocol/actions/blockingApprovalCoordinator';
@@ -39,6 +41,75 @@ import { createTargetActionInvocationRegistry } from '@/plugins/runtime/invocati
 import { createProductionPluginInvocationServiceOwners } from '@/plugins/runtime/invocation/services/production';
 
 describe('mounted caller admission through the real contributed Action RPC', () => {
+    it('presses a cold installed declarative page Action and refuses stale materializations before activation', async () => {
+        const pluginId = 'acme.cold-notes';
+        const machineId = 'notes-machine';
+        const actionId = 'save-note';
+        const resolveOrigin = () => ({ machineId, serverIdentityId: 'srv_notes-home' });
+        const fixture = await createAuthoredAdmittedPluginRuntimeFixture({
+            coldStart: true,
+            plugins: [{ manifest: createPluginManifestV2Fixture({ id: pluginId, contributes: {
+                ui: { renderers: [{ id: 'panel', kind: 'declarative', root: {
+                    kind: 'action', action: actionId, input: { note: 'from page' }, label: 'Save note',
+                } }], views: [{ id: 'main', container: 'appPage', target: { kind: 'app' }, renderer: 'panel' }] },
+                actions: [{ id: actionId, title: 'Save note', scopes: ['global'], surfaces: ['ui'],
+                    dangerLevel: 'safe', placementBindings: [], execution: { target: 'daemon' } }],
+            } }), files: { 'daemon.mjs': `export function activate(api) {
+                let presses = 0;
+                api.actions.register('save-note', ({ note }) => ({ note, presses: ++presses }));
+            }` } }],
+            runtimeOptions: { resolveCurrentMachineId: () => machineId },
+        });
+        try {
+            const handlers = new Map<string, RpcHandler>();
+            registerDaemonContributionRegistryProjectionHandler({ registerHandler(method, handler) { handlers.set(method, handler); } }, {
+                resolveRuntimeRegistry: async () => fixture.registry,
+                resolveGeneration: async () => fixture.registry.generation,
+                resolveInstalledPackages: async () => [],
+                resolvePluginProjectionExecutionOriginContext: resolveOrigin,
+            });
+            const describeProjection = handlers.get(RPC_METHODS.DAEMON_MERGED_CONTRIBUTION_REGISTRY_PROJECTION_DESCRIBE);
+            if (!describeProjection) throw new Error('Expected the projection RPC');
+            const { projection } = DaemonContributionRegistryProjectionDescribeResponseSchema.parse(await describeProjection({ machineId }));
+            const page = projection.familiesById.pluginUi?.entriesById[`surfacePlacement:${pluginId}:main`];
+            if (!page || !('renderer' in page) || page.renderer?.kind !== 'declarative'
+                || page.renderer.model?.root.kind !== 'action' || !('action' in page.renderer.model.root)
+                || !page.executionOrigin || !('materializationRef' in page.executionOrigin)) {
+                throw new Error('Expected an installed declarative page with a materialization-stamped button');
+            }
+            const button = page.renderer.model.root;
+            expect(button.enabled).toBe(true);
+            const sourceCustody = fixture.registry.readPluginSourceCustody(pluginId);
+            if (!sourceCustody || !page.descriptorId) throw new Error('Expected mounted page custody');
+            const { materializationRef } = page.executionOrigin;
+            const mountedBinding = { pluginId, contributionLocalId: page.descriptorId, occurrenceId: page.occurrenceId,
+                sourceCustody, materializationRef };
+            const resolveMountedCaller = (binding: typeof mountedBinding) => deriveMountedPluginInvocationCaller({
+                request: { machineId, invocationSurface: 'ui', invocation: { kind: 'mountedPluginSurface', mountedBinding: binding } },
+                registry: fixture.registry,
+                resolveAdmittedPluginMaterializationRef: fixture.registry.resolveAdmittedPluginMaterializationRef,
+                resolveExecutionOriginContext: resolveOrigin,
+            });
+            const staleId = `${materializationRef.materializationId}-stale`;
+            expect(fixture.registry.targetActionInvocations.has(pluginId, actionId)).toBe(false);
+            expect(await resolveMountedCaller({ ...mountedBinding, materializationRef: { ...materializationRef, materializationId: staleId } }))
+                .toEqual({ status: 'unavailable' });
+            expect(fixture.registry.targetActionInvocations.has(pluginId, actionId)).toBe(false);
+            const mounted = await resolveMountedCaller(mountedBinding);
+            expect(mounted.status).toBe('available');
+            if (mounted.status !== 'available') throw new Error('Expected admitted mounted caller');
+            expect(await mounted.isMountedCallerCurrent()).toBe(true);
+            const press = (expectedContributorMaterializationId: string) => executeContributedAction({
+                runtimeRegistry: fixture.registry, actionId: button.action.qualifiedId, input: button.input,
+                expectedContributorOccurrenceId: page.occurrenceId, expectedContributorMaterializationId,
+                context: { surface: 'ui', caller: mounted.caller, isMountedCallerCurrent: mounted.isMountedCallerCurrent },
+            });
+            expect(await press(staleId)).toMatchObject({ matched: true, result: { ok: false, errorCode: 'plugin_action_generation_retired' } });
+            expect(fixture.registry.targetActionInvocations.has(pluginId, actionId)).toBe(false);
+            expect(await press(materializationRef.materializationId)).toEqual({ matched: true, result: { ok: true, result: { note: 'from page', presses: 1 } } });
+        } finally { await fixture.dispose(); }
+    });
+
     it('consumes the admitted person context for a person-only mounted UI press', async () => {
         const pluginId = 'acme.person-press';
         const machineId = 'person-machine';

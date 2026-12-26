@@ -939,6 +939,30 @@ describe('plugin surface execution requirement', () => {
                 declaredExecution: { daemonActions: false, contributionPoints: true } } } },
             surface: { renderer: { ...surface.renderer, requiredHostMethods: ['context'] } } })).toBe(true);
     });
+    it('requests the supplying Machine for a portable declarative page that uses its daemon Action', async () => {
+        const { createStablePluginDeclarativeModel } = await import('@happier-dev/protocol/plugins/contributions/ui');
+        const pluginId = 'acme.notebook';
+        const installed = { id: pluginId, displayName: 'Notebook', enabled: true,
+            source: { kind: 'archive', locator: '/tmp/notebook.tgz' },
+            declaredExecution: { daemonActions: true, contributionPoints: false } } satisfies PluginUiInstalledPackageProjection;
+        const projection = { ...EMPTY_PLUGIN_UI_PROJECTION, installedPackagesById: { [pluginId]: installed } };
+        const root = { kind: 'group', title: 'Notebook', children: [
+            { kind: 'text', text: 'Hello from QA notebook' },
+            { kind: 'action', action: 'save-note', label: 'Save note', input: { note: 'hello' } },
+        ] };
+        const forRoot = (root: unknown) => ({
+            renderer: { kind: 'declarative', contributionId: 'notebook', model: createStablePluginDeclarativeModel({
+                pluginId,
+                renderer: { id: 'notebook', kind: 'declarative', root },
+                settings: [],
+                actions: [{ pluginId, localId: 'save-note' }],
+                availability: { visible: true, enabledActions: {} },
+            }) },
+        });
+        expect(readPluginSurfaceMachineDemand({ pluginId, projection,
+            surface: forRoot({ kind: 'text', text: 'Hello from QA notebook' }) })).toBe('none');
+        expect(readPluginSurfaceMachineDemand({ pluginId, projection, surface: forRoot(root) })).toBe('actions');
+    });
     it('binds the reloaded Data View page to a computer before any computer has supplied it', () => {
         const { id, contributes } = analyticsViewsPlugin.manifest;
         const renderer = contributes?.ui?.renderers?.find(candidate => candidate.id === ANALYTICS_VIEW_DETAIL_RENDERER_ID);

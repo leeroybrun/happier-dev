@@ -14,7 +14,7 @@ import type { ResolvedContributionRegistry } from '../types';
 
 type DeclarativeActionRuntime = Pick<
     NonNullable<ResolvedExecutablePluginRuntimeRegistry['targetActionInvocations']>,
-    'has' | 'evaluateCatalogPolicy'
+    'evaluateCatalogPolicy'
 >;
 
 export function resolveDeclarativeProjectionModels(params: Readonly<{
@@ -66,9 +66,8 @@ export function resolveDeclarativeProjectionModels(params: Readonly<{
     const enabledActions = Object.fromEntries(actionEntries.map(({ identity, exposedOnUi }) => {
         let policyVisible = false;
         try {
-            const isCurrent = params.actionRuntime?.has(identity.pluginId, identity.localId) === true;
+            // Catalog policy includes admitted cold Actions that load on first invocation.
             policyVisible = exposedOnUi
-                && isCurrent
                 && params.actionRuntime?.evaluateCatalogPolicy(identity.pluginId, identity.localId).outcome === 'visible';
         } catch {
             // Currentness or policy uncertainty is denial, never executable availability.

@@ -175,6 +175,8 @@ export type ResolvedExecutablePluginRuntimeRegistry = Readonly<{
     readAdmittedTargetedContributions?: NonNullable<
         ResolvedContributionRegistry['readAdmittedTargetedContributions']
     >;
+    /** The installed materialization of the admitted occurrence, without demand activation. */
+    resolveAdmittedPluginMaterializationRef?(pluginId: string): PluginMachineMaterializationRefV1 | null;
     /**
      * The resolved runtime's one dispatch-time caller-materialization owner.
      * Partial consumer fixtures may omit it and must then fail closed.

@@ -8006,6 +8006,7 @@ export async function resolveExecutablePluginRuntimeRegistry(
         ...(authoritativeContributes.readAdmittedTargetedContributions
             ? { readAdmittedTargetedContributions: authoritativeContributes.readAdmittedTargetedContributions }
             : {}),
+        resolveAdmittedPluginMaterializationRef,
         resolveCurrentPluginMaterializationRef,
         resolveCurrentMediatorContributionMaterializationRef,
         readReleaseLessMaterializations: () => Object.freeze([...releaseLessDeclarationsByPluginId.values()]

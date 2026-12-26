@@ -1076,8 +1076,8 @@ async function acquireProjectionRuntimeRegistryLease(
     opts: DaemonContributionRegistryProjectionRegistrationOptions | undefined,
 ): Promise<Readonly<{
     registry: ResolvedExecutablePluginRuntimeRegistry;
-    resolveCurrentPluginMaterializationRef?: NonNullable<
-        ResolvedExecutablePluginRuntimeRegistry['resolveCurrentPluginMaterializationRef']
+    resolveAdmittedPluginMaterializationRef?: NonNullable<
+        ResolvedExecutablePluginRuntimeRegistry['resolveAdmittedPluginMaterializationRef']
     >;
     release: () => Promise<void>;
 }>> {
@@ -1085,7 +1085,7 @@ async function acquireProjectionRuntimeRegistryLease(
         const registry = await opts.resolveRuntimeRegistry();
         return {
             registry,
-            resolveCurrentPluginMaterializationRef: registry.resolveCurrentPluginMaterializationRef,
+            resolveAdmittedPluginMaterializationRef: registry.resolveAdmittedPluginMaterializationRef,
             release: async () => {},
         };
     }
@@ -3587,8 +3587,8 @@ export function registerDaemonContributionRegistryProjectionHandler(
                 ...(opts?.resolveAccountPluginExecutionSelection ? {
                     resolveAccountExecutionSelection: (pluginId: string) => opts.resolveAccountPluginExecutionSelection!(pluginId, context?.signal),
                 } : {}),
-                resolveCurrentPluginMaterializationRef:
-                    lease.resolveCurrentPluginMaterializationRef,
+                resolveAdmittedPluginMaterializationRef:
+                    lease.resolveAdmittedPluginMaterializationRef,
                 resolveExecutionOriginContext: opts?.resolvePluginProjectionExecutionOriginContext
                     ? () => traceStage('contributed.mounted_origin', () => opts.resolvePluginProjectionExecutionOriginContext!())
                     : undefined,

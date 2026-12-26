@@ -8,6 +8,12 @@ import { resolveDeclarativeProjectionModels } from './declarativeModels';
 import { listDeclarativeNodesInPreorder } from '@/plugins/runtime/invocation/services/declarativeModel.testkit';
 import { createResolvedContributionRegistry } from '../createResolvedContributionRegistry';
 import { resolveBuiltInContributions } from '../resolveBuiltInContributions';
+import { buildPluginContributionRegistry } from '../normalize/package';
+import { createTargetActionHostPolicyResolver } from '@/plugins/runtime/hostAccess/resolve';
+import { readCanonicalPluginManifest } from '@/plugins/manifest/normalize';
+import { buildTargetActionInvocationRegistry } from '@/plugins/runtime/invocation/buildTargetActionRegistry';
+import { createPluginRuntimeOccurrenceId } from '@/plugins/runtime/runtimeSlots';
+import { createPluginManifestV2Fixture } from '@/plugins/testkit/manifestV2Fixture';
 
 function registry(): ResolvedContributionRegistry {
     return {
@@ -129,9 +135,8 @@ describe('declarative projection models', () => {
             },
             readPluginOccurrenceId: () => null,
             actionRuntime: {
-                has: () => true,
                 evaluateCatalogPolicy: () => ({ outcome: 'visible', code: 'plugin_action_available', requiresCurrentIntent: false }),
-            } satisfies Pick<ActionRuntime, 'has' | 'evaluateCatalogPolicy'>,
+            } satisfies Pick<ActionRuntime, 'evaluateCatalogPolicy'>,
         });
         const model = models['acme.forms\0preferences'];
         expect(model).toMatchObject({
@@ -177,25 +182,67 @@ describe('declarative projection models', () => {
         });
         expect(models['acme.forms\0preferences']?.declarativeInventory.dragSources).toHaveLength(1);
     });
-    it('binds fields and only enables current committed policy-visible actions', () => {
+    it('enables a policy-visible daemon Action before its handler is loaded', () => {
+        const pluginId = 'acme.forms';
+        const occurrenceId = createPluginRuntimeOccurrenceId(pluginId);
+        const manifest = readCanonicalPluginManifest(createPluginManifestV2Fixture({
+            id: pluginId,
+            contributes: { actions: [{
+                id: 'save',
+                title: 'Save',
+                description: 'Save preferences',
+                scopes: ['global'],
+                surfaces: ['ui'],
+                placementBindings: ['commandPalette'],
+                execution: { target: 'daemon' },
+                dangerLevel: 'safe',
+            }] },
+        }));
+        if (!manifest) throw new Error('Invalid declarative Action fixture');
+        const pluginRootPath = '/fixtures/acme.forms';
+        const declared = buildPluginContributionRegistry({ loadedPlugins: [{
+            pluginId,
+            pluginRootPath,
+            manifestPath: pluginRootPath + '/plugin.json',
+            daemonEntryPath: pluginRootPath + '/daemon.mjs',
+            devDaemonEntryPath: null,
+            sourceSpec: { kind: 'path', locator: pluginRootPath, trustPolicy: 'local_trusted', installPolicy: 'link' },
+            manifest,
+        }] });
+        const contributes = createResolvedContributionRegistry({
+            actions: declared.actions.map((action) => ({ ...action, provenance: 'external', source: { kind: 'path' } })),
+        });
+        const actionRuntime = buildTargetActionInvocationRegistry({
+            contributes,
+            targetRegistrations: [],
+            targetActivationFacts: [],
+            readCurrentPluginOccurrenceId: () => occurrenceId,
+            readCurrentPluginSourceCustody: () => ({ kind: 'managed', immutableGenerationId: 'generation', installSource: 'archive' }),
+            resolveAuthorizationFacts: () => ({
+                generation: { targetGeneration: occurrenceId, desiredGeneration: occurrenceId, appliedGeneration: occurrenceId },
+                resourceSelections: [],
+                scopedGrants: [],
+                operatingSystemAuthorization: [],
+            }),
+            resolveHostPolicy: createTargetActionHostPolicyResolver(),
+            resolveHostBinding: () => { throw new Error('Projection must not bind an invocation'); },
+            createServices: () => { throw new Error('Projection must not load invocation services'); },
+            readMachineLocalDatabaseAgentLevel: async () => undefined,
+        });
+        expect(actionRuntime.has(pluginId, 'save')).toBe(false);
+        expect(actionRuntime.evaluateCatalogPolicy(pluginId, 'save').outcome).toBe('visible');
+
         const models = resolveDeclarativeProjectionModels({
-            registry: registry(),
-            readPluginOccurrenceId: () => '42',
-            actionRuntime: {
-                has: (pluginId, localId) => pluginId === 'acme.forms' && localId === 'save',
-                evaluateCatalogPolicy: () => ({
-                    outcome: 'visible',
-                    code: 'plugin_action_available',
-                    requiresCurrentIntent: false,
-                }),
-            } satisfies Pick<ActionRuntime, 'has' | 'evaluateCatalogPolicy'>,
+            registry: { ...registry(), actions: contributes.actions },
+            readPluginOccurrenceId: () => occurrenceId,
+            actionRuntime,
         });
 
         expect(models['acme.forms\0preferences']).toMatchObject({
             identity: {
                 pluginId: 'acme.forms',
                 localId: 'preferences',
-                occurrenceId: '42',
+                occurrenceId,
             },
             visible: true,
             root: {
@@ -213,7 +260,7 @@ describe('declarative projection models', () => {
                         action: {
                             identity: { pluginId: 'acme.forms', localId: 'save' },
                             qualifiedId: 'acme.forms/save',
-                            occurrenceId: '42',
+                            occurrenceId,
                         },
                         enabled: true,
                     },
@@ -386,7 +433,6 @@ describe('declarative projection models', () => {
             registry: registry(),
             readPluginOccurrenceId: () => '43',
             actionRuntime: {
-                has: () => true,
                 evaluateCatalogPolicy: () => {
                     throw new Error('policy unavailable');
                 },
@@ -414,7 +460,6 @@ describe('declarative projection models', () => {
             },
             readPluginOccurrenceId: () => '43',
             actionRuntime: {
-                has: () => true,
                 evaluateCatalogPolicy: () => ({
                     outcome: 'visible',
                     code: 'plugin_action_available',

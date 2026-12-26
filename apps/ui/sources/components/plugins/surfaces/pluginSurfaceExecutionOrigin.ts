@@ -2,7 +2,8 @@ import * as React from 'react';
 import { DATABASE_PLUGIN_ID_V1 } from '@happier-dev/protocol/actions/actionIdsDatabaseV1';
 import { arePluginMachineExecutionOriginsEqual, getPluginMachineExecutionOriginRef, type PluginMachineExecutionOriginV1 } from '@happier-dev/protocol/machines/administration/pluginMachineExecutionOriginV1';
 import { usePluginExecutionOriginProjectionDemand } from '@/sync/domains/machines/administration/usePluginExecutionOriginProjectionDemand';
-import { PluginContributionIdentityV1Schema } from '@happier-dev/protocol/plugins/contribution-identity';
+import { PluginContributionIdentityV1Schema, type PluginContributionIdentityV1 } from '@happier-dev/protocol/plugins/contribution-identity';
+import type { PluginDeclarativeProjectedModelV1, PluginDeclarativeProjectedNodeV1 } from '@happier-dev/protocol/plugins/contributions/ui/declarativeProjectedModelV1';
 
 import { EMPTY_PLUGIN_UI_EXECUTION_ORIGIN_CANDIDATES, readCurrentAppShellPluginUiProjection, readCurrentAppShellPluginUiExecutionOriginCandidates,
     subscribeCommittedAppShellPluginUiExecutionOriginCandidates } from '@/components/appShell/plugins/committedPluginUiProjection';
@@ -27,6 +28,19 @@ import { publishMachineContributionRegistryProjectionInvalidation } from '@/sync
 
 function record(value: unknown): Readonly<Record<string, unknown>> | null {
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : null;
+}
+
+function usesDeclarativeDaemonAction(
+    node: PluginDeclarativeProjectedNodeV1,
+    runsOnDaemon: (identity: PluginContributionIdentityV1) => boolean,
+): boolean {
+    if ((node.kind === 'action' || node.kind === 'item') && node.action) return runsOnDaemon(node.action.identity);
+    if (node.kind === 'collectionList') {
+        return (node.primaryCommand?.kind === 'action' && runsOnDaemon(node.primaryCommand.action.identity))
+            || node.secondaryCommands?.some(command => command.kind === 'action' && runsOnDaemon(command.action.identity))
+            || false;
+    }
+    return 'children' in node && node.children.some(child => usesDeclarativeDaemonAction(child, runsOnDaemon));
 }
 
 function isMachinePresentationTransportWithdrawal(reason: PluginMachineOriginRejectionReasonV1 | 'no_materialization' | undefined): boolean {
@@ -127,15 +141,22 @@ export function readPluginSurfaceMachineDemand(params: PluginSurfaceMachineDeman
             || method === 'selectActionInput');
     if (readsData) return 'data';
     const installed = params.projection?.installedPackagesById[params.pluginId];
-    const actions = Object.values(params.projection?.actionsById ?? {});
-    const runsDaemonActions = (methods.includes('executeAction') && (installed?.declaredExecution?.daemonActions === true
-        || installed?.declaresDaemonActions === true
-        || actions.some(action => action.pluginId === params.pluginId && action.execution.target === 'daemon')))
+    const declaredDaemonActions = installed?.declaredExecution?.daemonActions === true || installed?.declaresDaemonActions === true;
+    const actions = params.projection?.actionsById;
+    const resolveAction = createPluginUiProjectedActionResolver(actions);
+    const declarativeRoot = renderer.kind === 'declarative'
+        ? (renderer.model as PluginDeclarativeProjectedModelV1 | undefined)?.root : undefined;
+    // A portable model retains its Action references before the live catalog arrives.
+    const runsDaemonActions = (declarativeRoot !== undefined && usesDeclarativeDaemonAction(declarativeRoot, identity => {
+        const action = resolveAction(identity);
+        return action ? action.execution.target === 'daemon' : identity.pluginId === params.pluginId && declaredDaemonActions;
+    })) || (methods.includes('executeAction') && (declaredDaemonActions
+        || Object.values(actions ?? {}).some(action => action.pluginId === params.pluginId && action.execution.target === 'daemon')))
         || (Array.isArray(params.surface.headerActions) && params.surface.headerActions.some(action => {
             const command = record(record(action)?.command);
             const identity = PluginContributionIdentityV1Schema.safeParse(command?.action);
             return command?.kind === 'executeAction' && identity.success
-                && createPluginUiProjectedActionResolver(params.projection?.actionsById)(identity.data)?.execution.target === 'daemon';
+                && resolveAction(identity.data)?.execution.target === 'daemon';
         }));
     // Mounted contribution points are read from the selected daemon even when
     // its renderer can also present Account data without required host methods.

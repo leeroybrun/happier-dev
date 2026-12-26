@@ -37,10 +37,11 @@ export type PluginRuntimeRegistryLease = Readonly<{
      * the same revision rather than combine two current snapshots.
      */
     durableRevision: number;
-    /**
-     * Revalidates a mounted caller against the controller's currently published
-     * runtime without transferring ownership of the retained registry snapshot.
-     */
+    /** Revalidates an admitted mounted caller against the currently published registry. */
+    resolveAdmittedPluginMaterializationRef?: NonNullable<
+        ResolvedExecutablePluginRuntimeRegistry['resolveAdmittedPluginMaterializationRef']
+    >;
+    /** Resolves the active materialization from the currently published registry. */
     resolveCurrentPluginMaterializationRef?: NonNullable<
         ResolvedExecutablePluginRuntimeRegistry['resolveCurrentPluginMaterializationRef']
     >;
@@ -462,6 +463,10 @@ export function createPluginReloadController(params?: Readonly<{
             registry,
             source: 'active',
             durableRevision,
+            resolveAdmittedPluginMaterializationRef: (pluginId) => {
+                if (shutdown.signal.aborted) return null;
+                return activeRegistry?.resolveAdmittedPluginMaterializationRef?.(pluginId) ?? null;
+            },
             resolveCurrentPluginMaterializationRef: (pluginId) => {
                 if (shutdown.signal.aborted) return null;
                 return activeRegistry?.resolveCurrentPluginMaterializationRef?.(pluginId) ?? null;

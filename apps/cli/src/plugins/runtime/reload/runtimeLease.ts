@@ -13,6 +13,7 @@ export function createEphemeralPluginRuntimeRegistryLease(
         registry,
         source: 'ephemeral',
         durableRevision: registry.durableRevision ?? -1,
+        resolveAdmittedPluginMaterializationRef: registry.resolveAdmittedPluginMaterializationRef,
         resolveCurrentPluginMaterializationRef: registry.resolveCurrentPluginMaterializationRef,
         resolveCurrentMediatorContributionMaterializationRef:
             registry.resolveCurrentMediatorContributionMaterializationRef,

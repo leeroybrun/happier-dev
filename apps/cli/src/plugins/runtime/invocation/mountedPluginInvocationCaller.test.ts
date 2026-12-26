@@ -53,7 +53,7 @@ it('admits current Event setup and typed picker mounts through their declared co
         const derive = (contributionLocalId: string, overrides: Partial<DaemonPluginStructuredMessageActionMountedBinding> = {}) =>
             deriveMountedPluginInvocationCaller({ request: { machineId, invocationSurface: 'ui', invocation: {
                 kind: 'mountedPluginSurface', mountedBinding: { ...binding, contributionLocalId, ...overrides },
-            } }, registry, resolveCurrentPluginMaterializationRef: registry.resolveCurrentPluginMaterializationRef,
+            } }, registry, resolveAdmittedPluginMaterializationRef: registry.resolveAdmittedPluginMaterializationRef,
             resolveExecutionOriginContext: () => ({ serverIdentityId: 'srv_embedded', machineId }) });
         expect((await derive('page')).status).toBe('available');
         for (const contributionLocalId of ['configured', 'destination']) {

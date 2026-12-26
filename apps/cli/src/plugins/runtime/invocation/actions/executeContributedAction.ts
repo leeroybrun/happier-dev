@@ -229,18 +229,16 @@ async function resolveCurrentTargetApprovalReplayPlacement(
 }
 
 /**
- * A targeted-contribution admission binds the contributor's exact process-local
- * occurrence. That identity exists before demand activation, unlike
- * a real runtime materialization. When the admitted execution context has a
- * real materialization too, it remains an additional post-activation fence;
- * no caller may synthesize one for a cold bundled contributor.
+ * Admission binds the contributor's exact process-local occurrence and, when
+ * supplied, its materialization. A cold installation exposes its admitted
+ * materialization before demand activation. Execution checks the active one.
  */
 async function readExpectedPluginMismatch(params: Readonly<{
   runtimeRegistry: ResolvedExecutablePluginRuntimeRegistry | null;
   pluginId: string;
   expectedOccurrenceId: string;
   expectedMaterializationId?: string;
-  requireMaterialization: boolean;
+  materializationPhase: 'admitted' | 'active' | 'occurrenceOnly';
 }>): Promise<Readonly<{ currentOccurrenceId: string | null | undefined }> | null> {
   if (!params.runtimeRegistry) return { currentOccurrenceId: undefined };
   try {
@@ -248,11 +246,12 @@ async function readExpectedPluginMismatch(params: Readonly<{
     if (currentOccurrenceId !== params.expectedOccurrenceId) {
       return { currentOccurrenceId };
     }
-    if (!params.requireMaterialization || params.expectedMaterializationId === undefined) {
+    if (params.materializationPhase === 'occurrenceOnly' || params.expectedMaterializationId === undefined) {
       return null;
     }
-    const currentMaterialization = params.runtimeRegistry
-      .resolveCurrentPluginMaterializationRef?.(params.pluginId);
+    const currentMaterialization = params.materializationPhase === 'admitted'
+      ? params.runtimeRegistry.resolveAdmittedPluginMaterializationRef?.(params.pluginId)
+      : params.runtimeRegistry.resolveCurrentPluginMaterializationRef?.(params.pluginId);
     return currentMaterialization?.pluginId === params.pluginId
       && currentMaterialization.materializationId === params.expectedMaterializationId
       ? null : { currentOccurrenceId };
@@ -987,7 +986,7 @@ export async function executeContributedAction(params: Readonly<{
       ...(expectedContributorMaterializationId === undefined ? {} : {
         expectedMaterializationId: expectedContributorMaterializationId,
       }),
-      requireMaterialization: expectedContributorMaterializationId !== undefined,
+      materializationPhase: 'active',
     })) {
       return { matched: true, result: admittedContributorOccurrenceRetired() };
     }
@@ -1098,14 +1097,14 @@ export async function executeContributedAction(params: Readonly<{
   if (runtimeRegistry && targetActionInvocations?.expects(pluginId, action.definition.id)) {
     // Occurrence admission precedes activation: a retired handle must not
     // activate its replacement or be reported as a missing handler.
-    const checkAdmittedCurrentness = async (): Promise<PluginActionExecutorResult | null> => {
+    const checkAdmittedCurrentness = async (materializationPhase: 'admitted' | 'active'): Promise<PluginActionExecutorResult | null> => {
       if (expectedContributorOccurrenceId !== undefined) {
         const mismatch = await readExpectedPluginMismatch({
           runtimeRegistry,
           pluginId,
           expectedOccurrenceId: expectedContributorOccurrenceId,
           expectedMaterializationId: expectedContributorMaterializationId,
-          requireMaterialization: true,
+          materializationPhase,
         });
         if (mismatch) {
           // Terminal activation can remove the occurrence from the serving
@@ -1128,14 +1127,14 @@ export async function executeContributedAction(params: Readonly<{
           runtimeRegistry,
           pluginId: admittedTargetedOperation.target.pluginId,
           expectedOccurrenceId: admittedTargetedOperation.target.occurrenceId,
-          requireMaterialization: false,
+          materializationPhase: 'occurrenceOnly',
         })) {
         return admittedTargetOccurrenceRetired();
       }
       return null;
     };
     if (!targetActionInvocations.has(pluginId, action.definition.id)) {
-      const beforeDemandCurrentness = await checkAdmittedCurrentness();
+      const beforeDemandCurrentness = await checkAdmittedCurrentness('admitted');
       if (beforeDemandCurrentness !== null) {
         return { matched: true, result: beforeDemandCurrentness };
       }
@@ -1157,7 +1156,7 @@ export async function executeContributedAction(params: Readonly<{
         // stale handles were already refused before demand activation.
         return {
           matched: true,
-          result: activationFailure ?? await checkAdmittedCurrentness() ?? actionHandlerNotStartedFailure(
+          result: activationFailure ?? await checkAdmittedCurrentness('active') ?? actionHandlerNotStartedFailure(
             'plugin_action_handler_missing',
             'Declared target action did not publish a committed generation handler',
           ),
@@ -1244,7 +1243,7 @@ export async function executeContributedAction(params: Readonly<{
     // execution origin, replay placement), immediately before the target
     // registry admits the handler. `beforeHandlerInvocation` covers the only
     // later await on a person.
-    const beforeHandlerCurrentness = await checkAdmittedCurrentness();
+    const beforeHandlerCurrentness = await checkAdmittedCurrentness('active');
     if (beforeHandlerCurrentness !== null) {
       return { matched: true, result: beforeHandlerCurrentness };
     }

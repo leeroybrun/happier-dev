@@ -2829,7 +2829,7 @@ describe('daemon contribution registry projection rpc handler', () => {
             isPluginOccurrenceCurrent: (pluginId: string, occurrenceId: string) => (
                 callerCurrent && pluginId === 'acme.mounted' && occurrenceId === mountedOccurrenceId
             ),
-            resolveCurrentPluginMaterializationRef: (pluginId: string) => (
+            resolveAdmittedPluginMaterializationRef: (pluginId: string) => (
                 pluginId === 'acme.mounted'
                     ? {
                         machineId: 'machine-1',
@@ -3159,6 +3159,21 @@ describe('daemon contribution registry projection rpc handler', () => {
                 },
             }],
         });
+        const resolveMaterializationRef = (pluginId: string) => (
+            pluginId === 'acme.target'
+                ? {
+                    machineId: 'machine-1',
+                    materializationId: 'target-materialization-current',
+                    pluginId,
+                }
+                : pluginId === 'acme.mounted'
+                ? {
+                    machineId: 'machine-1',
+                    materializationId: 'materialization-current',
+                    pluginId,
+                }
+                : null
+        );
         const runtimeRegistry = {
             ...createRuntimeRegistry(registry),
             generation: 7,
@@ -3168,21 +3183,8 @@ describe('daemon contribution registry projection rpc handler', () => {
             ),
             readPluginSourceCustody: () => mountedSourceCustody,
             retirePluginConsumers: async () => undefined,
-            resolveCurrentPluginMaterializationRef: (pluginId: string) => (
-                pluginId === 'acme.target'
-                    ? {
-                        machineId: 'machine-1',
-                        materializationId: 'target-materialization-current',
-                        pluginId,
-                    }
-                    : pluginId === 'acme.mounted'
-                    ? {
-                        machineId: 'machine-1',
-                        materializationId: 'materialization-current',
-                        pluginId,
-                    }
-                    : null
-            ),
+            resolveCurrentPluginMaterializationRef: resolveMaterializationRef,
+            resolveAdmittedPluginMaterializationRef: resolveMaterializationRef,
         };
         const controller = createPluginReloadController({
             resolveRuntimeRegistry: async () => runtimeRegistry,
