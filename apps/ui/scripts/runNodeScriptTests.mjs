@@ -13,7 +13,6 @@ const exclude = [
   // Local bundle, Metro and plugin inventory builds failed or exhausted the shared runner.
   'apps/ui/scripts/generateBundledPluginUiArtifacts.test.mjs',
   'apps/ui/scripts/icons/registryMetroGraph.test.mjs',
-  'apps/ui/scripts/metroCacheRetention.test.mjs',
   'apps/ui/scripts/metroChunkSerialization.test.mjs',
   'apps/ui/scripts/metroCompactOutput.test.mjs',
   'apps/ui/scripts/metroDependencyConsumption.test.mjs',

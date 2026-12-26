@@ -17,7 +17,7 @@ function filesIn(root) {
   return readdirSync(root, { recursive: true }).map(name => path.join(root, name)).filter(file => statSync(file).isFile());
 }
 
-function metroConfig(root) {
+async function metroConfig(root) {
   const originalTmp = process.env.TMPDIR;
   const originalRoot = process.env.HAPPIER_UI_METRO_CACHE_ROOT;
   process.env.TMPDIR = root;
@@ -25,16 +25,15 @@ function metroConfig(root) {
   try {
     const configPath = path.join(uiRoot, 'metro.config.js');
     delete require.cache[require.resolve(configPath)];
-    const config = require(configPath);
-    return config;
+    return await require('metro').loadConfig({ cwd: uiRoot, config: configPath });
   } finally {
     if (originalTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = originalTmp;
     if (originalRoot === undefined) delete process.env.HAPPIER_UI_METRO_CACHE_ROOT; else process.env.HAPPIER_UI_METRO_CACHE_ROOT = originalRoot;
   }
 }
 
-function configuredStore(root) {
-  const config = metroConfig(root);
+async function configuredStore(root) {
+  const config = await metroConfig(root);
   const stores = typeof config.cacheStores === 'function' ? config.cacheStores({ FileStore }) : config.cacheStores;
   assert.equal(stores.length, 1);
   return stores[0];
@@ -52,7 +51,7 @@ test('configured Metro cache replaces superseded source revisions and retains ol
     await legacy.set(key('before'), beforeValue);
     await legacy.set(key('after'), afterValue);
     const legacyFiles = filesIn(baselineRoot);
-    const store = configuredStore(root);
+    const store = await configuredStore(root);
     await store.set(key('before'), beforeValue);
     await store.set(key('after'), afterValue);
     const files = filesIn(root);
@@ -62,7 +61,7 @@ test('configured Metro cache replaces superseded source revisions and retains ol
     assert.equal(files.length, 1, 'one current source revision belongs to each file/options slot');
     const old = new Date('2000-01-01');
     for (const file of files) utimesSync(file, old, old);
-    const restarted = configuredStore(root);
+    const restarted = await configuredStore(root);
     let hits = 0;
     const current = await restarted.get(key('after'));
     if (current !== null) hits++;
@@ -72,7 +71,8 @@ test('configured Metro cache replaces superseded source revisions and retains ol
     assert.equal(hits, 1);
     const binaryKey = Buffer.concat([stableHash(['asset.js', 'android']), createHash('sha1').update('binary').digest()]);
     await restarted.set(binaryKey, Buffer.from([0, 1, 254, 255]));
-    assert.deepEqual(await configuredStore(root).get(binaryKey), Buffer.from([0, 1, 254, 255]));
+    const binaryStore = await configuredStore(root);
+    assert.deepEqual(await binaryStore.get(binaryKey), Buffer.from([0, 1, 254, 255]));
     restarted.clear();
     assert.equal(await restarted.get(key('after')), null);
   } finally {
@@ -160,7 +160,7 @@ test('overlapping source writes never publish one source key with another source
   const secondWritten = new Promise(resolve => { finishFirst = resolve; });
   let firstOpened = false;
   try {
-    const store = configuredStore(root);
+    const store = await configuredStore(root);
     const partial = stableHash(['overlapping-source.js', 'web']);
     const keys = ['first', 'second'].map(source => Buffer.concat([partial, createHash('sha1').update(source).digest()]));
     const values = ['a', 'b'].map(character => ({ code: character.repeat(256 * 1024) }));
@@ -215,7 +215,7 @@ test('real Metro restart reads its retained transforms and source edits replace 
     const imports = `import ${JSON.stringify(path.join(uiRoot, 'sources/text/i18n.ts'))};\n`;
     writeFileSync(entryFile, imports + 'globalThis.retentionMeasurement = "before";');
     const build = async () => {
-      const config = metroConfig(root);
+      const config = await metroConfig(root);
       config.watchFolders = [...config.watchFolders, root];
       config.maxWorkers = 2;
       config.serializer = { ...config.serializer, getModulesRunBeforeMainModule: () => [] };
