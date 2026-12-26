@@ -60,6 +60,12 @@ describe('session preflight', () => {
       workspacePath: { status: 'ready' },
       agent: { status: 'ready' },
     } },
+    { scenario: 'ready shared Machine while the local daemon is stopped', requestedMachineId: 'private-shared-machine-id',
+      hasSharedGrant: true, agentId: 'opencode', directory: 'ready', inventory: 'unknownSignIn', expected: {
+        remoteMachine: { status: 'ready' },
+        workspacePath: { status: 'ready' },
+        agent: { status: 'ready' },
+      } },
     { scenario: 'runnable OpenCode with unknown native sign-in', agentId: 'opencode', directory: 'ready', inventory: 'unknownSignIn', expected: {
       remoteMachine: { status: 'ready' },
       workspacePath: { status: 'ready' },
@@ -95,14 +101,16 @@ describe('session preflight', () => {
       workspacePath: { status: 'unknown' },
       agent: { status: 'unknown', code: 'machine_agent_inventory_unavailable' },
     } },
-  ])('reports $scenario without preparing a Session', async ({ requestedMachineId = 'private-machine-id', directory, inventory, expected, agentId = 'codex' }) => {
+  ])('reports $scenario without preparing a Session', async ({ requestedMachineId = 'private-machine-id',
+    hasSharedGrant = false, directory, inventory, expected, agentId = 'codex' }) => {
     const machineId = requestedMachineId;
     const accountId = 'requester';
     const machineOwners = new Map([
       ['private-machine-id', accountId],
       ['private-shared-machine-id', 'another-account'],
     ]);
-    const visibleMachine = machineOwners.get(machineId) === accountId;
+    const visibleMachine = machineOwners.get(machineId) === accountId
+      || (hasSharedGrant && machineId === 'private-shared-machine-id');
     const subject = Buffer.from(JSON.stringify({ sub: accountId })).toString('base64url');
     const credentials = decodeStoredCredentials({ token: `e30.${subject}.signature` });
     if (!credentials) throw new Error('Invalid stored credential fixture');
@@ -176,7 +184,10 @@ describe('session preflight', () => {
       expect(envelope).toMatchObject({ v: 1, kind: 'session_preflight' });
       expect(checks).toEqual({ relayAuth: { status: 'ready' },
         localDaemon: { status: expect.stringMatching(/^(ready|not_ready|unknown)$/u) }, ...expected });
-      if (directory !== 'ready') {
+      if (hasSharedGrant) {
+        expect(envelope).toMatchObject({ ok: true, data: { localDaemon: { status: 'not_ready' }, ...expected } });
+        expect(process.exitCode).toBe(0);
+      } else if (directory !== 'ready') {
         expect(envelope).toMatchObject({ ok: false, error: { code: 'session_preflight_not_ready' } });
         expect(process.exitCode).toBe(1);
       }

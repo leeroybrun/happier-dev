@@ -175,7 +175,7 @@ export async function cmdSessionPreflight(
     };
   }) : { remoteMachine: unknown, workspacePath: unknown, agent: agentInventoryUnavailable };
   const data = { relayAuth, localDaemon, ...remote };
-  const exitCode = Object.values(data).every(check => check.status === 'ready') ? 0 : 1;
+  const exitCode = [relayAuth, ...Object.values(remote)].every(check => check.status === 'ready') ? 0 : 1;
   if (wantsJson(argv)) {
     await printJsonEnvelope(exitCode === 0
       ? { ok: true, kind: 'session_preflight', data }

@@ -1277,12 +1277,12 @@ In 0.3 development, use a read-only preflight for a selected Machine, workspace,
 hdev session preflight --machine-id <machine-id> --path /path/to/repo --agent codex --json
 ```
 
-The JSON response has `v: 1` and `kind: "session_preflight"`. When all five checks are ready, the response has `ok: true` and the checks are under `data`. If any check is inconclusive or needs attention, the response has `ok: false`, `error.code: "session_preflight_not_ready"`, and all five checks under `error.checks`. Each check has a `status` of `ready`, `not_ready`, or `unknown`, with a short `code` when a failure was classified.
+The JSON response has `v: 1` and `kind: "session_preflight"`. When the Home sign-in and the selected Machine, workspace, and Agent are ready, the response has `ok: true` and the checks are under `data`. If any of those checks is inconclusive or needs attention, the response has `ok: false`, `error.code: "session_preflight_not_ready"`, and all five checks under `error.checks`. Each check has a `status` of `ready`, `not_ready`, or `unknown`, with a short `code` when a failure was classified.
 
 | Check | What it observes |
 | --- | --- |
 | `relayAuth` | Whether the selected Home accepts the CLI's stored sign-in |
-| `localDaemon` | Whether the selected Home's local daemon answered its liveness probe |
+| `localDaemon` | Whether the local daemon for this Home answered its liveness probe. This is diagnostic information. |
 | `remoteMachine` | Whether the selected Machine answered its workspace or Agent inventory read |
 | `workspacePath` | Whether the existing directory is usable on the selected Machine |
 | `agent` | Whether the selected Machine can run the Agent. A confirmed sign-out reports `not_ready`. An unknown sign-in status can still report `ready` when the Agent is runnable. |
@@ -1291,7 +1291,7 @@ The `remoteMachine` check reports `access_denied` when the selected Machine is m
 
 An inconclusive or unsupported read is `unknown`. Each read uses its existing timeout. For example, the relay profile request defaults to 5 seconds and an exact Machine RPC defaults to 20 seconds. The command leaves the selected Home, services, directories, and sessions alone. It never logs in or launches Agent work. The report excludes credentials, IDs, paths, and raw diagnostics.
 
-Exit status `0` means all five checks are `ready`. Exit status `1` means one or more checks need attention or the arguments were invalid. An invalid invocation returns `ok: false` with `error.code: "invalid_arguments"`. A ready report describes the observation at the time of the read.
+Exit status `0` means the Home and selected target are ready. Exit status `1` means a required check needs attention or the arguments were invalid. An invalid invocation returns `ok: false` with `error.code: "invalid_arguments"`. A ready report describes the observation at the time of the read.
 
 ### Create a session (scriptable)
 
