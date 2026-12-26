@@ -1,5 +1,6 @@
 import { ActionOperationSnapshotV1Schema, type ActionOperationSnapshotV1 } from '@happier-dev/protocol/actions/operations/v1';
 import type { ActionCompletionOperation } from '@happier-dev/protocol/actions/actionCompletion';
+import { projectActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { SPAWN_SESSION_ERROR_CODES, SessionLaunchRetiredV1Schema, normalizeSpawnSessionErrorDetail } from '@happier-dev/protocol/spawnSession';
 import { isDefiniteSpawnPreAdmissionRejection } from '@/session/services/spawnPreAdmissionRejection';
 import { projectSessionSpawnFailure } from '@/session/creation/projectSessionSpawnFailure';
@@ -103,7 +104,8 @@ export function rethrowWorkflowSessionStartupFailure(error: unknown, spawnNonce?
     const response = error.details;
     if (response && typeof response === 'object' && 'type' in response && response.type === 'error'
       && 'errorCode' in response && response.errorCode === error.code) {
-      throw new WorkflowSessionCompositionError(error.code);
+      throw new WorkflowSessionCompositionError(error.code, error.code, undefined, undefined, undefined,
+        projectActionFailureCauseV1(error, 'session.spawn_new', { allowUnknownErrorCode: true }));
     }
   }
   throw error;

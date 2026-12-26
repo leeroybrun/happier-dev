@@ -251,7 +251,8 @@ async function runStartup(f: Awaited<ReturnType<typeof createFixture>>, started:
   requested: Pick<Parameters<typeof runObservedWorkflowSessionStartup>[0], 'creationKey' | 'request' | 'onObservation'> = {
     creationKey: `workflow:${runId}:step`, onObservation: async () => {},
     request: { credentials, directory: process.cwd(), machineId, accountEncryptionCurrentness: null, workDepth: 1,
-      agentTarget: { kind: 'agent', identity: { pluginId: 'happier.agent.claude', localId: 'claude' } } } }) {
+      agentTarget: { kind: 'agent', identity: { pluginId: 'happier.agent.claude', localId: 'claude' } } } },
+  nativeRefusal?: Readonly<{ type: 'error'; errorCode: 'INVALID_REQUEST'; errorMessage: string }>) {
   const operations = createHostActionOperationRuntime({ serverId: configuration.activeServerId, machineId,
     resolveAccountId: async () => 'alice', generateOperationId: () => 'held-step-operation',
     custodyBinding: { serverId: configuration.activeServerId, installationId: f.installation.installationId } });
@@ -280,6 +281,7 @@ async function runStartup(f: Awaited<ReturnType<typeof createFixture>>, started:
     transport: operation => ({
       // The native runner is the boundary. Everything up to its launch is the real owner.
       spawn: async (request, options) => {
+        if (nativeRefusal) return nativeRefusal;
         const committed = await f.launch(started, { ...request,
           spawnActionContext: { ...options?.localActionContext, ...operation }, projectSetupOperation: operation });
         if (!committed.ok) return committed.result;
@@ -383,7 +385,8 @@ async function runActionSteps(f: Awaited<ReturnType<typeof createFixture>>,
 async function installGuestCoordinator(f: Awaited<ReturnType<typeof createFixture>>, credentials: StoredCredentials,
   storage: ReturnType<typeof createWorkflowRunStorageTestkit>, onMessage: (sessionId: string) => void,
   /** What this computer answers about its Agents. */
-  answers: Readonly<Record<string, unknown>> = {}) {
+  answers: Readonly<Record<string, unknown>> = {},
+  nativeRefusal?: Parameters<typeof runStartup>[4]) {
   const post = vi.mocked(axios.post).getMockImplementation()!;
   vi.mocked(axios.post).mockImplementation(async (url, sent, config) => new URL(String(url)).pathname === '/v3/automations/runs/workflow-storage'
     ? { status: 200, data: await storage.execute(sent as WorkflowRunStorageTestkitOperation) } : post(url, sent, config));
@@ -409,7 +412,7 @@ async function installGuestCoordinator(f: Awaited<ReturnType<typeof createFixtur
         const started = await prepareHeldWorkflowSessionStart({ credentials, runId, creationKey: request.creationKey, workDepth: request.request.workDepth ?? 0,
           admission: request.actionAdmission!, serverId: configuration.activeServerId, serverIdentityId: homeId, serverHttpBaseUrl: 'http://home.test', machineId,
           installation: f.installation, isCurrent: async () => true, isAcceptedStep: request.isAcceptedStep ?? (() => false) });
-        return await runStartup(f, started, credentials, request);
+        return await runStartup(f, started, credentials, request, nativeRefusal);
       },
     });
   return (claim: Parameters<typeof coordinate>[0]) => runWithServerHttpBaseUrl('http://home.test', () => coordinate(claim));
@@ -806,7 +809,7 @@ describe('prepareHeldWorkflowSessionStart', () => {
     });
   });
 
-  it('starts a due schedule with the Agent selected by the guest\'s saved Role', async () => {
+  it.each([false, true])('starts a due schedule with the Agent selected by the guest\'s saved Role (native refusal: %s)', async (refused) => {
     await withGuestRun('guest', async f => {
       const { installationId } = f.installation;
       const seed = await readOrCreateInstallationXWingSeed(f.installation);
@@ -831,11 +834,29 @@ describe('prepareHeldWorkflowSessionStart', () => {
         run: async (claim, credentials) => {
           const storage = createWorkflowRunStorageTestkit({ accountId: 'bob', machineId, runId, state: 'claimed',
             origin: { kind: 'automation', automationId: holder.automationId, cause: claim.automationCause! } });
-          return await (await installGuestCoordinator(f, credentials, storage, id => { received.push(id); ended.abort(); }, {
+          const outcome = await (await installGuestCoordinator(f, credentials, storage, id => { received.push(id); ended.abort(); }, {
             [RPC_METHODS.DAEMON_MERGED_CONTRIBUTION_REGISTRY_PROJECTION_DESCRIBE]: { protocolVersion: 1, projection: { v: 2, generation: 1, agentsById: { 'custom-acp': {
               id: 'custom-acp', identity: agentTarget.identity, capabilities: { sessions: { open: ['create'], delivery: ['newTurn'], cancel: true } } } } } },
-          }))({ ...claim, causeWorkDepth: 0, expectedRevision: storage.run().revision, signal: ended.signal });
+          }, refused ? { type: 'error', errorCode: 'INVALID_REQUEST', errorMessage: 'INVALID_REQUEST' } : undefined))(
+            { ...claim, causeWorkDepth: 0, expectedRevision: storage.run().revision, signal: ended.signal });
+          if (refused) {
+            const progress = storage.rows().filter(({ index }) => index.lifecycle === 'failed').map(({ index, contentEnvelope }) =>
+              openWorkflowProgressStoredEnvelopeV1({ mode: 'e2ee', runDataKey: claim.restrictedFirstStart!.runDataKey,
+                binding: { v: 1, purpose: 'invocation_progress', accountId: 'bob', runId, recordId: index.id, sequence: index.sequence,
+                  parentRecordId: index.parentRecordId, memberOrdinal: index.memberOrdinal, attempt: index.attempt },
+                envelope: parseWorkflowStoredContentEnvelopeV1(contentEnvelope) }));
+            expect(progress).toContainEqual(expect.objectContaining({ kind: 'available', content: expect.objectContaining({
+              reason: { code: 'INVALID_REQUEST',
+                failureCause: { phase: 'session.spawn_new', errorClass: 'Error', errorCode: 'INVALID_REQUEST', httpStatus: null } },
+            }) }));
+          }
+          return outcome;
         } }).catch((error: unknown) => { if (!ended.signal.aborted) throw error; });
+      if (refused) {
+        expect(result).toMatchObject({ state: 'failed' });
+        expect(f.births).toEqual([]);
+        return;
+      }
       expect(received, JSON.stringify(result)).toEqual([f.births[0]?.preparedFinalSessionId]);
       expect(f.home.grants).toHaveLength(1);
     });
