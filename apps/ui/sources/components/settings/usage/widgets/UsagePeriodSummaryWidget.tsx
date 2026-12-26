@@ -1,4 +1,5 @@
 import { readUsageStreak } from '@happier-dev/protocol/usage/usageActivitySummary';
+import { formatUsageSharePercent } from '@happier-dev/protocol/usage/usageFormatting';
 import { formatWithCachedNumberFormatter } from '@/utils/datetime/cachedIntlFormatters';
 import * as React from 'react';
 import { useUnistyles } from 'react-native-unistyles';
@@ -115,9 +116,13 @@ export function UsagePeriodSummaryWidget(props: UsageBodyProps) {
     && isMonetaryUsageFact(fact));
   const invoice = props.slice.costFactTotals?.find(fact => fact.kind === 'invoice' && fact.currency === currency);
   const merged = props.slice.workSummary?.mergedPrCount ?? null;
+  const outside = accounting?.summary?.execution.groups.find(group => group.execution === 'outside');
   const subline = [
     comparison !== null ? t('usage.board.page.vsPrevious') : null,
     t('usage.board.page.sessionsCount', { count: formatWithCachedNumberFormatter(view.hero.sessions) }),
+    outside && (outside.tokens ?? 0) > 0 && outside.share !== null
+      ? t('usage.board.page.outsideTokenShare', { share: formatUsageSharePercent(outside.share) })
+      : null,
     // Only beside what you paid: when the Cost column shows the same API-priced amount, the line would say it twice
     // (design clarity 1203 #10).
     !cost && invoice?.amountUsd != null && apiEquivalent?.amountUsd != null

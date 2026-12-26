@@ -330,6 +330,36 @@ describe('one selected money basis across Usage bodies', () => {
     expect(screen.getTextContent()).not.toContain(t('common.unavailable'));
   });
 
+  it('adds only a known, contributing outside token share beside the Happier session count', async () => {
+    const base = mountedCosts();
+    const query = normalizeUsageQuery({ ...base.query, metric: 'tokens' });
+    const source = base.slice.accounting!;
+    const contributions = source.contributions!.map((row, index): UsageAnalyticsContribution => index === 0 ? row : {
+      ...row, sessionId: null, source: 'native', sourceContext: { path: 'native', execution: 'outside' },
+    });
+    const compact = projectUsageAnalyticsSummary({ ...source, contributions, messageStats: { sessionCount: 1, messageCount: 1 } },
+      UsageAnalyticsQueryRequestSchema.parse({ dateRange: { startMs: 0, endMs: day }, costMode: 'auto' }));
+    const summary = compact.summary!;
+    const draw = (outsideTokens: number, share: number | null) => {
+      const accounting = { ...compact, summary: { ...summary, execution: {
+        ...summary.execution, groups: summary.execution.groups.map(group => group.execution === 'outside'
+          ? { ...group, tokens: outsideTokens, share } : group),
+      } } };
+      const slice = { ...base.slice, accounting };
+      return <UsagePeriodSummaryWidget {...base} query={query} slice={slice}
+        id="usage_period_summary" testID="outside-summary" />;
+    };
+    const screen = await renderScreen(draw(10, 0.62));
+    expect(screen.getTextContent()).toContain('1 Happier session · 62% outside Happier');
+    await screen.update(draw(10, 0.9997));
+    expect(screen.getTextContent()).toContain('1 Happier session · >99% outside Happier');
+    for (const [outsideTokens, share] of [[10, null], [0, 0]] as const) {
+      await screen.update(draw(outsideTokens, share));
+      expect(screen.getTextContent()).toContain('1 Happier session');
+      expect(screen.getTextContent()).not.toContain('outside Happier');
+    }
+  });
+
   it('qualifies the token total next to a cost hero when the period has incomplete history', async () => {
     const props = mountedCosts();
     const accounting = { ...props.slice.accounting!, coverage: {

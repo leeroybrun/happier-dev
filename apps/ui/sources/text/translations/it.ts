@@ -19602,6 +19602,7 @@ settingsSession: {
             nothingYetTitle: "Ancora niente",
             vsPrevious: "rispetto al periodo precedente",
             sessionsCount: ({ count }: { count: string | number }) => `${count} ${Number(count) === 1 ? 'sessione' : 'sessioni'} Happier`,
+            outsideTokenShare: ({ share }: { share: string }) => `${share} fuori da Happier`,
             atApiPrices: ({ amount }: { amount: string | number }) => `≈ ${amount} di valore ai prezzi API attuali`,
             youPaid: "Hai pagato",
             mergedPrs: "PR unite",

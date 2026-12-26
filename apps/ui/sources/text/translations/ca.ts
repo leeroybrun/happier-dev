@@ -18526,6 +18526,7 @@ settingsSession: {
           nothingYetTitle: "Encara res",
           vsPrevious: "respecte al període anterior",
           sessionsCount: ({ count }: { count: string | number }) => `${count} ${Number(count) === 1 ? 'sessió' : 'sessions'} de Happier`,
+          outsideTokenShare: ({ share }: { share: string }) => `${share} fora de Happier`,
           atApiPrices: ({ amount }: { amount: string | number }) => `≈ ${amount} de valor als preus actuals d’API`,
           youPaid: "Has pagat",
           mergedPrs: "PR fusionades",

@@ -19509,6 +19509,7 @@ settingsSession: {
             nothingYetTitle: "まだありません",
             vsPrevious: "前の期間と比較",
             sessionsCount: ({ count }: { count: string | number }) => `${count} Happier のセッション`,
+            outsideTokenShare: ({ share }: { share: string }) => `Happier 外で ${share}`,
             atApiPrices: ({ amount }: { amount: string | number }) => `現在の API 価格で約 ${amount} の価値`,
             youPaid: "支払額",
             mergedPrs: "マージ済み PR",

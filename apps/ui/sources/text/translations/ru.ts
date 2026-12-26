@@ -19168,6 +19168,7 @@ settingsSession: {
             nothingYetTitle: "Пока ничего",
             vsPrevious: "к предыдущему периоду",
             sessionsCount: ({ count }: { count: string | number }) => `Сессии Happier: ${count}`,
+            outsideTokenShare: ({ share }: { share: string }) => `${share} вне Happier`,
             atApiPrices: ({ amount }: { amount: string | number }) => `≈ ${amount} по текущим ценам API`,
             youPaid: "Оплачено",
             mergedPrs: "Слитые PR",

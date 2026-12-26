@@ -21717,6 +21717,7 @@ const enUsage = {
       nothingYetTitle: "Nothing yet",
       vsPrevious: "vs the period before",
       sessionsCount: ({ count }: { count: string | number }) => `${count} Happier ${Number(count) === 1 ? 'session' : 'sessions'}`,
+      outsideTokenShare: ({ share }: { share: string }) => `${share} outside Happier`,
       atApiPrices: ({ amount }: { amount: string | number }) => `≈ ${amount} value at current API prices`,
       youPaid: "You paid",
       mergedPrs: "Merged PRs",

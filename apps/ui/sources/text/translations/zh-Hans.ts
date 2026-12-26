@@ -18875,6 +18875,7 @@ settingsSession: {
             nothingYetTitle: "暂无内容",
             vsPrevious: "与上一周期相比",
             sessionsCount: ({ count }: { count: string | number }) => `${count} 个Happier 会话`,
+            outsideTokenShare: ({ share }: { share: string }) => `Happier 外的用量占 ${share}`,
             atApiPrices: ({ amount }: { amount: string | number }) => `按当前 API 价格约值 ${amount}`,
             youPaid: "你已支付",
             mergedPrs: "已合并 PR",

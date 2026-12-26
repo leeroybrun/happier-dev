@@ -16061,6 +16061,7 @@ settingsSession: {
             recordsNotCounted: ({ count }: { count: string; records: number }) => `${count} 筆記錄尚未計入`,
             importCancelled: '已停止匯入',
         }, page: {
+            outsideTokenShare: ({ share }: { share: string }) => `Happier 以外的用量佔 ${share}`,
             mergedPrsUnit: (_: { count: string | number }) => '已合併 PR',
             tokensWithBreakdown: ({ tokens }: { tokens: string }) => `${tokens} 個權杖有明細`,
             noAppCallsReason: "你的應用程式發出的模型呼叫會顯示在這裡。",
