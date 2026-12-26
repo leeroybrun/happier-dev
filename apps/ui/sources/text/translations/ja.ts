@@ -12231,6 +12231,7 @@ localTailscale: {
     stopSession: "セッションを停止",
     stopSessionConfirm: "このセッションを停止してもよろしいですか？",
     sessionStopped: "セッションを停止しました",
+    stopSessionIncomplete: "セッションの停止を確認できませんでした。もう一度「セッションを停止」を選んでください。",
     stopSessionHoldFailedTitle: '停止状態を保存できませんでした',
     stopSessionHoldFailed: '次のメッセージでエージェントが再開することがあります。必要に応じてセッションを開き、メッセージ入力欄の上にある「停止したままにする」を選択してください。',
     stopSessionHoldFailedInSession: '次のメッセージでエージェントが再開することがあります。メッセージ入力欄の上にある「停止したままにする」を選択してください。',

@@ -18,7 +18,8 @@ import { readSessionOwnerMetadataView } from '@/sync/domains/session/readSession
 import { serverFetch } from '@/sync/http/client';
 import { mergeAbortSignals } from '@/utils/runtime/abortSignals';
 import { RPC_ERROR_CODES, RPC_METHODS } from '@happier-dev/protocol/rpc';
-import { StopSessionResultSchema, type StopSessionResult } from '@happier-dev/protocol/sessionStop';
+import { t } from '@/text';
+import { StopSessionResultSchema, type StopSessionResult, type StopSessionIncompleteReason } from '@happier-dev/protocol/sessionStop';
 import { readRpcRequestDisposition } from '@happier-dev/sync-client';
 import type { SessionStopOutcome } from '@happier-dev/protocol/sessions/control/contract';
 import { readSessionExplicitStopRefusal, type SessionExplicitStopRefusal, type SessionStopIntent } from '@happier-dev/protocol/sessions/metadata/sessionExplicitStopV1';
@@ -85,6 +86,12 @@ export type SessionStopStrategyOutcome =
 
 function unknownErrorMessage(error: unknown): string {
     return error instanceof Error ? error.message : 'Unknown error';
+}
+
+function incompleteStopMessage(reason: StopSessionIncompleteReason): string {
+    return reason === 'runner_signal_incomplete'
+        ? t('sessionInfo.stopSessionIncomplete')
+        : `Session stop incomplete: ${reason}`;
 }
 
 function readStrictStopSessionResult(response: unknown): StopSessionResult | null {
@@ -281,7 +288,7 @@ async function requestDaemonMachineSessionStop(params: Readonly<{
                     processFailure: strictResult.processFailure,
                 };
             }
-            return { type: 'failed', message: `Session stop incomplete: ${strictResult.reason}`,
+            return { type: 'failed', message: incompleteStopMessage(strictResult.reason),
                 failureCause: strictResult.failureCause, effectAttempted: strictResult.effectAttempted,
                 processFailure: strictResult.processFailure };
         }
@@ -557,7 +564,7 @@ export async function stopSessionUsingCanonicalStrategy(params: Readonly<{
             success: false,
             failedAt: 'session_rpc',
             reason: 'failed',
-            message: `Session stop incomplete: ${strictKillResult.reason}`,
+            message: incompleteStopMessage(strictKillResult.reason),
             failureCause: strictKillResult.failureCause,
             effectAttempted: strictKillResult.effectAttempted,
             processFailure: strictKillResult.processFailure,

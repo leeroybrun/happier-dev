@@ -12801,6 +12801,7 @@ const enSessionInfo = {
   stopSession: 'Stop Session',
   stopSessionConfirm: 'Are you sure you want to stop this session?',
   sessionStopped: "Session stopped",
+  stopSessionIncomplete: "Couldn't confirm that the Session stopped. Try Stop again.",
   stopSessionHoldFailedTitle: 'Stop wasn’t saved',
   stopSessionHoldFailed: 'The agent may start again with your next message. Open the Session if needed. Choose Keep stopped above its message box.',
   stopSessionHoldFailedInSession: 'The agent may start again with your next message. Choose Keep stopped above the message box.',

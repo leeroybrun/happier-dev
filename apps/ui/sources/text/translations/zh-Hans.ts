@@ -11600,6 +11600,7 @@ export const zhHans: TranslationStructure = {
     stopSession: "停止会话",
     stopSessionConfirm: "您确定要停止此会话吗？",
     sessionStopped: "会话已停止",
+    stopSessionIncomplete: "无法确认会话是否已停止。请再次点击“停止会话”。",
     stopSessionHoldFailedTitle: '未保存停止状态',
     stopSessionHoldFailed: '发送下一条消息可能会重新启动智能体。如有需要，请打开会话，然后在消息输入框上方选择保持停止。',
     stopSessionHoldFailedInSession: '发送下一条消息可能会重新启动智能体。请在消息输入框上方选择保持停止。',

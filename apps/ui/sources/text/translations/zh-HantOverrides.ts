@@ -9929,6 +9929,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         stopSession: '停止工作階段',
         stopSessionConfirm: '您確定要停止此工作階段嗎？',
         sessionStopped: "工作階段已停止",
+        stopSessionIncomplete: "無法確認工作階段是否已停止。請再按一次「停止工作階段」。",
         stopSessionHoldFailedTitle: '未儲存停止狀態',
         stopSessionHoldFailed: '傳送下一則訊息可能會重新啟動代理程式。如有需要，請開啟工作階段，然後在訊息輸入框上方選擇保持停止。',
         stopSessionHoldFailedInSession: '傳送下一則訊息可能會重新啟動代理程式。請在訊息輸入框上方選擇保持停止。',
