@@ -15,7 +15,7 @@ afterEach(standardCleanup);
 it('renders the missing Source repository remedy from the plugin refusal without offering a provider Git grant', async () => {
   const outcome = readPlatformInspectOutcome({ ok: false, code: 'repository_required' });
   const onOpenRecovery = vi.fn();
-  const screen = await renderScreen(<DeploymentPlatformInspectState outcome={outcome} onOpenRecovery={onOpenRecovery} />);
+  const screen = await renderScreen(<DeploymentPlatformInspectState platform="Vercel" outcome={outcome} onOpenRecovery={onOpenRecovery} />);
   const visible = screen.root.findAll(node => typeof node.type === 'string')
     .flatMap(node => node.children.filter(child => typeof child === 'string')).join(' ');
   await screen.pressByTestId('project-deployments.platform.refused.next');
@@ -32,7 +32,7 @@ it('shows the missing Source file reported by the inspection Action', async () =
   }));
   if (outcome.kind !== 'refused') throw new Error('Expected the inspection refusal');
   const onOpenRecovery = vi.fn();
-  const screen = await renderScreen(<DeploymentPlatformInspectState outcome={outcome} onOpenRecovery={onOpenRecovery} />);
+  const screen = await renderScreen(<DeploymentPlatformInspectState platform="Vercel" outcome={outcome} onOpenRecovery={onOpenRecovery} />);
   await screen.pressByTestId('project-deployments.platform.refused.next');
   expect(onOpenRecovery).toHaveBeenCalledExactlyOnceWith('source');
   expect(screen.getTextContent()).toContain('deploy/compose.yaml');
