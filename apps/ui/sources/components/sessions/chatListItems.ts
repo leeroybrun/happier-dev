@@ -305,7 +305,7 @@ export function buildChatListItems(opts: {
     workflowRunStarts?: TranscriptWorkflowRunStarts;
 }): ChatListItem[] {
     const items: ChatListItem[] = [];
-    const visibleMessageIdsList = filterVisibleTranscriptMessageIds(opts.messageIdsOldestFirst, opts.messagesById, opts.workflowRunStarts);
+    const visibleMessageIdsList = filterVisibleTranscriptMessageIds(opts.messageIdsOldestFirst, opts.messagesById, opts.workflowRunStarts, opts.pendingMessages);
     const allMessagesVisible = visibleMessageIdsList.length === opts.messageIdsOldestFirst.length;
     const visibleMessageIds = allMessagesVisible ? null : new Set(visibleMessageIdsList);
 
@@ -448,7 +448,7 @@ export function buildChatListItemsCached(opts: {
         openToolCallsGroupIndex = cursor.openToolCallsGroupIndex;
     }
 
-    const visibleMessageIdsOldestFirst = filterVisibleTranscriptMessageIds(nextIds, opts.messagesById, opts.workflowRunStarts);
+    const visibleMessageIdsOldestFirst = filterVisibleTranscriptMessageIds(nextIds, opts.messagesById, opts.workflowRunStarts, opts.pendingMessages);
     if (
         canReuse &&
         cache != null &&

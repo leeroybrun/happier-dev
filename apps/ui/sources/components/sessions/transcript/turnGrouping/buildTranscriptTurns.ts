@@ -413,7 +413,7 @@ export function buildTranscriptTurnsCached(opts: {
 }): TranscriptTurnsBuildCache {
     // Keep user anchors as turn boundaries even when Pending owns their presentation.
     // projectPendingTranscriptItems replaces their visible row after grouping.
-    const visibleMessageIdsOldestFirst = filterVisibleTranscriptMessageIds(opts.messageIdsOldestFirst, opts.messagesById, opts.workflowRunStarts);
+    const visibleMessageIdsOldestFirst = filterVisibleTranscriptMessageIds(opts.messageIdsOldestFirst, opts.messagesById, opts.workflowRunStarts, opts.pendingMessages);
     let forkBoundaryBeforeMessageIds = opts.forkBoundaryBeforeMessageIds;
     if (forkBoundaryBeforeMessageIds?.size && visibleMessageIdsOldestFirst.length < opts.messageIdsOldestFirst.length) {
         // A filtered first child event still separates its origin from the parent.

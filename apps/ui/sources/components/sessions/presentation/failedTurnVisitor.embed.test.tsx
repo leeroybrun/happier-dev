@@ -10,6 +10,7 @@ vi.mock('react-native', async () => (await import('@/dev/testkit/mocks/reactNati
 import { normalizeRawMessage } from '@happier-dev/session-core/raw';
 import type { AgentTextMessage } from '@happier-dev/session-core/messages';
 import type { SessionRuntimeIssueV1 } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
+import type { PendingMessage } from '@/sync/domains/state/storageTypes';
 import { renderScreen, standardCleanup } from '@/dev/testkit';
 import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import { installDisconnectedServerSocketBoundary } from '@/dev/testkit/harness/serverAccountConnectionHarness';
@@ -22,6 +23,8 @@ const { TranscriptFailureNotice } = await import('../transcript/events/Transcrip
 const { readRuntimeIssueMessageMeta } = await import('../transcript/events/runtimeIssueMessage');
 const { resolveTranscriptMessageDisplayText } = await import('../transcript/messageDisplayText');
 const { describeSessionLastTurnFailure } = await import('./sessionRuntimeIssuePresentation');
+const { buildChatListItemsCached } = await import('../chatListItems');
+const { buildTranscriptTurnsCached } = await import('../transcript/turnGrouping/buildTranscriptTurns');
 const previous = storage.getState();
 
 const OWNER_WORDS = 'Acme Models on studio-mac refused owner@example.test in /srv/private';
@@ -87,6 +90,28 @@ describe('a failed turn in a visitor\'s frame', () => {
     it('reads an older failure row, which has only a code, as a failed answer', () => {
         expect(resolveTranscriptMessageDisplayText({ kind: 'agent-text', id: 'a', localId: null, createdAt: 1, text: `codex turn failed: ${OWNER_WORDS}`,
             meta: { source: 'runtime', runtimeIssueCode: 'provider_error' } }).text).toBe(AGAIN);
+    });
+
+    it('shows the owner-repair queue state for the matching input and keeps a separate input rejection visible', () => {
+        const rejection = (id: string, localId: string, seq: number): AgentTextMessage => ({
+            kind: 'agent-text', id, localId: `${localId}:runtime_issue`, createdAt: seq, seq, text: id,
+            meta: { source: 'runtime', runtimeIssueV1: issues.notAccepted },
+        });
+        const messagesById = { earlier: rejection('earlier', 'other-input', 1), latest: rejection('latest', 'waiting-input', 2) };
+        const messageIdsOldestFirst = Object.keys(messagesById);
+        const waiting: PendingMessage = {
+            id: 'pending', localId: 'waiting-input', createdAt: 2, updatedAt: 2, text: 'Please continue',
+            source: 'server_pending', rawRecord: {}, pendingDeliveryStatus: 'blocked', pendingDeliveryBlockedReason: 'runtime_config_blocked',
+        };
+        const input = { messagesById, messageIdsOldestFirst, pendingMessages: [] };
+        const linear = buildChatListItemsCached({ ...input, cache: null });
+        const updated = buildChatListItemsCached({ ...input, cache: linear.cache, pendingMessages: [waiting] });
+        expect(updated.items.map(item => item.kind === 'message' ? item.messageId : item.kind)).toEqual(['earlier', 'pending-queue']);
+
+        const grouping = { ...input, groupToolCalls: true, toolCallsGroupStrategy: 'consecutive_tools' as const };
+        const grouped = buildTranscriptTurnsCached({ ...grouping, cache: null });
+        const waitingTurns = buildTranscriptTurnsCached({ ...grouping, cache: grouped, pendingMessages: [waiting] });
+        expect(waitingTurns.messageIdsOldestFirst).toEqual(['earlier']);
     });
 
     it('keeps what the Agent itself wrote', () => {

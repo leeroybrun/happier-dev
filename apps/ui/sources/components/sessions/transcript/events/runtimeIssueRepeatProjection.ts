@@ -14,6 +14,8 @@ import {
 import { createSpokenTurnRepeatReader } from './spokenTurnRepeat';
 import { isEmbedWindowContext } from '@/embed/isEmbedWindowContext';
 import { filterVisitorTranscriptMessageIds } from './visitorTranscriptRows';
+import type { PendingMessage } from '@/sync/domains/state/storageTypes';
+import { pendingDeliveryWaitsForOwnerInEmbed } from '@/components/sessions/pending/pendingMessageVisualState';
 
 export type TranscriptRuntimeIssueRepeatCountByMessageId = Readonly<
   Record<string, number>
@@ -25,6 +27,7 @@ const EMPTY_REPEAT_COUNTS: TranscriptRuntimeIssueRepeatCountByMessageId =
 type CachedTranscriptVisibilityProjection = Readonly<{
   messageIdsOldestFirst: readonly string[];
   workflowRunStarts: TranscriptWorkflowRunStarts | undefined;
+  pendingMessages: readonly PendingMessage[] | undefined;
   visible: string[];
   counts: TranscriptRuntimeIssueRepeatCountByMessageId;
 }>;
@@ -98,17 +101,34 @@ function resolveTranscriptVisibilityProjection(
   messageIdsOldestFirst: readonly string[],
   messagesById: Readonly<Record<string, Message>>,
   workflowRunStarts?: TranscriptWorkflowRunStarts,
+  pendingMessages?: readonly PendingMessage[] | null,
 ): CachedTranscriptVisibilityProjection {
+  const embed = isEmbedWindowContext();
+  const visitorPending = embed && pendingMessages?.length ? pendingMessages : undefined;
   const cached = visibilityProjectionCacheByMessages.get(messagesById);
   if (
     cached
     && cached.messageIdsOldestFirst === messageIdsOldestFirst
     && cached.workflowRunStarts === workflowRunStarts
+    && cached.pendingMessages === visitorPending
   ) {
     return cached;
   }
   // A visitor's frame starts from the rows a visitor may read.
-  const readableIds = isEmbedWindowContext() ? filterVisitorTranscriptMessageIds(messageIdsOldestFirst, messagesById) : messageIdsOldestFirst;
+  const readableIds = embed ? filterVisitorTranscriptMessageIds(messageIdsOldestFirst, messagesById) : messageIdsOldestFirst;
+  let waitingDiagnosticLocalIds: Set<string> | undefined;
+  for (const pending of visitorPending ?? []) {
+    if (pending.localId && pending.pendingDeliveryStatus === 'blocked' && pendingDeliveryWaitsForOwnerInEmbed(pending)) {
+      // The runtime failure projector persists input-rejected diagnostics under this input-local ID.
+      (waitingDiagnosticLocalIds ??= new Set()).add(`${pending.localId}:runtime_issue`);
+    }
+  }
+  const candidateIds = waitingDiagnosticLocalIds ? readableIds.filter(id => {
+    const message = messagesById[id];
+    return message?.kind !== 'agent-text' || !message.localId
+      || !waitingDiagnosticLocalIds.has(message.localId)
+      || readRuntimeIssueMessageMeta(message.meta)?.inputRejected !== true;
+  }) : readableIds;
 
   let hasContextCompactionLifecycle = false;
   let hidden: Set<string> | null = null;
@@ -118,8 +138,8 @@ function resolveTranscriptVisibilityProjection(
   let runLength = 0;
   const readSpokenTurnRepeat = createSpokenTurnRepeatReader();
 
-  for (let index = 0; index < readableIds.length; index += 1) {
-    const messageId = readableIds[index]!;
+  for (let index = 0; index < candidateIds.length; index += 1) {
+    const messageId = candidateIds[index]!;
     const message = messagesById[messageId];
     if (message && readContextCompactionLifecycleId(message) !== null) {
       hasContextCompactionLifecycle = true;
@@ -148,7 +168,7 @@ function resolveTranscriptVisibilityProjection(
   let resolvedCounts: TranscriptRuntimeIssueRepeatCountByMessageId;
   if (hasContextCompactionLifecycle) {
     const compactionVisible = filterVisibleContextCompactionLifecycleMessageIds(
-      readableIds,
+      candidateIds,
       messagesById,
     );
     const runs = collectHiddenTranscriptRows(compactionVisible, messagesById, workflowRunStarts);
@@ -158,14 +178,15 @@ function resolveTranscriptVisibilityProjection(
     resolvedCounts = runs?.counts ?? EMPTY_REPEAT_COUNTS;
   } else {
     visible = hidden
-      ? readableIds.filter((messageId) => !hidden!.has(messageId))
-      : readableIds.slice();
+      ? candidateIds.filter((messageId) => !hidden!.has(messageId))
+      : candidateIds.slice();
     resolvedCounts = counts ?? EMPTY_REPEAT_COUNTS;
   }
 
   const projection: CachedTranscriptVisibilityProjection = {
     messageIdsOldestFirst,
     workflowRunStarts,
+    pendingMessages: visitorPending,
     visible,
     counts: resolvedCounts,
   };
@@ -178,11 +199,13 @@ export function filterVisibleTranscriptMessageIds(
   messageIdsOldestFirst: readonly string[],
   messagesById: Readonly<Record<string, Message>>,
   workflowRunStarts?: TranscriptWorkflowRunStarts,
+  pendingMessages?: readonly PendingMessage[] | null,
 ): string[] {
   return resolveTranscriptVisibilityProjection(
     messageIdsOldestFirst,
     messagesById,
     workflowRunStarts,
+    pendingMessages,
   ).visible;
 }
 
@@ -192,20 +215,14 @@ export function resolveTranscriptRuntimeIssueRepeatCountByMessageId(
     messageIdsOldestFirst: readonly string[];
     messagesById: Readonly<Record<string, Message>>;
     workflowRunStarts?: TranscriptWorkflowRunStarts;
+    pendingMessages?: readonly PendingMessage[];
   }>,
 ): TranscriptRuntimeIssueRepeatCountByMessageId {
-  const cached = visibilityProjectionCacheByMessages.get(input.messagesById);
-  if (
-    cached
-    && cached.messageIdsOldestFirst === input.messageIdsOldestFirst
-    && cached.workflowRunStarts === input.workflowRunStarts
-  ) {
-    return cached.counts;
-  }
   return resolveTranscriptVisibilityProjection(
     input.messageIdsOldestFirst,
     input.messagesById,
     input.workflowRunStarts,
+    input.pendingMessages,
   ).counts;
 }
 

@@ -41,6 +41,7 @@ import {
     resolveTranscriptHostWakeCountByMessageId,
 } from '@/components/sessions/transcript/events/transcriptEventEmphasis';
 import { resolveTranscriptRuntimeIssueRepeatCountByMessageId } from '@/components/sessions/transcript/events/runtimeIssueRepeatProjection';
+import { isEmbedWindowContext } from '@/embed/isEmbedWindowContext';
 import type { Message } from "@happier-dev/session-core/messages";
 import { isRecoveredHistoryTranscriptObservation } from "@happier-dev/session-core/messages";
 import { readExternalSessionOperationPresentationFromMetadata } from '@/components/sessions/transcript/items/externalSessionOperationMetadata';
@@ -365,13 +366,15 @@ export function useChatListRootState(props: ChatListProps) {
         hostWakeCounts,
         hostWakeCountsSignature,
     );
+    const visitorPendingMessages = isEmbedWindowContext() ? pendingMessages : undefined;
     const runtimeIssueRepeatCounts = React.useMemo(() => (
         resolveTranscriptRuntimeIssueRepeatCountByMessageId({
             messageIdsOldestFirst,
             messagesById,
             workflowRunStarts,
+            pendingMessages: visitorPendingMessages,
         })
-    ), [messageIdsOldestFirst, messagesById, workflowRunStarts]);
+    ), [messageIdsOldestFirst, messagesById, workflowRunStarts, visitorPendingMessages]);
     const runtimeIssueRepeatCountsSignature = React.useMemo(
         () => buildNumericRecordSignature(runtimeIssueRepeatCounts),
         [runtimeIssueRepeatCounts],
