@@ -1552,6 +1552,7 @@ function WorkflowEditorHostScreenReady(props: Readonly<{
         onRun: (inputs, roleOverrides, visibleTeamId, directory) => { void startRun(inputs, roleOverrides, visibleTeamId, directory); },
         onCancel: dismissInputSheet,
         pending: planPending || runNow.isPending(pendingRunId ?? ''),
+        pendingApproval: runNow.pendingApproval,
         pendingStop: runNow.pendingStop,
         pendingComputer: runNow.pendingComputer,
         reconciling: runNow.stateFor(pendingRunId ?? '') === 'reconciling',

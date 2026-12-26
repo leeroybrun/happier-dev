@@ -210,6 +210,7 @@ function CatalogDefinition(props: Readonly<{ plugin: WorkflowPluginSourceV1 | Bu
         onStartPlacementRecovered: runNow.clearRefusal,
         onRun: (inputs, overrides, _visibleTeamId, directory) => { void admit(inputs, overrides, directory); }, onCancel: () => { runNow.clearRefusal(); setOpen(false); },
         pending: runNow.isPending(runNow.pendingRunId ?? ''),
+        pendingApproval: runNow.pendingApproval,
         pendingStop: runNow.pendingStop,
         pendingComputer: runNow.pendingComputer,
         startProblem: runNow.refusal,

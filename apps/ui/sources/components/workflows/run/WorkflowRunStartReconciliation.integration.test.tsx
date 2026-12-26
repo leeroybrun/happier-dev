@@ -31,7 +31,7 @@ import type { NewSessionSimplePanelProps } from '@/components/sessions/new/compo
 installDisconnectedServerSocketBoundary();
 const { useNewSessionWorkflowStart } = await import('@/components/sessions/new/hooks/useNewSessionWorkflowStart');
 const { createNewSessionPromptStore } = await import('@/components/sessions/new/hooks/screenModel/newSessionPromptStore');
-const { ModalProvider, useModal } = await import('@/modal/ModalProvider');
+const { Modal, ModalProvider, useModal } = await import('@/modal/ModalProvider');
 const { useWorkflowRunNowController } = await import('./useWorkflowRunNowController');
 const { useWorkflowInlineRunControls } = await import('./useWorkflowInlineRunControls');
 const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
@@ -64,7 +64,7 @@ afterEach(async () => {
     vi.unstubAllGlobals();
 });
 
-async function harness(outcome: 'approval' | 'admitted' | 'not-sent' | 'unknown' | 'delayed' | 'refused' | 'admission-unavailable' | 'not-admitted' | 'stop-before-issue' | 'stop-after-issue' | 'stop-unreachable', holdFirstMissingRead = false, anotherRound = false, inlineRound = false, newSession = false, inlineReplay = false) {
+async function harness(outcome: 'approval' | 'approval_canceled' | 'approval_rejected' | 'admitted' | 'not-sent' | 'unknown' | 'delayed' | 'refused' | 'admission-unavailable' | 'not-admitted' | 'stop-before-issue' | 'stop-after-issue' | 'stop-unreachable', holdFirstMissingRead = false, anotherRound = false, inlineRound = false, newSession = false, inlineReplay = false) {
     vi.stubGlobal('React', React);
     installShippedNativeFrameScheduler();
     await loadSyncSingletonForTests();
@@ -208,6 +208,9 @@ async function harness(outcome: 'approval' | 'admitted' | 'not-sent' | 'unknown'
         if (currentOutcome === 'approval') {
             return { kind: 'approval_request_created', artifactId: 'repository-start-approval', actionId: 'workflow.run.start' };
         }
+        if (currentOutcome === 'approval_canceled' || currentOutcome === 'approval_rejected') {
+            return { ok: false, errorCode: currentOutcome, error: currentOutcome };
+        }
         if (currentOutcome === 'refused') return { ok: false, errorCode: 'content_unavailable', error: 'content_unavailable',
             details: { reason: 'account_role_overrides_unavailable' } };
         if (currentOutcome === 'not-sent') return { ok: false, errorCode: 'target_unavailable', error: 'offline before dispatch' };
@@ -245,6 +248,7 @@ async function harness(outcome: 'approval' | 'admitted' | 'not-sent' | 'unknown'
             pending={state === 'submitting' || state === 'reconciling'}
             reconciling={state === 'reconciling'}
             startProblem={start.refusal}
+            pendingApproval={start.pendingApproval}
             pendingStop={start.pendingStop}
             onRun={() => { pending = inlineReplay ? inline.runAgain?.() : inlineRound ? inline.anotherRound?.()
                 : controller.runNow({ ...startInput, project: context.externalActionTarget.project, refusal: 'inline' }).then(result => { if (result) opened(result); }); }} />;
@@ -305,6 +309,45 @@ it('opens the returned approval without treating it as a Run admission', async (
     expect(h.readState()).toBe('submitting');
     expect(h.opened).not.toHaveBeenCalled();
     expect(h.counts()).toMatchObject({ dispatches: 1, admissions: 0 });
+});
+
+it('lets the requester reopen the exact pending Start after closing the review', async () => {
+    const h = await harness('approval');
+    await h.screen.pressByTestIdAsync('workflow-run-inputs-run');
+    const review = () => h.readModals().find(modal => modal.visible && modal.chrome?.testID === 'approvals.in-place.modal');
+    await vi.waitFor(() => expect(review()).toBeDefined());
+    const first = review()!;
+    await act(async () => {
+        first.onRequestClose?.();
+        Modal.hide(first.id);
+    });
+    await vi.waitFor(() => expect(h.screen.findByTestId('workflow-run-inputs-approval.open')).not.toBeNull());
+    expect(h.screen.findByTestId('workflow-run-inputs-run')?.props.disabled).toBe(true);
+    await h.screen.pressByTestIdAsync('workflow-run-inputs-approval.open');
+    await vi.waitFor(() => {
+        expect(review()).toBeDefined();
+        expect(review()?.id).not.toBe(first.id);
+        expect(review()?.props).toMatchObject({ artifactId: 'repository-start-approval' });
+    });
+    expect(h.screen.findByTestId('workflow-run-inputs-approval.open')).toBeNull();
+    expect(h.counts()).toMatchObject({ dispatches: 1, admissions: 0 });
+});
+
+it.each(['approval_canceled', 'approval_rejected'] as const)('settles %s without a technical failure and enables a fresh Start', async (outcome) => {
+    const h = await harness(outcome);
+    await h.screen.pressByTestIdAsync('workflow-run-inputs-run');
+    await act(async () => { await h.pending(); });
+    expect(h.screen.findByTestId('workflow-run-inputs-start-problem-details')).toBeNull();
+    if (outcome === 'approval_canceled') {
+        expect(h.screen.findByTestId('workflow-run-inputs-reason-text')).toBeNull();
+    } else {
+        expect(h.screen.findByTestId('workflow-run-inputs-reason-text')?.props.children)
+            .toBe('approvals.status.rejected');
+    }
+    expect(h.screen.findByTestId('workflow-run-inputs-run')?.props.disabled).toBe(false);
+    await h.screen.pressByTestIdAsync('workflow-run-inputs-run');
+    await act(async () => { await h.pending(); });
+    expect(h.counts()).toMatchObject({ dispatches: 2, admissions: 0 });
 });
 
 describe('Stop while Run now waits for admission', () => {

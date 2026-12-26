@@ -354,6 +354,7 @@ export function useNewSessionWorkflowStart(params: Readonly<{
             || !targetIsCurrent || workflowDecision?.state !== 'enabled'}
         startNeedsFolder={!selection.repositoryProject && !props.managedMachineDraft?.selection && Boolean(props.selectedMachineId) && !props.selectedPath}
         pending={managedBusy || runNow.isPending(pendingRunId.current ?? '')}
+        pendingApproval={runNow.pendingApproval}
         pendingStop={runNow.pendingStop}
         reconciling={runNow.stateFor(pendingRunId.current ?? '') === 'reconciling'}
         // A creation's failure is said once, by the run above the composer.

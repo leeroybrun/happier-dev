@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { isActionOutcomeUnknownErrorCodeV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
+import { isActionApprovalDeclinedErrorCode, isActionOutcomeUnknownErrorCodeV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { WorkflowRunStartRequestV1Schema, WorkflowRunStartResultV1Schema, WorkflowRunGetResultV1Schema, type WorkflowRunStartRequestV1, type WorkflowRunStartResultV1 } from '@happier-dev/protocol/workflows/actionsV1';
 import { resolveWorkflowProjectTargetMachineV1, type WorkflowProjectTargetV1, type WorkflowRunsOnTargetV1 } from '@happier-dev/protocol/workflows/workflowWorkspaceV1';
 import type { ManagedAcquireRunStartV1 } from '@happier-dev/protocol/machines/managed/agentStartV1';
@@ -13,6 +13,12 @@ import {
     resolveWorkflowProblemPresentation,
     type WorkflowProblemPresentation,
 } from '@/components/workflows/presentation/workflowProblemPresentation';
+import { useInPlaceApprovalReview } from '@/components/approvals/ApprovalReviewInPlace';
+import type { DeferredActionReview } from '@/components/approvals/executeWithInPlaceApprovalReview';
+import { useDestinationFocusSignal } from '@/components/appShell/workspace/destinationInstanceContext';
+import { useLayoutPresentationSignal } from '@/components/ui/presentation/PluginSurfaceFocusEligibility';
+import { useApprovalAnswerInFlight } from '@/sync/domains/artifacts/approvalsDecidingHere';
+import { isAppAttended } from '@/utils/runtime/isRuntimeActive';
 import { publishPresentationNotice } from '@/components/sessions/presentation/presentationNotices';
 import { createWorkflowRunDetailActions } from '@/sync/domains/workflows/workflowRunDetailActions';
 import { Modal } from '@/modal';
@@ -117,7 +123,15 @@ export type WorkflowPendingRunStop = Readonly<{
     cancel: () => void;
 }>;
 
+export type WorkflowPendingRunApproval = Readonly<{
+    waiting: boolean;
+    cancelling: boolean;
+    reopen: () => void;
+    cancel: () => void;
+}>;
+
 export type WorkflowRunNowController = Readonly<{
+    pendingApproval: WorkflowPendingRunApproval | null;
     pendingStop: WorkflowPendingRunStop | null;
     /** This start surface's pending admission, not an admitted Run's lifecycle. */
     pendingRunId: string | null;
@@ -238,6 +252,7 @@ type PendingAdmission = {
     request: PreparedWorkflowRunNowRequest | null;
     unresolved: boolean;
     computer?: WorkflowRunPendingComputer;
+    approval?: DeferredActionReview;
     stop?: {
         abort: AbortController;
         issued: boolean;
@@ -430,6 +445,7 @@ async function readAdmittedWorkflowRun(
 async function startWorkflowRun(
     request: PreparedWorkflowRunNowRequest,
     accountLifetime: ActiveServerAccountScopeLifetime,
+    reviewDeferredApproval: (review: DeferredActionReview) => void,
     stop?: PendingAdmission['stop'],
 ): Promise<WorkflowRunStartResultV1> {
     // Dispatch and failure mapping stay at the one shared workflow Action seam.
@@ -438,7 +454,7 @@ async function startWorkflowRun(
             actionId: 'workflow.run.start',
             input: request.input,
             parseResult: parseWorkflowRunStartResult,
-            reviewDeferredApproval: true,
+            reviewDeferredApproval,
             fallbackMessage: 'Workflow run request failed',
             accountLifetime,
             ...(request.confirmed === true ? { confirmed: true } : {}),
@@ -467,6 +483,7 @@ function unresolvedAdmission(): WorkflowActionError {
 async function reconcileWorkflowRunStart(
     request: PreparedWorkflowRunNowRequest,
     lifetime: ActiveServerAccountScopeLifetime,
+    reviewDeferredApproval: (review: DeferredActionReview) => void,
     stop?: PendingAdmission['stop'],
 ): Promise<WorkflowRunStartResultV1> {
     try {
@@ -485,8 +502,11 @@ async function reconcileWorkflowRunStart(
     // If this exchange is also unconfirmed, return control with the retained
     // identity rather than waiting forever for a feed event that may never exist.
     if (stop?.requested) throw unresolvedAdmission();
-    try { return await startWorkflowRun(request, lifetime, stop); }
-    catch { throw unresolvedAdmission(); }
+    try { return await startWorkflowRun(request, lifetime, reviewDeferredApproval, stop); }
+    catch (error) {
+        if (error instanceof WorkflowActionError && isActionApprovalDeclinedErrorCode(error.rawCode)) throw error;
+        throw unresolvedAdmission();
+    }
 }
 
 async function cancelAdmittedWorkflowRun(
@@ -531,6 +551,31 @@ export function useWorkflowRunNowController(
     const pendingAdmission = state.byIntent.get(key)?.admission;
     const pendingRunId = pendingAdmission?.runId ?? null;
     const pendingComputer = pendingAdmission?.computer ?? null;
+    const approval = pendingAdmission?.approval;
+    const focus = useDestinationFocusSignal();
+    const presentation = useLayoutPresentationSignal();
+    const mounted = React.useRef(false);
+    React.useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; };
+    }, []);
+    const inFront = React.useCallback(() => mounted.current && focus.get() && presentation.get() && isAppAttended(), [focus, presentation]);
+    const presented = React.useSyncExternalStore(presentation.subscribe, presentation.get, presentation.get);
+    const focused = React.useSyncExternalStore(focus.subscribe, focus.get, focus.get);
+    const { waiting, reopen } = useInPlaceApprovalReview({
+        approvalId: approval?.artifactId ?? null,
+        approvalPending: Boolean(approval && presented && focused),
+        serverId: approval?.serverId ?? null,
+    });
+    const answer = useApprovalAnswerInFlight(approval?.artifactId ?? '');
+    const pendingApproval = React.useMemo((): WorkflowPendingRunApproval | null => approval ? {
+        waiting, reopen, cancelling: answer === 'cancel',
+        cancel: () => {
+            void approval.cancel().catch(error => {
+                if (lifetime?.isCurrent() && mounted.current) reportWorkflowStopFailure(pendingRunId ?? approval.artifactId, error);
+            });
+        },
+    } : null, [answer, approval, lifetime, pendingRunId, reopen, waiting]);
     const command = useTransientCommandAcknowledgement<WorkflowRunStartResultV1 | null>('workflow.runNow', lifetime, pendingRunId);
     const clearRefusal = React.useCallback(() => {
         if (state.refusals.delete(key)) state.publish(key);
@@ -558,7 +603,7 @@ export function useWorkflowRunNowController(
         ?? (showRetainedUncertainty ? resolveWorkflowProblemPresentation(unresolvedAdmission()) : null),
     [recordedRefusal, showRetainedUncertainty]);
 
-    const stop = pendingAdmission?.stop;
+    const stop = approval ? undefined : pendingAdmission?.stop;
     const stopPending = stop?.requested === true && (stop.retrying
         || command.stateFor(pendingRunId ?? '') === 'submitting'
         || command.stateFor(pendingRunId ?? '') === 'reconciling');
@@ -599,6 +644,7 @@ export function useWorkflowRunNowController(
 
     return React.useMemo(() => ({
         pendingRunId,
+        pendingApproval,
         pendingStop,
         pendingComputer,
         retainedRequest,
@@ -642,6 +688,13 @@ export function useWorkflowRunNowController(
             const canPresentRefusal = () => requestLifetime.isCurrent()
                 && request.isInvocationCurrent?.() !== false
                 && requestState.byIntent.get(key)?.admission === admission;
+            let waitedForApproval = false;
+            const onApprovalPending = (review: DeferredActionReview) => {
+                waitedForApproval = true;
+                admission.approval = review;
+                admission.unresolved = false;
+                requestState.publish(key);
+            };
             let didSubmit = false;
             let accepted = false;
             let submitted: PreparedWorkflowRunNowRequest | null = null;
@@ -681,7 +734,7 @@ export function useWorkflowRunNowController(
                     }
                     syncReliabilityTelemetry.record('ui.workflowRun.dispatch', { runId: submitted.input.runId });
                     let result: WorkflowRunStartResultV1;
-                    try { result = await startWorkflowRun(submitted, requestLifetime, admission.stop); }
+                    try { result = await startWorkflowRun(submitted, requestLifetime, onApprovalPending, admission.stop); }
                     catch (error) {
                         if (admission.stop?.requested && !admission.stop.issued && !admission.unresolved) return null;
                         if (isUnknownWorkflowStartError(error) || (admission.stop?.requested && isUnparsedStartResponseError(error))) {
@@ -708,11 +761,11 @@ export function useWorkflowRunNowController(
                         admission.unresolved = true;
                         if (submitted === null) throw unresolvedAdmission();
                         try {
-                            const result = await reconcileWorkflowRunStart(submitted, lifetime, admission.stop);
+                            const result = await reconcileWorkflowRunStart(submitted, lifetime, onApprovalPending, admission.stop);
                             return await settleStart(result);
                         }
                         catch (error) {
-                            if (!admission.stop?.requested && canPresentRefusal() && requestState.byRunId.get(runId) === admission) {
+                            if (admission.unresolved && !admission.stop?.requested && canPresentRefusal() && requestState.byRunId.get(runId) === admission) {
                                 requestState.refusals.set(key, resolveWorkflowProblemPresentation(unresolvedAdmission()));
                                 requestState.publish(key);
                             }
@@ -737,6 +790,7 @@ export function useWorkflowRunNowController(
                     : {}),
                 onError: async (error) => {
                     if (!canPresentRefusal()) return;
+                    if (error instanceof WorkflowActionError && (error.rawCode === 'approval_canceled' || error.rawCode === 'cancelled')) return;
                     if (admission.stop?.requested) {
                         reportWorkflowStopFailure(runId, error);
                         return;
@@ -770,6 +824,10 @@ export function useWorkflowRunNowController(
                 },
             });
             const state = command.stateFor(runId);
+            if (waitedForApproval) {
+                delete admission.approval;
+                requestState.publish(key);
+            }
             if (!admission.stop?.requested && canPresentRefusal() && admission.unresolved && state === 'idle' && requestState.byRunId.get(runId) === admission
                 && requestState.refusals.get(key)?.code !== 'workflow_outcome_unresolved') {
                 requestState.refusals.set(key, resolveWorkflowProblemPresentation(unresolvedAdmission()));
@@ -782,7 +840,7 @@ export function useWorkflowRunNowController(
             } else if (admission.stop?.requested) {
                 requestState.publish(key);
             }
-            return result;
+            return waitedForApproval && !inFront() ? null : result;
         },
-    }), [accountLifetime, clearRefusal, command, intentKey, key, lifetime, pendingComputer, pendingRunId, pendingStop, refusal, retainedRequest, state]);
+    }), [accountLifetime, clearRefusal, command, inFront, intentKey, key, lifetime, pendingApproval, pendingComputer, pendingRunId, pendingStop, refusal, retainedRequest, state]);
 }

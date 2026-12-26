@@ -1,21 +1,31 @@
-import type { ActionId } from '@happier-dev/protocol/actions/actionIds';
+import { APPROVAL_REQUEST_DECIDE_ACTION_ID_V1, type ActionId } from '@happier-dev/protocol/actions/actionIds';
 import { ActionApprovalRequestCreatedResultSchema, isActionApprovalDeclinedErrorCode, type ActionExecuteResult } from '@happier-dev/protocol/actions/actionExecutionResult';
 
 import { Modal } from '@/modal';
 import type { ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAccountScope';
 import { captureLazyActionAccountContext } from '@/sync/ops/actions/actionAccountContext';
 import { createFrontDoorActionExecute } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
+import { decideApprovalHere } from '@/sync/domains/artifacts/approvalsDecidingHere';
+import { publishHomeAccountChange } from '@/sync/runtime/orchestration/homeAccountChange';
+import { requireActionSuccess } from '@/sync/ops/actions/actionResult';
 import { mergeAbortSignals } from '@/utils/runtime/abortSignals';
 
 import { showApprovalReview } from './ApprovalReviewInPlace';
 import { waitForDeferredActionResult } from './observeActionApprovalContinuation';
 
-/** Present the exact approval receipt returned to a native press and consume its recorded result. */
+export type DeferredActionReview = Readonly<{
+    artifactId: string;
+    serverId: string;
+    cancel(): Promise<boolean>;
+}>;
+
+/** Retain the exact approval returned to a native press and consume its recorded result. */
 export async function reviewDeferredActionInPlace(input: Readonly<{
     result: ActionExecuteResult;
     actionId: ActionId;
     lifetime: ServerAccountScopeLifetime;
     signal?: AbortSignal;
+    onPending(review: DeferredActionReview): void;
 }>): Promise<ActionExecuteResult> {
     if (!input.result.ok) return input.result;
     const pending = ActionApprovalRequestCreatedResultSchema.safeParse(input.result.result);
@@ -24,28 +34,29 @@ export async function reviewDeferredActionInPlace(input: Readonly<{
         return { ok: false, errorCode: 'approval_binding_mismatch', error: 'approval_binding_mismatch' };
     }
     const { scope } = input.lifetime;
-    const artifactId = pending.data.artifactId;
-    let modalId: string | null = null;
-    const dismiss = () => {
-        if (modalId !== null) Modal.hide(modalId);
-        modalId = null;
-    };
-    if (input.lifetime.isCurrent() && !input.signal?.aborted && Modal.hasProvider()) {
-        // Closing the card leaves the durable request available in the Inbox.
-        modalId = showApprovalReview({ artifactId, serverId: scope.serverId, onDismissed: dismiss });
-    }
-    try {
-        return await waitForDeferredActionResult({
-            ...input,
-            fetchArtifact: async (id, signal) => {
-                const account = await captureLazyActionAccountContext(scope.serverId, signal, undefined, scope);
-                try { return await account.fetchArtifact(id, { signal, prepareRecipientKeys: false }); }
-                finally { account.dispose(); }
-            },
+    const { artifactId } = pending.data;
+    if (input.lifetime.isCurrent() && !input.signal?.aborted) {
+        input.onPending({
+            artifactId, serverId: scope.serverId,
+            cancel: () => decideApprovalHere(artifactId, 'cancel', async () => {
+                if (!input.lifetime.isCurrent()) return false;
+                const result = await createFrontDoorActionExecute()(APPROVAL_REQUEST_DECIDE_ACTION_ID_V1,
+                    { artifactId, decision: 'cancel' },
+                    { surface: 'ui', serverId: scope.serverId, expectedAccountId: scope.accountId });
+                requireActionSuccess(result);
+                publishHomeAccountChange(scope.serverId, [artifactId], { changeKinds: ['artifact'] });
+                return true;
+            }),
         });
-    } finally {
-        dismiss();
     }
+    return await waitForDeferredActionResult({
+        ...input,
+        fetchArtifact: async (id, signal) => {
+            const account = await captureLazyActionAccountContext(scope.serverId, signal, undefined, scope);
+            try { return await account.fetchArtifact(id, { signal, prepareRecipientKeys: false }); }
+            finally { account.dispose(); }
+        },
+    });
 }
 
 /** A runtime-owned UI invocation uses the same review as mounted Action controls. */

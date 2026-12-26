@@ -2606,6 +2606,7 @@ function WorkflowRunBody(props: Readonly<{ runId?: string; occurrenceDetails?: (
             onRun: (inputs) => { void admitRunAgain(inputs); },
             onCancel: () => setRunAgainInputOpen(false),
             pending: runAgainPending,
+            pendingApproval: runNow.pendingApproval,
             pendingStop: runNow.pendingStop,
             pendingComputer: runNow.pendingComputer,
             reconciling: runAgainState === 'reconciling',

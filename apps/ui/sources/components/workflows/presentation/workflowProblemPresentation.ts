@@ -32,6 +32,7 @@ import { formatExactTurnAutomationError } from '@/components/automations/automat
 import { ExternalActionHttpErrorSchema } from '@happier-dev/protocol/actions/externalActionHttpError';
 import { presentSessionStartupFailureCause } from '@/components/sessions/presentation/sessionRuntimeIssuePresentation';
 import { isActionTurnedOffErrorCode, SAVED_CONTENT_AUTHORSHIP_REQUIRED } from '@happier-dev/protocol/actions/actionExecutionResult';
+import { formatApprovalDecisionFailureLabel } from '@/components/approvals/approvalStatusLabel';
 import { readOtherPersonRefusalForViewV1 } from '@happier-dev/protocol/actions/actionRequestAttributionV1';
 import { readWorkflowStepRefusedNameV1 } from '@happier-dev/protocol/workflows/workflowRunSignInsV1';
 import { WORKFLOW_TRIGGER_TARGET_SAVE_REQUIRED_V1 } from '@happier-dev/protocol/workflows/triggers/triggerTargetV1';
@@ -311,6 +312,12 @@ export function resolveWorkflowProblemPresentation(
     scope?: 'run' | 'start',
     target?: Readonly<{ machineName?: string | null }>,
 ): WorkflowProblemPresentation {
+    if (error instanceof WorkflowActionError && error.rawCode === 'approval_rejected') {
+        return {
+            ...present(null, { ...GENERIC_SHAPE, repair: 'none', accessibilitySemantics: 'status' }),
+            message: formatApprovalDecisionFailureLabel(error.rawCode) ?? t('approvals.status.rejected'),
+        };
+    }
     const problem = resolveWorkflowProblemCopy(error, scope);
     const actionFailure = error instanceof WorkflowActionError ? error.actionFailure : undefined;
     const refusedAtAuthorization = actionFailure?.failureCause?.phase === 'execution_authorization';

@@ -114,7 +114,9 @@ import { WorkflowRefusalMachineLink } from './WorkflowRefusalMachineLink';
 import { WorkflowStartDetailsLead } from './WorkflowStartDetailsLead';
 import type { WorkflowRunPendingComputer } from './resolveWorkflowRunPresetMachine';
 import { WorkflowPendingRunStopButton, WorkflowStartingLine } from './WorkflowStartingLine';
-import type { WorkflowPendingRunStop } from './useWorkflowRunNowController';
+import { ActionApprovalPendingNotice } from '@/components/approvals/ActionApprovalPendingNotice';
+import { SectionActionButton } from '@/components/ui/lists/SectionActionButton';
+import type { WorkflowPendingRunApproval, WorkflowPendingRunStop } from './useWorkflowRunNowController';
 import { isReviewerChoiceInput, useReviewerInputOptions } from './reviewerInputOptions';
 import { readWorkflowReviewCompositionInputs, WorkflowReviewCompositionControl } from './WorkflowReviewCompositionControl';
 import {
@@ -251,13 +253,15 @@ export type WorkflowRunComposerProps = Readonly<{
   pending?: boolean;
   /** The cloud computer a pending start waits for (`WorkflowRunNowController.pendingComputer`). */
   pendingComputer?: WorkflowRunPendingComputer | null;
+  pendingApproval?: WorkflowPendingRunApproval | null;
   pendingStop?: WorkflowPendingRunStop | null;
   /** Admission is unresolved after a lost reply, rather than refused. */
   reconciling?: boolean;
   /**
    * Why the last Start was refused, from the canonical Workflow problem owner.
    */
-  startProblem?: Pick<WorkflowProblemPresentation, 'message' | 'technicalDetails' | 'startRecovery' | 'machineLink'> | null;
+  startProblem?: (Pick<WorkflowProblemPresentation, 'message' | 'technicalDetails' | 'startRecovery' | 'machineLink'>
+    & Partial<Pick<WorkflowProblemPresentation, 'accessibilitySemantics'>>) | null;
   startDisabled?: boolean;
   /** No folder is chosen where this start needs one: said in the readiness line, beside a missing input or Team. */
   startNeedsFolder?: boolean;
@@ -1118,8 +1122,8 @@ export function WorkflowRunComposer(
         shortcutCommandId="workflow.run"
         leading={<Icon name={retained?.unresolved === true ? 'arrow-clockwise' : 'play'}
           size={ICON_SIZE.xs} color={disabled ? theme.colors.text.tertiary : theme.colors.button.primary.tint} />}
-        disabled={disabled && props.pending !== true}
-        loading={props.pending}
+        disabled={props.pendingApproval != null || (disabled && props.pending !== true)}
+        loading={props.pending && props.pendingApproval == null}
         accessibilityHint={reason ?? visibilityHint}
         onPress={submit}
       />
@@ -1254,7 +1258,9 @@ export function WorkflowRunComposer(
                 style={styles.readiness}
                 {...(readinessOnly
                   ? {}
-                  : { accessibilityRole: 'alert' as const })}
+                  : props.startProblem?.accessibilitySemantics === 'status'
+                    ? { accessibilityLiveRegion: 'polite' as const }
+                    : { accessibilityRole: 'alert' as const })}
               >
                 {neededMarked ? (
                   <Icon
@@ -1270,7 +1276,9 @@ export function WorkflowRunComposer(
                       ? styles.readinessText
                       : readinessOnly
                         ? styles.secondary
-                        : styles.required
+                        : props.startProblem?.accessibilitySemantics === 'status'
+                          ? styles.secondary
+                          : styles.required
                   }
                 >
                   {reason}
@@ -1293,7 +1301,24 @@ export function WorkflowRunComposer(
                 {t('workflows.start.stillStarting')}
               </Text>
             ) : null}
-            {props.pending && !props.reconciling ? (
+            {props.pendingApproval ? (
+              props.pendingApproval.waiting ? (
+                <View style={styles.readiness}>
+                  <ActionApprovalPendingNotice
+                    testID={`${prefix}-approval`}
+                    presentation="line"
+                    message={t('approvals.waitingForYou')}
+                    onOpenApproval={props.pendingApproval.reopen}
+                  />
+                  <SectionActionButton
+                    testID={`${prefix}-approval-cancel`}
+                    title={t('approvals.cancelRequest')}
+                    loading={props.pendingApproval.cancelling}
+                    onPress={props.pendingApproval.cancel}
+                  />
+                </View>
+              ) : null
+            ) : props.pending && !props.reconciling ? (
               <WorkflowStartingLine
                 testID={`${prefix}-starting`}
                 style={styles.secondary}

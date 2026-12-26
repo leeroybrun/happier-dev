@@ -11,6 +11,7 @@ import type { ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAcco
 import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
 
 import { WorkflowActionError } from './workflowActionError';
+import type { DeferredActionReview } from '@/components/approvals/executeWithInPlaceApprovalReview';
 import type { WorkflowTriggerArmingPreset } from './triggerArmingCustody';
 
 /**
@@ -72,8 +73,8 @@ export async function callWorkflowAction<TResult>(params: Readonly<{
     execute?: WorkflowActionExecute;
     /** A designed confirmation approved this exact input. */
     confirmed?: true;
-    /** Present and settle a deferred approval for this native invocation before parsing its output. */
-    reviewDeferredApproval?: true;
+    /** Expose the exact deferred approval while this native invocation awaits its result. */
+    reviewDeferredApproval?: (review: DeferredActionReview) => void;
     /** Used only for the fallback message when the owner returned none. */
     fallbackMessage?: string;
 }> & WorkflowActionOperation): Promise<TResult> {
@@ -112,6 +113,7 @@ export async function callWorkflowAction<TResult>(params: Readonly<{
     const result = params.reviewDeferredApproval && surface === 'ui' && activeLifetime && dispatched.ok
         ? await (await import('@/components/approvals/executeWithInPlaceApprovalReview')).reviewDeferredActionInPlace({
             result: dispatched, actionId: params.actionId, lifetime: activeLifetime, signal: params.signal,
+            onPending: params.reviewDeferredApproval,
         })
         : dispatched;
     if (activeLifetime && !activeLifetime.isCurrent()) {
