@@ -421,7 +421,10 @@ describe('MCPToolView', () => {
             result: { content: [{ type: 'text', text }], structuredContent: null, text, isError: true, _mcp: { serverId: 'happier', toolId: 'action_execute' } },
         });
         const rendered = (await renderView(tool, 'summary')).getTextContent();
-        expect(rendered).toContain(t('errors.rolePolicyUnenforceable'));
+        const { resolveToolActionFailure } = await import('../../shell/presentation/resolveToolActionFailure');
+        expect(resolveToolActionFailure(tool)?.summary).toBe(t('errors.rolePolicyUnenforceable'));
+        expect(rendered).not.toContain(t('errors.rolePolicyUnenforceable'));
+        expect(rendered).toContain(t('approvals.technicalDetails'));
         expect(rendered).not.toContain(t('toolView.actionOutcome.failedReason'));
     });
 

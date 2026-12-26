@@ -17,7 +17,6 @@ import { MachineResourcesToolBody } from './MachineResourcesToolBody';
 import { readSessionSectionMoveFact, SessionSectionMoveResult } from './SessionSectionMoveResult';
 import { Typography } from '@/constants/Typography';
 import { resolveToolActionFailure, type ToolActionFailurePresentation } from '@/components/tools/shell/presentation/resolveToolActionFailure';
-import { resolveActionExecutionFailureMessage } from '@/sync/ops/actions/resolveActionExecutionFailureMessage';
 import { TechnicalDetailsDisclosure } from '@/components/ui/lists/TechnicalDetailsDisclosure';
 import { useThemeActionCardPresentation } from '@/components/sessions/transcript/references/transcriptThemeAction';
 import { ThemeActionResult } from './ThemeActionResult';
@@ -81,11 +80,7 @@ export const projectMCPDisplayText: ToolDisplayTextProjector = (tool) => {
 function ActionFailureDetail({ failure }: Readonly<{ failure: ToolActionFailurePresentation }>) {
     const fallback = failure.outcome === 'refused'
         ? t('toolView.actionOutcome.refusedReason') : t('toolView.actionOutcome.failedReason');
-    const sentenceFor = (code: string, otherwise: string) => resolveActionExecutionFailureMessage(
-        { ok: false, errorCode: code, error: code }, otherwise, { closedCodesOnly: true }) ?? otherwise;
-    // `spawn_failed` only says that a Session didn't start; the cause it carries says why.
-    const sentence = failure.summary ? null
-        : sentenceFor(failure.code, failure.cause ? sentenceFor(failure.cause, fallback) : fallback);
+    const sentence = failure.summary ? null : fallback;
     const lines = [
         { key: 'code', label: t('workflows.run.technical.failureCode'), value: failure.code },
         ...(failure.cause ? [{ key: 'cause', label: t('approvals.failureTechnicalLabels.causeCode'), value: failure.cause }] : []),

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { SUBAGENTS_DELEGATE_START_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { t } from '@/text';
 import type { ToolCall } from '@happier-dev/session-core/messages';
 
 import { resolveToolActionFailure } from './resolveToolActionFailure';
@@ -90,9 +92,23 @@ describe('resolveToolActionFailure', () => {
         expect(resolveToolStatusIndicatorKind(tool)).toBe('error');
     });
 
-    it('presents an unavailable target as failed with no invented cause line', () => {
-        const tool = actionCall('session.spawn_new', { errorCode: 'target_unavailable', error: 'target_unavailable' });
-        expect(resolveToolActionFailure(tool)).toMatchObject({ outcome: 'failed', code: 'target_unavailable', summary: null });
+    it('shows the existing reason in the row when an OpenCode handoff target cannot answer', () => {
+        const code = 'execution_run_target_unavailable';
+        const outcome = { ok: false, errorCode: code, error: 'Internal runtime detail' };
+        const tool: ToolCall = {
+            ...actionCall(SUBAGENTS_DELEGATE_START_ACTION_ID_V1, {}),
+            state: 'error',
+            result: { error: { type: 'tool.execution', message: JSON.stringify(outcome) }, metadata: {} },
+        };
+        expect(resolveToolActionFailure(tool)).toMatchObject({ outcome: 'failed', code,
+            summary: t('session.startFailure.cause.execution_run_target_unavailable') });
+        expect(resolveToolErrorSummary(tool)).toBe(t('toolView.actionOutcome.failed'));
+    });
+
+    it('leaves unknown failures without a cause line', () => {
+        const code = 'unclassified_fixture_failure';
+        const tool = actionCall(SUBAGENTS_DELEGATE_START_ACTION_ID_V1, { errorCode: code, error: 'Internal runtime detail' });
+        expect(resolveToolActionFailure(tool)).toMatchObject({ outcome: 'failed', code, summary: null });
         expect(resolveToolStatusIndicatorKind(tool)).toBe('error');
     });
 

@@ -5,6 +5,7 @@ import type { ActionFailurePresentationV1 } from '@happier-dev/protocol/actions/
 import type { ActionCurrentSessionScopeFailureDetailsV1 } from '@happier-dev/protocol/actions/executor/sessionListAccess';
 
 import { resolveMachineAccessWithdrawalCopy } from '@/sync/domains/surfaces/copy/resolveReasonCopy';
+import { resolveActionExecutionFailureMessage } from '@/sync/ops/actions/resolveActionExecutionFailureMessage';
 import { t } from '@/text';
 import { formatApprovalDecisionFailureLabel } from '@/components/approvals/approvalStatusLabel';
 
@@ -61,6 +62,11 @@ export function toolActionOutcomeLabel(outcome: ToolActionOutcome, code?: string
     return outcome === 'refused' ? t('toolView.actionOutcome.refused') : t('toolView.actionOutcome.failed');
 }
 
+function resolveTypedFailureSummary(code: string | null): string | null {
+    if (!code) return null;
+    return resolveActionExecutionFailureMessage({ ok: false, errorCode: code, error: code }, '', { closedCodesOnly: true }) || null;
+}
+
 /**
  * How a first-party Happier Action call that returned a typed failure reads in the transcript:
  * refused (policy, permission or authority said no) or failed (it could not be done), with the
@@ -77,6 +83,7 @@ export function resolveToolActionFailure(tool: ToolCall): ToolActionFailurePrese
         message: failure.message,
         ...(failure.messageTrust ? { messageTrust: failure.messageTrust } : {}),
         summary: formatApprovalDecisionFailureLabel(failure.code) ?? (failure.code === 'codex_tool_restriction_unsupported_auth'
-            ? t('toolView.actionOutcome.cause.toolPolicyUnsupportedAuth') : resolveCauseSummary(failure.cause)),
+            ? t('toolView.actionOutcome.cause.toolPolicyUnsupportedAuth') : resolveCauseSummary(failure.cause))
+            ?? resolveTypedFailureSummary(failure.code) ?? resolveTypedFailureSummary(failure.cause),
     };
 }
