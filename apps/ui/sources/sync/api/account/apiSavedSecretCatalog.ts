@@ -131,6 +131,7 @@ export async function readSavedSecretCatalogInContext(
     context: Pick<LazyActionAccountContext, 'serverId' | 'accountId' | 'request' | 'assertCurrent'>,
     signal?: AbortSignal,
     selection?: SavedSecretResourceMaterialSelectionV1,
+    predecessor?: 'read',
 ): Promise<SavedSecretCatalogReadResult> {
     const resources: SavedSecretResourceMaterialV1[] = [];
     for (const { query } of buildSavedSecretResourceMaterialReadPartsV1(selection)) {
@@ -139,6 +140,7 @@ export async function readSavedSecretCatalogInContext(
             path: `${SAVED_SECRET_RESOURCE_MATERIALS_ROUTE_V1}${query ? `?${query}` : ''}`, effect: 'read', method: 'GET',
             input: undefined, schema: SavedSecretResourceMaterialsResponseV1Schema, signal,
             requestAuthority: context,
+            ...(predecessor ? { preference: savedSecretMaterialsPredecessorReadV1 } : {}),
         });
         if (!result.ok) return { ok: false, failure: result.failure };
         for (const resource of result.value.resources) resources.push(resource);
@@ -241,7 +243,7 @@ export async function readSavedSecretReferenceInContext(
     context: SavedSecretReferenceAccountContext,
     reference: string,
     signal?: AbortSignal,
-    admission?: Readonly<{ expectedRevision: number; requireManage: boolean; isCurrent?: () => boolean }>,
+    admission?: Omit<SavedSecretContentsAdmission, 'requireExternalSource'>,
 ): Promise<SavedSecretReferenceReadResult> {
     const read = await readSavedSecretReferencesInContext(context, [reference], signal, admission);
     if (!read.ok) return read;
@@ -290,7 +292,7 @@ export async function readSavedSecretReferencesInContext(
     context: SavedSecretReferenceAccountContext,
     references: readonly string[],
     signal?: AbortSignal,
-    admission?: Readonly<{ expectedRevision: number; requireManage?: boolean; isCurrent?: () => boolean }>,
+    admission?: Omit<SavedSecretContentsAdmission, 'requireExternalSource'>,
 ): Promise<Readonly<{ ok: true; values: ReadonlyMap<string, SavedSecretReferenceMaterial> }>
     | Extract<SavedSecretReferenceReadResult, { ok: false }>> {
     const read = await readSavedSecretContentsInContext(context, references, signal, admission);
@@ -325,6 +327,7 @@ type SavedSecretContentsAdmission = Readonly<{
     expectedRevision: number;
     requireManage?: boolean;
     requireExternalSource?: true;
+    predecessor?: 'read';
     isCurrent?: () => boolean;
 }>;
 
@@ -387,7 +390,7 @@ async function readSavedSecretContents(
             parsedRef?.kind === 'shared_resource' ? { resourceId: parsedRef.resourceId,
                 ...(admission ? { expectedRevision: admission.expectedRevision,
                     ...(admission.requireManage ? { requireManage: true } : {}) } : {}) }
-                : selectedResourceIds.length > 0 ? { resourceIds: selectedResourceIds } : undefined);
+                : selectedResourceIds.length > 0 ? { resourceIds: selectedResourceIds } : undefined, admission?.predecessor);
         assertCurrent();
         if (!result.ok) return { ok: false, reason: result.failure.kind === 'conflict' ? 'changed' : 'unavailable', failure: result.failure };
         const selectedRefs = new Set(references);

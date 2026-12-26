@@ -31,7 +31,7 @@ import {
     type ArtifactInventoryItemForCaller,
 } from "@/app/artifacts/artifactAccessService";
 import { parseArtifactListCursor } from "@/app/artifacts/artifactListCursor";
-import { ArtifactBinaryBodyPresenceV1Schema, ArtifactHttpReadV1Schema, ArtifactPlainRecipientReadRefusalV1Schema, ArtifactCreateHttpResponseV1Schema, ArtifactHttpLockedListItemV1Schema, ArtifactReadBatchHttpInputV1Schema, ArtifactReadBatchHttpResponseV1Schema,
+import { artifactReadWithoutCurrentCensusV1, ArtifactBinaryBodyPresenceV1Schema, ArtifactHttpReadV1Schema, ArtifactPlainRecipientReadRefusalV1Schema, ArtifactCreateHttpResponseV1Schema, ArtifactHttpLockedListItemV1Schema, ArtifactReadBatchHttpInputV1Schema, ArtifactReadBatchHttpResponseV1Schema,
     type ArtifactReadBatchResponseV1, type ArtifactReadHeadersBatchResponseV1 } from '@happier-dev/protocol/artifacts/artifactAccessV1';
 import { Fastify } from "../../types";
 import { z } from "zod/mini";
@@ -582,8 +582,10 @@ export function artifactsRoutes(app: Fastify) {
         schema: { body: ArtifactReadBatchHttpInputV1Schema, response: { 200: ArtifactReadBatchHttpResponseV1Schema } },
     }, async (request, reply) => {
         const projection = 'projection' in request.body ? request.body.projection : undefined;
+        const { headerName, headerValue } = artifactReadWithoutCurrentCensusV1;
         const captured = await readArtifactBatchForCaller({ actorAccountId: request.userId,
             artifactIds: request.body.artifactIds, projection,
+            allowHistoricalContentWithoutCensus: request.headers[headerName] === headerValue,
             ...(request.authAuthority ? { authentication: readSessionAccessAuthenticationFromRequest(request) } : {}) });
         const response: ArtifactReadBatchResponseV1 | ArtifactReadHeadersBatchResponseV1 = projection === 'headers'
             ? { projection, items: [] } : { items: [] };

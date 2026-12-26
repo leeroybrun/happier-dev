@@ -114,9 +114,7 @@ export const SharedSavedSecretValueItem = React.memo(
                 : t('secretsSettings.valueUseOnlyUnknownOwner'),
           }
         : { node: t('secretsSettings.valueSaved') }
-      : !readable
-        ? { node: t('secretsSettings.valueUnavailable'), testID: `${props.testID}-unavailable` }
-        : state.status === 'refused'
+      : state.status === 'refused'
           ? {
               // The Home already answers a deleted and a withdrawn secret with the same resource_not_found;
               // a code-only record carries no prose, so only the presenter's closed classes (permission,
@@ -153,7 +151,7 @@ export const SharedSavedSecretValueItem = React.memo(
         {...(replace ? { accessoryLayout: 'adaptive' as const } : {})}
         rightElementOutsidePressable
         rightElement={
-          canReveal && readable ? (
+          canReveal ? (
             <SecretValueControls
               testIDPrefix={props.testID}
               revealed={revealed !== null}

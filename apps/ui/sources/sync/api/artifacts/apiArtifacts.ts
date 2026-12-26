@@ -26,7 +26,7 @@ import { ArtifactPublicAudienceV1ReadSchema, ArtifactRevisionHeadersResponseV1Sc
     createStorageInventoryQueryV1, parseStorageInventoryResultV1, readArtifactRevisionTrimHttpFailureV1, readStorageInventoryHttpRefusalV1, storageInventoryAcceptV1,
     type StorageInventoryInputV1, type ArtifactRevisionV1 } from '@happier-dev/protocol/artifacts/artifactActionsV1';
 import { ArtifactBlobReadResponseV1Schema, ArtifactBlobAccountEncryptionStageV1Schema, type ArtifactBlobStoredContentV1, type ArtifactBlobAccountEncryptionStageV1 } from '@happier-dev/protocol/artifacts/artifactBinaryV1';
-import { ArtifactBinaryBodyPresenceV1Schema, ArtifactCreateHttpResponseV1Schema, ArtifactHttpLockedListItemV1Schema, ArtifactHttpReadV1Schema, ArtifactPlainRecipientReadRefusalV1Schema, ArtifactReadBatchInputV1Schema, ArtifactReadBatchResponseV1Schema, ArtifactStoredSizeBytesV1Schema,
+import { artifactReadWithoutCurrentCensusV1, ArtifactBinaryBodyPresenceV1Schema, ArtifactCreateHttpResponseV1Schema, ArtifactHttpLockedListItemV1Schema, ArtifactHttpReadV1Schema, ArtifactPlainRecipientReadRefusalV1Schema, ArtifactReadBatchInputV1Schema, ArtifactReadBatchResponseV1Schema, ArtifactStoredSizeBytesV1Schema,
     ArtifactReadHeadersBatchResponseV1Schema, type ArtifactReadBatchResponseV1,
     type ArtifactReadHeadersBatchResponseV1 } from '@happier-dev/protocol/artifacts/artifactAccessV1';
 import { createServerHttpRequestBodyItemBudgetV1 } from '@happier-dev/protocol/server/http/requestBodyBoundsV1';
@@ -414,7 +414,9 @@ export function prepareArtifactReadBatch(credentials: AuthCredentials,
                             reportSkippedArtifactRows('batch', skippedRows, read.length);
                             return read;
                         };
-                        const init = { method: 'POST', headers: { Authorization: `Bearer ${credentials.token}`, 'Content-Type': 'application/json' },
+                        const { headerName, headerValue } = artifactReadWithoutCurrentCensusV1;
+                        const init = { method: 'POST', headers: { Authorization: `Bearer ${credentials.token}`, 'Content-Type': 'application/json',
+                            ...(opts.projection === 'headers' ? {} : { [headerName]: headerValue }) },
                             body: JSON.stringify({ ...inputShell, artifactIds: ids }), signal: sharedSignal };
                         const page = await binding.read('/v1/artifacts/read', init, consume);
                         for (const item of page) items.set(item.artifactId, item);

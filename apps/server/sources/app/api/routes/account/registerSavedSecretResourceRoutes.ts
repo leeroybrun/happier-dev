@@ -215,12 +215,12 @@ export function registerSavedSecretResourceRoutes(app: Fastify): void {
                 return reply.code(403).send({ error: 'forbidden' });
             }
             const { headerName, headerValue } = savedSecretMaterialsPredecessorReadV1;
-            const ordinaryRead = !selection.requireManage && selection.expectedRevision === undefined
-                && request.headers[headerName] === headerValue;
+            const ordinaryRead = !selection.requireManage && request.headers[headerName] === headerValue;
+            const exactReveal = ordinaryRead && selection.resourceId !== undefined && selection.expectedRevision !== undefined;
             const result = await inReadSnapshot(async tx => {
                 const rows = await listSavedSecretResourceMaterialsForAccountInTx(tx, request.userId, authentication,
                     selection.resourceId ? [selection.resourceId] : selection.resourceIds, selection.includeReferenceCensus === true,
-                    ordinaryRead ? 'ordinary_read' : 'current_only');
+                    exactReveal ? 'exact_reveal' : ordinaryRead ? 'ordinary_read' : 'current_only');
                 // The qualified loader is the one decision: an unauthorized resource answers like a missing one,
                 // a visible non-owned resource refuses management, and its row revision decides currentness.
                 if (selection.resourceId && (selection.requireManage || selection.expectedRevision !== undefined)) {

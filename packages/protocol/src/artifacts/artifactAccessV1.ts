@@ -288,6 +288,11 @@ export const ArtifactReadAudienceV1Schema = lazyZodSchema(() => z.strictObject({
 }));
 export type ArtifactReadAudienceV1 = z.infer<typeof ArtifactReadAudienceV1Schema>;
 
+/** A reader that can open a historical copy independently of key preparation. */
+export const artifactReadWithoutCurrentCensusV1 = {
+  headerName: 'accept', headerValue: 'application/json; artifact-census=optional',
+} as const;
+
 export const ArtifactReadBatchResponseV1Schema = lazyZodSchema(() => z.strictObject({
   items: z.array(z.discriminatedUnion('ok', [
     z.strictObject({ artifactId: z.string().check(z.minLength(1)), ok: z.literal(true), artifact: ArtifactHttpReadV1Schema,
@@ -296,7 +301,8 @@ export const ArtifactReadBatchResponseV1Schema = lazyZodSchema(() => z.strictObj
   ])).check(z.refine(items => items.every(item => !item.ok || (item.artifactId === item.artifact.id
     && (item.artifact.encryptionMode === 'plain' || (item.artifact.owner?.kind === 'team'
       && item.artifact.canManageGrants !== true) ? item.recipientCensus === null
-      : item.recipientCensus !== null && item.recipientCensus.artifactId === item.artifactId
+      : item.recipientCensus === null ? item.artifact.access !== 'owner'
+        : item.recipientCensus.artifactId === item.artifactId
         && artifactCensusOwnerMatchesV1(item.artifact, item.recipientCensus)
         && item.recipientCensus.access === item.artifact.access
         && item.recipientCensus.encryptionMode === item.artifact.encryptionMode))), {

@@ -32,6 +32,10 @@ import { inTx } from "@/storage/inTx";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 import { observeSqliteRequests } from "@/testkit/observeSqliteRequests";
 import { createSavedSecretWriteRecipient, SAVED_SECRET_FIXTURE_DATA_KEY } from "@/testkit/savedSecretWriteRecipient";
+import { createRotatedE2eeAccount } from "@/testkit/rotatedAccount";
+import { readCurrentAccountResourceRecipientsInTx } from "@/app/encryption/accountContentKeyAdmission";
+import { sealAccountRecipientDataKey } from "@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1";
+import { savedSecretMaterialsPredecessorReadV1 } from "@happier-dev/protocol/account/settings/savedSecretCatalogV1";
 import { registerSavedSecretResourceRoutes } from "./registerSavedSecretResourceRoutes";
 import { registerAccountEncryptionRoutes } from "./registerAccountEncryptionRoutes";
 import { registerAccountSettingsRoutes } from "./registerAccountSettingsRoutes";
@@ -153,6 +157,46 @@ describe("Saved Secret material route (SQLite integration)", () => {
             expect((await record('requested')).statusCode).toBe(404);
             const withdrawn = await app.inject({ method: 'GET', url: materialPath });
             expect(withdrawn.body).not.toContain('give-value-fixture-sentinel');
+        } finally { await app.close(); }
+    });
+
+    it('returns a predecessor envelope for an admitted exact Reveal', async () => {
+        const owner = await createSavedSecretWriteRecipient(124);
+        const resourceId = 'predecessor-reveal';
+        let predecessorEnvelope = '';
+        const recipient = await createRotatedE2eeAccount({ beforeRotation: async accountId => {
+            const current = await inTx(async tx => (await readCurrentAccountResourceRecipientsInTx(tx, [accountId])).get(accountId));
+            if (!current) throw new Error('Expected the signed binding before rotation');
+            await db.userRelationship.create({ data: { fromUserId: owner.id, toUserId: accountId, status: 'friend' } });
+            const wrapped = await sealAccountRecipientDataKey({ recipient: { kind: 'other', recipient: current.recipient },
+                purpose: 'saved-secret', dataKey: SAVED_SECRET_FIXTURE_DATA_KEY, randomBytes: tweetnacl.randomBytes });
+            predecessorEnvelope = wrapped.encryptedDataKey;
+            const keyEnvelopes = [await owner.seal(), { recipientAccountId: accountId,
+                encryptedDataKey: Buffer.from(wrapped.encryptedDataKey, 'base64'),
+                recipientContentPublicKeyFingerprint: wrapped.recipientContentPublicKeyFingerprint }];
+            expect(await inTx(tx => createSavedSecretResourceInTx(tx, {
+                accountId: owner.id, resourceId, displayName: 'Shared token', kind: 'token', encryptionMode: 'e2ee',
+                storedContent: sealTestResource(resourceId), accountGrants: [accountId], keyEnvelopes,
+            }))).toMatchObject({ ok: true });
+        } });
+        const app = createAuthenticatedTestApp();
+        registerSavedSecretResourceRoutes(app);
+        const { headerName, headerValue } = savedSecretMaterialsPredecessorReadV1;
+        const read = (expectedRevision: number, predecessor = false) => app.inject({ method: 'GET',
+            url: `/v1/account/saved-secrets/resources/materials?resourceId=${resourceId}&expectedRevision=${expectedRevision}`,
+            headers: { 'x-test-user-id': recipient.accountId, ...(predecessor ? { [headerName]: headerValue } : {}) } });
+        try {
+            const ordinary = await read(1, true);
+            expect(ordinary.statusCode, ordinary.body).toBe(200);
+            expect(ordinary.json().resources[0].recipientEnvelope?.encryptedDataKey === predecessorEnvelope).toBe(true);
+            const catalog = await app.inject({ method: 'GET', url: homeDomainActionPathForMethod('secrets.shared.list', 'GET'),
+                headers: { 'x-test-user-id': recipient.accountId } });
+            expect(catalog.statusCode).toBe(200);
+            expect(catalog.json().resources[0].capabilities).toMatchObject({ reveal: true, use: false });
+            const current = await read(1);
+            expect(current.statusCode).toBe(200);
+            expect(current.json().resources[0].recipientEnvelope).toBeNull();
+            expect((await read(2, true)).statusCode).toBe(409);
         } finally { await app.close(); }
     });
 

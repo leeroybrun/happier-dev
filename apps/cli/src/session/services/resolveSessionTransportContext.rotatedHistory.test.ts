@@ -7,6 +7,7 @@ import { buildPendingSessionWakeBindingV1, withPendingSessionWakeProofV1 } from 
 import { createPlainSessionOwnerMetadataEnvelopeV1, createSessionOwnerMetadataV1, projectSessionOwnerCompatibilityViewV1 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataSchemasV1';
 import { createAccountWorkflowTriggerActions } from '@happier-dev/protocol/actions/executor/workflowTriggerAccountHost';
 import { AutomationTriggerIdSchema } from '@happier-dev/protocol/automations/automationTriggerIdentity';
+import { projectSessionAccessCapabilitiesV1 } from '@happier-dev/protocol/sessions/access/sessionEffectiveAccessV1';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { AUTOMATION_TEMPLATE_V02_EXISTING_ENCRYPTED } from '../../../../../packages/protocol/src/automations/automationTemplateV02.testFixtures';
@@ -162,6 +163,39 @@ describe('a re-paired terminal reading Sessions written before two recovery-key 
         result: { ok: true, ctx: { encryptionKey: f.appStarted.dataKey } }, historyReads: 1 });
       expect(await f.counted(() => f.resolve('current', f.current.dataEncryptionKey!, 'read', kept))).toMatchObject({
         result: { ok: true, ctx: { encryptionKey: f.current.dataKey } }, historyReads: 0 });
+    });
+  });
+
+  it('resolves and reads a shared Session in the signed-in terminal after recovery-key replacement', async () => {
+    await withTempDir('rotated-shared-transcript-', async dir => {
+      const f = await pairedTerminal(dir);
+      const { configuration } = await import('@/configuration');
+      const { createCliActionExecutorFromCredentials } = await import('@/session/actions/createCliActionExecutorFromCredentials');
+      const { createActionSettingsProvider } = await import('@/settings/actionsSettingsProvider');
+      const { accountSettingsParse } = await import('@happier-dev/protocol/account/settings/accountSettings');
+      const sessionId = '98bda4ef-7021-44b1-81d4-c5e042fd26c4';
+      const message = { role: 'user', content: { type: 'text', text: 'Before replacement' } };
+      f.home.state.sessions.set(sessionId, createCurrentSessionProjectionRecordFixture({
+        ...createSessionNotificationContextFixture(sessionId), ...f.sharedRow(sessionId, f.machineStarted),
+        encryptionMode: 'e2ee', share: { accessLevel: 'view', canApprovePermissions: false },
+        effectiveAccess: { v: 1, level: 'view', sources: [],
+          capabilities: projectSessionAccessCapabilitiesV1({ owner: false, grants: [{ accessLevel: 'view', canApprovePermissions: false }] }) },
+      }));
+      f.home.state.messages.set(sessionId, [{ seq: 1, createdAt: 1, messageRole: 'user', content: { t: 'encrypted',
+        c: encodeBase64(encrypt(f.machineStarted.dataKey!, 'dataKey', message)) } }]);
+      const executor = createCliActionExecutorFromCredentials({
+        credentials: f.credentials, serverId: configuration.activeServerId, serverApiUrl: f.home.origin,
+        externalActionClient: true, serverIdentityId: homeId,
+        actionsSettingsProvider: createActionSettingsProvider({ accountSettings: accountSettingsParse({}) }),
+      });
+
+      expect(await executor.resolveSessionTarget(sessionId)).toEqual({ ok: true, sessionId });
+      await expect(executor.execute('session.transcript.get', { sessionId, includeRaw: true },
+        { surface: 'cli', authority: 'present_user', defaultSessionId: sessionId,
+          presentUserConfirmation: { actionId: 'session.transcript.get' } })).resolves.toMatchObject({
+        ok: true, result: { items: [{ raw: message }] },
+      });
+      expect(f.home.state.sessionKeyRefreshes).toEqual([]);
     });
   });
 

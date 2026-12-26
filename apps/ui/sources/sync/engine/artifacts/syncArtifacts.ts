@@ -1522,14 +1522,16 @@ async function openArtifactWithRecipientKeyPreparation(params: Readonly<{
     if (params.ownerOnly && artifact.access !== 'owner') return null;
     const opened = await decryptArtifactWithBody(params);
     throwIfAborted(params.signal);
-    // Home gives the recipient census of a Team-owned row only to the members who manage its sharing.
-    const readsWithoutCensus = artifact.owner?.kind === 'team' && artifact.canManageGrants !== true;
-    if (opened?.isDecrypted && opened.storageMode === 'e2ee' && params.prepareRecipientKeys !== false && !readsWithoutCensus) {
+    const census = params.recipientCensus;
+    const preparesSourceKeys = params.projectSourceId
+        && (params.attaching || params.projectSourcePatch || artifact.access === 'owner')
+        && (artifact.owner?.kind !== 'team' || artifact.canManageGrants === true);
+    if (opened?.isDecrypted && opened.storageMode === 'e2ee' && params.prepareRecipientKeys !== false
+        && (census || preparesSourceKeys)) {
         const key = artifactDataKeys.get(artifact.id);
-        const census = params.recipientCensus;
         // A Project Source can locate many kinds of content. Only Project Setup
         // publication prepares keys against the selected Source's audience.
-        if (!key || key.envelope !== artifact.dataEncryptionKey || (!census && !params.projectSourceId)) {
+        if (!key || key.envelope !== artifact.dataEncryptionKey) {
             throw Object.assign(new Error('artifact_content_unavailable'), { code: 'artifact_content_unavailable' });
         }
         const sourcePublication = params.projectSourcePatch !== undefined || artifact.kindHint === PROJECT_SETUP_ARTIFACT_KIND_V1;

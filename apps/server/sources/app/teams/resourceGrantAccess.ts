@@ -589,8 +589,10 @@ export type ResourceRecipientEnvelopeUse = 'ordinary_read' | 'current_only';
 export function projectResourceRecipientEnvelope(account: ResourceRecipientReadAccount, envelope: ResourceStoredRecipientEnvelope,
     readiness = deriveAccountRecipientEnvelopeReadinessFromRow(account),
     currentRecipient?: CurrentAccountResourceRecipient,
-    use: ResourceRecipientEnvelopeUse = 'current_only'): Uint8Array<ArrayBuffer> | null {
+    use: ResourceRecipientEnvelopeUse = 'current_only',
+    suite?: 'other'): Uint8Array<ArrayBuffer> | null {
     const tag = readEncryptedDataKeyEnvelopeV1Tag(envelope.encryptedDataKey);
+    if (suite === 'other' && tag !== ENCRYPTED_DATA_KEY_OTHER_TAG) return null;
     const recipient = tag === ENCRYPTED_DATA_KEY_OTHER_TAG ? admittedOtherRecipient(account, currentRecipient) : undefined;
     if (recipient && use === 'ordinary_read' && currentRecipient?.signedXWingRecipient.binding.v === 2) {
         // The adapter selected this stored envelope by the admitted Account. The
@@ -607,8 +609,7 @@ export function projectResourceRecipientEnvelope(account: ResourceRecipientReadA
 export function projectCurrentResourceRecipientEnvelope(account: ResourceRecipientReadAccount, envelope: ResourceStoredRecipientEnvelope,
     readiness = deriveAccountRecipientEnvelopeReadinessFromRow(account),
     currentRecipient?: CurrentAccountResourceRecipient): Uint8Array<ArrayBuffer> | null {
-    if (readEncryptedDataKeyEnvelopeV1Tag(envelope.encryptedDataKey) !== ENCRYPTED_DATA_KEY_OTHER_TAG) return null;
-    return projectResourceRecipientEnvelope(account, envelope, readiness, currentRecipient);
+    return projectResourceRecipientEnvelope(account, envelope, readiness, currentRecipient, 'current_only', 'other');
 }
 
 type ResourceCensusAccount = Readonly<{

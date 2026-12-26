@@ -30,7 +30,7 @@ import { observePrismaReads } from '@/testkit/observePrismaReads';
 import { observeSqliteRequests } from '@/testkit/observeSqliteRequests';
 import { withSqliteReadSnapshot } from '@/storage/prisma';
 import { buildWidgetSurfaceArtifactHeaderV1, buildWidgetSurfaceArtifactIdV1, readWidgetSurfaceArtifactHeaderV1 } from '@happier-dev/protocol/widgets';
-import { ArtifactAccessGrantMutationResponseV1Schema, ArtifactAccessGrantsListResponseV1Schema, ArtifactHttpReadV1Schema, ArtifactReadBatchResponseV1Schema, ArtifactReadHeadersBatchResponseV1Schema } from '@happier-dev/protocol/artifacts/artifactAccessV1';
+import { artifactReadWithoutCurrentCensusV1, ArtifactAccessGrantMutationResponseV1Schema, ArtifactAccessGrantsListResponseV1Schema, ArtifactHttpReadV1Schema, ArtifactReadBatchResponseV1Schema, ArtifactReadHeadersBatchResponseV1Schema } from '@happier-dev/protocol/artifacts/artifactAccessV1';
 import { featuresRoutes } from '@/app/api/routes/features/featuresRoutes';
 import { FeaturesResponseSchema } from '@happier-dev/protocol/features/payload/featuresResponseSchema';
 import { readServerEnabledBit } from '@happier-dev/protocol/features/serverEnabledBit';
@@ -1184,6 +1184,61 @@ describe("Artifact document grants (real SQLite)", () => {
                 { ok: true, recipientCensus: null, artifact: { access: 'view', body: encodePlainArtifactStoredContent({ value: 'original' }) } },
             ]);
             expect(items.slice(2).every((item: { ok: boolean; error: string }) => !item.ok && item.error === 'artifact_not_found')).toBe(true);
+        });
+    });
+
+    it('serves a predecessor key to direct and Team grant readers without crediting its delivery', async () => {
+        const owner = await db.account.create({ data: { ...createSignedAccountContentBinding(), encryptionMode: 'e2ee' } });
+        const team = await db.team.create({ data: { name: 'Predecessor recipient' } });
+        const dataKey = tweetnacl.randomBytes(32);
+        const ownerEnvelope = sealEncryptedDataKeyEnvelopeV1({ purpose: 'artifact', suite: 'legacy', dataKey,
+            recipientPublicKey: owner.contentPublicKey!, randomBytes: tweetnacl.randomBytes });
+        const header = await sealSessionDataKeyBundleV0({ title: 'Shared document' }, dataKey);
+        const body = await sealSessionDataKeyBundleV0({ body: 'Shared content' }, dataKey);
+        const artifacts = await Promise.all(['account', 'team'].map(() => db.artifact.create({ data: {
+            id: crypto.randomUUID(), accountId: owner.id, header: new Uint8Array(header), body: new Uint8Array(body),
+            dataEncryptionKey: new Uint8Array(ownerEnvelope), headerVersion: 1, bodyVersion: 1,
+        } })));
+        const copies = new Map<string, string>();
+        const rotated = await createRotatedE2eeAccount({ beforeRotation: async accountId => {
+            const current = await inTx(async tx => (await readCurrentAccountResourceRecipientsInTx(tx, [accountId])).get(accountId));
+            if (!current) throw new Error('Expected the signed binding before rotation');
+            const [direct, viaTeam] = artifacts;
+            await db.teamMembership.create({ data: { teamId: team.id, accountId, role: 'member' } });
+            await db.artifactGrant.createMany({ data: [
+                { principalKind: 'account', artifactId: direct!.id, accountId, accessLevel: 'edit', createdByAccountId: owner.id },
+                { principalKind: 'team', artifactId: viaTeam!.id, teamId: team.id, accessLevel: 'view', createdByAccountId: owner.id },
+            ] });
+            for (const artifact of artifacts) {
+                const wrapped = await sealAccountRecipientDataKey({ recipient: { kind: 'other', recipient: current.recipient },
+                    purpose: 'artifact', dataKey, randomBytes: tweetnacl.randomBytes });
+                copies.set(artifact.id, wrapped.encryptedDataKey);
+                await db.artifactKeyEnvelope.create({ data: { artifactId: artifact.id, recipientAccountId: accountId,
+                    encryptedDataKey: privacyKit.decodeBase64(wrapped.encryptedDataKey),
+                    recipientContentPublicKeyFingerprint: wrapped.recipientContentPublicKeyFingerprint } });
+            }
+        } });
+        await withAuthenticatedTestApp(artifactsRoutes, async app => {
+            const headers = { 'x-test-user-id': rotated.accountId, ...protocolHeaders };
+            for (const artifact of artifacts) {
+                const response = await app.inject({ method: 'GET', url: `/v1/artifacts/${artifact.id}`, headers });
+                expect(response.statusCode, response.body).toBe(200);
+                expect(ArtifactHttpReadV1Schema.parse(response.json()).dataEncryptionKey === copies.get(artifact.id)).toBe(true);
+            }
+            const payload = { artifactIds: artifacts.map(artifact => artifact.id) };
+            const incumbent = await app.inject({ method: 'POST', url: '/v1/artifacts/read', headers, payload });
+            expect(incumbent.statusCode).toBe(200);
+            expect(ArtifactReadBatchResponseV1Schema.parse(incumbent.json()).items.every(item => !item.ok)).toBe(true);
+            const { headerName, headerValue } = artifactReadWithoutCurrentCensusV1;
+            const response = await app.inject({ method: 'POST', url: '/v1/artifacts/read',
+                headers: { ...headers, [headerName]: headerValue }, payload });
+            expect(response.statusCode, response.body).toBe(200);
+            for (const item of ArtifactReadBatchResponseV1Schema.parse(response.json()).items) {
+                expect(item.ok, item.ok ? undefined : item.error).toBe(true);
+                if (!item.ok) continue;
+                expect(item.artifact.dataEncryptionKey === copies.get(item.artifactId)).toBe(true);
+                expect(item.recipientCensus).toBeNull();
+            }
         });
     });
 

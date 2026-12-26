@@ -912,6 +912,7 @@ function projectRow(
     qualifiedTeamIds: ReadonlySet<string>,
     supporterEnabled: boolean,
     includeHostedWorkerConsents = false,
+    canReveal = encryptedMaterialStatus === "ready",
 ): SavedSecretCatalogResultV1 | null {
     const isOwner = row.ownerAccountId === accountId;
     const hasDirect = row.accountGrants.some((grant) => grant.accountId === accountId);
@@ -987,7 +988,7 @@ function projectRow(
         materialStatus,
         capabilities: {
             use: materialStatus === "ready",
-            reveal: materialStatus === "ready",
+            reveal: row.encryptionMode === "plain" || canReveal,
             rename: isOwner,
             rotate: isOwner,
             manageAccess: isOwner,
@@ -1102,8 +1103,11 @@ export async function listSavedSecretResourcePageForAccountInTx(tx: Tx, input: S
     const projectEnvelope = await captureSavedSecretRecipientCurrentnessInTx(tx, input.actorAccountId, account, rows);
     const supporterEnabled = await readSavedSecretProfileSupporterDecisionInTx(tx, rows);
     const resources = rows.flatMap(row => {
-        const entry = projectRow(row, input.actorAccountId,
-            projectEnvelope(row.keyEnvelopes?.[0] ?? null).status, qualifiedTeamIds, supporterEnabled, input.includeHostedWorkerConsents);
+        const envelope = row.keyEnvelopes?.[0] ?? null;
+        const { status } = projectEnvelope(envelope);
+        const canReveal = status === "ready" || projectEnvelope(envelope, "ordinary_read").status === "ready";
+        const entry = projectRow(row, input.actorAccountId, status, qualifiedTeamIds, supporterEnabled,
+            input.includeHostedWorkerConsents, canReveal);
         if (!entry) return [];
         const sharedWithTeamScope = catalogScope?.shareScopes.get(row.id);
         const ownsGrant = input.actorAccountId === row.ownerAccountId;
@@ -1361,7 +1365,7 @@ export async function listSavedSecretResourcesForAccountInTx(
     accountId: string,
     authentication?: TeamOperationAuthenticationContext,
 ): Promise<readonly SavedSecretCatalogResultV1[]> {
-    return (await listSavedSecretResourceMaterialsForAccountInTx(tx, accountId, authentication, undefined, true))
+    return (await listSavedSecretResourceMaterialsForAccountInTx(tx, accountId, authentication, undefined, true, 'reveal_catalog'))
         .map(resource => resource.entry);
 }
 
@@ -2097,8 +2101,8 @@ export async function listSavedSecretResourceMaterialsForAccountInTx(
     authentication?: TeamOperationAuthenticationContext,
     resourceIds?: readonly string[],
     includeReferenceCensus = false,
-    /** `ordinary_read` also returns the envelope of a replaced key, only on Saved Secrets this Account owns. */
-    ownedEnvelopeUse: ResourceRecipientEnvelopeUse = 'current_only',
+    /** Catalog repair uses the owned envelope. Exact Reveal can also open a received envelope. */
+    purpose: ResourceRecipientEnvelopeUse | 'exact_reveal' | 'reveal_catalog' = 'current_only',
 ): Promise<readonly SavedSecretResourceMaterialProjection[]> {
     const [rows, account] = await Promise.all([tx.savedSecretResource.findMany({
         where: resourceIds ? { id: { in: [...resourceIds] } } : authorizedSavedSecretRowWhere(accountId),
@@ -2121,13 +2125,17 @@ export async function listSavedSecretResourceMaterialsForAccountInTx(
     const projectedRows: SavedSecretResourceMaterialProjection[] = [];
     for (const row of authorized.rows) {
         const envelope = row.keyEnvelopes?.[0] ?? null;
-        const { status, encryptedDataKey } = projectEnvelope(envelope, row.ownerAccountId === accountId ? ownedEnvelopeUse : 'current_only');
+        const { status, encryptedDataKey } = projectEnvelope(envelope,
+            purpose === 'exact_reveal' || (purpose === 'ordinary_read' && row.ownerAccountId === accountId) ? 'ordinary_read' : 'current_only');
+        const canReveal = status === 'ready' || (purpose === 'reveal_catalog' && projectEnvelope(envelope, 'ordinary_read').status === 'ready');
         const entry = projectRow(
             row,
             accountId,
             status,
             authorized.qualifiedTeamIds,
             supporterEnabled,
+            false,
+            canReveal,
         );
         if (!entry) continue;
         const facts = { ownerAccountId: row.ownerAccountId, revision: row.revision };

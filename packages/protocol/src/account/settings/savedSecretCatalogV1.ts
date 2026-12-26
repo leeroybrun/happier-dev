@@ -20,7 +20,7 @@ import { ResourceCurrentAccountRecipientV1Schema, ResourceTeamShareScopeV1Schema
 
 /**
  * Optional preference on the Saved Secret materials GET: also return the reader's own envelope for a key they have
- * since replaced, on Saved Secrets they own. Older Homes ignore it and answer current-only.
+ * since replaced, for owned Saved Secret repair or a revision-bound Reveal. Older Homes answer current-only.
  */
 export const savedSecretMaterialsPredecessorReadV1 = {
   headerName: 'x-happier-saved-secret-predecessor',
