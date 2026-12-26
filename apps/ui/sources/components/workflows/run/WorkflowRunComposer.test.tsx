@@ -146,6 +146,29 @@ describe('workflow composer admission', () => {
         expect(onRun).toHaveBeenCalledWith(hasTextInput ? { brief: 'Release notes' } : undefined, []);
         await screen.unmount();
     });
+    it('renders a Session chip in a Workflow question supplied as text', async () => {
+        const { act } = await import('react-test-renderer');
+        const { SessionAuthoringComposer } = await import('@/components/sessions/authoring/SessionAuthoringComposer');
+        const { formatInlineReferenceTokenV1 } = await import('@happier-dev/protocol/runtime/input/inlineReferenceTokenV1');
+        const ref = 'session:reviewer-session';
+        const label = 'Release Bot';
+        const token = formatInlineReferenceTokenV1({ label, ref });
+        const text = `Ask ${token} to review the notes.`;
+        const { screen } = await mount({ brief: text });
+        const question = () => screen.root.findByType(SessionAuthoringComposer);
+
+        expect(question().props.value).toBe(text);
+        expect(question().props.references).toEqual([
+            expect.objectContaining({ ref, label, start: 4, end: 4 + token.length }),
+        ]);
+        expect(question().props.references[0].binding).toBeUndefined();
+
+        await act(async () => question().props.onChangeText('Review the notes.'));
+        expect(question().props.value).toBe('Review the notes.');
+        expect(question().props.references).toEqual([]);
+        await screen.unmount();
+    });
+
     it('reviews the workflow agent and execution placement before Start', async () => {
         const modelId = 'team-review-model';
         const screen = await renderScreen(<WorkflowRunComposer inputs={[]} values={{}}

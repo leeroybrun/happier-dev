@@ -35,7 +35,7 @@ import { scaleTextStyle } from '@/components/ui/text/uiFontScale';
 import { composerReferencesFromStructuredMentions, composerStructuredMentionsFromReferences } from '@/components/sessions/composer/composerScopeAdapters';
 import type { ComposerEditorReference, ComposerEditorDecoration, ComposerEditorHistoryEffect } from '@/components/ui/forms/composerEditor/composerEditorTypes';
 import { buildMentionRefV1, parseMentionRefV1, MENTION_KIND_V1, readMentionRefOpaqueForKindV1 } from '@happier-dev/protocol/runtime/input/mentionRefV1';
-import { formatInlineReferenceTokenV1, INLINE_REFERENCE_ATTACHMENT_SCHEME_V1 } from '@happier-dev/protocol/runtime/input/inlineReferenceTokenV1';
+import { formatInlineReferenceTokenV1, INLINE_REFERENCE_ATTACHMENT_SCHEME_V1, INLINE_REFERENCE_HREF_PREFIX_V1, scanInlineReferenceTokensV1 } from '@happier-dev/protocol/runtime/input/inlineReferenceTokenV1';
 import { planComposerAttachmentReferenceRemoval } from '@/components/sessions/composer/composerAttachmentReferences';
 import { restoreFocusToBestTarget, type FocusReturnRef } from '@/keyboard/focusReturn';
 import { PastedTextAttachmentEditor } from './components/PastedTextAttachmentEditor';
@@ -788,6 +788,8 @@ interface AgentInputProps {
         onSelectionChangePersist: (selection: TextInputState['selection'], textLength: number) => void;
     }>;
     structuredInputMentions?: readonly ComposerStructuredInputMention[];
+    /** A text-only host can display Session tokens as chips without binding them. */
+    displayUnboundSessionReferences?: boolean;
     /** Availability already decided by the document's owner; the composer only draws it. */
     referenceStates?: ReadonlyMap<string, NonNullable<ComposerEditorReference['state']>>;
     onStructuredInputMentionsChange?: (mentions: readonly ComposerStructuredInputMention[]) => void;
@@ -3595,7 +3597,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         const bindings = new Map(mentions.map((mention) => [mention.start, mention]));
         const attachments = new Map(referencedAttachmentItems.flatMap((item) => item.attachmentId === undefined ? [] : [[item.attachmentId, item] as const]));
         const imageNumbers = readAgentInputImageNumbers(referencedAttachmentItems);
-        return composerReferencesFromStructuredMentions({ text, mentions }).map((reference): ComposerEditorReference<ComposerStructuredInputMention> => {
+        const references = composerReferencesFromStructuredMentions({ text, mentions }).map((reference): ComposerEditorReference<ComposerStructuredInputMention> => {
             const parsed = parseMentionRefV1(reference.ref);
             const binding = bindings.get(reference.start);
             const label = resolveComposerReferenceChipLabel(reference);
@@ -3670,8 +3672,17 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                 }) } : {}),
             };
         });
+        if (!props.displayUnboundSessionReferences || !text.includes(INLINE_REFERENCE_HREF_PREFIX_V1)) return references;
+        for (const token of scanInlineReferenceTokensV1(text)) {
+            if (readMentionRefOpaqueForKindV1(MENTION_KIND_V1.session, token.ref) === null
+                || references.some((reference) => reference.start < token.end && token.start < reference.end)) continue;
+            const reference = { ...token, kind: MENTION_KIND_V1.session, token: text.slice(token.start, token.end) };
+            const readableMarker = formatSessionInputMentionMarkerV1(reference);
+            references.push({ ...reference, accessibilityLabel: readableMarker, readableMarker });
+        }
+        return references.sort((left, right) => left.start - right.start);
     }, [referencedAttachmentItems, props.attachmentsLoading, props.sessionAddress, props.composerFileScope, props.composerReferenceHost, props.referenceStates, structuredInputMentions,
-        composerDropScope, referenceRouter, openReferenceFile, canOpenReferenceFile]);
+        props.displayUnboundSessionReferences, composerDropScope, referenceRouter, openReferenceFile, canOpenReferenceFile]);
     const activePastedTextRow = dictationEditable && surfacePresented && pastedTextEditor?.scope === attachmentIntakeScope
         ? referencedAttachmentItems.find(item => item.attachmentId === pastedTextEditor.attachmentId) : undefined;
     const pastedTextNoticeRow = pastedTextNotice?.scope === attachmentIntakeScope && pastedTextNotice.attachmentId

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-/** Presentation of an already-bound reference. Text alone never grants chip identity. */
+/** A reference chip presentation. The composer carries its identity through an owner binding when present. */
 export type ComposerEditorReference<TBinding = unknown> = Readonly<{
     ref: string;
     token: string;
