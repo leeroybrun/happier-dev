@@ -112,14 +112,24 @@ export async function readDataViewSeriesSource(artifactId: string, operation: Vi
         if (source.query.operation === 'breakdown' || source.query.input.bucketMs === undefined) brokerRefusal('series_unavailable');
         granularity = source.query.input.bucketMs;
     }
-    return { viewRef: { artifactId, revision }, granularity };
+    return { viewRef: { artifactId, revision }, granularity, sourceKind: source.kind };
 }
 
 export async function readHostedDataViewBacktestInput(artifactId: string, condition: WorkflowHostedSeriesCondition,
     operation: ViewOperation) {
-    const { viewRef, granularity } = await readDataViewSeriesSource(artifactId, operation);
-    const machineId = viewAuthoringContext(operation.accountLifetime, WORKFLOW_METRIC_SERIES_PLUGIN_ACTION_V1)
-        .externalActionTarget?.machineId;
+    const { viewRef, granularity, sourceKind } = await readDataViewSeriesSource(artifactId, operation);
+    const { scope } = operation.accountLifetime;
+    let machineId: string | null | undefined;
+    if (sourceKind === 'database-query') {
+        // The Account Action needs the View preview's Machine to read the saved query.
+        const preview = resolveCurrentContributedAction(
+            () => readCurrentAppShellPluginUiProjection({ scope, declarationsOnly: true }),
+            { pluginId: ANALYTICS_VIEWS_PLUGIN_ID, localId: ANALYTICS_VIEW_ACTION_IDS.read },
+        );
+        machineId = preview?.kind === 'machine' ? preview.origin.machineId : resolveUiAccountActionFallbackMachineId(scope);
+    } else {
+        machineId = viewAuthoringContext(operation.accountLifetime, WORKFLOW_METRIC_SERIES_PLUGIN_ACTION_V1).externalActionTarget?.machineId;
+    }
     const { series: _series, cooldownMs: _cooldown, ...policy } = condition;
     const rule = policy.kind === 'anomaly' ? {
         seasonality: policy.seasonality, robustScoreThreshold: policy.robustScoreThreshold,
