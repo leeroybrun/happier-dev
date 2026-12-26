@@ -232,6 +232,7 @@ import {
     AGENT_INPUT_ACTION_CHIP_PRESSED_STYLE,
     AGENT_INPUT_ACTION_CHIP_STYLE,
     AGENT_INPUT_FIELD_PADDING_Y,
+    AGENT_INPUT_FIELD_RHYTHM,
     AGENT_INPUT_NATIVE_FIELD_PADDING_Y,
     AGENT_INPUT_FIELD_CONTAINER_STYLE,
     AGENT_INPUT_FIELD_TO_CHIP_RAIL_GAP_PX,
@@ -1479,22 +1480,24 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     const [variableContentBeforeInputHeightPx, setVariableContentBeforeInputHeightPx] = React.useState(0);
     const [presentationFeedbackHeightPx, setPresentationFeedbackHeightPx] = React.useState(0);
     // The field row's rhythm for this pointer: compact on the desktop, roomy under a finger (owner, 2026-12-01).
-    const fieldRhythm = useAgentInputFieldRhythm();
+    const pointerFieldRhythm = useAgentInputFieldRhythm();
+    const fieldRhythm = fullScreenLandscapeKeyboard ? AGENT_INPUT_FIELD_RHYTHM.precise : pointerFieldRhythm;
     const fieldContainerChromeHeightPx = fieldRhythm.containerPaddingY * 2;
-    const panelPaddingTopPx = resolveAgentInputPanelPaddingTop(
+    const panelPaddingTopPx = fullScreenLandscapeKeyboard ? theme.space.s4 : resolveAgentInputPanelPaddingTop(
         isMobileLayoutWidth(screenWidth) ? resolveAgentInputPhonePanelPaddingX(theme) : theme.space.s8, fieldRhythm);
+    const panelPaddingBottomPx = fullScreenLandscapeKeyboard ? theme.space.s4 : AGENT_INPUT_PANEL_PADDING_BOTTOM;
     // The rhythm's parts of the card: its top padding, the field row's inset and floor, the step to the chips.
     const rhythmStyles = React.useMemo(() => ({
-        panel: { paddingTop: panelPaddingTopPx },
+        panel: { paddingTop: panelPaddingTopPx, ...(fullScreenLandscapeKeyboard ? { paddingBottom: panelPaddingBottomPx } : undefined) },
         container: resolveAgentInputFieldContainerRhythmStyle(fieldRhythm),
         readOnlyContent: { paddingTop: fieldRhythm.containerPaddingY + AGENT_INPUT_FIELD_PADDING_Y, paddingBottom: fieldRhythm.containerPaddingY + AGENT_INPUT_FIELD_PADDING_Y },
         textSectionContent: { paddingBottom: fieldRhythm.chipRailGap },
-    }), [fieldRhythm, panelPaddingTopPx]);
+    }), [fieldRhythm, fullScreenLandscapeKeyboard, panelPaddingBottomPx, panelPaddingTopPx]);
     // The card's chrome around its text section: the footer, attention and paddings. None of it depends on the rail.
     const panelChromeOutsideTextSection = actionFooterHeightPx
         + composerAttentionHeightPx
         + panelPaddingTopPx
-        + AGENT_INPUT_PANEL_PADDING_BOTTOM
+        + panelPaddingBottomPx
         + fieldRhythm.chipRailGap;
     const uiFontScale = useLocalSetting('uiFontScale');
     // The field reads the transcript's size for this pointer (typed text and placeholder alike).
