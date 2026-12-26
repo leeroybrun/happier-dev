@@ -230,8 +230,9 @@ export function hasSiteTriggerWork(site: Site, refs = site.workflowTriggers): bo
     return Boolean(site.crawlAfterDeploy || site.syncGscDaily || refs?.deploy || refs?.daily);
 }
 export async function removeTrigger(ref: TriggerRef, context: SiteActionContext) {
-    // Each inline workflow is private to one site and owns one trigger.
-    const result = await context.services.actions.execute('workflow.trigger.remove', { automationId: ref.automationId }, { signal: context.signal });
+    // Removing only the trigger preserves the Workflow's retained Runs.
+    const result = await context.services.actions.execute('workflow.trigger.remove',
+        { automationId: ref.automationId, triggerId: ref.triggerId }, { signal: context.signal });
     if (isPluginActionApprovalRequestCreated(result)) throw new PluginError({ code: 'approval_required' });
 }
 

@@ -253,10 +253,17 @@ function storageAndHttpFixture(baseUrl: string, request?: HttpService['request']
                     return { set: { automationId }, triggerId: 'trigger-' + nextTrigger };
                 }
                 if (ref === 'workflow.trigger.remove') {
-                    expect(getActionSpec(ref).surfaces.plugin).toBe(true);
-                    const { automationId } = WorkflowTriggerRemoveRequestV1Schema.parse(input);
+                    const spec = getActionSpec(ref);
+                    expect(spec.surfaces.plugin).toBe(true);
+                    const { automationId, triggerId } = WorkflowTriggerRemoveRequestV1Schema.parse(input);
+                    // This boundary uses the shipped Workflow confirmation rule. A nested Action has no
+                    // confirmation for deleting a Workflow and its retained Runs.
+                    if (spec.approvalPolicy?.uiConfirmationForInput?.(input)) {
+                        throw new PluginError({ code: 'approval_required' });
+                    }
+                    expect(triggerId).toBe('trigger-' + automationId.slice('automation-'.length));
                     expect(triggers.delete(automationId)).toBe(true);
-                    return { automationId, deleted: true };
+                    return { set: { automationId }, triggerId };
                 }
                 if (ref === 'artifact.create') { artifacts.push(input); return { artifactId: 'learning-artifact' }; }
                 if (ref === 'artifact.get') {
