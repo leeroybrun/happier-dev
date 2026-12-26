@@ -5,6 +5,7 @@ import { countClaudeCliOptionValues } from '../cli/flagArity';
 import { findConnectedServiceChildSelection } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
 import { CLAUDE_DEFAULT_CLEANUP_PERIOD_DAYS, readClaudeCleanupPeriodDays } from '../settings/claudeSessionRetentionSettings';
 import { readSessionClaudeEndpointEnv } from '../auth/claudeProfileEndpoint';
+import { logger } from '@/ui/logger';
 import { resolveClaudeMemoryProjectId } from './path';
 import { resolveConfiguredClaudeConfigDir } from './resolveConfiguredClaudeConfigDir';
 
@@ -67,11 +68,13 @@ function resolveSharedNativeMemoryDirectory(env: NodeJS.ProcessEnv, cwd: string 
     if (settingsPaths.some(selectsMemoryDirectory)) return undefined;
     try {
         const projectId = resolveClaudeMemoryProjectId(cwd);
-        return projectId ? join(shared.projectsPath, projectId, 'memory') : undefined;
-    } catch {
-        // Without a certain folder name Claude keeps its own path, which only costs the prompt.
-        return undefined;
+        if (projectId) return join(shared.projectsPath, projectId, 'memory');
+        logger.warnFile('[claude] Memory folder name is too long to predict; Claude will ask before memory edits');
+    } catch (error) {
+        logger.warnFile('[claude] Could not resolve the memory folder; Claude will ask before memory edits', error);
     }
+    // Without a certain folder name Claude keeps its own path, which only costs the prompt.
+    return undefined;
 }
 
 function resolveSharedNativeTranscriptRetention(env: NodeJS.ProcessEnv, proposedDays: number | undefined): number | undefined {
