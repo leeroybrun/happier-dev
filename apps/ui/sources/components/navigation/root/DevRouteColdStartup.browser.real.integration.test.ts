@@ -115,7 +115,7 @@ it.each(devRoutes)('cold mounts the real root at %s', async pathname => {
         await page.waitForFunction(() => document.getElementById('root')!.textContent!.length > 0);
         try {
             if (pathname === '/dev/companion') await page.getByTestId('specimen-plan').first().waitFor();
-            else if (pathname === '/dev/session-states') await page.getByText("This Provider doesn't have this model", { exact: false }).first().waitFor();
+            else if (pathname === '/dev/session-states') await page.getByText("This model isn't available.", { exact: true }).first().waitFor();
         } catch (error) {
             await Promise.all(consoleReads);
             throw new Error(`${page.url()}\n${await page.locator('body').innerText()}\n${errors.join('\n')}`, { cause: error });
