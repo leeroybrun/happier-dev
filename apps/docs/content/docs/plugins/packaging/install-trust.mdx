@@ -310,6 +310,12 @@ hdev plugins rollback com.example.my-plugin
 
 Rollback is available only while the prior immutable bytes are retained and
 still verify. It is distinct from automatic last-known-good recovery.
+For archives, Happier retains the prior generation only when the update comes
+from the same local filename and directory or the same archive URL. Installing
+from a different archive path, as in the versioned-filename example above,
+keeps plugin storage but leaves no prior generation available through
+`plugins rollback`. To keep rollback available, replace the archive at its
+original path or URL and run `hdev plugins update com.example.my-plugin`.
 
 Ordinary uninstall removes the installed plugin and preserves its storage,
 settings, and valid secret/account references:
