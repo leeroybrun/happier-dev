@@ -121,7 +121,7 @@ export function runManagedAcceptedInputJourney(sendNow: boolean): void {
     onTestFinished(() => compute.dispose());
     const keys = tweetnacl.sign.keyPair();
     const controller = await db.machine.create({ data: { id: randomUUID(), accountId: guest.home.accountId,
-      installationId: randomUUID(), installationPublicKey: keys.publicKey, installationXWingPublicKey: installationXWingPublicKeyFixture(keys.publicKey), active: true,
+      installationId: randomUUID(), installationPublicKey: new Uint8Array(keys.publicKey), installationXWingPublicKey: installationXWingPublicKeyFixture(keys.publicKey), active: true,
       metadata: encodePlainMachineStoredContent({ host: 'controller', platform: 'linux', happyCliVersion: 'test',
         homeDir: '/controller', happyHomeDir: '/controller/.happier' }) } });
     const launch = { provider: { pluginId: nativeDeclaration.id, localId: 'vm' }, schemaVersion: 1, name: 'Retained guest', choices: {} };

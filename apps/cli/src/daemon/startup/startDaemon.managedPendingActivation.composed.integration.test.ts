@@ -1,3 +1,3 @@
-import { runManagedAcceptedInputJourney } from './managedAcceptedInputJourney.testkit';
+import { runManagedAcceptedInputJourney } from './managedAcceptedInputJourney.composed.testkit';
 
 runManagedAcceptedInputJourney(true);
