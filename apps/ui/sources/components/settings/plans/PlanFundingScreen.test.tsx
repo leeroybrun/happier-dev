@@ -18,6 +18,15 @@ import { resetRuntimeFetch, setRuntimeFetch } from '@/sync/http/client';
 
 import { PlanFundingScreen } from './PlanFundingScreen';
 
+/** The words of one row under "What Happier charges for"; a missing row fails the test. */
+function chargeText(screen: Awaited<ReturnType<typeof renderScreen>>, id: string): string {
+  const row = screen.findByTestId(`plan-funding-charge-${id}`);
+  if (!row) throw new Error(`No charge row ${id}`);
+  return row.findAll((node) => String(node.type) === 'Text')
+    .flatMap((node) => [node.props.children].flat(Infinity))
+    .filter((value) => typeof value === 'string').join(' ');
+}
+
 const offer = (
   pluginId: string,
   descriptorId: string,
@@ -236,11 +245,7 @@ describe('PlanFundingScreen', () => {
     await flush();
 
     for (const id of ['seats', 'supporters']) {
-      const row = screen.findByTestId(`plan-funding-charge-${id}`);
-      const text = row.findAll((node) => node.type === 'Text')
-        .flatMap((node) => [node.props.children].flat(Infinity))
-        .filter((value) => typeof value === 'string').join(' ');
-      expect(text).not.toContain('$');
+      expect(chargeText(screen, id)).not.toContain('$');
     }
   });
 
@@ -261,16 +266,11 @@ describe('PlanFundingScreen', () => {
         teams: { freeSeats: 3, seatPrices: [usd(800)] },
       },
     });
-    const rowText = (screen: Awaited<ReturnType<typeof renderScreen>>, id: string) =>
-      screen.findByTestId(`plan-funding-charge-${id}`).findAll((node) => node.type === 'Text')
-        .flatMap((node) => [node.props.children].flat(Infinity))
-        .filter((value) => typeof value === 'string').join(' ');
-
     const web = await renderScreen(<PlanFundingScreen />);
     await flush();
-    expect(rowText(web, 'plans')).toContain('$6.99');
-    expect(rowText(web, 'seats')).toContain('$8');
-    expect(rowText(web, 'supporters')).toContain('$3');
+    expect(chargeText(web, 'plans')).toContain('$6.99');
+    expect(chargeText(web, 'seats')).toContain('$8');
+    expect(chargeText(web, 'supporters')).toContain('$3');
     await web.unmount();
 
     Platform.OS = os;
@@ -278,7 +278,7 @@ describe('PlanFundingScreen', () => {
     const native = await renderScreen(<PlanFundingScreen />);
     await flush();
     for (const id of ['plans', 'seats', 'supporters']) {
-      expect(rowText(native, id)).not.toContain('$');
+      expect(chargeText(native, id)).not.toContain('$');
     }
   });
 
