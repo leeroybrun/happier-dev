@@ -14,8 +14,11 @@ export function getPendingMaterializingKey(message: Pick<PendingMessage, 'id' | 
     return typeof message.localId === 'string' && message.localId.length > 0 ? message.localId : message.id;
 }
 
-/** Sync refreshes the queue before it reports a refused action, so the store shows whether the agent took the row. */
-function wasTakenByAgent(sessionId: string, localId: string, error: unknown): boolean {
+/**
+ * Sync refreshes the queue before it reports a refused action, so the store shows whether the row is
+ * on its way. Its own status still reports a delivery that fails after that.
+ */
+function isAlreadyOnItsWay(sessionId: string, localId: string, error: unknown): boolean {
     const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
     if (code !== 'action-conflict' && code !== 'not-found') return false;
     const { sessionPending, sessionMessages } = storage.getState();
@@ -78,10 +81,10 @@ export async function sendPendingMessageWithIntent(opts: {
             else await sync.deletePendingMessage(opts.sessionId, message.id);
         }
     } catch (error) {
-        if (discarded || !wasTakenByAgent(opts.sessionId, getPendingMaterializingKey(message), error)) {
+        if (discarded || !isAlreadyOnItsWay(opts.sessionId, getPendingMaterializingKey(message), error)) {
             alertSendFailure(error);
         } else if (interrupts) {
-            // The agent has the message, so only the interruption is still missing.
+            // The message needs nothing more, so only the interruption is still missing.
             await offerToStopAgent(opts.sessionId);
         }
     }

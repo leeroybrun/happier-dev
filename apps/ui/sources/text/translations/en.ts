@@ -6177,8 +6177,8 @@ export const en = {
                 interruptTitle: 'Send now (interrupt)?',
                 body: 'This will stop the current turn and send this message immediately.',
                 resumeBody: 'This will resume the session and send this message immediately.',
-                takenTitle: 'Message already being delivered',
-                takenBody: 'The agent took this message before it could be interrupted, so its current work continues. Stop that work now?',
+                takenTitle: 'The agent was not interrupted',
+                takenBody: 'This message was already on its way to the agent. Stop whatever the agent is working on now?',
             },
             discarded: {
                 title: 'Discarded messages',

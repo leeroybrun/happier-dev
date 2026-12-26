@@ -5759,8 +5759,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                     interruptTitle: '立即傳送（中斷）？',
                     body: '這會停止目前回合，並立即傳送此訊息。',
                     resumeBody: '這將恢復工作階段並立即傳送此訊息。',
-                    takenTitle: '訊息已在遞送中',
-                    takenBody: '代理在被中斷之前已取走這則訊息，目前的工作仍在繼續。要現在停止這項工作嗎？',
+                    takenTitle: '代理未被中斷',
+                    takenBody: '這則訊息先前已在傳往代理的途中。要停止代理目前正在做的工作嗎？',
                 },
                 discarded: {
                     title: '已丟棄訊息',

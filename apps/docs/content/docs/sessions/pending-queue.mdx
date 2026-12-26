@@ -52,7 +52,7 @@ For each pending message you can:
 - **Remove**: deletes the pending message (it won’t be processed).
 - **Send now** starts a new turn when the foreground is ready, including while background work continues.
 - **Steer now** gives the message to a running turn when the agent supports steering.
-- **Send now (interrupt)** asks you to confirm stopping the foreground turn before sending. If the agent takes the message before you confirm, the turn is not interrupted; Happier tells you so and offers to stop the agent.
+- **Send now (interrupt)** asks you to confirm stopping the foreground turn before sending. If the message is already on its way to the agent when you confirm, nothing is interrupted; Happier tells you so and offers to stop the agent.
 
 These controls reflect the delivery behavior in development builds. A message can still wait for an earlier submission to finish reaching the agent.
 

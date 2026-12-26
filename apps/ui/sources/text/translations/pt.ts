@@ -6612,8 +6612,8 @@ export const pt: TranslationStructure = {
           interruptTitle: "Enviar agora (interromper)?",
           body: "Isso interromperá o turno atual e enviará esta mensagem imediatamente.",
           resumeBody: "Isso retomará a sessão e enviará esta mensagem imediatamente.",
-          takenTitle: 'A mensagem já está sendo entregue',
-          takenBody: 'O agente pegou esta mensagem antes de poder ser interrompido e continua o trabalho atual. Parar esse trabalho agora?',
+          takenTitle: 'O agente não foi interrompido',
+          takenBody: 'Esta mensagem já estava a caminho do agente. Parar o que ele estiver fazendo agora?',
         },
         discarded: {
           title: "Mensagens descartadas",

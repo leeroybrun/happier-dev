@@ -6310,8 +6310,8 @@ export const zhHans: TranslationStructure = {
           interruptTitle: "立即发送（中断）？",
           body: "这会停止当前轮次并立即发送此消息。",
           resumeBody: "这将恢复会话并立即发送此消息。",
-          takenTitle: '消息已在投递中',
-          takenBody: '代理在被中断之前已取走这条消息，当前的工作仍在继续。要现在停止这项工作吗？',
+          takenTitle: '代理未被中断',
+          takenBody: '这条消息此前已在发往代理的途中。要停止代理当前正在做的工作吗？',
         },
         discarded: {
           title: "已丢弃消息",

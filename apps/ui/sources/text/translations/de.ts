@@ -6155,8 +6155,8 @@ export const de: TranslationStructure = {
                 interruptTitle: 'Jetzt senden (unterbrechen)?',
                 body: 'Damit wird der aktuelle Turn gestoppt und diese Nachricht sofort gesendet.',
                 resumeBody: 'Damit wird die Session fortgesetzt und diese Nachricht sofort gesendet.',
-                takenTitle: 'Nachricht wird bereits zugestellt',
-                takenBody: 'Der Agent hat diese Nachricht vor der Unterbrechung übernommen und setzt seine aktuelle Arbeit fort. Diese Arbeit jetzt stoppen?',
+                takenTitle: 'Agent wurde nicht unterbrochen',
+                takenBody: 'Diese Nachricht war bereits auf dem Weg zum Agenten. Stoppen, woran der Agent gerade arbeitet?',
             },
             discarded: {
                 title: 'Verworfene Nachrichten',
