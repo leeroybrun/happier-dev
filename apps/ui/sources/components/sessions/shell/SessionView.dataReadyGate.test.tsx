@@ -1971,6 +1971,22 @@ describe('SessionView (data ready gating)', () => {
         expect(screen.findByTestId('session-auth-required-fallback')).toBeNull();
     });
 
+    it('shows route loading while an unsettled encrypted shell is in the store', async () => {
+        isDataReadyState = true;
+        sessionState = { ...sessionState, encryptionMode: 'e2ee', metadata: null, encryptedContentAvailability: null };
+        const { SessionView } = await sessionViewModulePromise;
+        const screen = await renderScreen(
+            <AppPaneProvider>
+                <SessionView id="s1" routeServerId={account.home.id}
+                    routeHydrationState={{ kind: 'loading', sessionId: 's1', reason: 'cold' }} />
+            </AppPaneProvider>,
+        );
+
+        expect(screen.findAllHostsByTestId('session-route-loading')).toHaveLength(1);
+        expect(screen.findAllHostsByTestId('session-content-unavailable')).toHaveLength(0);
+        expect(screen.findAllByTestId('session-composer-input')).toHaveLength(0);
+    });
+
     it('marks the route-visible surface before route hydration accepts the full session', async () => {
         isDataReadyState = true;
         sessionState = null;

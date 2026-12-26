@@ -95,6 +95,7 @@ import { readSessionListRenderableOwnerMetadataView } from '@/sync/domains/sessi
 import { sameStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue';
 import { isUserFacingSession } from '@/sync/domains/session/listing/isUserFacingSession';
 import { hasAuthoritativeSessionRouteData, isHydratedSessionCurrentForListState } from '@/sync/domains/session/hasAuthoritativeSessionRouteData';
+import { readStepSessionRunId } from '@/sync/domains/session/readStepSessionRunId';
 import { validateSessionDisplayProjectionV1 } from '@happier-dev/protocol/sessions';
 import { createSessionListOwnerContentReader, createSessionDisplayCrypto } from '@/sync/encryption/sessionDisplayCrypto';
 import type { Encryption } from '@/sync/encryption/encryption';
@@ -338,6 +339,19 @@ function buildPlainHydratedSessionFromRow(
     ownerMetadataRead: SessionLayout1OwnerMetadataRead | null = readSessionListRowOwnerMetadata({ row, credentials, accountCurrentness }),
 ): HydratedSession {
     return normalizePlainSessionRow(row, { cachedEntry, serverId, ownerMetadataRead });
+}
+
+function buildListOwnerMetadataUnavailableShell(
+    session: HydratedSession,
+    reason: Extract<SessionLayout1OwnerMetadataRead, { kind: 'unavailable' }>['reason'],
+): HydratedSession {
+    const shell = buildSessionOwnerMetadataUnavailableShell(session, reason);
+    // The exact route read can open a step's owner facts with the Run's key.
+    if (shell.encryptionMode === 'e2ee' && shell.encryptedContentAvailability === 'encrypted_content_unavailable'
+        && readStepSessionRunId(shell.origin)) {
+        return { ...shell, encryptedContentAvailability: null };
+    }
+    return shell;
 }
 
 export function buildRenderableFromRowAndCache(
@@ -1057,11 +1071,9 @@ async function decryptSessionRow(
                 const metadataLayoutVersion = readSessionMetadataLayoutVersion(
                     row.metadataLayoutVersion,
                 );
-                // The owner view will not open: install a locked shell that scrubs any private
-                // metadata a previous Account state left behind, and carries the content fact this
-                // hydration just settled (the Session DEK opened), never an unset one.
+                // Scrub private metadata a previous Account state left behind.
                 if (ownerMetadataRead?.kind === 'unavailable') {
-                    return buildSessionOwnerMetadataUnavailableShell(buildLockedHydratedSessionFromRow(
+                    return buildListOwnerMetadataUnavailableShell(buildLockedHydratedSessionFromRow(
                         row,
                         encryptionMode,
                         cachedEntry,
@@ -1232,6 +1244,17 @@ function applyHydratedSessions(params: {
         applySessionListRenderablePatches: params.applySessionListRenderablePatches,
         phase: 'flush', batchSize: params.batchSize ?? currentSessions.length, flushDelayMs: params.flushDelayMs ?? 0 });
     const publishableSessions = currentSessions.flatMap(session => {
+        if (session.encryptedContentAvailability === null) {
+            // Reobserving the same document in the list does not unset a settled route lock.
+            const previous = params.getExistingSession?.(session.id);
+            const admission = session[SESSION_LIST_DOCUMENT_ADMISSION];
+            if (previous?.encryptedContentAvailability === 'encrypted_content_unavailable'
+                && previous.metadataVersion === session.metadataVersion
+                && admission && sameDocumentAdmission(previous[SESSION_LIST_DOCUMENT_ADMISSION], admission)) {
+                return [{ ...session, encryptedContentAvailability: previous.encryptedContentAvailability }];
+            }
+            return [session];
+        }
         if (session[SESSION_AGENT_STATE_OPEN_RESULT]?.status !== 'unavailable') return [session];
         console.info(`[sessionsSnapshot] Agent state unavailable for ${session.id}`);
         const previous = params.getExistingSession?.(session.id);

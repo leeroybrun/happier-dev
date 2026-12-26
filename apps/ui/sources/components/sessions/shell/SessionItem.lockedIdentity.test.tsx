@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderScreen, standardCleanup } from '@/dev/testkit';
 import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
+import { buildSessionListRenderableFromSession } from '@/sync/domains/session/listing/sessionListRenderable';
+import { buildSessionOwnerMetadataUnavailableShell } from '@/sync/domains/session/projectSessionLayout1OwnerMetadata';
 import { t } from '@/text';
 import { createSessionItemRowViewModel } from './sessionItemRowViewModelTestFixture';
 
@@ -85,6 +87,20 @@ describe('SessionItem locked-session identity', () => {
         expect(screen.findByTestId('session-list-title-loading-session-unread-row')).toBeTruthy();
         expect(screen.findByTestId('session-list-item-session-unread-row')?.props.accessibilityLabel)
             .not.toContain(t('session.access.lockedTitleFallback'));
+    });
+
+    it('shows a settled title for a step whose list read could not open owner metadata', async () => {
+        const { SessionItem } = await import('./SessionItem');
+        const shell = buildSessionOwnerMetadataUnavailableShell(createSessionFixture({
+            id: 'step-awaiting-route', origin: { kind: 'run_step', runId: 'run-1' },
+            encryptionMode: 'e2ee', metadataLayoutVersion: 1, metadata: null,
+        }), 'access_unavailable');
+        const session = buildSessionListRenderableFromSession({ ...shell, encryptedContentAvailability: null });
+        const screen = await renderScreen(<SessionItem session={session} rowViewModel={createSessionItemRowViewModel({ session })} />);
+
+        expect(screen.findByTestId('session-list-title-loading-step-awaiting-route')).toBeNull();
+        expect(screen.findByTestId('session-list-item-step-awaiting-route')?.props.accessibilityLabel)
+            .toContain(t('session.access.lockedTitleFallback'));
     });
 
     it('falls back to the locked name only when no safe cached name exists', async () => {

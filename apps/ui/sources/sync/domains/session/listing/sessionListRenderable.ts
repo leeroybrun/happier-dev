@@ -903,7 +903,11 @@ export function buildSessionListRenderableFromSession(
         botPausedAt: session.botPausedAt,
         seq: session.seq,
         encryptionMode: session.encryptionMode,
-        encryptedContentAvailability: session.encryptedContentAvailability,
+        // A step shell can still be resolved on open after the list read settled its owner metadata lock.
+        encryptedContentAvailability: session.encryptedContentAvailability === null && !metadataUndecided
+            && session.metadata === null && session[SESSION_OWNER_METADATA_PROJECTION] === null
+            ? 'encrypted_content_unavailable'
+            : session.encryptedContentAvailability,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
         meaningfulActivityAt: deriveSessionListMeaningfulActivityAt({

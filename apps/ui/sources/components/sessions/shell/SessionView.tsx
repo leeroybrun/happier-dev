@@ -1308,12 +1308,13 @@ const SessionViewFocusedSurfaceContentBody = React.memo((props: SessionViewFocus
     const routeHydrationPending =
         routeHydrationState?.kind === 'loading' ||
         routeHydrationState?.kind === 'retrying';
-    const routeHydrationLoading = !session && routeHydrationState?.kind === 'loading';
-    const routeHydrationRetrying = !session && routeHydrationState?.kind === 'retrying';
+    const routeContentUnsettled = !session || (session.metadata == null && sessionContentAvailability === null);
+    const routeHydrationLoading = routeContentUnsettled && routeHydrationState?.kind === 'loading';
+    const routeHydrationRetrying = routeContentUnsettled && routeHydrationState?.kind === 'retrying';
     const routeHydrationRetryStatusKey = routeHydrationRetrying
         ? resolveRouteHydrationRetryStatusKey(routeHydrationState.cause)
         : null;
-    const routeHydrationTerminalMissing = !session && routeHydrationState?.kind === 'missing';
+    const routeHydrationTerminalMissing = routeContentUnsettled && routeHydrationState?.kind === 'missing';
 
     // Treat multi-pane panels as enabled unless explicitly disabled. `useLocalSetting` can return
     // `undefined` during hydration; failing closed here causes deep links like `?right=git` to be
@@ -2026,7 +2027,7 @@ const SessionViewFocusedSurfaceContentBody = React.memo((props: SessionViewFocus
     const rendersLoadedSessionView = !blockedSurfaceState
         && !routeHydrationRetrying
         && !((!isDataReady && !session) || routeHydrationLoading)
-        && !(!session && (routeHydrationTerminalMissing || !routeHydrationState))
+        && !routeHydrationTerminalMissing
         && !props.contentOverride
         && session !== null;
 
@@ -2060,7 +2061,7 @@ const SessionViewFocusedSurfaceContentBody = React.memo((props: SessionViewFocus
                 ? <PaneLoadingFallback testID="session-route-loading" />
                 : <SessionViewRouteLoading testID="session-route-loading" initialLoading={routeHydrationLoading} serverId={currentSessionRouteServerId || null} />, 'loading');
         }
-        if (!session && (routeHydrationTerminalMissing || !routeHydrationState)) {
+        if (routeHydrationTerminalMissing || (!session && !routeHydrationState)) {
             // An embedded mount cannot tell a deleted Session from one it may not see, and must not
             // reveal which: one neutral state for missing, out-of-scope and inaccessible alike.
             return surface(embedded ? <EmbeddedSessionUnavailable /> : (

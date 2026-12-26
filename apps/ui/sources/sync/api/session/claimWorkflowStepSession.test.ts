@@ -1,5 +1,6 @@
+import 'fake-indexeddb/auto';
 import { randomBytes } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountSettingsSchema } from '@happier-dev/protocol/account/settings/accountSettings';
 import { AutomationRunCauseSchema } from '@happier-dev/protocol/automations/automationRunCause';
 import { openRetainedArmedWorkflowV1, projectArmedWorkflowRunMaterialV1, sealKeptWorkflowStartV1, useArmedWorkflowRunClaimV1 } from '@happier-dev/protocol/automations/automationArmedWorkflowMaterialV1';
@@ -8,17 +9,33 @@ import { ENCRYPTED_DATA_KEY_OTHER_TAG, readEncryptedDataKeyEnvelopeV1Base64Tag }
 import { deriveAccountContentRootV2 } from '@happier-dev/protocol/crypto/keyDerivation';
 import { createXWingDraft11Recipient, loadXWingDraft11 } from '@happier-dev/protocol/crypto/xWingDraft11';
 import { MACHINE_ACCESS_CLASS_HTTP_HEADER_V1 } from '@happier-dev/protocol/machines/machineAccessV1';
+import { V2SessionRecordSchema } from '@happier-dev/protocol/sessions/control/contract';
 import { projectVerifiedOtherResourceRecipientV1, prepareVerifiedOtherResourceRecipientEnvelopeV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
 import { WORKFLOW_RUN_STORAGE_HTTP_PATH } from '@happier-dev/protocol/workflows/workflowRunStorageV1';
 import { sealWorkflowStepSessionBirthV1 } from '@happier-dev/protocol/workflows/workflowStepSessionV1';
 import { addSealingAccountHomeForTests, captureFixtureServerCredentialScope } from '@/dev/testkit/harness/accountResourceRecipient';
 import { createAccountTokenForTests, createHomeGovernanceHarness, installHomeGovernanceBoundaries } from '@/dev/testkit/harness/homeGovernanceHarness';
-import { createSessionReadBatchFetchBoundary } from '@/dev/testkit/harness/sessionReadBatchHttpBoundary';
+import { createCompactSessionListRowFixture, createSessionReadBatchFetchBoundary } from '@/dev/testkit/harness/sessionReadBatchHttpBoundary';
 import { createPlainMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
+import { createPlainSessionByIdResponseFixture, createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import { createWorkflowRunSummaryFixture } from '@/dev/testkit/fixtures/workflowRunFixtures';
+import { configureConnectedServerSocketBoundary, restoreServerAccountForTest } from '@/dev/testkit/harness/serverAccountConnectionHarness';
+import { createDeferred } from '@/dev/testkit/hooks/createDeferred';
+import { renderHook } from '@/dev/testkit/hooks/renderHook';
+import { useSessionSearchContentDemand } from '@/components/appShell/search/useSessionSearchInventory';
+import { resolveSessionBlockedSurfaceState } from '@/components/sessions/shell/sessionBlockedSurfaceState';
+import { createEmptyAccountBootstrapHttpResponse } from '@/dev/testkit/fixtures/accountBootstrapHttpBoundary';
 import { decodeBase64, encodeBase64 } from '@/encryption/base64';
+import { readSessionContentAvailability } from '@/sync/domains/session/encryptedContentAvailability';
+import { isSessionListRowVisible } from '@/sync/domains/session/sessionSurfaceVisibility';
 import type { Session } from '@/sync/domains/state/storageTypes';
 import { AES256Encryption } from '@/sync/encryption/encryptor';
+
+vi.mock('react-native', async () => (await import('@/dev/testkit/mocks/reactNative')).createReactNativeWebMock());
+vi.mock('react-native-unistyles', async () => (await import('@/dev/testkit/mocks/unistyles')).createUnistylesMock());
+vi.mock('expo-router', async () => (await import('@/dev/testkit/mocks/router')).createExpoRouterMock().module);
+vi.mock('socket.io-client', async importOriginal =>
+    (await import('@/dev/testkit/harness/serverAccountConnectionHarness')).createSocketIoClientBoundary(importOriginal));
 
 const homes = createHomeGovernanceHarness();
 const boundary = { ...homes, request: createSessionReadBatchFetchBoundary(homes.request) };
@@ -42,6 +59,7 @@ async function guestHome(name: string, forge: Readonly<{
     /** A Home that made up the whole Run and addressed its key to the guest. */
     homeChoosesRunKey?: boolean;
     runGone?: boolean;
+    beforeRunKeyRead?: () => Promise<void>;
     /** The Home can't answer, or refuses to. */
     runReadStatus?: 403 | 500;
     /** A key that isn't sealed for the guest. */
@@ -52,8 +70,9 @@ async function guestHome(name: string, forge: Readonly<{
     const accountId = 'guest';
     const secret = bytes(32);
     const credentials = { token: createAccountTokenForTests(accountId, { currentAccount: true }), secret: encodeBase64(secret, 'base64url') };
+    const serverUrl = `https://${name}.test`;
     const { serverId, currentness } = await addSealingAccountHomeForTests(homes, { name, serverIdentityId: `srv_step_${name}`,
-        serverUrl: `https://${name}.test`, accountId, credentials, active: false });
+        serverUrl, accountId, credentials, active: false });
     const { scope } = await captureFixtureServerCredentialScope(serverId);
     const recipient = projectVerifiedOtherResourceRecipientV1(currentness.signedXWingRecipient!.binding);
     const kem = await loadXWingDraft11();
@@ -123,7 +142,9 @@ async function guestHome(name: string, forge: Readonly<{
     })();
     const sessionKey = forge.homeChoosesSessionKey ? bytes(32) : decodeBase64(birth.sessionDataKey, 'base64');
     const [metadata] = await new AES256Encryption(sessionKey).encrypt([{ v: 1, summary: { text: 'Check the site', updatedAt: 1 } }]);
-    const row = { id: STEP, seq: 0, createdAt: 1, updatedAt: 1, active: true, activeAt: 1, archivedAt: null, encryptionMode: 'e2ee',
+    const row = {
+        ...createPlainSessionByIdResponseFixture(createSessionFixture({ id: STEP, seq: 0, active: true })).session,
+        encryptionMode: 'e2ee' as const,
         metadataLayoutVersion: 1, metadata: encodeBase64(metadata!, 'base64'), metadataVersion: 2, agentState: null, agentStateVersion: 0,
         ownerMetadata: birth.ownerMetadata as unknown, share: null, origin: { kind: 'run_step', runId: RUN },
         dataEncryptionKey: forge.homeChoosesSessionKey ? addressed(sessionKey, 'session') : birth.dataEncryptionKey };
@@ -149,14 +170,17 @@ async function guestHome(name: string, forge: Readonly<{
         row.dataEncryptionKey = prepareVerifiedOtherResourceRecipientEnvelopeV1({ recipient: somebody, dataKey: sessionKey, purpose: 'session',
             kem, randomBytes: bytes }).encryptedDataKey;
     }
-    homes.answer(serverId, `POST ${WORKFLOW_RUN_STORAGE_HTTP_PATH}`, { select: input => {
+    homes.answer(serverId, `POST ${WORKFLOW_RUN_STORAGE_HTTP_PATH}`, { select: async input => {
         if (forge.runReadStatus) return { status: forge.runReadStatus, body: { error: forge.runReadStatus === 403 ? 'run_access_denied' : 'storage_unavailable' } };
         const { operation } = input as { operation: string };
-        if (operation === 'get') return forge.runGone ? { status: 404, body: { error: 'run_not_found' } }
+        if (operation === 'get') {
+            return forge.runGone ? { status: 404, body: { error: 'run_not_found' } }
             : { body: { run: createWorkflowRunSummaryFixture({ id: RUN, ownerAccountId: accountId, machineId,
                 origin: { kind: 'automation', automationId, ...(forge.keptStart || forge.hostedStart ? { cause } : {}) },
             }) } };
+        }
         // Like the real Home: a missing Run gets the census of one that is about to start, without a key.
+        await forge.beforeRunKeyRead?.();
         const envelope = forge.runGone ? null : runEnvelope;
         return { body: { runId: RUN, visibleTeamId: null, ownerAccountId: accountId, encryptionMode: 'e2ee', access: 'owner',
             dataEncryptionKey: envelope, callerDataEncryptionKey: envelope, recipients: [],
@@ -189,11 +213,119 @@ async function guestHome(name: string, forge: Readonly<{
             await readStepSessionOwnerFactsForPlain({ scope: authority.scope, credentials: authority.context.credentials!, encryption: authority.context.encryption!,
                 request: authority.request, check: guard.check, signal: guard.signal, sessionId: STEP, row }));
     };
-    return { open, factsForPlain, row, shown, original: { ...row },
-        writes: () => homes.requests.filter(request => request.method === 'PATCH').length };
+    return { open, factsForPlain, row, shown, original: { ...row }, serverId, serverUrl, homeId, credentials,
+        writes: () => homes.requests.filter(request => request.method === 'PATCH'
+            && new URL(request.path, serverUrl).pathname === `/v2/sessions/${STEP}`).length };
 }
 
 describe('a step Session another person’s computer started', () => {
+    it.each([false, true])('lets the first route settle a list shell (Run missing: %s)', async runGone => {
+        const runReadStarted = createDeferred<void>();
+        const releaseRunRead = createDeferred<void>();
+        let runReads = 0;
+        const fixture = await guestHome(`list-before-open-${runGone}`, { hostedStart: true, runGone,
+            beforeRunKeyRead: async () => { runReads += 1; runReadStarted.resolve(); await releaseRunRead.promise; } });
+        fixture.row.active = false;
+        const routeRequests: string[] = [];
+        const connection = await restoreServerAccountForTest({
+            serverUrl: fixture.serverUrl, serverIdentityId: fixture.homeId, credentials: fixture.credentials,
+            configureSocket: configureConnectedServerSocketBoundary,
+            request: async (url, init) => {
+                const path = new URL(String(url)).pathname;
+                if (path === '/v2/sessions/read-batch' || path === `/v2/sessions/${STEP}` || path.startsWith(`/v2/sessions/${STEP}/`)) {
+                    routeRequests.push(`${init?.method ?? 'GET'} ${path}`);
+                }
+                if (path === '/v2/sessions' || path === '/v2/sessions/active') {
+                    return Response.json({ sessions: path === '/v2/sessions' ? [fixture.row] : [], nextCursor: null, hasNext: false });
+                }
+                const response = await boundary.request(url, init);
+                return response?.status === 404 ? createEmptyAccountBootstrapHttpResponse(path, init) ?? response : response;
+            },
+        });
+        try {
+            const { sync } = await import('@/sync/sync');
+            const { storage } = await import('@/sync/domains/state/storage');
+            const { fetchAndApplySessions } = await import('@/sync/engine/sessions/sessionSnapshot');
+            const { runWithServerRequestAuthorityForServerAccountScope } = await import('@/sync/runtime/orchestration/serverScopedRpc/createServerRequestWithServerScope');
+            const { serverId } = connection;
+            const readSession = () => storage.getState().sessions[STEP];
+            const refreshList = () => runWithServerRequestAuthorityForServerAccountScope({
+                serverId, activeRequest: async () => { throw new Error('Expected the scoped Home'); },
+            }, async authority => fetchAndApplySessions({
+                serverId, credentials: fixture.credentials, encryption: authority.context.encryption,
+                sessionDataKeys: new Map(), requiredHydrationSessionIds: [STEP], awaitSessionListHydration: true,
+                request: async (path, init) => new URL(path, fixture.serverUrl).pathname === '/v2/sessions'
+                    ? Response.json({ sessions: [createCompactSessionListRowFixture(V2SessionRecordSchema.parse(fixture.row))],
+                        nextCursor: null, hasNext: false })
+                    : authority.request(path, init),
+                getExistingSession: id => storage.getState().sessions[id],
+                getCurrentSessionListRenderable: id => storage.getState().sessionListRowsByServerId[serverId]?.[id],
+                applySessionListRenderables: rows => storage.getState().applyServerScopedSessionListRows(serverId, rows,
+                    { source: 'ordinary', mode: 'replace' }),
+                applySessionListRenderablePatches: patches => storage.getState().applyServerScopedSessionListRowPatches(serverId, patches),
+                applySessions: rows => storage.getState().applySessions(rows),
+                log: { log: () => {} },
+            }));
+            await sync.refreshSessions({ awaitSessionListHydration: true });
+            await refreshList();
+            expect(readSession()).toMatchObject({ origin: fixture.row.origin, metadata: null });
+            expect(runReads).toBe(0);
+            expect(fixture.writes()).toBe(0);
+
+            const rows = storage.getState().sessionListRowsByServerId;
+            const listRow = rows[serverId]?.[STEP];
+            if (!listRow) throw new Error('Expected the step Session row after reading the list');
+            routeRequests.length = 0;
+            const search = await renderHook(() => useSessionSearchContentDemand({
+                rows, serverIds: [serverId], discover: true, sourceSessionId: null, displayed: [],
+            }));
+            try {
+                expect({
+                    availability: readSessionContentAvailability(listRow),
+                    demandedBySearch: isSessionListRowVisible(STEP, serverId),
+                    requests: routeRequests,
+                }).toEqual({ availability: 'encrypted_content_unavailable', demandedBySearch: false, requests: [] });
+            } finally {
+                await search.unmount();
+            }
+
+            const open = () => sync.ensureSessionVisibleForMessageRoute(STEP, { serverId, hydrateMessages: false });
+            routeRequests.length = 0;
+            const opening = open();
+            try {
+                expect(await Promise.race([
+                    runReadStarted.promise.then(() => 'claim started'),
+                    opening.then(result => ({ result, routeRequests })),
+                ])).toBe('claim started');
+                expect(resolveSessionBlockedSurfaceState({ authSurfaceState: null, sessionPresent: true,
+                    routeHydrationState: { kind: 'loading', sessionId: STEP, serverId, reason: 'cold' },
+                    contentAvailability: readSessionContentAvailability(readSession()),
+                })).toBeNull();
+            } finally {
+                releaseRunRead.resolve();
+                await opening;
+            }
+            expect(await opening).toMatchObject({ kind: 'available' });
+            if (runGone) {
+                expect(readSessionContentAvailability(readSession())).toBe('encrypted_content_unavailable');
+                expect(fixture.writes()).toBe(0);
+                await refreshList();
+                routeRequests.length = 0;
+                await open();
+                expect(readSessionContentAvailability(readSession())).toBe('encrypted_content_unavailable');
+                expect(routeRequests).toEqual([]);
+            } else {
+                expect(readSession()).toMatchObject({ encryptedContentAvailability: 'ready',
+                    ownerMetadataView: { path: '/work/site' }, metadata: { summary: { text: 'Check the site' } } });
+                expect(fixture.writes()).toBe(1);
+            }
+            expect(runReads).toBe(1);
+        } finally {
+            releaseRunRead.resolve();
+            await connection.dispose();
+        }
+    });
+
     it('opens in the guest’s App, with a key that still counts as made by somebody else', async () => {
         const { open, row, original, writes, shown } = await guestHome('genuine');
         const session = await open();
