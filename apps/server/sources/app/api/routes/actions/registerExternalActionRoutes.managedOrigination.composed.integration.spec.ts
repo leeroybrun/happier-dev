@@ -156,7 +156,6 @@ import { createManagedServiceProcessSupervisorHost } from '../../../../../../cli
 import { createEnrollmentJourneyProviderAuthority } from '../../../../../../cli/src/machines/managed/enrollmentJourney.testkit';
 import { createHostActionOperationRuntime } from '../../../../../../cli/src/daemon/actionOperations/createHostActionOperationRuntime';
 import { admitManagedControl, requireManagedPolicyPurposeInTx } from '@/app/machines/managed/managedMutations';
-import { cancelManagedCreation } from '@/app/machines/managed/managedRead';
 import * as installationStore from '../../../../../../cli/src/daemon/identity/store';
 import { readMachineSecretGrantTestSeedForIdentity } from '../../../../../../cli/src/deployments/secrets/machineSecretGrant.testkit';
 
@@ -2294,16 +2293,35 @@ describe('composed CLI managed Action origination', () => {
             const selection = { homeId, managedId: row.id };
             await expect(requireManagedPolicyPurposeInTx(db, row, { kind: 'retention' }, { admission: true }))
                 .rejects.toMatchObject({ code: 'permission_denied' });
-            await expect(cancelManagedCreation({ actorAccountId: selected.account.id, input: { ...selection, expectedIntentRevision: 0 } }))
-                .rejects.toMatchObject({ code: 'native_intent_unsupported' });
+            const cancelAction = 'machines.managed.cancel';
+            const cancelPath = '/v1/machines/managed/actions/cancel';
+            const cancelInput = { ...selection, expectedIntentRevision: 0 };
+            const cancelEnvelope = { ...envelope, requestId: crypto.randomUUID(), input: cancelInput };
+            const cancelIssued = await instance.inject({ method: 'POST', url: '/v1/actions/machines.managed.cancel/execution-authorization',
+                headers: { authorization: `Bearer ${selected.token}` }, payload: { v: 1, machineId: target.machineId, envelope: cancelEnvelope } });
+            expect(cancelIssued.statusCode, cancelIssued.body).toBe(200);
+            const cancelAuthorization = ExternalActionExecutionAuthorizationV1Schema.parse(cancelIssued.json());
+            const canceled = await instance.inject({ method: 'POST', url: cancelPath, payload: cancelInput,
+                headers: createExternalActionAuthorizedRequestHeaders({
+                    authorization: cancelAuthorization, effectActionId: cancelAction, target,
+                    installationId: selected.controller.installationId, method: 'POST', path: cancelPath,
+                    body: cancelInput, privateKey: selected.keys.secretKey,
+                }) });
+            expect(canceled.statusCode, canceled.body).toBe(409);
+            expect(canceled.json()).toMatchObject({ code: 'native_intent_unsupported' });
+            expect(await db.managedMachine.findUniqueOrThrow({ where: { id: row.id } })).toEqual(row);
             await expect(admitManagedControl({ actorAccountId: selected.account.id, custodianAccountId: selected.account.id,
                 input: { action: 'machines.managed.delete', requestId: crypto.randomUUID(),
                     input: { ...selection, intent: 'delete', when: 'now', reviewedDependencies: true, expectedRevision: 0 } } }))
                 .rejects.toMatchObject({ code: 'native_intent_unsupported' });
+            await db.managedMachine.update({ where: { id: row.id }, data: {
+                observation: { availability: 'unavailable', observedAt: Date.now(), reason: 'provider_unavailable' },
+            } });
             const retired = await admitManagedControl({ actorAccountId: selected.account.id, custodianAccountId: selected.account.id,
                 input: { action: 'machines.managed.retire', requestId: crypto.randomUUID(),
                     input: { ...selection, expectedIntentRevision: 0, manualResponsibility: true } } });
-            expect(retired.machine).toMatchObject({ archivedAt: expect.any(Number), allocation: 'bound', resource });
+            expect(retired.machine).toMatchObject({ archivedAt: expect.any(Number), allocation: 'bound', resource, desired: row.desired,
+                cleanup: { disposition: 'unavailable', reason: 'manual_responsibility' } });
             const reopenedAfterRetire = await attachAgain('chosen');
             expect(reopenedAfterRetire.replayed).toBe(false);
             expect(reopenedAfterRetire.machine.id).not.toBe(accepted.machine.id);

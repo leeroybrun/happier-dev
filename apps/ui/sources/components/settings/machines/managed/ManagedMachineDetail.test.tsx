@@ -1811,7 +1811,7 @@ describe('managed Machine detail', () => {
             workspaceAttachment: { os: 'linux', arch: 'x64', home: '/home/dev' },
             desired: 'start', desiredWhen: 'now', intentRevision: 1,
             retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false,
-            observation: { availability: 'present', power: 'running', observedAt: 1 } });
+            observation: { availability: 'unavailable', observedAt: 1, reason: 'native_ssh_key_authentication_failed' } });
         setRuntimeFetch(async (input, init) => {
             const url = new URL(String(input));
             if (url.pathname === '/v1/account/encryption') return Response.json({ mode: 'plain', updatedAt: 1 });
@@ -1840,24 +1840,33 @@ describe('managed Machine detail', () => {
                 await flushHookEffects();
                 expect(screen.findByTestId('managed-machine.control-error')).not.toBeNull();
             });
+            expect(screen.findByTestId('managed-machine.installation-error')).toBeNull();
+            expect(screen.getTextContent()).toContain(t('managedMachines.creation.observationUnavailableCause'));
             const words = screen.getTextContent();
             const reason = words.indexOf(t('settings.accessEndpoints.limitation.authentication-failed'));
             expect(reason).toBeGreaterThan(words.indexOf(t('managedMachines.inspect.checkNow')));
             expect(reason).toBeLessThan(words.indexOf(t('managedMachines.config.managedFrom')));
         } finally { await screen.unmount(); }
     });
-    it('offers Remove, never Delete or Rebuild, on a computer made elsewhere that Happier only works on', async () => {
+    it.each(['removal', 'cancel', 'resize', 'unpriced', 'priced', 'power'] as const)(
+        'presents attached workspace %s through its detail page', async behavior => {
         const target = await upsertAndActivateServer({ serverUrl: 'https://managed-attached.test', scope: 'tab' });
         await setServerProfileIdentityForUrl(target.serverUrl, 'srv_managed_attached');
         await TokenStorage.setCredentialsForServerUrl(target.serverUrl, { serverId: target.id }, { token: createAccountTokenForTests('owner', { currentAccount: true }) });
+        const serverId = resolveServerProfileScopeIdForIdentifier(target.id) || target.id;
+        await publishMachineInventoryForTest({ serverId, accountId: 'owner' }, [createMachineFixture({ id: 'controller',
+            installationId: 'installation', active: true, activeAt: Date.now(), updatedAt: Date.now(),
+            access: { custodian: { accountId: 'owner', displayName: 'Owner' }, role: 'manage', resourceMode: 'plain', accessState: 'ready' } })]);
         const provider = { pluginId: 'custom.provisioner', localId: 'native' };
         const launch = { provider, schemaVersion: 1, name: 'Attached workspace', choices: {} };
         const controller = { machineId: 'controller', installationId: 'installation' };
         const machine: ManagedMachineFullV1 = { id: 'attached', homeId: 'srv_managed_attached', custodianAccountId: 'owner', launch, controller,
-            allocation: 'bound', creationState: 'active', enrolledMachineId: 'attached-guest',
+            allocation: 'bound', creationState: 'active',
             resource: { contributionRef: provider, schemaVersion: 1, value: { resourceId: 'native-id' } },
             workspaceAttachment: { os: 'linux', arch: 'x64', home: '/home/dev' },
             desired: 'start', desiredWhen: 'now', intentRevision: 1, retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false,
+            observation: { availability: 'present', power: 'running', observedAt: 123,
+                ...(behavior === 'priced' ? { prices: [{ amount: '3.75', currency: 'EUR', unit: 'month', source: 'native-api', observedAt: 123 }] } : {}) },
             reviewedFacts: { launch, controller, optionStatus: 'current', billing: { location: 'cloud', stoppedBilling: 'unknown' }, prerequisites: [],
                 retentionCapabilities: { supportedIntents: ['start', 'stop', 'rebuild', 'delete'] }, retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false } };
         expect(ManagedMachineV1Schema.safeParse(machine).success).toBe(true);
@@ -1875,10 +1884,32 @@ describe('managed Machine detail', () => {
                 await flushHookEffects();
                 expect(screen.findByTestId('managed-machine.remove')).not.toBeNull();
             });
-            expect(screen.findByTestId('managed-machine.delete')).toBeNull();
-            expect(screen.findByTestId('managed-machine.rebuild')).toBeNull();
-            // Its Home refuses a Keep change there too.
-            expect(screen.findByTestId('managed-machine.policy')).toBeNull();
+            switch (behavior) {
+                case 'removal':
+                    expect(screen.findByTestId('managed-machine.delete')).toBeNull();
+                    expect(screen.findByTestId('managed-machine.rebuild')).toBeNull();
+                    expect(screen.findByTestId('managed-machine.policy')).toBeNull();
+                    break;
+                case 'cancel':
+                    expect(screen.findByTestId('managed-machine.cancel-decision')).toBeNull();
+                    break;
+                case 'resize':
+                    expect(screen.findByTestId('managed-machine.resize')).toBeNull();
+                    break;
+                case 'unpriced':
+                    expect(screen.tree.findByType(MachineConfigurationReceipt).props.model.cost).toBeNull();
+                    break;
+                case 'priced':
+                    expect(screen.tree.findByType(MachineConfigurationReceipt).props.model.cost)
+                        .toMatchObject({ kind: 'price', prices: [{ amount: '3.75', currency: 'EUR' }] });
+                    break;
+                case 'power':
+                    expect(screen.getTextContent()).toContain(t('managedMachines.detail.power.running'));
+                    expect(screen.findByTestId('managed-machine.progress:checkNow')).not.toBeNull();
+                    expect(screen.getTextContent()).toContain(t('surfaceState.asOf', { time: formatAsOfTime(123) }));
+                    expect(screen.getTextContent()).not.toContain(t('managedMachines.creation.resourceReady'));
+                    break;
+            }
         } finally { await screen.unmount(); }
     });
     it('keeps an archived enrolled resource at its retained recovery destination', async () => {
@@ -5563,6 +5594,12 @@ describe('managed Machine detail', () => {
         const { reviewedFacts: _facts, ...unnamed } = machine;
         await screen.update(<Probe machine={{ ...unnamed, launch: { ...launch, provider: docker } }} />);
         expect(seen.at(-1)?.description).toBe(t('managedMachines.detail.created'));
+        const dockerMeta = seen.at(-1)?.meta;
+        expect(dockerMeta).toContainEqual(expect.objectContaining({ key: 'managed-kind' }));
+        await screen.update(<Probe machine={{ ...unnamed, launch: { ...launch, provider: docker },
+            workspaceAttachment: { os: 'linux', arch: 'x64', home: '/home/dev' } }} />);
+        expect(seen.at(-1)?.description).toBeNull();
+        expect(seen.at(-1)?.meta).toEqual(dockerMeta);
         await screen.update(<Probe machine={machine} />);
         expect(seen.at(-1)?.meta.some(fact => fact.key === 'managed-power')).toBe(false);
         // Unknown power says nothing rather than "Running" on a guess.

@@ -2,7 +2,7 @@ import { getPreferredLanguage, t } from '@/text';
 import { formatCalendarDate } from '@/utils/datetime/cachedIntlFormatters';
 import { formatAsOfTime } from '@/utils/time/formatAsOfTime';
 import type { ManagedCost } from '@happier-dev/protocol/machines/managed/managedConfigurationV1';
-import type { ProviderNativeOptionFactsV1 } from '@happier-dev/protocol/machines/managed/providerFactsV1';
+import type { ProviderNativeOptionFactsV1, ProviderObservationV1 } from '@happier-dev/protocol/machines/managed/providerFactsV1';
 import type { ManagedMachineInputRuntimeV1 } from '@happier-dev/protocol/machines/managed/managedMachineV1';
 import { canStartAsleepManagedMachine, type ManagedAsleepWake } from '@/sync/domains/pending/managedWakeProjection';
 import { formatCloudComputerHoursReset } from './cloudComputerPresentation';
@@ -27,7 +27,7 @@ export type ManagedLifecycleState =
     }>
   | Readonly<{ kind: 'creationDisabled' }>
   /** `sandbox`: its computer runs it, so Happier never connects from inside it and there is nothing to wait for. */
-  | Readonly<{ kind: 'resourceReady'; sandbox?: true }>
+  | Readonly<{ kind: 'resourceReady'; sandbox?: true; observedPower?: NonNullable<ProviderObservationV1['power']> }>
   /** Nobody uses it, but the Home can't turn it off: it is still on. */
   | Readonly<{ kind: 'stopRefused'; cause: string }>
   | Readonly<{ kind: 'observationUnavailable' }>
@@ -81,6 +81,10 @@ export type ManagedLifecycleState =
   | Readonly<{ kind: 'stoppedCharges'; charges: string }>
   | Readonly<{ kind: 'resumeUnsupported' }>
   | Readonly<{ kind: 'mayExist'; name: string }>;
+
+export function describeManagedNativePower(power: NonNullable<ProviderObservationV1['power']>): string {
+  return power === 'unknown' ? t('status.unknown') : t(`managedMachines.detail.power.${power}`);
+}
 
 export type ManagedLifecycleAction =
   /** Opens the Ask already waiting in Inbox for this resource (its cleanup Delete, or a Start waiting for you). */
@@ -204,7 +208,7 @@ export function describeManagedLifecycleState(
     case 'resourceReady':
       return present(
         'neutral',
-        { detail: state.sandbox ? t('status.ready') : t('managedMachines.creation.resourceReady') },
+        { detail: state.observedPower ? describeManagedNativePower(state.observedPower) : state.sandbox ? t('status.ready') : t('managedMachines.creation.resourceReady') },
         ['checkNow'],
       );
     case 'stopRefused':

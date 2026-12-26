@@ -26,6 +26,7 @@ import { describeManagedLifecycleState, type ManagedLifecycleState } from './man
 import type { ActionOperationProjection } from '@/sync/domains/actionOperations/actionOperationSelectors';
 import { isManagedInstallNotedOnConnectedGuest, isManagedMachineBootstrapIncomplete } from '@/sync/domains/actionOperations/managedMachineOperation';
 import { describeActionOperationStatusLabel, resolveActionOperationStatus } from '@/components/inbox/actionOperations/actionOperationPresentation';
+import { resolveActionExecutionFailureMessage } from '@/sync/ops/actions/resolveActionExecutionFailureMessage';
 import { formatAsOfTime } from '@/utils/time/formatAsOfTime';
 import { describeManagedObservationDiagnostic, describeManagedOperationDiagnostic } from './managedNativeFailurePresentation';
 import { MachineSignInAction, MachineSignInFailureLine, type MachineSignInConfirmation } from '@/components/inbox/cards/MachineSignInConfirm';
@@ -46,6 +47,7 @@ export function ManagedCreationProgress(props: Readonly<{ machine: ManagedMachin
     setupRecovery?: Readonly<{ retry?: () => void; skip?: () => void; pending?: 'retry' | 'skip'; disabled?: boolean }>;
     /** Why the Setup or installation press was refused: it answers in the block that holds the button. */
     recoveryFailure?: React.ReactNode;
+    hasCheckFailure?: boolean;
     /** Answers the installer task's current trust, sign-in or service-replacement question. */
     answerPrompt?: (approved: boolean) => void;
     /** The Home's own record that this computer waits for the person's sign-in, answered as on its Inbox row. */
@@ -124,10 +126,13 @@ export function ManagedCreationProgress(props: Readonly<{ machine: ManagedMachin
         && !isManagedInstallNotedOnConnectedGuest(machine, props.enrolledMachine?.online)
         && (!operation || observation.observedAt > operationTime) ? observation : null;
     const error = !prompt && !heldAsk && !newerObservation ? operation?.snapshot.error : undefined;
-    const observationDiagnostic = newerObservation && (newerObservation.reason || newerObservation.nativeCause || newerObservation.carrierFailure) ? newerObservation : null;
+    const observationDiagnostic = !props.hasCheckFailure && newerObservation && (newerObservation.reason || newerObservation.nativeCause || newerObservation.carrierFailure) ? newerObservation : null;
+    const checkRefusal = machine.workspaceAttachment && observationDiagnostic?.reason
+        ? resolveActionExecutionFailureMessage({ ok: false, errorCode: observationDiagnostic.reason },
+            t('managedMachines.inspect.checkFailed'), { closedCodesOnly: true }) : null;
     const failure = observationDiagnostic ? {
         title: machine.allocation === 'confirmed-absent' ? lifecycle.line
-            : describeManagedInstallationFailure(operation?.snapshot.error, operation?.snapshot.progress, observationDiagnostic)
+            : checkRefusal ?? describeManagedInstallationFailure(operation?.snapshot.error, operation?.snapshot.progress, observationDiagnostic)
                 ?? t('managedMachines.inspect.checkFailed'),
         detail: describeManagedObservationDiagnostic(observationDiagnostic),
     } : error ? {

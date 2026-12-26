@@ -72,7 +72,7 @@ import { describeManagedActionFailureDiagnostic, presentManagedReadFailure } fro
 import { resolveActionExecutionFailureMessage } from '@/sync/ops/actions/resolveActionExecutionFailureMessage';
 import { readMachineAvailabilityReason } from '@/sync/domains/surfaces/copy/resolveReasonCopy';
 import { formatAsOfTime } from '@/utils/time/formatAsOfTime';
-import { describeManagedLifecycleState, resolveManagedDestructiveAction, resolveManagedNativeEndState } from './managedLifecyclePresentation';
+import { describeManagedLifecycleState, describeManagedNativePower, resolveManagedDestructiveAction, resolveManagedNativeEndState } from './managedLifecyclePresentation';
 import { answerManagedCreationEstablish } from './managedCreationPrompt';
 import { useMachineRecovery } from '@/hooks/machine/useMachineRecovery';
 import { canPresentManagedMachineControl, canStartManagedMachine, managedConfirmedAbsenceState, managedCreationState, currentManagedCreationOperation, isManagedMachineBeingDeleted, describeManagedComputerKeyUnavailable, describeManagedCreation, isManagedCreationCanceledBeforeMade, isManagedMachineNotFound, isManagedMachineResourceAbsent, managedReceiptPowerIntents, readManagedInstallationPrompt, isManagedGuestPayloadStale, type ManagedCreationContext } from './managedCreationPresentation';
@@ -727,7 +727,7 @@ function ManagedMachineFullSections(props: FullSectionProps) {
         }
     })(), { tag: 'ManagedMachineSections.rebuildReview' });
     // Nothing about a machine that is being deleted is changed any more.
-    const canReshape = canManage && !includedHours && machine.creationState === 'active' && !isManagedMachineBeingDeleted(machine);
+    const canReshape = canManage && !attached && !includedHours && machine.creationState === 'active' && !isManagedMachineBeingDeleted(machine);
     // Native controls sit at the receipt's foot, where its cost and launch state the consequence.
     const allReceiptActions: NonNullable<ManagedReceiptModel['secondary']> = (mayStart || creatorScoped) && bound && machine.archivedAt === undefined ? [
         ...(mayStart && machine.creationState === 'active' ? managedReceiptPowerIntents(machine, supportedIntents, enrolledMachine && reachabilityScope ? {
@@ -757,6 +757,7 @@ function ManagedMachineFullSections(props: FullSectionProps) {
     const receiptController = machine.reviewedFacts?.controller ?? machine.controller;
     const receipt: ManagedReceiptModel = { ...buildManagedConfigurationReceipt({ launch: machine.launch,
         setup: machine.machineSetup?.setup, reviewedFacts: machine.reviewedFacts,
+        ...(attached ? { attachment: { prices: machine.observation?.prices } } : {}),
         providerTitle: provisionerPresentation.title ?? policyParent?.providerTitle ?? null,
         mark: includedHours ? <CloudComputerMark size={MANAGED_PROVISIONER_MARK_SIZE.receipt} /> : provisionerPresentation.markAt(MANAGED_PROVISIONER_MARK_SIZE.receipt),
         localized: provisionerPresentation.localized,
@@ -895,7 +896,7 @@ function ManagedMachineFullSections(props: FullSectionProps) {
     } : undefined;
     const resourceEnded = resourceConfirmedAbsent;
     const offersDeleteNow = canDelete && (currentControllerAvailable || creatorScoped);
-    const canCancelCreation = !machine.enrolledMachineId && machine.creationState === 'active' && machine.allocation !== 'confirmed-absent';
+    const canCancelCreation = !attached && !machine.enrolledMachineId && machine.creationState === 'active' && machine.allocation !== 'confirmed-absent';
     const cancelCreation = () => fireAndForget(runConfirmed('machines.managed.cancel', { ...target, expectedIntentRevision: machine.intentRevision }),
         { tag: 'ManagedMachineSections.cancel' });
     // One destructive action, decided by the lifecycle owner: once a bound resource can be deleted, Delete is it and
@@ -975,6 +976,7 @@ function ManagedMachineFullSections(props: FullSectionProps) {
                 action={approvalAction} />
             : null}
         <ManagedCreationProgress machine={machine} operation={operation} setupRecovery={setupRecovery} recoveryFailure={failure?.placement === 'recovery' ? failureCard : undefined} provider={providerName}
+            hasCheckFailure={attached && failure?.placement === 'check'}
             enrolledMachine={creationContext.enrolledMachine} asleepWake={creationContext.asleepWake} title={machineName}
             startWaiting={creationContext.startWaiting}
             guestPayloadStale={guestPayloadStale}
@@ -1194,7 +1196,7 @@ export function ManagedMachineNativeObservation(props: Readonly<{
     const uptime = observation.power === 'running' && props.runningSince !== undefined && props.runningSince <= now
         ? formatUptime(now - props.runningSince) : null;
     const word = uptime ? t('managedMachines.detail.runningFor', { duration: uptime })
-        : observation.power === 'unknown' ? t('status.unknown') : t(`managedMachines.detail.power.${observation.power}`);
+        : describeManagedNativePower(observation.power);
     return <Item testID="machine-details-native-power" title={word}
         subtitle={t('surfaceState.asOf', { time: formatAsOfTime(observation.observedAt) })}
         mode="info" showChevron={false} />;
@@ -1241,7 +1243,7 @@ export function useManagedMachineHeaderIdentity(machine: ManagedMachineReadSnaps
     const meta: PageHeaderMetaFact[] = provider ? [{ key: 'managed-kind', text: presentation.kindTitle
         ? t('managedMachines.detail.kindFact', { provider, kind: presentation.kindTitle }) : provider }] : [];
     return { name: fullMachine.launch.name, mark: presentation.mark,
-        description: presetName ? (olderImage ? t('managedMachines.detail.madeFromPresetOlderImage', { preset: presetName })
+        description: fullMachine.workspaceAttachment ? null : presetName ? (olderImage ? t('managedMachines.detail.madeFromPresetOlderImage', { preset: presetName })
             : t('managedMachines.detail.madeFromPreset', { preset: presetName }))
             : !provider ? null : presentation.kindTitle ? t('managedMachines.detail.createdOn', { provider }) : t('managedMachines.detail.created'),
         meta, presence };

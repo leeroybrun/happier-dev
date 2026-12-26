@@ -491,12 +491,17 @@ describe('controllerless managed row owner control through real signed issuance'
   );
 
   // An Inbox Cancel of a failed creation runs on the owner's shared daemon too.
-  it('admits the owner’s signed Cancel of an unenrolled controllerless creation on a shared daemon', async () => {
+  it.each(['created', 'attached'] as const)('handles the owner’s signed Cancel for a %s controllerless resource', async origin => {
     const owner = await account();
     const other = await account();
     const executor = await daemon(owner.id);
     await share(owner.id, executor.machine.id, other.id, 'admin');
-    const row = await managedRow(owner.id);
+    const created = await managedRow(owner.id);
+    const row = origin === 'created' ? created : await db.managedMachine.update({
+      where: { id: created.id },
+      data: { admittedInput: { enrollmentAccountId: owner.id, workspaceAttachment: { os: 'linux', arch: 'x64', home: '/home/dev' } },
+        wakeOnAcceptedMessage: false },
+    });
     const app = await server();
     try {
       const bearer = await createMachineTerminalTokenForTests({ accountId: owner.id, machineId: executor.machine.id });
@@ -506,9 +511,15 @@ describe('controllerless managed row owner control through real signed issuance'
       const path = '/v1/machines/managed/actions/cancel';
       const canceled = await app.inject({ method: 'POST', url: path, payload: input,
         headers: signedHeaders(root, executor, action, path, input) });
-      expect(canceled.statusCode, canceled.body).toBe(200);
-      expect(canceled.json().machine).toMatchObject({ id: row.id, creationState: 'canceled', desired: 'delete',
-        cleanup: { disposition: 'pending' } });
+      if (origin === 'attached') {
+        expect(canceled.statusCode, canceled.body).toBe(409);
+        expect(canceled.json()).toMatchObject({ code: 'native_intent_unsupported' });
+        expect(await readRow(row.id)).toEqual(row);
+      } else {
+        expect(canceled.statusCode, canceled.body).toBe(200);
+        expect(canceled.json().machine).toMatchObject({ id: row.id, creationState: 'canceled', desired: 'delete',
+          cleanup: { disposition: 'pending' } });
+      }
     } finally {
       await app.close();
     }

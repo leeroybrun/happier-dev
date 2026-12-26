@@ -314,6 +314,10 @@ export function managedCreationState(machine: ManagedMachineReadSnapshotV1, cont
     if (pendingIntent) {
         return { kind: 'powerPending', name, state: t(`managedMachines.actions.${pendingIntent}`) };
     }
+    // Nothing was created here, so its state is only its power; a stopped one keeps its Start below.
+    if (machine.workspaceAttachment && machine.observation?.availability === 'present' && machine.observation.power !== 'stopped') {
+        return { kind: 'resourceReady', observedPower: machine.observation.power ?? 'unknown' };
+    }
     if (machine.observation?.power === 'stopped') {
         // The Home keeps the files of a machine it will delete until that date, whatever its last read said about storage,
         // and starts it before a provider would delete them earlier.

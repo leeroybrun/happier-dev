@@ -103,6 +103,7 @@ export type ManagedConfigurationReceiptInput = Readonly<{
      * current facts can't be read, and always labelled as last saved, never as current state.
      */
     lastSaved?: Pick<NonNullable<ManagedConfigurationFactsV1['nativeFacts']>, 'size' | 'image'>;
+    attachment?: Readonly<{ prices?: ManagedConfigurationFactsV1['prices'] }>;
     /** The page already says the managing computer can't be read: the cost doesn't repeat it as unchecked headroom. */
     headroomUnreadable?: boolean;
 }>;
@@ -184,16 +185,16 @@ export function buildManagedConfigurationReceipt(input: ManagedConfigurationRece
             : `${buildQualifiedPluginContributionKey(credential.purpose.consumer)} · ${credential.purpose.purpose}`,
             value: input.othersAccounts && account.targetMissing ? t('managedMachines.receipt.othersAccount') : account.primaryLabel });
     }
-    if (input.created && !input.absent) {
+    if (input.created && !input.absent && !input.attachment) {
         if (input.includedHours) rows.push(...input.includedHours);
         else if (billingLocation === 'cloud' && input.providerTitle) rows.push({ id: 'paid-by', label: t('managedMachines.receipt.paidBy'),
             value: t('managedMachines.receipt.paidByAccount', { provider: input.providerTitle }) });
     }
-    const cost = resolveManagedConfigurationCost({ prices: facts?.prices, billing: facts?.billing ?? input.declaredBilling,
+    const cost = resolveManagedConfigurationCost({ prices: input.attachment?.prices ?? facts?.prices, billing: facts?.billing ?? input.declaredBilling,
         provider: input.providerTitle });
     // A local machine runs on the computer that manages it, and its cost already says "Runs on" that computer (or pool):
     // that one line names it. A machine that runs elsewhere (a cloud guest) keeps its Managed from row.
-    const runsOnLine = cost.kind === 'local' && !input.absent;
+    const runsOnLine = cost.kind === 'local' && !input.absent && !input.attachment;
     if (input.managedBy !== 'account' && !runsOnLine && controllerName !== undefined) rows.push({ id: 'controller', label: t('managedMachines.config.managedFrom'), value: controllerName });
     rows.push(...managedAgentSignInReceiptFacts(input.agentSignIn));
     if (input.homeName) rows.push({ id: 'home', label: t('managedMachines.receipt.joins'), value: input.homeName });
@@ -243,14 +244,14 @@ export function buildManagedConfigurationReceipt(input: ManagedConfigurationRece
     // Stopped storage is not a receipt row: Keep it's consequence says the stopped cost once, as a short rate (R6).
     const presentPrice = (price: NonNullable<ManagedConfigurationFactsV1['prices']>[number]) => ({ ...price,
         ...(price.label !== undefined ? { label: localized(price.label) } : {}) });
-    const caption = input.caption ?? (input.includedHours ? '' : input.created ? presetLine ?? t('managedMachines.receipt.asCreated') : t('managedMachines.receipt.yourNewMachine'));
+    const caption = input.caption ?? (input.includedHours || input.attachment ? '' : input.created ? presetLine ?? t('managedMachines.receipt.asCreated') : t('managedMachines.receipt.yourNewMachine'));
     return { caption, mark: input.mark ?? null,
         name: input.launch.name, spec: sizeSpec ?? (nativeLabels.length ? nativeLabels.join(' · ')
             : lastSaved ? t('managedMachines.receipt.lastSaved', { facts: lastSaved })
                 // A machine still named after its provider doesn't say the same words twice.
                 : input.providerTitle && input.providerTitle !== input.launch.name ? input.providerTitle : ''), facts: rows,
         ...(facts?.setup ?? input.setup ? { setup: facts?.setup ?? input.setup } : {}),
-        cost: input.absent || input.includedHours ? null : cost.kind === 'price' ? { ...cost, provider: input.providerTitle ?? null,
+        cost: input.absent || input.includedHours || (input.attachment && cost.kind !== 'price') ? null : cost.kind === 'price' ? { ...cost, provider: input.providerTitle ?? null,
             prices: [presentPrice(cost.prices[0]), ...cost.prices.slice(1).map(presentPrice)] }
             // An unnamed controller is "the computer that manages it" in the cost's sentences, never "Unknown".
             : cost.kind === 'local' ? describeLocalCost({ computer: input.pooledController ? input.pooledController.sentenceName

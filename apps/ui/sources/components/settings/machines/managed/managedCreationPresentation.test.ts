@@ -402,6 +402,12 @@ describe('managed creation presentation', () => {
     expect(said.actions).toEqual(['openProvider', 'remove']);
     expect(describeManagedCreation(givenUp).detail).toBe(t('managedCleanup.consoleHelp'));
   });
+  it('keeps Start on a stopped workspace Happier was only attached to', () => {
+    const attached: ManagedMachineV1 = { ...machine, desired: 'start', workspaceAttachment: { os: 'linux', arch: 'x64', home: '/home/dev' },
+      observation: { observedAt: 3, availability: 'present', power: 'stopped', storage: 'retained' } };
+    expect(managedCreationState(attached)).toEqual(managedCreationState({ ...attached, workspaceAttachment: undefined }));
+    expect(managedCreationState(attached).kind).toBe('stoppedStorage');
+  });
   it.each([[undefined, 9_000_000], ['retained', 9_000_000]] as const)('says when a stopped machine Happier pays for is deleted (storage: %s)', (storage, deleteAt) => {
     const stopped: ManagedMachineV1 = { ...machine, enrolledMachineId: 'guest', desired: 'stop',
       // The Home starts it before the provider would delete it, so the provider's own date never comes.

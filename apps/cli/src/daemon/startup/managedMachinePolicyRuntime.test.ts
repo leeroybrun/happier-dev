@@ -125,6 +125,38 @@ describe('daemon managed policy census transport', () => {
         }
     });
 
+    it('dispatches cleanup for a canceled creation while retaining an unavailable attachment', async () => {
+        const controller = { machineId: 'controller', installationId: 'installation' };
+        const provisioner = { pluginId: 'fixture.compute', localId: 'workspace' };
+        const attachment = ManagedMachineV1Schema.parse({
+            id: 'existing', homeId: 'home', custodianAccountId: 'owner', controller,
+            launch: { provider: provisioner, schemaVersion: 1, name: 'Existing workspace', choices: {} },
+            resource: { contributionRef: provisioner, schemaVersion: 1, value: { id: 'external' } },
+            allocation: 'bound', creationState: 'active', desired: 'start', desiredWhen: 'now', intentRevision: 0,
+            retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false,
+            workspaceAttachment: { os: 'linux', arch: 'x64', home: '/home/dev' },
+            observation: { availability: 'unavailable', observedAt: 1 },
+        });
+        const creation = ManagedMachineV1Schema.parse({
+            ...attachment, id: 'created', workspaceAttachment: undefined, intentRevision: 1,
+            resource: { contributionRef: provisioner, schemaVersion: 1, value: { id: 'owned' }, origin: 'created' },
+            creationState: 'canceled', desired: 'delete', cleanup: { disposition: 'pending', reason: 'creation_canceled' },
+        });
+        const executePolicy = vi.fn(async () => ({ ok: true as const, result: null }));
+        const runtime = createDaemonManagedMachinePolicyRuntime({
+            readCensus: async () => ({ machines: [attachment, creation], targets: [] }),
+            executePolicy,
+        });
+        try {
+            await runtime.notifyChanged();
+            expect(executePolicy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+                machine: creation, purpose: { kind: 'creation-cleanup' },
+            }));
+        } finally {
+            await runtime.stop();
+        }
+    });
+
     it('does not read the census for a currentness-only notification when no work is held', async () => {
         const readCensus = vi.fn(async () => ({ machines: [], targets: [] }));
         const runtime = createDaemonManagedMachinePolicyRuntime({ readCensus,
