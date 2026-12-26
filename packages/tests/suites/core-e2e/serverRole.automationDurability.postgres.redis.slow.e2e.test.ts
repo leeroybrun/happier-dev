@@ -338,7 +338,7 @@ describe.skipIf(!hasDisposablePostgres || process.platform === 'win32')('core e2
     const auth = await createTestAuth(apiOne.baseUrl, { allowPlain: true });
     const beforeWorker = await mintVoiceLease(apiOne.baseUrl, auth.token);
     expect(beforeWorker.status).toBe(503);
-    expect(beforeWorker.body).toMatchObject({ allowed: false, reason: 'misconfigured' });
+    expect(beforeWorker.body).toMatchObject({ allowed: false, reason: 'voice_bridge_unavailable' });
 
     const profile = await requestJson({
       baseUrl: apiOne.baseUrl,
@@ -458,7 +458,7 @@ describe.skipIf(!hasDisposablePostgres || process.platform === 'win32')('core e2
     });
     const leaseCount = await durability.countVoiceLeases(accountId);
     const missingWorkerSecret = await mintVoiceLease(apiOne.baseUrl, auth.token);
-    expect(missingWorkerSecret).toMatchObject({ status: 503, body: { allowed: false, reason: 'misconfigured' } });
+    expect(missingWorkerSecret).toMatchObject({ status: 503, body: { allowed: false, reason: 'voice_bridge_unavailable' } });
     expect(await durability.countVoiceLeases(accountId)).toBe(leaseCount);
     await worker.stop();
     worker = null;
