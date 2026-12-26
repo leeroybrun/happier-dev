@@ -185,7 +185,14 @@ function stopControl(screen: Screen, runId: string) {
   return control;
 }
 function listReads() {
-  return storageInputs.filter((input) => input.operation === 'list');
+  const reads = storageInputs.filter((input) => input.operation === 'list');
+  const shared = reads.filter((input) => (input.request as Record<string, unknown>).projection === 'machine_control');
+  const own = reads.filter((input) => (input.request as Record<string, unknown>).starter === 'current_account');
+  expect(own.map(input => input.request)).toEqual([
+    expect.objectContaining({ machineId: 'machine-1', starter: 'current_account' }),
+  ]);
+  expect(reads).toHaveLength(shared.length + own.length);
+  return shared;
 }
 function cancels() {
   return storageInputs.filter((input) => input.operation === 'cancel');
