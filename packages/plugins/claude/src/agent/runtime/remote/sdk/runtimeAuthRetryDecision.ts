@@ -36,6 +36,7 @@ function readNonNegativeInteger(value: unknown): number | null {
 }
 
 function readProviderWillRetry(record: Readonly<Record<string, unknown>>): boolean {
+    if (record.type === 'system' && record.subtype === 'api_retry') return true;
     if (record.willRetry === true || record.will_retry === true) return true;
     const attempt = readPositiveInteger(readProviderRetryAttempt(record));
     const maxRetries = readPositiveInteger(record.max_retries ?? record.maxRetries ?? record.maxRetryAttempts);
@@ -51,7 +52,7 @@ export function readClaudeAgentSdkRuntimeRetry(message: unknown): Readonly<{
     reason: 'rate_limited' | 'server_error' | 'unknown';
 }> | null {
     if (!isRecord(message) || !readProviderWillRetry(message)) return null;
-    if (!(message.type === 'system' && message.subtype === 'api_error')
+    if (!(message.type === 'system' && (message.subtype === 'api_error' || message.subtype === 'api_retry'))
         && !isClaudeNativeAssistantApiError(message)) return null;
     const attempt = readAgentSessionRuntimeRetryAttempt(readProviderRetryAttempt(message));
     const status = readFiniteNumber(message.error_status ?? message.apiErrorStatus);

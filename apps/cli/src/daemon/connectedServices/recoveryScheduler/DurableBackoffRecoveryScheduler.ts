@@ -53,6 +53,12 @@ export type DurableRecoveryGateResult =
   | Readonly<{ status: 'delayed'; retryAtMs: number; reason: string }>;
 
 type TimerHandle = ReturnType<typeof setTimeout>;
+type RecoveryContext<TIntent> = {
+  sessionId: string;
+  reason: string;
+  signal: AbortSignal;
+  currentIntent: () => TIntent;
+};
 
 type DurableWakePreparation<TIntent> =
   | Readonly<{ status: 'inactive'; intent?: TIntent }>
@@ -91,7 +97,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   readonly #intentsBySessionId = new Map<string, TIntent>();
   readonly #timersBySessionId = new Map<string | object, TimerHandle>();
   readonly #wakePromisesBySessionId = new Map<string, Promise<Readonly<{ status: string }>>>();
-  readonly #activeAttempts = new Map<string, { controller: AbortController; superseded: boolean }>();
+  readonly #activeAttempts = new Map<string, { controller: AbortController; superseded: boolean; intent: TIntent }>();
   readonly #nowMs: () => number;
   readonly #baseBackoffMs: number;
   readonly #maxBackoffMs: number;
@@ -109,7 +115,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
   readonly #markWaiting: (intent: TIntent, input: { nextRetryAtMs: number; lastError: string | null }) => TIntent;
   readonly #markCancelled: (intent: TIntent) => TIntent;
   readonly #markExhausted: (intent: TIntent, input: { lastError: string | null }) => TIntent;
-  readonly #recover: (intent: TIntent, context: { sessionId: string; reason: string; signal: AbortSignal }) => Promise<DurableBackoffRecoveryResult<TIntent>>;
+  readonly #recover: (intent: TIntent, context: RecoveryContext<TIntent>) => Promise<DurableBackoffRecoveryResult<TIntent>>;
   readonly #gate: ((input: { sessionId: string; intent: TIntent }) => DurableRecoveryGateResult) | null;
   readonly #onSuccess: ((input: { sessionId: string; intent: TIntent }) => Promise<void> | void) | null;
   readonly #clearOnSuccess: boolean;
@@ -140,7 +146,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     markWaiting: (intent: TIntent, input: { nextRetryAtMs: number; lastError: string | null }) => TIntent;
     markCancelled: (intent: TIntent) => TIntent;
     markExhausted: (intent: TIntent, input: { lastError: string | null }) => TIntent;
-    recover: (intent: TIntent, context: { sessionId: string; reason: string; signal: AbortSignal }) => Promise<DurableBackoffRecoveryResult<TIntent>>;
+    recover: (intent: TIntent, context: RecoveryContext<TIntent>) => Promise<DurableBackoffRecoveryResult<TIntent>>;
     gate?: (input: { sessionId: string; intent: TIntent }) => DurableRecoveryGateResult;
     onSuccess?: (input: { sessionId: string; intent: TIntent }) => Promise<void> | void;
     clearOnSuccess?: boolean;
@@ -221,13 +227,17 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     sessionId: string;
     transaction: (current: TIntent | null, context: Readonly<{ unclaimed: boolean }>) => Readonly<{ intent: TIntent | null; result: TResult }>;
     schedule?: boolean;
+    /** Publish progress on the exact running attempt without replacing its claim. */
+    updateRunningAttempt?: true;
   }>): Promise<TResult> {
+    let previousIntent: TIntent | null = null;
     let nextIntent: TIntent | null = null;
     let changed = true;
     const run = (current: TIntent | null, effectClaimToken: string | null = null) => {
       const next = input.transaction(current, {
         unclaimed: effectClaimToken === null && !this.#wakePromisesBySessionId.has(input.sessionId),
       });
+      previousIntent = current;
       nextIntent = next.intent;
       changed = next.intent !== current;
       return next;
@@ -240,7 +250,11 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
         await this.#remove(input.sessionId);
         this.#clearTimer(input.sessionId);
       } else {
-        await this.#write(input.sessionId, next.intent, { schedule: input.schedule, expectedCurrent: current });
+        await this.#write(input.sessionId, next.intent, {
+          schedule: input.schedule,
+          expectedCurrent: current,
+          updateRunningAttempt: input.updateRunningAttempt,
+        });
       }
       return next.result;
     }
@@ -252,10 +266,12 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
       };
     });
     if (!changed) return result;
-    this.#activeAttempts.get(input.sessionId)?.controller.abort();
     const durableCurrent = this.#store.readAuthoritative
       ? this.#normalizeIntent(this.#store.readAuthoritative(input.sessionId))
       : nextIntent;
+    this.#observeIntentWrite(input.sessionId, durableCurrent,
+      input.updateRunningAttempt && nextIntent !== null && durableCurrent !== null
+        && this.#isSameIntentVersion(nextIntent, durableCurrent) ? previousIntent : null);
     if (durableCurrent === null) {
       this.#intentsBySessionId.delete(input.sessionId);
       this.#clearTimer(input.sessionId);
@@ -641,7 +657,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     const nextAttemptCount = this.#getAttemptCount(checking);
     const maxAttempts = this.#getMaxAttempts(checking);
 
-    const attempt = { controller: new AbortController(), superseded: false };
+    const attempt = { controller: new AbortController(), superseded: false, intent: checking };
     this.#activeAttempts.set(input.sessionId, attempt);
     if (this.#disposed) attempt.controller.abort();
     let recovery: DurableBackoffRecoveryResult<TIntent>;
@@ -650,6 +666,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
         sessionId: input.sessionId,
         reason: input.reason,
         signal: attempt.controller.signal,
+        currentIntent: () => attempt.intent,
       }).catch((error: unknown): DurableBackoffRecoveryResult<TIntent> => ({
         status: 'wait',
         lastError: readErrorMessage(error),
@@ -657,6 +674,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     } finally {
       this.#activeAttempts.delete(input.sessionId);
     }
+    checking = attempt.intent;
 
     if (attempt.controller.signal.aborted || attempt.superseded) {
       if (durablePreparation?.status === 'claimed') {
@@ -836,13 +854,28 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
     if (attempt) attempt.superseded = true;
   }
 
+  #observeIntentWrite(sessionId: string, intent: TIntent | null, sameAttemptAs: TIntent | null): void {
+    const active = this.#activeAttempts.get(sessionId);
+    if (!active) return;
+    if (intent !== null && sameAttemptAs !== null && this.#isSameIntentVersion(active.intent, sameAttemptAs)) {
+      active.intent = intent;
+    } else {
+      active.controller.abort();
+    }
+  }
+
   async #write(
     sessionId: string,
     intent: TIntent,
-    options: Readonly<{ schedule?: boolean; expectedCurrent?: TIntent | null }> = {},
+    options: Readonly<{ schedule?: boolean; expectedCurrent?: TIntent | null; updateRunningAttempt?: true }> = {},
   ): Promise<void> {
     await this.pruneTerminalRecords();
-    this.#activeAttempts.get(sessionId)?.controller.abort();
+    const progressOn = options.updateRunningAttempt ? options.expectedCurrent ?? null : null;
+    if (progressOn !== null) {
+      const current = this.#intentsBySessionId.get(sessionId);
+      if (current === undefined || !this.#isSameIntentVersion(current, progressOn)) return;
+    }
+    this.#observeIntentWrite(sessionId, intent, progressOn);
     this.#intentsBySessionId.set(sessionId, intent);
     await this.#store?.write(sessionId, intent, options.expectedCurrent);
     if (options.schedule !== false) this.#schedule(sessionId, intent);

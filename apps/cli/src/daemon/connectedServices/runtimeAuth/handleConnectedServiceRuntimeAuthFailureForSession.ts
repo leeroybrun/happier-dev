@@ -16,6 +16,7 @@ import type {
   ConnectedServiceCredentialRefreshResult,
   ConnectedServiceRuntimeAuthCredentialRefreshResult,
 } from '../refresh/ConnectedServiceRefreshCoordinator';
+import { resolveConnectedServiceCredentialRefreshFailureCode } from '../refresh/failureHealth';
 import {
   createConnectedServiceSessionAuthSwitchCore,
   type ConnectedServiceSessionAuthSwitchReason,
@@ -24,7 +25,6 @@ import {
 import { buildConnectedServiceSwitchContinuationAttemptId } from '../sessionAuthSwitch/buildConnectedServiceSwitchContinuationAttemptId';
 import { resolveFailedSwitchAttemptEventProjection } from '../sessionAuthSwitch/events/resolveFailedSwitchAttemptEventProjection';
 import {
-  isGroupRuntimeRecoverySelection,
   readPinnedTeamPoolRecoverySelection,
   resolveConnectedServiceRuntimeAuthRecoverySelection,
   type PinnedTeamPoolRecoverySelection,
@@ -423,6 +423,11 @@ async function authorizeOrdinaryRuntimeAuthFailureSource(
     if (classification?.profileId && tracked && input.resolveRegisteredRuntimeAuthFailureSource) {
       const binding = await input.resolveRegisteredRuntimeAuthFailureSource({ sessionId: input.sessionId, tracked, classification });
       if (findTrackedSession(input.getChildren(), input.sessionId)?.pid !== tracked.pid) return { status: 'session_not_found' };
+      if (classification.kind === 'auth_expired' && classification.groupId === null
+        && binding?.serviceId === classification.serviceId && binding.groupId === null
+        && binding.profileId === classification.profileId && binding.credentialRevision !== null) {
+        return { status: 'authorized', tracked, inactive, sourceBinding: binding };
+      }
       if (binding?.serviceId === classification.serviceId && binding.groupId !== null
         && (classification.groupId === null || binding.groupId === classification.groupId)
         && binding.generation !== null && binding.credentialRevision !== null) {
@@ -795,7 +800,7 @@ async function continueAfterRuntimeAuthTargetAdoption(input: Readonly<{
   tracked: TrackedSession | null;
   sessionId: string;
   serviceId: ConnectedAccountServiceKey;
-  groupId: string;
+  groupId: string | null;
   profileId: string;
   generation?: number | null;
   continueAfterRuntimeAuthSwitch?: RuntimeAuthSwitchContinuation | null;
@@ -805,11 +810,9 @@ async function continueAfterRuntimeAuthTargetAdoption(input: Readonly<{
   const normalizedBindings = {
     v: 2,
     bindingsByServiceId: {
-      [input.serviceId]: {
-        source: 'connected',
-        selection: 'group',
-        groupId: input.groupId,
-      },
+      [input.serviceId]: input.groupId === null
+        ? { source: 'connected', selection: 'profile', profileId: input.profileId }
+        : { source: 'connected', selection: 'group', groupId: input.groupId },
     },
   } satisfies ConnectedServiceBindingsV2;
   const serviceIds = new Set<ConnectedAccountServiceKey>([input.serviceId]);
@@ -823,12 +826,7 @@ async function continueAfterRuntimeAuthTargetAdoption(input: Readonly<{
       normalizedBindings: {
         v: 2,
         bindingsByServiceId: {
-          [input.serviceId]: {
-            source: 'connected',
-            selection: 'group',
-            groupId: input.groupId,
-            profileId: input.profileId,
-          },
+          [input.serviceId]: { ...normalizedBindings.bindingsByServiceId[input.serviceId], profileId: input.profileId },
         },
       },
       ...(typeof input.generation === 'number'
@@ -977,6 +975,11 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
       status: 'switch_coordinator_unavailable';
       errorCode: 'connected_service_auth_group_authority_resolution_unavailable';
     }>
+  | Readonly<{
+      status: 'recovery_handler_failed';
+      errorCode: typeof CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialRefreshUnavailable;
+      uxDiagnostic: ReturnType<typeof buildConnectedServiceUxDiagnostic>;
+    }>
   | RuntimeRecoveryActionRequired
   | ScopedRuntimeAuthFailure
   | RuntimeCredentialRefreshed
@@ -1094,47 +1097,50 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
   // Exact source authorization is the single owner of a reattached runtime's current
   // binding. Do not let its stale launch descriptor win again while constructing the
   // recovery selection.
-  const selection: RuntimeRecoverySelection | null = sourceAuthorization.sourceBinding?.groupId
-    ? {
-        kind: 'group',
-        serviceId: sourceAuthorization.sourceBinding.serviceId,
-        groupId: sourceAuthorization.sourceBinding.groupId,
-        activeProfileId: sourceAuthorization.sourceBinding.profileId,
+  const authorizedBinding = sourceAuthorization.sourceBinding;
+  const directProfileBinding = authorizedBinding?.groupId === null ? authorizedBinding : null;
+  const selection: RuntimeRecoverySelection | null = authorizedBinding
+    && authorizedBinding.groupId !== null
+    ? { kind: 'group', groupId: authorizedBinding.groupId, activeProfileId: authorizedBinding.profileId,
         fallbackProfileId: normalizeNullableProfileId(classification.profileId) ?? undefined,
+        serviceId: authorizedBinding.serviceId,
       }
-    : resolvedRecoverySelection;
-  if (!selection || !isGroupRuntimeRecoverySelection(selection)) {
-    return await handleConnectedServiceRuntimeAuthFailure({
-      scope: { kind: 'session', sessionId: input.sessionId },
-      sessionId: input.sessionId,
-      selection,
-      classification,
-      switchesThisTurn: input.switchesThisTurn,
-      switchCoordinator: input.switchCoordinator,
-      temporaryThrottleRecovery: input.temporaryThrottleRecovery ?? null,
-    });
+    : directProfileBinding
+      ? { kind: 'profile', serviceId: directProfileBinding.serviceId, profileId: directProfileBinding.profileId }
+      : resolvedRecoverySelection;
+  const groupSelection = selection?.kind === 'group' ? selection : null;
+  const handleOrdinaryRecovery = () => handleConnectedServiceRuntimeAuthFailure({
+    scope: { kind: 'session', sessionId: input.sessionId },
+    sessionId: input.sessionId,
+    selection,
+    classification,
+    switchesThisTurn: input.switchesThisTurn,
+    switchCoordinator: input.switchCoordinator,
+    temporaryThrottleRecovery: input.temporaryThrottleRecovery ?? null,
+  });
+  if (!selection || (!groupSelection && (classification.kind !== 'auth_expired' || !directProfileBinding))) {
+    return await handleOrdinaryRecovery();
   }
 
-  const activeProfileId = selection.activeProfileId
-    || classification.profileId
-    || selection.fallbackProfileId
-    || '';
+  const activeProfileId = selection.kind === 'profile'
+    ? selection.profileId
+    : selection.activeProfileId || classification.profileId || selection.fallbackProfileId || '';
   const observedProfileId = classification.profileId;
-  const activeGroupId = selection.groupId;
+  const recoveryGroupId = groupSelection?.groupId ?? null;
 
-  if (classification.kind === 'temporary_throttle') {
+  if (groupSelection && classification.kind === 'temporary_throttle') {
     return await handleConnectedServiceRuntimeAuthFailure({
       scope: { kind: 'session', sessionId: input.sessionId },
       sessionId: input.sessionId,
       selection: {
         kind: 'group',
         serviceId: selection.serviceId,
-        groupId: activeGroupId,
+        groupId: groupSelection.groupId,
         activeProfileId,
       },
       classification: {
         ...classification,
-        groupId: classification.groupId ?? activeGroupId,
+        groupId: classification.groupId ?? groupSelection.groupId,
         profileId: observedProfileId,
       },
       switchesThisTurn: input.switchesThisTurn,
@@ -1143,9 +1149,9 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     });
   }
 
-  if (!sourceAuthorization.sourceBinding && input.recoveryInvocationSource === 'scheduler_retry'
-    && isRuntimeFailureForInactiveProfile({ selection, classification })) {
-    return await continueRuntimeAuthRecoveryOnCurrentGroup({ tracked, sessionId: input.sessionId, selection, classification,
+  if (groupSelection && !authorizedBinding && input.recoveryInvocationSource === 'scheduler_retry'
+    && isRuntimeFailureForInactiveProfile({ selection: groupSelection, classification })) {
+    return await continueRuntimeAuthRecoveryOnCurrentGroup({ tracked, sessionId: input.sessionId, selection: groupSelection, classification,
       switchCoordinator: input.switchCoordinator,
       settleSupersedingRuntimeGroupGeneration: input.settleSupersedingRuntimeGroupGeneration,
       continueAfterRuntimeAuthSwitch: input.continueAfterRuntimeAuthSwitch });
@@ -1155,7 +1161,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     return reconnectProfileAction({
       serviceId: selection.serviceId,
       profileId: observedProfileId,
-      groupId: activeGroupId,
+      groupId: recoveryGroupId,
       reason: classification.kind,
     });
   }
@@ -1176,7 +1182,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
         tracked,
         sessionId: input.sessionId,
         serviceId: selection.serviceId,
-        groupId: activeGroupId,
+        groupId: recoveryGroupId,
         profileId: refreshedProfileId,
         generation: classification.groupGeneration,
         continueAfterRuntimeAuthSwitch: input.continueAfterRuntimeAuthSwitch ?? null,
@@ -1185,7 +1191,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
         status: 'credential_refreshed' as const,
         serviceId: selection.serviceId,
         profileId: refreshedProfileId,
-        groupId: activeGroupId,
+        groupId: recoveryGroupId,
         refresh,
         restartRequested: false,
       };
@@ -1193,6 +1199,25 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
   });
   if (credentialPreparation.status === 'prepared') return credentialPreparation.result;
   const activeCredentialRefreshFailed = credentialPreparation.refreshFailed;
+
+  if (!groupSelection) {
+    const failedRefresh = credentialPreparation.failedRefresh;
+    if (failedRefresh) {
+      const code = resolveConnectedServiceCredentialRefreshFailureCode(failedRefresh.diagnostic);
+      if (code === CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialRefreshUnavailable) {
+        return {
+          status: 'recovery_handler_failed' as const,
+          errorCode: code,
+          uxDiagnostic: buildConnectedServiceUxDiagnostic({
+            code, failurePhase: 'runtime_auth_recovery', source: 'runtime_auth_recovery',
+            serviceId: selection.serviceId, profileId: activeProfileId, retryable: true,
+          }),
+        };
+      }
+    }
+    return await handleOrdinaryRecovery();
+  }
+  const activeGroupId = groupSelection.groupId;
 
   if (!input.switchCoordinator) {
     if (activeCredentialRefreshFailed) {
@@ -1243,7 +1268,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
         && localResult.result.status === 'no_eligible_member') {
         const outerResult = await input.recoverAfterPoolExhaustion?.({
           sourceAuthorization,
-          selection,
+          selection: groupSelection,
           classification,
           result: localResult.result,
         });
@@ -1295,7 +1320,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
       result = { ...result, result: settledRuntimeGroupRecoveryResult(result.result, adopted) };
     }
     const unqualifiedInactiveFailure = !input.requestedSwitch && !sourceAuthorization.sourceBinding
-      && isRuntimeFailureForInactiveProfile({ selection, classification });
+      && isRuntimeFailureForInactiveProfile({ selection: groupSelection, classification });
     if (!unqualifiedInactiveFailure) {
       await maybeRestartAfterRuntimeGroupSwitch({
         tracked,

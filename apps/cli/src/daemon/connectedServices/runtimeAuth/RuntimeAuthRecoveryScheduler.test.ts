@@ -1,4 +1,7 @@
 import '@/testkit/async/mockNodeTimers';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { SessionUsageLimitRecoveryV1 } from '@happier-dev/protocol';
@@ -2542,6 +2545,64 @@ describe('RuntimeAuthRecoveryScheduler', () => {
       lastError: 'restart_failed',
       lastErrorClassification: expect.objectContaining({ kind: 'protocol_error', retryable: true }),
     });
+  });
+
+  it.each([false, true])('publishes the renewed revision before a scheduled continuation settles (refusal reported: %s)', async reportRefusal => {
+    const { createRuntimeAuthRecoverySchedulerForDaemon } = await import('./createRuntimeAuthRecoverySchedulerForDaemon');
+    const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-direct-renewal-'));
+    const sessionId = 'claude-direct-renewal';
+    const started = Promise.withResolvers<void>();
+    const continued = Promise.withResolvers<void>();
+    const renewedRevision = 'csr_bcdefghijklmnopqrstuvw';
+    const classification = usageLimitClassification({
+      kind: 'auth_expired',
+      serviceId: 'happier.agent.claude/claude-subscription',
+      groupId: null,
+      expectedCredentialRevision: 'csr_abcdefghijklmnopqrstuv',
+      failingAccessTokenFingerprint: 'fingerprint-before-renewal',
+    });
+    const scheduler = createRuntimeAuthRecoverySchedulerForDaemon({
+      activeServerDir,
+      nowMs: () => 1_000,
+      recover: async () => {
+        try {
+          await scheduler.recordDirectSignInRenewal(scheduler.read(sessionId)!, renewedRevision);
+          started.resolve();
+        } catch (error) {
+          started.reject(error);
+          throw error;
+        }
+        await continued.promise;
+        return { status: 'credential_refreshed', groupId: null, profileId: classification.profileId,
+          refresh: { credentialRevision: renewedRevision } };
+      },
+    });
+    onTestFinished(async () => { scheduler.dispose(); await rm(activeServerDir, { recursive: true, force: true }); });
+    await scheduler.beginClassifiedFailure({ sessionId, reportId: 'original-refusal', classification });
+    const wake = scheduler.wake({ sessionId, reason: 'manual' });
+    try {
+      await started.promise;
+      expect(scheduler.read(sessionId)).toMatchObject({ status: 'checking', pendingTargetCredentialRevision: renewedRevision });
+      const refusal = scheduler.classifyDirectSignInRefusal(sessionId, {
+        ...classification, expectedCredentialRevision: renewedRevision, failingAccessTokenFingerprint: 'fingerprint-after-renewal',
+      });
+      expect(refusal).toMatchObject({ kind: 'refresh_failed', expectedCredentialRevision: renewedRevision });
+      if (reportRefusal) {
+        await scheduler.beginClassifiedFailure({ sessionId, reportId: 'renewed-refusal', classification: refusal });
+      }
+    } finally {
+      continued.resolve();
+      await wake;
+    }
+    if (reportRefusal) {
+      await expect(wake).resolves.toEqual({ status: 'inactive' });
+      expect(scheduler.readForSession(sessionId)).toEqual([
+        expect.objectContaining({ classification: expect.objectContaining({ kind: 'refresh_failed' }) }),
+      ]);
+    } else {
+      await expect(wake).resolves.toEqual({ status: 'waiting' });
+      expect(scheduler.read(sessionId)).toMatchObject({ status: 'resumed_awaiting_proof', pendingTargetCredentialRevision: renewedRevision });
+    }
   });
 
   it('keeps a bare credential_refreshed recovery waiting (no provider-outcome proof)', async () => {

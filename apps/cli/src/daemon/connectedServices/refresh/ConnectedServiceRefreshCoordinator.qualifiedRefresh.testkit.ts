@@ -48,10 +48,12 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
   serviceId?: 'openai-codex' | 'claude-subscription';
   runAccountOperation?: ConstructorParameters<typeof ConnectedServiceRefreshCoordinator>[0]['runAccountOperation'];
   primaryAccountId?: string;
+  setupToken?: string;
   accountMode?: 'plain' | 'e2ee';
   controller?: PluginReloadController;
   happyHomeDir?: string;
   runtimeRegistry?: ConnectedServiceRuntimeRegistry;
+  processEnv?: NodeJS.ProcessEnv;
   readGroup?: NonNullable<ConstructorParameters<typeof ConnectedServiceRefreshCoordinator>[0]['qualifiedConnectedAccountRuntime']>['readGroup'];
   onQualifiedConnectedAccountCredentialUpdated?: NonNullable<ConstructorParameters<typeof ConnectedServiceRefreshCoordinator>[0]['qualifiedConnectedAccountRuntime']>['onCredentialUpdated'];
   onReauthRequired?: NonNullable<ConstructorParameters<typeof ConnectedServiceRefreshCoordinator>[0]['qualifiedConnectedAccountRuntime']>['onReauthRequired'];
@@ -80,7 +82,9 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
   const accountMode = input.accountMode ?? 'plain';
   const material = { type: 'legacy' as const, secret: new Uint8Array(32).fill(8) };
   const credentials: Credentials = { token: 'happier-token', encryption: material };
-  let qualifiedAuthenticationModeId: string = compatibility.authenticationModeByCredentialKind.oauth;
+  let qualifiedAuthenticationModeId: string = input.setupToken
+    ? BUNDLED_LEGACY_CONNECTED_ACCOUNT_COMPATIBILITY_BY_SERVICE_ID['claude-subscription'].authenticationModeByCredentialKind.token
+    : compatibility.authenticationModeByCredentialKind.oauth;
   let qualifiedRevision = firstRevision;
   let qualifiedHealth: ConnectedServiceCredentialHealthV1 | undefined;
   let qualifiedMetadata: QualifiedConnectedAccountCredentialSnapshotV4['metadata'] = {
@@ -93,7 +97,7 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
     material,
     payload: {
       v: 1,
-      values: {
+      values: input.setupToken ? { setupToken: input.setupToken } : {
         accessToken: 'access-old',
         refreshToken: 'refresh-old',
         idToken: 'id-old',
@@ -102,7 +106,10 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
     },
     randomBytes: (length) => new Uint8Array(length),
   });
-  let legacyRecord = buildConnectedServiceCredentialRecord({
+  let legacyRecord = buildConnectedServiceCredentialRecord(input.setupToken ? {
+    now, serviceId, profileId: account.accountId, kind: 'token',
+    token: { token: input.setupToken, providerAccountId: 'work', providerEmail: null },
+  } : {
     now,
     serviceId,
     profileId: account.accountId,
@@ -270,6 +277,7 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
     refreshLeaseMs: 30_000,
     now: () => now,
     runtimeRegistry: input.runtimeRegistry,
+    processEnv: input.processEnv,
     onAuthUpdated: input.onAuthUpdated,
     registerSessionTranscriptSecrets: input.registerSessionTranscriptSecrets,
     resolveQualifiedPurposeBindingSnapshot: async ({ agentId, connectedServicesBindingsRaw }) => {

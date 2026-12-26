@@ -804,6 +804,7 @@ export function createDaemonControlApp({
   checkConnectedServicesGenerationForExecutionRun,
   releaseConnectedServicesForExecutionRun,
   sshTunnels,
+  prepareAutomaticResumeAdmission,
   handleConnectedServiceRuntimeAuthFailure,
   authorizeConnectedServiceRuntimeAuthFailure,
   completeModelSourceRuntimeAuthFailure,
@@ -936,6 +937,7 @@ export function createDaemonControlApp({
     classification: ConnectedServiceRuntimeFailureClassification;
     requestedSwitch?: true;
   }>) => Promise<RuntimeAuthFailureSourceAuthorization | Readonly<{ status: 'account_left' }>>;
+  prepareAutomaticResumeAdmission?: (sessionId: string) => () => boolean;
   resolveConnectedServiceRuntimeAuthResumePromptMode?: (input: Readonly<{
     sessionId: string;
     classification: ConnectedServiceRuntimeFailureClassification;
@@ -2518,6 +2520,8 @@ export function createDaemonControlApp({
         },
       };
     }
+    const isCurrent = !body.requestedSwitch && classification.kind === 'auth_expired' && classification.groupId === null
+      ? prepareAutomaticResumeAdmission?.(sessionId) : undefined;
     let sourceAuthorization: Awaited<ReturnType<NonNullable<
       typeof authorizeConnectedServiceRuntimeAuthFailure
     >>> | undefined;
@@ -2554,6 +2558,12 @@ export function createDaemonControlApp({
         sessionId, error: readSafeDaemonControlErrorDiagnostic(error),
       });
       resumePromptMode = body.resumePromptMode ?? 'standard';
+    }
+    if (isCurrent?.() === false) {
+      return { ok: true as const, result: { status: 'recovery_superseded', reason: 'session_stopped' } };
+    }
+    if (sourceAuthorization?.status === 'authorized') {
+      classification = runtimeAuthRecoveryScheduler?.classifyDirectSignInRefusal?.(sessionId, classification) ?? classification;
     }
     const deferToScheduler = sourceAuthorization?.status === 'recovery_superseded'
       && 'adoptedTarget' in sourceAuthorization
@@ -4898,6 +4908,7 @@ export function startDaemonControlServer({
   clearAgentRuntimeDaemonServiceAdmission,
   foregroundAgentRuntimeAdmission,
   resolveSimulatorPreview,
+  prepareAutomaticResumeAdmission,
   handleConnectedServiceRuntimeAuthFailure,
   authorizeConnectedServiceRuntimeAuthFailure,
   completeModelSourceRuntimeAuthFailure,
@@ -5031,6 +5042,7 @@ export function startDaemonControlServer({
     classification: ConnectedServiceRuntimeFailureClassification;
     requestedSwitch?: true;
   }>) => Promise<RuntimeAuthFailureSourceAuthorization | Readonly<{ status: 'account_left' }>>;
+  prepareAutomaticResumeAdmission?: (sessionId: string) => () => boolean;
   resolveConnectedServiceRuntimeAuthResumePromptMode?: (input: Readonly<{
     sessionId: string;
     classification: ConnectedServiceRuntimeFailureClassification;
@@ -5128,6 +5140,7 @@ export function startDaemonControlServer({
       clearAgentRuntimeDaemonServiceAdmission,
       foregroundAgentRuntimeAdmission,
       resolveSimulatorPreview,
+      prepareAutomaticResumeAdmission,
       handleConnectedServiceRuntimeAuthFailure,
       authorizeConnectedServiceRuntimeAuthFailure,
       completeModelSourceRuntimeAuthFailure,

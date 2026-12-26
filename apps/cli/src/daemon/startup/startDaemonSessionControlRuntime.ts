@@ -9842,12 +9842,16 @@ export async function startDaemonSessionControlRuntime(
                 },
               };
             }
-            return await refreshCoordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure(
+            const refresh = await refreshCoordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure(
               {
                 ...refreshInput,
                 serviceId: legacyServiceId,
               },
             );
+            if (continuationRecovery && refresh.status === 'refreshed' && refresh.credentialRevision) {
+              await runtimeAuthRecoveryScheduler.recordDirectSignInRenewal(continuationRecovery, refresh.credentialRevision);
+            }
+            return refresh;
           },
           continueAfterRuntimeAuthSwitch,
           settleSupersedingRuntimeGroupGeneration: async (settlementInput) => {
@@ -17271,6 +17275,7 @@ export async function startDaemonSessionControlRuntime(
         refusal.reported = true;
         return { ...refusal.classification, runtimeIssueFingerprint };
       },
+      prepareAutomaticResumeAdmission: sessionRunnerRespawnManager.prepareAutomaticResumeAdmission,
       authorizeConnectedServiceRuntimeAuthFailure: async ({ sessionId, classification, requestedSwitch }) =>
         !requestedSwitch && await leaveRefusedCloudAccount({ sessionId, classification }) ? { status: 'account_left' }
         : await authorizeConnectedServiceRuntimeAuthFailureSource({

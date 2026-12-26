@@ -212,11 +212,11 @@ describe('DurableBackoffRecoveryScheduler', () => {
       expect(recover).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
 
-      expect(recover).toHaveBeenCalledWith(expect.objectContaining({ status: 'checking' }), {
+      expect(recover).toHaveBeenCalledWith(expect.objectContaining({ status: 'checking' }), expect.objectContaining({
         sessionId: 'sess_1',
         reason: 'timer',
         signal: expect.any(AbortSignal),
-      });
+      }));
       expect(onSuccess).toHaveBeenCalledOnce();
       expect(stored.get('sess_1')).toMatchObject({ status: 'cancelled', nextRetryAtMs: null });
     } finally {

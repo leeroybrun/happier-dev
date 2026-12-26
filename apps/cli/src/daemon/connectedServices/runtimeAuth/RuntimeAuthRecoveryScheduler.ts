@@ -175,6 +175,10 @@ export type RuntimeAuthRecoverySchedulerLike = Readonly<{
   }>): Promise<RuntimeAuthRecoveryScheduleResult>;
   read(sessionId: string): RuntimeAuthRecoveryIntent | null;
   readForSession(sessionId: string): ReadonlyArray<RuntimeAuthRecoveryIntent>;
+  classifyDirectSignInRefusal?: (
+    sessionId: string,
+    classification: ConnectedServiceRuntimeFailureClassification,
+  ) => ConnectedServiceRuntimeFailureClassification;
   wake(input: Readonly<{ sessionId: string; reason: 'timer' | 'manual'; attemptId?: string; resumePromptMode?: 'standard' | 'off' | 'custom' }>): Promise<Readonly<{ status: string }>>;
   cancel(input: Readonly<{ sessionId: string }>): Promise<RuntimeAuthRecoveryIntent | null>;
   cancelExact(input: Readonly<{ sessionId: string; attemptId: string }>): Promise<ReadonlyArray<RuntimeAuthRecoveryIntent>>;
@@ -1162,6 +1166,7 @@ export class RuntimeAuthRecoveryScheduler implements RuntimeAuthRecoverySchedule
                 signal: context.signal,
                 interruptedOriginId: intent.attemptId ?? this.#keyForIntent(intent),
               });
+          intent = context.currentIntent();
           if (probeRequired && asRecord(result)?.status === 'not_ready') {
             return keepAccountWait();
           }
@@ -1326,6 +1331,7 @@ export class RuntimeAuthRecoveryScheduler implements RuntimeAuthRecoverySchedule
           }
           return { status: 'terminal' as const, lastError: 'non_retryable_recovery_result' };
         } catch (error) {
+          intent = context.currentIntent();
           const thrownApplyFailure = classifyThrownApplyFailure(error);
           if (thrownApplyFailure) {
             if (!thrownApplyFailure.classification?.retryable) {
@@ -1768,6 +1774,51 @@ export class RuntimeAuthRecoveryScheduler implements RuntimeAuthRecoverySchedule
 
   readForSession(sessionId: string): ReadonlyArray<RuntimeAuthRecoveryIntent> {
     return this.#readForSession(sessionId);
+  }
+
+  classifyDirectSignInRefusal(
+    sessionId: string,
+    classification: ConnectedServiceRuntimeFailureClassification,
+  ): ConnectedServiceRuntimeFailureClassification {
+    if (classification.kind !== 'auth_expired' || classification.groupId !== null || !classification.expectedCredentialRevision) {
+      return classification;
+    }
+    const rejectedRenewal = this.#readForSession(sessionId).find(intent =>
+      intent.classification.kind === 'auth_expired'
+      && intent.groupId === null
+      && intent.serviceId === classification.serviceId
+      && isPendingRuntimeAuthRecoveryStatus(intent.status)
+      && intent.pendingTargetProfileId === classification.profileId
+      && intent.pendingTargetCredentialRevision === classification.expectedCredentialRevision);
+    if (!rejectedRenewal) return classification;
+    return {
+      ...classification,
+      kind: 'refresh_failed',
+      // Settle against the interrupted attempt's recovery key when the fingerprint changed.
+      failingAccessTokenFingerprint: rejectedRenewal.classification.failingAccessTokenFingerprint,
+    };
+  }
+
+  async recordDirectSignInRenewal(
+    attempt: RuntimeAuthRecoveryIntent,
+    credentialRevision: ConnectedServiceCredentialRevisionV1,
+  ): Promise<void> {
+    if (attempt.groupId !== null || !attempt.profileId || attempt.classification.kind !== 'auth_expired') return;
+    await this.#scheduler.transact({
+      sessionId: this.#keyForIntent(attempt),
+      schedule: false,
+      updateRunningAttempt: true,
+      transaction: current => {
+        if (!current || (current.status !== 'waiting' && current.status !== 'checking') || current.attemptId !== attempt.attemptId
+          || current.armedAtMs !== attempt.armedAtMs || current.pendingTargetCredentialRevision === credentialRevision) {
+          return { intent: current, result: undefined };
+        }
+        return {
+          intent: { ...current, pendingTargetProfileId: current.profileId, pendingTargetCredentialRevision: credentialRevision },
+          result: undefined,
+        };
+      },
+    });
   }
 
   isCurrentUsageLimitContinuation(intent: RuntimeAuthRecoveryIntent): boolean {

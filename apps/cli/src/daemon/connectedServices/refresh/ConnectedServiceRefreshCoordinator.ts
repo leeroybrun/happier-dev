@@ -107,6 +107,7 @@ import { bindingKey, qualifiedAccountKey, runConnectedServiceRefreshTick, type B
 import { notifyQualifiedHealthSettled, recordCredentialHealthWrite, settleQualifiedHealth, shouldTellCredentialHealthFailure, type QualifiedHealthSettlementInput } from './qualifiedHealthSettlement';
 import type { ConnectedAccountReauthEvent } from '../accountGroups/switching/reauthPools';
 import { classifyConnectedServiceMaterializationDiagnosticForCredentialRefresh, isReauthRequiredFailure,
+  resolveConnectedServiceCredentialRefreshFailureCode,
   persistConnectedServiceCredentialHealthForMaterializationFailure } from './failureHealth';
 export { classifyConnectedServiceMaterializationDiagnosticForCredentialRefresh,
   persistConnectedServiceCredentialHealthForMaterializationFailure } from './failureHealth';
@@ -450,11 +451,7 @@ export class ConnectedServiceCredentialRefreshError extends Error {
   readonly diagnostic: ConnectedServiceCredentialRefreshDiagnostic;
 
   constructor(diagnostic: ConnectedServiceCredentialRefreshDiagnostic) {
-    const reconnectRequired = diagnostic.status === 'blocked_by_credential_health'
-      || (diagnostic.category !== undefined && isReauthRequiredFailure(diagnostic.category));
-    const code = reconnectRequired
-      ? CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialReconnectRequired
-      : CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialRefreshUnavailable;
+    const code = resolveConnectedServiceCredentialRefreshFailureCode(diagnostic);
     super(code);
     this.name = 'ConnectedServiceCredentialRefreshError';
     this.code = code;

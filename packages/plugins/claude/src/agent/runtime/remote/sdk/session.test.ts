@@ -6747,9 +6747,13 @@ describe('bindClaudeAgentSdkFallbackSession', () => {
       expect(progress().at(-1)).not.toHaveProperty('retry');
       await exec.emit({ type: 'stream_event', event: { type: 'content_block_delta', index: 0,
         delta: { type: 'text_delta', text: ' and still progressing' } } });
+      await exec.emit({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 2, retry_delay_ms: 1000,
+        error_status: 401, error: 'authentication_failed' });
+      await vi.waitFor(() => expect(progress()).toHaveLength(8));
+      expect(progress().at(-1)).toMatchObject({ turnId: 'retry-turn', retry: { attempt: 2, reason: 'unknown' } });
       await exec.emit({ type: 'assistant', uuid: 'retry-unknown', isApiErrorMessage: true, willRetry: true, retryAttempt: 9000,
         error: 'unclassified_error', message: { role: 'assistant', content: [{ type: 'text', text: 'Connection error.' }] } });
-      await vi.waitFor(() => expect(progress()).toHaveLength(8));
+      await vi.waitFor(() => expect(progress()).toHaveLength(9));
       expect(progress().at(-1)).toMatchObject({ turnId: 'retry-turn', retry: { attempt: 9000, reason: 'unknown' } });
       if (settlement === 'cancel') await operations.cancelProviderTurn('retry-turn');
       await exec.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Recovered',
@@ -6758,7 +6762,7 @@ describe('bindClaudeAgentSdkFallbackSession', () => {
       expect(events.filter(event => event.kind === 'turn-complete')).toHaveLength(settlement === 'complete' ? 1 : 0);
       expect(events.filter(event => event.kind === 'turn-cancelled')).toHaveLength(settlement === 'cancel' ? 1 : 0);
       expect(events.filter(event => event.kind === 'turn-failed')).toEqual([]);
-      expect(progress()).toHaveLength(8);
+      expect(progress()).toHaveLength(9);
       await session.send({ inputIds: ['next-retry-input'], input: { text: 'A new task' },
         delivery: { kind: 'newTurn', turnId: 'next-retry-turn' } });
       await exec.emit({ type: 'system', subtype: 'api_error', will_retry: true, error_status: 429 });

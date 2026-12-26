@@ -68,7 +68,7 @@ export async function prepareConnectedServiceRuntimeCredentialRecovery<Refresh e
     activeProfileId: string | null;
     refresh?: ((scope: ConnectedServiceRecoveryScope) => Promise<Refresh>) | null;
     onRefreshed: (refresh: Refresh, scope: ConnectedServiceRecoveryScope, activeProfileId: string) => Promise<Result>;
-}>): Promise<Readonly<{ status: 'prepared'; result: Result }> | Readonly<{ status: 'policy'; refreshFailed: boolean }>> {
+}>): Promise<Readonly<{ status: 'prepared'; result: Result }> | Readonly<{ status: 'policy'; refreshFailed: boolean; failedRefresh?: Refresh }>> {
     // The Session was already told that this sign-in cannot be renewed.
     if (input.classification.kind === 'refresh_failed') return { status: 'policy', refreshFailed: true };
     if (input.classification.kind !== 'auth_expired' || !input.activeProfileId || !input.refresh) return { status: 'policy', refreshFailed: false };
@@ -76,7 +76,7 @@ export async function prepareConnectedServiceRuntimeCredentialRecovery<Refresh e
     // A refresh whose member was superseded must use ordinary current group adoption.
     if (refresh.runtimeAuthDisposition === 'superseded_by_current_group') return { status: 'policy', refreshFailed: false };
     if (refresh.status === 'refreshed') return { status: 'prepared', result: await input.onRefreshed(refresh, input.scope, input.activeProfileId) };
-    return { status: 'policy', refreshFailed: true };
+    return { status: 'policy', refreshFailed: true, failedRefresh: refresh };
 }
 
 type RuntimeRecoveryActionRequired = Readonly<{

@@ -1,16 +1,27 @@
 import type { ConnectedServiceCredentialHealthV1, ConnectedServiceCredentialRevisionV1, QualifiedConnectedAccountRef } from '@happier-dev/protocol';
+import { CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES } from '@happier-dev/protocol/connect/connectedServiceUxDiagnostics';
 import { mutateQualifiedConnectedAccountCredentialHealthV4 } from '@/api/client/qualifiedConnectedAccountApi';
 import { logger } from '@/ui/logger';
 import { boundConnectedServiceMaterializationDiagnosticValue } from '../diagnostics/buildConnectedServiceDiagnosticSpawnErrorResult';
 import type { ConnectedServicesMaterializationDiagnostic } from '../materialization/materializer';
 import { sanitizeConnectedServiceDiagnosticError } from '../runtimeAuth/sanitizeConnectedServiceDiagnosticString';
-import type { ConnectedServiceRefreshFailureCategory, QualifiedConnectedAccountRefreshRuntime } from './ConnectedServiceRefreshCoordinator';
+import type { ConnectedServiceCredentialRefreshDiagnostic, ConnectedServiceRefreshFailureCategory,
+  QualifiedConnectedAccountRefreshRuntime } from './ConnectedServiceRefreshCoordinator';
 import { notifyQualifiedHealthSettled, recordCredentialHealthWrite, shouldTellCredentialHealthFailure } from './qualifiedHealthSettlement';
 import type { BoundProfile } from './tick';
 
 export function isReauthRequiredFailure(category: ConnectedServiceRefreshFailureCategory): boolean {
   return category === 'invalid_grant'
     || category === 'missing_refresh_token';
+}
+
+export function resolveConnectedServiceCredentialRefreshFailureCode(
+  diagnostic: ConnectedServiceCredentialRefreshDiagnostic,
+) {
+  return diagnostic.status === 'blocked_by_credential_health' || diagnostic.status === 'not_oauth'
+    || isReauthRequiredFailure(diagnostic.category ?? 'unknown')
+    ? CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialReconnectRequired
+    : CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialRefreshUnavailable;
 }
 
 function providerHttpStatusForHealth(status: number | null | undefined): number | undefined {
