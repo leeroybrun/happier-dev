@@ -17,6 +17,7 @@ import {
   teamCapabilitiesFixture,
   teamSummaryFixture,
 } from '@/dev/testkit';
+import { createLegacyAccountEncryptionCurrentnessFixture, createPlainAccountEncryptionCurrentnessFixture } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
 import { createPlainArtifactHttpFixture } from '@/dev/testkit/harness/artifactStoreBoundary';
 import {
   createHomeGovernanceHarness,
@@ -437,16 +438,24 @@ describe('Team shared Artifact rows', () => {
     expect(destination.searchParams.get('serverId')).toBe(serverId);
   });
 
-  it('says a locked item waits for its key, on its own kind\'s list, and never as Untitled', async () => {
+  it.each([
+    ['e2ee', { title: 'artifacts.browser.locked.title', hint: 'artifacts.browser.locked.hint' }],
+    ['plain', { title: 'artifacts.browser.locked.plainTitle', hint: 'artifacts.browser.locked.plainHint' }],
+  ] as const)('says why a reader whose Account is %s can\'t open a locked item, on its own kind\'s list, and never as Untitled', async (mode, says) => {
     const serverId = await addHome();
+    harness.answer(serverId, '/v1/account/encryption', { body: { mode, updatedAt: 0 } });
+    harness.answer(serverId, '/v1/account/encryption/currentness', { body: mode === 'plain' ? createPlainAccountEncryptionCurrentnessFixture()
+      : createLegacyAccountEncryptionCurrentnessFixture({ secret: new Uint8Array(32).fill(7) }) });
+    // The connected Home told its first mode already; it announces a change like this.
+    (await import('@/sync/api/account/apiAccountEncryptionMode')).invalidateAccountEncryptionModeCache({ serverId });
     const locked = { id: 'locked-role', kind: 'other', kindHint: 'role.v1', ownerAccountId: 'manager', access: 'view', encryptionMode: 'e2ee',
       publicAudience: 'retained', headerVersion: 1, bodyVersion: 1, seq: 1, createdAt: NOW, updatedAt: NOW, sharedWithTeamScope: 'team',
       availability: { kind: 'locked', reason: 'encryption_material_unavailable' } };
     harness.answer(serverId, '/v1/artifacts', { body: { items: [locked], nextCursor: null, hasUnclassified: false,
       coverage: { status: 'complete', unclassifiedCount: 0 } } });
     const screen = await renderScreen(<TeamSharedKindScreen serverId={serverId} teamId="team-1" kind="roles" />);
-    await waitForHomeGovernance(() => expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.title')));
-    expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.hint'));
+    await waitForHomeGovernance(() => expect(screen.getTextContent()).toContain(t(says.title)));
+    expect(screen.getTextContent()).toContain(t(says.hint));
     expect(screen.getTextContent()).not.toContain(t('teams.overview.shared.untitled'));
     const files = await renderScreen(<TeamSharedKindScreen serverId={serverId} teamId="team-1" kind="otherArtifacts" />);
     await waitForHomeGovernance(() => expect(files.findHostByTestId('team-shared-kind-empty')).toBeTruthy());

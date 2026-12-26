@@ -111,7 +111,7 @@ describe('SkillDetailScreen when the library cannot be read', () => {
     expect(screen.findByTestId('skill.detail.banner')).toBeNull();
   });
 
-  it('says a Team Skill waits for its key, and opens it when the Home says the key has come', async () => {
+  it('says why an Account with Home-managed storage cannot open a Team Skill, and opens it when the Home serves it', async () => {
     const catalog = createPromptLibraryCatalogBoundary();
     let locked: ReturnType<typeof createLockedArtifactHttpHandler> | null = null;
     fixture = await createPlainArtifactHomeFixture('https://skill-waiting-for-key.test', {
@@ -132,8 +132,8 @@ describe('SkillDetailScreen when the library cannot be read', () => {
     }, { timeout: 20_000 });
     expect(screen.findByTestId('skill.detail.header')).toBeTruthy();
     expect(screen.getTextContent()).not.toMatch(/\b(promptLibrary|capabilities)\./);
-    expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.title'));
-    expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.body'));
+    expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.plainTitle'));
+    expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.plainBody'));
     expect(screen.findByTestId('skill.detail.banner')).toBeNull();
 
     locked = null;

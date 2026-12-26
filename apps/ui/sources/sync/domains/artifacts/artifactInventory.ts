@@ -19,7 +19,7 @@ export function readArtifactBrowserMembership(artifact: DecryptedArtifact): bool
 /** Home's own classification settles a row it holds no key for; every other locked row stays unresolved. */
 export function isArtifactRowClassified(artifact: DecryptedArtifact): boolean {
     return artifact.isDecrypted ? Boolean(artifact.rawHeader)
-        : artifact.availability.reason === 'key_not_held' && artifact.kind != null;
+        : (artifact.availability.reason === 'key_not_held' || artifact.availability.reason === 'plain_account') && artifact.kind != null;
 }
 
 /** Local membership follows the query owner, retaining unresolved candidates truthfully. */

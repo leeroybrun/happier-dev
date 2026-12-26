@@ -12,6 +12,10 @@ export function presentLockedArtifact(artifact: LockedArtifactFacts): LockedArti
     if (reason === 'question_not_confirmed') {
         return { title: t('artifacts.browser.locked.questionTitle'), body: t('artifacts.browser.locked.questionBody'), hint: t('artifacts.browser.locked.questionBody') };
     }
+    // No key can come to an Account with Home-managed storage, so it reads what it can change itself.
+    if (reason === 'plain_account') {
+        return { title: t('artifacts.browser.locked.plainTitle'), body: t('artifacts.browser.locked.plainBody'), hint: t('artifacts.browser.locked.plainHint') };
+    }
     // Someone else's item: a person who manages it passes the key on. Your own item needs your own recovery.
     if (reason === 'key_not_held' && artifact.access !== 'owner') {
         return { title: t('artifacts.browser.locked.title'), body: t('artifacts.browser.locked.body'), hint: t('artifacts.browser.locked.hint') };

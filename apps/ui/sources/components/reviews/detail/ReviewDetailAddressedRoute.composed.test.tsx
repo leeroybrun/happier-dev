@@ -117,7 +117,7 @@ it('recovers the addressed Home from a device credential read failure and keeps 
 });
 
 
-it('says what a teammate waits for while a shared Review has no key for them yet', async () => {
+it('says why a teammate with Home-managed storage cannot open an encrypted shared Review', async () => {
     const id = 'waiting-review';
     const home = await addReviewHome(id, 'bea', 'Team round', true);
     // The Home refuses the content it holds no key for and answers the Review's row as locked.
@@ -144,8 +144,8 @@ it('says what a teammate waits for while a shared Review has no key for them yet
     const screen = await renderScreenWithHappierUi(<ReviewDetailRoute />);
     try {
         await waitForHomeGovernance(() => expect(screen.findByTestId('review-detail:failed')).not.toBeNull());
-        expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.title'));
-        expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.body'));
+        expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.plainTitle'));
+        expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.plainBody'));
         expect(screen.getTextContent()).not.toContain(t('common.error'));
     } finally {
         await screen.unmount();

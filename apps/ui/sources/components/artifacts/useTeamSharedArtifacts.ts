@@ -4,9 +4,12 @@ import type { ArtifactTeamResourceKindV1 } from '@happier-dev/protocol/artifacts
 import { useTeamObservedPagedList } from '@/hooks/teams/useTeamObservedPagedList';
 import type { TeamPagedList } from '@/hooks/teams/useTeamPagedList';
 import { readReviewList } from '@/sync/api/reviews/list';
+import { readKeylessArtifactReason } from '@/sync/engine/artifacts/readKeylessArtifactReason';
+import { serverFetch } from '@/sync/http/client';
 import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
 import type { TeamAddress } from '@/sync/domains/teams/teamAddress';
 import { runTeamAction } from '@/sync/ops/teams/teamActionClient';
+import { runWithServerRequestAuthorityForServerAccountScope } from '@/sync/runtime/orchestration/serverScopedRpc/createServerRequestWithServerScope';
 import { homeAccountChangeAffectsTeamArtifactBucket } from '@/sync/runtime/orchestration/homeAccountChange';
 import { teamSharedArtifactPages, type TeamSharedArtifactRow } from '@/sync/store/teams/teamsSnapshots';
 
@@ -42,13 +45,20 @@ export function useTeamSharedArtifacts(input: Readonly<{
             if (result.kind === 'failed') return result;
             const { items, nextCursor } = result.value;
             let rows: readonly TeamSharedArtifactRow[] = items;
+            const locked = items.filter(row => row.availability);
+            if (locked.length > 0) {
+                const reason = await runWithServerRequestAuthorityForServerAccountScope({ scope, signal, activeRequest: serverFetch }, authority =>
+                    readKeylessArtifactReason(locked, { credentials: authority.context.credentials ?? { token: authority.context.token },
+                        request: authority.request, readTransport: authority.readTransport, signal }));
+                rows = items.map(row => row.availability ? { ...row, lockedReason: reason(row) } : row);
+            }
             if (teamResourceKind === 'reviews' && items.length > 0) {
                 // The Artifact page owns order and sharing provenance; the Review owner supplies its facts.
                 const reviewIds = items.map(row => row.artifactId);
                 const reviews = await readReviewList(scope, { reviewIds, limit: reviewIds.length }, signal);
                 if (reviews.kind === 'completed') {
                     const byId = new Map(reviews.value.items.map(review => [review.reviewId, review]));
-                    rows = items.map(row => {
+                    rows = rows.map(row => {
                         const review = byId.get(row.artifactId);
                         return review ? { ...row, review } : row;
                     });

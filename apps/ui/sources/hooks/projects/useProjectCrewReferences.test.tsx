@@ -44,7 +44,7 @@ describe('useProjectCrewReferences', () => {
     });
 
     it('says a Crew whose key is on its way is waiting for access, not unavailable', async () => {
-        const account = await createSecretSettingsTestHarness();
+        const account = await createSecretSettingsTestHarness({ mode: 'e2ee' });
         onTestFinished(() => account.dispose());
         const stored = createPlainArtifactHttpFixture({ id: 'crew-locked', title: 'Hidden crew',
             sourceServerId: account.scope.serverId, ownerAccountId: 'manager', access: 'view', isDecrypted: true,
@@ -64,7 +64,7 @@ describe('useProjectCrewReferences', () => {
     });
 
     it('says a Preset missing by its own name may be the locked one, whose name nobody can read yet', async () => {
-        const account = await createSecretSettingsTestHarness();
+        const account = await createSecretSettingsTestHarness({ mode: 'e2ee' });
         onTestFinished(() => account.dispose());
         const locked = { id: 'artifact-of-the-preset', kind: 'other', kindHint: 'launch-profile.v1', ownerAccountId: 'manager', access: 'view',
             encryptionMode: 'e2ee', publicAudience: 'none', headerVersion: 1, bodyVersion: 1, seq: 1, createdAt: 0, updatedAt: 0,

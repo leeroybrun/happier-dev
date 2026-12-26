@@ -879,7 +879,7 @@ describe('Profile editor acknowledged save', () => {
         expect(screen.findByType(PageHeaderMenu).props.actions).not.toContainEqual(expect.objectContaining({ id: 'delete' }));
     });
 
-    it('says a Team Preset waits for its key, and opens it when the Home says the key has come', async () => {
+    it('says why an Account with Home-managed storage cannot open a Team Preset, and opens it when the Home serves it', async () => {
         const team = teamSummaryFixture({ id: 'release-team', name: 'Release Team' });
         const artifacts = teamPresetArtifactBoundary(team, []);
         const shared = { ...createEmptyCustomProfile(), name: 'Team setup' };
@@ -900,14 +900,14 @@ describe('Profile editor acknowledged save', () => {
             return answer ? Promise.resolve(answer) : artifacts.handle(path, init);
         } } });
         const screen = await renderScreen(<ProfileDetailScreen target={{ kind: 'profile', profileId: shared.id }} />);
-        await vi.waitFor(() => expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.title')));
-        expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.body'));
+        await vi.waitFor(() => expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.plainTitle')));
+        expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.plainBody'));
         expect(screen.findByTestId('settings.profiles.detail.notFound')).toBeNull();
 
         locked = null;
         await act(async () => { publishHomeAccountChange(scope.serverId, [stored.id], { changeKinds: ['artifact'] }); });
         await vi.waitFor(() => expect(screen.getTextContent()).toContain(shared.name));
-        expect(screen.getTextContent()).not.toContain(t('artifacts.browser.locked.title'));
+        expect(screen.getTextContent()).not.toContain(t('artifacts.browser.locked.plainTitle'));
     });
 
     it('offers only whole-Team Roles and Crews in Starts as when creating a Team Preset', async () => {

@@ -93,6 +93,8 @@ export type ArtifactLockedReason =
     | 'encryption_material_unavailable'
     /** Home admits this Account to the row but holds no key for it, so the row's kind is still known. */
     | 'key_not_held'
+    /** As above, and this Account uses Home-managed storage, so nobody can pass it a key. */
+    | 'plain_account'
     /** A question of this person's Run on another computer whose key their own devices don't derive. */
     | 'question_not_confirmed'
     | 'decryption_failed'

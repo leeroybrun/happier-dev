@@ -6,6 +6,7 @@ import { resolvePortableServerIdentityForRoutingId } from '@/sync/domains/server
 import { readCurrentServerCredentialAccountScopeLifetime } from '@/sync/domains/scope/serverCredentialAccountScope';
 import { whenLaunchUsable } from '@/boot/launchCurtain';
 import { fireAndForget } from '@/utils/system/fireAndForget';
+import { readKeylessArtifactReason, type KeylessArtifactReader } from './readKeylessArtifactReason';
 import type { AuthCredentials } from '@/auth/storage/tokenStorage';
 import type { ArtifactIdScopeV1 } from '@happier-dev/protocol';
 import type { AccountEncryptionModeResponse } from '@happier-dev/protocol/account/encryptionMode';
@@ -521,7 +522,7 @@ export async function decryptArtifactListItem(params: {
     artifact: ArtifactListItem;
     encryption: Encryption | null;
     artifactDataKeys: ArtifactDataKeyCache;
-}): Promise<DecryptedArtifact | null> {
+} & KeylessArtifactReader): Promise<DecryptedArtifact | null> {
     const opened = await decryptArtifactListItems({ ...params, artifacts: [params.artifact], workClass: 'interactive' });
     return opened[0] ?? null;
 }
@@ -536,14 +537,17 @@ export async function decryptArtifactListItems(params: {
     includeProvenance?: boolean;
     /** Captured by the scoped producer before its read; never a second inventory. */
     previousArtifacts?: Readonly<Record<string, DecryptedArtifact>>;
-}): Promise<DecryptedArtifact[]> {
+} & KeylessArtifactReader): Promise<DecryptedArtifact[]> {
+    // Only an encrypted Account has material open here, so the mode is a question for a reader without it.
+    const keylessReason = await readKeylessArtifactReason(params.artifacts.filter(artifact => 'availability' in artifact),
+        params.encryption ? { accountMode: 'e2ee' } : params);
     const provenanceKeys = params.includeProvenance === false && !params.includeBody
         ? undefined : new Map<string, Uint8Array | null>();
     const keys = await resolveArtifactDataKeys({ ...params, provenanceKeys,
         artifacts: params.artifacts.filter((artifact): artifact is Artifact => !('availability' in artifact)) });
     return await Promise.all(params.artifacts.map(async (artifact) => {
         // Home holds no key for this Account, so there is nothing to open.
-        if ('availability' in artifact) return createLockedArtifactView({ artifact, reason: 'key_not_held', storageMode: artifact.encryptionMode });
+        if ('availability' in artifact) return createLockedArtifactView({ artifact, reason: keylessReason(artifact), storageMode: artifact.encryptionMode });
         const dataKey = keys.get(artifact.id) ?? null;
         const resolvedProvenanceDataKey = provenanceKeys?.get(artifact.id) ?? null;
         if (params.includeBody) {
@@ -979,7 +983,7 @@ export async function fetchAndApplyArtifactsList(params: {
                     skippedRows = true;
                 }
                 const opened = await decryptArtifactListItems({ artifacts: reads.flatMap(item => item.ok ? [item.artifact] : []),
-                    encryption, artifactDataKeys, previousArtifacts: params.inventoryReadStartedWith,
+                    encryption, artifactDataKeys, credentials, request: params.request, readTransport: params.readTransport, signal: params.signal, previousArtifacts: params.inventoryReadStartedWith,
                     includeProvenance: params.includeProvenance === true });
                 if (!shouldContinue()) return;
                 const byId = new Map(rows.map(row => [row.id, row]));
@@ -1040,6 +1044,7 @@ export async function fetchAndApplyArtifactsList(params: {
                     if (page.skippedRows) skippedRows = true;
                     // The decoder batches changed envelopes, retaining locked structural rows.
                     const opened = await decryptArtifactListItems({ artifacts: page.items, encryption, artifactDataKeys,
+                        credentials, request: params.request, readTransport: params.readTransport, signal: params.signal,
                         previousArtifacts: params.inventoryReadStartedWith,
                         includeProvenance: params.includeProvenance === true });
                     if (!shouldContinue()) return { items: [] };
@@ -1130,7 +1135,7 @@ export async function fetchAndApplyArtifactsList(params: {
                     throw new HappyError(item.error, item.retryable, { code: item.error, status: item.status });
                 }
                 const opened = await decryptArtifactListItems({ artifacts: reads.flatMap(item => item.ok ? [item.artifact] : []),
-                    encryption, artifactDataKeys, previousArtifacts: params.getCurrentArtifacts?.() ?? params.inventoryReadStartedWith,
+                    encryption, artifactDataKeys, credentials, request: params.request, readTransport: params.readTransport, signal: params.signal, previousArtifacts: params.getCurrentArtifacts?.() ?? params.inventoryReadStartedWith,
                     includeProvenance: params.includeProvenance === true });
                 if (!shouldContinue()) return;
                 decryptedArtifacts.push(...opened.filter((row): row is DecryptedArtifact => row !== null));
@@ -1258,6 +1263,7 @@ export async function fetchAndApplyArtifactChanges(params: Readonly<{
     const current = params.getCurrentArtifacts();
     const opened = await decryptArtifactListItems({
         artifacts: reads.flatMap(item => item.ok ? [item.artifact] : []),
+        credentials: params.credentials, request: params.request, readTransport: params.readTransport, signal: params.signal,
         encryption: params.encryption,
         artifactDataKeys: params.artifactDataKeys,
         previousArtifacts: current,
@@ -1457,7 +1463,7 @@ async function readKeylessArtifact(params: ArtifactBodyReadParams, refusal: unkn
         readTransport: params.readTransport, signal: params.signal, projection: 'headers' }).catch(() => []);
     throwIfAborted(params.signal);
     if (!read?.ok || !('availability' in read.artifact)) return null;
-    return await decryptArtifactListItem({ artifact: read.artifact, encryption: params.encryption, artifactDataKeys: params.artifactDataKeys });
+    return await decryptArtifactListItem({ ...params, artifact: read.artifact });
 }
 
 /**

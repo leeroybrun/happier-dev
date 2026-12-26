@@ -243,19 +243,19 @@ describe('Settings › Roles detail', () => {
         expect((await renderRole(teamRole)).findByTestId('settings.roles.detail.title')).toBeNull();
     });
 
-    it('says a Team role waits for its key, and opens it when the Home says the key has come', async () => {
+    it('says why an Account with Home-managed storage cannot open a Team role, and opens it when the Home serves it', async () => {
         const teamRole = await sharedRole('view');
         lockedRole = createLockedArtifactHttpHandler({ id: teamRole, kindHint: 'role.v1' });
         invalidateRoleCatalog();
         const screen = await renderScreen(<RoleDetailScreen target={{ kind: 'role', roleId: teamRole }} />);
-        await vi.waitFor(() => expect(screen.getTextContent()).toContain('artifacts.browser.locked.title'));
-        expect(screen.getTextContent()).toContain('artifacts.browser.locked.body');
+        await vi.waitFor(() => expect(screen.getTextContent()).toContain('artifacts.browser.locked.plainTitle'));
+        expect(screen.getTextContent()).toContain('artifacts.browser.locked.plainBody');
         expect(screen.getTextContent()).not.toContain('roles.settings.emptyDetailTitle');
 
         lockedRole = null;
         await act(async () => { publishHomeAccountChange(home.scope.serverId, [teamRole], { changeKinds: ['artifact'] }); });
         await vi.waitFor(() => expect(screen.findByTestId(`settings.roles.detail.${teamRole}`)).toBeTruthy());
-        expect(screen.getTextContent()).not.toContain('artifacts.browser.locked.title');
+        expect(screen.getTextContent()).not.toContain('artifacts.browser.locked.plainTitle');
     });
 
     it.each([true, false])('says which Team a role comes from and lets only its managers delete it (manager: %s)', async (manager) => {

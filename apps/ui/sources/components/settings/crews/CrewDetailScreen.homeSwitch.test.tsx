@@ -125,7 +125,7 @@ it('rereads an open Crew after its own or a coarse wake, and skips a different C
     expect(detailReads()).toBe(3);
 });
 
-it('says a Team Crew waits for its key, and opens it when the Home says the key has come', async () => {
+it('says why an Account with Home-managed storage cannot open a Team Crew, and opens it when the Home serves it', async () => {
     onTestFinished(await installRealActionExecutorModuleLoader());
     const accountId = 'new-member';
     const crewId = 'delivery';
@@ -151,11 +151,11 @@ it('says a Team Crew waits for its key, and opens it when the Home says the key 
     const { id: serverId } = served.homes.current!;
     const screen = await renderScreen(<CrewDetailScreen serverId={serverId} crewId={crewId} />);
 
-    await vi.waitFor(() => expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.title')));
-    expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.body'));
+    await vi.waitFor(() => expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.plainTitle')));
+    expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.plainBody'));
 
     locked = null;
     await act(async () => { publishHomeAccountChange(serverId, [crewId], { changeKinds: ['artifact'] }); });
     await vi.waitFor(() => expect(screen.findByTestId('crew.name')?.props.value).toBe('Delivery'));
-    expect(screen.getTextContent()).not.toContain(t('artifacts.browser.locked.title'));
+    expect(screen.getTextContent()).not.toContain(t('artifacts.browser.locked.plainTitle'));
 });

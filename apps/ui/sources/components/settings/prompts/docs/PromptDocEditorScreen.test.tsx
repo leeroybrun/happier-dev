@@ -227,7 +227,7 @@ describe('PromptDocEditorScreen', () => {
     expect(screen.findByTestId('promptDoc.readFailed')).toBeNull();
   });
 
-  it('says a Team document waits for its key, and opens it when the Home says the key has come', async () => {
+  it('says why an Account with Home-managed storage cannot open a Team document, and opens it when the Home serves it', async () => {
     let locked: ReturnType<typeof createLockedArtifactHttpHandler> | null = null;
     catalog = createPromptLibraryCatalogBoundary();
     fixture = await createPlainArtifactHomeFixture('https://prompt-doc-waiting-for-key.test', {
@@ -238,8 +238,8 @@ describe('PromptDocEditorScreen', () => {
     const { reads } = locked;
     const screen = await renderScreen(<PromptDocEditorScreen artifactId={id} />);
     await vi.waitFor(() => expect(screen.findByTestId('promptDoc.readFailed')).not.toBeNull());
-    expect(screen.getTextContent()).toContain('artifacts.browser.locked.title');
-    expect(screen.getTextContent()).toContain('artifacts.browser.locked.body');
+    expect(screen.getTextContent()).toContain('artifacts.browser.locked.plainTitle');
+    expect(screen.getTextContent()).toContain('artifacts.browser.locked.plainBody');
     expect(screen.getTextContent()).not.toContain('artifacts.browser.loadFailedBody');
     expect(screen.getTextContent()).not.toContain('promptLibrary.untitledPrompt');
     // A change that brings no key reads once more and settles on the same words.
@@ -247,7 +247,7 @@ describe('PromptDocEditorScreen', () => {
     const before = reads();
     await change();
     await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
-    await vi.waitFor(() => expect(screen.getTextContent()).toContain('artifacts.browser.locked.title'));
+    await vi.waitFor(() => expect(screen.getTextContent()).toContain('artifacts.browser.locked.plainTitle'));
     await flushHookEffects();
     const settled = reads();
     await flushHookEffects();

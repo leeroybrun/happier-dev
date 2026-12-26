@@ -8,7 +8,7 @@ import { buildApprovalRequestArtifactHeaderV1 } from '@happier-dev/protocol/appr
 import { createDeferred } from '@/dev/testkit';
 import { createAccountTokenForTests } from '@/dev/testkit/fixtures/accountToken';
 import { makeSignedAccountResourceRecipient, saveAccountResourceRecipientTestHome } from '@/dev/testkit/harness/accountResourceRecipient';
-import type { Artifact } from '@/sync/domains/artifacts/artifactTypes';
+import type { Artifact, ArtifactListItem } from '@/sync/domains/artifacts/artifactTypes';
 import { sealArtifactPrivateRevisionMetadata } from '@/sync/domains/artifacts/accountArtifactEnvelope';
 import { encodeBase64 } from '@/encryption/base64';
 import type { DecryptedArtifact } from '@/sync/domains/artifacts/artifactTypes';
@@ -172,6 +172,24 @@ describe('fetchAndApplyArtifactsList', () => {
                 expect(store.getState().artifacts[locked.id]).toMatchObject({ title, isDecrypted: title !== null });
             }
         }
+    });
+
+    it.each([['plain', 'plain_account'], ['e2ee', 'key_not_held']] as const)(
+        'says why a reader whose Account is %s and who holds no key cannot open an encrypted Team item: %s', async (mode, reason) => {
+        const { decryptArtifactListItems } = await import('./syncArtifacts');
+        const { header: _header, dataEncryptionKey: _key, provenance: _provenance, provenanceDataEncryptionKey: _provenanceKey, ...facts } = teamOwnedHead(2);
+        const locked = { ...facts, kindHint: null, encryptionMode: 'e2ee' as const,
+            availability: { kind: 'locked' as const, reason: 'encryption_material_unavailable' as const } } as ArtifactListItem;
+        const paths: string[] = [];
+        const token = createAccountTokenForTests(`locked-reader-${mode}`);
+        const open = (artifacts: ArtifactListItem[]) => decryptArtifactListItems({ credentials: { token }, encryption: null, artifactDataKeys: new Map(),
+            artifacts, request: async path => { paths.push(path); return json({ mode, updatedAt: 1 }); } });
+        await expect(open([locked])).resolves.toMatchObject([{ isDecrypted: false, availability: { kind: 'locked', reason } }]);
+        // Their own item needs their own recovery, whatever the mode says.
+        await expect(open([{ ...locked, access: 'owner' }])).resolves.toMatchObject([{ availability: { reason: 'key_not_held' } }]);
+        const asked = paths.length;
+        await open([plainHead(1)]);
+        expect(paths).toHaveLength(asked);
     });
 
     it('opens an addressed encrypted item without a key as its locked row and keeps every other refusal', async () => {

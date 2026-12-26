@@ -1,3 +1,4 @@
+import type { ArtifactLockedReason } from '@/sync/domains/artifacts/artifactTypes';
 import {
     teamDirectoryQueryKeyV1,
     teamGroupsQueryKeyV1,
@@ -282,6 +283,8 @@ export const teamSharedMachinePresetPages = createTeamObservations<TeamPage<Team
 export const teamSharedSavedSecretPages = createTeamObservations<TeamPage<SavedSecretCatalogResultV1>>();
 export type TeamSharedArtifactRow = ArtifactActionResultV1<'artifact.list'>['items'][number] & Readonly<{
     review?: ReviewListResponseV1['items'][number];
+    /** Why this reader can't open a locked row. */
+    lockedReason?: ArtifactLockedReason;
 }>;
 export const teamSharedArtifactPages = createTeamObservations<TeamPage<TeamSharedArtifactRow>>();
 export const teamSharedDiscussionPages = createTeamObservations<TeamPage<DiscussionOpenedSummaryV1>>();

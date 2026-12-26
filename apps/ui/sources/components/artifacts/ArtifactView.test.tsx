@@ -1593,6 +1593,8 @@ describe('Artifact composed view reads', () => {
             availability: { kind: 'locked' as const, reason: 'key_not_held' as const } };
         for (const [artifact, title, body] of [
             [{ ...locked, access: 'edit' as const, owner: { kind: 'team' as const, teamId: 'team-1' } }, t('artifacts.browser.locked.title'), t('artifacts.browser.locked.body')],
+            [{ ...locked, access: 'edit' as const, owner: { kind: 'team' as const, teamId: 'team-1' }, availability: { kind: 'locked' as const, reason: 'plain_account' as const } },
+                t('artifacts.browser.locked.plainTitle'), t('artifacts.browser.locked.plainBody')],
             [{ ...locked, access: 'owner' as const, ownerAccountId: 'account' }, t('settingsAccount.restoreRequiredTitle'), t('settingsAccount.secretKeyMissing')],
             [{ ...locked, access: 'owner' as const, ownerAccountId: 'account', availability: { kind: 'locked' as const, reason: 'question_not_confirmed' as const } },
                 t('artifacts.browser.locked.questionTitle'), t('artifacts.browser.locked.questionBody')],

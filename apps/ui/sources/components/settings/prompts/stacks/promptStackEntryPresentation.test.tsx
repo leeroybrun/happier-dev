@@ -144,7 +144,7 @@ describe('qualified Context presentation', () => {
             expect(promptRow(projectScreen, 'project-context.personal.project')?.props.unavailable).toBe(true);
         });
     });
-    it.each(['memory_doc.v1', 'prompt_doc.v2'] as const)('says a %s document waits for its key in Project Context and Memory', async kindHint => {
+    it.each(['memory_doc.v1', 'prompt_doc.v2'] as const)('says why an Account with Home-managed storage cannot open a %s document in Project Context and Memory', async kindHint => {
         const active = await createPlainArtifactHomeFixture(`https://context-locked-${kindHint.slice(0, 6).replace('_', '-')}.test`); fixtures.push(active);
         const locked = { id: 'team-item', kind: 'other', kindHint, ownerAccountId: 'manager', access: 'view', encryptionMode: 'e2ee',
             publicAudience: 'retained', headerVersion: 1, bodyVersion: 1, seq: 1, createdAt: 1, updatedAt: 1,
@@ -173,8 +173,8 @@ describe('qualified Context presentation', () => {
                 value: { promptStack: [{ id: 'item', ref: { kind: 'doc', artifactId: locked.id, serverId: active.home.id }, enabled: true, placement: 'system_append' }] } }],
             revisionsByPhysicalKey: {} });
         const screen = await renderScreen(<InjectedAuthProvider credentials={null}><ProjectContextBody workspaceRef={workspaceRef} /></InjectedAuthProvider>);
-        await vi.waitFor(() => expect(screen.getTextContent()).toContain('artifacts.browser.locked.title'));
-        expect(screen.getTextContent()).toContain('artifacts.browser.locked.hint');
+        await vi.waitFor(() => expect(screen.getTextContent()).toContain('artifacts.browser.locked.plainTitle'));
+        expect(screen.getTextContent()).toContain('artifacts.browser.locked.plainHint');
         expect(screen.getTextContent()).not.toContain('contextPages.project.privateDocument');
         const memory = screen.findByType(MemoryDocumentBody).props.source.status;
         // The document's kind is known, so it never stands in the way of the Project's memory, nor the other way round.

@@ -591,7 +591,7 @@ function ArtifactsList({
       const authored = kind === 'workflows'
         ? workflowReferenceHeaderTitle(row.header)
         : typeof row.header.title === 'string' ? row.header.title : null;
-      const locked = row.availability ? presentLockedArtifact({ availability: { kind: 'locked', reason: 'key_not_held' }, access: row.access }) : null;
+      const locked = row.availability ? presentLockedArtifact({ availability: { kind: 'locked', reason: row.lockedReason ?? 'key_not_held' }, access: row.access }) : null;
       const title = locked ? locked.title : authored?.trim() ? authored : t('teams.overview.shared.untitled');
       const age = kind === 'reviews' ? formatShortRelativeTimeAt(row.createdAt, now) : null;
       // A phone row has one meta line: the status, then where, then when ("Couldn't finish · 1d"). Wide, the age

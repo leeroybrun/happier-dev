@@ -1,6 +1,7 @@
 import * as React from 'react';
 import type { StorageInventoryV1 } from '@happier-dev/protocol/artifacts/artifactActionsV1';
 
+import { ArtifactView } from '@/components/artifacts/ArtifactView';
 import { ArtifactsBrowser } from '@/components/artifacts/ArtifactsBrowserScreen';
 import type { DecryptedArtifact } from '@/sync/domains/artifacts/artifactTypes';
 
@@ -11,9 +12,10 @@ import type { DecryptedArtifact } from '@/sync/domains/artifacts/artifactTypes';
  * `near` (the budget at 96%: amber meter and its quiet line), `quota` (A8, an operator budget that is full), `failed` (first load failed), `elsewhere` (only kinds that live in
  * their own place: the default list says what it keeps and offers every kind), `storage` (no limit set: the Account
  * total and each Artifact's size, one not measured yet; storage-view lab scene 4 "List"), `storagePending` (the
- * library listed, the Account's numbers still being read).
+ * library listed, the Account's numbers still being read), `homeManaged` (the page of somebody else's encrypted item,
+ * for a reader whose Account uses Home-managed storage).
  */
-export const ARTIFACTS_SPECIMEN_STATES = ['grid', 'empty', 'loading', 'near', 'quota', 'failed', 'elsewhere', 'storage', 'storagePending'] as const;
+export const ARTIFACTS_SPECIMEN_STATES = ['grid', 'empty', 'loading', 'near', 'quota', 'failed', 'elsewhere', 'storage', 'storagePending', 'homeManaged'] as const;
 export type ArtifactsSpecimenState = typeof ARTIFACTS_SPECIMEN_STATES[number];
 
 const MINUTE = 60_000;
@@ -77,6 +79,11 @@ const FULL: StorageInventoryV1 = { ...BUDGET, totalBytes: 50_000_000, byKind: { 
 const UNLIMITED: StorageInventoryV1 = { totalBytes: 1_840_000_000, artifactLimitBytes: null,
     unmeasuredKinds: ['profilePictures', 'avatars', 'teamLogos'],
     byKind: { artifacts: 1_620_000_000, pluginArtifacts: 24_000_000, discussionAttachments: 86_400_000, accountPets: 98_000_000, pluginCollections: 11_600_000 } };
+const HOME_MANAGED_READER: DecryptedArtifact = {
+    id: 'specimen-locked', title: null, header: null, headerVersion: 1, bodyVersion: 1, seq: 1, createdAt: 1, updatedAt: 1,
+    kind: 'other', kindHint: null, access: 'view', ownerAccountId: 'specimen-owner', isDecrypted: false, storageMode: 'e2ee',
+    availability: { kind: 'locked', reason: 'plain_account' },
+};
 const NOOP = () => {};
 
 export function ArtifactsSpecimen(props: Readonly<{ state: ArtifactsSpecimenState }>): React.ReactElement {
@@ -90,6 +97,7 @@ export function ArtifactsSpecimen(props: Readonly<{ state: ArtifactsSpecimenStat
         case 'quota': return <ArtifactsBrowser artifacts={artifacts} loaded loadFailed={false} onRetry={NOOP} usage={FULL} />;
         case 'elsewhere': return <ArtifactsBrowser artifacts={artifacts.filter((artifact) => ['a5', 'a6', 'a7'].includes(artifact.id))} loaded loadFailed={false} onRetry={NOOP} usage={BUDGET} />;
         case 'storage': return <ArtifactsBrowser artifacts={artifacts} loaded loadFailed={false} onRetry={NOOP} usage={UNLIMITED} />;
+        case 'homeManaged': return <ArtifactView artifactId={HOME_MANAGED_READER.id} artifact={HOME_MANAGED_READER} presentation="page" />;
         case 'storagePending': return <ArtifactsBrowser artifacts={artifacts} loaded loadFailed={false} onRetry={NOOP} usage={null} />;
         case 'grid': return <ArtifactsBrowser artifacts={artifacts} loaded loadFailed={false} onRetry={NOOP} usage={BUDGET} initialOpenId="a1" />;
     }
