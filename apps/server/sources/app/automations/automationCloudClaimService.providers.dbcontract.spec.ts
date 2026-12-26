@@ -6,7 +6,7 @@ import { acquireAccountSessionOwnerMetadataFenceInTx } from '@/app/encryption/ac
 import { acquireSessionManagerHomeFenceInTx } from '@/app/session/follow/sessionManagerFence';
 import { db, initDbMysql, initDbPostgres } from '@/storage/db';
 import { inTx, type Tx } from '@/storage/inTx';
-import { claimNextCloudAutomationRun } from './automationCloudClaimService';
+import { claimNextCloudAutomationRun, startCloudAutomationRun } from './automationCloudClaimService';
 
 const provider = process.env.HAPPIER_DB_PROVIDER;
 
@@ -94,6 +94,20 @@ describe.skipIf(provider !== 'postgres' && provider !== 'mysql')('Hosted SQL adm
         expect(await claimNextCloudAutomationRun({ workerId: randomUUID() })).toBeNull();
         expect(await db.automationRun.count({ where: { id: { in: [sameTenant.id, overflow.id] }, state: 'queued' } })).toBe(2);
 
+    });
+
+    it('starts a claimed Run that has no execution input of its own', async () => {
+        vi.stubEnv('HAPPIER_HOSTED_SQL_CONCURRENCY', '2');
+        const tenant = await db.account.create({ data: { publicKey: randomUUID(), encryptionMode: 'plain' } });
+        accountIds.push(tenant.id);
+        const run = await seedRun(tenant.id, new Date(Date.now() - 1_000));
+        const workerId = randomUUID();
+        const claim = await claimNextCloudAutomationRun({ workerId });
+        expect(claim?.runId).toBe(run.id);
+
+        expect(await startCloudAutomationRun({ runId: run.id, workerId, attempt: claim!.attempt })).toBe(true);
+        expect(await db.automationRun.findUniqueOrThrow({ where: { id: run.id }, select: { state: true } }))
+            .toEqual({ state: 'running' });
     });
 
     it.skipIf(provider !== 'mysql')('takes the Home mutex before the run Account, like every Home writer', async () => {
