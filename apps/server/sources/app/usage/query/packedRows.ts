@@ -1,5 +1,9 @@
-/** Texts that differ from row to row. Everything else that rows have in common is held once. */
-const ownTexts = new Set(['id', 'placeId', 'turnId', 'externalKey', 'inferenceId', 'responseKey', 'replyKeys', 'key', 'reportKey', 'reportedTotalId', 'reportedTotalContributionIds', 'contributingEventIds', 'subjectKey']);
+/** Per-row text slots keep identity combinations from creating a shape for every row. */
+const ownTexts = new Set([
+    'id', 'placeId', 'turnId', 'externalKey', 'inferenceId', 'responseKey', 'replyKeys', 'key', 'reportKey',
+    'reportedTotalId', 'reportedTotalContributionIds', 'contributingEventIds', 'subjectKey',
+    'sessionId', 'linkedSessionId', 'nativeSessionId', 'nativeSessionKey',
+]);
 
 type Shape = { kind: 'same'; value: unknown } | { kind: 'number' | 'date' | 'text' | 'bigint' }
     | { kind: 'parts'; keys: readonly (string | symbol)[]; shapes: readonly Shape[]; list: boolean };
