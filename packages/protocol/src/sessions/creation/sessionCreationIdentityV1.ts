@@ -54,6 +54,20 @@ export function resolveSessionSpawnCreationKeyV1(creationKey: unknown, actionReq
   return requestId ? SessionCreationKeyV1Schema.parse(`action-request:${requestId}`) : null;
 }
 
+/** Address of the prepared birth for a scoped Start. The signed birth tag still binds its exact envelope. */
+export function deriveScopedStartSessionIdV1(params: Readonly<{
+  homeId: string;
+  accountId: string;
+  machineId: string;
+  requestId: string;
+}>): string {
+  const tag = deriveSessionCreationTagV1({
+    callerCreationNamespace: JSON.stringify(['scoped-start-session', params.homeId, params.accountId, params.machineId]),
+    creationKey: params.requestId,
+  });
+  return `scoped-start-${tag.slice(SESSION_CREATION_TAG_V1_PREFIX.length)}`;
+}
+
 /** Native Workflow startup and its canonical Action retain the same birth identity. */
 export function deriveWorkflowSessionCreationTag(serverId: string, runId: string, creationKey: string): SessionCreationTagV1 {
   return deriveSessionCreationTagV1({ callerCreationNamespace: JSON.stringify(['workflow', serverId, runId]), creationKey });

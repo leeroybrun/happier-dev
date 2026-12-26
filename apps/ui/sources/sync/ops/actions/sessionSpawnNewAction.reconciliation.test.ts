@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionFixture } from '@/dev/testkit';
+import { createAccountTokenForTests } from '@/dev/testkit/fixtures/accountToken';
+import { createAccountEncryptionCurrentnessFixtureForCredentials } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
+import { createMachineReadBatchResponseFixture, createPlainMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
+import { encodeBase64 } from '@/encryption/base64';
 import { createHomeGovernanceHarness, installHomeGovernanceBoundaries } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { installDisconnectedServerSocketBoundary } from '@/dev/testkit/harness/serverAccountConnectionHarness';
 import { createSessionMetadataHttpBoundary } from '@/dev/testkit/harness/sessionMetadataHttpBoundary';
 import { loadSyncSingletonForTests } from '@/dev/testkit/harness/syncSingletonLoader';
 import { SessionLookupByTagsRequestV2Schema, SessionLookupByTagsResponseV2Schema, V2SessionByIdResponseSchema } from '@happier-dev/protocol/sessions/control/contract';
 import { SessionSpawnNewResultV1Schema } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
-import { deriveSessionCreationTagV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationIdentityV1';
+import { deriveScopedStartSessionIdV1, deriveSessionCreationTagV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationIdentityV1';
+import { projectSessionSpawnNewActionAuthoringInputV2 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2';
 import { buildSessionSpawnInitialInputLocalIdV1 } from '@happier-dev/protocol/sessions/messages/spawnedFirstTurn';
 import { SessionMessageV1Schema } from '@happier-dev/protocol/sessions/messages/sessionMessagesPageV1';
 import { getPersistenceStorage } from '@/sync/domains/state/persistenceStorage';
@@ -28,6 +33,8 @@ let serverId: string;
 let account: Awaited<ReturnType<typeof captureLazyActionAccountContext>> | undefined;
 const userAttemptId = 'attempt-with-lost-ack';
 const creationKey = buildManualSessionCreationKey(userAttemptId);
+const scopedSessionId = deriveScopedStartSessionIdV1({ homeId: 'srv_start_reconcile',
+    accountId: 'original-account', machineId: 'selected-machine', requestId: userAttemptId });
 const tag = deriveSessionCreationTagV1({ callerCreationNamespace: 'user', creationKey });
 const firstTurnLocalId = buildSessionSpawnInitialInputLocalIdV1({ sessionCreationTag: tag });
 const failure = { ok: false as const, errorCode: 'action_failed', error: 'Action acknowledgement unavailable' };
@@ -71,7 +78,9 @@ beforeEach(async () => {
     getPersistenceStorage().clearAll();
     await http.reset();
     installHomeGovernanceBoundaries(http);
-    serverId = await http.addHome({ name: 'Start Home', serverUrl: 'https://start-reconcile.test', accountId: 'original-account', currentAccount: true });
+    serverId = await http.addHome({ name: 'Start Home', serverUrl: 'https://start-reconcile.test',
+        serverIdentityId: 'srv_start_reconcile', accountId: 'original-account', currentAccount: true });
+    http.answer(serverId, `/v2/sessions/${encodeURIComponent(scopedSessionId)}`, { status: 404, body: { error: 'Session not found' } });
     setRuntimeFetch(http.request);
     http.answer(serverId, '/v1/auth/ping', { body: {} });
     await switchConnectionToActiveServer();
@@ -87,6 +96,63 @@ afterEach(async () => {
 });
 
 describe('manual Start acknowledgement reconciliation', () => {
+    it('finds a guest Start committed on another person’s computer after reload without another dispatch', async () => {
+        const credentials = { token: createAccountTokenForTests('original-account', { currentAccount: true }),
+            secret: encodeBase64(new Uint8Array(32).fill(17), 'base64url') };
+        serverId = await http.addHome({ name: 'Encrypted Start Home', serverUrl: 'https://scoped-start-reconcile.test',
+            serverIdentityId: 'srv_start_reconcile', accountId: 'original-account', currentAccount: true,
+            accountEncryptionMode: 'e2ee', credentials });
+        http.answer(serverId, '/v1/account/encryption/currentness', {
+            body: createAccountEncryptionCurrentnessFixtureForCredentials(credentials),
+        });
+        await switchConnectionToActiveServer();
+        account?.dispose();
+        account = await captureLazyActionAccountContext(serverId);
+        const row = createPlainMachineRowFixture({ id: 'selected-machine', accountId: 'computer-owner' });
+        http.answer(serverId, 'POST /v1/machines/read-batch', { select: async input => ({
+            body: await createMachineReadBatchResponseFixture(input, id => id === row.id ? {
+                ...row, accessClass: 'restricted', access: { ...row.access, sessionStart: 'scoped' },
+            } : null).json(),
+        }) });
+        const sessionId = scopedSessionId;
+        const input = { ...authoredInput(), directory: { kind: 'managed' as const }, initialInput: undefined };
+        const { executeOriginalAccountMachineAction } = await import('@/sync/api/externalActionAccountTransport');
+        const executeAction: NonNullable<Parameters<typeof executeManualSessionSpawnNewAction>[2]['executeAction']> =
+            async (input, context) => {
+                const action = await executeOriginalAccountMachineAction({ account: account!, actionId: 'session.spawn_new',
+                    machineId: row.id, requestId: userAttemptId, input: projectSessionSpawnNewActionAuthoringInputV2(input), authority: 'present_user',
+                    recoverScopedSessionStart: context.recoverScopedSessionStart });
+                return action.ok ? { ok: true, result: SessionSpawnNewResultV1Schema.parse(action.result) } : action;
+            };
+        const submit = () => executeManualSessionSpawnNewAction(input, { surface: 'ui', actionRequestId: userAttemptId }, {
+            scope: { serverId, accountId: 'original-account' }, machineHomeDir: '/home/tester', userAttemptId,
+            seedNonce: 'original-spawn-nonce', executeAction,
+        });
+        await installCreationCandidates([]);
+        // The first caller already lost the reply. Persist the same submitted draft before remount.
+        await expect(executeManualSessionSpawnNewAction(input, { surface: 'ui', actionRequestId: userAttemptId }, {
+            scope: { serverId, accountId: 'original-account' }, machineHomeDir: '/home/tester', userAttemptId,
+            seedNonce: 'original-spawn-nonce', executeAction: async () => ({ ok: false,
+                errorCode: RPC_ERROR_CODES.OUTCOME_UNKNOWN, error: 'Outcome unknown' }),
+        })).resolves.toMatchObject({ action: { ok: true, result: { type: 'pending', outcome: 'unknown' } } });
+
+        actionOperationStore.reset();
+        http.answer(serverId, `/v2/sessions/${encodeURIComponent(sessionId)}`, { status: 503, body: { error: 'unavailable' } });
+        await expect(submit()).resolves.toMatchObject({ action: { ok: true, result: { type: 'pending', outcome: 'unknown' } } });
+        expect(http.requestsFor('/v1/actions/session.spawn_new/execution-authorization')).toHaveLength(0);
+
+        const boundary = createSessionMetadataHttpBoundary(() => ({ [sessionId]: createSessionFixture({ id: sessionId, serverId }) }));
+        const response = boundary.handle(`https://start-reconcile.test/v2/sessions/${sessionId}`);
+        if (!response) throw new Error('Canonical Session fixture unavailable');
+        const detail = V2SessionByIdResponseSchema.parse(await response.json());
+        http.answer(serverId, `/v2/sessions/${encodeURIComponent(sessionId)}`,
+            { body: { session: { ...detail.session, ownerAccountId: 'original-account' } } });
+        await expect(submit()).resolves.toMatchObject({ action: { ok: true, result: {
+            type: 'success', disposition: 'rejoined', sessionId, initialInput: { status: 'notRequested' },
+        } } });
+        expect(http.requestsFor('/v1/actions/session.spawn_new/execution-authorization')).toHaveLength(0);
+    });
+
     it.each(['MACHINE_RPC_TIMEOUT', RPC_ERROR_CODES.OUTCOME_UNKNOWN, 'outcome_unknown'])(
         'finds the created Session after a typed %s without issuing another launch', async errorCode => {
         await installCreationCandidates(['created-before-timeout']);

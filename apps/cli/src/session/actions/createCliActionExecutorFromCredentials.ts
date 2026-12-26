@@ -2425,6 +2425,7 @@ function createCliActionExecutionCoreFromCredentials(params: Readonly<{
                   serverHttpBaseUrl: resolveActionServerApiUrl(), serverIdentityId: context.serverIdentityId,
                   invocation,
                   ...(parsedActionId.data === SESSION_SPAWN_NEW_ACTION_ID_V1 ? {
+                    ...(context.resumeActionRequest ? { resumeActionRequest: true as const } : {}),
                     runRestrictedSpawnWithBeforeActions: async () => {
                       const executor = await resolveExecutor(credentials, undefined, context);
                       return await executor.execute(SESSION_SPAWN_NEW_ACTION_ID_V1, admittedInput, {

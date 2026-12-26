@@ -135,6 +135,9 @@ import { readInstallationIdentityIfExistsSync } from '../identity/store';
 import { createDaemonSessionAccountActionAuthorizationPreparer } from './createDaemonSessionAccountActionAuthorizationPreparer';
 import * as installationStore from '@/daemon/identity/store';
 import { readMachineSecretGrantTestSeedForIdentity } from '@/deployments/secrets/machineSecretGrant.testkit';
+import { commitRestrictedDaemonSessionBirth, readRestrictedSessionHttpAuthority } from '../spawn/commitRestrictedDaemonSessionBirth';
+import { registerSessionCreationTargetPreparationRpc } from '@/session/creation/registerSessionCreationTargetPreparationRpc';
+import { completeSpawnActionResult } from '@happier-dev/protocol/actions/executor/resultProjection';
 
 beforeEach(() => { vi.spyOn(installationStore, 'readOrCreateInstallationXWingSeed').mockImplementation(readMachineSecretGrantTestSeedForIdentity); });
 
@@ -148,7 +151,7 @@ function unmounted<T>(name: string): T {
 const computerRuns = { externalActionExecutionAuthorization: { protocolVersions: [1] }, requesterExecutionIsolation: { protocolVersions: [1] },
   sessionInputAdmission: { protocolVersions: [1, 2, 3] } } satisfies MachineOperationProtocolCapabilitiesV1;
 
-async function openHome() {
+async function openHome(startTransport?: { drop: 'before' | 'after' | null }) {
   const signatures: string[] = [];
   const home = await createDeploymentSocketHome({ configureApp: async app => {
     accessKeysRoutes(app);
@@ -160,6 +163,19 @@ async function openHome() {
     app.addHook('onRequest', async request => {
       if (request.method === 'POST' && request.url.endsWith('/execution-authorization')) signatures.push(request.url);
     });
+    if (startTransport) {
+      app.addHook('onRequest', async (request, reply) => {
+        if (startTransport.drop !== 'before' || request.method !== 'POST' || request.url !== '/v1/actions/session.spawn_new') return;
+        startTransport.drop = null;
+        reply.hijack().raw.destroy();
+      });
+      app.addHook('onSend', async (request, reply, payload) => {
+        if (startTransport.drop !== 'after' || request.method !== 'POST' || request.url !== '/v1/actions/session.spawn_new') return payload;
+        startTransport.drop = null;
+        reply.hijack().raw.destroy();
+        return payload;
+      });
+    }
   } });
   const cleanups: (() => unknown | Promise<unknown>)[] = [() => home.close()];
   onTestFinished(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); });
@@ -1664,3 +1680,74 @@ it("asks an encrypted guest when their Agent's call needs what they saved in a p
   // A plugin that doesn't say what this Action reads can't bring it along: the refusal stays.
   expect(await call('undeclared')).toMatchObject({ ok: false, errorCode: 'requester_account_material_unavailable' });
 }, 180_000);
+
+
+it.each(['committed', 'never reached Home', 'ambiguous without a birth'] as const)(
+  "recovers a guest's CLI start on the owner's computer after replacing the Home listener (%s)",
+  async first => {
+    const transport: { drop: 'before' | 'after' | null } = { drop: null };
+    const fixture = await openHome(transport);
+    const { home, serverId, features } = fixture;
+    const guest = await addGuest(fixture, 'e2ee', 'admin');
+    if (!guest.secret) throw new Error('Missing fixture recovery material');
+    const credentials: StoredCredentials = { ...guest.credentials, encryption: { type: 'legacy', secret: guest.secret } };
+    const installed = createCliActionExecutorFromCredentials({ credentials: fixture.ownerCredentials, serverId,
+      serverApiUrl: home.baseUrl, serverIdentityId: home.serverId });
+    let launched = 0;
+    let rejectLaunch = first === 'ambiguous without a birth';
+    const connect = () => createS0DeploymentDaemonIngress({
+      home, readAgentIsolation: keepsNobodyApart, operationProtocolCapabilities: computerRuns,
+      configureRpc: rpc => {
+        registerSessionCreationTargetPreparationRpc({ rpcHandlerManager: rpc });
+        return [RPC_METHODS.DAEMON_SESSION_CREATION_PREPARE, RPC_METHODS.DAEMON_SESSION_CREATION_DIRECTORY_PREFLIGHT];
+      },
+      createExternalActionExecutor: () => ({ ...installed, execute: async (actionId, input, context) => {
+        if (actionId !== 'session.spawn_new') return installed.execute(actionId, input, context);
+        if (rejectLaunch) return { ok: false, errorCode: 'action_outcome_unknown', error: 'action_outcome_unknown' };
+        const authorization = context?.externalActionExecutionAuthorization;
+        const authority = authorization && readRestrictedSessionHttpAuthority(authorization, home.daemonToken);
+        if (!authorization || !authority) throw new Error('Home did not authorize the guest start');
+        const birth = await commitRestrictedDaemonSessionBirth({ authorization, authority, token: home.daemonToken,
+          metadata: createTestMetadata({ machineId: home.machineId, path: home.baseDir, homeDir: home.baseDir, permissionMode: 'default' }) });
+        if (!birth) throw new Error('Home refused the guest birth');
+        if (birth.created) launched++;
+        return completeSpawnActionResult({ type: 'success', sessionId: birth.sessionId, disposition: birth.created ? 'created' : 'rejoined',
+          executionTarget: { serverId: home.serverId, machineId: home.machineId }, organizationPlacement: birth.organizationPlacement,
+          initialInput: { status: 'notRequested' } });
+      } }),
+    });
+    let daemon = await connect();
+    fixture.cleanups.push(() => daemon.close());
+    const requestId = randomUUID();
+    const target = { serverId: home.serverId, machineId: home.machineId };
+    const spawn = SessionSpawnNewMachineActionInputV2Schema.parse({ creationKey: requestId, directory: { kind: 'path', path: home.baseDir },
+      executionTarget: target, agentTarget: { kind: 'agent', identity: { pluginId: 'happier.agent.codex', localId: 'codex' } },
+      configuration: { mode: { value: null, updatedAtMs: 1 }, model: { value: null, updatedAtMs: 1, selectionSource: 'inherited' },
+        permissionIntent: { value: null, updatedAtMs: 1 }, options: {} } });
+    const run = (resume = false) => runWithServerHttpBaseUrl(home.baseUrl, () => createCliActionExecutorFromCredentials({
+      credentials, externalActionClient: true, serverId, serverApiUrl: home.baseUrl, serverIdentityId: home.serverId,
+      readCredentials: async () => credentials, resolveServerFeaturesSnapshot: () => features,
+    }).execute('session.spawn_new', spawn, { surface: 'cli', authority: 'present_user', actionCaller: { kind: 'host' },
+      actionRequestId: requestId, ...(resume ? { resumeActionRequest: true } : {}) }));
+    const rows = () => db.session.findMany({ where: { accountId: guest.accountId }, select: { id: true } });
+
+    transport.drop = first === 'never reached Home' ? 'before' : 'after';
+    const uncertain = await run();
+    expect(transport.drop, JSON.stringify(uncertain)).toBeNull();
+    expect(uncertain).toMatchObject({ ok: false });
+    const before = await rows();
+    expect(before).toHaveLength(first === 'committed' ? 1 : 0);
+
+    await daemon.close();
+    await home.replaceListener();
+    // A committed birth should be recoverable before the computer reconnects.
+    if (first !== 'committed') daemon = await connect();
+    rejectLaunch = false;
+    const repeated = await run(true);
+    expect(repeated, JSON.stringify(repeated)).toMatchObject({ ok: true, result: {
+      type: 'success', disposition: before.length ? 'rejoined' : 'created',
+      ...(before[0] ? { sessionId: before[0].id } : {}),
+    } });
+    expect(await rows()).toEqual([{ id: repeated.ok ? (repeated.result as { sessionId: string }).sessionId : '' }]);
+    expect(launched).toBe(1);
+  }, 180_000);

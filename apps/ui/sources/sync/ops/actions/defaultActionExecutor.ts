@@ -1334,6 +1334,8 @@ function deferActionPort<T>(create: () => T): () => T {
           // Requester HTTP and direct Machine RPC consume the same spawn owner's budget.
           timeoutMs: readSpawnSessionRpcTimeoutMsFromEnv(),
           input: wireInput,
+          ...((context as UiActionExecutorContext).recoverScopedSessionStart
+            ? { recoverScopedSessionStart: (context as UiActionExecutorContext).recoverScopedSessionStart } : {}),
           ...(restrictedSpawnBeforeActionSelection ? { restrictedSpawnBeforeActionSelection } : {}),
           ...from,
           ...(invocation ? { invocation } : {}),
@@ -7249,6 +7251,8 @@ export type UiActionExecutorContext = import('@/components/plugins/surfaces/plug
   newWorkflowTriggerId?: AutomationTriggerId;
   /** Local Session creation copy. The receiving Action's review still owns effects and confirmation. */
   sessionCreationReview?: import('@/sync/domains/state/persistence').NewSessionDraft['creationReview'];
+  /** The draft's private recovery read, used only by the encrypted scoped Start transport. */
+  recoverScopedSessionStart?: import('@/sync/api/externalActionAccountTransport').RecoverScopedSessionStart;
   /** Local read-aloud presentation only; never serialized into Action custody. */
   voiceSpeechSource?: import('@/voice/backends/tts/localVoiceTtsProviderControllers').VoiceReadAloudSource;
   /** Reviewed Delete routing only; the receiving owner still admits expectedRevision and authority. Never serialized. */

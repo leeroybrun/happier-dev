@@ -98,6 +98,7 @@ import { parseTokenPayload } from '@/utils/auth/parseToken';
 import { isLegacyHomeAccountToken } from '@/auth/context/credentialAuthority';
 import { waitForAccountEncryptionObservation } from '@happier-dev/sync-client';
 import { listRestrictedStartProviderSessionGrantsV1, prepareRestrictedSessionStartV1, prepareRestrictedRunStartEnvironmentV1, prepareRestrictedStartLaunchProfileV1, selectStartSkills, type RestrictedStartLaunchProfileV1, type RestrictedSessionStartValuesV1, type PreparedRestrictedSessionStartV1 } from '@happier-dev/protocol/sessions/creation/restrictedSessionStartValuesV1';
+import { deriveScopedStartSessionIdV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationIdentityV1';
 import { createUiStartPromptPorts } from '@/sync/ops/actions/readUiStartPrompts';
 import { FIRST_PARTY_SKILLS_V1 } from '@happier-dev/protocol/prompts/library/skills/firstPartySkillsV1';
 import { prepareRestrictedStartPromptsV1 } from '@happier-dev/protocol/sessions/creation/restrictedStartPromptsV1';
@@ -167,6 +168,10 @@ type MachineCustody = Readonly<{
 }>;
 
 type HostResourceFrameReceiver = (value: unknown) => void;
+
+/** One persisted manual Start can read its prior birth using this exact request's Account. */
+export type RecoverScopedSessionStart = (account: LazyActionAccountContext) => Promise<ActionExecuteResult | null>;
+type ScopedSessionStartRecovery = Readonly<{ recoverScopedSessionStart?: RecoverScopedSessionStart }>;
 
 /** Retained by one UI press, only if its issued response was lost. */
 export type UiActionResponseRecovery = {
@@ -691,7 +696,7 @@ export type CopiedSessionStart = Readonly<{
     ownerMetadata: Pick<Metadata, 'forkV1' | 'forkInitialPromptV1'>;
 }>;
 
-type OriginalAccountActionTransportParams = DeploymentReviewTransport & Readonly<{
+type OriginalAccountActionTransportParams = DeploymentReviewTransport & ScopedSessionStartRecovery & Readonly<{
     account: LazyActionAccountContext;
     accountMode: 'plain' | 'e2ee';
     binding: ExternalActionEncryptionBindingV2;
@@ -995,6 +1000,10 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
     const encryptedRestrictedSpawn = foreignSessionSpawn && custody.accountMode === 'e2ee';
     if (params.movesSession && (!foreignSessionSpawn || (params.movesSession.dataKey !== null) !== encryptedRestrictedSpawn)
         || params.copiesSession && !encryptedRestrictedSpawn) return failure('target_unavailable');
+    if (encryptedRestrictedSpawn && params.recoverScopedSessionStart) {
+        const recovered = await params.recoverScopedSessionStart(account);
+        if (recovered) return recovered;
+    }
     const encryptedForeignReview = foreignGuest && custody.accountMode === 'e2ee' && binding.actionId === 'review.start';
     const telemetryRead = params.telemetryCollector?.scope;
     const deploymentReadCarrier = params.deploymentReadCarrier?.scope;
@@ -1617,7 +1626,8 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                         : await createResourceDataKey({ mode: 'e2ee', encryptDataEncryptionKey: sealOwnKey });
                     if (key?.mode !== 'e2ee') return failure('requester_account_material_unavailable');
                     restrictedSessionDataKey = key.dataKey;
-                    const sessionId = moved?.sessionId ?? randomUUID();
+                    const sessionId = moved?.sessionId ?? deriveScopedStartSessionIdV1({ homeId: root.serverIdentityId,
+                        accountId: root.accountId, machineId: root.machineId, requestId: root.requestId });
                     const projectedSecrets = projectSessionSentSecretsV1({ machineId: root.machineId, installationId: installationRecipient.installationId },
                         spawnInput.secretReferenceOverlay, listRestrictedStartProviderSessionGrantsV1(restrictedStartValues?.provider));
                     const sentSecrets = moved && !projectedSecrets?.resourceIds.length ? undefined : projectedSecrets;
@@ -2098,7 +2108,7 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
     }
 }
 
-type OriginalAccountMachineActionParams = DeploymentReviewTransport & Readonly<{
+type OriginalAccountMachineActionParams = DeploymentReviewTransport & ScopedSessionStartRecovery & Readonly<{
     account: LazyActionAccountContext;
     actionId: ExternalActionEncryptionBindingV2['actionId'];
     requestId: string;
@@ -2388,6 +2398,7 @@ export async function executeOriginalAccountMachineAction(params: OriginalAccoun
         ...(workflowPlacement ? { workflowPlacement } : {}),
         ...(params.deploymentReview ? { deploymentReview: params.deploymentReview } : {}),
         ...(params.responseRecovery ? { responseRecovery: params.responseRecovery } : {}),
+        ...(params.recoverScopedSessionStart ? { recoverScopedSessionStart: params.recoverScopedSessionStart } : {}),
         ...(params.onDeploymentCandidateAuthorized ? { onDeploymentCandidateAuthorized: params.onDeploymentCandidateAuthorized } : {}),
         ...(params.onTransportIssued ? { onTransportIssued: params.onTransportIssued } : {}),
         ...(params.onHostResourceFrame ? { onHostResourceFrame: params.onHostResourceFrame } : {}),

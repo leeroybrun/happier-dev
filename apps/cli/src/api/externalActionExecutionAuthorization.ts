@@ -22,6 +22,12 @@ import { resolveWorkflowProjectTargetMachineV1 } from '@happier-dev/protocol/wor
 import { ConnectedAccountActionFormTeamSelectionV1Schema } from '@happier-dev/protocol/connect/connectedAccountPurposeBindings';
 import { requesterProviderConnectionReaderV1 } from '@happier-dev/protocol/providers/providerActionOwnershipV1';
 import { listRestrictedStartProviderSessionGrantsV1 } from '@happier-dev/protocol/sessions/creation/restrictedSessionStartValuesV1';
+import { deriveScopedStartSessionIdV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationIdentityV1';
+import { normalizeSessionCreationOrganizationPlacementV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationCorrespondenceV1';
+import { buildSessionSpawnInitialInputLocalIdV1 } from '@happier-dev/protocol/sessions/messages/spawnedFirstTurn';
+import { completeSpawnActionResult } from '@happier-dev/protocol/actions/executor/resultProjection';
+import { fetchSessionById } from '@/session/transport/http/sessionsHttp';
+import { findTranscriptEncryptedMessageByLocalIdV2 } from '@/api/session/transcriptMessageLookup';
 import { openSelectedProviderCredentialsV1, selectProviderConnectionForActionV1 } from '@happier-dev/protocol/providers/connections/selectedConnectionV1';
 import { readRecord } from '@happier-dev/protocol/inputs/inputRecords';
 import { readReviewRunRequestV1, takeNamedReviewV1 } from '@happier-dev/protocol/reviews/reviewRoundBindingV1';
@@ -1054,6 +1060,7 @@ type OriginalAccountActionInput = Readonly<{
   authority?: ActionExecutorContext['authority'];
   managedContinuation?: ExternalActionExecutionAuthorizationRequestV1['managedContinuation'];
   restrictedSpawnBeforeActionSelection?: ExternalActionExecutionAuthorizationRequestV1['restrictedSpawnBeforeActionSelection'];
+  resumeActionRequest?: true;
   /** Somebody other than the person starts this Session, so their sign-in stays here even on a Full Machine. */
   startsWithoutSignIn?: true;
   /** Re-enter the Account executor before mint when original CLI ingress owns the invocation. */
@@ -1815,6 +1822,44 @@ async function prepareOriginalAccountAction(
   const mode = modeRead.value;
   if (mode.kind !== 'resolved') return fail('content_unavailable');
   if (workflowBinding && mode.mode !== workflowBinding.accountEncryptionMode) return fail('content_unavailable');
+  // A Session already committed at Home can be recovered while the computer is still reconnecting.
+  if (mode.mode === 'e2ee' && input.resumeActionRequest && sessionInput?.success && input.serverIdentityId && receiverMachineId) {
+    const spawn = sessionInput.data;
+    const sessionId = deriveScopedStartSessionIdV1({ homeId: input.serverIdentityId, accountId,
+      machineId: receiverMachineId, requestId: input.requestId });
+    const uncertain: ActionExecuteFailure = { ok: false, errorCode: 'action_outcome_unknown', error: 'action_outcome_unknown' };
+    try {
+      const session = await phase('scoped_spawn_recovery', () => fetchSessionById({
+        token: input.credentials.token, serverUrl: homeUrl, sessionId, reason: 'manual-recovery',
+        accessProjectionVersion: 1, signal: input.signal,
+      }));
+      if (!await isCurrent() || session && (session.id !== sessionId || session.ownerAccountId !== accountId)) {
+        return uncertain;
+      }
+      if (session) {
+        const tag = projectPresentSessionSpawnFirstInputCreationTagV1(spawn, input.requestId);
+        const localId = tag ? buildSessionSpawnInitialInputLocalIdV1({ sessionCreationTag: tag }) : null;
+        const receipt = localId ? await findTranscriptEncryptedMessageByLocalIdV2({
+          token: input.credentials.token, serverUrl: homeUrl, sessionId, localId, signal: input.signal,
+        }).catch(() => null) : null;
+        input.signal?.throwIfAborted();
+        if (!await isCurrent()) return uncertain;
+        const answer = completeSpawnActionResult({
+          type: 'success', disposition: 'rejoined', sessionId,
+          executionTarget: { serverId: input.serverIdentityId, machineId: receiverMachineId },
+          organizationPlacement: normalizeSessionCreationOrganizationPlacementV1(spawn.organizationPlacement),
+          initialInput: localId ? (receipt?.type === 'found' && receipt.message.messageRole === 'user'
+            ? { status: 'alreadyAccepted', localId }
+            : { status: 'outcomeUnknown', localId, code: 'session_input_admission_outcome_unknown' })
+            : { status: 'notRequested' },
+        });
+        return { deliver: async () => answer };
+      }
+    } catch (error) {
+      input.signal?.throwIfAborted();
+      return parseActionExecuteFailure(error) ?? uncertain;
+    }
+  }
   if (inventoryRead.status === 'rejected') throw inventoryRead.reason;
   machines = inventoryRead.value;
   let machine: CurrentAccountMachineInventoryItem | undefined;
@@ -2396,7 +2441,8 @@ async function prepareOriginalAccountAction(
         }
         // The Session key wrap requires the root even when Account metadata still uses the predecessor format.
         const key = await resolveSessionEncryptionContext(input.credentials, { suite: 'self' });
-        const sessionId = randomUUID();
+        const sessionId = deriveScopedStartSessionIdV1({ homeId: root.serverIdentityId, accountId: root.accountId,
+          machineId: root.machineId, requestId: root.requestId });
         const { ownerMetadata } = buildSessionMetadataEnvelopeCreateFields({
           credentials: input.credentials, accountEncryptionMode: 'e2ee', storedContentMode: 'e2ee',
           preparedFinalSessionId: sessionId,

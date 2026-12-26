@@ -1,6 +1,6 @@
 import { RPC_ERROR_CODES, readRpcErrorCode } from '@happier-dev/protocol/rpcErrors';
-import { deriveSessionCreationTagV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationIdentityV1';
-import { SessionLookupByTagsResponseV2Schema } from '@happier-dev/protocol/sessions/control/contract';
+import { deriveScopedStartSessionIdV1, deriveSessionCreationTagV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationIdentityV1';
+import { SessionLookupByTagsResponseV2Schema, V2SessionByIdNotFoundSchema, V2SessionByIdResponseSchema } from '@happier-dev/protocol/sessions/control/contract';
 import { SessionMessageV1Schema } from '@happier-dev/protocol/sessions/messages/sessionMessagesPageV1';
 import { normalizeSessionCreationOrganizationPlacementV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationCorrespondenceV1';
 import { SessionSpawnNewResultV1Schema, SessionSpawnNewMachineActionResultV1Schema, readSessionSpawnNewActionResultV1,
@@ -486,6 +486,19 @@ async function lookupManualSession(account: LazyActionAccountContext, creationKe
     return sessions[0] ?? null;
 }
 
+async function lookupManualScopedStart(account: LazyActionAccountContext, custody: PersistedSpawnAttempt) {
+    if (!account.serverIdentityId) return null;
+    const sessionId = deriveScopedStartSessionIdV1({ homeId: account.serverIdentityId,
+        accountId: custody.scope.accountId, machineId: custody.machineId, requestId: custody.userAttemptId });
+    const response = await account.request(`/v2/sessions/${encodeURIComponent(sessionId)}`, undefined, { retry: 'none' });
+    const body: unknown = await response.json();
+    account.assertCurrent();
+    if (response.status === 404 && V2SessionByIdNotFoundSchema.safeParse(body).success) return null;
+    const session = response.ok ? V2SessionByIdResponseSchema.parse(body).session : null;
+    if (session?.id !== sessionId || session.ownerAccountId !== account.accountId) throw new Error('session_lookup_unavailable');
+    return session;
+}
+
 /** The Session a first request already started, asked before its Start goes out again. */
 export async function findManualSessionCreation(account: LazyActionAccountContext, userAttemptId: string): Promise<string | null> {
     return (await lookupManualSession(account, buildManualSessionCreationKey(userAttemptId)))?.id ?? null;
@@ -493,22 +506,23 @@ export async function findManualSessionCreation(account: LazyActionAccountContex
 
 /**
  * Reconcile an acknowledgement, never create or re-admit input. The authenticated
- * owner-only tag read proves this attempt's committed Session; its first-input
+ * owner lookup proves this attempt's committed Session; its first-input
  * local id separately proves admission. A missing input receipt stays unknown.
  */
 async function reconcileManualSessionCreation(
     input: StrictSessionSpawnNewInput,
     custody: PersistedSpawnAttempt,
     sourceAccountLifetime?: Pick<ServerAccountScopeLifetime, 'isCurrent'>,
+    scopedAccount?: LazyActionAccountContext,
 ): Promise<SessionSpawnNewActionResult | null> {
     let account: LazyActionAccountContext | undefined;
     const isSourceCurrent = () => sourceAccountLifetime?.isCurrent() !== false;
     try {
         if (!isSourceCurrent()) return null;
-        account = await captureLazyActionAccountContext(custody.scope.serverId);
+        account = scopedAccount ?? await captureLazyActionAccountContext(custody.scope.serverId);
         if (account.accountId !== custody.scope.accountId || !isSourceCurrent()) return null;
-        const session = await lookupManualSession(account, input.creationKey);
-        if (!isSourceCurrent() || !session || session.archivedAt != null) return null;
+        const session = scopedAccount ? await lookupManualScopedStart(account, custody) : await lookupManualSession(account, input.creationKey);
+        if (!isSourceCurrent() || !session || 'archivedAt' in session && session.archivedAt != null && !scopedAccount) return null;
         let initialInput: SessionSpawnNewInitialInputDispositionV1 = { status: 'notRequested' };
         if (input.initialInput) {
             initialInput = { status: 'outcomeUnknown', localId: custody.firstTurnLocalId, code: 'session_input_admission_outcome_unknown' };
@@ -535,10 +549,10 @@ async function reconcileManualSessionCreation(
             initialInput,
         }) };
     } catch {
-        // Unavailable evidence preserves the original Action outcome and custody.
-        return null;
+        // Ordinary launches can replay their creation key. A scoped miss must be confirmed before sealing again.
+        return scopedAccount ? { ok: true, result: { type: 'pending', retryWithSameCreationKey: true, outcome: 'unknown' } } : null;
     } finally {
-        account?.dispose();
+        if (!scopedAccount) account?.dispose();
     }
 }
 
@@ -615,9 +629,8 @@ export async function executeManualSessionSpawnNewAction(
         : operation ? projectManualSessionSpawnOperationResult(operation, input.executionTarget) : null;
     // A known committed receipt still belongs to its original startup/input
     // operation. Inventory existence cannot replace that operation's verdict.
-    const reconciled = !observed && submitted.createdSessionId === null && acquired.reused && acquired.previousSubmissionState === 'submitted'
-        ? await reconcileManualSessionCreation(input, submitted, params.sourceAccountLifetime)
-        : null;
+    const mayRecover = !observed && submitted.createdSessionId === null && acquired.reused && acquired.previousSubmissionState === 'submitted';
+    const reconciled = mayRecover ? await reconcileManualSessionCreation(input, submitted, params.sourceAccountLifetime) : null;
     // An explicit Start can retry a refusal or rejoin an unconfirmed first
     // input through the same creation key. Inventory alone proves only birth.
     const observedForReplay = readSessionSpawnNewFailure(observed)?.retryable ? null : observed;
@@ -652,7 +665,10 @@ export async function executeManualSessionSpawnNewAction(
         : observedForReplay ?? reconciledForReplay;
     if (!action) {
         try {
-            action = await executeAction(dispatchInput, { ...context, expectedAccountId: params.scope.accountId }, observation);
+            action = await executeAction(dispatchInput, { ...context, expectedAccountId: params.scope.accountId,
+                ...(mayRecover ? { recoverScopedSessionStart: account =>
+                    reconcileManualSessionCreation(input, submitted, params.sourceAccountLifetime, account) } : {}),
+            }, observation);
         } catch (error) {
             const code = readRpcErrorCode(error)
                 ?? (error && typeof error === 'object' && 'code' in error ? error.code : undefined);

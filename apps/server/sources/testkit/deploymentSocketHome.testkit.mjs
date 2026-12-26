@@ -54,14 +54,17 @@ export async function createDeploymentSocketHome({ encryptionMode = 'plain', cre
     let tls;
     const pqRecoverySecret = encryptionMode === 'e2ee' && enrollPqAccount ? nacl.randomBytes(32) : undefined;
     const previousCaCertificates = getCACertificates('default');
+    const closeListener = async () => {
+        if (!home) return;
+        const listener = home;
+        home = undefined;
+        listener.server.closeAllConnections();
+        try { await closeSocket?.(); }
+        finally { await listener.close(); }
+    };
     const close = async () => {
-        try {
-            if (home) {
-                home.server.closeAllConnections();
-                try { await closeSocket?.(); }
-                finally { await home.close(); }
-            }
-        } finally {
+        try { await closeListener(); }
+        finally {
             try { await harness.close(); }
             finally {
                 setDefaultCACertificates(previousCaCertificates);
@@ -85,7 +88,6 @@ export async function createDeploymentSocketHome({ encryptionMode = 'plain', cre
         // Node reads this at process startup, including the fresh source guest.
         // The harness restores the original environment when it closes.
         process.env.NODE_EXTRA_CA_CERTS = tls.caCertificatePath;
-        home = createAuthenticatedTestApp({ authentication: 'real', https: { cert, key } });
         const legacySecret = encryptionMode === 'e2ee' && credentialVariant === 'legacy'
             ? pqRecoverySecret?.slice() ?? nacl.randomBytes(32) : null;
         const recoverySecret = pqRecoverySecret ?? legacySecret;
@@ -137,24 +139,29 @@ export async function createDeploymentSocketHome({ encryptionMode = 'plain', cre
                 dataKey: machineEncryptionKey, recipientPublicKey: contentKeys.publicKey, randomBytes: nacl.randomBytes,
             }) : privacyKit.decodeBase64(MACHINE_PLAIN_DATA_KEY_MARKER),
         } });
-        // Routes capture the presence port during registration, as in startApi.
-        closeSocket = startSocket(home);
-        registerDeploymentRoutes(home);
-        projectSourceRoutes(home);
-        artifactsRoutes(home);
-        machinesRoutes(home);
-        authRoutes(home);
-        accountRoutes(home);
-        changesRoutes(home);
         const homeConnectionDescriptorContinuityStore = createHomeConnectionDescriptorContinuityStoreForServer(process.env);
         if (!homeConnectionDescriptorContinuityStore) throw new Error('Home descriptor continuity unavailable');
-        featuresRoutes(home, { homeConnectionDescriptorContinuityStore });
-        registerExternalActionRoutes(home);
-        registerPluginAvailabilityRoutes(home);
-        await configureApp?.(home);
-        await home.listen({ host, port: socketOrigin?.port ?? 0 });
-        const address = home.server.address();
-        if (!address || typeof address === 'string') throw new Error('Home listener unavailable');
+        const listen = async port => {
+            home = createAuthenticatedTestApp({ authentication: 'real', https: { cert, key } });
+            // Routes capture the presence port during registration, as in startApi.
+            closeSocket = startSocket(home);
+            registerDeploymentRoutes(home);
+            projectSourceRoutes(home);
+            artifactsRoutes(home);
+            machinesRoutes(home);
+            authRoutes(home);
+            accountRoutes(home);
+            changesRoutes(home);
+            featuresRoutes(home, { homeConnectionDescriptorContinuityStore });
+            registerExternalActionRoutes(home);
+            registerPluginAvailabilityRoutes(home);
+            await configureApp?.(home);
+            await home.listen({ host, port });
+            const address = home.server.address();
+            if (!address || typeof address === 'string') throw new Error('Home listener unavailable');
+            return address;
+        };
+        const address = await listen(socketOrigin?.port ?? 0);
         const baseUrl = `https://${socketOrigin?.hostname ?? host}:${address.port}`;
         process.env.HAPPIER_CANONICAL_SERVER_URL = baseUrl;
         process.env.HAPPIER_PUBLIC_SERVER_URL = baseUrl;
@@ -232,6 +239,10 @@ export async function createDeploymentSocketHome({ encryptionMode = 'plain', cre
                     dataEncryptionKey: privacyKit.decodeBase64(ARTIFACT_PLAIN_DATA_KEY_MARKER) });
                 if (!result.ok) throw new Error(`Deployment Artifact preparation failed: ${result.error}`);
                 return { contentArtifactId: result.artifact.id, contentHeaderVersion: result.artifact.headerVersion, contentBodyVersion: result.artifact.bodyVersion };
+            },
+            async replaceListener() {
+                await closeListener();
+                await listen(address.port);
             },
             close,
         };
