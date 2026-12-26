@@ -4902,7 +4902,7 @@ export function useSessionComposerController({
             serverId: sessionRouteServerId ?? null,
             accountLifetime: sessionAccountLifetime,
             continuation: true,
-            waitingMessages: readWaitingMessagesForNewSession(storage.getState().sessionPending[sessionId]?.messages ?? [], sessionAccountScope),
+            waitingMessages: readWaitingMessagesForNewSession(storage.getState().sessionPending[sessionId], sessionAccountScope),
             navigateToNewSession: route => router.push(route),
         });
         return outcome.kind === 'opened';

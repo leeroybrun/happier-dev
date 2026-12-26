@@ -3,9 +3,11 @@ import { readMessageDisplayText } from '@happier-dev/session-core/messages';
 
 import { joinSubmittedComposerDocument, type ComposerDraftDocument } from '@/components/sessions/composer/composerDocumentOwner';
 import { composerStructuredMentionsFromReferences, normalizeComposerDraftReferenceTokens } from '@/components/sessions/composer/composerScopeAdapters';
+import { isSessionNativeConversationUnreachable } from '@/components/sessions/presentation/sessionRuntimeIssuePresentation';
 import { hasContentOutsideComposer, hydratePendingMessageComposerAttachmentDrafts } from '@/components/sessions/shell/pendingMessageComposerEditSnapshot';
 import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
 import type { PendingMessage } from '@/sync/domains/state/storageTypes';
+import type { SessionPending } from '@/sync/store/domains/pending';
 
 import { getPendingMessageVisualState, isAcceptedLocalPendingProjection, isPendingMessageReturnableTo, resolvePendingMessageContentPresentation } from './pendingMessageVisualState';
 
@@ -19,11 +21,19 @@ export type WaitingMessagesForNewSession = Readonly<{
 }>;
 
 /** What the viewer still had waiting, for the form that continues this Session. Other people's messages aren't theirs to send. */
-export function readWaitingMessagesForNewSession(messages: readonly PendingMessage[], viewer: ServerAccountScope | null): WaitingMessagesForNewSession {
+export function readWaitingMessagesForNewSession(
+    queue: Pick<SessionPending, 'messages' | 'discarded'> | undefined,
+    viewer: ServerAccountScope | null,
+): WaitingMessagesForNewSession {
     let document: ComposerDraftDocument = { text: '', structuredInputMentions: [], composerAttachments: [] };
     const moved: WaitingMessagesForNewSession['messages'][number][] = [];
     let someStay = false;
-    for (const message of messages) {
+    const retained = queue?.discarded.filter(message => {
+        const cause = message.pendingFailure?.errorDetail;
+        return message.discardedReason === 'resume_failed' && cause?.kind === 'launch_error'
+            && isSessionNativeConversationUnreachable(cause.code);
+    }) ?? [];
+    for (const message of [...(queue?.messages ?? []), ...retained]) {
         const content = resolvePendingMessageContentPresentation(message);
         if (content.isHostInput || content.sentByAgent || isAcceptedLocalPendingProjection(message)
             || !isPendingMessageReturnableTo(message, viewer)) continue;

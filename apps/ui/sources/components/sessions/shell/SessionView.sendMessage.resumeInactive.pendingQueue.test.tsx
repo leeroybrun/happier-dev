@@ -496,7 +496,7 @@ const { emitSessionResumeRequest } = await import('@/components/sessions/model/s
 const { publishMachineContributionRegistryProjectionInvalidation } = await import('@/sync/ops/machineContributionRegistryProjection');
 const { clearDaemonMergedProjectionCacheForTests, loadDaemonMergedProjectionCacheEntry } = await import('@/agents/backendCatalog/loadDaemonMergedProjectionInputs');
 const { patchAgentInputLocalUiState, readAgentInputLocalUiState, clearAgentInputLocalUiState } = await import('@/sync/domains/input/draftValues/agentInputLocalUiStateStore');
-const { getSessionDraftSnapshot, writeExistingSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
+const { deleteSessionDraft, getSessionDraftSnapshot, writeExistingSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
 const { loadPendingOutboxForSession, removePendingOutboxMessage } = await import('@/sync/domains/state/pendingOutboxPersistence');
 
 function scope() { return { serverId: runtime.serverId, accountId: 'account-a' }; }
@@ -849,6 +849,33 @@ describe('SessionView (sendMessage resumeInactive pendingQueue)', () => {
             expect(draft?.continuedSession?.waiting).toEqual({ someStay: true, messages: ['refused', 'queued', 'never-taken'].map(id => ({ localId: id, text: id })) });
             expect(storage.getState().sessionPending.s1.messages.map(message => message.localId)).toEqual(messages.map(message => message.localId));
             expect(httpWrites.filter(write => write.url.pathname.includes('/pending'))).toEqual([]);
+            deleteSessionDraft({ scope: scope(), address: { kind: 'newSession', draftId } });
+        } finally { await screen.unmount(); }
+    });
+
+    it('moves a retained failed Resume into the continuation draft and leaves other refusals alone', async () => {
+        routerPushSpy.mockClear();
+        updateSession({ active: false, activeAt: 300, lastRuntimeIssue: {
+            ...conversationGone, code: 'codex_continuation_unreachable',
+        }, pendingActivationAuthorization: null });
+        const discarded = ['codex_continuation_unreachable', 'backend_disabled'].map(code => ({
+            ...durablePendingRow(code), text: code, discardedAt: 302, discardedReason: 'resume_failed' as const,
+            accountActor: { v: 1 as const, profile: null, serverId: runtime.serverId, accountId: 'account-a' },
+            pendingFailure: { code: 'resume_failed' as const, errorDetail: { kind: 'launch_error' as const, code } },
+        }));
+        storage.getState().applyPendingSnapshot('s1', { messages: [], discarded });
+        const screen = await renderSessionView();
+        try {
+            await screen.pressByTestIdAsync('session-start-failure-continue-with-history');
+            await vi.waitFor(() => expect(routerPushSpy).toHaveBeenCalledWith(expect.objectContaining({ pathname: '/new' })));
+            const { draftId } = routerPushSpy.mock.calls.at(-1)![0].params;
+            const { readNewSessionDraftFromRepository } = await import('@/components/sessions/composer/newSessionDraftRepositoryAdapter');
+            const draft = readNewSessionDraftFromRepository({ scope: scope(), draftId });
+            expect(draft?.input).toBe('codex_continuation_unreachable');
+            expect(draft?.continuedSession?.waiting?.messages).toEqual([
+                { localId: 'codex_continuation_unreachable', text: 'codex_continuation_unreachable' },
+            ]);
+            expect(storage.getState().sessionPending.s1.discarded).toEqual(discarded);
         } finally { await screen.unmount(); }
     });
 
