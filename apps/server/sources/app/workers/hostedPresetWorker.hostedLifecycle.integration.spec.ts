@@ -265,7 +265,7 @@ describe('hostedPresetWorker Decision 1D funded Cloud sandbox lifecycle', () => 
             await db.automationRun.update({ where: { id: run.id }, data: { state: 'succeeded', finishedAt: new Date() } });
             clockMs += 10 * 60_000;
             await db.managedMachine.update({ where: { id: managed.id }, data: { desired: 'stop', desiredWhen: 'now', intentRevision: { increment: 1 } } });
-            worker.wake({ kind: 'machine', machineId });
+            worker.wake();
             await worker.settled();
             expect(await db.hostedSandboxLease.findUniqueOrThrow({ where: { managedMachineId: managed.id } }),
                 onError.mock.calls.map(([error]) => String(error)).join('\n'))

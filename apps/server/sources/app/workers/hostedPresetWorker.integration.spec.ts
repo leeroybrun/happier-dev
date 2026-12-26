@@ -1138,11 +1138,9 @@ it.each(['consented', 'quiet-stop', 'deleted-while-away', 'retention-delete', 'u
                 });
 
                 await setPower('suspend');
-                const sleeping = await readMachine();
                 const timed = await admitManagedControl({ actorAccountId: account.id, custodianAccountId: account.id, input: {
                     action: 'machines.managed.power.set', requestId: randomUUID(),
-                    input: { homeId, managedId: row.id, intent: 'suspend', when: 'after-idle', afterMs: 60_000,
-                        expectedRevision: sleeping.intentRevision } } });
+                    input: { homeId, managedId: row.id, intent: 'suspend', when: 'after-idle', afterMs: 60_000 } } });
                 expect(timed.machine).toMatchObject({ desired: 'suspend', desiredWhen: 'after-idle' });
                 await send();
                 expect.soft(await readMachine(), 'accepted work supersedes a timed Suspend').toMatchObject({
