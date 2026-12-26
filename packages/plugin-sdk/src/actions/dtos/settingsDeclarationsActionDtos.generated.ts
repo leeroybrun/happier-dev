@@ -428,10 +428,10 @@ export type SettingsDeclarationsActionResultById = {
             profile: {
                 id: string;
                 name: string;
-                description?: string | undefined;
                 unlistedDefault?: 'inherit' | 'off' | undefined;
                 actions?: ActionDtoShape_23109bae1b588e45;
                 approvalWaivedSurfaces?: Record<string, ('agent' | 'api' | 'cli' | 'mcp' | 'plugin' | 'rpc' | 'ui' | 'voice')[]> | undefined;
+                description?: string | undefined;
             };
             access: 'admin' | 'comment' | 'edit' | 'owner' | 'view';
             revision: ActionDtoShape_968a7793d24a089b;
