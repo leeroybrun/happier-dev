@@ -203,7 +203,7 @@ export function useApprovalDecisionHandler(
         mounted.current = true;
         return () => { mounted.current = false; publicPreparation.current?.abort(); };
     }, [artifact.id, approval, serverId]);
-    return React.useCallback(async (decision: 'approve' | 'reject' | 'cancel', options?: ApprovalDecisionOptions) => {
+    const decide = React.useCallback(async (decision: 'approve' | 'reject' | 'cancel', options?: ApprovalDecisionOptions) => {
         if (!approval) return false;
         const builtInApproval = 'kind' in approval ? null : approval;
         // Deciding a finished request again only sends its recorded answer: its inputs are cleared, nothing
@@ -281,9 +281,7 @@ export function useApprovalDecisionHandler(
                     ? ApprovalRequestPublicReadSchema.safeParse(observed.result.request) : null;
                 return receipt?.success ? receipt.data : null;
             };
-            const execute = () => executor.execute('approval.request.decide' as ActionId, decisionInput, decisionContext);
-            // Repeating an earlier decision keeps its own button and progress in view.
-            let result = await (approval.status === 'open' ? decideApprovalHere(artifact.id, options?.triggerConsent ? 'check_consent' : decision, execute) : execute());
+            let result = await executor.execute('approval.request.decide' as ActionId, decisionInput, decisionContext);
             if (!result.ok && result.errorCode === 'approval_context_unavailable'
                 && decision === 'approve' && builtInApproval?.v === 2 && narrowedInput === undefined
                 && mounted.current && !preparation?.signal.aborted) {
@@ -404,4 +402,7 @@ export function useApprovalDecisionHandler(
             if (!retainedForReveal) account?.dispose();
         }
     }, [approval, artifact.id, awaitObservedSettlement, executor, replayRoute, serverId]);
+    return React.useCallback((decision, options) => approval?.status === 'open'
+        ? decideApprovalHere(artifact.id, options?.triggerConsent ? 'check_consent' : decision, () => decide(decision, options))
+        : decide(decision, options), [approval?.status, artifact.id, decide]);
 }
