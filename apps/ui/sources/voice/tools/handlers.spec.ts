@@ -2627,7 +2627,7 @@ describe('voice tool handlers', () => {
       metadata: { summaryText: 'Named checks', path: '/work/checks', host: 'm1', machineId: 'm1' } });
     sessionDetailReplies.set(target.id, target);
     state.sessionListRowsByServerId[homeA][target.id] = createSessionListRenderableSessionFixture({
-      id: target.id, metadata: { summaryText: 'Named checks' },
+      id: target.id, metadata: { summaryText: 'Named checks', path: '/work/checks' },
     });
     retainVoiceSessionReferenceCorpus({ addresses: [
       { serverId: homeA, sessionId: target.id }, { serverId: homeB, sessionId: 's_other' },

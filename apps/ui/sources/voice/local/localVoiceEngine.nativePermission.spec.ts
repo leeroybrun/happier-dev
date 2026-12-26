@@ -189,7 +189,7 @@ describe('native Voice permission input', () => {
             : retainedAgent
             ? { command: 'printf approval | cat', proposedExecpolicyAmendment: ['printf', 'saved-prefix'] }
             : { command: 'printf approval' },
-          createdAt: Date.now(), ...(retainedAgent ? {} : { nativeChoices: choices }) } } },
+          createdAt: Date.now(), ...(retainedAgent ? {} : { nativeChoices: { ...choices, choices: [...choices.choices] } }) } } },
       });
       await vi.waitFor(() => expect(expoSpeechSpeak).toHaveBeenCalled());
       await playback.started;

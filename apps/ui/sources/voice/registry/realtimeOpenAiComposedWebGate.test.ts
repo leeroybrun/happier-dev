@@ -2868,7 +2868,6 @@ describe('realtime_openai source-composed WebRTC gate', () => {
         expect(browser.peers).toEqual([]);
         expect(request).toHaveBeenCalledOnce();
         expect(environment.providerFetch).not.toHaveBeenCalled();
-        expect(openAiSessionUpdates(browser.peers.flatMap(peer => peer.channel.sent))).toEqual([]);
 
         binding = 'account-b';
         await environment.selectConnectedAccount(binding);

@@ -296,11 +296,13 @@ describe('localVoiceTtsController', () => {
             }),
         }), createTestSessionTranscriptSource({ sessionId: 's1', serverId: account.homes.voice!.id }));
         // Enter through the web app's actual platform composition, not a manually mounted producer.
-        const RealtimeProvider = platform === 'web'
+        const RealtimeProvider: React.ComponentType<{ children: React.ReactNode }> = platform === 'web'
             ? (await import('@/realtime/RealtimeProvider.web')).RealtimeProvider
             : React.Fragment;
         const app = (routeContent: React.ReactElement) => React.createElement(InjectedAuthProvider, { credentials,
-            children: React.createElement(RealtimeProvider, null, React.createElement(Presence), routeContent),
+            children: React.createElement(RealtimeProvider, {
+                children: React.createElement(React.Fragment, null, React.createElement(Presence), routeContent),
+            }),
         });
         const messageActions = await renderScreen(app(messageContent));
         const readAloudButton = () => messageActions.findAllByType(IconButton)
