@@ -26,6 +26,8 @@ import { resolveActiveServerSelectionFromRawSettings } from '@/sync/domains/serv
 import type { ServerSelectionGroup } from '@/sync/domains/server/selection/serverSelectionTypes';
 import { useShallow } from 'zustand/react/shallow';
 import { useAuth } from '@/auth/context/AuthContext';
+import { Modal } from '@/modal';
+import { t } from '@/text';
 import { useStorage } from '@/sync/domains/state/storage';
 import type { StorageSubscriptionScope } from '@/sync/domains/state/storageSubscriptions';
 import { useHomeViewSelectionSettingsMutable } from '@/hooks/server/useHomeViewSelectionSettings';
@@ -141,6 +143,10 @@ export function useServerSettingsScreenController(): ServerSettingsController {
             scope: opts?.scope ?? routineSelectionScope,
             refreshAuth: auth.refreshFromActiveServer,
             preserveSelectionTarget: opts?.preserveSelectionTarget,
+        }).catch((error: unknown) => {
+            // The previous Home is open again; say why the chosen one is not.
+            Modal.alert(t('common.error'), error instanceof Error ? error.message : String(error));
+            return 'blocked' as const;
         });
         if (switched === 'blocked') return switched;
         // Switching from a Home's page keeps that page open; only an explicit request returns to the Homes collection.

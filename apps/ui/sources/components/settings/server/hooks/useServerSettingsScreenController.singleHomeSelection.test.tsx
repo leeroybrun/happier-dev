@@ -109,4 +109,30 @@ describe('useServerSettingsScreenController single-Home selection', () => {
             expect(routerReplace).toHaveBeenCalledExactlyOnceWith('/');
         }
     });
+
+    it('says why a Home that cannot be reached did not open and stays on the current one', async () => {
+        const a = await harness.addHome({ name: 'A', serverUrl: 'https://a.example.test', accountId: 'owner' });
+        const b = await harness.addHome({
+            name: 'B', serverUrl: 'http://b.example.test', serverIdentityId: 'srv_b', accountId: 'owner', active: false,
+        });
+        harness.answer(b, '/v1/features', { select: () => { throw new TypeError('Failed to fetch'); } });
+        const { Modal } = await import('@/modal');
+        const alert = vi.mocked(Modal.alert);
+        alert.mockClear();
+        const { InjectedAuthProvider } = await import('@/auth/context/AuthContext');
+        const { useServerSettingsScreenController } = await import('./useServerSettingsScreenController');
+        const { getServerProfileById } = await import('@/sync/domains/server/serverProfiles');
+        const { getActiveServerSnapshot } = await import('@/sync/domains/server/serverRuntime');
+        const profile = getServerProfileById(b);
+        if (!profile) throw new Error('Expected saved Home B');
+        const hook = await renderHook(() => useServerSettingsScreenController(), {
+            wrapper: ({ children }) => <InjectedAuthProvider credentials={null}>{children}</InjectedAuthProvider>,
+        });
+
+        await act(async () => { await hook.getCurrent().onSwitchServer(profile, 'device'); });
+
+        expect(alert).toHaveBeenCalledExactlyOnceWith('common.error', 'pluginRuntime.homeUnreachableReason');
+        expect(getActiveServerSnapshot().serverId).toBe(a);
+        expect(routerReplace).not.toHaveBeenCalled();
+    });
 });
