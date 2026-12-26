@@ -2385,6 +2385,18 @@ current readers append `happierClaudeCodeAutoContinueAtUsageLimit=1`; the server
 omits it from older-reader responses and preserves its stored value across their
 unrelated edits.
 
+### Claude memory folder of a connected account (development)
+
+A connected account's Claude home links `projects` to the machine's native Claude
+home. Claude treats a memory file reached through that link as sensitive and asks
+before every edit, also in Auto and despite an allow rule. `resolveClaudeLaunchSettingsOverlayArg` therefore sets `autoMemoryDirectory`
+to the real path of the same folder. `resolveClaudeMemoryProjectId` names that
+folder as Claude does: one per repository, shared by its subfolders and worktrees.
+Happier leaves the setting out when the person or the environment already chooses
+a memory folder, when `projects` is not linked, when Claude would shorten the
+folder name with its own hash, or when a raw `--settings` file would have to move
+to the command line.
+
 ### Usage-limit reset continuation (development)
 
 `createSessionUsageLimitRecoveryRuntime` owns ordinary usage-limit waits in a

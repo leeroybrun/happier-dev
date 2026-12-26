@@ -55,9 +55,9 @@ export async function probeClaudeCatalogs(params: PreflightSessionControlsProbeP
       : null;
     if (isJavaScriptEntrypoint && !runtimeExecutable) throw new Error('Claude catalog probe requires a JavaScript runtime');
     remainingCatalogProbeMs(probeLifecycle);
+    // A probe uses no memory. Without cwd the workspace is not read here, outside the probe deadline.
     const settings = resolveClaudeLaunchSettingsOverlayArg({
       env: { ...processEnv, ...subprocessEnv }, settingsPath: undefined, launchSettings: {},
-      cwd: params.cwd,
     });
     const response = query({
       prompt: messages,

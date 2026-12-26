@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -132,6 +132,64 @@ describe('Claude pool launch settings', () => {
         });
         expect(JSON.parse(readFileSync(overlay!, 'utf8')).cleanupPeriodDays).toBe(expected);
         expect(readFileSync(settingsPath, 'utf8')).toBe(base);
+    });
+
+    /** A connected account's home whose `projects` links to the native one, beside a Git repository with a worktree. */
+    const linkedHomes = () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'claude-shared-memory-'))); roots.push(root);
+        const native = join(root, 'native'); const active = join(root, 'account');
+        mkdirSync(join(native, 'projects'), { recursive: true });
+        mkdirSync(active);
+        symlinkSync(join(native, 'projects'), join(active, 'projects'), process.platform === 'win32' ? 'junction' : 'dir');
+        const repo = join(root, 'my repo'); const worktree = join(root, 'worktree'); const submodule = join(repo, 'module');
+        mkdirSync(join(repo, '.git', 'worktrees', 'worktree'), { recursive: true });
+        mkdirSync(join(repo, '.git', 'modules', 'module'), { recursive: true });
+        mkdirSync(join(repo, 'src')); mkdirSync(worktree); mkdirSync(submodule);
+        writeFileSync(join(repo, '.git', 'worktrees', 'worktree', 'commondir'), '../..\n');
+        writeFileSync(join(worktree, '.git'), `gitdir: ${join(repo, '.git', 'worktrees', 'worktree')}\n`);
+        writeFileSync(join(submodule, '.git'), 'gitdir: ../.git/modules/module\n');
+        const memoryOf = (project: string) => join(native, 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'), 'memory');
+        const launch = (cwd: string, args: string[] = [], env: Record<string, string> = {}): Record<string, unknown> => {
+            const overlay = resolveClaudeLaunchSettingsOverlayArg({ args, cwd, settingsPath: undefined, launchSettings: {},
+                env: { CLAUDE_CONFIG_DIR: active, HAPPIER_CLAUDE_NATIVE_CONFIG_DIR: native, ...env } });
+            return overlay ? JSON.parse(overlay) : {};
+        };
+        return { root, native, active, repo, worktree, submodule, memoryOf, launch };
+    };
+
+    it('names the memory folder of a linked account home by its real path, as Claude chooses it', () => {
+        const { root, repo, worktree, submodule, memoryOf, launch } = linkedHomes();
+        const plain = join(root, 'plain'); mkdirSync(plain);
+        const memory = (cwd: string) => launch(cwd).autoMemoryDirectory;
+        expect(memory(plain)).toBe(memoryOf(plain));
+        expect(memory(repo)).toBe(memoryOf(repo));
+        expect(memory(join(repo, 'src'))).toBe(memoryOf(repo));
+        expect(memory(worktree)).toBe(memoryOf(repo));
+        expect(memory(submodule)).toBe(memoryOf(submodule));
+    });
+
+    it('leaves the memory folder to Claude when the home is not linked or another choice exists', () => {
+        const { root, native, active, repo, worktree, launch } = linkedHomes();
+        expect(launch(repo, [], { CLAUDE_CONFIG_DIR: native })).toEqual({});
+        expect(launch(repo, [], { CLAUDE_CODE_REMOTE_MEMORY_DIR: root })).toEqual({});
+        expect(launch(join(root, 'missing'))).toEqual({});
+        expect(launch(repo, ['--settings', JSON.stringify({ autoMemoryDirectory: '~/notes' })])).toEqual({ autoMemoryDirectory: '~/notes' });
+        writeFileSync(join(root, 'private.json'), JSON.stringify({ env: { PRIVATE_FILE_VALUE: 'file-only' } }));
+        const args = ['--settings', join(root, 'private.json')];
+        expect(resolveClaudeLaunchSettingsOverlayArg({ args, cwd: repo, settingsPath: undefined, launchSettings: {},
+            env: { CLAUDE_CONFIG_DIR: active, HAPPIER_CLAUDE_NATIVE_CONFIG_DIR: native } })).toBe(join(root, 'private.json'));
+        const long = join(root, 'a'.repeat(100), 'b'.repeat(100)); mkdirSync(long, { recursive: true });
+        expect(launch(long)).toEqual({});
+        // From a subfolder or worktree Claude reads the local settings of the main checkout.
+        mkdirSync(join(repo, '.claude'));
+        writeFileSync(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ autoMemoryDirectory: '~/notes' }));
+        expect(launch(join(repo, 'src'))).toEqual({});
+        expect(launch(worktree)).toEqual({});
+        rmSync(join(repo, '.claude'), { recursive: true });
+        for (const settings of ['{"autoMemoryDirectory":"~/notes"}', '{"autoMemory\\u0044irectory":"~/notes"}', '{']) {
+            writeFileSync(join(active, 'settings.json'), settings);
+            expect(launch(repo)).toEqual({});
+        }
     });
 
     const chosen = (env: Record<string, string>) => ({ ...env, HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON: JSON.stringify(Object.keys(env)) });
