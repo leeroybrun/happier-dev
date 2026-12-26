@@ -10546,6 +10546,7 @@ encryptedUnavailable: "Зашифрованные данные недоступ�
         switchOwnerOnly: "Сменить аккаунт, который использует эта сессия, может только её владелец.",
         operationErrors: { inactive: "Восстановление после лимита использования больше не активно для этой сессии. Проверьте сессию и попробуйте ещё раз.", exhausted: "Нет подходящего аккаунта для восстановления. Проверьте пул аккаунтов или дождитесь сброса лимита.", cancelled: "Восстановление после лимита использования отменено. Его можно запустить снова, когда будете готовы.", rate_limited: "Провайдер всё ещё ограничивает запросы. Дождитесь сброса лимита и попробуйте ещё раз.", unsupported: "Эта сессия не поддерживает запрошенную операцию восстановления.", malformed_response: "Сессия вернула некорректный ответ восстановления. Переподключитесь к её машине и попробуйте ещё раз.", session_unreachable: "Не удалось связаться с машиной сессии. Переподключитесь к машине и попробуйте ещё раз.", generation_apply_failed: "Не удалось применить к этой сессии смену аккаунта для восстановления. Проверьте подключённые аккаунты и попробуйте ещё раз.", group_conflict: "Пул аккаунтов или запрос на восстановление изменился до завершения операции. Обновите сессию и попробуйте ещё раз.", not_found: "Эта сессия больше недоступна на выбранной машине." },
         overloadTitle: "Модель перегружена",
+        rateLimitedTitle: "Частота запросов ограничена",
         overloadWaiting: "Ожидание повторной попытки.",
         overloadDispatching: "Повторная попытка.",
         overloadAwaiting: "Ожидание ответа модели.",
@@ -10553,7 +10554,7 @@ encryptedUnavailable: "Зашифрованные данные недоступ�
         overloadExhausted: "Автоматические попытки исчерпаны. Можно повторить вручную.",
         overloadOffline: "Подключитесь к машине сессии, чтобы проверить состояние попыток.",
         stopRetrying: "Остановить попытки",
-        overloadCountdown: ({ seconds, attempt }: { seconds: number; attempt: number }) => `Модель перегружена — повтор через ${seconds} с · попытка ${attempt}`,
+        retryCountdown: ({ title, seconds, attempt }: { title: string; seconds: number; attempt: number }) => `${title} — повтор через ${seconds} с · попытка ${attempt}`,
         overloadAttempt: ({ attempt }: { attempt: number }) => `Попытка ${attempt}`,
       banner: {
         title: "Достигнут лимит использования",
@@ -10566,6 +10567,7 @@ encryptedUnavailable: "Зашифрованные данные недоступ�
         ownerBody: "Владелец сеанса может сменить аккаунт или возобновить этот сеанс после сброса лимита.",
         ownerReadyBody: "Владелец сеанса теперь может его возобновить.",
         accountReached: ({ account }: { account: string }) => `Аккаунт ${account} достиг лимита использования`,
+        accountRateLimited: ({ account }: { account: string }) => `Поставщик ограничивает частоту запросов для аккаунта ${account}`,
         retryAt: ({ time, duration }: { time: string; duration?: string }) => `Happier автоматически повторит попытку в ${time}${duration ? ` (${duration})` : ''}.`,
         resetAt: ({ time }: { time: string }) => `Сброс в ${time}`,
         resetCreditSummary: ({ count, expiresAt }: { count: number; expiresAt: string | null }) => {

@@ -10635,6 +10635,7 @@ const enSession = {
       not_found: 'This session is no longer available on the selected machine.',
     } satisfies Record<Exclude<SessionUsageLimitRecoveryOperationResultErrorStatusV1, 'outcome_unknown'>, string>,
     overloadTitle: 'Model overloaded',
+    rateLimitedTitle: 'Rate limited',
     overloadWaiting: 'Waiting to retry.',
     overloadDispatching: 'Retrying now.',
     overloadAwaiting: 'Awaiting a response from the model.',
@@ -10643,14 +10644,16 @@ const enSession = {
     overloadOffline:
       'Reconnect to the session’s machine to check retry status.',
     stopRetrying: 'Stop retrying',
-    overloadCountdown: ({
+    retryCountdown: ({
+      title,
       seconds,
       attempt,
     }: {
+      title: string;
       seconds: number;
       attempt: number;
     }) =>
-      `Model overloaded — retrying in ${seconds} seconds · attempt ${attempt}`,
+      `${title} — retrying in ${seconds} seconds · attempt ${attempt}`,
     overloadAttempt: ({ attempt }: { attempt: number }) => `Attempt ${attempt}`,
     banner: {
       title: 'Usage limit reached',
@@ -10664,6 +10667,7 @@ const enSession = {
       ownerBody: 'The session owner can switch the account, or resume this session after the limit resets.',
       ownerReadyBody: 'The session owner can resume this session now.',
       accountReached: ({ account }: { account: string }) => `${account} reached its usage limit`,
+      accountRateLimited: ({ account }: { account: string }) => `The provider is limiting requests for ${account}`,
       retryAt: ({ time, duration }: { time: string; duration?: string }) => `Happier will retry automatically at ${time}${duration ? ` (${duration})` : ''}.`,
       resetAt: ({ time }: { time: string }) => `Reset at ${time}`,
       resetCreditSummary: ({

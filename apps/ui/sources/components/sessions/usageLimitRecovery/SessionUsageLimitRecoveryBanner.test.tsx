@@ -21,6 +21,7 @@ vi.mock('@hugeicons/react-native', () => ({
 }));
 
 import { SessionUsageLimitRecoveryBanner } from './SessionUsageLimitRecoveryBanner';
+import { buildSessionUsageLimitRecoveryPresentation } from './sessionUsageLimitRecoveryPresentation';
 
 describe('overload recovery countdown', () => {
     const appState = createReactNativeAppStateEmitter();
@@ -95,7 +96,7 @@ describe('overload recovery countdown', () => {
             title="Usage limit reached" body="Wait and resume" runtimeIssue={runtimeIssue} resetAtMs={resetAtMs} accountLabel="Leeroy Brun"
             actionTestID="recovery-primary" actionLabel="Resume when limit resets" onActionPress={vi.fn()}
             secondaryActions={[hide, ...candidates]} onUseAnotherAccount={vi.fn()} />);
-        expect(screen.getTextContent()).toContain('Leeroy Brun');
+        expect(screen.getTextContent()).toContain('Leeroy Brun reached its usage limit');
         expect(screen.getTextContent()).toContain('resets');
         expect(screen.findByTestId('recovery-hide')).not.toBeNull();
         expect(screen.findByTestId('recovery-switch-account')).not.toBeNull();
@@ -168,6 +169,41 @@ describe('overload recovery countdown', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it.each([
+        ['rate_limit', 429, 'Rate limited', 'The provider is limiting requests for Fixture Account'],
+        ['capacity', 529, 'Model overloaded', 'Fixture Account'],
+    ] as const)('uses the typed %s cause for a short retry before and after the deadline', async (cause, httpStatus, title, accountLine) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(Math.max(Date.now(), sessionListRuntimeClock.getNowMs()));
+        const now = Date.now();
+        const issue = SessionRuntimeIssueV1Schema.parse({
+            v: 1, scope: 'primary_session', status: 'failed', source: 'agent_status_error', code: 'agent_status_error',
+            agentId: 'claude', occurredAt: now - 1, sanitizedPreview: 'Usage limit reached',
+            temporaryThrottle: { v: 1, retryAfterMs: 30_000, recoverability: 'retry' },
+            usageLimit: {
+                v: 1, limitCategory: cause, retryAfterMs: 30_000, resetAtMs: null, quotaScope: 'provider', recoverability: 'wait',
+                connectedService: { serviceId: 'claude-subscription', profileId: 'primary', groupId: null },
+            },
+            failureCause: { phase: 'turn', failureReason: cause, httpStatus },
+        });
+        const presentation = buildSessionUsageLimitRecoveryPresentation({
+            featureEnabled: true, lastRuntimeIssue: issue, latestTurnStatus: 'failed', nowMs: now,
+            recoveryState: { status: 'waiting', issueFingerprint: 'temporary-throttle:test', armedAtMs: now,
+                nextCheckAtMs: now + 30_000, attemptCount: 0, resetAtMs: null },
+            settings: { v: 1, mode: 'ask' }, translate: t,
+        });
+        expect(presentation).not.toBeNull();
+        const screen = await renderScreen(<SessionUsageLimitRecoveryBanner {...presentation!.banner}
+            runtimeIssue={issue} accountLabel="Fixture Account" />);
+        expect(screen.getTextContent()).toContain(`${title} — retrying in 30 seconds · attempt 1`);
+        expect(screen.getTextContent()).toContain(accountLine);
+        expect(screen.getTextContent()).not.toContain('reached its usage limit');
+        await act(async () => { vi.advanceTimersByTime(30_000); });
+        expect(screen.getTextContent()).toContain(title);
+        expect(screen.getTextContent()).toContain(accountLine);
+        expect(screen.getTextContent()).not.toContain('retrying in');
+    });
+
     it('updates only the banner leaf and removes its timer when no scheduled retry remains', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(Math.max(Date.now(), sessionListRuntimeClock.getNowMs()));
@@ -176,7 +212,7 @@ describe('overload recovery countdown', () => {
         function Parent({ deadline, focused = true }: { deadline: number | null; focused?: boolean }) {
             parentRenders += 1;
             return <SessionUsageLimitRecoveryBanner testID="recovery" title="Model overloaded" body="Waiting"
-                {...(focused ? {} : { surfaceFocus: unfocused })} temporaryThrottle={{ nextCheckAtMs: deadline, attemptCount: 2 }} />;
+                {...(focused ? {} : { surfaceFocus: unfocused })} temporaryThrottle={{ kind: 'overload', nextCheckAtMs: deadline, attemptCount: 2 }} />;
         }
         const screen = await renderScreen(<Parent deadline={Date.now() + 12_000} />);
         expect(screen.getTextContent()).toContain('12 seconds');

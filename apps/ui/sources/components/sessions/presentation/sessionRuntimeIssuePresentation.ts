@@ -672,11 +672,15 @@ function needsProviderCredit(code: unknown, cause: SessionRuntimeIssueV1['failur
     return code === 'claude_billing_error' || cause?.httpStatus === 402;
 }
 
+export function isSessionProviderCapacityFailure(issue: SessionRuntimeIssueV1): boolean {
+    return issue.usageLimit?.limitCategory === 'capacity' || issue.failureCause?.failureReason === 'capacity';
+}
+
 /** What the provider refused, from the same facts as the CLI's closed line (`presentSessionRuntimeIssueSourcePreview`). */
 function presentProviderRefusal(issue: SessionRuntimeIssueV1 | null | undefined): string | null {
     if (issue?.source !== 'agent_session_error' && issue?.source !== 'agent_status_error') return null;
     const cause = issue.failureCause;
-    if (issue.usageLimit?.limitCategory === 'capacity') return t('session.usageLimitRecovery.overloadTitle');
+    if (isSessionProviderCapacityFailure(issue)) return t('session.usageLimitRecovery.overloadTitle');
     if (needsProviderCredit(issue.code, cause)) return t('session.runtimeFailure.providerCreditRequired');
     if (cause?.failureReason === 'plan') return t('session.runtimeFailure.providerPlanEnded');
     if (cause?.httpStatus === 429 && cause.failureReason === 'rate_limit') return t('session.providerEndpointFailure.rateLimited');

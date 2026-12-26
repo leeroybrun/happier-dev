@@ -1,12 +1,17 @@
 import type { ConnectedServiceRuntimeFailureClassification } from '../types';
 import type { ConnectedServiceRuntimeAuthFailureDaemonReport } from '../reportConnectedServiceRuntimeAuthFailureToDaemon';
-import type { ConnectedServiceRuntimeAuthRecoveryProjection } from './connectedServiceRuntimeAuthRecoveryProjection';
+import {
+  buildRuntimeAuthRecoveryTranscriptEvent,
+  type ConnectedServiceRuntimeAuthRecoveryProjection,
+  type ConnectedServiceRuntimeAuthRecoveryTranscriptEventV1,
+} from './connectedServiceRuntimeAuthRecoveryProjection';
 
 export type ConnectedServiceRuntimeAuthRecoveryProjectionResult = Readonly<{
   statusMessageAdded: boolean;
   genericMessageEmitted: boolean;
   typedProjectionCommitted: boolean;
   requiresFallback: boolean;
+  localTranscriptEvent: ConnectedServiceRuntimeAuthRecoveryTranscriptEventV1 | null;
   emitted: boolean;
 }>;
 
@@ -34,7 +39,10 @@ export function projectConnectedServiceRuntimeAuthRecoveryReport(input: Readonly
     typedProjectionCommitted = input.commitTypedProjection(projection) !== false;
   }
 
-  const requiresFallback = Boolean(statusMessage) && !typedProjectionCommitted && !hasDaemonTranscriptEvent;
+  const localTranscriptEvent = !hasDaemonTranscriptEvent && input.report.statusCode === 'temporary_retry_armed' && input.classification
+    ? buildRuntimeAuthRecoveryTranscriptEvent({ status: 'retry_scheduled', classification: input.classification })
+    : null;
+  const requiresFallback = Boolean(statusMessage) && !typedProjectionCommitted && !hasDaemonTranscriptEvent && !localTranscriptEvent;
   if (statusMessage && requiresFallback && input.sendGenericStatusMessage) {
     input.sendGenericStatusMessage(statusMessage);
     genericMessageEmitted = true;
@@ -45,6 +53,7 @@ export function projectConnectedServiceRuntimeAuthRecoveryReport(input: Readonly
     genericMessageEmitted,
     typedProjectionCommitted,
     requiresFallback,
+    localTranscriptEvent,
     emitted: statusMessageAdded || genericMessageEmitted || typedProjectionCommitted,
   };
 }

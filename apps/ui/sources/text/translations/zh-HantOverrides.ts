@@ -8410,6 +8410,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
               switchOwnerOnly: "只有工作階段擁有者可以切換此工作階段使用的帳號。",
               operationErrors: { inactive: "此工作階段的用量上限復原已不再進行。請檢查工作階段後重試。", exhausted: "沒有可用於復原的合格帳號。請檢查帳號集區，或等待額度重設。", cancelled: "用量上限復原已取消。準備好後可以再次開始。", rate_limited: "供應商仍在限制請求速率。請等待額度重設後重試。", unsupported: "此工作階段不支援所要求的用量上限復原操作。", malformed_response: "工作階段傳回了無效的復原回應。請重新連線到其機器後重試。", session_unreachable: "無法連線到此工作階段所在的機器。請重新連線到該機器後重試。", generation_apply_failed: "無法將復原所需的帳號切換套用到此工作階段。請檢查其已連接帳號後重試。", group_conflict: "操作完成前，帳號集區或復原要求已變更。請重新整理工作階段後重試。", not_found: "此工作階段在所選機器上已無法使用。" },
               overloadTitle: "模型過載",
+              rateLimitedTitle: "請求頻率受限",
               overloadWaiting: "等待重試。",
               overloadDispatching: "正在重試。",
               overloadAwaiting: "正在等待模型回應。",
@@ -8417,7 +8418,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
               overloadExhausted: "自動重試次數已用盡。準備好後可重試。",
               overloadOffline: "請重新連線至工作階段所在機器以查看重試狀態。",
               stopRetrying: "停止重試",
-              overloadCountdown: ({ seconds, attempt }: { seconds: number; attempt: number }) => `模型過載 — ${seconds}秒後重試 · 第${attempt}次`,
+              retryCountdown: ({ title, seconds, attempt }: { title: string; seconds: number; attempt: number }) => `${title} — ${seconds}秒後重試 · 第${attempt}次`,
               overloadAttempt: ({ attempt }: { attempt: number }) => `第${attempt}次`,
             banner: {
               title: '已達到使用限制',
@@ -8430,6 +8431,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
               ownerBody: '工作階段擁有者可以切換帳號，或在限制重設後恢復此工作階段。',
               ownerReadyBody: '工作階段擁有者現在可以恢復此工作階段。',
               accountReached: ({ account }: { account: string }) => `${account} 已達到使用上限`,
+              accountRateLimited: ({ account }: { account: string }) => `提供者正在限制 ${account} 的請求頻率`,
               retryAt: ({ time, duration }: { time: string; duration?: string }) => `Happier 將於 ${time}${duration ? ` (${duration})` : ''} 自動重試。`,
               resetAt: ({ time }: { time: string }) => `已於 ${time} 重設`,
               resetCreditSummary: ({ count, expiresAt }: { count: number; expiresAt: string | null }) => {

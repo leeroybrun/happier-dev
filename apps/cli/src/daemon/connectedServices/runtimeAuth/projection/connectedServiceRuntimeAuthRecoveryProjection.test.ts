@@ -11,6 +11,7 @@ import {
   projectConnectedServiceRuntimeAuthRecoveryReport,
 } from './connectedServiceRuntimeAuthRecoverySessionEvent';
 import type { ConnectedServiceRuntimeFailureClassification } from '../types';
+import { resolveConnectedServiceRuntimeAuthFailureStatusMessage } from '../resolveConnectedServiceRuntimeAuthFailureStatusMessage';
 
 const classification = {
   kind: 'usage_limit',
@@ -24,6 +25,28 @@ const classification = {
 } satisfies ConnectedServiceRuntimeFailureClassification;
 
 describe('connected service runtime auth recovery projection', () => {
+  it('projects an armed short retry as a typed scheduling receipt', () => {
+    const report = { ok: true, result: {
+      status: 'temporary_retry_armed',
+      recovery: { status: 'waiting', nextRetryAtMs: 90_000, attemptCount: 0 },
+    } };
+    const statusNote = resolveConnectedServiceRuntimeAuthFailureStatusMessage(report);
+    const projection = normalizeConnectedServiceRuntimeAuthRecoveryProjection({ report, statusNote });
+    const result = projectConnectedServiceRuntimeAuthRecoveryReport({
+      report: { handled: true, report, projection, statusCode: statusNote?.code ?? null, statusMessage: statusNote?.message ?? null },
+      classification: { ...classification, kind: 'rate_limit' },
+    });
+
+    expect(result).toMatchObject({
+      requiresFallback: false,
+      localTranscriptEvent: {
+        type: 'connected-service-runtime-auth-recovery',
+        status: 'retry_scheduled',
+        profileId: 'primary',
+      },
+    });
+  });
+
   it('builds a bounded deterministic local id from durable attempt and transition identity', () => {
     const attemptId = `runtime-auth-attempt:${'opaque-'.repeat(100)}A`;
     const first = buildRuntimeAuthRecoveryAttemptTransitionLocalId({ attemptId, transition: 'scheduled' });

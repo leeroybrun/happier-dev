@@ -13,10 +13,11 @@ import { WarningActionBanner } from '@/components/sessions/shell/view/WarningAct
 import { nowServerMs } from '@/sync/runtime/time';
 import { t } from '@/text';
 import { useHostActivelyViewed as useViewed } from '@/utils/runtime/useHostActivelyViewed';
+import type { SessionUsageLimitRecoveryBannerPresentation } from './sessionUsageLimitRecoveryPresentation';
 import { useUsageLimitAccountLabel } from './useUsageLimitAccountLabel';
 
 type Props = React.ComponentProps<typeof WarningActionBanner> & Readonly<{
-    temporaryThrottle?: Readonly<{ nextCheckAtMs: number | null; attemptCount: number }>;
+    temporaryThrottle?: SessionUsageLimitRecoveryBannerPresentation['temporaryThrottle'];
     quotaRetryAtMs?: number | null;
     /** The limit's reset from its presentation; null says the provider gave none, absent says nothing. */
     resetAtMs?: number | null;
@@ -42,7 +43,7 @@ type Props = React.ComponentProps<typeof WarningActionBanner> & Readonly<{
 export function SessionUsageLimitRecoveryBanner({ temporaryThrottle, quotaRetryAtMs = null, resetAtMs, surfaceFocus = ALWAYS_FOCUSED, runtimeIssue, onUseAnotherAccount, onSwitchAccountNow, onManagePool, hasPinnedPool, accountRecoveryIsPrimary, waiting, deliveryRecovery, accountLabel, ...props }: Props) {
     const issue = presentSessionRuntimeIssue(runtimeIssue);
     // The title owns the limit; a cause line only adds a localized cause, never the runtime's generic preview.
-    const localizedCause = runtimeIssue && runtimeIssue.failureCause?.code !== 'usage_limit'
+    const localizedCause = !temporaryThrottle && runtimeIssue && runtimeIssue.failureCause?.code !== 'usage_limit'
         ? presentSessionStartupFailureCause(runtimeIssue.code, runtimeIssue) : null;
     const accountRecoveryLabel = issue.recovery
         ?? (hasPinnedPool || onManagePool || deliveryRecovery === 'choose_account'
@@ -85,7 +86,11 @@ export function SessionUsageLimitRecoveryBanner({ temporaryThrottle, quotaRetryA
     const retryBody = quotaRetryAtMs !== null && quotaDuration !== null
         ? t('session.usageLimitRecovery.banner.retryAt', { time: formatMoment(quotaRetryAtMs, nowMs), duration: quotaDuration })
         : props.body;
-    const accountLine = [accountLabel ? t('session.usageLimitRecovery.banner.accountReached', { account: accountLabel }) : null,
+    const accountCopy = !accountLabel ? null
+        : temporaryThrottle?.kind === 'rate_limit' ? t('session.usageLimitRecovery.banner.accountRateLimited', { account: accountLabel })
+        : temporaryThrottle ? accountLabel
+        : t('session.usageLimitRecovery.banner.accountReached', { account: accountLabel });
+    const accountLine = [accountCopy,
         resetAtMs === undefined || resetElapsed ? null : resetAtMs === null ? t('usage.board.plans.resetNotGiven')
             : t('usage.board.plans.capacityResets', { time: formatMoment(resetAtMs, nowMs) })]
         .filter(Boolean).join(' · ');
@@ -120,8 +125,8 @@ export function SessionUsageLimitRecoveryBanner({ temporaryThrottle, quotaRetryA
         </> : null}</>}
         onActionPress={accountRecoveryIsPrimary && !switchPool && onUseAnotherAccount ? onUseAnotherAccount : props.onActionPress}
         secondaryActions={secondaryActions}
-        title={overloadDeadline !== null && seconds > 0
-            ? t('session.usageLimitRecovery.overloadCountdown', { seconds, attempt })
+        title={props.title && overloadDeadline !== null && seconds > 0
+            ? t('session.usageLimitRecovery.retryCountdown', { title: props.title, seconds, attempt })
             : props.title}
         body={temporaryThrottle && seconds === 0 && attempt > 0
             ? `${body} · ${t('session.usageLimitRecovery.overloadAttempt', { attempt })}`

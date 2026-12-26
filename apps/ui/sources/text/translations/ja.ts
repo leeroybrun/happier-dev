@@ -10318,6 +10318,7 @@ localTailscale: {
         switchOwnerOnly: "このセッションで使うアカウントを切り替えられるのは、セッションの所有者だけです。",
         operationErrors: { inactive: "このセッションでは使用量上限からの復旧が有効ではなくなりました。セッションを確認して、もう一度お試しください。", exhausted: "復旧に使える対象アカウントがありません。アカウントプールを確認するか、上限がリセットされるまでお待ちください。", cancelled: "使用量上限からの復旧はキャンセルされました。準備ができたら再度開始できます。", rate_limited: "プロバイダーのレート制限がまだ続いています。上限がリセットされてから、もう一度お試しください。", unsupported: "このセッションは、要求された使用量上限の復旧操作に対応していません。", malformed_response: "セッションから無効な復旧応答が返されました。マシンに再接続して、もう一度お試しください。", session_unreachable: "セッションのマシンに接続できませんでした。マシンに再接続して、もう一度お試しください。", generation_apply_failed: "復旧用のアカウント切り替えをこのセッションに適用できませんでした。接続済みアカウントを確認して、もう一度お試しください。", group_conflict: "操作の完了前にアカウントプールまたは復旧リクエストが変更されました。セッションを更新して、もう一度お試しください。", not_found: "このセッションは、選択したマシンでは利用できなくなりました。" },
         overloadTitle: "モデルが過負荷です",
+        rateLimitedTitle: "リクエストが制限されています",
         overloadWaiting: "再試行を待機中。",
         overloadDispatching: "再試行中。",
         overloadAwaiting: "モデルの応答を待っています。",
@@ -10325,7 +10326,7 @@ localTailscale: {
         overloadExhausted: "自動再試行の上限に達しました。手動で再試行できます。",
         overloadOffline: "再試行の状態を確認するにはセッションのマシンに再接続してください。",
         stopRetrying: "再試行を停止",
-        overloadCountdown: ({ seconds, attempt }: { seconds: number; attempt: number }) => `モデルが過負荷です — ${seconds}秒後に再試行 · ${attempt}回目`,
+        retryCountdown: ({ title, seconds, attempt }: { title: string; seconds: number; attempt: number }) => `${title} — ${seconds}秒後に再試行 · ${attempt}回目`,
         overloadAttempt: ({ attempt }: { attempt: number }) => `${attempt}回目`,
       banner: {
         title: "使用上限に達しました",
@@ -10338,6 +10339,7 @@ localTailscale: {
         ownerBody: "セッションの所有者は、アカウントを切り替えるか、上限のリセット後にこのセッションを再開できます。",
         ownerReadyBody: "セッションの所有者は、このセッションを今すぐ再開できます。",
         accountReached: ({ account }: { account: string }) => `${account} は使用上限に達しました`,
+        accountRateLimited: ({ account }: { account: string }) => `プロバイダーが ${account} のリクエストを制限しています`,
         retryAt: ({ time, duration }: { time: string; duration?: string }) => `Happier は ${time}${duration ? ` (${duration})` : ''} に自動で再試行します。`,
         resetAt: ({ time }: { time: string }) => `リセット時刻: ${time}`,
         resetCreditSummary: ({ count, expiresAt }: { count: number; expiresAt: string | null }) => {

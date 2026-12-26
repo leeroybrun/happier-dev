@@ -178,7 +178,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
             const input = { lastRuntimeIssue: temporaryThrottleIssue, recoveryState: retry, machineReachable: false } as const;
             const reader = present({ ...input, guest: { mayUseComputer: false, sessionActive: true } });
             expect(reader?.banner).toMatchObject({ mode: null, body: 'session.usageLimitRecovery.overloadWaiting',
-                temporaryThrottle: { nextCheckAtMs: 9_500, attemptCount: 2 } });
+                temporaryThrottle: { kind: 'rate_limit', nextCheckAtMs: 9_500, attemptCount: 2 } });
             expect(buttons(present({ ...input, machineReachable: true, guest: { mayUseComputer: true, sessionActive: true } })))
                 .toEqual(['cancel', 'retry_temporary_throttle']);
         });
@@ -226,7 +226,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
         expect(presentation?.banner.mode).toBe('enable');
     });
 
-    it('projects overload retry timing and controls without quota actions, including while awaiting the provider', () => {
+    it('projects short-throttle retry timing and controls without quota actions, including while awaiting the provider', () => {
         const recoveryState = readSessionUsageLimitRecoveryFromMetadata({ sessionUsageLimitRecoveryV1: {
             v: 1, status: 'waiting', issueFingerprint: 'temporary-throttle:s1:1', armedAtMs: temporaryThrottleIssue.occurredAt,
             nextCheckAtMs: temporaryThrottleIssue.occurredAt + 12_000, attemptCount: 2, maxAttempts: 5,
@@ -243,7 +243,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
             .toBe(temporaryThrottleIssue.occurredAt + 12_000);
         expect(scheduled?.banner.mode).toBe('cancel');
         expect(scheduled?.banner.secondaryActions.map((action) => action.kind)).toEqual(['retry_temporary_throttle']);
-        expect(scheduled?.banner.temporaryThrottle).toEqual({ nextCheckAtMs: temporaryThrottleIssue.occurredAt + 12_000, attemptCount: 2 });
+        expect(scheduled?.banner.temporaryThrottle).toEqual({ kind: 'rate_limit', nextCheckAtMs: temporaryThrottleIssue.occurredAt + 12_000, attemptCount: 2 });
         const awaiting = buildSessionUsageLimitRecoveryPresentation({ ...input, latestTurnStatus: 'in_progress',
             recoveryState: recoveryState ? { ...recoveryState, status: 'waiting', nextCheckAtMs: null } : null });
         expect(awaiting?.banner.temporaryThrottle?.nextCheckAtMs).toBeNull();
@@ -734,7 +734,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
             actionLabel: 'session.usageLimitRecovery.actions.retryTemporaryThrottle',
             mode: 'retry_temporary_throttle',
         }));
-        expect(presentation?.statusBadge.label).toBe('session.usageLimitRecovery.overloadTitle');
+        expect(presentation?.statusBadge.label).toBe('session.usageLimitRecovery.rateLimitedTitle');
         expect(presentation?.banner.secondaryActions).toEqual([]);
     });
 

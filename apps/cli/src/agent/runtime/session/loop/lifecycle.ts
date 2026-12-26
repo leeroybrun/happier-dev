@@ -852,6 +852,8 @@ export async function runSessionLoopLifecycle(params: SessionLoopLifecycleParams
         if (transcriptEvent && isRecord(report.result) && report.result.status === 'scoped_access_ended') {
           await params.session.enqueueSessionEventCommitted(transcriptEvent);
           endAfterCurrentTurn();
+        } else if (projection.localTranscriptEvent) {
+          await params.session.enqueueSessionEventCommitted(projection.localTranscriptEvent);
         } else if (projection.requiresFallback && report.statusMessage) {
           await params.session.enqueueSessionEventCommitted({ type: 'message', message: report.statusMessage });
         }

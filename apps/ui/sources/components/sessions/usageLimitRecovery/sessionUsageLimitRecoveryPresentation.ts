@@ -21,7 +21,7 @@ export { readSessionUsageLimitRecoveryFromMetadata } from '@happier-dev/protocol
 import type { AgentInputStatusBadge, AgentInputStatusBadgeTone } from '@/components/sessions/agentInput/agentInputContracts';
 import { summarizeConnectedServiceQuotaRecoveryCredits } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
 import { formatMoment } from '@/utils/datetime/formatMoment';
-import { hasSessionUsageLimitResetElapsed, isUsageLimitedRuntimeIssue } from '@/components/sessions/presentation/sessionRuntimeIssuePresentation';
+import { hasSessionUsageLimitResetElapsed, isSessionProviderCapacityFailure, isUsageLimitedRuntimeIssue } from '@/components/sessions/presentation/sessionRuntimeIssuePresentation';
 import { connectedServicePoolOutcomeText, connectedServicePoolServiceLabel } from '@/components/sessions/connectedServices/diagnostics/poolExclusionPresentation';
 import { t } from '@/text';
 
@@ -93,6 +93,7 @@ export type SessionUsageLimitRecoveryTranslationKey =
     | 'multiProviderPools.exhausted'
     | 'multiProviderPools.missingMapping'
     | 'session.usageLimitRecovery.overloadTitle'
+    | 'session.usageLimitRecovery.rateLimitedTitle'
     | 'session.usageLimitRecovery.overloadWaiting'
     | 'session.usageLimitRecovery.overloadDispatching'
     | 'session.usageLimitRecovery.overloadAwaiting'
@@ -139,7 +140,7 @@ type UsageLimitRecoveryPrimaryMode =
     'enable' | 'cancel' | 'resume_now' | 'switch_fallback_now' | 'switch_account_now' | 'retry_temporary_throttle';
 
 export type SessionUsageLimitRecoveryBannerPresentation = Readonly<{
-    temporaryThrottle?: Readonly<{ nextCheckAtMs: number | null; attemptCount: number }>;
+    temporaryThrottle?: Readonly<{ kind: 'overload' | 'rate_limit'; nextCheckAtMs: number | null; attemptCount: number }>;
     quotaRetryAtMs?: number | null;
     /** When the limit resets, by the reading this card waits on; null when the provider gave no time. Absent: nothing to say. */
     resetAtMs?: number | null;
@@ -349,7 +350,9 @@ function buildDaemonRetryPresentation(params: Readonly<{
     const mode = active ? 'cancel' : 'retry_temporary_throttle';
     const actionLabel = translate(active ? 'session.usageLimitRecovery.stopRetrying' : 'session.usageLimitRecovery.actions.retryTemporaryThrottle');
     const retryLabel = translate('session.usageLimitRecovery.actions.retryTemporaryThrottle');
-    const title = translate(params.usageLimit ? 'session.usageLimitRecovery.banner.title' : 'session.usageLimitRecovery.overloadTitle');
+    const throttleKind = isSessionProviderCapacityFailure(params.issue) ? 'overload' : 'rate_limit';
+    const title = translate(params.usageLimit ? 'session.usageLimitRecovery.banner.title'
+        : throttleKind === 'overload' ? 'session.usageLimitRecovery.overloadTitle' : 'session.usageLimitRecovery.rateLimitedTitle');
     const body = translate(offline ? 'session.usageLimitRecovery.overloadOffline'
         : dispatching ? 'session.usageLimitRecovery.overloadDispatching'
         : active && params.usageLimit ? 'session.usageLimitRecovery.banner.waitingBody'
@@ -371,7 +374,7 @@ function buildDaemonRetryPresentation(params: Readonly<{
             ...(mayViewerAct(guest, mode) ? { mode, actionLabel, actionAccessibilityLabel: actionLabel } : { mode: null }),
             actionsDisabled: offline || (!active && params.checkNowSupported !== true),
             ...(params.usageLimit ? { quotaRetryAtMs: nextCheckAtMs, resetAtMs: readUsageLimitResetAtMs(params.issue, null) }
-                : { temporaryThrottle: { nextCheckAtMs, attemptCount: recovery?.attemptCount ?? 0 } }),
+                : { temporaryThrottle: { kind: throttleKind, nextCheckAtMs, attemptCount: recovery?.attemptCount ?? 0 } }),
             secondaryActions: active && nextCheckAtMs !== null && params.checkNowSupported === true
                 && mayViewerAct(guest, 'retry_temporary_throttle') ? [{
                 kind: 'retry_temporary_throttle', label: retryLabel, accessibilityLabel: retryLabel,

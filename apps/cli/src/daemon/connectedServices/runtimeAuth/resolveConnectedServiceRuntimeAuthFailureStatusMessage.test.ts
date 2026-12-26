@@ -95,7 +95,7 @@ describe('resolveConnectedServiceRuntimeAuthFailureStatusMessage', () => {
     expect(status?.message).not.toContain('restart');
   });
 
-  it('returns a visible scheduled status note when daemon-lifetime temporary-throttle recovery is armed', () => {
+  it('returns the scheduling code for the typed receipt when a temporary-throttle retry is armed', () => {
     const status = resolveConnectedServiceRuntimeAuthFailureStatusMessage({
       ok: true,
       result: {
@@ -115,9 +115,8 @@ describe('resolveConnectedServiceRuntimeAuthFailureStatusMessage', () => {
 
     expect(status).toMatchObject({
       code: 'temporary_retry_armed',
-      message: expect.stringContaining('retry'),
+      message: null,
     });
-    expect(status?.message).toContain('daemon');
   });
 
   it('returns a visible manual-retry status note when temporary-throttle recovery is degraded', () => {

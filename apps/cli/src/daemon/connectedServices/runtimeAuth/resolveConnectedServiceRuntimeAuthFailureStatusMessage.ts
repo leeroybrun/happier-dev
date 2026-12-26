@@ -122,10 +122,7 @@ export function resolveConnectedServiceRuntimeAuthFailureStatusMessage(
     );
   }
   if (outerResult?.status === 'temporary_retry_armed') {
-    return toStatusNote(
-      'temporary_retry_armed',
-      'Connected-service provider reported a temporary throttle; this daemon will retry the session when the throttle window resets.',
-    );
+    return toStatusNote('temporary_retry_armed', null);
   }
   if (outerResult?.status === 'temporary_retry_unavailable') {
     const reason = readNonEmptyString(outerResult.reason);

@@ -9699,6 +9699,7 @@ export const zhHans: TranslationStructure = {
         switchOwnerOnly: "只有会话所有者可以切换此会话使用的账户。",
         operationErrors: { inactive: "此会话的用量上限恢复已不再进行。请检查会话后重试。", exhausted: "没有可用于恢复的合格账户。请检查账户池，或等待额度重置。", cancelled: "用量上限恢复已取消。准备好后可以再次开始。", rate_limited: "提供方仍在限流。请等待额度重置后重试。", unsupported: "此会话不支持所请求的用量上限恢复操作。", malformed_response: "会话返回了无效的恢复响应。请重新连接到其机器后重试。", session_unreachable: "无法连接到此会话所在的机器。请重新连接到该机器后重试。", generation_apply_failed: "无法将恢复所需的账户切换应用到此会话。请检查其已连接账户后重试。", group_conflict: "操作完成前，账户池或恢复请求已发生变化。请刷新会话后重试。", not_found: "此会话在所选机器上已不可用。" },
         overloadTitle: "模型过载",
+        rateLimitedTitle: "请求频率受限",
         overloadWaiting: "等待重试。",
         overloadDispatching: "正在重试。",
         overloadAwaiting: "正在等待模型响应。",
@@ -9706,7 +9707,7 @@ export const zhHans: TranslationStructure = {
         overloadExhausted: "自动重试次数已用尽。准备好后可重试。",
         overloadOffline: "请重新连接会话所在机器以查看重试状态。",
         stopRetrying: "停止重试",
-        overloadCountdown: ({ seconds, attempt }: { seconds: number; attempt: number }) => `模型过载 — ${seconds}秒后重试 · 第${attempt}次`,
+        retryCountdown: ({ title, seconds, attempt }: { title: string; seconds: number; attempt: number }) => `${title} — ${seconds}秒后重试 · 第${attempt}次`,
         overloadAttempt: ({ attempt }: { attempt: number }) => `第${attempt}次`,
       banner: {
         title: "已达到使用限制",
@@ -9719,6 +9720,7 @@ export const zhHans: TranslationStructure = {
         ownerBody: "会话所有者可以切换账户，或在限制重置后恢复此会话。",
         ownerReadyBody: "会话所有者现在可以恢复此会话。",
         accountReached: ({ account }: { account: string }) => `${account} 已达到使用上限`,
+        accountRateLimited: ({ account }: { account: string }) => `提供方正在限制 ${account} 的请求频率`,
         retryAt: ({ time, duration }: { time: string; duration?: string }) => `Happier 将于 ${time}${duration ? ` (${duration})` : ''} 自动重试。`,
         resetAt: ({ time }: { time: string }) => `已于 ${time} 重置`,
         resetCreditSummary: ({ count, expiresAt }: { count: number; expiresAt: string | null }) => {
