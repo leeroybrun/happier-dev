@@ -2,7 +2,7 @@ import type { ScmCommitSelectionPatch } from '@/sync/domains/state/storageTypes'
 
 export interface ScmSelectionWorkspaceState {
     scmCommitSelection?: Record<string, number>;
-    scmCommitSelectionPatches?: Record<string, ScmCommitSelectionPatch & { selectedAt: number }>;
+    scmCommitSelectionPatches?: Record<string, { selection: ScmCommitSelectionPatch; selectedAt: number }>;
     updatedAt: number;
 }
 
@@ -90,14 +90,13 @@ export function upsertWorkspaceScmCommitSelectionPatch(
     const patch = patchSelection.patch;
     if (!path || !patch.trim()) return false;
     const previous = workspace.scmCommitSelectionPatches?.[path];
-    if (previous?.patch === patch && previous.selectedAt === selectedAt) return false;
+    if (previous?.selection.patch === patch && previous.selectedAt === selectedAt) return false;
 
     if (!workspace.scmCommitSelectionPatches) {
         workspace.scmCommitSelectionPatches = {};
     }
     workspace.scmCommitSelectionPatches[path] = {
-        path,
-        patch,
+        selection: { path, patch },
         selectedAt,
     };
     workspace.updatedAt = Date.now();
@@ -109,7 +108,9 @@ export function getWorkspaceScmCommitSelectionPatches(
 ): ScmCommitSelectionPatch[] {
     const selection = workspace?.scmCommitSelectionPatches;
     if (!selection) return [];
-    return Object.values(selection).sort((a, b) => a.path.localeCompare(b.path));
+    return Object.values(selection)
+        .map(({ selection: patchSelection }) => patchSelection)
+        .sort((a, b) => a.path.localeCompare(b.path));
 }
 
 export function removeWorkspaceScmCommitSelectionPatch(

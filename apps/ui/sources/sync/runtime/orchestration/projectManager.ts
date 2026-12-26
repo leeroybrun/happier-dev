@@ -22,6 +22,7 @@ import {
     removeWorkspaceScmCommitSelectionPatch,
     unmarkWorkspaceScmCommitSelectionPaths,
     upsertWorkspaceScmCommitSelectionPatch,
+    type ScmSelectionWorkspaceState,
 } from './projectScmSelectionState';
 import type { WorkspaceScopeBase } from '@/sync/domains/workspaces/workspaceScope';
 import { normalizeWorkspaceScopeBase, tryBuildWorkspaceCacheKey } from '@/sync/domains/workspaces/workspaceScope';
@@ -123,7 +124,7 @@ export type ProjectScmSnapshotError = Readonly<{
 /**
  * Project entity that groups sessions by location
  */
-export interface Project {
+export interface Project extends ScmSelectionWorkspaceState {
     /** Unique internal ID (not stable between app restarts) */
     id: string;
     /** Project identifier */
@@ -139,11 +140,6 @@ export interface Project {
     scmRecoveryRevision?: number;
     /** Last error encountered while refreshing source-control snapshot for this project */
     scmSnapshotError?: ProjectScmSnapshotError | null;
-    /** Paths touched in this project/workspace (path -> timestamp) */
-    /** Virtual commit selection paths for this project/workspace (path -> timestamp) */
-    scmCommitSelection?: Record<string, number>;
-    /** Virtual commit selection patches for this project/workspace (path -> { path, patch, selectedAt }) */
-    scmCommitSelectionPatches?: Record<string, ScmCommitSelectionPatch & { selectedAt: number }>;
     /** Bounded operation log for auditability */
     scmOperationLog?: ScmProjectOperationLogEntry[];
     /** Single in-flight write operation lock */
@@ -152,8 +148,6 @@ export interface Project {
     lastScmStatusUpdate?: number;
     /** Project creation timestamp */
     createdAt: number;
-    /** Last update timestamp */
-    updatedAt: number;
 }
 
 /**

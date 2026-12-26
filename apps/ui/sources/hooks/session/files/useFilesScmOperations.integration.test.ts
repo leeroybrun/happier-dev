@@ -1,77 +1,24 @@
 import * as React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act } from 'react-test-renderer';
 
 const {
-    mockSessionRPC,
     modalAlert,
     modalConfirm,
-	    modalPrompt,
-	    showScmCommitMessageEditorModal,
-	    invalidateFromMutationAndAwait,
+    modalPrompt,
+    showScmCommitMessageEditorModal,
+    invalidateFromMutationAndAwait,
     trackingCapture,
-    mockMachineRPC,
-    machineRpcWithServerScopeMock,
-    readMachineTargetForSession,
-    resolvePreferredServerIdForSessionId,
-	} = vi.hoisted(() => ({
-	    mockSessionRPC: vi.fn(),
-	    modalAlert: vi.fn(),
-	    modalConfirm: vi.fn(),
-	    modalPrompt: vi.fn(),
-	    showScmCommitMessageEditorModal: vi.fn(),
-	    invalidateFromMutationAndAwait: vi.fn(async () => {}),
-	    trackingCapture: vi.fn(),
-	    mockMachineRPC: vi.fn(async () => {
-	        const err = new Error('RPC method not available');
-	        (err as Error & { rpcErrorCode?: string }).rpcErrorCode = 'RPC_METHOD_NOT_AVAILABLE';
-	        throw err;
-	    }),
-        machineRpcWithServerScopeMock: vi.fn(async (_params: unknown) => ({})),
-        readMachineTargetForSession: vi.fn(() => ({
-            machineId: 'machine-1',
-            basePath: '.',
-        })),
-        resolvePreferredServerIdForSessionId: vi.fn(() => undefined),
-	}));
-
-	vi.mock('@/sync/api/session/apiSocket', () => ({
-	    apiSocket: {
-	        sessionRPC: mockSessionRPC,
-	        machineRPC: mockMachineRPC,
-	    },
-	}));
-
-vi.mock('@/sync/runtime/orchestration/serverScopedRpc/serverScopedMachineRpc', () => ({
-    machineRpcWithServerScope: (params: unknown) => machineRpcWithServerScopeMock(params),
-}));
-
-vi.mock('@/sync/domains/fileSystem/resolveMachineAbsolutePath', () => ({
-    resolveMachineAbsolutePath: ({ requestPath }: { requestPath?: string }) => requestPath ?? '.',
-}));
-
-vi.mock('@/sync/ops/scm/machineScm', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('@/sync/ops/scm/machineScm')>();
-    return {
-        ...actual,
-        runMachineScmRpc: async (_machineId: string, method: string, request: unknown) => {
-            const requestWithPreference = actual.withScmBackendPreference(request as { backendPreference?: unknown });
-            return await mockSessionRPC('session-1', method, requestWithPreference);
-        },
-    };
-});
-
-// sessions ops import sync for non-git helpers; keep this test node-safe.
-vi.mock('@/sync/sync', () => ({
-    sync: {
-        encryption: {
-            getSessionEncryption: () => null,
-            getMachineEncryption: () => null,
-        },
-    },
+} = vi.hoisted(() => ({
+    modalAlert: vi.fn(),
+    modalConfirm: vi.fn(),
+    modalPrompt: vi.fn(),
+    showScmCommitMessageEditorModal: vi.fn(),
+    invalidateFromMutationAndAwait: vi.fn(async () => {}),
+    trackingCapture: vi.fn(),
 }));
 
 vi.mock('@/modal', async () => {
@@ -95,65 +42,35 @@ vi.mock('@/scm/scmStatusSync', () => ({
     },
 }));
 
-vi.mock('@/sync/ops/sessionMachineTarget', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('@/sync/ops/sessionMachineTarget')>();
-    return {
-        ...actual,
-        readMachineTargetForSession,
-    };
-});
-
 vi.mock('@/track', () => ({
     tracking: {
         capture: trackingCapture,
     },
 }));
 
-vi.mock('@/sync/runtime/orchestration/serverScopedRpc/resolvePreferredServerIdForSessionId', () => ({
-    resolvePreferredServerIdForSessionId,
-}));
-
-import { sessionScmStatusSnapshot } from '@/sync/ops';
-import { projectManager } from '@/sync/runtime/orchestration/projectManager';
-import { storage } from '@/sync/domains/state/storage';
 import { renderHook } from '@/dev/testkit';
+import { installScmHookActionHome } from '@/dev/testkit/harness/scmHookActionHome';
 import { createGitSessionRpcHarness, git, initBareRemote, initRepo } from '@/sync/ops/__tests__/gitRepoHarness';
 import { createSaplingSessionRpcHarness, initSaplingRepo, runSapling } from '@/sync/ops/__tests__/saplingRepoHarness';
 import { normalizeWorkingSnapshotForUi } from '@/scm/scmRepositoryService';
-import { useFilesScmOperations } from './useFilesScmOperations';
 import { SCM_OPERATION_ERROR_CODES } from '@happier-dev/protocol/scm/operationError';
+import { ScmCommitCreateRequestSchema, ScmCommitCreateResponseSchema } from '@happier-dev/protocol/scm';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
 
-(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+const actionHome = await installScmHookActionHome();
+const { rpc: mockSessionRPC } = actionHome;
+const { useFilesScmOperations } = await import('./useFilesScmOperations');
+const { sessionScmStatusSnapshot } = await import('@/sync/ops');
+const { projectManager } = await import('@/sync/runtime/orchestration/projectManager');
+const { storage } = await import('@/sync/domains/state/storage');
+afterEach(() => actionHome.stop());
+afterAll(() => actionHome.dispose());
 
 const initialStorageState = storage.getInitialState();
 
 type HookProps = Parameters<typeof useFilesScmOperations>[0];
-
-function createSession(sessionId: string, workspacePath: string) {
-    const now = Date.now();
-    return {
-        id: sessionId,
-        seq: 1,
-        createdAt: now,
-        updatedAt: now,
-        active: true,
-        activeAt: now,
-        metadata: {
-            path: workspacePath,
-            host: 'localhost',
-            version: '1.0.0',
-        },
-        metadataVersion: 1,
-        agentState: null,
-        agentStateVersion: 1,
-        thinking: false,
-        thinkingAt: 0,
-        presence: 'online' as const,
-        optimisticThinkingAt: null,
-    };
-}
 
 function mountHook(props: HookProps) {
     return renderHook((hookProps: HookProps) => useFilesScmOperations(hookProps), {
@@ -162,44 +79,23 @@ function mountHook(props: HookProps) {
 }
 
 describe('useFilesScmOperations integration', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         storage.setState(initialStorageState, true);
         projectManager.clear();
-        // These cases exercise the remote mechanics; the executor's confirmation is covered by scm/operations/scmUiConfirmation.test.ts.
-        storage.getState().applySettingsLocal({ scmGitRepoPreferredBackend: 'git', scmRemoteConfirmPolicy: 'never' } as any);
-
-	        mockSessionRPC.mockReset();
-	        mockMachineRPC.mockReset();
-        machineRpcWithServerScopeMock.mockReset();
-	        modalAlert.mockReset();
-	        modalConfirm.mockReset();
-	        modalPrompt.mockReset();
+        await actionHome.start();
+        // These cases exercise remote mechanics after the person has chosen how to confirm pushes.
+        storage.getState().applySettingsLocal({ scmGitRepoPreferredBackend: 'git', scmRemoteConfirmPolicy: 'never' });
+        modalAlert.mockReset();
+        modalConfirm.mockReset();
+        modalPrompt.mockReset();
         showScmCommitMessageEditorModal.mockReset();
         invalidateFromMutationAndAwait.mockReset();
         invalidateFromMutationAndAwait.mockImplementation(async () => {});
         trackingCapture.mockReset();
-        readMachineTargetForSession.mockReset();
-        readMachineTargetForSession.mockReturnValue({
-            machineId: 'machine-1',
-            basePath: '.',
-        });
-        resolvePreferredServerIdForSessionId.mockReset();
-        resolvePreferredServerIdForSessionId.mockReturnValue(undefined);
-
-	        mockMachineRPC.mockImplementation(async () => {
-	            const err = new Error('RPC method not available');
-	            (err as Error & { rpcErrorCode?: string }).rpcErrorCode = 'RPC_METHOD_NOT_AVAILABLE';
-	            throw err;
-	        });
-        machineRpcWithServerScopeMock.mockImplementation(async (params: unknown) => {
-            const scopedParams = params as { machineId: string; method: string; payload: unknown };
-            return await mockSessionRPC(scopedParams.machineId, scopedParams.method, scopedParams.payload);
-        });
-
-	        modalConfirm.mockResolvedValue(true);
-	        modalPrompt.mockResolvedValue('feat: hook integration commit');
-	        showScmCommitMessageEditorModal.mockResolvedValue('feat: hook integration commit');
-	    });
+        modalConfirm.mockResolvedValue(true);
+        modalPrompt.mockResolvedValue('feat: hook integration commit');
+        showScmCommitMessageEditorModal.mockResolvedValue('feat: hook integration commit');
+    });
 
     it('creates a commit then pushes successfully against a real remote', async () => {
         const remote = mkdtempSync(join(tmpdir(), 'happier-ui-hook-remote-'));
@@ -218,7 +114,7 @@ describe('useFilesScmOperations integration', () => {
         git(workspace, ['add', 'a.txt']);
 
         const sessionId = 'session-hook-1';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -280,7 +176,7 @@ describe('useFilesScmOperations integration', () => {
         git(workspace, ['add', 'a.txt']);
 
         const sessionId = 'session-hook-draft-1';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -329,14 +225,14 @@ describe('useFilesScmOperations integration', () => {
         git(workspace, ['add', 'a.txt']);
 
         const sessionId = 'session-hook-commitgen';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         storage.getState().applySettingsLocal({
             scmCommitMessageGeneratorEnabled: true,
             scmCommitMessageGeneratorBackendId: 'claude',
         });
 
         const gitHarness = createGitSessionRpcHarness(workspace);
-        mockSessionRPC.mockImplementation(async (sid: string, method: string, request: any) => {
+        mockSessionRPC.mockImplementation(async (sid: string, method: string, request: unknown) => {
             return await gitHarness(sid, method, request);
         });
 
@@ -378,7 +274,7 @@ describe('useFilesScmOperations integration', () => {
         writeFileSync(join(workspace, 'a.txt'), 'base\natomic\n');
 
         const sessionId = 'session-hook-atomic-1';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -399,14 +295,14 @@ describe('useFilesScmOperations integration', () => {
             loadCommitHistory,
             scmCommitStrategy: 'atomic',
             scmPushRejectPolicy: 'prompt_fetch',
-        } as any);
+        });
 
         await act(async () => {
             await hook.getCurrent().createCommit();
         });
 
         const commitCall = mockSessionRPC.mock.calls.find((call) => call[1] === RPC_METHODS.SCM_COMMIT_CREATE);
-        expect(commitCall?.[2]?.scope).toEqual({ kind: 'all-pending' });
+        expect(ScmCommitCreateRequestSchema.parse(commitCall?.[2]).scope).toEqual({ kind: 'all-pending' });
         expect(git(workspace, ['log', '-1', '--pretty=%s'])).toBe('feat: hook integration commit');
         expect(git(workspace, ['show', '--pretty=', '--name-only', 'HEAD'])).toContain('a.txt');
         expect(git(workspace, ['diff', '--name-only'])).toBe('');
@@ -428,7 +324,7 @@ describe('useFilesScmOperations integration', () => {
         git(workspace, ['add', 'b.txt']);
 
         const sessionId = 'session-hook-atomic-mixed';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -446,14 +342,14 @@ describe('useFilesScmOperations integration', () => {
             loadCommitHistory: vi.fn(async () => {}),
             scmCommitStrategy: 'atomic',
             scmPushRejectPolicy: 'prompt_fetch',
-        } as any);
+        });
 
         await act(async () => {
             await hook.getCurrent().createCommit();
         });
 
         const commitCall = mockSessionRPC.mock.calls.find((call) => call[1] === RPC_METHODS.SCM_COMMIT_CREATE);
-        expect(commitCall?.[2]?.scope).toEqual({ kind: 'all-pending' });
+        expect(ScmCommitCreateRequestSchema.parse(commitCall?.[2]).scope).toEqual({ kind: 'all-pending' });
 
         const committedPaths = git(workspace, ['show', '--pretty=', '--name-only', 'HEAD'])
             .split('\n')
@@ -478,7 +374,7 @@ describe('useFilesScmOperations integration', () => {
         writeFileSync(join(workspace, 'b.txt'), 'base-b\nchanged-b\n');
 
         const sessionId = 'session-hook-atomic-selection';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -498,14 +394,14 @@ describe('useFilesScmOperations integration', () => {
             loadCommitHistory: vi.fn(async () => {}),
             scmCommitStrategy: 'atomic',
             scmPushRejectPolicy: 'prompt_fetch',
-        } as any);
+        });
 
         await act(async () => {
             await hook.getCurrent().createCommit();
         });
 
         const commitCall = mockSessionRPC.mock.calls.find((call) => call[1] === RPC_METHODS.SCM_COMMIT_CREATE);
-        expect(commitCall?.[2]?.scope).toEqual({ kind: 'paths', include: ['a.txt'] });
+        expect(ScmCommitCreateRequestSchema.parse(commitCall?.[2]).scope).toEqual({ kind: 'paths', include: ['a.txt'] });
         expect(git(workspace, ['show', '--pretty=', '--name-only', 'HEAD'])).toBe('a.txt');
         expect(git(workspace, ['diff', '--name-only'])).toBe('b.txt');
         expect(storage.getState().getSessionProjectScmCommitSelectionPaths(sessionId)).toEqual([]);
@@ -525,7 +421,7 @@ describe('useFilesScmOperations integration', () => {
         git(workspace, ['add', 'b.txt']);
 
         const sessionId = 'session-hook-atomic-selection-prestaged';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -545,7 +441,7 @@ describe('useFilesScmOperations integration', () => {
             loadCommitHistory: vi.fn(async () => {}),
             scmCommitStrategy: 'atomic',
             scmPushRejectPolicy: 'prompt_fetch',
-        } as any);
+        });
 
         await act(async () => {
             await hook.getCurrent().createCommit();
@@ -557,7 +453,7 @@ describe('useFilesScmOperations integration', () => {
         await hook.unmount();
     });
 
-    it('keeps virtual commit selection when post-commit refresh fails', async () => {
+    it('keeps the created commit and offers to retry a failed refresh', async () => {
         const workspace = mkdtempSync(join(tmpdir(), 'happier-ui-hook-atomic-selection-refresh-fail-'));
         initRepo(workspace);
         writeFileSync(join(workspace, 'a.txt'), 'base-a\n');
@@ -568,7 +464,7 @@ describe('useFilesScmOperations integration', () => {
         writeFileSync(join(workspace, 'b.txt'), 'base-b\nchanged-b\n');
 
         const sessionId = 'session-hook-atomic-selection-refresh-fail';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -591,20 +487,30 @@ describe('useFilesScmOperations integration', () => {
             loadCommitHistory: vi.fn(async () => {}),
             scmCommitStrategy: 'atomic',
             scmPushRejectPolicy: 'prompt_fetch',
-        } as any);
+        });
 
         await act(async () => {
             await hook.getCurrent().createCommit();
         });
 
         expect(git(workspace, ['show', '--pretty=', '--name-only', 'HEAD'])).toBe('a.txt');
-        expect(storage.getState().getSessionProjectScmCommitSelectionPaths(sessionId)).toEqual(['a.txt']);
-        expect(modalAlert).toHaveBeenCalledTimes(1);
+        expect(storage.getState().getSessionProjectScmCommitSelectionPaths(sessionId)).toEqual([]);
+        expect(modalAlert).not.toHaveBeenCalled();
+        const log = storage.getState().getSessionProjectScmOperationLog(sessionId);
+        expect(log.find(entry => entry.operation === 'refresh')).toMatchObject({
+            status: 'failed',
+            outcome: {
+                kind: 'effect_applied_with_warning',
+                errorCode: SCM_OPERATION_ERROR_CODES.REPOSITORY_REFRESH_FAILED,
+                effect: { kind: 'commit', commitSha: git(workspace, ['rev-parse', 'HEAD']) },
+                nextActions: [{ kind: 'refresh' }],
+            },
+        });
 
         await hook.unmount();
     });
 
-    it('surfaces partial commit success when backend returns commitSha on failure and preserves selection', async () => {
+    it('reports the created commit when its final index sync fails', async () => {
         const workspace = mkdtempSync(join(tmpdir(), 'happier-ui-hook-atomic-selection-partial-'));
         initRepo(workspace);
         writeFileSync(join(workspace, 'a.txt'), 'base-a\n');
@@ -615,19 +521,21 @@ describe('useFilesScmOperations integration', () => {
         writeFileSync(join(workspace, 'b.txt'), 'base-b\nchanged-b\n');
 
         const sessionId = 'session-hook-atomic-selection-partial';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         const gitHarness = createGitSessionRpcHarness(workspace);
-        const createdCommitSha = '1234abcd5678efgh';
+        let createdCommitSha: string | undefined;
         mockSessionRPC.mockImplementation(async (rpcSessionId: string, method: string, request: unknown) => {
-            if (method === RPC_METHODS.SCM_COMMIT_CREATE) {
-                return {
-                    success: false,
-                    errorCode: SCM_OPERATION_ERROR_CODES.COMMAND_FAILED,
-                    error: 'failed to synchronize live index from isolated index',
-                    commitSha: createdCommitSha,
-                };
-            }
-            return gitHarness(rpcSessionId, method, request);
+            const response = await gitHarness(rpcSessionId, method, request);
+            if (method !== RPC_METHODS.SCM_COMMIT_CREATE) return response;
+            const commit = ScmCommitCreateResponseSchema.parse(response);
+            expect(commit).toMatchObject({ success: true, commitSha: expect.any(String) });
+            createdCommitSha = commit.commitSha;
+            return {
+                success: false,
+                errorCode: SCM_OPERATION_ERROR_CODES.INDEX_RECONCILIATION_FAILED,
+                error: 'failed to synchronize live index from isolated index',
+                commitSha: createdCommitSha,
+            };
         });
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -647,21 +555,27 @@ describe('useFilesScmOperations integration', () => {
             loadCommitHistory: vi.fn(async () => {}),
             scmCommitStrategy: 'atomic',
             scmPushRejectPolicy: 'prompt_fetch',
-        } as any);
+        });
 
         await act(async () => {
             await hook.getCurrent().createCommit();
         });
 
-        expect(modalAlert).toHaveBeenCalledTimes(1);
-        expect(String(modalAlert.mock.calls[0]?.[1] ?? '')).toContain('created');
-        expect(String(modalAlert.mock.calls[0]?.[1] ?? '')).toContain(createdCommitSha.slice(0, 12));
-        expect(storage.getState().getSessionProjectScmCommitSelectionPaths(sessionId)).toEqual(['a.txt']);
+        expect(modalAlert).not.toHaveBeenCalled();
+        expect(storage.getState().getSessionProjectScmCommitSelectionPaths(sessionId)).toEqual([]);
 
         const operationLog = storage.getState().getSessionProjectScmOperationLog(sessionId);
         const lastCommitOperation = operationLog.filter((entry) => entry.operation === 'commit').at(-1);
-        expect(lastCommitOperation?.status).toBe('failed');
-        expect(lastCommitOperation?.detail).toContain(createdCommitSha.slice(0, 12));
+        expect(lastCommitOperation).toMatchObject({
+            status: 'failed',
+            outcome: {
+                kind: 'effect_applied_with_warning',
+                errorCode: SCM_OPERATION_ERROR_CODES.INDEX_RECONCILIATION_FAILED,
+                effect: { kind: 'commit', commitSha: git(workspace, ['rev-parse', 'HEAD']) },
+            },
+        });
+        expect(lastCommitOperation?.detail).toContain('failed to synchronize live index');
+        expect(git(workspace, ['show', '--pretty=', '--name-only', 'HEAD'])).toBe('a.txt');
 
         await hook.unmount();
     });
@@ -675,7 +589,7 @@ describe('useFilesScmOperations integration', () => {
         writeFileSync(join(workspace, 'a.txt'), 'base\nline-one\nline-two\n');
 
         const sessionId = 'session-hook-atomic-patch-selection';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -697,6 +611,7 @@ describe('useFilesScmOperations integration', () => {
                 '',
             ].join('\n'),
         });
+        expect(storage.getState().getSessionProjectScmCommitSelectionPatches(sessionId)).toMatchObject([{ path: 'a.txt' }]);
 
         const hook = await mountHook({
             sessionId,
@@ -707,15 +622,16 @@ describe('useFilesScmOperations integration', () => {
             loadCommitHistory: vi.fn(async () => {}),
             scmCommitStrategy: 'atomic',
             scmPushRejectPolicy: 'prompt_fetch',
-        } as any);
+        });
 
         await act(async () => {
             await hook.getCurrent().createCommit();
         });
 
         const commitCall = mockSessionRPC.mock.calls.find((call) => call[1] === RPC_METHODS.SCM_COMMIT_CREATE);
-        expect(commitCall?.[2]?.patches?.length).toBe(1);
-        expect(commitCall?.[2]?.patches?.[0]?.path).toBe('a.txt');
+        expect(ScmCommitCreateRequestSchema.parse(commitCall?.[2]).patches).toEqual([
+            expect.objectContaining({ path: 'a.txt' }),
+        ]);
         expect(git(workspace, ['show', '--pretty=', 'HEAD'])).toContain('+line-one');
         expect(git(workspace, ['show', '--pretty=', 'HEAD'])).not.toContain('+line-two');
         expect(storage.getState().getSessionProjectScmCommitSelectionPatches(sessionId)).toEqual([]);
@@ -735,7 +651,7 @@ describe('useFilesScmOperations integration', () => {
         git(workspace, ['add', 'b.txt']);
 
         const sessionId = 'session-hook-atomic-patch-selection-prestaged';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -757,6 +673,7 @@ describe('useFilesScmOperations integration', () => {
                 '',
             ].join('\n'),
         });
+        expect(storage.getState().getSessionProjectScmCommitSelectionPatches(sessionId)).toMatchObject([{ path: 'a.txt' }]);
 
         const hook = await mountHook({
             sessionId,
@@ -767,7 +684,7 @@ describe('useFilesScmOperations integration', () => {
             loadCommitHistory: vi.fn(async () => {}),
             scmCommitStrategy: 'atomic',
             scmPushRejectPolicy: 'prompt_fetch',
-        } as any);
+        });
 
         await act(async () => {
             await hook.getCurrent().createCommit();
@@ -805,7 +722,7 @@ describe('useFilesScmOperations integration', () => {
         const remoteHead = git(other, ['rev-parse', 'HEAD']);
 
         const sessionId = 'session-hook-2';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -845,7 +762,7 @@ describe('useFilesScmOperations integration', () => {
         await hook.unmount();
     });
 
-    it('offers fetch after non-fast-forward push rejection', async () => {
+    it('offers fetch in the Git outcome after non-fast-forward push rejection', async () => {
         const remote = mkdtempSync(join(tmpdir(), 'happier-ui-hook-push-rejected-remote-'));
         initBareRemote(remote);
 
@@ -873,7 +790,7 @@ describe('useFilesScmOperations integration', () => {
         const remoteHead = git(other, ['rev-parse', 'HEAD']);
 
         const sessionId = 'session-hook-3';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -900,8 +817,18 @@ describe('useFilesScmOperations integration', () => {
             await hook.getCurrent().runRemoteOperation('push');
         });
 
-        // The fetch offer after the rejected push is the only dialog.
-        expect(modalConfirm).toHaveBeenCalledTimes(1);
+        expect(modalConfirm).not.toHaveBeenCalled();
+        expect(storage.getState().getSessionProjectScmOperationLog(sessionId).find(entry => entry.operation === 'push')).toMatchObject({
+            status: 'failed',
+            outcome: {
+                kind: 'needs_input',
+                errorCode: SCM_OPERATION_ERROR_CODES.REMOTE_NON_FAST_FORWARD,
+                nextActions: [{ kind: 'choose_reconcile' }],
+            },
+        });
+        await act(async () => {
+            await hook.getCurrent().runRemoteOperation('fetch');
+        });
         expect(refreshScmData).toHaveBeenCalledTimes(1);
         expect(loadCommitHistory).not.toHaveBeenCalled();
         expect(invalidateFromMutationAndAwait).not.toHaveBeenCalled();
@@ -932,7 +859,7 @@ describe('useFilesScmOperations integration', () => {
         git(workspace, ['commit', '-m', 'ahead']);
 
         const sessionId = 'session-hook-confirm-never';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -989,7 +916,7 @@ describe('useFilesScmOperations integration', () => {
         const remoteHead = git(other, ['rev-parse', 'HEAD']);
 
         const sessionId = 'session-hook-auto-fetch';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createGitSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -1027,7 +954,7 @@ describe('useFilesScmOperations integration', () => {
         writeFileSync(join(workspace, 'a.txt'), 'hello\n');
 
         const sessionId = 'session-hook-sapling-1';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createSaplingSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -1076,7 +1003,7 @@ describe('useFilesScmOperations integration', () => {
         writeFileSync(join(workspace, 'b.txt'), 'base-b\nnext-b\n');
 
         const sessionId = 'session-hook-sapling-selection';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createSaplingSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -1103,7 +1030,7 @@ describe('useFilesScmOperations integration', () => {
         });
 
         const commitCall = mockSessionRPC.mock.calls.find((call) => call[1] === RPC_METHODS.SCM_COMMIT_CREATE);
-        expect(commitCall?.[2]?.scope).toEqual({ kind: 'paths', include: ['a.txt'] });
+        expect(ScmCommitCreateRequestSchema.parse(commitCall?.[2]).scope).toEqual({ kind: 'paths', include: ['a.txt'] });
         expect(runSapling(workspace, ['status', '--root-relative'])).toContain('M b.txt');
         expect(storage.getState().getSessionProjectScmCommitSelectionPaths(sessionId)).toEqual([]);
 
@@ -1122,7 +1049,7 @@ describe('useFilesScmOperations integration', () => {
         writeFileSync(join(workspace, 'docs', 'c.txt'), 'base\nnext-docs\n');
 
         const sessionId = 'session-hook-sapling-dir-selection';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createSaplingSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -1154,14 +1081,14 @@ describe('useFilesScmOperations integration', () => {
         await hook.unmount();
     });
 
-    it('does not infer sapling push branch from active commit hash and surfaces upstream-required error', async () => {
+    it('refuses push for a Sapling checkout without push capability before invoking the daemon', async () => {
         const workspace = mkdtempSync(join(tmpdir(), 'happier-ui-hook-sapling-push-'));
         initSaplingRepo(workspace);
         writeFileSync(join(workspace, 'a.txt'), 'hello\n');
         runSapling(workspace, ['commit', '-A', '-m', 'init']);
 
         const sessionId = 'session-hook-sapling-2';
-        storage.getState().applySessions([createSession(sessionId, workspace) as any]);
+        actionHome.publishCheckout(sessionId, workspace);
         mockSessionRPC.mockImplementation(createSaplingSessionRpcHarness(workspace));
 
         const snapshotResponse = await sessionScmStatusSnapshot(sessionId, {});
@@ -1189,7 +1116,8 @@ describe('useFilesScmOperations integration', () => {
         });
 
         expect(modalAlert).toHaveBeenCalledTimes(1);
-        expect(modalAlert.mock.calls[0]?.[1]).toBe('Set a tracking target before pull or push.');
+        expect(modalAlert.mock.calls[0]?.[1]).toBe('This operation is not supported by the active source control backend.');
+        expect(mockSessionRPC.mock.calls.some(([, method]) => method === RPC_METHODS.SCM_REMOTE_PUSH)).toBe(false);
         expect(modalConfirm).not.toHaveBeenCalled();
         expect(refreshScmData).not.toHaveBeenCalled();
         expect(loadCommitHistory).not.toHaveBeenCalled();
