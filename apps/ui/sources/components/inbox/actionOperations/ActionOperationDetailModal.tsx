@@ -8,6 +8,7 @@ import { isMachineSetupOperationActionIdV1 } from '@happier-dev/protocol/machine
 import type { TriageFailureSubjectV1 } from '@happier-dev/triage-protocol/v1';
 import { FailureInvestigationActions } from '@/components/inbox/detail/FailureInvestigationActions';
 import { SectionContentRow } from '@/components/ui/lists/SectionContentRow';
+import { CodeBlockView } from '@/components/ui/code/blocks/CodeBlockView';
 
 import type { CustomModalInjectedProps } from '@/modal';
 import { Text } from '@/components/ui/text/Text';
@@ -517,6 +518,11 @@ export const ActionOperationDetailModal = React.memo(
               title={detail.failure.reason}
               titleLines={0}
             />
+            {detail.failure.recoveryCommand ? (
+              <SectionContentRow>
+                <CodeBlockView code={detail.failure.recoveryCommand} wrap showCopyButton />
+              </SectionContentRow>
+            ) : null}
             {projectCommandRef?.kind === 'machineSetup' && projectCommandRef.operationId ? (
               <CountedDisclosureItem
                 testID="action-operation-setup-output"

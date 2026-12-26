@@ -55,6 +55,7 @@ export type ActionOperationDetailSummaryRow = Readonly<{
 export type ActionOperationDetailFailure = Readonly<{
     reason: string;
     technicalLines: readonly TechnicalDetailsLine[];
+    recoveryCommand?: string;
     recoveryAction?: ActionOperationDetailRecoveryAction;
 }>;
 
@@ -247,6 +248,7 @@ export function presentFailure(snapshot: ActionOperationSnapshot): ActionOperati
     const failure = settlement?.ok === false ? settlement : snapshot.error;
     const genericReason = t('inbox.actionOperations.failureGeneric');
     const { errorCode, error } = failure;
+    const recoveryCommand = errorCode === 'sandbox_unavailable' ? 'happier browser sandbox install' : undefined;
     const observedStepExit = readProjectCommandStepExitCode(snapshot);
     const pluginId = parseQualifiedPluginActionId(snapshot.actionId)?.pluginId;
     const own = pluginId ? resolvePluginOwnFailureText({ code: errorCode, message: error }, pluginId) : null;
@@ -259,7 +261,7 @@ export function presentFailure(snapshot: ActionOperationSnapshot): ActionOperati
         ? resolveActionExecutionFailureMessage({ ok: false, ...failure }, '') || null : null;
     const sentence = own ? own.reason : observedStepExit !== null
         ? t('localServices.actions.failure.exitCode', { code: String(observedStepExit) })
-        : scope ? genericReason : runFailure?.message ?? startRefusal ?? systemSentence ?? error;
+        : scope || recoveryCommand ? genericReason : runFailure?.message ?? startRefusal ?? systemSentence ?? error;
     const presented = presentActionFailureOutcome({ ...failure, requestId: failure.requestId ?? snapshot.requestId,
         ...(own ? { error: own.reason } : {}) }, scope, sentence);
     const reason = presented.reason || genericReason;
@@ -289,6 +291,7 @@ export function presentFailure(snapshot: ActionOperationSnapshot): ActionOperati
             : runFailure && error !== errorCode
                 ? [{ key: 'message', label: t('approvals.failureTechnicalLabels.reason'), value: error }, ...presented.technicalDetails]
                 : presented.technicalDetails,
+        ...(recoveryCommand ? { recoveryCommand } : {}),
         ...(recoveryAction ? { recoveryAction } : {}),
     };
 }

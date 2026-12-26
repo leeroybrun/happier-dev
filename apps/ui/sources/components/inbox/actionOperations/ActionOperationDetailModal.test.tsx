@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { act, createSessionFixture, flushHookEffects, pressTestInstanceAsync, standardCleanup } from '@/dev/testkit';
 import { renderAccountScreen as renderScreen } from '@/dev/testkit/render/renderAccountScreen';
+import { BROWSER_VIEW_OPEN_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIdsBrowser';
 import { DEPLOYMENT_BACKUP_RUN_ACTION_ID_V1 } from '@happier-dev/protocol/deployments/deploymentActionIdsV1';
 import { actionOperationStore } from '@/sync/domains/actionOperations/actionOperationStore';
 import { createAccountTokenForTests, createHomeGovernanceHarness, installHomeGovernanceBoundaries, waitForHomeGovernance } from '@/dev/testkit/harness/homeGovernanceHarness';
@@ -150,24 +151,23 @@ describe('ActionOperationDetailModal', () => {
         } finally { await screen.unmount(); }
     });
 
-    it('shows the whole failure reason an Inbox row cuts to one line, with no line cap (DESIGN.md truncation rule)', async () => {
-        const { presentFailure } = await import('./actionOperationDetailPresentation');
+    it('shows the full localized sandbox refusal and the recovery command on a failed Browser open', async () => {
         const serverId = 'browser-home';
         const snapshot = ActionOperationSnapshotV1Schema.parse({
-            version: 1, operationId: 'failed-browser-open', revision: 2, actionId: 'browser.open',
+            version: 1, operationId: 'failed-browser-open', revision: 2, actionId: BROWSER_VIEW_OPEN_ACTION_ID_V1,
             state: 'failed', scope: { accountId: 'account-1', machineId: 'machine-1' }, title: 'Open a page in the Browser',
             createdAt: 100, startedAt: 110, settledAt: 120, cancellation: 'unsupported',
-            error: { errorCode: 'browser_sandbox_unavailable', error: 'Managed Chromium sandbox is unavailable. '
+            error: { errorCode: 'sandbox_unavailable', error: 'Managed Chromium sandbox is unavailable. '
                 + 'Run happier browser sandbox install on this machine to allow use of the managed browser.' },
         });
         actionOperationStore.mergeSnapshots({ serverId, snapshots: [snapshot] });
-        const reason = presentFailure(snapshot)?.reason;
-        expect(reason).toBeTruthy();
         const screen = await renderScreen(<ActionOperationDetailModal serverId={serverId} operationId={snapshot.operationId} onClose={vi.fn()} />);
         try {
             const failure = screen.root.findAll(node => node.props?.testID === 'action-operation-failure' && 'titleLines' in node.props)[0];
-            expect(failure?.props.title).toBe(reason);
+            expect(failure?.props.title).toBe('browserShell.unavailable.sandboxUnavailable');
             expect(failure?.props.titleLines).toBe(0);
+            expect(screen.getTextContent()).toContain('happier browser sandbox install');
+            expect(screen.findByProps({ accessibilityLabel: 'common.copy' })).toBeTruthy();
         } finally { await screen.unmount(); }
     });
 
