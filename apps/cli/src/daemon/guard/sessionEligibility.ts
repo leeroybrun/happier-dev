@@ -92,9 +92,18 @@ export async function readCurrentSessionEligibility(input: Readonly<{
       if (!activity.eligible) return activity;
       const { readTrackedSessionRecovery } = await import('../sessionRegistry');
       const recovery = await readTrackedSessionRecovery(tracked);
-      if (!recovery?.conversationId) return unavailable;
+      if (!recovery) return unavailable;
       const session = await guest.readSession();
       if (!session || session.id !== sessionId || !access.isTrackedCurrent()) return unavailable;
+      let conversationId: string | null | undefined = recovery.conversationId;
+      if (!tracked.scopedSessionRequester?.start) {
+        const credentials = access.requesterBootstrap?.credentials;
+        if (!credentials || session.encryptionMode !== 'plain') return unavailable;
+        const metadata = tryDecryptSessionOwnerMetadataView({ credentials, accountEncryptionMode: 'plain', rawSession: session });
+        const { agentId } = resolveSessionMetadataAgentIdentity(metadata);
+        conversationId = agentId ? resolveVendorResumeIdFromSessionMetadata(agentId, metadata) : null;
+      }
+      if (!conversationId) return unavailable;
       const pending = readKnownPendingQueueState(session);
       if (!pending) return { eligible: false, reasons: [{ kind: 'activity_unknown' }] };
       if (pending.pendingCount > 0) return { eligible: false, reasons: [{ kind: 'working' }] };
@@ -102,7 +111,7 @@ export async function readCurrentSessionEligibility(input: Readonly<{
       const { buildSpawnSessionOptionsFromRespawnDescriptorV1 } = await import('../processSupervision/sessionRunnerRespawnDescriptor');
       const result = await evaluateSessionEligibility({ tracked, inventory: await readActivity(), draft,
         resume: { sessionId, options: { ...buildSpawnSessionOptionsFromRespawnDescriptorV1(recovery.respawn),
-          existingSessionId: sessionId, resume: recovery.conversationId } } });
+          existingSessionId: sessionId, resume: conversationId } } });
       return result.eligible ? { ...result, idleOnly: true } : result;
     }
     return await withTrackedSessionRpc(input.access, async (callRpc, access) => {

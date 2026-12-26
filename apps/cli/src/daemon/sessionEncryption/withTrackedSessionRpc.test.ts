@@ -79,7 +79,7 @@ it.each([
     }, crypto.mode === 'plain' ? { v: 2, encryptionMode: 'plain' } : { v: 2, encryptionMode: 'e2ee',
       encryptionKeyBase64: crypto.ctx.encryptionKey.toString('base64'), encryptionVariant: crypto.ctx.encryptionVariant });
     await writeSessionMarker({ trackingKey: tracked.trackingKey, pid: tracked.pid, happySessionId: sessionId, ...(mode === 'e2ee' ? { scopedSessionRequester } : {}),
-      respawn: { version: 1, directory: homeDir, resume: 'native-conversation' } });
+      respawn: { version: 1, directory: homeDir, ...(mode === 'e2ee' ? { resume: 'native-conversation' } : {}) } });
 
     let receipt: LegacyHostSessionSystemRecord | null = null;
     let hasDraft = true;
@@ -106,6 +106,10 @@ it.each([
         expect(runnerEnded).toBe(false);
         return { status: 200, data: { session: createSessionRecordFixture({
           id: sessionId, encryptionMode: mode, dataEncryptionKey: null, pendingCount: 0, pendingVersion: 1,
+          ...(mode === 'plain' ? { metadata: JSON.stringify({ machineId, path: homeDir, flavor: 'opencode',
+            runtimeDescriptorV1: { v: 1, agentId: 'opencode', agent: { backendMode: 'server', providerSessionId: 'native-conversation' } },
+            nativeResumeIdentityV1: { v: 1, vendorResumeId: 'native-conversation' },
+          }), metadataLayoutVersion: 0 } : {}),
         }), ...(mode === 'e2ee' ? { accessKey: { machineEnvelope: 'installation-envelope' },
           restrictedRuntimeAdmission: { v: 1 } } : {}) } };
       }
