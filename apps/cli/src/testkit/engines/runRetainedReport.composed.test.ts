@@ -10,6 +10,41 @@ import { createFixtureConversationOpener } from '@/testkit/backends/createFixtur
 import { withCodexEngine } from './codex';
 import { startRun } from './host';
 
+it.each([false, true])('keeps an autonomous report after the answer (failed: %s)', async failed => {
+    await withCodexEngine(async engine => {
+        const { vendor } = engine;
+        const run = await startRun(engine, 'Tell me when the tests are done');
+        try {
+            await vi.waitFor(() => expect(vendor.prompts).toHaveLength(1));
+            const report = 'The tests finished with one failure.';
+            const error = { message: 'You have hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' };
+            const reportTurn = 'autonomous-report';
+            await vendor.say('I will report back.');
+            await vendor.finishTurn();
+            expect(await run.outcome()).toMatchObject({ status: 'completed' });
+            expect(run.shown()).toContain('I will report back.');
+            await vendor.replay([
+                { method: 'turn/started', params: { threadId: '$conversation', turn: { id: reportTurn, status: 'inProgress' } } },
+                { method: 'item/agentMessage/delta', params: { threadId: '$conversation', turnId: reportTurn, itemId: 'report', delta: report } },
+                { method: 'turn/completed', params: { threadId: '$conversation', turn: { id: reportTurn,
+                    status: failed ? 'failed' : 'completed', ...(failed ? { error } : {}) } } },
+            ]);
+            await vi.waitFor(() => expect(run.readRun()).toMatchObject({
+                status: 'running', turnInFlight: false,
+                ...(failed ? { error: { code: 'usage_limit' } } : {}),
+            }));
+            const { runId } = run.readRun()!;
+            await vi.waitFor(async () => expect((await readRetainedExecutionRunRecord(runId))?.state.latestToolResult).toBe(report));
+            await run.send('Please investigate the failure');
+            await vi.waitFor(() => expect(vendor.prompts).toHaveLength(2));
+            expect(vendor.prompts[1]!.conversation).toBe(vendor.prompts[0]!.conversation);
+            await vendor.say('The failure is in the build step.');
+            await vendor.finishTurn();
+            expect(await run.outcome()).toMatchObject({ status: 'completed' });
+        } finally { await run.dispose(); }
+    });
+}, 60_000);
+
 it('keeps an autonomous report of a detached Run before taking another message', async () => {
     const home = mkdtempSync(join(tmpdir(), 'happier-run-report-'));
     vi.stubEnv('HAPPIER_HOME_DIR', home);

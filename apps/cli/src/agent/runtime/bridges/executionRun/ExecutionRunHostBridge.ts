@@ -1090,6 +1090,22 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
             onPublicStateUpdated: id => this.emitPublicStateUpdated(id),
           });
         },
+        onTurnFailed: async ({ failure, ...turn }) => {
+          const published = await publishExecutionRunTurn({
+            ...turn, runId, controller, runs: this.runs, controllers: this.controllers, diagnostic: failure.diagnostic,
+            profileCatalog: controller.profileCatalog ?? this.executionRunProfileCatalog,
+            parentProvider: this.parentProvider, sendAcp: this.sendAcp,
+          });
+          const current = this.runs.get(runId);
+          if (current?.status !== 'running' || !isExecutionRunControllerCurrent({ runId, controller, controllers: this.controllers })) return;
+          const error = projectExecutionRunError(createExecutionRunDiagnosticError(
+            failure.diagnostic, failure.emittedAtMs, current.backendId,
+          ), { runId });
+          const report = turn.rawText.trim();
+          this.runs.set(runId, { ...current, error,
+            ...(!published ? { summary: error.message, ...(report ? { latestToolResult: report } : {}) } : {}) });
+          this.emitPublicStateUpdated(runId);
+        },
       }) : undefined;
     return () => { detachedTurns?.dispose(); unsubscribeRuntimeEvents?.(); occurrence.dispose(); };
   }
