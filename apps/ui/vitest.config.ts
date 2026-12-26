@@ -16,6 +16,8 @@ import {
     readHostWorkspacePackageSpecs,
 } from '../../scripts/testing/vitestWorkspacePackageResolution'
 
+export const GESTURE_WEB_INTEGRATION_INCLUDE_GLOB = 'sources/**/*.gestureWeb.real.integration.test.tsx';
+
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const packageRoot = fileURLToPath(new URL('.', import.meta.url));
 const nativePlatform = process.env.HAPPIER_UI_TEST_NATIVE_PLATFORM;

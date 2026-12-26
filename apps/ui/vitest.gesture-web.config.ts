@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { mergeConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
-import base from './vitest.config';
+import base, { GESTURE_WEB_INTEGRATION_INCLUDE_GLOB } from './vitest.config';
 
 const requirePackageDependency = createRequire(new URL('./package.json', import.meta.url));
 
@@ -24,6 +24,6 @@ const config = mergeConfig(base, {
 });
 
 // Vite merges arrays, so replace (rather than append to) the ordinary suite inventory.
-config.test!.include = ['sources/**/*.gestureWeb.real.integration.test.tsx'];
+config.test!.include = [GESTURE_WEB_INTEGRATION_INCLUDE_GLOB];
 config.test!.exclude = [];
 export default config;

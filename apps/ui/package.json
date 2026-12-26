@@ -43,7 +43,7 @@
     "test:web-cli-common-boundary": "../stack/bin/hstack-exec --script=test:web-cli-common-boundary:local",
     "test:web-cli-common-boundary:local": "node --test ./scripts/webCliCommonBoundary.test.mjs",
     "test:integration": "../stack/bin/hstack-exec --script=test:integration:local",
-    "test:integration:local": "vitest run --config vitest.integration.config.ts && pnpm --silent run test:integration:legend-native:local && pnpm --silent run test:integration:legend-fabric:local",
+    "test:integration:local": "vitest run --config vitest.integration.config.ts && pnpm --silent run test:integration:legend-native:local && pnpm --silent run test:integration:legend-fabric:local && vitest run --config vitest.gesture-web.config.ts",
     "test:integration:legend-fabric": "../stack/bin/hstack-exec --script=test:integration:legend-fabric:local",
     "test:integration:legend-fabric:local": "vitest run --config vitest.legend-fabric.config.ts",
     "test:integration:legend-native": "../stack/bin/hstack-exec --script=test:integration:legend-native:local",

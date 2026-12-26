@@ -4,7 +4,7 @@ import { dirname, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tsconfigPaths from 'vite-tsconfig-paths';
 
-import baseConfig from './vitest.config';
+import baseConfig, { GESTURE_WEB_INTEGRATION_INCLUDE_GLOB } from './vitest.config';
 import { serverWorkspacePackageSourcesPlugin } from '../server/vitestWorkspacePackageResolution';
 import { resolveVitestFeatureTestExcludeGlobs } from '../../scripts/testing/featureTestGating';
 
@@ -112,6 +112,8 @@ export default defineConfig({
             // and fails in `commitLayoutEffects` with `target.addEventListener is not a function` -
             // a resolution error wearing a red badge.
             NATIVE_LEGEND_INTEGRATION_INCLUDE_GLOB,
+            // The real web recognizer needs the jsdom and platform aliases in the gesture lane.
+            GESTURE_WEB_INTEGRATION_INCLUDE_GLOB,
             // Its dedicated lane prepares the real daemon's native launch prerequisites.
             'sources/sync/ops/actions/ownFullCloudBotCopyE2ee.composed.real.integration.test.ts',
         ],

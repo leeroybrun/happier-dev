@@ -13,6 +13,7 @@ afterEach(async () => {
     await act(async () => root?.unmount());
     container?.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
 });
 
 // jsdom has no layout or pointer capture. Keep the shipped web recognizers and
@@ -53,6 +54,20 @@ describe('Media stage real web touch recognizers', () => {
         // Browsers compute the initial independent scale as "none"; jsdom
         // otherwise returns an empty string, which the recognizer parses as NaN.
         (target as HTMLElement).style.scale = 'none';
+        // The untransformed detector uses identity geometry. jsdom has neither
+        // geometry constructor used by the browser recognizer.
+        vi.stubGlobal('DOMPoint', class {
+            constructor(readonly x: number, readonly y: number) {}
+        });
+        vi.stubGlobal('DOMMatrix', class {
+            constructor(transform?: string) {
+                if (transform) throw new Error('The test viewport must be untransformed');
+            }
+
+            inverse() { return this; }
+
+            transformPoint(point: { x: number; y: number }) { return point; }
+        });
         const fit = current!.scale.value;
         await act(async () => {
             touch(target, 'pointerdown', 1, 145, 300);
