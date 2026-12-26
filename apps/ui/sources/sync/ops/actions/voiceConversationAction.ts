@@ -195,7 +195,7 @@ export async function executeVoiceConversationAction(
     const parsed = VoiceConversationActionInputSchemas[actionId].safeParse(input);
     const requested = parsed.success && 'target' in parsed.data ? parsed.data.target : undefined;
     // What to watch is not where a call starts.
-    const current = await readConversation(!requested || requested.kind === 'run' || requested.kind === 'marked_region' || 'sessionId' in requested
+    const current = await readConversation(!requested || requested.kind === 'run' || requested.kind === 'marked_region' || requested.kind === 'browser' || 'sessionId' in requested
         ? undefined : requested, deps.presentUser);
     const unavailable = (code: string) => ({ status: 'unavailable' as const, code, voice: current.voice,
         ...(actionId === 'ui.voice_global.setup.microphone.permission.request' ? { permission: 'unknown' as const } : {}) });

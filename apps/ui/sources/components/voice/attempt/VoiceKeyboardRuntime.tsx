@@ -49,7 +49,7 @@ function PrimaryVoiceKeyboardControls({ enabled }: Readonly<{ enabled: boolean }
                     if (phase === 'press' && !held && (available || latest.canStop)) held = latest.beginHoldToTalk();
                     else if (phase === 'release' || phase === 'cancel') finishHold(phase);
                 } else if (request.actionIdentifier === DESKTOP_VOICE_TOGGLE && (available || latest.canStop)) {
-                    fireAndForget(latest.onToggle(), { tag: 'VoiceKeyboardRuntime.toggle' });
+                    fireAndForget(Promise.resolve(latest.onToggle()), { tag: 'VoiceKeyboardRuntime.toggle' });
                 }
                 return;
             }

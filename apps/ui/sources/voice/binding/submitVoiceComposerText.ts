@@ -4,6 +4,7 @@ import { noteVoiceTurnTyped } from '@/components/voice/surface/voiceActivityFeed
 import { getVoiceAdapterRegistry } from '@/voice/session/voiceAdapterRegistry';
 import { getVoiceSessionAttemptId } from '@/voice/session/voiceSessionStore';
 import { resolveVoiceMachineErrorTranslationKey } from '@/voice/runtime/machine/voiceMachineErrorCopy';
+import { translateVoiceReadiness } from '@/voice/settings/panels/voiceProviderReadinessPresentation';
 
 import { sendVoiceSessionComposerText } from './sendVoiceSessionComposerText';
 
@@ -38,7 +39,7 @@ export async function submitVoiceComposerText(input: Readonly<{
     if (!sent.ok) {
         if (sent.reason === 'visual_turn_refused') {
             return { status: 'rejected', errorCode: sent.errorCode, ...(sent.errorCode === 'tool_cancelled' ? {}
-                : { message: t(resolveVoiceMachineErrorTranslationKey('provider_error', sent.errorCode)) }) };
+                : { message: translateVoiceReadiness(resolveVoiceMachineErrorTranslationKey('provider_error', sent.errorCode)) }) };
         }
         return { status: 'rejected', message: sent.reason === 'send_failed' && sent.message
             ? sent.message : t('errors.voiceServiceUnavailable') };

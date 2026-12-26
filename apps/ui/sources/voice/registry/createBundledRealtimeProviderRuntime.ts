@@ -37,6 +37,7 @@ import { ensureInterruptionWordSegmentationAvailable } from '@/voice/runtime/inp
 import { createWebVadController } from '@/voice/runtime/input/WebVadController';
 import { resolveVoiceMachineErrorKind } from '@/voice/runtime/machine/voiceMachineError';
 import { resolveVoiceMachineErrorTranslationKey } from '@/voice/runtime/machine/voiceMachineErrorCopy';
+import { translateVoiceReadiness } from '@/voice/settings/panels/voiceProviderReadinessPresentation';
 import { speakDeviceText } from '@/voice/local/speakDeviceText';
 import { VOICE_RUNTIME_CONFIG_DEFAULTS } from '@/voice/runtime/voiceRuntimeConfigDefaults';
 import { markVoiceConversationAssistantTurnInterrupted } from '@/voice/transcript/voiceTurnInterruption';
@@ -967,7 +968,7 @@ export function createBundledRealtimeProviderRuntime(
           attemptId,
         );
         if (code === HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE) {
-          fireAndForget(speakDeviceText(t(resolveVoiceMachineErrorTranslationKey(kind, code)), undefined, {
+          fireAndForget(speakDeviceText(translateVoiceReadiness(resolveVoiceMachineErrorTranslationKey(kind, code)), undefined, {
             isCurrent: () => !disposed && isCurrentGeneration(),
           }), { tag: 'VoiceConversation.hostedProviderUnavailable' });
         }
