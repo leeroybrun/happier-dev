@@ -354,7 +354,7 @@ export function SaveDatabaseForTeam({ target }: Readonly<{
     {!presenting ? null : <Stack gap="medium">
     {sharedNames ? <Text value={t('plugins.database.connect.sharedWith', 'Shared with {teams}', { teams: sharedNames })} /> : null}
     {stopUnfinished ? <Text tone="warning" value={t('plugins.database.failure.database_team_login_not_disabled',
-      'The Team’s read-only login still works in the database. Stop sharing again once the database is reachable.')} /> : null}
+      'The Team’s read-only login still works in the database. Stop sharing again once the database is reachable and your login may change roles.')} /> : null}
     {canShare ? <><TeamField teams={choices} value={teamId} onChange={setTeamId} />
     {/* The database itself limits the Team to reading; sharing the owner's own login stays the explicit alternative. */}
     {shared?.readOnly ? null : <SelectionTiles testID="database-team-login" density="compact" maximumColumns={2} minimumTileWidth={220}
@@ -402,23 +402,26 @@ function TeamLoginRetirement({ sharedSecretRef, stillAccepted = false, removed, 
 }>) {
   const t = usePluginTranslation();
   const host = usePluginHostApi();
-  return <Stack gap="small" align="flex-start">
+  return <Stack gap="small">
     {removed ? <Text tone="warning" value={t('plugins.database.connect.removedLoginWorks',
       'The connection is removed, but the Team’s read-only login still works in the database.')} /> : null}
     {removed?.statement ? <>
       <Text value={t('plugins.database.connect.endLoginStatement', 'To end it, run this in the database with a login that may change roles:')} />
-      <CodeBlock code={removed.statement} language="sql" copyLabel={t('plugins.database.connect.copyStatement', 'Copy statement')} />
+      <CodeBlock code={removed.statement} language="sql" wrap copyLabel={t('plugins.database.connect.copyStatement', 'Copy statement')} />
     </> : null}
     {stillAccepted ? <Text variant="meta" tone="warning"
       value={t('plugins.database.failure.database_team_login_not_disabled',
-        'The Team’s read-only login still works in the database. Stop sharing again once the database is reachable.')} /> : null}
-    <Text variant="meta" tone="secondary"
-      value={t('plugins.database.connect.retireTeamLogin', 'Delete the Team’s read-only login in Saved Secrets to retire it.')} />
-    <Button variant="plain" size="small" title={t('plugins.database.connect.openSavedSecret', 'Open Saved Secret')}
-      onPress={async () => {
-        try { await host.openResource({ kind: 'saved_secret', ref: sharedSecretRef }); }
-        catch (error) { onFailure(projectPluginActionRejectionV1(error, t)); }
-      }} />
+        'The Team’s read-only login still works in the database. Stop sharing again once the database is reachable and your login may change roles.')} /> : null}
+    <Text variant="meta" tone="secondary" value={removed
+      ? t('plugins.database.connect.deleteTeamLoginCopy', 'The Team keeps a copy of this login until you delete it in Saved Secrets.')
+      : t('plugins.database.connect.retireTeamLogin', 'Delete the Team’s read-only login in Saved Secrets to retire it.')} />
+    <Stack align="flex-start">
+      <Button variant="plain" size="small" title={t('plugins.database.connect.openSavedSecret', 'Open Saved Secret')}
+        onPress={async () => {
+          try { await host.openResource({ kind: 'saved_secret', ref: sharedSecretRef }); }
+          catch (error) { onFailure(projectPluginActionRejectionV1(error, t)); }
+        }} />
+    </Stack>
   </Stack>;
 }
 

@@ -3233,7 +3233,7 @@ describe('Database workbench surfaces', () => {
       leftLogin = true;
       await fixture.press(await fixture.getByRole('button', { name: 'Share with Team' }));
       await settle();
-      expect(await fixture.getByText('The Team’s read-only login still works in the database. Stop sharing again once the database is reachable.')).toBeTruthy();
+      expect(await fixture.getByText('The Team’s read-only login still works in the database. Stop sharing again once the database is reachable and your login may change roles.')).toBeTruthy();
       expect(await fixture.queryByRole('button', { name: 'Team' })).toBeUndefined();
       expect(control.presentation('Stop sharing with Team')).toBeTruthy();
       await fixture.press(await fixture.getByRole('button', { name: 'Cancel' }));
@@ -3282,6 +3282,8 @@ describe('Database workbench surfaces', () => {
       expect(sheet).toContain(statement);
       // The connection is gone, so it can't stop sharing again.
       expect(sheet).not.toContain('Stop sharing again');
+      // Deleting the Saved Secret alone doesn't end the login in the database.
+      expect(sheet).not.toContain('to retire it');
     } finally { await fixture.dispose(); }
   });
 
