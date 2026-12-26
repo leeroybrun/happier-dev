@@ -355,9 +355,10 @@ function resolveSessionEncryptionContext(
 export function tryDecryptSessionMetadata(params: Readonly<{
   credentials: StoredCredentials;
   rawSession: SessionMetadataSource;
+  ctx?: SessionEncryptionContext;
   predecessorHistory?: RecoverySelectedResealHistory;
 }>): Record<string, unknown> | null {
-  return readSessionMetadataContent(params).metadata;
+  return readSessionMetadataContent({ ...params, ...(params.ctx ? { resolved: { ctx: params.ctx } } : {}) }).metadata;
 }
 
 function readSessionMetadataContent(params: Readonly<{

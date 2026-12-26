@@ -31,11 +31,6 @@ function readHydratedSourceTitleText(value: unknown): string | null {
   return typeof title === 'string' && title.trim().length > 0 ? title.trim() : null;
 }
 
-function readHydratedSourceAgentTargetKey(value: unknown): string | null {
-  const key = (value as { sourceAgentTargetKey?: unknown } | null)?.sourceAgentTargetKey;
-  return typeof key === 'string' && key.length > 0 ? key : null;
-}
-
 function readHydratedLastUserDialogItem(value: unknown): HappierReplayDialogItem | null {
   const item = (value as { lastUserDialogItem?: unknown } | null)?.lastUserDialogItem;
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
@@ -278,7 +273,7 @@ export async function resolveReplaySeedDraft(params: Readonly<{
         const generated = await (params.deps?.runReplaySummaryForDialog ?? runReplaySummaryForDialog)({
           parentSessionId: sourceSessionId,
           choice: params.summaryRunner ?? null,
-          sessionAgentTargetKey: readHydratedSourceAgentTargetKey(hydrated),
+          sessionAgentTargetKey: hydrated.sourceAgentTargetKey,
           dialog: hydrated.dialog,
           ...params.summaryExecution,
         });

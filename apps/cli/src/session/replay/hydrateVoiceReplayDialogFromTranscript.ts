@@ -1,4 +1,5 @@
 import { normalizeVoiceAgentTurnTranscriptText, type HappierReplayDialogItem } from '@happier-dev/agents';
+import type { BackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { SessionSynopsisV1Schema } from '@happier-dev/protocol/messages/structured/sessionSynopsisV1';
 import { VoiceAgentTurnV1Schema } from '@happier-dev/protocol/messages/structured/voiceAgentTurnV1';
 
@@ -14,10 +15,13 @@ import { fetchLatestMemorySynopsisSystemRecord } from '@/session/systemRecords/m
 import {
   resolveSessionEncryptionContextFromCredentials,
   resolveSessionStoredContentEncryptionMode,
+  tryDecryptSessionMetadata,
   type SessionEncryptionContext,
   type SessionStoredContentCryptoContext,
   type SessionStoredContentEncryptionMode,
 } from '@/session/transport/encryption/sessionEncryptionContext';
+
+import { readReplaySourceAgentTargetKey } from './readReplaySourceAgentTargetKey';
 
 function truncateReplayText(text: string, maxTextChars?: number): string {
   const normalizedMax =
@@ -54,7 +58,13 @@ export async function hydrateVoiceReplayDialogFromTranscript(params: Readonly<{
   transcriptEpoch: number;
   limit: number;
   maxTextChars?: number;
-}>): Promise<{ dialog: HappierReplayDialogItem[]; sourceCutoffSeqInclusive: number; synopsisText?: string | null; historyIncomplete: boolean } | null> {
+}>): Promise<{
+  dialog: HappierReplayDialogItem[];
+  sourceCutoffSeqInclusive: number;
+  sourceAgentTargetKey: BackendTargetKeyV2 | null;
+  synopsisText?: string | null;
+  historyIncomplete: boolean;
+} | null> {
   const serverUrl = resolveServerHttpBaseUrl();
   const serverFeaturesSnapshot = await readServerFeaturesSnapshotForRead({ serverUrl });
   const session = await fetchSessionById({
@@ -85,6 +95,11 @@ export async function hydrateVoiceReplayDialogFromTranscript(params: Readonly<{
   const ctx = resolveSessionEncryptionContextFromCredentials(params.credentials, session as any);
   const encryptionMode = resolveSessionStoredContentEncryptionMode(session as any);
   if (encryptionMode === 'e2ee' && !ctx) return null;
+  const sourceAgentTargetKey = readReplaySourceAgentTargetKey(tryDecryptSessionMetadata({
+    credentials: params.credentials,
+    rawSession: session,
+    ...(ctx ? { ctx } : {}),
+  }));
   // The established mode travels with the key, so the canonical opener can refuse a
   // row stored in the wrong envelope kind instead of replaying it as Voice context.
   const crypto: SessionStoredContentCryptoContext = encryptionMode === 'e2ee' && ctx
@@ -97,6 +112,7 @@ export async function hydrateVoiceReplayDialogFromTranscript(params: Readonly<{
       dialog: [],
       historyIncomplete,
       sourceCutoffSeqInclusive: sessionSeq,
+      sourceAgentTargetKey,
       synopsisText: await tryHydrateSynopsisFromSystemRecord({
         credentials: params.credentials,
         sessionId: params.previousSessionId,
@@ -175,6 +191,7 @@ export async function hydrateVoiceReplayDialogFromTranscript(params: Readonly<{
     dialog,
     historyIncomplete,
     sourceCutoffSeqInclusive: sessionSeq,
+    sourceAgentTargetKey,
     synopsisText: synopsisFromSystemRecord ?? (typeof bestSynopsis?.synopsis === 'string' && bestSynopsis.synopsis.trim().length > 0
       ? bestSynopsis.synopsis.trim()
       : null),

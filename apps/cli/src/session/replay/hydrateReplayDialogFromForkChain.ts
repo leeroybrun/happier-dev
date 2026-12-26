@@ -3,6 +3,7 @@ import type { StoredCredentials } from '@/persistence';
 import type { ResourceDataKeyHistory } from '@/api/encryption/resourceDataKey';
 
 import { measureHappierReplayDialogLineChars } from '@happier-dev/agents';
+import type { BackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { findSessionRollbackRange, readSessionRollbackRangesV1FromMetadata, selectRollbackRangesInheritedByFork } from '@happier-dev/protocol/sessions/metadata/sessionRollbackRangesV1';
 
 import { isAuthenticationError } from '@/api/client/httpStatusError';
@@ -22,6 +23,7 @@ import type { HappierReplayDialogItem } from './types';
 import { fetchEncryptedTranscriptMessagesPage } from './fetchEncryptedTranscriptMessages';
 import { decryptTranscriptReplaySlice } from './decryptTranscriptReplaySlice';
 import { fetchForkTranscriptSegments, type OpenedReplaySession } from './fetchForkTranscriptSegments';
+import { readReplaySourceAgentTargetKey } from './readReplaySourceAgentTargetKey';
 
 export const DEFAULT_REPLAY_FORK_CHAIN_MAX_DEPTH = 10;
 
@@ -287,6 +289,7 @@ export async function hydrateReplayDialogFromForkChain(params: Readonly<{
   lastUserDialogItem: HappierReplayDialogItem | null;
   /** The starting Session's `metadata.summary.text`, when it has one. */
   sourceTitleText: string | null;
+  sourceAgentTargetKey: BackendTargetKeyV2 | null;
 } | null> {
   const maxDepth =
     typeof params.maxDepth === 'number' && Number.isFinite(params.maxDepth)
@@ -696,6 +699,7 @@ export async function hydrateReplayDialogFromForkChain(params: Readonly<{
     reachedSourceStart: chainTerminatedNaturally && everySegmentExhausted && !stoppedOnBound,
     lastUserDialogItem,
     sourceTitleText,
+    sourceAgentTargetKey: readReplaySourceAgentTargetKey(startingMetadata),
     referencedSessionMediaWorkspacePaths: [...referencedSessionMediaWorkspacePaths].sort((left, right) => left.localeCompare(right)),
   };
 }

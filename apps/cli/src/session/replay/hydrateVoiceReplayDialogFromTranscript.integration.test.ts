@@ -18,7 +18,7 @@ type PlainTranscriptRow = Readonly<{
   };
 }>;
 
-function createPlainSessionRow(sessionId: string, seq: number) {
+function createPlainSessionRow(sessionId: string, seq: number, metadata: { flavor: string; path: string }) {
   return {
     id: sessionId,
     seq,
@@ -28,7 +28,7 @@ function createPlainSessionRow(sessionId: string, seq: number) {
     activeAt: 0,
     archivedAt: null,
     encryptionMode: 'plain',
-    metadata: JSON.stringify({ flavor: 'voice', path: '/tmp' }),
+    metadata: JSON.stringify(metadata),
     metadataVersion: 0,
     agentState: null,
     agentStateVersion: 0,
@@ -104,10 +104,11 @@ function createLegacySynopsisRow(params: Readonly<{
 describe('hydrateVoiceReplayDialogFromTranscript (integration)', () => {
   let server: Server | null = null;
   let happyHomeDir = '';
-  let envScope = createEnvKeyScope(['HAPPIER_SERVER_URL', 'HAPPIER_WEBAPP_URL', 'HAPPIER_HOME_DIR']);
+  const envKeys = ['HAPPIER_SERVER_URL', 'HAPPIER_WEBAPP_URL', 'HAPPIER_HOME_DIR', 'HAPPIER_FEATURE_EXECUTION_RUNS__ENABLED'];
+  let envScope = createEnvKeyScope(envKeys);
 
   beforeEach(async () => {
-    envScope = createEnvKeyScope(['HAPPIER_SERVER_URL', 'HAPPIER_WEBAPP_URL', 'HAPPIER_HOME_DIR']);
+    envScope = createEnvKeyScope(envKeys);
     happyHomeDir = await createTempDir('happier-cli-voice-replay-hydrate-');
   });
 
@@ -128,7 +129,7 @@ describe('hydrateVoiceReplayDialogFromTranscript (integration)', () => {
     reloadConfiguration();
   });
 
-  async function serveAndHydrate(params: Readonly<{
+  async function serveVoiceReplaySource(params: Readonly<{
     sessionId: string;
     rows: readonly PlainTranscriptRow[];
     systemRecordStatus?: number;
@@ -136,15 +137,17 @@ describe('hydrateVoiceReplayDialogFromTranscript (integration)', () => {
     onSystemRecordRequest?: () => void;
     encryptionMode?: 'plain' | 'e2ee';
     teamReader?: boolean;
+    sourceAgent?: string;
   }>) {
     const secret = new Uint8Array(32).fill(1);
     const sessionKey = new Uint8Array(32).fill(23);
     const encrypted = params.encryptionMode === 'e2ee';
+    const metadata = { flavor: params.sourceAgent ?? 'voice', path: '/tmp' };
     const sessionRow = {
-      ...createPlainSessionRow(params.sessionId, params.rows.length),
+      ...createPlainSessionRow(params.sessionId, params.rows.length, metadata),
       ...(encrypted ? {
         encryptionMode: 'e2ee',
-        metadata: encodeBase64(encrypt(sessionKey, 'dataKey', { flavor: 'voice', path: '/tmp' })),
+        metadata: encodeBase64(encrypt(sessionKey, 'dataKey', metadata)),
         dataEncryptionKey: encodeBase64(sealEncryptedDataKeyEnvelopeV1({
           purpose: 'session',
           suite: 'legacy',
@@ -253,9 +256,14 @@ describe('hydrateVoiceReplayDialogFromTranscript (integration)', () => {
     const { reloadConfiguration } = await import('@/configuration');
     reloadConfiguration();
 
+    return { token: 't', encryption: { type: 'legacy' as const, secret } };
+  }
+
+  async function serveAndHydrate(params: Parameters<typeof serveVoiceReplaySource>[0]) {
+    const credentials = await serveVoiceReplaySource(params);
     const { hydrateVoiceReplayDialogFromTranscript } = await import('./hydrateVoiceReplayDialogFromTranscript');
     return hydrateVoiceReplayDialogFromTranscript({
-      credentials: { token: 't', encryption: { type: 'legacy', secret } },
+      credentials,
       previousSessionId: params.sessionId,
       transcriptEpoch: 7,
       limit: 50,
@@ -302,6 +310,50 @@ describe('hydrateVoiceReplayDialogFromTranscript (integration)', () => {
 
     expect(result).not.toBeNull();
     expect(result?.synopsisText).toBe('SYSTEM_RECORD_SYNOPSIS');
+  });
+
+  it.each(['plain', 'e2ee'] as const)('uses the %s Voice Session Agent on an Auto summary cost tie', async (encryptionMode) => {
+    const sessionId = 'voice-summary-source';
+    const sourceAgent = 'test.replay/z-source';
+    const sourceModel = { agentTargetKey: `agent:${sourceAgent}`, providerConnectionId: null, modelId: 'balanced' };
+    envScope.patch({ HAPPIER_FEATURE_EXECUTION_RUNS__ENABLED: '1' });
+    const credentials = await serveVoiceReplaySource({
+      sessionId,
+      encryptionMode,
+      sourceAgent,
+      rows: [createVoiceTurnRow({
+        seq: 1,
+        createdAt: 1000,
+        role: 'user',
+        transcriptText: { type: 'text', text: 'Continue the plan' },
+        turnRole: 'user',
+      })],
+    });
+    const { resolveReplaySeedDraft } = await import('./resolveReplaySeedDraft');
+    const started: unknown[] = [];
+    const result = await resolveReplaySeedDraft({
+      credentials,
+      cwd: '/tmp',
+      source: { kind: 'voice_session.v1', previousSessionId: sessionId, transcriptEpoch: 7 },
+      strategy: 'summary_plus_recent',
+      recentMessagesCount: 2,
+      maxSeedChars: 4_000,
+      candidateLimit: 50,
+      summaryRunner: { v: 1, mode: 'auto', permissionMode: 'no_tools' },
+      summaryExecution: { deps: {
+        readCandidates: async () => ({ unavailableAgents: [], candidates: [
+          { modelSelection: { ...sourceModel, agentTargetKey: 'agent:test.replay/a-default' }, title: 'Default', costTier: 'low', noTools: true },
+          { modelSelection: sourceModel, title: 'Source', costTier: 'low', noTools: true },
+        ] }),
+        executeStart: async (request) => {
+          started.push(request);
+          return { ok: true, result: { runId: 'replay-summary', wait: { ok: true, status: 'succeeded', result: { latestToolResult: 'Continue the plan' } } } };
+        },
+      } },
+    });
+
+    expect(result).toMatchObject({ status: 'seeded', summaryText: 'Continue the plan' });
+    expect(started).toEqual([expect.objectContaining({ modelSelection: sourceModel })]);
   });
 
   it('falls back to transcript synopsis when optional memory synopsis lookup is unauthorized', async () => {

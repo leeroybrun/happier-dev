@@ -1027,7 +1027,7 @@ describe('hydrateReplayDialogFromForkChain (integration)', () => {
       if (/^\/v2\/sessions\/sess_empty_source$/u.test(url.pathname)) {
         res.statusCode = 200;
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ session: EMPTY_SOURCE_SESSION }));
+        res.end(JSON.stringify({ session: { ...EMPTY_SOURCE_SESSION, metadata: JSON.stringify({ flavor: 'test.replay/z-source', path: '/tmp' }) } }));
         return;
       }
       if (url.pathname === '/v1/sessions/sess_empty_source/messages') {
@@ -1043,6 +1043,7 @@ describe('hydrateReplayDialogFromForkChain (integration)', () => {
 
     expect(result).not.toBeNull();
     expect(result?.dialog).toEqual([]);
+    expect(result?.sourceAgentTargetKey).toBe('agent:test.replay/z-source');
   });
 
   /**
@@ -1146,7 +1147,7 @@ describe('hydrateReplayDialogFromForkChain (integration)', () => {
       id: 'sess_legacy_e2ee',
       seq: 1,
       encryptionMode: 'e2ee',
-      metadata: encodeBase64(encrypt(contentKey, variant, { flavor: 'claude', path: '/tmp' })),
+      metadata: encodeBase64(encrypt(contentKey, variant, { flavor: 'test.replay/z-source', path: '/tmp' })),
       dataEncryptionKey: variant === 'legacy' ? null : encodeBase64(sealEncryptedDataKeyEnvelopeV1({
         purpose: 'session',
         suite: 'legacy',
@@ -1190,6 +1191,7 @@ describe('hydrateReplayDialogFromForkChain (integration)', () => {
 
     expect(result).not.toBeNull();
     expect(result?.dialog.map((item) => item.text)).toEqual(['RECOVERY_DEVICE_TURN']);
+    expect(result?.sourceAgentTargetKey).toBe('agent:test.replay/z-source');
     // Opening the segment with the wrong key would skip the row and still
     // return an empty-but-successful hydration, so the seed would claim a
     // completeness it never had.
