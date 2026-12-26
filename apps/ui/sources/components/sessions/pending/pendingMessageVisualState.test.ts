@@ -181,6 +181,7 @@ describe('getPendingMessageVisualState', () => {
 
     it.each([
         [{ runtimeReachable: false }, 'waiting_for_runtime'],
+        [{ runtimeReachable: true, computerUnreachable: true }, 'waiting_for_runtime'],
         [{ runtimeReachable: true, hasEarlierRow: true, foregroundState: 'ready' }, 'waiting_for_predecessor'],
         [{ runtimeReachable: true, hasEarlierRow: true, hasBlockedEarlierRow: true, foregroundState: 'ready' }, 'waiting_for_blocked_predecessor'],
         [{ runtimeReachable: true, foregroundState: 'active_unsteerable' }, 'waiting_for_foreground_turn'],

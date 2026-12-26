@@ -46,6 +46,8 @@ import { createPresentUserSessionAccessAuthentication } from "@/app/session/acce
 import { readSessionAccessAuthenticationFromRequest } from "@/app/session/access/sessionAccessAuthentication";
 import { readStoredSessionInputAdmissionReceipt } from '@/app/session/messages/sessionInputAdmission';
 import { API_TOKEN_FULL_GRANT_V1 } from '@happier-dev/protocol/auth/apiTokenGrant';
+import { ACCEPTED_PENDING_SETTLEMENT_EVENT_V1 } from '@happier-dev/protocol/sessions/pending/acceptedPendingSettlementV1';
+import { SESSION_RUNTIME_ACTIVITY_SNAPSHOT_EVENT } from '@happier-dev/protocol/sessions/runtime/activity/transport';
 import {
     blockPendingDelivery,
     deletePendingMessage as deletePendingMessageWithAuthentication,
@@ -9316,6 +9318,63 @@ describe("pendingMessageService (shared sessions)", () => {
             pending: [{ localId: 'after-the-crash', status: 'queued' }] });
         expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ active: true,
             pendingActivationRequestId: armed ? 'after-the-crash' : null, pendingActivationStatus: armed ? 'waiting' : null });
+    });
+
+    it.each(["after_foreground_ready", "after_runtime_idle"] as const)(
+        "drains two messages in order when the living runner reconnects (%s)", async deliveryTiming => {
+        const owner = await createAccount("pending-reconnect-owner");
+        const session = await createSession(owner.id);
+        const makeSocket = () => createAuthenticatedFakeSocket({ id: randomUUID(), data: { userId: owner.id, authTokenKind: "account" } });
+        const oldSocket = makeSocket();
+        const { machineId, presence } = await createCurrentPendingPublisher({ accountId: owner.id, sessionId: session.id, socket: oldSocket });
+        await db.machine.update({ where: { id: machineId }, data: { installationId: `install-${machineId}`,
+            operationProtocolCapabilities: { sessionInputAdmission: { protocolVersions: [1] } }, operationProtocolCapabilitiesRevision: 1 } });
+        const binding = { accountId: owner.id, machineId, sessionId: session.id };
+        const request = { sessionId: session.id, mutationId: "living-runner-idle", snapshot: { state: "idle", activeCount: 0 } };
+        const emit = async (socket: ReturnType<typeof makeSocket>, event: string, payload: unknown) => {
+            const reply = vi.fn();
+            await getSocketHandler(socket, event)(payload, reply);
+            expect(reply).toHaveBeenCalledTimes(1);
+            return reply.mock.calls[0]?.[0];
+        };
+        const connect = async (socket: ReturnType<typeof makeSocket>) => {
+            sessionUpdateHandler(owner.id, socket as unknown as Parameters<typeof sessionUpdateHandler>[1], {
+                connectionType: "session-scoped", socket, userId: owner.id, sessionId: session.id, machineId,
+            } as unknown as Parameters<typeof sessionUpdateHandler>[2], { presence, binding });
+            const ack = await emit(socket, SESSION_RUNTIME_ACTIVITY_SNAPSHOT_EVENT, request);
+            expect(ack).toMatchObject({ sessionId: session.id, mutationId: request.mutationId });
+            expect(["applied", "unchanged"]).toContain(ack.status);
+        };
+        await connect(oldSocket);
+        await presence.forgetDisconnectedPublisher({ socket: oldSocket });
+        await withAuthenticatedTestApp(sessionPendingRoutes, async app => {
+            for (const localId of ["first-offline", "second-offline"]) {
+                const sent = await app.inject({ method: "POST", url: `/v2/sessions/${session.id}/pending`,
+                    headers: { "x-test-user-id": owner.id }, payload: { localId, targetMachineId: machineId, messageRole: "user",
+                        requestedAction: { v: 1, kind: "enqueue" }, ciphertext: localId } });
+                expect(sent.statusCode, sent.body).toBe(200);
+            }
+        });
+        const readStart = () => db.session.findUniqueOrThrow({ where: { id: session.id },
+            select: { active: true, pendingActivationRequestId: true, pendingActivationStatus: true } });
+        expect(await readStart()).toEqual({ active: true, pendingActivationRequestId: "second-offline", pendingActivationStatus: "waiting" });
+
+        const take = (socket: ReturnType<typeof makeSocket>) => emit(socket, "pending-materialize-next", {
+            sid: session.id, deliveryState: "provider", deliveryTiming, foregroundState: "ready",
+        });
+        const runner = makeSocket();
+        await connect(runner);
+        expect(await take(oldSocket)).toEqual({ ok: false, error: "forbidden" });
+        for (const localId of ["first-offline", "second-offline"]) {
+            expect(await take(runner)).toMatchObject({ ok: true, didMaterialize: true, message: { localId } });
+            expect(await emit(runner, ACCEPTED_PENDING_SETTLEMENT_EVENT_V1, {
+                v: 1, sessionId: session.id, localId,
+            })).toMatchObject({ ok: true, didResolve: true, message: { localId } });
+        }
+        expect(await take(runner)).toMatchObject({ ok: true, didMaterialize: false });
+        expect(await readStart()).toEqual({ active: true, pendingActivationRequestId: null, pendingActivationStatus: null });
+        expect(await db.sessionMessage.findMany({ where: { sessionId: session.id }, select: { localId: true }, orderBy: { seq: "asc" } }))
+            .toEqual([{ localId: "first-offline" }, { localId: "second-offline" }]);
     });
 
     it('shows a Session as stopped after Home, daemon and runner went down together, and starts its waiting message on one press', async () => {

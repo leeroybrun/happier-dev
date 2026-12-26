@@ -591,7 +591,7 @@ export function getPendingMessageVisualState(
         hasEarlierRow: options?.hasEarlierRow ?? false,
         hasBlockedEarlierRow: options?.hasBlockedEarlierRow ?? false,
         hasProviderDeliveryInFlight: options?.hasProviderDeliveryInFlight ?? false,
-        runtimeReachable: options?.runtimeReachable ?? true,
+        runtimeReachable: options?.runtimeReachable !== false && !options?.computerUnreachable,
         foregroundState: options?.foregroundState ?? 'ready',
         deliveryTiming: options?.deliveryTiming ?? 'after_foreground_ready',
         runtimeActivity: options?.runtimeActivity ?? 'unknown',
