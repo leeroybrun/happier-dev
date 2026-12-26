@@ -34,10 +34,10 @@ export function listToolServerSecretRefsV1(entry: McpServerCatalogEntryV1): read
 }
 
 /** The tool servers this start would use. One without an `entry` can't start there, and the Session says so. */
-export const RestrictedStartToolServersV1Schema = lazyZodSchema(() => z.strictObject({ servers: z.array(z.strictObject({
+export const RestrictedStartToolServersV1Schema = lazyZodSchema(() => z.union([z.strictObject({ servers: z.array(z.strictObject({
   id: z.string().check(z.minLength(1)), name: z.string().check(z.minLength(1)),
   entry: z.optional(McpServerCatalogEntryV1Schema.check(z.refine(entry => !holdsPlainTextKey(entry), 'Start values carry no secret value'))),
-})).check(z.minLength(1)) }));
+})).check(z.minLength(1)) }), z.strictObject({ servers: z.tuple([]), unreadable: z.literal(true) })]));
 export type RestrictedStartToolServersV1 = Readonly<z.infer<typeof RestrictedStartToolServersV1Schema>>;
 
 /** The names under which the Session is granted those servers' secrets. They never reach the Agent as variables. */
@@ -58,8 +58,8 @@ export type RestrictedStartToolServersInputV1 = Readonly<{
 }>;
 
 /**
- * The person's own rules and choice, applied on their device. Nothing here stops a start: a list that can't be read names no
- * server, and a server whose sign-in or key can't come along is only named.
+ * The person's own rules and choice, applied on their device. An unreadable list is reported as a whole.
+ * A server whose sign-in or key can't come along is only named.
  */
 export async function prepareRestrictedStartToolServersV1(tools: RestrictedStartToolServersInputV1, start: Readonly<{
   selection: SessionCapabilitySelectionV1;
@@ -74,7 +74,7 @@ export async function prepareRestrictedStartToolServersV1(tools: RestrictedStart
   if (!tools.agentAcceptsUserMcp || tools.agentId === null) return undefined;
   if (selection.mcp?.managedServersEnabled === false && !selection.mcp.forceIncludeServerIds.length) return undefined;
   const catalog = await tools.readCatalog().catch(() => null);
-  if (!catalog) return undefined;
+  if (!catalog) return { mcp: { servers: [], unreadable: true }, secrets: {} };
   const selected = resolveSessionCapabilitiesV1({ mcp: catalog, skills: null, selection, agentAcceptsUserMcp: true, context: {
     machineId: tools.machineId, machinePlatform: null, projectKey: start.projectKey, agentId: tools.agentId, directory: start.directory },
   }).mcp.items.filter(item => item.selected);

@@ -2032,7 +2032,8 @@ const capabilityNoticeTranslations = {
     'no se pudo iniciar el proceso del servidor', 'falló la inicialización del servidor', 'no se pudieron listar las herramientas del servidor',
     'no se pudo comprobar y se volverá a intentar en el próximo inicio',
     'Faltan el plugin {name} y sus herramientas', 'No se pudieron comprobar los plugins, así que faltan sus herramientas en esta sesión. Happier lo volverá a intentar en el próximo inicio.',
-    'su secreto guardado cambió o se eliminó. Inicia una sesión nueva para usarlo']),
+    'su secreto guardado cambió o se eliminó. Inicia una sesión nueva para usarlo',
+    "Tus servidores MCP no pudieron iniciarse", "no se pudieron leer al iniciar"]),
 } as const;
 
 return { capabilityNoticeTranslations };
@@ -24633,6 +24634,8 @@ const es: WorkflowTriggersCopy = {
         offStateDescription: "Nada conserva el acceso de este workflow mientras sus disparadores están desactivados, así que no se ejecuta solo. Activa un disparador y guarda para volver a configurarlo.",
         stepCannotRun: ({ step }: { step: string }) => `Este disparador no se puede activar aquí por el paso «${step}».`,
         olderVersion: "Ejecuta una versión anterior de este flujo de trabajo o de uno que contiene, o usa los ajustes anteriores de sus acciones. Guarda de nuevo este activador para usar lo más reciente.",
+        roleChanged: "Ha cambiado un rol de esta programación. Vuelve a guardarla para usar la nueva versión.",
+        roleUnavailable: ({ steps }: { steps: string }) => `${steps}: el rol no se puede usar en este equipo.`,
         olderAccounts: "Algunas cuentas de IA o agentes personalizados de este activador han cambiado desde que se guardó. Guárdalo de nuevo para usarlos como están ahora.",
         failingSteps: ({ steps }: { steps: string }) => `Esta máquina no puede abrir tus proyectos, tus ajustes de notificaciones ni tus sesiones de otras máquinas, así que estos pasos fallarán (${steps}).`,
         accountAsk: ({ home, account }: { home: string; account: string }) => `${home} necesita tu permiso para «${account}». Podrá leer este inicio de sesión, lo usará para estos pasos y tus sesiones en la nube, y verá qué flujos de trabajo lo usan. Puedes retirarlo en la página de la cuenta.`,

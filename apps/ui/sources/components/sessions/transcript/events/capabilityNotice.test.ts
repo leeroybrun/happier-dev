@@ -73,6 +73,13 @@ describe('describeCapabilityNotice reasons', () => {
     return { type: 'message', [SESSION_CAPABILITY_NOTICE_SIDECAR_KEY]: { v: 1, items } };
   }
 
+  it('names an unreadable MCP catalog without exposing its transport reason', () => {
+    const presentation = describeCapabilityNotice(notice([{
+      kind: 'mcp_server', name: 'Saved MCP servers', code: 'mcp_catalog_unavailable', detail: 'unreachable',
+    }]));
+    expect(presentation?.lines).toEqual(['Your MCP servers couldn’t start · they couldn’t be read when this was started']);
+  });
+
   it('shows a distinct reason for each Pi MCP startup failure', () => {
     const causes = ['mcp_spawn_failed', 'mcp_initialize_failed', 'mcp_list_failed'];
     const server = { kind: 'mcp_server', name: 'tracker', itemId: 'mcp-1' };

@@ -29,6 +29,8 @@ export function readCapabilityNoticeReason(
     return { kind: 'words', text: t('errors.sessionOnOthersMachineUnavailable') };
   if (item.code === 'lent_accounts_session_restart_required')
     return { kind: 'words', text: t('session.startFailure.cause.lent_accounts_session_restart_required') };
+  if (item.code === 'mcp_catalog_unavailable')
+    return { kind: 'words', text: t('capabilities.notice.startContentUnreadable') };
   if (item.code === 'saved_secret_unavailable')
     return { kind: 'words', text: t('capabilities.notice.savedSecretUnavailable') };
   const reference = /^(?:env|header):(.+)$/.exec(detail);

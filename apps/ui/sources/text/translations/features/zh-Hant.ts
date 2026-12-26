@@ -2108,7 +2108,8 @@ const capabilityNoticeTranslations = {
     '無法啟動伺服器程序', '伺服器初始化失敗', '無法列出伺服器工具',
     '無法檢查，將在下次啟動時重試',
     '缺少外掛「{name}」及其工具', '無法檢查外掛，因此此工作階段缺少其工具。Happier 會在下次啟動時重試。',
-    '其已儲存的密鑰已變更或刪除。請啟動新的工作階段以使用它']),
+    '其已儲存的密鑰已變更或刪除。請啟動新的工作階段以使用它',
+    "你的 MCP 伺服器未能啟動", "啟動時無法讀取這些伺服器"]),
 } as const;
 
 return { capabilityNoticeTranslations };
@@ -24590,6 +24591,8 @@ const zhHant: WorkflowTriggersCopy = {
         offStateDescription: "觸發器關閉期間，沒有任何地方保管此工作流程的存取權限，因此它不會自行執行。開啟一個觸發器並儲存即可重新設定。",
         stepCannotRun: ({ step }: { step: string }) => `由於步驟「${step}」，無法在此處開啟此觸發器。`,
         olderVersion: "目前執行的是此工作流程或其中某個工作流程的舊版本，或使用了其操作的舊設定。再次儲存此觸發器即可使用最新內容。",
+        roleChanged: "此排程中的一個角色已變更。請重新儲存排程以使用新版本。",
+        roleUnavailable: ({ steps }: { steps: string }) => `${steps}：無法在這部電腦上使用該角色。`,
         olderAccounts: "自儲存此觸發器以來，它使用的部分 AI 帳戶或自訂代理已有變更。再次儲存即可使用它們的目前狀態。",
         failingSteps: ({ steps }: { steps: string }) => `此機器無法開啟你的專案、通知設定或其他機器上的工作階段，因此這些步驟會失敗（${steps}）。`,
         accountAsk: ({ home, account }: { home: string; account: string }) => `${home} 需要你允許使用「${account}」。允許後，它可以讀取此登入資訊，將其用於這些步驟和你的雲端工作階段，並能看到哪些工作流程使用它。你可以在該帳號的頁面撤回。`,

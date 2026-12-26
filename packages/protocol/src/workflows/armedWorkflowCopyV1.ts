@@ -58,6 +58,7 @@ export type ArmedWorkflowHolderV1 = z.infer<typeof ArmedWorkflowHolderV1Schema>;
 
 const ArmedWorkflowFailingStepV1Schema = lazyZodSchema(() => z.strictObject({
   kind: z.enum(['step', 'wait', 'action', 'workflow', 'code', 'finish']), actionId: z.optional(z.string().check(z.minLength(1))), name: z.optional(z.string().check(z.minLength(1))),
+  roleUnavailable: z.optional(z.literal(true)),
 }));
 export type ArmedWorkflowFailingStepV1 = z.infer<typeof ArmedWorkflowFailingStepV1Schema>;
 

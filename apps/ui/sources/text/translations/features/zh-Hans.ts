@@ -2087,7 +2087,8 @@ const capabilityNoticeTranslations = {
     '无法启动服务器进程', '服务器初始化失败', '无法列出服务器工具',
     '无法检查，将在下次启动时重试',
     '缺少插件“{name}”及其工具', '无法检查插件，因此此会话缺少其工具。Happier 会在下次启动时重试。',
-    '其已保存的机密已更改或删除。请启动新会话以使用它']),
+    '其已保存的机密已更改或删除。请启动新会话以使用它',
+    "你的 MCP 服务器未能启动", "启动时无法读取这些服务器"]),
 } as const;
 
 return { capabilityNoticeTranslations };
@@ -24570,6 +24571,8 @@ const zhHans: WorkflowTriggersCopy = {
         offStateDescription: "触发器关闭期间，没有任何地方保管此工作流的访问权限，因此它不会自行运行。打开一个触发器并保存即可重新设置。",
         stepCannotRun: ({ step }: { step: string }) => `由于步骤“${step}”，无法在此处开启此触发器。`,
         olderVersion: "当前运行的是此工作流或其中某个工作流的旧版本，或使用了其操作的旧设置。再次保存此触发器即可使用最新内容。",
+        roleChanged: "此排期中的一个角色已更改。请重新保存排期以使用新版本。",
+        roleUnavailable: ({ steps }: { steps: string }) => `${steps}：无法在此计算机上使用该角色。`,
         olderAccounts: "自保存此触发器以来，它使用的部分 AI 账户或自定义智能体已发生变化。再次保存即可使用它们的当前状态。",
         failingSteps: ({ steps }: { steps: string }) => `此机器无法打开你的项目、通知设置或其他机器上的会话，因此这些步骤会失败（${steps}）。`,
         accountAsk: ({ home, account }: { home: string; account: string }) => `${home} 需要你允许使用“${account}”。允许后，它可以读取此登录信息，将其用于这些步骤和你的云会话，并能看到哪些工作流使用它。你可以在该账号的页面撤回。`,

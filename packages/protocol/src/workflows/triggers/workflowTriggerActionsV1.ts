@@ -533,6 +533,7 @@ export const WorkflowTriggerSetV1Schema: z.ZodMiniObject<{
   sourceSavedAt: z.ZodMiniOptional<z.ZodMiniNumber<number>>;
   armedWorkflowOutdated: z.ZodMiniOptional<z.ZodMiniLiteral<true>>;
   armedActionChoicesOutdated: z.ZodMiniOptional<z.ZodMiniLiteral<true>>;
+  armedRolesOutdated: z.ZodMiniOptional<z.ZodMiniLiteral<true>>;
   automationId: ProtocolZodSchema<string, string>;
   revision: typeof Revision;
   enabled: z.ZodMiniBoolean<boolean>;
@@ -594,6 +595,7 @@ export const WorkflowTriggerSetV1Schema: z.ZodMiniObject<{
   armedWorkflowOutdated: z.optional(z.literal(true)),
   /** It is outdated because it holds earlier Off or Ask choices for what the Workflow does. */
   armedActionChoicesOutdated: z.optional(z.literal(true)),
+  armedRolesOutdated: z.optional(z.literal(true)),
   automationId: asProtocolZod(AutomationIdV1Schema), revision: Revision, enabled: z.boolean(),
   scopeSessionId: zMini.optional(zMini.nullable(asProtocolZod(SessionIdSchema))),
   health: z.enum(['available', 'source_unavailable']),

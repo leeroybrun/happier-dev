@@ -35,6 +35,7 @@ import { getSavedSecretCatalogSnapshot, subscribeSavedSecretCatalogSnapshots } f
 import type { TranslationKeyNoParams } from '@/text/i18n';
 import { t } from '@/text';
 import { runGuardedNavigation } from '@/utils/navigation/runGuardedNavigation';
+import { joinList } from '@/utils/text/joinList';
 
 import type { WorkflowEditorReadable } from '../editor/workflowEditorDraftStore';
 import { formatRequesterRunsOn } from '@/components/machines/managed/requesterDisclosureNotice';
@@ -263,7 +264,7 @@ export function useTriggerPresetCustody(props: Readonly<{
   /** The saved start holds an older version of the Workflow, or of one inside it. */
   outdated?: boolean;
   /** The saved set, whose copy on another person's computer may hold older AI accounts than the person has now. */
-  kept?: Parameters<typeof readKeptAccountsStateV1>[0];
+  kept?: Parameters<typeof readKeptAccountsStateV1>[0] & Pick<WorkflowTriggerSetV1, 'armedRolesOutdated'>;
   /** The saved set while nothing about it is being edited: when nothing holds its start, it can be saved here as it is. */
   unchangedSet?: WorkflowTriggerSetV1;
   /** Every trigger in the set is off, so a save withdraws the arm instead of requesting one. */
@@ -332,13 +333,15 @@ export function useTriggerPresetCustody(props: Readonly<{
   if (refusal === null) {
     // A schedule on another person's computer runs the copy it was saved with; the disclosure says what stays there.
     const failingSteps = props.off ? [] : props.kept?.context?.armedWorkflow?.failingSteps ?? [];
-    const names = (steps: typeof failingSteps) => [...new Set(steps.map(workflowFailingStepName))].map(name => `“${name}”`).join(', ');
-    const otherSteps = names(failingSteps.filter(step => step.kind !== 'step'));
-    const agentSteps = names(failingSteps.filter(step => step.kind === 'step'));
-    const notes = [...(props.outdated && !props.off ? [t('workflows.triggers.custody.olderVersion')] : []),
+    const names = (steps: typeof failingSteps) => [...new Set(steps.map(workflowFailingStepName))].map(name => `“${name}”`);
+    const otherSteps = names(failingSteps.filter(step => !step.roleUnavailable)).join(', ');
+    const roleSteps = joinList(names(failingSteps.filter(step => step.roleUnavailable)));
+    const outdated = props.kept?.armedRolesOutdated ? t('workflows.triggers.custody.roleChanged')
+      : props.outdated ? t('workflows.triggers.custody.olderVersion') : null;
+    const notes = [...(outdated && !props.off ? [outdated] : []),
       ...(keptAccounts === 'outdated' ? [t('workflows.triggers.custody.olderAccounts')] : []),
       ...(otherSteps ? [t('workflows.triggers.custody.failingSteps', { steps: otherSteps })] : []),
-      ...(agentSteps ? [t('common.unavailable'), agentSteps] : [])];
+      ...(roleSteps ? [t('workflows.triggers.custody.roleUnavailable', { steps: roleSteps })] : [])];
     if (!custody) return requester && notes.length > 0
       ? { value: formatRequesterRunsOn(requester.owner, requester.machine), description: notes.join('\n'), action: null } : null;
     const saved = notes.length ? { ...custody, description: [custody.description, ...notes].join('\n') } : custody;

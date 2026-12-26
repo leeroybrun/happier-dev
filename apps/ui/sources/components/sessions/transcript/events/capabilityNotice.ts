@@ -33,7 +33,9 @@ export function describeCapabilityNotice(event: unknown): CapabilityNoticePresen
     const title = item.code === 'plugin_account_census_failed'
       ? t('capabilities.notice.pluginMissing', { name: item.name })
       : item.kind === 'mcp_server'
-      ? t('capabilities.notice.couldntStart', { name: item.name })
+      ? item.code === 'mcp_catalog_unavailable' && !item.itemId
+        ? t('capabilities.notice.mcpCatalogCouldntStart')
+        : t('capabilities.notice.couldntStart', { name: item.name })
       : t('capabilities.notice.couldntLoad', { name: item.kind === 'skill' && item.itemId ? skillDisplayName(item.name, item.itemId) : item.name });
     const reason = describeReason(item);
     return reason ? `${title} · ${reason}` : title;

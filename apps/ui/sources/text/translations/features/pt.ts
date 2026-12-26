@@ -2129,7 +2129,8 @@ const capabilityNoticeTranslations = {
     'não foi possível iniciar o processo do servidor', 'a inicialização do servidor falhou', 'não foi possível listar as ferramentas do servidor',
     'não foi possível verificá-lo; nova tentativa no próximo início',
     'O plugin {name} e as suas ferramentas estão em falta', 'Não foi possível verificar os plugins, por isso as suas ferramentas estão em falta nesta sessão. O Happier tenta de novo no próximo início.',
-    'o segredo guardado dele mudou ou foi eliminado. Inicie uma nova sessão para usá-lo']),
+    'o segredo guardado dele mudou ou foi eliminado. Inicie uma nova sessão para usá-lo',
+    "Não foi possível iniciar os seus servidores MCP", "não foi possível lê-los no arranque"]),
 } as const;
 
 return { capabilityNoticeTranslations };
@@ -24679,6 +24680,8 @@ const pt: WorkflowTriggersCopy = {
         offStateDescription: "Nada guarda o acesso deste workflow enquanto os gatilhos estão desativados, por isso ele não é executado sozinho. Ative um gatilho e salve para configurá-lo de novo.",
         stepCannotRun: ({ step }: { step: string }) => `Este gatilho não pode ser ativado aqui por causa do passo “${step}”.`,
         olderVersion: "Executa uma versão anterior deste fluxo de trabalho ou de um que ele contém, ou usa as definições anteriores das suas ações. Guarde novamente este acionador para usar as mais recentes.",
+        roleChanged: "Uma função nesta programação mudou. Guarde-a de novo para usar a nova versão.",
+        roleUnavailable: ({ steps }: { steps: string }) => `${steps}: não é possível usar a função neste computador.`,
         olderAccounts: "Algumas contas de IA ou agentes personalizados deste acionador mudaram desde que foi guardado. Guarde-o novamente para os usar como estão agora.",
         failingSteps: ({ steps }: { steps: string }) => `Esta máquina não consegue abrir os seus projetos, as definições de notificações nem as sessões noutras máquinas, por isso estes passos falharão (${steps}).`,
         accountAsk: ({ home, account }: { home: string; account: string }) => `${home} precisa da sua permissão para “${account}”. Poderá ler este início de sessão, vai usá-lo nestes passos e nas suas sessões na nuvem, e verá quais fluxos de trabalho o usam. Pode revogar isto na página da conta.`,

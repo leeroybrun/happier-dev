@@ -14631,7 +14631,7 @@ export async function startDaemonSessionControlRuntime(
                 const [{ refuseStartToolServers }, { publishLocalSessionCapabilityNotice }] = await Promise.all([
                   import('../agentRuntime/prepareAdmittedSessionMcp'), import('@/session/transport/rpc/localSessionRpcChannel')]);
                 return { ok: true, result: { kind: 'admitted_facts', facts: await refuseStartToolServers(
-                  trackedSession.scopedSessionRequester.startValues?.mcp?.servers, notice => publishLocalSessionCapabilityNotice({
+                  trackedSession.scopedSessionRequester.startValues?.mcp, notice => publishLocalSessionCapabilityNotice({
                     sessionId, notice, expectedHostPid: trackedSession.pid, signal: context.signal ?? new AbortController().signal })) } };
               }
               if (operation.demand.kind === 'selected_skills' || operation.demand.kind === 'selected_skill_body') {
@@ -14843,7 +14843,7 @@ export async function startDaemonSessionControlRuntime(
                     ...(attached?.capabilitySelection ? { capabilitySelection: attached.capabilitySelection } : {}),
                     ...(attached?.projectContext ? { projectContext: attached.projectContext } : {}),
                     // The Session says it once for itself; its attached Runs don't repeat it.
-                    startTools: { servers: trackedSession.scopedSessionRequester?.startValues?.mcp?.servers ?? [],
+                    startTools: { selection: trackedSession.scopedSessionRequester?.startValues?.mcp,
                       keys: trackedSession.startToolKeys, announce: !attached },
                     ...(attached?.executionRunOccurrenceId !== undefined ? { executionRunOccurrence: {
                       runId: attached.runId, occurrenceId: attached.executionRunOccurrenceId,

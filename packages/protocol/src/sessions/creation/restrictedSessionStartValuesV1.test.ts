@@ -110,13 +110,15 @@ describe('the tool servers of a start on another person\'s Machine', () => {
       .toEqual(names('their-computer', 'off'));
   });
 
-  it('starts without names when the person chose none, their Agent takes none, or their list can\'t be read', async () => {
+  it('distinguishes unreadable tool servers from empty or disabled selection', async () => {
     const read = vi.fn(async () => catalog);
     expect(await start({ capabilitySelection: { mcp: { managedServersEnabled: false, forceIncludeServerIds: [], forceExcludeServerIds: [] } } }, read)).toEqual({ ok: true });
     expect(await start({}, read, false)).toEqual({ ok: true });
     expect(read).not.toHaveBeenCalled();
-    expect(await start({}, async () => null)).toEqual({ ok: true });
-    expect(await start({}, async () => { throw new Error('unreachable'); })).toEqual({ ok: true });
+    expect(await start({}, async () => McpServersSettingsV1Schema.parse({ servers: [], bindings: [] }))).toEqual({ ok: true });
+    const unreadable = { ok: true, startValues: { mcp: { servers: [], unreadable: true } } };
+    expect(await start({}, async () => null)).toEqual(unreadable);
+    expect(await start({}, async () => { throw new Error('unreachable'); })).toEqual(unreadable);
   });
 
   const savedSecret = (secretId: string) => ({ t: 'savedSecret' as const, secretId });

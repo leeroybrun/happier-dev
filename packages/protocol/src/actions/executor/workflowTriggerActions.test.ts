@@ -785,11 +785,11 @@ describe('a Workflow a Broker may start while every device is off', () => {
         second_opinion: { roleId: 'second_opinion', instructionsOverride: inline('An unrelated Role') } } },
     }) : { changes: { status: 'unavailable' }, own: { status: 'unavailable' }, leftOut: [] });
     expect(saved.set.context?.armedWorkflow?.failingSteps).toEqual([
-      { kind: 'step', name: 'Review with the built-in Role' }, { kind: 'step', name: 'Review with the selected Role' },
+      { kind: 'step', name: 'Review with the built-in Role', roleUnavailable: true }, { kind: 'step', name: 'Review with the selected Role', roleUnavailable: true },
     ]);
     instructions = 'Use the saved review instructions';
     const savedAgain = await update({ trigger: { kind: 'schedule', schedule: { ...trigger.schedule, everyMs: 120_000 } } });
-    expect(savedAgain.set.context?.armedWorkflow?.failingSteps).toEqual([{ kind: 'step', name: 'Review with the selected Role' }]);
+    expect(savedAgain.set.context?.armedWorkflow?.failingSteps).toEqual([{ kind: 'step', name: 'Review with the selected Role', roleUnavailable: true }]);
     expect(prepareArm.mock.lastCall?.[0].roles?.changes).toEqual({ status: 'ready', overrides: {
       reviewer: { roleId: 'reviewer', instructionsOverride: inline(instructions) },
     } });
@@ -1300,7 +1300,7 @@ it('hands an encrypted person’s schedule on another person’s computer the Wo
     step('ordinary', 'Ordinary step', { executionTarget: { kind: 'session' } }),
   ] }) }, project, trigger }, caller);
   expect(roleWarning.set.context?.armedWorkflow?.failingSteps).toEqual([
-    { kind: 'step', name: 'Review with the built-in Role' }, { kind: 'step', name: 'Review with my Role' },
+    { kind: 'step', name: 'Review with the built-in Role', roleUnavailable: true }, { kind: 'step', name: 'Review with my Role', roleUnavailable: true },
   ]);
   const readingRoles = createHost(undefined, true);
   const readRoleSchedule = async () => (await readingRoles.list({ automationId: roleWarning.set.automationId })).sets[0]!;
@@ -1315,12 +1315,12 @@ it('hands an encrypted person’s schedule on another person’s computer the Wo
   expect(roleRow()).toBe(beforeFirstSave);
   await saveRoles();
   expect(kept.at(-1)?.roles).toMatchObject({ changes: { overrides: { reviewer: { instructionsOverride: [{ text: reviewText }] } } } });
-  expect((await readRoleSchedule()).context?.armedWorkflow?.failingSteps).toEqual([{ kind: 'step', name: 'Review with my Role' }]);
+  expect((await readRoleSchedule()).context?.armedWorkflow?.failingSteps).toEqual([{ kind: 'step', name: 'Review with my Role', roleUnavailable: true }]);
   expect(await readRoleSchedule()).not.toHaveProperty('armedWorkflowOutdated');
   const beforeRoleEdit = roleRow();
   const approvedStart = kept.at(-1);
   reviewText = 'My revised review instructions';
-  expect(await readRoleSchedule()).toMatchObject({ armedWorkflowOutdated: true });
+  expect(await readRoleSchedule()).toMatchObject({ armedWorkflowOutdated: true, armedRolesOutdated: true });
   await expect(saveRoles(automaticRoles)).rejects.toMatchObject({ code: 'automation_rearm_required' });
   expect(roleRow()).toBe(beforeRoleEdit);
   expect(kept.at(-1)).toBe(approvedStart);

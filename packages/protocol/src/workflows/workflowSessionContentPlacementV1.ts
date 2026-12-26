@@ -84,7 +84,8 @@ export function listStepsFailingWithoutAccountKeysV1(definitions: readonly Workf
     if (!missingRole && !usesPrivateAccountData && !(sessionsElsewhere?.length
       && readNamedSessionIdsV1(inputs, uses).some(id => sessionsElsewhere.includes(id)))) return [];
     const name = leaf.name?.trim() || (leaf.kind === 'step' || leaf.kind === 'wait' ? workflowStepPromptLabel(leaf) : null);
-    return [{ kind: leaf.kind, ...(leaf.kind === 'action' ? { actionId: leaf.actionId } : {}), ...(name ? { name } : {}) }];
+    return [{ kind: leaf.kind, ...(leaf.kind === 'action' ? { actionId: leaf.actionId } : {}), ...(name ? { name } : {}),
+      ...(missingRole ? { roleUnavailable: true } : {}) }];
   }));
 }
 

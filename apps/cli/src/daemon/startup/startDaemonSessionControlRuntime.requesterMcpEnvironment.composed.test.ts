@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Client } from "@modelcontextprotocol/client";
 import { McpServerCatalogEntryV1Schema } from '@happier-dev/protocol/mcp/servers/settingsV1';
+import { prepareRestrictedStartToolServersV1 } from '@happier-dev/protocol/sessions/creation/restrictedStartToolServersV1';
 import { MCP_SERVER_CATALOG_ROWS_ROUTE_V1, McpServerCatalogV1Schema } from '@happier-dev/protocol/mcp/servers/serverRowsV1';
 
 const notices = vi.hoisted(() => [] as unknown[]);
@@ -247,5 +248,32 @@ it("starts an encrypted guest's own tool servers with the keys their start broug
       await fixture.cleanup();
       await tools.close();
     }
+  }
+});
+
+it("names an unreadable catalog at the scoped Session start and leaves a readable empty catalog quiet", async () => {
+  const fixture = await createAttachedManagedRunFixture({ issuedRequester: true, requesterAccountId: 'guest', requesterEncryption: 'e2ee' });
+  try {
+    fixture.tracked.runnerProcessIdentity = fixture.context.runner;
+    fixture.tracked.runnerAgentSourceCustodyV1 = fixture.context.retainedAgent.sourceCustody;
+    const requester = fixture.requester!;
+    delete fixture.tracked.requesterSessionRuntimeContext;
+    const catalogs = [{ servers: [], bindings: [], strictMode: false }, null];
+    for (const catalog of catalogs) {
+      const prepared = await prepareRestrictedStartToolServersV1({
+        machineId: requester.bootstrap.attribution.machineId, agentId: 'claude', agentAcceptsUserMcp: true, canStart: false,
+        readCatalog: async () => catalog,
+      }, { selection: {}, directory: fixture.directory, projectKey: null, selectedSecrets: [],
+        readSavedSecretRevisions: async () => new Map(), readSavedSecretValues: async () => new Map() });
+      fixture.tracked.scopedSessionRequester = { attribution: requester.bootstrap.attribution, homeServerIdentityId: 'home',
+        ...(prepared ? { startValues: { mcp: prepared.mcp } } : {}) };
+      const reply = await fixture.dispatch({ kind: 'admitted_facts.read', demand: { kind: 'selected_mcp' } });
+      expect(reply).toMatchObject({ ok: true, result: { facts: { kind: 'selected_mcp', mcpServers: {} } } });
+      expect(notices.splice(0)).toEqual(catalog ? [] : [{ v: 1, items: [
+        { kind: 'mcp_server', name: 'Saved MCP servers', code: 'mcp_catalog_unavailable' },
+      ] }]);
+    }
+  } finally {
+    await fixture.cleanup();
   }
 });

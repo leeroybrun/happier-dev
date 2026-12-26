@@ -119,8 +119,15 @@ describe('trigger Runs on', () => {
         expect(await read('studio', { kept: elsewhere, off: true })).toBeNull();
         expect(await read('linux', { kept: elsewhere })).toBeNull();
         const missingRole = { ...kept(null), context: { armedWorkflow: { ...kept(null).context.armedWorkflow,
-            failingSteps: [{ kind: 'step' as const, name: 'Review with my Role' }] } } };
-        expect(await read('studio', { kept: missingRole })).toBe(`${t('common.unavailable')}\n“Review with my Role”`);
+            failingSteps: [{ kind: 'step' as const, name: 'Review with my Role', roleUnavailable: true as const },
+                { kind: 'step' as const, name: 'Check the release', roleUnavailable: true as const },
+                { kind: 'step' as const, name: 'Send to my Session' }] } } };
+        expect(await read('studio', { kept: missingRole })).toBe([
+            t('workflows.triggers.custody.failingSteps', { steps: '“Send to my Session”' }),
+            '“Review with my Role” and “Check the release”: the Role can’t be used on this computer.',
+        ].join('\n'));
+        expect(await read('studio', { kept: { ...kept(null), armedRolesOutdated: true }, outdated: true })).toBe(
+            'A Role in this schedule changed. Save the schedule again to use the new version.');
         // And for the person's own Agent, or its saved key, that changed since.
         const scope = { serverId: home.home.id, accountId: 'artifact-account' };
         const mine = (updatedAt: number, revision: number) => ({ enabled: true, placements: [{ machineId: 'studio' }],

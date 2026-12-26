@@ -21,6 +21,8 @@ type Words = readonly [
   pluginMissing: string,
   pluginListUnchecked: string,
   savedSecretUnavailable: string,
+  mcpCatalogCouldntStart: string,
+  startContentUnreadable: string,
 ];
 
 export function copy(words: Words) {
@@ -44,6 +46,8 @@ export function copy(words: Words) {
     pluginMissing: named(words[15]),
     pluginListUnchecked: words[16],
     savedSecretUnavailable: words[17],
+    mcpCatalogCouldntStart: words[18],
+    startContentUnreadable: words[19],
   };
 }
 
@@ -53,5 +57,6 @@ export const capabilityNoticeTranslations = {
     'the server process couldn’t start', 'initialization with the server failed', 'the server’s tools couldn’t be listed',
     'it couldn’t be checked and is tried again at the next start',
     'The {name} plugin and its tools are missing', 'Plugins couldn’t be checked, so their tools are missing in this session. Happier tries again at the next start.',
-    'its saved secret changed or was deleted. Start a new session to use it']),
+    'its saved secret changed or was deleted. Start a new session to use it',
+    "Your MCP servers couldn’t start", "they couldn’t be read when this was started"]),
 } as const;

@@ -608,6 +608,8 @@ export const en = {
         offStateDescription: "Nothing keeps this workflow’s access while its triggers are off, so it doesn’t run on its own. Turn a trigger on and save to set it up again.",
         stepCannotRun: ({ step }: { step: string }) => `This trigger can’t be turned on here because of the step “${step}”.`,
         olderVersion: "Runs an older version of this workflow or of one inside it, or uses earlier choices for its actions. Save this trigger again to use the newest.",
+        roleChanged: "A Role in this schedule changed. Save the schedule again to use the new version.",
+        roleUnavailable: ({ steps }: { steps: string }) => `${steps}: the Role can’t be used on this computer.`,
         olderAccounts: "Some of this trigger's AI accounts or custom agents have changed since it was saved. Save it again to use them as they are now.",
         failingSteps: ({ steps }: { steps: string }) => `This Machine can't open your Projects, notification settings or Sessions on other Machines, so these steps will fail (${steps}).`,
         accountAsk: ({ home, account }: { home: string; account: string }) => `${home} needs your Allow for “${account}”. It can then read this sign-in, uses it for these steps and your cloud Sessions, and sees which workflows use it. You can withdraw this on the account’s page.`,

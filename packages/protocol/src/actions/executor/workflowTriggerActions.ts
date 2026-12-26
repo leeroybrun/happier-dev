@@ -1610,6 +1610,7 @@ export function createWorkflowTriggerActions(deps: WorkflowTriggerActionsDepende
       return { definition: prepared.definition, children: prepared.children, set: { ...base, ...prepared.fields, context, ...turnOffPending,
         ...(newer ? { armedWorkflowOutdated: true as const } : {}),
         ...(chosenSince ? { armedActionChoicesOutdated: true as const } : {}),
+        ...(rolesChanged ? { armedRolesOutdated: true as const } : {}),
         ...(targetProject ? { project: targetProject } : {}),
         ...(reviewed && base.legacy ? { legacy: { ...base.legacy, lockedReason: 'review_required' as const } } : {}),
         placements: workspace ? row.assignments.filter(assignment => assignment.enabled).map(({ machineId }) => ({

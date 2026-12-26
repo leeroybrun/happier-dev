@@ -33,11 +33,14 @@ type PublishNotice = NonNullable<McpPreparationInput['publishAdmittedCapabilityN
 const WITHOUT_SERVERS: SelectedMcpFacts = { kind: 'selected_mcp', mcpServers: {}, mcpServerIdentities: {}, mcpToolApprovalSettings: {},
   mcpServersStrictMode: false };
 
+const UNREADABLE_CATALOG = { kind: 'mcp_server', name: 'Saved MCP servers', code: 'mcp_catalog_unavailable' } as const;
+
 const notStarted = (servers: StartToolServers, code: string) => servers.map(({ id, name }) => ({ kind: 'mcp_server' as const, name, itemId: id, code }));
 
 /** A Session without its person's sign-in starts none of their servers. It says so once. */
-export async function refuseStartToolServers(servers: StartToolServers = [], publishNotice: PublishNotice): Promise<SelectedMcpFacts> {
-  if (servers.length > 0) await publishNotice({ v: 1, items: notStarted(servers, SESSION_ON_OTHERS_MACHINE_NOTICE_CODE_V1) });
+export async function refuseStartToolServers(tools: RestrictedStartToolServersV1 | undefined, publishNotice: PublishNotice): Promise<SelectedMcpFacts> {
+  if (tools) await publishNotice({ v: 1, items: 'unreadable' in tools ? [UNREADABLE_CATALOG]
+    : notStarted(tools.servers, SESSION_ON_OTHERS_MACHINE_NOTICE_CODE_V1) });
   return WITHOUT_SERVERS;
 }
 
@@ -51,7 +54,7 @@ export async function prepareAdmittedSessionMcp(input: Parameters<typeof readAdm
   detectedMcpServers?: McpPreparationInput['detectedMcpServers'];
   capabilitySelection?: McpPreparationInput['capabilitySelection'];
   /** The servers a guest's start brought along, and the keys this daemon still holds for them. `announce`: say which can't start here. */
-  startTools?: Readonly<{ servers: StartToolServers; keys?: ReadonlyMap<string, string>; announce: boolean }>;
+  startTools?: Readonly<{ selection?: RestrictedStartToolServersV1; keys?: ReadonlyMap<string, string>; announce: boolean }>;
   projectContext?: McpPreparationInput['projectContext'];
   /** The attached Run has already captured the Session source and admitted Settings. */
   admittedSource?: AdmittedSessionCapabilitySource;
@@ -75,7 +78,8 @@ export async function prepareAdmittedSessionMcp(input: Parameters<typeof readAdm
   if (askedFor && hasExplicitlyEmptyManagedMcpSelection({ mcpSelectionV1: askedFor })) return withoutServers;
   let startCatalog: Extract<McpServerCatalogSnapshotV1, { status: 'ready' }> | undefined;
   if (bootstrap.settingsWithheld) {
-    const { servers = [], keys, announce = false } = input.startTools ?? {};
+    const { selection, keys, announce = false } = input.startTools ?? {};
+    const servers = selection?.servers ?? [];
     const startable = servers.flatMap(({ entry }) => entry && listToolServerSecretRefsV1(entry).every(ref => keys?.has(ref)) ? [entry] : []);
     const startableIds = new Set(startable.map(({ id }) => id));
     const missing = servers.filter(({ id }) => !startableIds.has(id)
@@ -85,7 +89,8 @@ export async function prepareAdmittedSessionMcp(input: Parameters<typeof readAdm
     // If that start was without it too, its saved secret is another one now or gone, as the Session said when it started.
     const items = [...(announce || !keys ? notStarted(missing.filter(({ entry }) => entry), keys ? 'saved_secret_unavailable' : SESSION_RESTART_REFUSAL.code) : []),
       ...(announce ? notStarted(missing.filter(({ entry }) => !entry), SESSION_ON_OTHERS_MACHINE_NOTICE_CODE_V1) : [])];
-    if (items.length > 0) await input.publishNotice({ v: 1, items });
+    if (announce && selection && 'unreadable' in selection) await input.publishNotice({ v: 1, items: [UNREADABLE_CATALOG] });
+    else if (items.length > 0) await input.publishNotice({ v: 1, items });
     // Nothing a Run was asked for with goes missing without a word.
     if (askedFor?.forceIncludeServerIds.some(id => !startableIds.has(id))) return null;
     if (startable.length === 0) return withoutServers;
