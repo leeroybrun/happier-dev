@@ -17,6 +17,9 @@ import { ARTIFACT_PLAIN_DATA_KEY_MARKER, encodePlainArtifactStoredContent } from
 import { retainRestrictedSessionBirthCarrier } from '@/daemon/sessionEncryption/restrictedSessionBirthCarrier';
 import { createCliActionDeps } from '@/session/actions/createCliActionDeps';
 import { createActionSettingsProvider } from '@/settings/actionsSettingsProvider';
+import { createWithheldRequesterAccountSettings } from '@/settings/accountSettings/withheldRequesterAccountSettings';
+import { createInvocationSavedSecretOperationContextV1 } from '@/settings/secrets/savedSecretOperationContext';
+import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { createAccountEncryptionCurrentnessFixture } from '@/testkit/backends/sessionFixtures';
 import { artifactListResponse, artifactReadResponse } from '@/testkit/http/artifactHome';
 
@@ -49,6 +52,27 @@ const machineId = 'owner-machine';
 const installationId = 'owner-installation';
 
 describe("another person's Restricted start on this Machine", () => {
+  it('explains why a Restricted guest cannot apply their private Role to their Session', async () => {
+    const token = `e30.${Buffer.from(JSON.stringify({ sub: 'guest' })).toString('base64url')}.signature`;
+    const credentials = { token, encryption: null };
+    const serverHttpBaseUrl = 'https://restricted-account-mode.test';
+    const sessionId = 'guest-session';
+    const stage = vi.fn(async () => {});
+    httpGet.mockResolvedValue({ status: 404 });
+    const deps = createCliActionDeps({ token, credentials, sessionId, serverId: homeId, mode: 'plain', ctx: null,
+      serverHttpBaseUrl, getCurrentSessionMetadata: () => createTestMetadata({}), stageSessionStateMutation: stage,
+      savedSecretOperationContext: createInvocationSavedSecretOperationContextV1({ credentials, settingsWithheld: true,
+        accountMaterialWithheld: true, machineAdmission: { actorAccountId: 'guest', custodianAccountId: 'machine-owner' },
+        snapshot: createWithheldRequesterAccountSettings(credentials, 1), serverHttpBaseUrl, isCurrent: async () => true }),
+    });
+    await expect(deps.roleActionExecute!({ actionId: 'session.role.set', input: { sessionId, roleId: 'private-role' },
+      context: { surface: 'ui', authority: 'present_user' } })).rejects.toMatchObject({
+      code: 'requester_account_material_unavailable',
+      failureCause: { phase: 'requester.settings', nativeErrorReason: 'requester_settings_withheld' },
+    });
+    expect(stage).not.toHaveBeenCalled();
+  });
+
   it.each([
     { label: 'a plain Account', mode: 'plain' as const },
     { label: 'an encrypted Account', mode: 'e2ee' as const },

@@ -57,6 +57,14 @@ export function createCliRolesActionDeps(
   }>,
   readEffectiveDeps: () => ActionExecutorDeps,
 ): Pick<ActionExecutorDeps, 'getCurrentWorkspaceWrites' | 'roleActionExecute'> {
+  const readRoleSettings = async (signal?: AbortSignal) => {
+    const read = await readReadyAccountRoleOverrides(signal);
+    const operation = params.savedSecretOperationContext;
+    if (read.status !== 'ready' && operation?.settingsWithheld) {
+      await operation.prepareSettings?.(signal);
+    }
+    return read;
+  };
   // The Session runs where nobody can write its owner's record. This process belongs to the owner, so it saves the Role.
   const saveRoleAsRequester = async (sessionId: string, context: ActionExecutorContext,
     update: Parameters<typeof updateSessionCrewMetadata>[2]) => {
@@ -103,7 +111,7 @@ export function createCliRolesActionDeps(
             readRoleSources(request.context.signal, {
               roleIds: roleId && !sessionRoles?.sessionRoles[roleId] ? [roleId] : [],
             }),
-            readReadyAccountRoleOverrides(request.context.signal),
+            readRoleSettings(request.context.signal),
           ]);
           if (roleSourcesOutcome.status === 'rejected') throw roleSourcesOutcome.reason;
           if (overridesOutcome.status === 'rejected') throw overridesOutcome.reason;
@@ -217,7 +225,7 @@ export function createCliRolesActionDeps(
         throw Object.assign(new Error('session_target_unavailable'), { code: 'session_target_unavailable' });
       },
       artifactStore: roleArtifactStore,
-      readSettingsOverrides: readReadyAccountRoleOverrides,
+      readSettingsOverrides: readRoleSettings,
       ...(params.credentials ? {
         accountId: readAccountIdFromToken(params.credentials.token) ?? undefined,
         listReportSessions: async (leadSessionId, context) => {
