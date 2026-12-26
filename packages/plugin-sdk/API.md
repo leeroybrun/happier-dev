@@ -1110,6 +1110,7 @@
 | `./agents` | `normalizeClaudeUnifiedTerminalHost` | value | any |
 | `./agents` | `normalizeClaudeUnifiedTerminalResumeChoice` | value | any |
 | `./agents` | `projectAgentCapabilitiesV2FromDefinition` | value | any |
+| `./agents` | `readClaudeAssistantModelId` | value | any |
 | `./agents` | `readClaudeSettingSourcesV2` | value | any |
 | `./agents` | `resolveModelDisplayName` | value | any |
 | `./agents/runtime` | `ACP_AGENT_CLI_TRANSPORT_TIMEOUTS` | value | daemon |
