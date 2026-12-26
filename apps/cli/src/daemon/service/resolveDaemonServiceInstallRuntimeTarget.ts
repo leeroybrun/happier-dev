@@ -134,8 +134,11 @@ export async function resolveDaemonServiceInstallRuntimeTarget(options: Readonly
     }
   }
 
-  if (!allowBootstrap && !explicitNodePath && !explicitEntryPath) {
-    throw new ReferenceError('Daemon service runtime bootstrap is disabled for this resolution');
+  if (!allowBootstrap) {
+    if (!explicitNodePath && !explicitEntryPath) {
+      throw new ReferenceError('Daemon service runtime bootstrap is disabled for this resolution');
+    }
+    return resolveDaemonServiceRuntimeTarget({ currentExecPath, explicitNodePath, explicitEntryPath });
   }
 
   const runtimeExecutable = explicitNodePath

@@ -1145,6 +1145,21 @@ export async function recordDesktopDaemonServiceUse(bundleId: string): Promise<v
   }
 }
 
+async function resolveExpectedDaemonServiceRuntimeTarget(runtime: DaemonServiceCliRuntime) {
+  return await resolveDaemonServiceInstallRuntimeTarget({
+    allowBootstrap: false,
+    currentExecPath: runtime.nodePath,
+    explicitNodePath: process.env.HAPPIER_DAEMON_SERVICE_NODE_PATH,
+    explicitEntryPath: process.env.HAPPIER_DAEMON_SERVICE_ENTRY_PATH,
+    targetMode: runtime.targetMode,
+    channel: runtime.channel,
+    processEnv: {
+      ...process.env,
+      HAPPIER_HOME_DIR: runtime.happierHomeDir,
+    },
+  }).catch(() => ({ nodePath: runtime.nodePath, entryPath: runtime.entryPath }));
+}
+
 export async function resolveDaemonServiceListEntries(
   runtime: DaemonServiceCliRuntime,
   options: Readonly<{ mode?: DaemonServiceMode; includeAllModes?: boolean; systemUser?: string; deadlineMs?: number }> = {},
@@ -1185,18 +1200,10 @@ export async function resolveDaemonServiceListEntries(
     return resolvedEntries;
   }
 
-  const expectedDefaultRuntimeTarget = await resolveDaemonServiceInstallRuntimeTarget({
-    allowBootstrap: false,
-    currentExecPath: runtime.nodePath,
+  const expectedDefaultRuntimeTarget = await resolveExpectedDaemonServiceRuntimeTarget({
+    ...runtime,
     targetMode: 'default-following',
-    processEnv: {
-      ...process.env,
-      HAPPIER_HOME_DIR: runtime.happierHomeDir,
-    },
-  }).catch(() => ({
-    nodePath: runtime.nodePath,
-    entryPath: runtime.entryPath,
-  }));
+  });
   const installedDefaultTarget = resolvedEntries.find((entry) => (
     entry.targetMode === 'default-following'
     && entry.releaseChannel === runtime.channel
@@ -2196,6 +2203,7 @@ if (flags.help) { await printDaemonServiceHelp(flags.json); return; }
         installedService: { platform: runtime.platform, path: installedDefinitionPath },
       });
       try {
+        const expectedRuntimeTarget = await resolveExpectedDaemonServiceRuntimeTarget(runtime);
         const expectedPlan = planDaemonServiceInstall({
           platform: runtime.platform,
           mode,
@@ -2210,8 +2218,7 @@ if (flags.help) { await printDaemonServiceHelp(flags.json); return; }
           serverUrl: runtime.serverUrl,
           webappUrl: runtime.webappUrl,
           publicServerUrl: runtime.publicServerUrl,
-          nodePath: runtime.nodePath,
-          entryPath: runtime.entryPath,
+          ...expectedRuntimeTarget,
           ...readInstalledDaemonServiceInstallOptions({ platform: runtime.platform, path: paths.installedPath, processEnv: process.env }),
           irohRelayConfig,
           homeCarrierEligibility: resolveDaemonServiceHomeCarrierPolicy({

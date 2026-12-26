@@ -5,6 +5,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
+import { resolveDesiredShimTargets, resolveInstalledFirstPartyComponentPaths } from '@happier-dev/cli-common/firstPartyRuntime';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildWindowsScheduledTaskLauncherAction, buildLaunchdPlistXml, renderSystemdServiceUnit, renderWindowsScheduledTaskWrapperPs1 } from '@happier-dev/cli-common/service';
 import { withConfiguredDaemonTestHome, writeDaemonSettingsFixture } from '@/daemon/testkit/fakeDaemonLifecycle.testkit';
@@ -1479,6 +1480,67 @@ describe('runDaemonServiceCliCommand', () => {
         stopOutput.restore();
       }
       expect(stopOutput.text()).toContain('Background service stopped.');
+    });
+  });
+
+  it.each([
+    { action: 'start', targetMode: 'default-following', channel: 'stable', explicit: false },
+    { action: 'restart', targetMode: 'default-following', channel: 'stable', explicit: false },
+    { action: 'restart', targetMode: 'pinned', channel: 'preview', explicit: false },
+    { action: 'start', targetMode: 'default-following', channel: 'stable', explicit: true },
+  ] as const)('keeps the expected launcher on $action ($targetMode, $channel, explicit=$explicit)', async ({ action, targetMode, channel, explicit }) => {
+    await withConfiguredDaemonTestHome({ prefix: 'service-stable-launcher-', env: {
+      HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux',
+      HAPPIER_DAEMON_SERVICE_TARGET_MODE: targetMode,
+      HAPPIER_DAEMON_SERVICE_CHANNEL: channel,
+      HAPPIER_PUBLIC_RELEASE_CHANNEL: channel,
+      HAPPIER_DAEMON_SERVICE_OWNERSHIP_WAIT_TIMEOUT_MS: '120',
+      HAPPIER_DAEMON_SERVICE_NODE_PATH: undefined,
+      HAPPIER_DAEMON_SERVICE_ENTRY_PATH: undefined,
+    } }, async ({ homeDir }) => {
+      envScope.patch({ HAPPIER_FIRST_PARTY_INSTALL_HOME: homeDir });
+      doMockChildProcessSpawnSync((_command, args = []) => ({
+        status: 0,
+        stdout: Buffer.from(args.includes('is-active') ? 'active' : ''),
+        stderr: Buffer.from(''),
+      }));
+      const install = resolveInstalledFirstPartyComponentPaths({ componentId: 'happier-cli', channel, processEnv: process.env });
+      const [shim] = await resolveDesiredShimTargets({ componentId: 'happier-daemon', channel, processEnv: process.env });
+      const stableLauncher = shim?.shimPath ?? install.shimPaths[0];
+      if (!stableLauncher) throw new Error('Missing fixture launcher path');
+      mkdirSync(dirname(stableLauncher), { recursive: true });
+      writeFileSync(stableLauncher, '', { mode: 0o755 });
+      const versionedExecutable = join(install.installRoot, 'versions', '0.2.17', 'happier');
+      const explicitEntry = join(homeDir, 'custom-entry.mjs');
+      if (explicit) envScope.patch({
+        HAPPIER_DAEMON_SERVICE_NODE_PATH: '/custom/node',
+        HAPPIER_DAEMON_SERVICE_ENTRY_PATH: explicitEntry,
+      });
+      const invokingExecutable = process.execPath;
+      process.execPath = versionedExecutable;
+      try {
+        vi.resetModules();
+        const cli = await loadCliModule();
+        const runtime = cli.resolveDaemonServiceCliRuntimeFromEnv();
+        const paths = cli.resolveDaemonServicePaths(runtime);
+        mkdirSync(dirname(paths.installedPath), { recursive: true });
+        writeValidInstalledDaemonServiceFile(paths.installedPath, homeDir, {
+          execStart: [stableLauncher, 'daemon', 'start-sync'],
+          targetMode,
+          releaseChannel: channel,
+        });
+        await cli.runDaemonServiceCliCommand({ argv: [action] });
+        const command = readFileSync(paths.installedPath, 'utf8').split('\n').find((line) => line.startsWith('ExecStart='));
+        expect(command).toContain(explicit ? '/custom/node' : stableLauncher);
+        if (explicit) expect(command).toContain(explicitEntry);
+        expect(command).not.toContain(versionedExecutable);
+        if (targetMode === 'default-following') {
+          const entries = await cli.resolveDaemonServiceListEntries(runtime, { mode: 'user' });
+          expect(entries.find((entry) => entry.path === paths.installedPath)?.installedDefinitionMatchesExpected).toBe(true);
+        }
+      } finally {
+        process.execPath = invokingExecutable;
+      }
     });
   });
 

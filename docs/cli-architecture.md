@@ -8626,8 +8626,9 @@ On-demand tasks register no trigger and omit missed-start catch-up. The existing
 hidden PowerShell wrapper, service policy, and explicit Run lifecycle remain the same.
 
 Status and start/restart resolve their expected launcher through the installer's canonical
-`resolveDaemonServiceInstallRuntimeTarget` policy without acquiring a JavaScript runtime. Once
-a managed shim is available, start/restart refresh an older version-pinned managed bootstrap
+`resolveDaemonServiceInstallRuntimeTarget` policy without acquiring a JavaScript runtime.
+Explicit runtime paths take precedence. When a managed shim is available, start/restart refresh
+an older version-pinned managed bootstrap
 launcher to that shim. With no stable launcher available they retain the already-resolved runtime
 target. Installed autostart, desktop attribution, relay configuration and Home carrier policy
 continue through their existing preservation owners.

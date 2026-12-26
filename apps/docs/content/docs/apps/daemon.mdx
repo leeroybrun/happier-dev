@@ -45,6 +45,10 @@ happier service install --dry-run
 happier service restart
 ```
 
+In current development builds, starting or restarting a managed service uses the same launcher as
+installation. If the service points to a specific CLI version, Happier updates it to use the stable
+launcher when available. Explicit runtime paths take precedence.
+
 Platform notes:
 
 - **macOS**: LaunchAgent
