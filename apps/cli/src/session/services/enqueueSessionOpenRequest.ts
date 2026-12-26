@@ -24,14 +24,18 @@ export async function enqueueSessionOpenRequest(params: Readonly<{
 
 /**
  * Waits for the start such a request asked for. The Session's host takes the request once it is up, and the Home records
- * a refused start. A computer that is away can still answer later, so only the caller's own signal ends the wait before that.
+ * a refused start. If the target goes offline, the caller gets that outcome while Home keeps the pending request.
  * A Home that is briefly out of reach is read again after the reconnect, or with the Session's next change.
  */
 export async function waitForRequestedSessionStart(params: Readonly<{
-  token: string; sessionId: string; localId: string; signal?: AbortSignal;
+  token: string; sessionId: string; localId: string; machineId: string; describeOffline: () => Promise<string | null>; signal?: AbortSignal;
 }>): Promise<InactiveSessionResumeResult> {
   const { openSessionEventSource } = await import('@/session/transport/socket/sessionSocketAgentState');
-  const events = openSessionEventSource({ token: params.token, sessionId: params.sessionId, scope: 'user', watch: { messages: false } });
+  const events = openSessionEventSource({ token: params.token, sessionId: params.sessionId, scope: 'user', watch: {
+    messages: false,
+    ephemerals: event => event.type === 'activity' && event.id === params.sessionId
+      || event.type === 'machine-activity' && event.id === params.machineId && !event.active,
+  } });
   try {
     for (;;) {
       params.signal?.throwIfAborted();
@@ -59,6 +63,9 @@ export async function waitForRequestedSessionStart(params: Readonly<{
           return session.active === true ? { ok: true }
             : { ok: false, code: 'cancelled', message: 'The start of this Session was cancelled' };
         }
+        const offline = await params.describeOffline();
+        params.signal?.throwIfAborted();
+        if (offline) return { ok: false, code: 'machine_offline', message: offline };
       }
       await events.waitForChange(revision, { deadlineMs: null, ...(params.signal ? { signal: params.signal } : {}) });
     }

@@ -269,6 +269,23 @@ it.each(['plain', 'e2ee'] as const)(
       expect(await stopped).not.toMatchObject({ ok: true });
       expect.soft(routed).toEqual([]);
       expect.soft(signedActions, seen).toEqual([]);
+      // A start in flight settles when its target goes offline, even if Home keeps the queued marker.
+      stopSession('away');
+      const disconnecting = new AbortController();
+      const awaitingStart = executor.execute(...resumeRun, { ...person, signal: disconnecting.signal })
+        .then(value => value, (error: unknown) => error);
+      try {
+        await vi.waitFor(() => expect(waiting).toHaveLength(1));
+        machineOff = true;
+        for (const socket of sockets) socket.trigger('ephemeral', { type: 'machine-activity',
+          id: machineId, active: false, activeAt: Date.now() });
+        expect(await Promise.race([awaitingStart, new Promise(resolve => setTimeout(resolve, 300, 'still waiting'))]))
+          .toMatchObject({ ok: false, errorCode: 'machine_offline' });
+        expect.soft(routed).toEqual([]);
+      } finally {
+        disconnecting.abort();
+        await awaitingStart;
+      }
     });
   }, 30_000);
 

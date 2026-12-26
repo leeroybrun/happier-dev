@@ -289,8 +289,9 @@ export function createCliSessionActionTransport(
     const signal = input.signal ? { signal: input.signal } : {};
     // Nothing answers on a computer that is off, and the Home's words for that differ by whose it is. Its own row says so for both.
     const { describeOfflineSessionMachine } = await import('@/api/machine/resolveCurrentAccountMachineTarget');
-    const offline = await describeOfflineSessionMachine({ credentials: params.credentials, machineId,
+    const describeOffline = () => describeOfflineSessionMachine({ credentials: params.credentials, machineId,
       serverHttpBaseUrl: params.serverHttpBaseUrl ?? resolveServerHttpBaseUrl(), ...signal });
+    const offline = await describeOffline();
     input.signal?.throwIfAborted();
     if (offline) return { ok: false, code: 'machine_offline', effectAttempted: false,
       message: `${offline}. Nothing was started. Try again when it is on.` };
@@ -313,7 +314,7 @@ export function createCliSessionActionTransport(
     if (preparation !== 'pending-activation' && !isActionRefusedWithoutRequesterSignInV1(preparation)) return resumed;
     const request = { token: params.credentials.token, sessionId, localId: requestId, ...signal };
     await enqueueSessionOpenRequest({ crypto: input.transport, ...request });
-    return input.waitForReady ? await waitForRequestedSessionStart(request) : { ok: true };
+    return input.waitForReady ? await waitForRequestedSessionStart({ ...request, machineId, describeOffline }) : { ok: true };
   };
 
   const callSessionRpcForTransport = async (
