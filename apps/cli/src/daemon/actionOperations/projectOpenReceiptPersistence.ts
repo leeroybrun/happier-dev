@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod/mini';
 import type { ActionExecuteFailure } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { ActionOperationSnapshotV1Schema } from '@happier-dev/protocol/actions/operations/v1';
-import { isProjectWorkspaceSyncOpenActionV1 } from '@happier-dev/protocol/actions/projectActionIdsV1';
+import { isProjectWorkspaceSyncOpenActionV1, PROJECT_PREPARE_ACTION_ID_V1 } from '@happier-dev/protocol/actions/projectActionIdsV1';
 import { PROJECT_STARTER_CREATE_ACTION_ID_V1 } from '@happier-dev/protocol/actions/specs/projectStartersActionIdsV1';
 import { MACHINE_REACHABILITY_CONFIGURE_ACTION_ID_V1 } from '@happier-dev/protocol/machines/reachability/actionIdsV1';
 import { isDeploymentBackupEvidenceActionIdV1, isDeploymentTargetLinkActionIdV1 } from '@happier-dev/protocol/deployments/deploymentActionIdsV1';
@@ -79,7 +79,8 @@ export function resolveActionOperationReceiptKind(actionId: string | undefined,
 }
 
 export function requiresActionOperationReceiptPersistence(actionId: string | undefined): boolean {
-    return actionId === PROJECT_STARTER_CREATE_ACTION_ID_V1 || isProjectWorkspaceSyncOpenActionV1(actionId)
+    return actionId === PROJECT_STARTER_CREATE_ACTION_ID_V1 || actionId === PROJECT_PREPARE_ACTION_ID_V1
+        || isProjectWorkspaceSyncOpenActionV1(actionId)
         || actionId === MACHINE_REACHABILITY_CONFIGURE_ACTION_ID_V1
         || (actionId !== undefined && (isDeploymentBackupEvidenceActionIdV1(actionId) || isDeploymentTargetLinkActionIdV1(actionId)));
 }

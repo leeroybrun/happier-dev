@@ -961,6 +961,28 @@ describe('action operation canonical execution observer', () => {
     await runner.observe({ ...request, requestId: 'unrecognized-details', execute: async () => arbitrary });
     expect(store.get(scope, 'consent-review-2')?.error).not.toHaveProperty('details');
   });
+  it.each(['restart', 'stop'] as const)('retains the first cause when a running Project Setup settles after %s', async cause => {
+    const store = createActionOperationStore();
+    const spec = getActionSpec('projects.prepare');
+    const runner = createActionOperationRunner({ store, generateOperationId: () => 'project-setup',
+      resolveAction: () => ({ actionId: spec.id, title: spec.title, operation: spec.operation }) });
+    let settle!: () => void;
+    await runner.observe({ actionId: spec.id, scope, cancellation: 'supported', response: 'admission', execute: async context => {
+      context.publishOwnerUpdate({ domainRef: { kind: 'projectCommand', purpose: 'setup', serverId: 'home',
+        machineId: scope.machineId, workspaceRefId: 'workspace', cwd: '/project', terminalId: 'setup-terminal' }, state: 'running' });
+      await new Promise<void>(resolve => { settle = resolve; });
+      return { ok: false, errorCode: 'cancelled', error: 'cancelled' };
+    } });
+    if (cause === 'stop') expect(runner.cancel(scope, 'project-setup')).toEqual({ kind: 'requested' });
+    const retirement = runner.retireProjectFiniteOperations();
+    expect(store.get(scope, 'project-setup')?.state).toBe('running');
+    settle();
+    await retirement;
+    expect(store.get(scope, 'project-setup')).toMatchObject(cause === 'restart'
+      ? { state: 'failed', error: { errorCode: 'action_outcome_unknown', effectAttempted: true } }
+      : { state: 'cancelled' });
+  });
+
   it('retires only actual finite invocations and keeps retirement pending through unconfirmed Stop until settlement', async () => {
     const store = createActionOperationStore();
     let nextId = 0;

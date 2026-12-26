@@ -16,6 +16,29 @@ import { prepareProjectOpenReceiptPersistence } from './projectOpenReceiptPersis
 const ACCOUNT_SCOPE = { accountId: 'account-1', machineId: 'machine-1' } as const;
 
 describe('action operation store', () => {
+  it('retains the interrupted standalone Project Setup and its workspace after a daemon restart', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'project-setup-receipt-'));
+    try {
+      const open = () => prepareProjectOpenReceiptPersistence({ directory: join(directory, 'receipts'),
+        keyPath: join(directory, 'key.json'), accountId: ACCOUNT_SCOPE.accountId, machineId: ACCOUNT_SCOPE.machineId });
+      const first = createActionOperationStore({ projectOpenReceiptPersistence: await open(), now: () => 100 });
+      const operationId = 'standalone-setup';
+      const spec = getActionSpec('projects.prepare');
+      const domainRef = { kind: 'projectCommand', purpose: 'setup', serverId: 'home',
+        machineId: ACCOUNT_SCOPE.machineId, workspaceRefId: 'workspace', cwd: directory } as const;
+      first.create({ operationId, scope: ACCOUNT_SCOPE, actionId: spec.id, title: spec.title,
+        cancellation: 'supported', inputIdentity: '{}', domainRef });
+      first.markRunning(operationId);
+      expect(first.get(ACCOUNT_SCOPE, operationId)).toMatchObject({ state: 'running', domainRef });
+
+      const restarted = createActionOperationStore({ projectOpenReceiptPersistence: await open(), now: () => 200 });
+      expect(restarted.list(ACCOUNT_SCOPE)).toMatchObject({ items: [{
+        operationId, domainRef, state: 'failed',
+        error: { errorCode: 'action_outcome_unknown', effectAttempted: true },
+      }] });
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
   it.each(['succeeded', 'failed'] as const)('settles a hydrated Setup receipt from its exact committed Run (%s)', async state => {
     const directory = await mkdtemp(join(tmpdir(), 'setup-run-receipt-'));
     try {

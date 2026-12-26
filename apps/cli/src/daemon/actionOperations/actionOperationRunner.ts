@@ -21,6 +21,7 @@ import { ActionOperationDomainRefV1Schema, ActionOperationFailureV1ReadSchema, A
 import { createCanonicalJsonSigningInput } from '@happier-dev/protocol/crypto/canonicalJson';
 import { projectNativeJsonValueForTransport } from '@happier-dev/protocol/json/strictJsonValue';
 import { ProjectPrepareNoLaunchResultV1Schema } from '@happier-dev/protocol/actions/projectActionFamily';
+import { PROJECT_PREPARE_ACTION_ID_V1 } from '@happier-dev/protocol/actions/projectActionIdsV1';
 import { OpenProjectResultV1Schema, projectOpenProjectRefusalV1 } from '@happier-dev/protocol/projects/openProjectV1';
 import { ActionApprovalRequestCreatedResultSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { projectSessionHandoffFailureDetails } from '@happier-dev/protocol/actions/specs/session/lifecycle';
@@ -92,6 +93,8 @@ function createCancellationRequestError(): Error {
   error.name = 'AbortError';
   return error;
 }
+
+const projectFiniteRetirement = createCancellationRequestError();
 
 function isRecoverableIndeterminateHandoff(
   actionId: string,
@@ -621,6 +624,13 @@ export function createActionOperationRunner(deps: Readonly<{
               ?? projectDeploymentBackupFailureResultV1(action.actionId, executionResult.errorCode, executionResult.details)
               ?? (action.actionId === 'machines.reboot' ? MachineRebootResultV1Schema.safeParse(executionResult.details).data : undefined) : undefined;
           if (!executionResult.ok && executionResult.errorCode === 'cancelled' && !isUnconfirmedMoveStop()) {
+            if (action.actionId === PROJECT_PREPARE_ACTION_ID_V1 && controller.signal.reason === projectFiniteRetirement) {
+              const attachment = deps.store.get(request.scope, operationId)?.domainRef;
+              if (attachment?.kind === 'projectCommand' && attachment.purpose === 'setup' && attachment.terminalId) {
+                const interrupted = deps.store.interrupt(operationId);
+                return (interrupted && readActionOperationTerminalResultV1(interrupted)) ?? executionResult;
+              }
+            }
             deps.store.cancel(operationId, failureResult);
           } else if (executionResult.ok) {
             deps.store.succeed(operationId, executionResult.result, completedBirth);
@@ -851,15 +861,15 @@ export function createActionOperationRunner(deps: Readonly<{
     return { invocation };
   };
 
-  const finalizeCancellation = (invocation: ActiveInvocation): ActionOperationCancelV1Response => {
-    invocation.controller.abort(createCancellationRequestError());
+  const finalizeCancellation = (invocation: ActiveInvocation, reason = createCancellationRequestError()): ActionOperationCancelV1Response => {
+    invocation.controller.abort(reason);
     return { kind: 'requested' };
   };
 
-  const cancel = (scope: ActionOperationQueryScope, operationId: string): ActionOperationCancelV1Response => {
+  const cancel = (scope: ActionOperationQueryScope, operationId: string, reason?: Error): ActionOperationCancelV1Response => {
     const target = cancellationTarget(scope, operationId);
     if ('response' in target) return target.response;
-    const result = finalizeCancellation(target.invocation);
+    const result = finalizeCancellation(target.invocation, reason);
     target.invocation.notifyCancellationRequested();
     return result;
   };
@@ -974,7 +984,7 @@ export function createActionOperationRunner(deps: Readonly<{
         const captured = [...active.entries()].filter(([, invocation]) => isFiniteProjectCommand(invocation.actionId));
         const settlement = captured.map(([operationId, invocation]) => waitForTerminal(invocation.scope, operationId, undefined, true));
         finiteRetirement = Promise.all(settlement).then(() => undefined);
-        for (const [operationId, invocation] of captured) cancel(invocation.scope, operationId);
+        for (const [operationId, invocation] of captured) cancel(invocation.scope, operationId, projectFiniteRetirement);
       }
       return finiteRetirement;
     },

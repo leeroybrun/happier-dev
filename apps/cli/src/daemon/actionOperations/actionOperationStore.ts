@@ -391,7 +391,8 @@ export function createActionOperationStore(options?: Readonly<{
     }
   };
 
-  const settleLostOperation = (prior: ActionOperationSnapshotV1, message: string, setupRunId?: string): ActionOperationSnapshotV1 => {
+  const settleLostOperation = (prior: ActionOperationSnapshotV1,
+    message = 'The Machine restarted before the Action operation settled', setupRunId?: string): ActionOperationSnapshotV1 => {
     const { observation: _observation, setupReview: _review, result, ...remaining } = prior;
     const settledAt = lifecycleTime(prior);
     const setupOperation = setupRunId === undefined ? undefined : { operationId: prior.operationId, runId: setupRunId };
@@ -536,7 +537,7 @@ export function createActionOperationStore(options?: Readonly<{
     const pendingSetupRestart = receipt.setupRestartResult !== undefined && !isTerminal(prior);
     const snapshot = isTerminal(prior) || pendingSetupRestart ? freezeSnapshot(prior)
       // The Run address is retained. The original requester's Home transport is process-local.
-      : settleLostOperation(prior, 'The Machine restarted before the Action operation settled', receipt.setupRunId);
+      : settleLostOperation(prior, undefined, receipt.setupRunId);
     snapshots.set(snapshot.operationId, snapshot);
     retainInvocation(snapshot, { inputIdentity: receipt.inputIdentity,
       ...(receipt.setupRestartResult ? { setupRestartResult: receipt.setupRestartResult } : {}),
@@ -905,6 +906,10 @@ export function createActionOperationStore(options?: Readonly<{
           ...(result === undefined ? {} : { result }),
         };
       });
+    },
+
+    interrupt(operationId: string): ActionOperationSnapshotV1 | null {
+      return mutate(operationId, current => settleLostOperation(current));
     },
 
     cancel(operationId: string, result?: unknown): ActionOperationSnapshotV1 | null {
