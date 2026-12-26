@@ -17,6 +17,166 @@ import { publishRuntimeSessionEvent } from './publishRuntimeSessionEvent';
 import { createOpenCodeHappierAuthoredProviderUserMessageIds } from '../../../../../../../packages/plugins/opencode/src/agent/runtime/server/happierAuthoredProviderUserMessages';
 import { buildOpenCodeRuntimeTranscriptLocalId } from '../../../../../../../packages/plugins/opencode/src/agent/runtime/server/transcript/identity';
 import { fetchCommittedTranscriptLocalIdBaseline } from '@/api/session/transcriptQueries';
+import { createKeyedStreamedTranscriptBridge } from '@/api/session/createKeyedStreamedTranscriptBridge';
+import { createRuntimeTranscriptProjector, type RuntimeTranscriptProjectionSession } from './projectRuntimeTranscriptEvent';
+import { createRuntimeFailureTranscriptProjector } from './runtimeFailureTranscript';
+
+describe('OpenCode native transcript order', () => {
+  it.each(['slow', 'instant', 'tool', 'quota', 'multipart-v1', 'happier'] as const)('stores input before %s output', async (scenario) => {
+    const dialect = scenario === 'multipart-v1' ? 'v1' : 'v2';
+    const sessionId = 'happy_native';
+    const providerSessionId = 'ses_native';
+    const user = (id: string, text: string, created: number) => ({
+      id, type: 'user', sessionID: providerSessionId, text, time: { created },
+    });
+    const messages = new Map<string, unknown>([['existing', dialect === 'v2' ? user('existing', 'earlier prompt', 1)
+      : { info: { ...user('existing', 'earlier prompt', 1), role: 'user' }, parts: [{ type: 'text', text: 'earlier prompt' }] }]]);
+    const stored = new Map<string, { role: 'user' | 'agent'; text: string }>();
+    const liveOrder: string[] = [];
+    const messageReads: string[] = [];
+    const baseUrl = 'http://127.0.0.1:8000';
+    const ctx = createContextFixture({ managedServerBaseUrl: baseUrl });
+    const session: RuntimeTranscriptProjectionSession = {
+      sessionId,
+      enqueueUserTextMessageCommitted: async (text, { localId }) => {
+        liveOrder.push(text);
+        stored.set(localId, { role: 'user', text });
+        return { persisted: true, delivered: true };
+      },
+      enqueueAgentMessageCommitted: async (_provider, body, { localId }) => {
+        stored.set(localId, { role: 'agent', text: body.type === 'message' ? String(body.message) : body.type });
+        return { persisted: true, delivered: true };
+      },
+      sendAgentMessageEphemeral: (_provider, body) => {
+        if (body.type === 'message') liveOrder.push(String(body.message));
+        return { accepted: true, epoch: 0 };
+      },
+    };
+    const encoder = new TextEncoder();
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const publish = (type: string, data: unknown = {}) => {
+      const event = dialect === 'v2' ? { type, location: { directory: '/repo' }, data } : { type, properties: data };
+      stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+    };
+    const transport = createOpenCodeServerTransport({ managedService: managedServiceHandle({ baseUrl, request: async request => {
+      const { pathname } = new URL(request.pathAndQuery, baseUrl);
+      if (pathname === '/api/event' || pathname === '/event') {
+        return { ok: true, status: 200, statusText: 'OK', headers: { 'content-type': 'text/event-stream' },
+          body: new ReadableStream({ start(controller) { stream = controller; publish('server.connected'); } }) };
+      }
+      const messageId = pathname.split('/message/')[1];
+      if (messageId) messageReads.push(messageId);
+      if (request.method === 'POST' && pathname.endsWith('/prompt') && request.body) {
+        const prompt = JSON.parse(new TextDecoder().decode(request.body)) as { text: string };
+        const id = 'host-provider-user';
+        messages.set(id, user(id, prompt.text, Date.now()));
+        publish('session.inbox.delivered', { sessionID: providerSessionId, inboxID: id });
+        return { ok: true, status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' },
+          body: new Response(JSON.stringify({ data: { id } })).body };
+      }
+      const data = pathname === '/api/session' || pathname === '/session' ? { id: providerSessionId }
+        : messageId ? messages.get(messageId)
+        : pathname.endsWith('/message') ? [...messages.values()]
+        : pathname.endsWith('/active') ? {}
+        : pathname === '/api/plugin' ? [{ id: 'models-dev' }] : [];
+      return { ok: true, status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' },
+        body: new Response(JSON.stringify(dialect === 'v2' ? { data } : data)).body };
+    } }) });
+    const client = createOpenCodeServerClient({ directory: '/repo', dialect, transport });
+    const operations = createOpenCodeServerRuntime({ ctx, directory: '/repo', happierSessionId: sessionId, client, dialect,
+      mcpRegistration: Promise.resolve({ requiredHappier: { status: 'ready' }, registeredServers: [] }),
+      mcpProjection: { registrations: [], requiredHappierServerName: null, requiredHappierConfigurationPresent: false } });
+    const runtime = createOpenCodeSessionRuntime({ operations, request: { kind: 'create', sessionId, cwd: '/repo' },
+      disposeOperations: () => operations.resetOrDisposeRuntime(),
+      runtimeCapabilities: {
+        sessionCapabilities: { sessionListing: 'supported', sessionFork: { conversation: 'supported', fromMessage: 'unsupported' },
+          sessionRollback: { conversation: 'unsupported' }, usageLimitRecovery: { checkNow: 'unsupported' }, compaction: { events: true, manual: true } },
+        tools: { delivery: 'native_mcp', support: 'supported' },
+      } });
+    const bridge = createKeyedStreamedTranscriptBridge({ provider: 'opencode', createSessionForStream: () => session,
+      initialCheckpointDelayMs: null, checkpointIntervalMs: null, checkpointMinChars: null,
+      liveSnapshotIntervalMs: null, liveSnapshotMinChars: null });
+    const project = createRuntimeTranscriptProjector();
+    const projectFailure = createRuntimeFailureTranscriptProjector({ session, provider: 'opencode', providerName: 'OpenCode' });
+    const events: AgentSessionRuntimeEvent[] = [];
+    let writes = Promise.resolve();
+    runtime.watch(event => {
+      events.push(event);
+      writes = writes.then(async () => {
+        await project({ session, provider: 'opencode', runtimeMessageDeltaBridge: bridge, event });
+        await projectFailure(event);
+      });
+    });
+    try {
+      await operations.openSession({ kind: 'create' });
+      await expect.poll(() => liveOrder).toEqual(['earlier prompt']);
+      const emit = (type: string, data: Record<string, unknown> = {}) => publish(type, { sessionID: providerSessionId, ...data });
+      const sendNative = (id: string, text: string) => {
+        emit('session.inbox.enqueued', { inboxID: id, item: { type: 'user', payload: { text } } });
+        messages.set(id, user(id, text, messages.size + 1));
+        emit('session.inbox.delivered', { inboxID: id });
+        emit('session.execution.started');
+      };
+      const answer = (id: string, text: string) => emit('session.text.delta', { assistantMessageID: id, ordinal: 0, delta: text });
+      if (scenario === 'happier') {
+        // The Session send path commits the user input before dispatching it to the agent.
+        await session.enqueueUserTextMessageCommitted('first prompt', { localId: 'host-input' });
+        await expect(runtime.send({ inputIds: ['host-input'], input: { text: 'first prompt' },
+          delivery: { kind: 'newTurn', turnId: 'host-turn' } })).resolves.toMatchObject({ status: 'admitted' });
+      }
+      if (dialect === 'v1') {
+        const info = { id: 'prompt-1', role: 'user', sessionID: providerSessionId, time: { created: 2 } };
+        emit('message.updated', { info });
+        const parts = ['first', 'prompt'].map((text, index) => ({
+          id: `part-${index}`, type: 'text', messageID: info.id, sessionID: providerSessionId, text,
+        }));
+        for (const part of parts) emit('message.part.updated', { part });
+        messages.set(info.id, { info, parts });
+        emit('session.status', { status: { type: 'busy' } });
+        emit('message.updated', { info: { id: 'answer-1', role: 'assistant', sessionID: providerSessionId, parentID: info.id } });
+        emit('message.part.updated', { part: { type: 'text', id: 'answer-part', messageID: 'answer-1', sessionID: providerSessionId, text: '' } });
+        emit('message.part.delta', { partID: 'answer-part', messageID: 'answer-1', field: 'text', delta: 'first answer' });
+        await expect.poll(() => liveOrder.slice(1)).toEqual(['first\n\nprompt', 'first answer']);
+        expect(messageReads).toEqual(['prompt-1']);
+        return;
+      }
+      if (scenario !== 'happier') sendNative('prompt-1', 'first prompt');
+      if (scenario === 'tool') {
+        emit('session.tool.called', { id: 'call-1', assistantMessageID: 'answer-1', name: 'bash', input: { command: 'pwd' } });
+        emit('session.tool.success', { id: 'call-1', assistantMessageID: 'answer-1', name: 'bash', content: [{ type: 'text', text: '/repo' }] });
+      }
+      answer('answer-1', scenario === 'slow' ? 'first ' : 'first answer');
+      if (scenario === 'slow') {
+        await expect.poll(() => liveOrder.slice(1)).toEqual(['first prompt', 'first ']);
+        answer('answer-1', 'answer');
+      }
+      messages.set('answer-1', { id: 'answer-1', type: 'assistant', sessionID: providerSessionId,
+        parentID: scenario === 'happier' ? 'host-provider-user' : 'prompt-1',
+        content: [{ type: 'text', text: 'first answer' }], time: { created: 2, completed: 3 }, finish: 'stop' });
+      emit('session.execution.succeeded');
+      await expect.poll(() => events.some(event => event.kind === 'turn-complete')).toBe(true);
+      await writes;
+      const visible = () => [...stored.values()].map(row => row.text);
+      if (scenario === 'tool') {
+        expect(visible().filter(text => ['first prompt', 'tool-call', 'tool-result'].includes(text)))
+          .toEqual(['first prompt', 'tool-call', 'tool-result']);
+      }
+      if (scenario === 'quota') {
+        sendNative('prompt-2', 'second prompt');
+        emit('session.execution.failed', { error: { type: 'api', status: 429, message: 'Quota exceeded' } });
+        await expect.poll(() => events.some(event => event.kind === 'turn-failed')).toBe(true);
+        await writes;
+        expect(visible().filter(text => text === 'second prompt' || text === 'turn_failed')).toEqual(['second prompt', 'turn_failed']);
+      }
+      expect(visible().filter(text => text === 'first prompt' || text === 'first answer')).toEqual(['first prompt', 'first answer']);
+      expect(liveOrder.filter(text => text === 'first prompt')).toEqual(['first prompt']);
+      if (scenario !== 'happier') expect(messageReads).toEqual(scenario === 'quota' ? ['prompt-1', 'prompt-2'] : ['prompt-1']);
+    } finally {
+      await runtime.dispose();
+      await writes;
+    }
+  });
+});
 
 describe('native cold history reconciliation at the admitted Session scope', () => {
   it.each(['plain', 'e2ee', 'streamed-plain', 'streamed-e2ee', 'opaque-spaces', 'stopped-host', 'stopped-turn', 'moved', 'legacy-incomplete', 'failed-read', 'malformed-native'] as const)('reconciles exact predecessor identities on cold resume (%s)', async (kind) => {
@@ -40,7 +200,8 @@ describe('native cold history reconciliation at the admitted Session scope', () 
             sourceMessageId: buildOpenCodeRuntimeTranscriptLocalId(nativeSessionId, 'msg:ui:assistant') } }
             : kind === 'legacy-incomplete' ? {} : { opencodeMessageId: 'msg:ui:assistant', opencodeRemoteSessionId: nativeSessionId } } } },
       ...['user', 'assistant'].map((role, index) => ({ id: `h_imported_${role}`, seq: 2 - index,
-        localId: role === 'user' ? `opencode:import:history:${nativeSessionId}:msg:imported:${role}`
+        localId: role === 'user' ? kind === 'plain' ? buildOpenCodeRuntimeTranscriptLocalId(nativeSessionId, 'msg:imported:user')
+          : `opencode:import:history:${nativeSessionId}:msg:imported:${role}`
           : `opencode:import:v2:${JSON.stringify(['history', nativeSessionId, null, `msg:imported:${role}`])}`, createdAt: 11 + index, updatedAt: 11 + index,
         messageRole: role === 'user' ? 'user' : 'agent', sidechainId: null,
         content: { t: 'plain', v: role === 'user'

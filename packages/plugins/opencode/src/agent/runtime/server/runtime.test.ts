@@ -27,6 +27,7 @@ import recordedNativeHistory from './opencode119.httpHistory.fixture.json';
 import { normalizeOpenCodeV2Event } from './openCodeV2EventAdapter.js';
 import { normalizeOpenCodeV2Messages } from './openCodeV2Wire.js';
 import { OpenCodeSseHttpError } from './openCodeSse.js';
+import { asRecord } from './openCodeParsing.js';
 import { OpenCodeServerHttpError } from './openCodeServerClient.js';
 import { OpenCodeServerUnsupportedOperationError } from './openCodeServerClient.js';
 import { createOpenCodeRuntimeContext, type OpenCodeRuntimeContext } from './runtimeContext.js';
@@ -290,6 +291,8 @@ function createClientFixture(): TestOpenCodeClient {
     sessionStatus: vi.fn(async () => ({ type: 'idle' })),
     sessionChildInventory: vi.fn(async () => null),
     sessionMessages: vi.fn(async () => messages),
+    sessionMessage: vi.fn(async ({ messageId }: { messageId: string }) =>
+      messages.find(message => asRecord(asRecord(message)?.info)?.id === messageId)),
     sessionTodo: vi.fn(async () => [
       { id: 'todo-1', content: 'Ship OpenCode runtime', status: 'in_progress', priority: 'high' },
     ]),

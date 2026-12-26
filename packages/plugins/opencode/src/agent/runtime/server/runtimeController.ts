@@ -209,6 +209,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
   // existing `state.emittedAssistantMessageIds`. Both pair with deterministic provider-session/message
   // localIds so a re-mirror after reconnect/resume cannot duplicate (server-side localId dedupe).
   const observedExternalUserMessageIds = new Set<string>();
+  const pendingV1NativeUserMessageIds = new Set<string>();
   const happierAuthoredProviderUserMessageIds = createOpenCodeHappierAuthoredProviderUserMessageIds({
     ctx: params.ctx,
     readProviderSessionId: () => state.providerSessionId,
@@ -1144,19 +1145,54 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
     return currentTurnMessages;
   };
 
-  // Origin-agnostic transcript projection (Lane H / S2). Mirrors settled messages this OpenCode
-  // session produced regardless of which surface authored them — crucially, messages typed directly
-  // in an attached OpenCode TUI while no Happier turn is active. Idempotency / mirror-only invariants:
-  // - Runs ONLY when no Happier turn is in flight; the live projection path owns the session's
-  //   messages during an active turn (single-owner — no double projection).
-  // - Dedupe: `observedExternalUserMessageIds` (users) + `state.emittedAssistantMessageIds`
-  //   (assistants), each paired with a deterministic `opencode:<providerSessionId>:<messageId>`
-  //   localId so a re-mirror after reconnect/resume cannot duplicate (server-side localId dedupe).
-  // - Mirror-only: user messages are emitted as `transcript-user-text` (a transcript-write-only
-  //   event — never re-enqueued to the provider); assistant messages as
-  //   `transcript-agent-message-committed`. Neither fabricates a turn lifecycle.
-  // - Settled-only: user messages, and assistant messages with `terminal_success` completion (so
-  //   partial in-progress assistant text is never committed).
+  // Live delivery and history recovery share authorship and transcript identity.
+  const projectExternalUserMessage = async (input: Readonly<{
+    sessionId: string;
+    messageId: string;
+    text: string;
+    createdAtMs: number | null;
+    isCurrent: () => boolean;
+  }>): Promise<'happier_authored' | 'external' | null> => {
+    const { sessionId, messageId, text, createdAtMs, isCurrent } = input;
+    const hostAuthored = await happierAuthoredProviderUserMessageIds.markIfHappierAuthoredProviderUserMessage({
+      messageId, text, createdAtMs,
+    });
+    if (!isCurrent()) return null;
+    if (hostAuthored) return 'happier_authored';
+    const key = buildOpenCodeProviderSessionMessageKey(sessionId, messageId);
+    if (observedExternalUserMessageIds.has(key)) return 'external';
+    observedExternalUserMessageIds.add(key);
+    await publishOpenCodeRuntimeEvent(publishRuntimeEvent, {
+      kind: 'transcript-user-text',
+      ...projectOpenCodeRuntimeScope(params.scope),
+      emittedAtMs: Date.now(),
+      text,
+      localId: buildOpenCodeRuntimeTranscriptLocalId(sessionId, messageId),
+      meta: { source: 'opencode-server-external', providerSessionId: sessionId },
+    });
+    return 'external';
+  };
+
+  const projectDeliveredUserMessageBestEffort = async (sessionId: string, messageId: string): Promise<void> => {
+    if (happierAuthoredProviderUserMessageIds.has(messageId)
+      || observedExternalUserMessageIds.has(buildOpenCodeProviderSessionMessageKey(sessionId, messageId))) return;
+    const isCurrent = () => !state.disposed && state.providerSessionId === sessionId;
+    try {
+      const message = await client.sessionMessage({
+        directory: params.directory, sessionId, messageId, signal: params.ctx.abort.signal,
+      });
+      if (!isCurrent()) return;
+      const projection = classifyOpenCodeMessageForProjection(message);
+      if (projection.kind !== 'user_transcript' || projection.messageId !== messageId) return;
+      const text = readProjectedTranscriptText(message);
+      if (text) await projectExternalUserMessage({ sessionId, messageId, text, createdAtMs: projection.createdAtMs, isCurrent });
+    } catch (error) {
+      params.ctx.logger.warn('opencode_native_prompt_projection_failed', { sessionId, messageId });
+      params.ctx.logger.debug('[OpenCodeServer] native prompt projection failed (non-fatal)', { error });
+    }
+  };
+
+  // Recover committed user messages and successfully settled answers while the host is idle.
   const projectExternalSessionMessagesBestEffort = async (): Promise<void> => {
     if (state.turnInFlight || !state.providerSessionId) return;
     if (passiveTranscriptProjectionInFlight) {
@@ -1255,30 +1291,8 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
           const text = readProjectedTranscriptText(message);
           if (!text) continue;
           if (projection.kind === 'user_transcript') {
-            const providerMessageKey = buildOpenCodeProviderSessionMessageKey(projectionSessionId, messageId);
-            const isHappierAuthored = await happierAuthoredProviderUserMessageIds.markIfHappierAuthoredProviderUserMessage({
-              messageId,
-              text,
-              createdAtMs: projection.createdAtMs,
-            });
-            if (!scopeCurrent()) return;
-            if (isHappierAuthored) {
-              latestUserMessageOrigin = 'happier_authored';
-              continue;
-            }
-            latestUserMessageOrigin = 'external';
-            if (observedExternalUserMessageIds.has(providerMessageKey)) continue;
-            observedExternalUserMessageIds.add(providerMessageKey);
-            await publishOpenCodeRuntimeEvent(publishRuntimeEvent, {
-              kind: 'transcript-user-text',
-              ...projectOpenCodeRuntimeScope(params.scope),
-              emittedAtMs: Date.now(),
-              text,
-              localId: buildOpenCodeRuntimeTranscriptLocalId(projectionSessionId, messageId),
-              meta: {
-                source: 'opencode-server-external',
-                providerSessionId: projectionSessionId,
-              },
+            latestUserMessageOrigin = await projectExternalUserMessage({
+              sessionId: projectionSessionId, messageId, text, createdAtMs: projection.createdAtMs, isCurrent: scopeCurrent,
             });
             continue;
           }
@@ -2251,6 +2265,12 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       return;
     }
 
+    if (type === 'session.inbox.delivered' && eventSessionId && eventSessionId === state.providerSessionId) {
+      const messageId = readNonBlankOpaqueIdentifier(properties.inboxID);
+      if (messageId) await projectDeliveredUserMessageBestEffort(eventSessionId, messageId);
+      return;
+    }
+
     // V1 commits the user and its parts before entering the long prompt loop.
     // The live event is a wake to read that committed identity, never an ack by itself.
     if (eventSessionId === state.providerSessionId && pendingPromptAcceptance?.kind === 'awaiting_response'
@@ -2388,6 +2408,14 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
     }
 
     if (type === 'session.status') {
+      // V1 persists every user part before reporting busy. The earlier message.updated
+      // announces the identity, but the row may still be missing its later parts.
+      if (eventSessionId && eventSessionId === state.providerSessionId && readStatusType(properties.status) === 'busy') {
+        for (const messageId of pendingV1NativeUserMessageIds) {
+          pendingV1NativeUserMessageIds.delete(messageId);
+          await projectDeliveredUserMessageBestEffort(eventSessionId, messageId);
+        }
+      }
       await handleStatus(
         asRecord(properties.status) ?? properties.status,
         { observePromptAcceptance: eventSessionId === state.providerSessionId, forceHistoryRefresh: true,
@@ -2482,6 +2510,10 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       publishPaidUsage(info);
       const messageId = readNonBlankOpaqueIdentifier(info?.id) ?? '';
       const messageProjection = classifyOpenCodeMessageForProjection({ info });
+      if (params.dialect !== 'v2' && !state.turnInFlight && eventSessionId === state.providerSessionId
+        && messageId && messageProjection.kind === 'user_transcript') {
+        pendingV1NativeUserMessageIds.add(messageId);
+      }
       observeNativeModel(info);
       if (messageId && messageProjection.kind === 'assistant_transcript'
         && (!asRecord(info?.time)?.completed || liveMessageProjectionById.get(messageId) === 'assistant'
@@ -2989,6 +3021,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       liveMessagesWithText.clear();
       state.emittedAssistantMessageIds.clear();
       observedExternalUserMessageIds.clear();
+      pendingV1NativeUserMessageIds.clear();
       historicalIdentityReconciliationPending = request.kind === 'resume';
       observedAutomaticCompactionMessageIds.clear();
       await happierAuthoredProviderUserMessageIds.hydrate();

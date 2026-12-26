@@ -3,7 +3,7 @@ import {
   type OpenCodeServerClient,
 } from './openCodeServerClient.js';
 import { readOpenCodeEventReconnectBackoffMs } from './openCodeEventReconnect.js';
-import type { OpenCodeServerRuntimeState } from './state.js';
+import { readProviderEvent, readStatusType, type OpenCodeServerRuntimeState } from './state.js';
 import type { OpenCodeRuntimeContext } from './runtimeContext.js';
 import { openCodeV2SelectionEvents } from './openCodeV2Wire.js';
 
@@ -62,9 +62,13 @@ export function attachOpenCodeProviderEventSubscriptionIfNeeded(params: Readonly
         const work = handler(event).catch((error: unknown) => {
           params.ctx.logger.debug('[OpenCodeServer] failed to handle provider event (non-fatal)', { error });
         });
-        // Catalog observations must settle in stream order, but a human decision
+        const orderedPromptEvent = delivery.provenance !== 'untrusted-observation'
+          && (eventType === 'session.inbox.delivered'
+            || (eventType === 'session.status' && !params.state.turnInFlight
+              && readStatusType(readProviderEvent(event).properties.status) === 'busy'));
+        // Prompt and catalog observations must settle in stream order, but a human decision
         // must not hold the stream open and block unrelated observations.
-        if (eventType === 'server.connected' || eventType === 'provider.updated' || eventType === 'model.updated'
+        if (orderedPromptEvent || eventType === 'server.connected' || eventType === 'provider.updated' || eventType === 'model.updated'
           || eventType === 'agent.updated' || eventType === 'session.updated'
           || eventType === openCodeV2SelectionEvents.agent || eventType === openCodeV2SelectionEvents.model) {
           return work;

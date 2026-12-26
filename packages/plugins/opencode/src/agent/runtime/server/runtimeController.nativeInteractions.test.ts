@@ -41,6 +41,7 @@ function createClient(): OpenCodeServerClient {
     sessionStatus: vi.fn(async () => ({ type: 'idle' })),
     sessionChildInventory: vi.fn(async () => []),
     sessionMessages: vi.fn(async () => []),
+    sessionMessage: vi.fn(async () => undefined),
     sessionTodo: vi.fn(async () => []),
     permissionReply: vi.fn(async () => undefined),
     permissionList: vi.fn(async () => []),

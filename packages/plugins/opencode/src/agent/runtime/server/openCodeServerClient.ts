@@ -195,6 +195,7 @@ export type OpenCodeServerClient = Readonly<{
     readonly Readonly<{ info: unknown; status: OpenCodeNativeChildStatus | null }>[] | null
   >;
   sessionMessages(input: Readonly<{ directory?: string | null; sessionId: string; signal?: AbortSignal }>): Promise<readonly unknown[]>;
+  sessionMessage(input: Readonly<{ directory?: string | null; sessionId: string; messageId: string; signal?: AbortSignal }>): Promise<unknown>;
   sessionTodo(input: Readonly<{ directory?: string | null; sessionId: string }>): Promise<readonly unknown[]>;
   permissionList(): Promise<readonly unknown[]>;
   questionList(): Promise<readonly unknown[]>;
@@ -1410,6 +1411,15 @@ export function createOpenCodeServerClient(input: Readonly<{
           : childSessionId ? readOpenCodeNativeChildOutcome(await this.sessionMessages({ sessionId: childSessionId }), 'v2') : null;
         return { info, status };
       }));
+    },
+    async sessionMessage(input) {
+      const path = `/session/${encodeURIComponent(input.sessionId)}/message/${encodeURIComponent(input.messageId)}`;
+      const response = await readTimedJson(
+        isV2 ? `/api${path}` : path,
+        isV2 ? undefined : directoryQuery(input.directory),
+        input.signal,
+      );
+      return isV2 ? normalizeOpenCodeV2Messages([readOpenCodeV2Data(response)], input.sessionId)[0] : response;
     },
     async sessionMessages(input) {
       if (isV2) {

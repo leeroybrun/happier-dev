@@ -63,6 +63,7 @@ describe('OpenCode native todo host composition', () => {
             sessionStatus: vi.fn(async () => ({ type: 'idle' })),
             sessionChildInventory: vi.fn(async () => null),
             sessionMessages: vi.fn(async () => []),
+            sessionMessage: vi.fn(async () => undefined),
             sessionTodo: vi.fn(async () => [{ id: 'todo-1', content: 'Ship OpenCode runtime', status: 'in_progress', priority: 'high' }]),
             permissionList: vi.fn(async () => []),
             questionList: vi.fn(async () => []),
