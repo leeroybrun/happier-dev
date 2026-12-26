@@ -30,6 +30,7 @@ import { useActiveServerAccountScope } from '@/sync/domains/state/storage';
 import type { Session } from '@/sync/domains/state/storageTypes';
 
 import { useSeededClientSessions } from './useSeededClientSessions';
+import { WorkCrewScene } from './WorkCrewScene';
 
 /**
  * Dev-only specimen of Work › Needs you against lab session-orchestration-1126 `work-W1` / `work-W3`: each worker
@@ -37,7 +38,8 @@ import { useSeededClientSessions } from './useSeededClientSessions';
  * `?scene=group` (default) mounts Work's real state sections over two client-local worker Sessions (removed on
  * unmount), so the cards read their requests through the real prompt owners; pick answers to see the Send bar.
  * `?scene=results` mounts the real one-Send group over fixture answers whose delivery settles sent, changed or
- * failed after a short wait, so Send shows its sending and results states. `?phone=1` draws the phone width.
+ * failed after a short wait, so Send shows its sending and results states.
+ * `?scene=crew` (`&guest=1`) draws a Crew at work with "Stop all agents". `?phone=1` draws the phone width.
  * No RPC: the group scene's Send goes through the real approval path and fails without a Machine.
  */
 
@@ -374,15 +376,18 @@ function ResultsScene() {
 }
 
 export default function WorkNeedsYouSpecimen() {
-  const params = useLocalSearchParams<{ scene?: string; phone?: string }>();
+  const params = useLocalSearchParams<{ scene?: string; phone?: string; guest?: string }>();
   const phone = params.phone === '1';
+  const serverId = useSpecimenServerId();
   return (
     <ScrollView contentContainerStyle={styles.page}>
       <View
         style={phone ? styles.phoneColumn : styles.workPane}
         testID="work-needs-you"
       >
-        {params.scene === 'results' ? <ResultsScene /> : <GroupScene />}
+        {params.scene === 'results' ? <ResultsScene />
+          : params.scene === 'crew' ? <WorkCrewScene serverId={serverId} guest={params.guest === '1'} />
+            : <GroupScene />}
       </View>
     </ScrollView>
   );

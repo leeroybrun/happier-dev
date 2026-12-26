@@ -1,4 +1,4 @@
-import { archiveSessionWithPendingState } from '../sessionStopArchiveFlow';
+import { archiveSessionWithPendingState, isAcceptedPendingSessionStop, resolveSessionStopFailureMessage } from '../sessionStopArchiveFlow';
 import { resolveSessionArchiveAddress } from '@/sync/domains/session/listing/sessionArchiveState';
 import { getActiveServerSnapshot } from '@/sync/domains/server/serverRuntime';
 import { runTasksWithLimit } from '@/sync/runtime/orchestration/runTasksWithLimit';
@@ -418,11 +418,12 @@ async function executeStopAction(params: Readonly<{
             if (target.canStop !== true) {
                 return createPermissionDeniedResult(target);
             }
-            return resultFromMutation(
-                target,
-                await stopSession(target),
-                DEFAULT_STOP_ERROR_MESSAGE,
-            );
+            // As the single stop reads it: an accepted stop that still winds down is done, and a refusal has its sentence.
+            const stopped = await stopSession(target);
+            if (isAcceptedPendingSessionStop(stopped)) return createTargetResult(target, 'succeeded');
+            const fallback = params.context.stopErrorMessage ?? DEFAULT_STOP_ERROR_MESSAGE;
+            return resultFromMutation(target,
+                stopped.success ? stopped : { ...stopped, message: resolveSessionStopFailureMessage(stopped, fallback) }, fallback);
         },
     });
 }

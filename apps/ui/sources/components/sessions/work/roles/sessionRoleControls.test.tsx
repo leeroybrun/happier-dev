@@ -360,8 +360,9 @@ describe('Session Role and notes controls', () => {
             { rowId: 'builder', as: 'session' as const, roleId: 'builder', label: 'Builder', job: 'Build it' },
         ];
         const onEditRow = vi.fn();
-        const inner = projectSessionCrewTree({ rows, rowIdByItemKey: new Map(), groups: { needsYou: [], working: [], recent: [], archived: [] } }).roots;
-        const panel = await renderScreen(<SessionCrewTree onEditRow={onEditRow} inner={inner} title="Ship it" sessionId="worker" serverId={scope.serverId}
+        const groups = { needsYou: [], working: [], recent: [], archived: [] };
+        const inner = projectSessionCrewTree({ rows, rowIdByItemKey: new Map(), groups }).roots;
+        const panel = await renderScreen(<SessionCrewTree onEditRow={onEditRow} inner={inner} groups={groups} title="Ship it" sessionId="worker" serverId={scope.serverId}
             presented reportsRead roles={snapshotSessionRolesAtSpawnV1({ roles: {}, crew: { source: { kind: 'account' }, rows } })}
             onOpenItem={() => {}} readRun={() => null} renderArchivedAction={() => null} />);
         // The list came from no Crew, so its heading says where it does come from.

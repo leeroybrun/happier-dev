@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { storage } from '@/sync/domains/state/storage';
+import { t } from '@/text';
 import { stopSessionAndMaybeArchive } from '../sessionStopArchiveFlow';
 import { setActiveServerId, upsertServerProfile } from '@/sync/domains/server/serverProfiles';
 
@@ -239,6 +240,26 @@ describe('executeSessionBulkAction', () => {
         expect(result.succeeded.map((entry) => entry.target.sessionId)).toEqual(['s1', 's3']);
         expect(result.failed.map((entry) => [entry.target.sessionId, entry.reason])).toEqual([
             ['s2', 'stop exploded'],
+        ]);
+    });
+
+    it('counts a stop the Session already accepted as done, and explains a refusal like the single stop does', async () => {
+        const result = await executeSessionBulkAction({
+            action: { id: SESSION_BULK_ACTION_IDS.stop },
+            targets: [
+                target({ key: 'server-a:s1', sessionId: 's1', active: true }),
+                target({ key: 'server-a:s2', sessionId: 's2', active: true }),
+            ],
+            context: {
+                stopSession: async (entry) => entry.sessionId === 's1'
+                    ? { success: false, code: 'session_stop_requested', recovery: 'wait_for_inactive' }
+                    : { success: false, code: 'session_stop_control_unavailable', message: 'session_stop_control_unavailable', recovery: 'retry_when_runtime_available' },
+            },
+        });
+
+        expect(result.succeeded.map((entry) => entry.target.sessionId)).toEqual(['s1']);
+        expect(result.failed.map((entry) => [entry.target.sessionId, entry.reasonCode, entry.reason])).toEqual([
+            ['s2', 'session_stop_control_unavailable', t('sessionInfo.stopSessionControlUnavailable')],
         ]);
     });
 

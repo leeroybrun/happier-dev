@@ -766,10 +766,11 @@ export const SessionWorkView = React.memo((props: Readonly<{
                         <SessionWorkPlanRow sessionId={props.sessionId} serverId={sessionServerId} />
                         <SessionWorkStepsRow sessionId={props.sessionId} serverId={sessionServerId} />
                     </WorkFlatSheet>
-                    {crewTree && roles && session && sessionServerId ? (
+                    {crewTree && fullStateGroups && roles && session && sessionServerId ? (
                         <SessionCrewTree
                             key={sessionServerId + ':' + props.sessionId}
                             inner={crewTree.roots}
+                            groups={fullStateGroups}
                             roles={roles}
                             title={sessionNameInCrew(session, roles, sessionServerId)}
                             sessionId={props.sessionId}

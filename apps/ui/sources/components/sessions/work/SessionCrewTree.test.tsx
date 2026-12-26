@@ -32,7 +32,7 @@ it('draws the started rows as elbows under the lead, then who has not started, t
     const tree = projectSessionCrewTree({ rows, rowIdByItemKey: new Map([['planner-session', 'planner'], ['builder-session', 'builder']]),
         groups: { needsYou: [], working: started, recent: [], archived: [] } });
     const onEditRow = vi.fn();
-    const screen = await renderScreen(<SessionCrewTree onEditRow={onEditRow} inner={tree.roots} title="Ship 3.0" sessionId="lead" serverId="home" presented reportsRead
+    const screen = await renderScreen(<SessionCrewTree onEditRow={onEditRow} inner={tree.roots} groups={tree.groups} title="Ship 3.0" sessionId="lead" serverId="home" presented reportsRead
         roles={snapshotSessionRolesAtSpawnV1({ roles: {}, crew: { source: { kind: 'account' }, rows } })}
         onOpenItem={() => {}} readRun={() => null} renderArchivedAction={() => null}
         footer={React.createElement('CrewFooter', { testID: 'closing-line' })} />);
@@ -48,6 +48,7 @@ it('draws the started rows as elbows under the lead, then who has not started, t
     expect(onEditRow).toHaveBeenCalledWith(rows[2]);
 });
 
+const NO_WORK = { needsYou: [], working: [], recent: [], archived: [] };
 const crewRows: SessionCrewRowV1[] = [
     { rowId: 'deckhand', as: 'session', label: 'Deckhand', job: 'Do the work' },
     { rowId: 'scribe', as: 'subagent', label: 'Scribe', job: 'Write it down', parentRowId: 'deckhand' },
@@ -55,7 +56,7 @@ const crewRows: SessionCrewRowV1[] = [
 
 it('calls only the Session that leads the crew its lead', async () => {
     const qualifier = async (branchRowId?: string) => {
-        const screen = await renderScreen(<SessionCrewTree inner={[]} title="Deckhand" sessionId="member" serverId="home" presented reportsRead
+        const screen = await renderScreen(<SessionCrewTree inner={[]} groups={NO_WORK} title="Deckhand" sessionId="member" serverId="home" presented reportsRead
             roles={{ ...snapshotSessionRolesAtSpawnV1({ roles: {}, crew: { source: { kind: 'account' }, rows: crewRows, ...(branchRowId ? { branchRowId } : {}) } }) }}
             onOpenItem={() => {}} readRun={() => null} renderArchivedAction={() => null} />);
         const found = screen.findAllByType(Item)[0]!.props.titleQualifier;
@@ -75,7 +76,7 @@ it('says what a member started, and claims nobody has not started before its Run
     storage.setState({ sessions: { 'deckhand-session': createSessionFixture({ id: 'deckhand-session', serverId: 'home' }) } });
     const tree = projectSessionCrewTree({ rows: crewRows, rowIdByItemKey: new Map([['deckhand-session', 'deckhand']]),
         groups: { needsYou: [], working: [session('deckhand-session')], recent: [], archived: [] } });
-    const screen = await renderScreen(<SessionCrewTree inner={tree.roots} title="Ship 3.0" sessionId="lead" serverId="home" presented reportsRead
+    const screen = await renderScreen(<SessionCrewTree inner={tree.roots} groups={tree.groups} title="Ship 3.0" sessionId="lead" serverId="home" presented reportsRead
         roles={snapshotSessionRolesAtSpawnV1({ roles: {}, crew: { source: { kind: 'account' }, rows: crewRows } })}
         onOpenItem={() => {}} readRun={() => null} renderArchivedAction={() => null} />);
     const pending = () => screen.findAllByType(ExpandableItem).filter(item => item.props.testID === 'session-crew-pending');

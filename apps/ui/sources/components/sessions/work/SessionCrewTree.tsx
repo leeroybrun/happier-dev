@@ -25,9 +25,10 @@ import { t } from '@/text';
 import { joinList } from '@/utils/text/joinList';
 
 import { useSessionCrewSourcePresentation } from './SessionCrewSetupRow';
+import { SessionCrewStopAll } from './SessionCrewStopAll';
 import { useSessionCrewRowProblem } from './useSessionCrewRowProblem';
 import type { SessionCrewTreeRow, SessionCrewTreeStart } from './projectSessionCrewTree';
-import type { WorkItem } from './workProjection';
+import type { WorkItem, WorkStateGroups } from './workProjection';
 import { WorkFlatSheet, WorkSection } from './WorkSection';
 
 
@@ -86,6 +87,8 @@ type EditRow = (row: SessionCrewRowV1) => void;
 
 export function SessionCrewTree(props: CrewTreeControls & Readonly<{
     inner: readonly SessionCrewTreeRow[];
+    /** Everything this Session leads, by state: what its one stop ends. */
+    groups: WorkStateGroups;
     roles: SessionRolesV1;
     title: string;
     presented: boolean;
@@ -100,9 +103,12 @@ export function SessionCrewTree(props: CrewTreeControls & Readonly<{
     const pending = useNotStarted(props.inner.filter(branch => branch.starts.length === 0), props);
     const [expanded, setExpanded] = React.useState(true);
     const { crew, title: listTitle, provenance } = useSessionCrewSourcePresentation(props.roles, props.sessionId, props.serverId);
+    // A member's own tree starts at that member; only the Session that started the Crew leads it.
+    const leadsCrew = props.roles.crew?.branchRowId === undefined;
     return (
         // Lab agentsPanel:a draws a Crew's heading alone, and Info says which Crew it is; any other list says where it comes from.
-        <WorkSection testID="session-crew-tree" title={listTitle} count={crew ? 0 : provenance ?? 0}>
+        <WorkSection testID="session-crew-tree" title={listTitle} count={crew ? 0 : provenance ?? 0}
+            action={<SessionCrewStopAll sessionId={props.sessionId} serverId={props.serverId} title={props.title} leadsCrew={leadsCrew} inner={props.inner} groups={props.groups} />}>
             <WorkFlatSheet>
             <ExpandableItem
                 testID="session-crew-lead"
@@ -110,8 +116,7 @@ export function SessionCrewTree(props: CrewTreeControls & Readonly<{
                 onExpandedChange={setExpanded}
                 header={({ headerProps }) => (
                     <Item {...headerProps} title={props.title} titleStyle={styles.name}
-                        // A member's own tree starts at that member; only the Session that started the Crew leads it.
-                        titleQualifier={props.roles.crew?.branchRowId === undefined && props.title !== t('crews.lead') ? t('crews.lead') : undefined}
+                        titleQualifier={leadsCrew && props.title !== t('crews.lead') ? t('crews.lead') : undefined}
                         titleQualifierWhole
                         treeHasChildren={expanded && started.length > 0}
                         icon={<AgentMarkGlyph agentId={props.leadAgentId ?? null} size={MARK_SIZE} />}
