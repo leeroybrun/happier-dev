@@ -20,6 +20,7 @@ import { createPluginRegistrationScope, type PluginRuntimeRegistration } from '@
 
 import type { PluginReactNativeBundleCache } from './bundleCache';
 import {
+    arePluginUiExecutableAuthoritiesEqual,
     createPluginUiExecutableModuleHost,
     getInstalledPluginUiExecutableModuleHost,
     getPluginUiExecutableAuthorityKey,
@@ -1510,10 +1511,17 @@ export function resolvePluginUiClientActionRegistration(input: Readonly<{
     if (!resolved) return null;
     const { address, accountOrigin, authorization } = resolved;
     const { action } = input;
+    const accountAuthority = accountOrigin && { kind: 'account' as const, ...accountOrigin };
+    const readMatchingRegistration = (reader: PluginUiClientExecutableRegistrationReader | undefined) => {
+        const candidate = reader?.read(address) ?? null;
+        if (!accountAuthority) return candidate;
+        return candidate?.authority && arePluginUiExecutableAuthoritiesEqual(candidate.authority, accountAuthority)
+            ? candidate : null;
+    };
     let registration: PluginUiClientExecutableRegistration | null;
     try {
-        registration = (input.reader ?? getInstalledPluginUiClientExecutableComposition()).read(address)
-            ?? (input.reader ? undefined : readAddressedAccountExecutables(accountOrigin))?.read(address) ?? null;
+        registration = readMatchingRegistration(input.reader ?? getInstalledPluginUiClientExecutableComposition())
+            ?? (input.reader ? null : readMatchingRegistration(readAddressedAccountExecutables(accountOrigin)));
     } catch {
         return null;
     }
@@ -1529,10 +1537,6 @@ export function resolvePluginUiClientActionRegistration(input: Readonly<{
         || typeof registration.registration.value !== 'function'
         || typeof pluginVersion !== 'string'
         || pluginVersion.trim().length === 0
-        || (accountOrigin && (!registration.authority || !('kind' in registration.authority)
-            || registration.authority.serverId !== accountOrigin.serverId
-            || registration.authority.accountId !== accountOrigin.accountId
-            || registration.authority.custodyId !== accountOrigin.custodyId))
     ) {
         return null;
     }

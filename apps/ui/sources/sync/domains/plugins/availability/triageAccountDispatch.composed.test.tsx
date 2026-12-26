@@ -930,7 +930,16 @@ it('opens the selected Home’s Task when another Home has the same Task ID', as
     }
     const screen = await renderMountedCurrentUiContext(<SearchScene />, { withAppShellActions: true, withAccountLifecycle: true });
     try {
-        expect(captureActiveServerAccountScopeLifetime()?.scope.accountId).toBe('account-a');
+        const activeScope = captureActiveServerAccountScopeLifetime()!.scope;
+        expect(activeScope.accountId).toBe('account-a');
+        await act(async () => {
+            await readPluginAccountAvailability(activeScope).ensureCurrentAccountExecution(declaration.pluginId);
+        });
+        await waitForHomeGovernance(async () => {
+            await flushHookEffects();
+            const activeAction = readCurrentAppShellPluginUiProjection()?.actionsById['happier.triage/entries/search-v1'];
+            expect(activeAction && resolvePluginUiClientActionRegistration({ action: activeAction, platform: 'web' })).toBeTruthy();
+        });
         const readList = () => screen.tree.root.findByType(SelectionList).props as import('@/components/ui/selectionList').SelectionListProps;
         const readTaskSection = () => readList().rootStep.sections?.find(section => section.id === 'plugin-search:happier.triage:entry-search');
         await waitForHomeGovernance(() => {
