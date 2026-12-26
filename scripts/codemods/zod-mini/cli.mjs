@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { ts } from 'ts-morph';
+import packageExportMatch from '../../../packages/cli-common/packageExportMatch.cjs';
 import { transformSource } from './index.mjs';
 
 const args = process.argv.slice(2);
@@ -95,7 +96,7 @@ function workspaceExport(specifier) {
   if (!workspaceManifests.has(manifestPath)) workspaceManifests.set(manifestPath, JSON.parse(readFileSync(manifestPath, 'utf8')));
   const manifest = workspaceManifests.get(manifestPath);
   if (manifest.name !== `@happier-dev/${match[1]}`) return null;
-  const entry = manifest.exports?.[match[2] ? `./${match[2]}` : '.'];
+  const entry = packageExportMatch.matchPackageExport(manifest.exports, match[2] ? `./${match[2]}` : '.');
   if (!entry) return null;
   const sources = new Set();
   const visit = value => {
@@ -103,9 +104,9 @@ function workspaceExport(specifier) {
     if (typeof value['happier-source'] === 'string') sources.add(value['happier-source']);
     for (const [condition, branch] of Object.entries(value)) if (condition !== 'happier-source') visit(branch);
   };
-  visit(entry);
+  visit(entry.declaration);
   if (sources.size !== 1) return null;
-  const source = [...sources][0];
+  const source = packageExportMatch.substitutePackageExportTarget([...sources][0], entry.replacement);
   return resolveSource(resolve(packageDir, source));
 }
 function resolveModule(from, specifier) {
@@ -129,6 +130,7 @@ function provesSchema(path, name, visited = new Set()) {
   if (!file) return null;
   const { ast } = file;
   const z = new Set(), miniZ = new Set(), namedZodTypes = new Set(), importedNames = new Map(), localVariables = new Map(), localFunctions = new Map();
+  const protocolZodRuntime = resolve(repo, 'packages/protocol/src/zodRuntimePolicy.ts');
   for (const item of ast.statements) {
     if (ts.isFunctionDeclaration(item) && item.name) localFunctions.set(item.name.text, item);
     if (ts.isVariableStatement(item)) for (const declaration of item.declarationList.declarations) {
@@ -140,14 +142,15 @@ function provesSchema(path, name, visited = new Set()) {
       if (target && binding && ts.isNamedImports(binding)) {
         for (const member of binding.elements) importedNames.set(member.name.text, { target, name: member.propertyName?.text ?? member.name.text });
       }
-      if (!['zod', 'zod/v4', 'zod/mini'].includes(item.moduleSpecifier.text)) continue;
+      const miniImport = item.moduleSpecifier.text === 'zod/mini' || target === protocolZodRuntime;
+      if (!miniImport && !['zod', 'zod/v4'].includes(item.moduleSpecifier.text)) continue;
       if (binding && ts.isNamespaceImport(binding)) {
         z.add(binding.name.text);
-        if (item.moduleSpecifier.text === 'zod/mini') miniZ.add(binding.name.text);
+        if (miniImport) miniZ.add(binding.name.text);
       }
       if (binding && ts.isNamedImports(binding)) for (const member of binding.elements) if ((member.propertyName?.text ?? member.name.text) === 'z') {
         z.add(member.name.text);
-        if (item.moduleSpecifier.text === 'zod/mini') miniZ.add(member.name.text);
+        if (miniImport) miniZ.add(member.name.text);
       }
       if (binding && ts.isNamedImports(binding)) for (const member of binding.elements) {
         if (/^Zod(?:Mini)?(?:Type|Object|Array|String|Number)/.test(member.propertyName?.text ?? member.name.text)) namedZodTypes.add(member.name.text);

@@ -208,7 +208,7 @@ test('recognizes the six current owner files without claiming unrelated refineme
     'plugins/openableContent.ts',
     'plugins/contributions/agentExternalSessions.ts',
     'providers/connections/catalogSchemasV1.ts',
-    'automations/automationRunExecutionRecipeV1.ts',
+    'automations/automationRunRecipeSchemaV1.ts',
   ];
   for (const file of files) {
     const source = readFileSync(resolve(import.meta.dirname, '../../../packages/protocol/src', file), 'utf8');
@@ -220,7 +220,7 @@ test('recognizes the six current owner files without claiming unrelated refineme
       assert.match(result.output, /core\.ParsePayload \| z\.core\.\$RefinementCtx/, file);
       assert.match(result.output, /'addIssue' in context/, file);
     }
-    if (file.includes('catalogSchemasV1') || file.includes('automationRunExecutionRecipeV1')) {
+    if (file.includes('catalogSchemasV1') || file.includes('automationRunRecipeSchemaV1')) {
       assert.match(result.output, /'input' in issue \? issue\.input \?\? context\.value : context\.value/, file);
       assert.match(result.output, /as z\.core\.\$ZodRawIssue/, file);
     }

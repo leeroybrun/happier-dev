@@ -290,25 +290,20 @@ test('uses Mini formatError only for a proven schema safeParse error', () => {
   assert.deepEqual(refused.unresolved.map(item => item.method), ['format']);
 });
 
-test('number bound reflection retains Classic inclusive/exclusive and unbounded values', () => {
+test('number bound reflection preserves the source when Mini cannot read the same bounds', () => {
   const source = `import { z } from 'zod';\nconst Bounded = z.number().positive().max(12000);\nconst Unbounded = z.number();\nconst min = Bounded.minValue, max = Bounded.maxValue;\nconst freeMin = Unbounded.minValue, freeMax = Unbounded.maxValue;\nconst user = { minValue: 7 };\nconst userMin = user.minValue;\n`;
   const converted = convert(source);
-  assert.deepEqual(converted.unresolved, []);
-  assert.match(converted.output, /Bounded\._zod\.bag\.exclusiveMinimum/);
-  assert.match(converted.output, /Unbounded\._zod\.bag\.maximum/);
-  assert.match(converted.output, /user\.minValue/);
-  const before = evaluate(source, classic, '({ min, max, freeMin, freeMax, userMin })');
-  const after = evaluate(converted.output, mini, '({ min, max, freeMin, freeMax, userMin })');
-  assert.deepEqual(after, before);
-  const imported = transformSource(`import { N } from './producer.js';\nconst min = N.minValue;\n`, 'fixture.ts',
+  assert.equal(converted.output, source);
+  assert.deepEqual(converted.unresolved.map(({ method }) => method).sort(), ['maxValue', 'maxValue', 'minValue', 'minValue']);
+  const importedSource = `import { N } from './producer.js';\nconst min = N.minValue;\n`;
+  const imported = transformSource(importedSource, 'fixture.ts',
     { importedSchemas: new Map([['N', { kind: 'number' }]]) });
-  assert.deepEqual(imported.unresolved, []);
-  assert.match(imported.output, /N\._zod\.bag\.minimum/);
+  assert.equal(imported.output, importedSource);
+  assert.deepEqual(imported.unresolved.map(({ method }) => method), ['minValue']);
   const wrapped = `import { z } from 'zod';\nconst Wrapped = z.number().max(10).optional();\nconst reflected = Wrapped.unwrap().maxValue;\n`;
   const convertedWrapped = convert(wrapped);
-  assert.deepEqual(convertedWrapped.unresolved, []);
-  assert.match(convertedWrapped.output, /<T extends z\.ZodMiniNumber>/);
-  assert.deepEqual(evaluate(convertedWrapped.output, mini, 'reflected'), evaluate(wrapped, classic, 'reflected'));
+  assert.equal(convertedWrapped.output, wrapped);
+  assert.deepEqual(convertedWrapped.unresolved.map(({ method }) => method), ['maxValue']);
 });
 
 test('converted schemas preserve normalized values and issue codes/paths', () => {
@@ -916,14 +911,11 @@ test('a proven type-guard refinement retains narrowed Mini output without changi
   assert.equal(convert(repaired.output).output, repaired.output);
 });
 
-test('proven Mini string maximum reflection reads the core bag without touching ordinary data', () => {
+test('string maximum reflection preserves the source when Mini cannot read the same limit', () => {
   const source = `import { z } from 'zod';\nconst S = z.string().max(256);\nconst limit = S.maxLength ?? 0;\nconst ordinary = { maxLength: 4 };\nconst number = ordinary.maxLength;\n`;
   const converted = convert(source);
-  assert.deepEqual(converted.unresolved, []);
-  assert.match(converted.output, /S\._zod\.bag\.maximum \?\? 0/);
-  assert.match(converted.output, /ordinary\.maxLength/);
-  const schema = evaluate(converted.output, mini, 'S');
-  assert.equal(schema._zod.bag.maximum, 256);
+  assert.equal(converted.output, source);
+  assert.deepEqual(converted.unresolved.map(({ method }) => method), ['maxLength']);
 });
 
 test('bound safeExtend uses the native Mini function and retains object refinements', () => {
@@ -1617,8 +1609,8 @@ test('a schema-bearing factory record does not make its ordinary methods or pars
   }
 });
 
-test('object merge uses native core semantics for right-hand policy and discarded left refinements', () => {
-  const source = `import { z } from 'zod';\nconst Left = z.object({ a: z.string() }).strict().refine(v => v.a !== 'bad', { message: 'left check' });\nconst Right = z.object({ b: z.number() }).passthrough();\nconst Merged = Left.merge(Right);\nconst Strict = Left.merge(z.object({ b: z.number() }).strict());\n`;
+test('object merge uses native core semantics for right-hand policy and rejects left refinements', () => {
+  const source = `import { z } from 'zod';\nconst Left = z.object({ a: z.string() }).strict();\nconst Right = z.object({ b: z.number() }).passthrough();\nconst Merged = Left.merge(Right);\nconst Strict = Left.merge(z.object({ b: z.number() }).strict());\n`;
   const result = convert(source);
   assert.deepEqual(result.unresolved, []);
   assert.match(result.output, /z\.core\.util\.merge\(a, b\)/);
@@ -1627,6 +1619,11 @@ test('object merge uses native core semantics for right-hand policy and discarde
   for (const name of ['Merged', 'Strict']) for (const value of [
     { a: 'ok', b: 1 }, { a: 'bad', b: 1 }, { a: 'ok', b: 1, extra: true }, { a: 'ok', b: 'bad' },
   ]) assert.deepEqual(outcome(after[name], value), outcome(before[name], value));
+  const refined = source.replace('const Merged = Left.merge(Right);', 'const Merged = Left.refine(v => v.a !== "bad").merge(Right);');
+  const converted = convert(refined);
+  assert.deepEqual(converted.unresolved, []);
+  assert.throws(() => evaluate(refined, classic, 'Merged'), /merge.*refinements/);
+  assert.throws(() => evaluate(converted.output, mini, 'Merged'), /merge.*refinements/);
 });
 
 test('derived strict retains checks and Mini strict object output typing via native clone', () => {

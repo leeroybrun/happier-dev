@@ -1042,15 +1042,6 @@ export function transformSource(source, fileName = 'source.ts', options = {}) {
       && schema(node.expression)?.kind === 'array') return `${render(node.expression)}._zod.def.element`;
     if (!factoryOnly && ts.isPropertyAccessExpression(node) && node.name.text === 'valueType'
       && schema(node.expression)?.kind === 'recordSchema') return `${render(node.expression)}._zod.def.valueType`;
-    if (!factoryOnly && ts.isPropertyAccessExpression(node) && node.name.text === 'maxLength'
-      && schema(node.expression)?.kind === 'string') return `${render(node.expression)}._zod.bag.maximum`;
-    if (!factoryOnly && ts.isPropertyAccessExpression(node) && ['minValue', 'maxValue'].includes(node.name.text)
-      && schema(node.expression)?.kind === 'number') {
-      const stable = ts.isIdentifier(node.expression), base = stable ? render(node.expression) : 'schema';
-      const minimum = node.name.text === 'minValue';
-      const value = `(Math.${minimum ? 'max' : 'min'}(${base}._zod.bag.${minimum ? 'minimum' : 'maximum'} ?? Number.${minimum ? 'NEGATIVE' : 'POSITIVE'}_INFINITY, ${base}._zod.bag.exclusive${minimum ? 'Minimum' : 'Maximum'} ?? Number.${minimum ? 'NEGATIVE' : 'POSITIVE'}_INFINITY) ?? null)`;
-      return stable ? value : `(<T extends ${miniAlias()}.ZodMiniNumber>(schema: T) => ${value})(${render(node.expression)})`;
-    }
     if (!factoryOnly && ts.isPropertyAccessExpression(node) && node.name.text === 'value'
       && schema(node.expression)?.kind === 'literal' && schema(node.expression)?.literalSingleton)
       return `${render(node.expression)}._zod.def.values[0]`;
@@ -1262,8 +1253,6 @@ export function transformSource(source, fileName = 'source.ts', options = {}) {
           && !(member === 'options' && ['enum', 'union'].includes(info.kind))
           && !(member === 'element' && info.kind === 'array')
           && !(member === 'valueType' && info.kind === 'recordSchema')
-          && !(member === 'maxLength' && info.kind === 'string')
-          && !(['minValue', 'maxValue'].includes(member) && info.kind === 'number')
           && !(member === 'value' && info.kind === 'literal' && info.literalSingleton)
           && !(member === 'in' && info.wrapper === 'pipe')
           && !(member === 'enum' && info.kind === 'enum')
