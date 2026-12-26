@@ -788,6 +788,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
     messages: readonly unknown[],
     hostTurnId: string,
     pendingSteer = false,
+    onIdentified?: (providerUserMessageId: string) => void,
   ): Promise<
     | Readonly<{ status: 'resolved'; providerUserMessageId: string }>
     | Readonly<{ status: 'missing' | 'ambiguous' }>
@@ -801,6 +802,8 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
     }
     state.currentTurnProviderUserMessageId = projection.messageId;
     state.currentTurnProviderUserMessageIds.add(projection.messageId);
+    // Share the provider's committed identity before waiting for transcript indexing.
+    onIdentified?.(projection.messageId);
     await markProviderUserMessageAsHappierAuthored(projection.messageId);
     if (!ownsActiveHostTurn(hostTurnId)) return { status: 'missing' };
     observeCurrentTurnMessageId(projection.messageId);
@@ -3186,10 +3189,10 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
           try {
             const messages = await client.sessionMessages({ sessionId: providerSessionId });
             if (pendingPromptAcceptance !== awaitingResponse || !ownsActiveHostTurn(turnId)) return;
-            const resolution = await adoptCurrentProviderUserMessageFromAuthoritativeInventory(messages, turnId, steering);
-            if (resolution.status !== 'resolved' || pendingPromptAcceptance !== awaitingResponse) return;
-            committedProviderUserMessageId = resolution.providerUserMessageId;
-            committedInput.resolve({ providerUserMessageId: resolution.providerUserMessageId });
+            await adoptCurrentProviderUserMessageFromAuthoritativeInventory(messages, turnId, steering, providerUserMessageId => {
+              committedProviderUserMessageId = providerUserMessageId;
+              committedInput.resolve({ providerUserMessageId });
+            });
           } catch (error) {
             params.ctx.logger.debug('[OpenCodeServer] native input commit observation unavailable', { error });
           }

@@ -1204,6 +1204,72 @@ describe('createOpenCodeServerRuntime', () => {
     } finally { await runtime.dispose(); }
   });
 
+  it('accepts a committed steer when its provider response arrives during transcript indexing', async () => {
+    const client = createClientFixture();
+    const { ctx } = createContextFixture();
+    const indexing = Promise.withResolvers<void>();
+    const finishIndexing = Promise.withResolvers<void>();
+    const nativeResponse = Promise.withResolvers<unknown>();
+    const nativeUser = Promise.withResolvers<void>();
+    const steerMessageId = 'msg-steer-committed';
+    const storage = ctx.storage.daemonSession;
+    const operations = await createStartedRuntime({
+      client,
+      ctx: {
+        ...ctx,
+        storage: {
+          ...ctx.storage,
+          daemonSession: {
+            ...storage,
+            async set(key, value) {
+              if (value && typeof value === 'object' && 'ids' in value
+                && Array.isArray(value.ids) && value.ids.includes(steerMessageId)) {
+                indexing.resolve();
+                await finishIndexing.promise;
+              }
+              await storage.set(key, value);
+            },
+          },
+        },
+      },
+    });
+    const runtime = createNativeSessionRuntimeForTest(operations);
+    const events: AgentSessionRuntimeEvent[] = [];
+    runtime.watch(event => events.push(event));
+    try {
+      await runtime.send({ inputIds: ['original'], input: { text: 'Start working' },
+        delivery: { kind: 'newTurn', turnId: 'original-turn' } });
+      const history = await client.sessionMessages({ sessionId: 'ses-1' });
+      const info = {
+        id: steerMessageId, role: 'user', sessionID: 'ses-1', time: { created: 0 },
+      };
+      vi.mocked(client.sessionPromptAsync).mockImplementationOnce(async input => {
+        info.time.created = Date.now();
+        client.setMessages([...history, { info, parts: [{ type: 'text', text: input.text }] }]);
+        nativeUser.resolve();
+        return nativeResponse.promise;
+      });
+
+      const sent = runtime.send({ inputIds: ['steer'], input: { text: 'Change direction' },
+        delivery: { kind: 'steer', turnId: 'original-turn' } });
+      await nativeUser.promise;
+      const observed = operations.handleProviderEvent({
+        type: 'message.updated',
+        properties: { info },
+      });
+      try {
+        await indexing.promise;
+        nativeResponse.resolve({ info: { role: 'assistant', sessionID: 'ses-1', parentID: steerMessageId }, parts: [] });
+        await expect(sent).resolves.toEqual({ status: 'admitted' });
+        expect(events).toContainEqual(expect.objectContaining({ kind: 'input-accepted', inputIds: ['steer'] }));
+        expect(events.some(event => event.kind === 'input-custody-unknown')).toBe(false);
+      } finally {
+        finishIndexing.resolve();
+        await observed;
+      }
+    } finally { await runtime.dispose(); }
+  });
+
   it('refuses prompt submission before provider work when the host has not begun a turn lifecycle', async () => {
     const client = createClientFixture();
     const runtime = createOpenCodeServerRuntime({
