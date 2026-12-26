@@ -94,6 +94,7 @@ function params() {
   };
 }
 
+// Process numbers here lie above Linux's highest one, so none can belong to a real process or thread.
 describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -105,7 +106,7 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       sessionName: 'private-tmux-session',
       windowName: 'runner',
       windowId: '@7',
-      pid: 4242,
+      pid: 500004242,
     });
     const input = {
       ...params(),
@@ -149,9 +150,9 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
     )).spawnTmuxHostedSessionAndWaitForWebhook(input);
 
     await vi.waitFor(() => {
-      expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 4242))).toBe(true);
+      expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 500004242))).toBe(true);
     });
-    const tracked = trackedFor(input, 4242)!;
+    const tracked = trackedFor(input, 500004242)!;
     expect(tracked).toMatchObject({
       agentRuntimeDaemonServiceAuthorityFilePath:
         '/private/runner-authority.json',
@@ -168,18 +169,18 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
     expect(JSON.stringify(tracked)).not.toContain(
       'must-not-become-daemon-authority',
     );
-    input.spawnAwaiterByKey.get(trackingKeyFor(input, 4242))?.({
+    input.spawnAwaiterByKey.get(trackingKeyFor(input, 500004242))?.({
       ...tracked,
-      happySessionId: 'session-4242',
+      happySessionId: 'session-500004242',
     });
 
     await expect(pending).resolves.toMatchObject({
       spawnResult: {
         type: 'success',
-        sessionId: 'session-4242',
+        sessionId: 'session-500004242',
       },
     });
-    expect(JSON.stringify(input.logDebug.mock.calls)).not.toContain('session-4242');
+    expect(JSON.stringify(input.logDebug.mock.calls)).not.toContain('session-500004242');
     expect(JSON.stringify(input.logDebug.mock.calls)).not.toContain('private-tmux-session');
   });
 
@@ -272,19 +273,19 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       sessionName: 'happy',
       windowName: options.windowName,
       windowId: '@7',
-      pid: 4242,
+      pid: 500004242,
     }));
     const input = params();
     const { spawnTmuxHostedSessionAndWaitForWebhook } = await import('./spawnTmuxHostedSessionAndWaitForWebhook');
 
     const pending = spawnTmuxHostedSessionAndWaitForWebhook(input);
-    await vi.waitFor(() => expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 4242))).toBe(true));
-    const tracked = trackedFor(input, 4242);
-    expect(tracked).toMatchObject({ pid: 4242, tmuxSessionId: 'happy:@7' });
+    await vi.waitFor(() => expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 500004242))).toBe(true));
+    const tracked = trackedFor(input, 500004242);
+    expect(tracked).toMatchObject({ pid: 500004242, tmuxSessionId: 'happy:@7' });
     expect(mocks.spawnInTmux.mock.calls.at(-1)?.[1]?.windowName).toMatch(
       /^happy-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-codex$/u,
     );
-    input.spawnAwaiterByKey.get(trackingKeyFor(input, 4242))?.({ ...tracked!, happySessionId: 'session-a' });
+    input.spawnAwaiterByKey.get(trackingKeyFor(input, 500004242))?.({ ...tracked!, happySessionId: 'session-a' });
 
     await expect(pending).resolves.toMatchObject({
       spawnResult: { type: 'success', sessionId: 'session-a' },
@@ -312,7 +313,7 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       sessionName: 'happy',
       windowName: 'early-webhook',
       windowId: '@7',
-      pid: 4243,
+      pid: 500004243,
     });
     let resolveMarker!: () => void;
     const markerPersistence = new Promise<void>((resolve) => {
@@ -325,12 +326,12 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
     const { spawnTmuxHostedSessionAndWaitForWebhook } = await import('./spawnTmuxHostedSessionAndWaitForWebhook');
 
     const pending = spawnTmuxHostedSessionAndWaitForWebhook(input);
-    await vi.waitFor(() => expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 4243))).toBe(true));
-    const tracked = trackedFor(input, 4243);
+    await vi.waitFor(() => expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 500004243))).toBe(true));
+    const tracked = trackedFor(input, 500004243);
     expect(tracked?.acceptedSpawnMarkerGate).toEqual(expect.any(Promise));
 
     resolveMarker();
-    input.spawnAwaiterByKey.get(trackingKeyFor(input, 4243))?.({
+    input.spawnAwaiterByKey.get(trackingKeyFor(input, 500004243))?.({
       ...tracked!,
       happySessionId: 'session-early',
     });
@@ -348,16 +349,16 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       sessionName: 'happy',
       windowName: 'binding-failure',
       windowId: '@7',
-      pid: 4260,
+      pid: 500004260,
     });
     mocks.writeTerminalHostAttachmentInfo.mockRejectedValueOnce(new Error('synthetic descriptor failure'));
     const input = params();
     const { spawnTmuxHostedSessionAndWaitForWebhook } = await import('./spawnTmuxHostedSessionAndWaitForWebhook');
 
     const pending = spawnTmuxHostedSessionAndWaitForWebhook(input);
-    await vi.waitFor(() => expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 4260))).toBe(true));
-    const tracked = trackedFor(input, 4260)!;
-    input.spawnAwaiterByKey.get(trackingKeyFor(input, 4260))?.({ ...tracked, happySessionId: 'session-binding-failure' });
+    await vi.waitFor(() => expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 500004260))).toBe(true));
+    const tracked = trackedFor(input, 500004260)!;
+    input.spawnAwaiterByKey.get(trackingKeyFor(input, 500004260))?.({ ...tracked, happySessionId: 'session-binding-failure' });
 
     await expect(pending).resolves.toMatchObject({
       spawnResult: {
@@ -367,7 +368,7 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       },
     });
     expect(mocks.killWindow).toHaveBeenCalledWith('happy:@7');
-    expect(trackedFor(input, 4260)).toBeUndefined();
+    expect(trackedFor(input, 500004260)).toBeUndefined();
   });
 
   it('cancels exact tmux custody when marker publication fails before ACK', async () => {
@@ -378,7 +379,7 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       sessionName: 'happy',
       windowName: 'marker-refused',
       windowId: '@7',
-      pid: 4244,
+      pid: 500004244,
     });
     const input = params();
     input.spawnLifecycleCallbacks.persistAcceptedSpawnMarker.mockRejectedValueOnce(
@@ -392,7 +393,7 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       }),
     ).rejects.toThrow('marker refused');
     expect(input.logDebug).toHaveBeenCalledWith(
-      '[DAEMON RUN] Failed to persist accepted spawn marker for PID 4244 (tmux)',
+      '[DAEMON RUN] Failed to persist accepted spawn marker for PID 500004244 (tmux)',
       'marker refused',
     );
     expect(mocks.killWindow).toHaveBeenCalledOnce();
@@ -400,12 +401,12 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       'happy:@7',
     );
     expect(input.onChildExited).toHaveBeenCalledWith(
-      4244,
+      500004244,
       expect.objectContaining({
         reason: 'startup-cancelled-before-ack',
       }),
     );
-    expect(trackedFor(input, 4244)).toBeUndefined();
+    expect(trackedFor(input, 500004244)).toBeUndefined();
   });
 
   it('retires the exact tmux startup owner when canonical readiness is refused', async () => {
@@ -416,7 +417,7 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       sessionName: 'happy',
       windowName: 'readiness-refused',
       windowId: '@7',
-      pid: 4245,
+      pid: 500004245,
     });
     const input = params();
     const { spawnTmuxHostedSessionAndWaitForWebhook } =
@@ -425,8 +426,8 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
     const pending = spawnTmuxHostedSessionAndWaitForWebhook({
       ...input,
     });
-    await vi.waitFor(() => expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 4245))).toBe(true));
-    const tracked = trackedFor(input, 4245);
+    await vi.waitFor(() => expect(input.spawnAwaiterByKey.has(trackingKeyFor(input, 500004245))).toBe(true));
+    const tracked = trackedFor(input, 500004245);
     expect(tracked).toBeDefined();
     Object.assign(tracked!, {
       happySessionId: 'session-readiness-refused',
@@ -436,7 +437,7 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
         errorMessage: 'managed_provider_request_auth_activation_failed',
       },
     });
-    input.spawnAwaiterByKey.get(trackingKeyFor(input, 4245))?.(tracked!);
+    input.spawnAwaiterByKey.get(trackingKeyFor(input, 500004245))?.(tracked!);
 
     await expect(pending).resolves.toMatchObject({
       spawnResult: {
@@ -455,7 +456,7 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
       mocks.killWindow.mock.invocationCallOrder[0]!,
     );
     expect(input.onChildExited).toHaveBeenCalledOnce();
-    expect(trackedFor(input, 4245)).toBeUndefined();
+    expect(trackedFor(input, 500004245)).toBeUndefined();
   });
 
   it('retains tmux custody when exact window absence cannot be verified', async () => {
@@ -499,7 +500,7 @@ describe('spawnTmuxHostedSessionAndWaitForWebhook', () => {
   });
 
   it('retires the same tracked object at its promoted runner PID after tmux disposal', async () => {
-    const wrapperPid = 4246;
+    const wrapperPid = 500004246;
     const runnerPid = 4346;
     mocks.spawnInTmux.mockResolvedValueOnce({
       success: true,
