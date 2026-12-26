@@ -334,6 +334,10 @@ without reopening the dropdown.
 
 ## Provider notes (what to expect)
 
+### Claude
+
+**Auto** uses Claude's own Auto mode. Claude can still ask, for example before it changes a file it treats as sensitive. If you answer such a request with **Yes, allow all edits during this session**, the session stays in Auto. From **Default**, the same answer lets Claude edit files without asking, while other tools still ask.
+
 ### Codex (App Server default, ACP optional, MCP for fresh sessions)
 
 Codex can run via different backends:

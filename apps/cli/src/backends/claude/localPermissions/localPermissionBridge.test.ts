@@ -1051,6 +1051,39 @@ describe('ClaudeLocalPermissionBridge', () => {
     });
   });
 
+  it.each([
+    { permissionMode: 'safe-yolo', claudeMode: 'auto', expected: [] },
+    { permissionMode: 'safe-yolo', claudeMode: undefined, expected: [] },
+    // Claude's own mode decides when it differs from the mode Happier last recorded.
+    { permissionMode: 'safe-yolo', claudeMode: 'default', expected: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] },
+    { permissionMode: 'default', claudeMode: 'auto', expected: [] },
+    { permissionMode: 'default', claudeMode: 'default', expected: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] },
+  ] as const)('answers Allow all edits without leaving Auto ($permissionMode, Claude in $claudeMode)', async ({ permissionMode, claudeMode, expected }) => {
+    const { session, client } = createPermissionHandlerSessionStub(`session-allow-all-edits-${permissionMode}-${claudeMode}`);
+    client.updateMetadata((m) => ({ ...m, permissionMode, permissionModeUpdatedAt: 123 }));
+    const bridge = new ClaudeLocalPermissionBridge(session, { responseTimeoutMs: 5_000 });
+    bridge.activate();
+    const pending = bridge.handlePermissionHook({
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'Edit',
+      tool_input: { file_path: '/tmp/a.txt', old_string: 'a', new_string: 'b' },
+      tool_use_id: 'toolu_allow_all_edits_1',
+      permission_mode: claudeMode,
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    await client.rpcHandlerManager.getHandler('permission')?.({
+      id: 'toolu_allow_all_edits_1',
+      approved: true,
+      mode: 'acceptEdits',
+      updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }],
+    });
+
+    await expect(pending).resolves.toMatchObject({
+      hookSpecificOutput: { decision: { behavior: 'allow', updatedPermissions: expected } },
+    });
+  });
+
   it('hard-denies a pending write-like request when metadata permissionMode flips to read-only', async () => {
     const { session, client } = createPermissionHandlerSessionStub('session-read-only-pending-deny');
     const bridge = new ClaudeLocalPermissionBridge(session, { responseTimeoutMs: 5_000 });
