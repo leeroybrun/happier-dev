@@ -207,7 +207,9 @@ describe('activateUniversalSearchResult', () => {
         });
 
         expect(outcome).toEqual({ ok: true });
-        expect(openProject).toHaveBeenCalledWith('wr_1', { serverId: 'home-a' });
+        expect(openProject).toHaveBeenCalledWith('wr_1', { serverId: 'home-a',
+            workspaceAddress: { serverId: 'home-a', workspaceId: 'wr_1', machineId: 'machine-a', rootPath: '/repo' },
+        });
         expect(push).not.toHaveBeenCalled();
     });
 

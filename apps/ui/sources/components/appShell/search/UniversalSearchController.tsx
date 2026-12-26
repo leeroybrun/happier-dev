@@ -51,8 +51,8 @@ import {
     useScopedMachineNameInventories,
 } from '@/sync/store/hooks';
 import { getSyncSingleton } from '@/sync/runtime/getSyncSingleton';
-import { areServerAccountScopesEqual, createServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
-import { useWorkspaceRefs, storage, useStorage } from '@/sync/domains/state/storage';
+import { areServerAccountScopesEqual, createServerAccountScope, readServerAccountScopeOwnerLifetime } from '@/sync/domains/scope/serverAccountScope';
+import { useActiveServerAccountScope, useWorkspaceRefs, storage, useStorage } from '@/sync/domains/state/storage';
 
 import {
     captureActiveServerAccountScopeLifetime,
@@ -165,6 +165,8 @@ import { resolveWorkspaceFileQueryLimit, resolveWorkspaceFileSearchPageAvailabil
 import { tryBuildWorkspaceCacheKey, workspaceScopeFromProject } from '@/sync/domains/workspaces/workspaceScope';
 import { createWorkspaceSymbolSearchSource, type WorkspaceSymbolSearchInput } from './workspaceSymbolSearchSource';
 import { useOpenProject } from '@/components/projects/useOpenProject';
+import { useAddressedProjectCheckoutCensuses } from '@/components/projects/detail/useAddressedProjectCheckoutCensus';
+import { isProjectAccountRowsCensusComplete } from '@/sync/store/domains/projectAccountRows';
 import { useServerProfilesGeneration } from '@/hooks/server/useServerProfilesGeneration';
 import {
     areServerProfileIdentifiersEquivalent,
@@ -406,19 +408,40 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
     const canonicalScopeServerId = scope.serverId
         ? resolveServerProfileScopeIdForIdentifier(scope.serverId)
         : null;
-    const allHomeSessions = props.sessionDiscoveryScope === 'allHomes' && !scopeChosen && hasSessionDiscoveryQuery;
-    const sessionCredentialBindings = React.useMemo(() => allHomeSessions
+    const discoverAcrossHomes = props.sessionDiscoveryScope === 'allHomes' && !scopeChosen && hasSessionDiscoveryQuery;
+    const discoveryBindings = React.useMemo(() => discoverAcrossHomes
         ? [...credentialBindings.values()].filter(binding => binding.isCurrent())
         : selectedCredentialIsCurrent && selectedCredentialBinding ? [selectedCredentialBinding] : [],
-    [allHomeSessions, credentialBindings, selectedCredentialBinding, selectedCredentialIsCurrent]);
+    [discoverAcrossHomes, credentialBindings, selectedCredentialBinding, selectedCredentialIsCurrent]);
     const [discoverHydratedSessions, setDiscoverHydratedSessions] = React.useState(false);
     const { rows: sessionListRowsByServerId, serverIds: sessionSearchServerIds, status: sessionInventoryStatus } = useSessionSearchInventory({
-        bindings: sessionCredentialBindings, discover: hasSessionDiscoveryQuery,
+        bindings: discoveryBindings, discover: hasSessionDiscoveryQuery,
         discoverHydrated: discoverHydratedSessions,
     });
     const dirtyTargetMachineLists = useMachineListByServerId();
     const dirtyTargetMachineListStatus = useStorage(state => state.machineListStatusByServerId);
-    const workspaceRefs = useWorkspaceRefs();
+    const activeWorkspaceRefs = useWorkspaceRefs();
+    const activeProjectScope = useActiveServerAccountScope();
+    const addressedProjectBindings = React.useMemo(() => terminalScope ? [] : discoveryBindings.filter(binding =>
+        binding.accountId !== activeProjectScope?.accountId
+        || !areServerProfileIdentifiersEquivalent(binding.serverId, activeProjectScope.serverId)),
+    [activeProjectScope, discoveryBindings, terminalScope]);
+    const addressedProjectCensuses = useAddressedProjectCheckoutCensuses(addressedProjectBindings);
+    const workspaceRefs = React.useMemo(() => {
+        if (addressedProjectBindings.length === 0) return activeWorkspaceRefs;
+        const addressedServerIds = new Set(addressedProjectBindings.map(binding => binding.serverId));
+        return [
+            ...activeWorkspaceRefs.filter(ref => !addressedServerIds.has(resolveServerProfileScopeIdForIdentifier(ref.serverId))),
+            ...addressedProjectBindings.flatMap(binding => binding.isCurrent()
+                ? addressedProjectCensuses.get(binding)?.workspaceRefs.filter(ref => areServerProfileIdentifiersEquivalent(ref.serverId, binding.serverId)) ?? []
+                : []),
+        ];
+    }, [activeWorkspaceRefs, addressedProjectBindings, addressedProjectCensuses]);
+    const projectInventoryStatus = addressedProjectBindings.some(binding => !addressedProjectCensuses.has(binding))
+        ? 'loading'
+        : addressedProjectBindings.some(binding => !isProjectAccountRowsCensusComplete(addressedProjectCensuses.get(binding)))
+            || (scope.serverId && !selectedCredentialBinding && !areServerProfileIdentifiersEquivalent(scope.serverId, activeProjectScope?.serverId ?? ''))
+            ? 'error' : undefined;
     const sessionOrganizationProjections = useSessionOrganizationProjections(sessionSearchServerIds);
     const sessionOrganizationListViewStates = React.useMemo(() => new Map(sessionSearchServerIds.map(serverId => [serverId,
         buildSessionOrganizationListViewState({ serverId, projection: sessionOrganizationProjections[serverId] ?? null }),
@@ -491,7 +514,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         ? pinnedSessionIds?.map(sessionId =>
             buildUniversalSearchSessionTitleKey(scope.accountId!, canonicalScopeServerId, sessionId))
         : undefined, [canonicalScopeServerId, scope.accountId, selectedCredentialIsCurrent, pinnedSessionIds]);
-    const rowSessionEntities = useRowDerivationCache<UniversalSearchSessionEntity>([sessionCredentialBindings,
+    const rowSessionEntities = useRowDerivationCache<UniversalSearchSessionEntity>([discoveryBindings,
         sessionMachineNamesByServerId, sessionOrganizationListViewStates, readRowWorkspace]);
     const sessionEntities = React.useMemo<readonly UniversalSearchSessionEntity[]>(() => {
         if (source !== undefined || terminalScope !== null) return EMPTY_SESSION_ENTITIES;
@@ -566,7 +589,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
                 session: NonNullable<ReturnType<typeof readSessionListRowsForServerId>>[string];
                 needsYou: boolean;
             }> = [];
-            for (const binding of sessionCredentialBindings) {
+            for (const binding of discoveryBindings) {
                 const canonicalServerId = binding.serverId;
                 const rows = readSessionListRowsForServerId(sessionListRowsByServerId, canonicalServerId) ?? {};
                 for (const session of Object.values(rows)) {
@@ -587,7 +610,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
                 .sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.updatedAt - a.updatedAt);
         }
 
-        return sessionCredentialBindings.flatMap(binding => {
+        return discoveryBindings.flatMap(binding => {
             const canonicalServerId = binding.serverId;
             const rows = readSessionListRowsForServerId(sessionListRowsByServerId, canonicalServerId) ?? {};
             return Object.values(rows)
@@ -596,7 +619,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
                     return deriveSessionEntity(binding, canonicalServerId, session, readNeedsYou(session));
                 });
         }).sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.updatedAt - a.updatedAt);
-    }, [allHomeSessions, hasQuery, isSessionVisible, pinnedSessionSearchIds, rowSessionEntities, readRowWorkspace, sessionMachineNamesByServerId, sessionCredentialBindings, sessionListRowsByServerId, sessionOrganizationListViewStates, source, terminalScope]);
+    }, [discoverAcrossHomes, hasQuery, isSessionVisible, pinnedSessionSearchIds, rowSessionEntities, readRowWorkspace, sessionMachineNamesByServerId, discoveryBindings, sessionListRowsByServerId, sessionOrganizationListViewStates, source, terminalScope]);
     useSessionSearchContentDemand({
         rows: sessionListRowsByServerId,
         serverIds: sessionSearchServerIds,
@@ -630,25 +653,28 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         }
         return lastUse;
     }, [canonicalScopeServerId, readRowWorkspace, rowWorkspaces, selectedCredentialIsCurrent, sessionListRowsByServerId]);
-    const projects = React.useMemo<readonly UniversalSearchProjectEntity[]>(() => workspaceRefs
-        .filter((workspace) => Boolean(scope.serverId && scope.accountId && selectedCredentialIsCurrent)
-            && areServerProfileIdentifiersEquivalent(workspace.serverId, scope.serverId))
-        .map((workspace) => ({ workspace, lastUsedAtMs: Math.max(workspace.lastOpenedAtMs ?? workspace.createdAtMs, sessionUseByWorkspaceId.get(workspace.id) ?? 0) }))
-        .sort((a, b) => b.lastUsedAtMs - a.lastUsedAtMs)
-        .map(({ workspace }) => {
+    const projects = React.useMemo<readonly UniversalSearchProjectEntity[]>(() => {
+        const accountsByServer = new Map(discoveryBindings.map(binding => [binding.serverId, binding.accountId]));
+        return workspaceRefs.flatMap((workspace) => {
+            const serverId = resolveServerProfileScopeIdForIdentifier(workspace.serverId);
+            const accountId = accountsByServer.get(serverId);
+            if (!accountId) return [];
             const projectScope = workspaceScopeFromProject(workspace, workspace.rootPath);
-            return {
+            const lastOpenedAtMs = workspace.lastOpenedAtMs ?? workspace.createdAtMs;
+            return [{
                 ...projectScope,
                 workspaceRefId: workspace.id,
-                serverId: resolveServerProfileScopeIdForIdentifier(workspace.serverId),
-                accountId: scope.accountId!,
+                serverId,
+                accountId,
                 title: workspace.label?.trim() || workspace.rootPath.split(/[\\/]/).filter(Boolean).pop() || workspace.rootPath,
                 // Where it lives, as session rows say it: the path from the machine's home, then the machine.
-                subtitle: [formatPathRelativeToHome(workspace.rootPath, machineHomeById.get(projectScope.machineId)),
-                    settledMachineNameById.get(projectScope.machineId)].filter(Boolean).join(' · '),
-                lastOpenedAtMs: workspace.lastOpenedAtMs ?? workspace.createdAtMs,
-            };
-        }), [machineHomeById, settledMachineNameById, scope.accountId, scope.serverId, selectedCredentialIsCurrent, sessionUseByWorkspaceId, workspaceRefs]);
+                subtitle: [formatPathRelativeToHome(workspace.rootPath, serverId === canonicalScopeServerId ? machineHomeById.get(projectScope.machineId) : undefined),
+                    (serverId === canonicalScopeServerId ? settledMachineNameById : sessionMachineNamesByServerId.get(serverId))?.get(projectScope.machineId)].filter(Boolean).join(' · '),
+                lastOpenedAtMs,
+                lastUsedAtMs: Math.max(lastOpenedAtMs, serverId === canonicalScopeServerId ? sessionUseByWorkspaceId.get(workspace.id) ?? 0 : 0),
+            }];
+        }).sort((a, b) => b.lastUsedAtMs - a.lastUsedAtMs);
+    }, [canonicalScopeServerId, machineHomeById, discoveryBindings, sessionMachineNamesByServerId, sessionUseByWorkspaceId, settledMachineNameById, workspaceRefs]);
 
     const settingsPages = React.useMemo(() => indexSettingsSearchPages(settingsCatalog.tree), [settingsCatalog.tree]);
     const settingsById = React.useMemo(() => settingsPageNodesById(settingsCatalog.tree), [settingsCatalog.tree]);
@@ -974,9 +1000,10 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
     }, [activeSession?.id, changedFileLines, fileLimit, loadMoreFiles, machineLabel, workspaceScopeUnreachable, workspaceUnavailableHint, quickOpenSources.changed, quickOpenSources.recent, quickOpenSources.recentPaths, selectedCredentialBinding, source, workspaceRef?.id, workspaceResolverKey, workspaceScope, workspaceScopeReachable, workspaceSearchAvailable]);
     const [rootTooBroadScopeKey, setRootTooBroadScopeKey] = React.useState<string | null>(null);
     const isScopeRootTooBroad = Boolean(workspaceScope && rootTooBroadScopeKey === workspaceResolverKey);
-    const hasAlternateProjectFolders = React.useMemo(() => projects.some(
-        (project) => !(workspaceScope && project.machineId === workspaceScope.machineId && project.rootPath === workspaceScope.rootPath),
-    ), [projects, workspaceScope]);
+    const alternateProjectFolders = React.useMemo(() => projects.filter(project => project.serverId === canonicalScopeServerId
+        && !(workspaceScope && project.machineId === workspaceScope.machineId && project.rootPath === workspaceScope.rootPath)),
+    [canonicalScopeServerId, projects, workspaceScope]);
+    const hasAlternateProjectFolders = alternateProjectFolders.length > 0;
     const fileContentFolderLabel = workspaceScope
         ? workspaceRef?.label?.trim() || workspaceScope.rootPath.split(/[\\/]/).filter(Boolean).pop() : undefined;
     const fileContent = React.useMemo<UniversalSearchSource>(() => {
@@ -1202,9 +1229,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
     // No folder in scope (or a refused broad root): Text in files offers the recent project folders instead of guessing one.
     const fileContentFolders = React.useMemo<ReadonlyArray<UniversalSearchFolderSuggestion>>(() => workspaceScope && !isScopeRootTooBroad
         ? []
-        : projects
-            .filter((project) => !(workspaceScope && project.machineId === workspaceScope.machineId && project.rootPath === workspaceScope.rootPath))
-            .map((project) => ({
+        : alternateProjectFolders.map((project) => ({
                 id: project.workspaceRefId,
                 name: project.title,
                 ...(project.subtitle ? { subtitle: project.subtitle } : {}),
@@ -1212,12 +1237,12 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
                     setRootTooBroadScopeKey(null);
                     setSelectedOptionId(null);
                     setScopeChosen(true);
-                    setScope(readScopeChoices(workspaceRefs.filter(workspace => workspace.id === project.workspaceRefId))
+                    setScope(readScopeChoices(workspaceRefs.filter(workspace => workspace.id === project.workspaceRefId && areServerProfileIdentifiersEquivalent(workspace.serverId, project.serverId)))
                         .find(choice => choice.scope.machineId === project.machineId && choice.scope.rootPath === project.rootPath)?.scope
                         ?? { accountId: project.accountId, serverId: project.serverId, machineId: project.machineId, rootPath: project.rootPath,
                             ...(project.workspace ? { workspace: project.workspace } : {}), sessionId: null });
                 },
-            })), [isScopeRootTooBroad, projects, readScopeChoices, workspaceRefs, workspaceScope]);
+            })), [alternateProjectFolders, isScopeRootTooBroad, readScopeChoices, workspaceRefs, workspaceScope]);
     // Opening a reviewed row (its file at the line) goes through the same activation as a Text in files hit.
     const commitReplaceOpen = React.useCallback((path: string, line: number) => {
         if (!workspaceScope || !selectedCredentialBinding) return;
@@ -1265,6 +1290,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         sessions: sessionEntities,
         pinnedSessionIds: pinnedSessionSearchIds,
         sessionInventoryStatus,
+        projectInventoryStatus,
         projects,
         searchSettingsPages,
         settingsSearchRevision: settingsCatalog.searchRevision,
@@ -1283,7 +1309,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         commits,
         pluginSections,
         onCommitResult: commitSearchResult,
-    }, 'virtualized'), [commandActions, commitSearchResult, activeFilePath, activeSession, searchEverything, fileContentFolderLabel, emptyFileProjection, commits, fileContent, fileContentFolders, fileContentScopeLabel, files, pluginSections, projects, props.commands, hasQuery, homeNames, recentFileResults, searchSettingsPages, sessionEntities, sessionInventoryStatus, pinnedSessionSearchIds, settingsCatalog.searchRevision, showAllFileMatches, source, symbolsSource, transcript, workspaceResolverKey, workspaceScope, workspaceScopeUnreachable, machineLabel]);
+    }, 'virtualized'), [commandActions, commitSearchResult, activeFilePath, activeSession, searchEverything, fileContentFolderLabel, emptyFileProjection, commits, fileContent, fileContentFolders, fileContentScopeLabel, files, pluginSections, projectInventoryStatus, projects, props.commands, hasQuery, homeNames, recentFileResults, searchSettingsPages, sessionEntities, sessionInventoryStatus, pinnedSessionSearchIds, settingsCatalog.searchRevision, showAllFileMatches, source, symbolsSource, transcript, workspaceResolverKey, workspaceScope, workspaceScopeUnreachable, machineLabel]);
     previousSearchSections.current = baseSearchSections.sections;
     const hasLocalQueryMatch = React.useMemo(() => {
         const trimmed = query.trim();
@@ -1392,7 +1418,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         }
         const targetServerId = 'serverId' in target ? target.serverId : null;
         const targetAccountId = 'accountId' in target ? target.accountId : null;
-        const activationBindings = paneContext?.fileFindSeedAccountBindings ?? credentialBindings;
+        const activationBindings = target.kind === 'project' ? credentialBindings : paneContext?.fileFindSeedAccountBindings ?? credentialBindings;
         const targetBinding = targetServerId
             ? activationBindings.get(resolveServerProfileScopeIdForIdentifier(targetServerId)) ?? null
             : null;
@@ -1412,7 +1438,9 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
             workspaces: workspaceRefs,
             settingsPages: settingsById,
             resolveSessionWorkspaceTarget: resolveWorkspaceTargetForSession,
-            isWorkspaceScopeReachable,
+            isWorkspaceScopeReachable: target.kind === 'project'
+                ? workspace => isWorkspaceScopeReachable(workspace, targetBinding?.scope)
+                : isWorkspaceScopeReachable,
         });
     }, [credentialBindings, paneContext, profiles, readSymbolsInput, settingsById, workspaceRefs]);
 
@@ -1487,6 +1515,10 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
             const binding = credentialBindings.get(resolveServerProfileScopeIdForIdentifier(serverId));
             return binding?.isCurrent() === true && binding.accountId === target.accountId;
         };
+        // The Home credential owns the accepted open after the Search reader is dismissed.
+        const projectBinding = result?.target.kind === 'project'
+            ? credentialBindings.get(resolveServerProfileScopeIdForIdentifier(result.target.serverId)) : undefined;
+        const projectLifetime = projectBinding ? readServerAccountScopeOwnerLifetime(projectBinding) : undefined;
         const generation = activationGeneration.current;
         void runUniversalSearchActivation({
             isCurrent: () => activationGeneration.current === generation,
@@ -1530,9 +1562,10 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
                         },
                         push: (path) => { router.push(path as never); },
                         openProject,
+                        ...(projectLifetime ? { projectAccount: { lifetime: projectLifetime, isCurrent: projectLifetime.isCurrent } } : {}),
                         currentSessionId: props.activeSessionId,
                         openFile,
-                        isTargetCurrent: isBuiltInTargetCurrent,
+                        isTargetCurrent: result.target.kind === 'project' ? undefined : isBuiltInTargetCurrent,
                     }, { intent });
                     return outcome.ok ? true : outcome.reason === 'cancelled' ? null : false;
                 }

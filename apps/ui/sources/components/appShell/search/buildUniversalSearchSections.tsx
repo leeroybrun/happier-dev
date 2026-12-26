@@ -204,6 +204,7 @@ export type BuildUniversalSearchSectionsInput = Readonly<{
     pinnedSessionIds?: readonly string[];
     sessionInventoryStatus?: 'idle' | 'loading' | 'ready' | 'error';
     projects: readonly UniversalSearchProjectEntity[];
+    projectInventoryStatus?: 'loading' | 'error';
     /** The resolved settings catalog's own Fuse owner; never a second matcher. */
     searchSettingsPages: (query: string) => readonly UniversalSearchSettingsPageEntity[];
     /** The catalog's search-input revision, so admission/locale changes refresh an unchanged query. */
@@ -1095,11 +1096,15 @@ export function buildUniversalSearchBaseSections(
     }
 
     const projects = narrowLocalEntities(input.projects, queryPresence, EMPTY_QUERY_RECENT_LIMIT);
-    if (projects.length > 0) {
+    const projectsTitle = t('universalSearch.sections.projects');
+    const projectInventoryHint = input.projectInventoryStatus === 'loading' ? t('universalSearch.searchingGroup')
+        : input.projectInventoryStatus === 'error' ? t('universalSearch.groupFailed', { group: projectsTitle }) : undefined;
+    if (projects.length > 0 || projectInventoryHint) {
         sections.push({
             kind: 'static',
             id: UNIVERSAL_SEARCH_SOURCE_IDS.projects,
-            title: t('universalSearch.sections.projects'),
+            title: projectsTitle,
+            ...(projectInventoryHint ? { resultHint: projectInventoryHint } : {}),
             options: projects.map((project) => localOption({
                 id: project.workspaceRefId,
                 scopeKey: buildUniversalSearchWorkspaceScopeKey(project.accountId, project),

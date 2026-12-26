@@ -24,7 +24,8 @@ import { createServedMachineActionRelay, servedMachineActionRelayInstallationPub
 import { FILESYSTEM_BROWSER_ACTION_IDS_V1 } from '@happier-dev/protocol/actions/filesystemActionFamily';
 import { getActionSpec } from '@happier-dev/protocol/actions/actionSpecs';
 import { createAccountTokenForTests, createHomeGovernanceHarness, waitForHomeGovernance } from '@/dev/testkit/harness/homeGovernanceHarness';
-import { applyProjectAccountRowsFixture } from '@/dev/testkit/fixtures/projectAccountRows';
+import { PROJECT_ACCOUNT_ROWS_ROUTE_V1, ProjectAccountRowReadRequestV1Schema } from '@happier-dev/protocol/projects/projectAccountRowsV1';
+import { applyProjectAccountRowsFixture, createPlainProjectAccountRowListFixture } from '@/dev/testkit/fixtures/projectAccountRows';
 import type { WorkspaceRefV1 } from '@/sync/domains/workspaces/workspaceRefModel';
 import type { SelectionListProps } from '@/components/ui/selectionList';
 import type { SelectionListSectionFailure } from '@/components/ui/selectionList/selectionListSectionFailure';
@@ -119,6 +120,8 @@ const fixture = {
     featureEnabled: { search: true, 'memory.search': false } as Record<string, boolean>,
     memoryMachine: null as null | { serverId: string; machine: { id: string; active?: boolean; activeAt?: number; displayName?: string } },
     workspaceRefs: [] as WorkspaceRefV1[],
+    homeBProjectRows: [] as WorkspaceRefV1[],
+    homeBProjectList: vi.fn<(_signal: AbortSignal | null | undefined) => Promise<void>>(),
     sessionListRows: [] as Array<{ serverId: string | null; serverName: string | null; session: { id: string; updatedAt: number; archivedAt?: number | null; metadata: { name: string; path?: string; machineId?: string } } }>,
     sessionOrganizationProjection: null as SessionOrganizationProjection | null,
     portableIdentity: false, singleHome: false,
@@ -205,6 +208,17 @@ async function prepareControllerFixture() {
         if (url.pathname === '/v2/account/settings') return Response.json({ content: { t: 'plain', v: {
             experiments: true, featureToggles: { 'memory.search': fixture.featureEnabled['memory.search'] },
         } }, version: 1 });
+        if (url.pathname.startsWith(`${PROJECT_ACCOUNT_ROWS_ROUTE_V1}/`)) {
+            const census = createPlainProjectAccountRowListFixture({ workspaceRefs: serverId === HOME_B ? fixture.homeBProjectRows : fixture.workspaceRefs });
+            if (url.pathname.endsWith('/list')) {
+                if (serverId === HOME_B) await fixture.homeBProjectList(init?.signal);
+                return Response.json(census);
+            }
+            const { key } = ProjectAccountRowReadRequestV1Schema.parse(JSON.parse(String(init?.body)));
+            const row = census.rows.find(row => row.key.kind === 'workspace-ref' && key.kind === 'workspace-ref'
+                && row.key.serverId === key.serverId && row.key.id === key.id);
+            return Response.json(row ? { status: 'present', row } : { status: 'absent' });
+        }
         if (url.pathname === '/v1/home/search') {
             const authorization = new Headers(init?.headers).get('Authorization');
             const accountId = authorization?.startsWith('Bearer ') ? parseToken(authorization.slice('Bearer '.length)) : null;
@@ -403,6 +417,7 @@ beforeEach(() => {
     fixture.daemonRpc.mockReset().mockResolvedValue(DEFAULT_MEMORY_SETTINGS);
     fixture.featureEnabled = { search: true, 'memory.search': false };
     fixture.memoryMachine = null; fixture.workspaceRefs = []; fixture.sessionListRows = [];
+    fixture.homeBProjectRows = []; fixture.homeBProjectList.mockReset().mockResolvedValue(undefined);
     fixture.sessionOrganizationProjection = null; fixture.portableIdentity = false; fixture.singleHome = false;
     fixture.scopedPluginProjections.clear(); fixture.inventoryFailure = false; fixture.inventoryHold = null; fixture.inventorySignals = []; fixture.sessionReads = [];
     fixture.observedAmbientProjection = null;
@@ -441,6 +456,71 @@ function pluginSearchProjection(input: Readonly<{ pluginId: string; title: strin
 }
 
 describe('UniversalSearchController exact Home scope', () => {
+    function projectSection() {
+        const section = selectionListProps()?.rootStep.sections.find(item => item.id === 'projects');
+        return section?.kind === 'static' ? section : undefined;
+    }
+
+    it.each(['chosen Home', 'all Homes'] as const)('finds and opens the addressed Project in %s', async (mode) => {
+        const { UniversalSearchController } = await import('./UniversalSearchController');
+        const allHomes = mode === 'all Homes';
+        const projectId = allHomes ? 'same-project' : 'cobalt-project';
+        fixture.memoryMachine = { serverId: HOME_B, machine: { id: 'machine-b' } };
+        const closeSearch = vi.fn();
+        fixture.workspaceRefs = [{ id: 'same-project', serverId: HOME_A, machineId: 'machine-a', rootPath: '/repo/amber', label: 'Orchard Amber', createdAtMs: 1 }];
+        fixture.homeBProjectRows = [{ id: projectId, serverId: HOME_B, machineId: 'machine-b', rootPath: '/repo/cobalt', label: 'Orchard Cobalt', createdAtMs: 1 }];
+        await renderScreen(<UniversalSearchController commands={[]} initialQuery="Orchard"
+            sessionDiscoveryScope={allHomes ? 'allHomes' : undefined}
+            initialScope={{ accountId: allHomes ? 'account-a' : 'account-1', serverId: allHomes ? HOME_A : HOME_B, sessionId: null, machineId: null, rootPath: null }}
+            presentation="modal" onRequestClose={closeSearch} />, null, content => content);
+        const projectLabels = () => projectSection()?.options.map(option => option.label).sort();
+        await vi.waitFor(() => {
+            expect(projectLabels()).toEqual(allHomes ? ['Orchard Amber', 'Orchard Cobalt'] : ['Orchard Cobalt']);
+        });
+        expect(new Set(projectSection()?.options.map(option => option.id)).size).toBe(allHomes ? 2 : 1);
+        await act(async () => { selectionListProps()?.onChangeInputValue?.('Orchard Cobalt'); });
+        expect(fixture.homeBProjectList).toHaveBeenCalledTimes(1);
+
+        const option = projectSection()?.options.find(option => option.label === 'Orchard Cobalt');
+        if (!option) throw new Error('Missing Home B Project');
+        await act(async () => {
+            option.onSelect?.();
+            selectionListProps()?.onSelect?.(option.id, option);
+            await vi.waitFor(() => expect(harness.routerPush).toHaveBeenCalled());
+        });
+        const href = new URL(String(harness.routerPush.mock.lastCall?.[0]), homeUrl(HOME_A));
+        expect(href.searchParams.get('serverId')).toBe(HOME_B);
+        expect(href.pathname).toBe(`/projects/${projectId}/overview`);
+        expect(closeSearch).toHaveBeenCalledOnce();
+        expect(harness.modalAlert).not.toHaveBeenCalled();
+    });
+
+    it('withdraws the Project list read when the chosen Home signs out during Search', async () => {
+        const { UniversalSearchController } = await import('./UniversalSearchController');
+        const pending = createDeferred<void>();
+        fixture.homeBProjectList.mockImplementation(() => pending.promise);
+        fixture.homeBProjectRows = [{ id: 'late-project', serverId: HOME_B, machineId: 'machine-b', rootPath: '/repo/late', label: 'Late Orchard', createdAtMs: 1 }];
+        try {
+            await renderScreen(<UniversalSearchController commands={[]} initialQuery="Late Orchard"
+                initialScope={{ accountId: 'account-1', serverId: HOME_B, sessionId: null, machineId: null, rootPath: null }}
+                presentation="modal" onRequestClose={vi.fn()} />);
+            await vi.waitFor(() => expect(projectSection()?.resultHint).toBe(t('universalSearch.searchingGroup')));
+            const signal = fixture.homeBProjectList.mock.lastCall?.[0];
+            expect(signal?.aborted).toBe(false);
+            await act(async () => {
+                expect(await TokenStorage.removeCredentialsForServerUrl(homeUrl(HOME_B))).toBe(true);
+                pending.resolve();
+            });
+            await vi.waitFor(() => {
+                expect(signal?.aborted).toBe(true);
+                expect(projectSection()?.options).toEqual([]);
+                expect(projectSection()?.resultHint).toBe(t('universalSearch.groupFailed', { group: t('universalSearch.sections.projects') }));
+            });
+        } finally {
+            pending.resolve();
+        }
+    });
+
     it('preserves selected-Home display demand and admits extra Homes only while discovering matches', async () => {
         const { getVisibleSessionListSurfaces, subscribeSessionSurfaceVisibility } = await import('@/sync/domains/session/sessionSurfaceVisibility');
         const { UniversalSearchController } = await import('./UniversalSearchController');
@@ -1751,7 +1831,7 @@ describe('UniversalSearchController exact Home scope', () => {
     it('joins Session targets only for an opened scope picker, keeping current exact choices after closed arrivals', async () => {
         const restorePopoverGlobals = withPopoverWebGlobals();
         fixture.workspaceRefs = Array.from({ length: 20 }, (_, index) => ({
-            id: `scope-workspace-${index}`, serverId: HOME_B, machineId: 'machine-b',
+            id: `scope-workspace-${index}`, serverId: HOME_A, machineId: 'machine-a',
             rootPath: `/repo/${index}`, label: `Project ${index}`, createdAtMs: index + 1,
         }));
         const scopeModule = await import('./universalSearchScope');
@@ -1764,11 +1844,11 @@ describe('UniversalSearchController exact Home scope', () => {
         try {
             const { UniversalSearchController } = await import('./UniversalSearchController');
             await renderScreen(<UniversalSearchController commands={[]} initialQuery="initial"
-                initialScope={{ accountId: 'account-1', serverId: HOME_B, sessionId: null, machineId: null, rootPath: null }}
+                initialScope={{ accountId: 'account-a', serverId: HOME_A, sessionId: null, machineId: null, rootPath: null }}
                 activeSessionId={null} presentation="modal" onRequestClose={vi.fn()} />);
             const sessions = Object.fromEntries(Array.from({ length: 1_000 }, (_, index) => {
-                const session = createSessionFixture({ id: `scope-session-${index}`, serverId: HOME_B,
-                    updatedAt: index + 1, metadata: MetadataSchema.parse({ name: `Session ${index}`, machineId: 'machine-b', path: `/repo/${index % 20}` }) });
+                const session = createSessionFixture({ id: `scope-session-${index}`, serverId: HOME_A,
+                    updatedAt: index + 1, metadata: MetadataSchema.parse({ name: `Session ${index}`, machineId: 'machine-a', path: `/repo/${index % 20}` }) });
                 return [session.id, session];
             }));
             let inventoryEnumerations = 0;
@@ -1814,7 +1894,7 @@ describe('UniversalSearchController exact Home scope', () => {
             });
             expect(project!.id).toContain('scope-session-999');
             targetReads = 0;
-            const addedWorkspace = { id: 'scope-added', serverId: HOME_B, machineId: 'machine-b',
+            const addedWorkspace = { id: 'scope-added', serverId: HOME_A, machineId: 'machine-a',
                 rootPath: '/repo/new', label: 'Added while open', createdAtMs: 21 };
             await act(async () => { applyProjectAccountRowsFixture(storage, { workspaceRefs: [...fixture.workspaceRefs, addedWorkspace] }); });
             expect(targetReads).toBeGreaterThan(0);
@@ -1827,7 +1907,7 @@ describe('UniversalSearchController exact Home scope', () => {
             });
             // Preserve the existing full-key fallback when the selected Session is no
             // longer the first matching Session, rather than silently relabeling it.
-            expect(selectionListProps()?.filters?.find(item => item.id === 'scope')?.valueLabel).toBe('Home B');
+            expect(selectionListProps()?.filters?.find(item => item.id === 'scope')?.valueLabel).toBe('Home A');
             await act(async () => { selectionListProps()?.filters?.find(item => item.id === 'scope')?.onOpenChange?.(true); });
             expect(selectionListProps()?.filters?.find(item => item.id === 'scope')?.options
                 ?.find(option => option.label === 'Project 19')?.id).toContain('scope-session-979');
@@ -1874,7 +1954,7 @@ describe('UniversalSearchController exact Home scope', () => {
     // Find lab G1s: "Text in files" is a removable scope token (× returns to everything), not a
     // two-option dropdown; without it Search shows no source chip at all (G1).
     it('offers the folder you last worked in first when no folder is in scope, counting its sessions as use', async () => {
-        fixture.workspaceRefs = [
+        fixture.homeBProjectRows = [
             { id: 'ws-other', serverId: HOME_B, machineId: 'machine-b', rootPath: '/tmp/other-lane', label: 'other-lane', createdAtMs: 1, lastOpenedAtMs: 2_000 },
             { id: 'ws-harbour', serverId: HOME_B, machineId: 'machine-b', rootPath: '/home/u/harbour-tides', label: 'harbour-tides', createdAtMs: 1, lastOpenedAtMs: 1_000 },
         ];
@@ -2428,7 +2508,7 @@ describe('UniversalSearchController exact Home scope', () => {
     it('says once that the folder\'s machine is offline', async () => {
         const { UniversalSearchController } = await import('./UniversalSearchController');
         const workspaceScope = { accountId: 'account-1', serverId: HOME_B, sessionId: null, machineId: 'machine-offline', rootPath: '/home/leeroy/code/happier' };
-        fixture.workspaceRefs = [{ id: 'ws-happier', serverId: HOME_B, machineId: 'machine-offline', rootPath: '/home/leeroy/code/happier', label: 'happier', createdAtMs: 1 }];
+        fixture.homeBProjectRows = [{ id: 'ws-happier', serverId: HOME_B, machineId: 'machine-offline', rootPath: '/home/leeroy/code/happier', label: 'happier', createdAtMs: 1 }];
 
         await renderScreen(
             <UniversalSearchController
@@ -2441,10 +2521,12 @@ describe('UniversalSearchController exact Home scope', () => {
             />,
         );
 
-        const ids = selectionListProps()?.rootStep.sections.map((section) => section.id) ?? [];
-        expect(ids).toContain('fileContent');
-        expect(ids).not.toContain('files');
-        expect(ids).not.toContain('commits');
+        await vi.waitFor(() => {
+            const sectionIds = selectionListProps()?.rootStep.sections.map((section) => section.id) ?? [];
+            expect(sectionIds).toContain('fileContent');
+            expect(sectionIds).not.toContain('files');
+            expect(sectionIds).not.toContain('commits');
+        });
     });
 
     it('keeps the result query when the scope filter changes the Home', async () => {

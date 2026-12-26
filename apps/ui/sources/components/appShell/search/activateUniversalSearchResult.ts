@@ -43,9 +43,10 @@ export type UniversalSearchActivationOwners = Readonly<{
     push: (path: string) => void;
     /** Canonical project opener, including persisted surface/worktree state. */
     openProject: (workspaceRefId: string, options?: OpenProjectOptions) => Promise<boolean | null>;
-    /** The shared workspace.tabs.open file Action, including destination Find custody. */
+    projectAccount?: OpenProjectOptions['accepted'];
     /** The Session on screen: its own files open beside it instead of in its Project. */
     currentSessionId?: string | null;
+    /** The shared workspace.tabs.open file Action, including destination Find custody. */
     openFile?: (target: WorkspaceFileOpenTarget, options?: WorkspaceFileOpenOptions) => Promise<boolean | null>;
     /**
      * Re-resolves whether the exact target still exists for this reader RIGHT
@@ -93,7 +94,12 @@ export async function activateUniversalSearchResult(
             }
             case 'project': {
                 if (!target.workspaceRefId.trim()) return { ok: false, reason: 'unavailable' };
-                return navigationOutcome(await owners.openProject(target.workspaceRefId, { serverId: target.serverId }));
+                return navigationOutcome(await owners.openProject(target.workspaceRefId, {
+                    serverId: target.serverId,
+                    workspaceAddress: target.workspace ?? { serverId: target.serverId,
+                        workspaceId: target.workspaceRefId, machineId: target.machineId, rootPath: target.rootPath },
+                    ...(owners.projectAccount ? { accepted: owners.projectAccount } : {}),
+                }));
             }
             case 'settingsPage': {
                 if (!target.route.trim()) return { ok: false, reason: 'unavailable' };
