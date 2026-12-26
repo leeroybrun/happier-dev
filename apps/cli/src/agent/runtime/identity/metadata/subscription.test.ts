@@ -163,6 +163,57 @@ describe('subscribeSessionRuntimePublicationToMetadata', () => {
     }
   });
 
+  it.each(['before announcement', 'during first write'] as const)(
+    'admits an exact source follow after Home recovers when it asked %s',
+    async (when) => {
+      const harness = createHarness();
+      const homeSaving = new Set<() => void>();
+      let metadata = createTestMetadata({ flavor: 'claude' });
+      let available = false;
+      const session = { ...harness.session, subscribeToHomeSaving(listener: () => void) {
+        homeSaving.add(listener);
+        return () => { homeSaving.delete(listener); };
+      } };
+      const { engine } = createCliRuntimeSessionStateBridge({
+        session, credentials: { token: 'test-home', encryption: null },
+        metadataPort: { update: async (_sessionId, updater) => {
+          if (!available) return { ok: false, reason: 'unknown_error' };
+          metadata = createTestMetadata(updater(metadata));
+          return { ok: true, version: 1 };
+        } },
+      });
+      const publication = subscribeSessionRuntimePublicationToMetadata({
+        session, sessionState: engine, runtime: harness.runtime, providerSessionMetadataKey: 'claudeSessionId',
+      });
+      const observe = () => publication.observeRuntimeEvent({ kind: 'provider-session-id', sequence: 1,
+        sessionId: session.sessionId, emittedAtMs: 1, providerSessionId: 'native-session',
+        nativeSessionLogPath: '/native/session.jsonl' });
+      const controller = new AbortController();
+      try {
+        if (when === 'during first write') observe();
+        const waiting = publication.waitForProviderSessionIdPublication('native-session', controller.signal);
+        let outcome: 'admitted' | 'refused' | undefined;
+        void waiting.then(() => { outcome = 'admitted'; }, () => { outcome = 'refused'; });
+        if (when === 'before announcement') {
+          await setImmediate();
+          expect(outcome).toBeUndefined();
+          observe();
+        }
+        await setImmediate();
+        expect(metadata.claudeSessionId).toBeUndefined();
+        expect(outcome).toBeUndefined();
+
+        available = true;
+        for (const listener of homeSaving) listener();
+        await waiting;
+        expect(metadata).toMatchObject({ claudeSessionId: 'native-session', claudeTranscriptPath: '/native/session.jsonl' });
+      } finally {
+        controller.abort();
+        publication();
+      }
+    },
+  );
+
   it('fences lifecycle events after metadata observation is disposed', () => {
     const harness = createHarness({ providerSessionId: 'initial-native-session' });
     const publication = subscribeSessionRuntimePublicationToMetadata({

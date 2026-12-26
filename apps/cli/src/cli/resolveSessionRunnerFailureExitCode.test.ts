@@ -74,6 +74,8 @@ it('preserves a native identity publication failure on hosted and process runner
     sessionState: { writeHappierField: async () => ({ ok: false, reason: 'unknown_error' }) },
     runtime: { readSessionIdentity: () => ({ sessionId: null }) },
   });
+  publication.observeRuntimeEvent({ kind: 'provider-session-id', providerSessionId: 'native-child',
+    sessionId: 'native-fork-child', sequence: 1, emittedAtMs: 1 });
   const failure = await publication.waitForProviderSessionIdPublication('native-child', new AbortController().signal)
     .catch((error: unknown) => error);
   expect(failure).toMatchObject({ code: 'native_agent_identity_publication_unavailable' });

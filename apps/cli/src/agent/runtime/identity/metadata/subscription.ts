@@ -73,9 +73,9 @@ export function subscribeSessionRuntimePublicationToMetadata(params: Readonly<{
   // An identity Home could not be reached for is written again on the next connection.
   let writeNativeIdentityAgain: (() => void) | undefined;
   let unsubscribeHomeSaving: (() => void) | undefined;
-  let initialProviderIdentity: Promise<string> | undefined;
-  let resolveInitialProviderIdentity: ((providerSessionId: string) => void) | undefined;
-  let openingPublicationLifetime: AbortController | undefined;
+  let nextNativeIdentityPublication: Promise<string> | undefined;
+  let resolveNextNativeIdentityPublication: ((providerSessionId: string) => void) | undefined;
+  let publicationLifetime: AbortController | undefined;
   let runtimeEnded = false;
   let lastPublishedDescriptor: unknown = undefined;
   let acknowledgedDescriptor: unknown = undefined;
@@ -111,8 +111,9 @@ export function subscribeSessionRuntimePublicationToMetadata(params: Readonly<{
 
   const observeNativeIdentityPublication = (publication: NativeSessionIdentityPublication): void => {
     nativeIdentityPublication = publication;
-    resolveInitialProviderIdentity?.(publication.providerSessionId);
-    resolveInitialProviderIdentity = undefined;
+    resolveNextNativeIdentityPublication?.(publication.providerSessionId);
+    resolveNextNativeIdentityPublication = undefined;
+    nextNativeIdentityPublication = undefined;
   };
 
   const publishProviderSessionId = (
@@ -181,12 +182,15 @@ export function subscribeSessionRuntimePublicationToMetadata(params: Readonly<{
       reason: 'reconciliation',
       metadataReason: 'runtime-provider-session-id',
       mirrorToProvider: false,
-    });
-    observeNativeIdentityPublication({ providerSessionId, result });
-    void result.then((result) => {
+    }).then(result => {
       if (result.ok) acknowledgedNativeIdentity = nativeIdentityKey;
       else rollBack(result.reason === 'unknown_error');
-    }).catch(() => rollBack(true));
+      return result;
+    }, () => {
+      rollBack(true);
+      return { ok: false };
+    });
+    observeNativeIdentityPublication({ providerSessionId, result });
   };
 
   // The Session lifecycle feeds this observer from its canonical event watch.
@@ -194,8 +198,7 @@ export function subscribeSessionRuntimePublicationToMetadata(params: Readonly<{
     if (disposed) return;
     if (message.kind === 'runtime-ended') {
       runtimeEnded = true;
-      openingPublicationLifetime?.abort(createNativeSessionIdentityPublicationError('Agent ended before native Session identity publication completed'));
-      openingPublicationLifetime = undefined;
+      publicationLifetime?.abort(createNativeSessionIdentityPublicationError('Agent ended before native Session identity publication completed'));
     }
     if (message.kind === 'provider-session-id') {
       publishProviderSessionId(
@@ -280,7 +283,7 @@ export function subscribeSessionRuntimePublicationToMetadata(params: Readonly<{
 
   const unsubscribe = () => {
     disposed = true;
-    openingPublicationLifetime?.abort(createNativeSessionIdentityPublicationError('Native Session identity publisher retired'));
+    publicationLifetime?.abort(createNativeSessionIdentityPublicationError('Native Session identity publisher retired'));
     unsubscribeIdentityPublication?.();
     unsubscribeHomeSaving?.();
   };
@@ -289,44 +292,50 @@ export function subscribeSessionRuntimePublicationToMetadata(params: Readonly<{
     async waitForProviderSessionIdPublication(providerSessionId: string | null, signal: AbortSignal): Promise<void> {
       signal.throwIfAborted();
       const unavailable = () => createNativeSessionIdentityPublicationError('Native Session identity publication is unavailable');
-      if (disposed || (providerSessionId === null && runtimeEnded)) throw unavailable();
-      const isSaved = () => isSavedNativeSessionIdentity({ requested: providerSessionId,
-        saved: params.readSavedProviderSessionId?.() ?? null,
-        published: nativeIdentityPublication?.providerSessionId ?? null });
+      if (disposed) throw unavailable();
+      const readSavedId = () => params.readSavedProviderSessionId?.() ?? null;
       // A reopened Agent can follow its saved conversation before it announces the id.
-      if (!nativeIdentityPublication && isSaved()) return;
-      // A wait on the first identity or on the daemon's answer ends with its runtime.
-      if (providerSessionId === null || params.daemonOpenIdentityPublication === 'create') {
-        openingPublicationLifetime ??= new AbortController();
-        signal = AbortSignal.any([signal, openingPublicationLifetime.signal]);
+      if (!nativeIdentityPublication && providerSessionId !== null) {
+        const saved = readSavedId();
+        if (isSavedNativeSessionIdentity({ requested: providerSessionId, saved, published: null })) return;
+        if (saved !== null || params.daemonOpenIdentityPublication === 'create') throw unavailable();
       }
+      if (runtimeEnded) throw unavailable();
+      publicationLifetime ??= new AbortController();
+      signal = AbortSignal.any([signal, publicationLifetime.signal]);
       let onAbort: (() => void) | undefined;
       const aborted = new Promise<never>((_resolve, reject) => {
         onAbort = () => reject(signal.reason);
         signal.addEventListener('abort', onAbort, { once: true });
         if (signal.aborted) onAbort();
       });
+      const waitForNextPublication = () => Promise.race([
+        nextNativeIdentityPublication ??= new Promise<string>(resolve => { resolveNextNativeIdentityPublication = resolve; }),
+        aborted,
+      ]);
       try {
-        // Opening events may have been buffered before the lifecycle attached
-        // its watch. Use the same event that starts the durable write.
-        const publishedId = providerSessionId ?? nativeIdentityPublication?.providerSessionId
-          ?? await Promise.race([initialProviderIdentity ??= new Promise<string>(resolve => {
-            resolveInitialProviderIdentity = resolve;
-          }), aborted]);
+        // A follow can reach us before the lifecycle has delivered the Agent's opening event.
+        const announcedId = nativeIdentityPublication?.providerSessionId ?? await waitForNextPublication();
         signal.throwIfAborted();
+        const publishedId = providerSessionId ?? announcedId;
         while (true) {
           const publication = nativeIdentityPublication;
-          if (disposed || publication?.providerSessionId !== publishedId) throw unavailable();
+          if (!publication || publication.providerSessionId !== publishedId) throw unavailable();
           const result = await Promise.race([publication.result, aborted]);
           signal.throwIfAborted();
-          if (disposed || nativeIdentityPublication?.providerSessionId !== publishedId) throw unavailable();
+          if (nativeIdentityPublication?.providerSessionId !== publishedId) throw unavailable();
           // Learning the transcript path upgrades this same native identity.
           // Its current write, rather than the earlier path-less write, owns admission.
           if (nativeIdentityPublication !== publication) continue;
           // Repeating the saved id needs no new write; a refused repeat leaves it saved.
-          if (!result.ok && isSaved()) return;
-          if (!result.ok) throw Object.assign(unavailable(), { cause: result });
-          return;
+          if (result.ok || isSavedNativeSessionIdentity({ requested: providerSessionId,
+            saved: readSavedId(), published: publication.providerSessionId })) return;
+          if (!writeNativeIdentityAgain || !params.session.subscribeToHomeSaving) {
+            throw Object.assign(unavailable(), { cause: result });
+          }
+          // Home saving already drives the re-publication. Keep this follow attached to its outcome.
+          await waitForNextPublication();
+          signal.throwIfAborted();
         }
       } finally {
         if (onAbort) signal.removeEventListener('abort', onAbort);
