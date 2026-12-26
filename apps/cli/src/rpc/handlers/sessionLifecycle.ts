@@ -543,6 +543,7 @@ export function registerSessionSpawnNewRpcHandlers(params: Readonly<{
         }
         let custody: Awaited<ReturnType<typeof admitRequesterSessionBootstrap>>;
         try { custody = await admitRequesterSessionBootstrap({ bootstrap: requesterBootstrap, boundary, context,
+            ...(custodyOnly ? { waitForHome: false } : {}),
             provenRequest: readProvenSessionRequesterRequestV1({ ...parsed.data, requesterBootstrap } as Parameters<typeof readProvenSessionRequesterRequestV1>[0]) }); }
         catch (error) {
             if (!context.signal.aborted && readActionErrorCodeV1(error)) {

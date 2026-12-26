@@ -337,6 +337,39 @@ it('retains and retires sealed Workflow trigger custody for Machine Use without 
   expect(withoutWorkflow).not.toHaveProperty('armedWorkflow');
   await withoutWorkflow?.release();
 });
+
+it('finishes a guest schedule save when Home refuses the custody read', async () => {
+  const host = await home({ encryptionSecret: new Uint8Array(32).fill(27) });
+  const rpc = new RpcHandlerManager({ scopePrefix: 'machine', encryptionMode: 'plain', logger: () => {} });
+  sessionLifecycleRpc.registerSessionSpawnNewRpcHandlers({ rpcHandlerManager: rpc,
+    requesterBootstrapBoundary: { serverId: attribution.serverId, serverHttpBaseUrl: origin, happyHomeDir: directory!,
+      getObservedServerIdentityId: () => 'srv_workflow_home',
+      readInstallation: async () => ({ machineId: attribution.machineId, identity: { installationId: attribution.installationId,
+        version: 1, createdAt: 1, publicKey: Buffer.from(host.keyPair.publicKey).toString('base64url'),
+        privateKey: Buffer.from(host.keyPair.secretKey).toString('base64url') } }),
+      spawnLifecycleHandler: async () => { throw new Error('Keeping custody does not start a Session'); } },
+  });
+  const controller = new AbortController();
+  const request = (operation: 'retain' | 'retire') => sealSessionRequesterBootstrapRpcRequestV1({
+    request: { kind: 'requester_session_bootstrap_v1', scope: 'workflow_trigger',
+      input: { executionTarget: { serverId: attribution.serverId, machineId: attribution.machineId }, scopeId: 'schedule', operation },
+      requesterBootstrap: { v: 1, disposition: 'ordinary_requester', credentials: { token: credentials.token } } },
+    installationId: attribution.installationId, installationPublicKey: host.keyPair.publicKey, randomBytes: tweetnacl.randomBytes,
+  });
+  const save = (operation: 'retain' | 'retire') => rpc.invokeLocal(RPC_METHODS.DAEMON_WORKFLOW_REQUESTER_CUSTODY, request(operation),
+    { signal: controller.signal, rpcContext: { callerAuthority: 'present_user',
+      machineAdmission: { actorAccountId: 'bob', custodianAccountId: 'alice', machineId: attribution.machineId,
+        installationId: attribution.installationId, role: 'use', encryptionMode: 'plain' },
+      verifyMachineAdmissionCurrent: async () => true } });
+  expect(await save('retain')).toEqual({ ok: true });
+  expect(await save('retire')).toEqual({ ok: true });
+  host.setUnavailablePath('/v1/account/encryption/currentness');
+  let outcome: unknown;
+  const saving = save('retain').then(result => { outcome = result; });
+  try {
+    await vi.waitFor(() => expect(outcome).toMatchObject({ ok: false, errorCode: 'project_requester_home_unavailable' }));
+  } finally { controller.abort(); await saving; }
+});
 afterAll(async () => { await runtimeFixture?.dispose(); runtimeFixture = undefined; });
 afterEach(async () => {
   await sessionControlFixture?.dispose(); sessionControlFixture = undefined;

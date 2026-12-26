@@ -466,6 +466,8 @@ export async function admitRequesterSessionBootstrap(input: Readonly<{
   boundary: Readonly<{ serverId: string; serverHttpBaseUrl: string; happyHomeDir: string; installedCredentials?: StoredCredentials;
     getObservedServerIdentityId?(): string | null | Promise<string | null> }>;
   context: RpcHandlerContext;
+  /** Custody saves return the result of preparation to the pending edit. */
+  waitForHome?: false;
   /** Existing ordinary Session received by the host handoff ingress, never a creation recipe rewrite. */
   existingSessionId?: string;
 }>): Promise<Readonly<{ admitted: AdmittedRequesterSessionBootstrap; cleanupOnFailure(): Promise<void> }> | null> {
@@ -480,13 +482,14 @@ export async function admitRequesterSessionBootstrap(input: Readonly<{
   const attribution = RequesterWorkAttributionV1Schema.parse({ serverId: input.boundary.serverId,
     accountId: admission.actorAccountId, machineId: admission.machineId, installationId: admission.installationId });
   const preparedSessionId = 'sessionId' in input.bootstrap ? input.bootstrap.sessionId : undefined;
-  return await readRequesterHomeWithinActionLifetime(() => prepareRequesterSessionBootstrap({ credentials, attribution, boundary: input.boundary,
+  const prepare = () => prepareRequesterSessionBootstrap({ credentials, attribution, boundary: input.boundary,
     ownRequestEvidence: { kind: 'request', proven: input.provenRequest },
     ...(input.boundary.installedCredentials ? { readInstalledAccountCredentials: async () => input.boundary.installedCredentials ?? null } : {}),
     machineAdmission: admission, ...(homeServerIdentityId ? { homeServerIdentityId } : {}),
     verifyMachineAdmissionCurrent: verify, signal: input.context.signal,
     ...(input.existingSessionId ? { preparedSessionId: input.existingSessionId, boundSessionId: input.existingSessionId } : {}),
-    ...(preparedSessionId ? { preparedSessionId } : {}) }), input.context.signal);
+    ...(preparedSessionId ? { preparedSessionId } : {}) });
+  return input.waitForHome === false ? await prepare() : await readRequesterHomeWithinActionLifetime(prepare, input.context.signal);
 }
 
 type RequesterSessionBootstrapInput = Readonly<{
