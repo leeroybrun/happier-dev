@@ -1,46 +1,15 @@
-import { ConnectedAccountSessionModelRefV2Schema, TeamResourceSessionModelSelectionV2Schema, SessionModelSelectionV2Schema, type ConnectedAccountSessionModelRefV2, type ConnectedAccountSessionModelSelectionV2, type PersonalSessionModelRef, type SessionModelRef, type SessionModelSelectionV2, type SessionModelSelection } from './schemas.js';
+import { TeamResourceSessionModelSelectionV2Schema, SessionModelSelectionV2Schema, type ConnectedAccountSessionModelRefV2, type ConnectedAccountSessionModelSelectionV2, type PersonalSessionModelRef, type SessionModelRef, type SessionModelSelectionV2, type SessionModelSelection } from './schemas.js';
 export { NativeSessionModelRefV2Schema, AccountProviderConnectionSessionModelRefV2Schema, ConnectedAccountSessionModelRefV2Schema, TeamResourceSessionModelRefV2Schema, PersonalSessionModelRefSchema, SessionModelRefV2Schema, SessionModelRefSchema, SessionModelSelectionV2Schema, SessionModelSelectionSchema, type ConnectedAccountSessionModelRefV2, type PersonalSessionModelRef, type SessionModelRefV2, type SessionModelRef, type SessionModelSelectionV2, type SessionModelSelection } from './schemas.js';
 export { readSessionModelSelectionProviderConnectionId, readSessionModelRefProviderConnectionId, projectSessionModelSelectionV2ToV1 } from './projection.js';
 import { decodeBase64, encodeBase64 } from '../../crypto/base64.js';
 import { qualifiedPurposeKey } from '../../connect/connectedAccountPurposeBindings.js';
-import { lazyZodSchema } from '../../lazyZodSchema.js';
-import { z } from '../../zodRuntimePolicy.js';
 
-import { SessionActiveModelSelectionV1Schema, serializeSessionModelSelectionV1, deserializeSessionModelSelectionV1, type SessionActiveModelSelectionV1, type SessionModelSelectionV1 } from './v1.js';
-import { TeamCredentialProviderModelSelectionV1Schema, type TeamCredentialProviderModelSelectionV1 } from '../../teams/credentials/resourceV1.js';
+import { serializeSessionModelSelectionV1, deserializeSessionModelSelectionV1, type SessionActiveModelSelectionV1, type SessionModelSelectionV1 } from './v1.js';
+import { type TeamCredentialProviderModelSelectionV1 } from '../../teams/credentials/providerModelSelectionV1.js';
 import { type SessionTeamCredentialBindingIntentV1, type SessionTeamCredentialProviderModelSelectionV1 } from '../../teams/credentials/sessionBindingIntentV1.js';
 
-const TeamSessionActiveModelSelectionV2Schema = lazyZodSchema(() => z.strictObject({
-  ...SessionActiveModelSelectionV1Schema.shape,
-  v: z.literal(2),
-  teamCredentialModel: TeamCredentialProviderModelSelectionV1Schema,
-}).check(z.superRefine((fact, context) => {
-  if (fact.selection.providerConnectionId !== null
-    || fact.selection.agentTargetKey !== fact.teamCredentialModel.agentTargetKey
-    || fact.selection.modelId !== fact.teamCredentialModel.modelId) {
-    context.addIssue({ code: 'custom', path: ['teamCredentialModel'], message: 'Applied Team source must match the active model' });
-  }
-})));
-const ConnectedAccountSessionActiveModelSelectionV2Schema = lazyZodSchema(() => z.strictObject({
-  ...SessionActiveModelSelectionV1Schema.shape,
-  v: z.literal(2),
-  connectedAccountSelection: ConnectedAccountSessionModelRefV2Schema,
-}).check(z.superRefine((fact, context) => {
-  if (fact.selection.providerConnectionId !== null
-    || fact.selection.agentTargetKey !== fact.connectedAccountSelection.agentTargetKey
-    || fact.selection.modelId !== fact.connectedAccountSelection.modelId) {
-    context.addIssue({ code: 'custom', path: ['connectedAccountSelection'], message: 'Applied Connected Account source must match the active model' });
-  }
-})));
-/** The second epoch records exactly one qualified source observed by the runner. */
-export const SessionActiveModelSelectionV2Schema = lazyZodSchema(() => z.union([
-  TeamSessionActiveModelSelectionV2Schema, ConnectedAccountSessionActiveModelSelectionV2Schema,
-]));
-export type SessionActiveModelSelectionV2 = z.infer<typeof SessionActiveModelSelectionV2Schema>;
-export const SessionActiveModelSelectionSchema = lazyZodSchema(() => z.union([
-  SessionActiveModelSelectionV2Schema, SessionActiveModelSelectionV1Schema,
-]));
-export type SessionActiveModelSelection = z.infer<typeof SessionActiveModelSelectionSchema>;
+import { SessionActiveModelSelectionSchema, type SessionActiveModelSelection } from './activeSelectionSchema.js';
+export { SessionActiveModelSelectionSchema, SessionActiveModelSelectionV2Schema, type SessionActiveModelSelection, type SessionActiveModelSelectionV2 } from './activeSelectionSchema.js';
 
 export function connectedAccountSessionModelRefKey(ref: ConnectedAccountSessionModelRefV2): string {
   return JSON.stringify([ref.source, qualifiedPurposeKey(ref.purpose), ref.endpointTemplateId, ref.agentTargetKey, ref.modelId]);

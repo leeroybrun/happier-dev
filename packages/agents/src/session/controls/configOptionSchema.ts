@@ -1,5 +1,6 @@
 import { AgentModelOptionOverrideRuleReadSchema } from '@happier-dev/protocol/models/descriptor';
-import { parseSessionModelCatalogV1, type SessionOwnerModeCatalogV2 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataSchemasV1';
+import { parseSessionModelCatalogV1 } from '@happier-dev/protocol/sessions/metadata/sessionModelCatalogV1';
+import type { SessionOwnerModeCatalogV2 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataSchemasV1';
 import { readSessionModesMetadataLocal } from './sessionModesRead.js';
 import { z } from 'zod/mini';
 import { optional } from 'zod/mini';
