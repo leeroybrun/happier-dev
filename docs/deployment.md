@@ -86,27 +86,19 @@ headers, including for encrypted Accounts. The same typed facts are available
 in the CLI or agent’s approval preview.
 
 The purge deletes the Account’s own deployment records and their access grants.
-A Team-owned Source belongs to the Team, so erasing the Account that created it
-keeps the Source, its history and its hosted analytics. Erasure removes that
-Account's direct grants and its attribution as setup publisher.
+On Team Sources, delete the Environments you created before erasure. Their history
+and analytics go with them. On surviving Environments, the creator takes over
+your retired Targets, removed Domains and chosen deployers, preserving receipts,
+Target lineage and selections. Live Targets and Domains you added to a live Environment still block erasure,
+as do required Artifacts or Machines you own.
 
-The person's own Environments and deployment defaults on a Team Source can block
-their erasure. They clear when every Environment on the Source is deleted and one
-of these holds:
+A Team admin can replace setup and defaults backed by your Artifacts. Erasure
+returns `source_sharing` unless the Team is archived with no other Source reader,
+or the Source is deleted and either all Environments are yours or none are.
+If you authored Environments there, every Environment on the Source must be
+deleted before erasure can remove that shared content.
 
-- The Source is deleted and the erasing Account created all its Environments.
-- The Team is archived and no other Account can read the Source. An Environment
-  author then clears the whole retired graph, and authors can erase in either order.
-
-If the Account holds only the deployment defaults, the Environments don't have
-to be deleted: the Source must be deleted, or the Team archived with no other
-reader. Otherwise erasure is refused with `source_sharing`. Archiving a Team
-withdraws Team-derived access, but a direct grant can still allow reading.
-
-In a shared retired graph, another author's app still needs proof of removal. Its
-Environment is already deleted, so Detach can't run; the refusal clears when that
-author's Account is deleted. The dependency checks cover the whole retained graph. Other authors keep their Accounts, Artifacts, and Machines until
-their own erasure. The purge refuses when an independently owned record would
+Running work still blocks erasure. The purge refuses when an independently owned record would
 lose an active Automation binding or a required graph reference. The HTTP 409
 response `account_erasure_deployment_cleanup_required`
 carries a typed blocker and an owned deployment, Environment, target, Source or
@@ -122,6 +114,8 @@ private Artifact deletes the Artifact and clears the Receipt's content reference
 The retained header records the operation, outcome and dates. Receipt detail
 shows that the private details were removed. Failed private-object cleanup
 leaves Account erasure pending so it can be retried.
+A surviving receipt can also lose a pointer to an erased receipt. A retired
+preview loses its preview identity when its template, repository or Target is erased.
 
 For Hosted Product Analytics, retirement closes ingest admission before clearing
 the partition of each retiring Environment. A partition is identified by its Project

@@ -382,17 +382,22 @@ export async function readProjectSourceRowChangesInTx(
 }
 
 /** Remove erased identity data while keeping surviving Source content and references. */
-export async function eraseProjectSourceAccountReferencesInTx(tx: Tx, accountId: string): Promise<void> {
+export async function eraseProjectSourceAccountReferencesInTx(tx: Tx, accountId: string,
+    retiringSetups: ReadonlyMap<string, string>,
+): Promise<void> {
     const affected = await readProjectSourceAccountReferencesInTx(tx, accountId);
     const changed: ProjectSourceV1[] = [];
-    for (const ids of portableQueryChunks({ values: affected.map(row => row.id), bindingsPerValue: 1 })) {
+    const sourceIds = new Set([...affected.map(row => row.id), ...retiringSetups.keys()]);
+    for (const ids of portableQueryChunks({ values: [...sourceIds], bindingsPerValue: 1 })) {
         const rows = await tx.projectSource.findMany({ where: { id: { in: [...ids] } } });
         for (const row of rows) {
             const parsed = sourceFromRow(row);
             if (!parsed.success) throw new Error('Invalid Project Source during Account erasure');
             const source = parsed.data;
             const audience = source.audience.filter(({ principal }) => principal.kind !== 'account' || principal.accountId !== accountId);
-            const attachments = (source.attachments ?? []).map(attachment => {
+            const retiringSetup = retiringSetups.get(source.id);
+            const attachments = (source.attachments ?? []).filter(attachment =>
+                attachment.purpose !== 'setup' || attachment.ref.artifactId !== retiringSetup).map(attachment => {
                 if (attachment.purpose !== 'setup' || attachment.publishedBy?.accountId !== accountId) return attachment;
                 const { publishedBy: _erased, ...rest } = attachment;
                 return rest;

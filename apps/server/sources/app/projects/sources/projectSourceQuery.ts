@@ -7,6 +7,7 @@ import { EFFECTIVE_TEAM_MEMBERSHIP_WHERE, isEffectiveTeamMembership } from '@/ap
 import { resourceGrantMembershipSqlPredicate } from '@/app/teams/resourceGrantAccess';
 import type { Tx } from '@/storage/inTx';
 import { portableQueryChunks } from '@/storage/portableQueryChunks';
+import { sqlTextSetSubquery } from '@/storage/storageSql';
 import { getDbProviderFromEnv, prismaRuntime } from '@/storage/prisma';
 import { resolveDbSqlDialect } from '@/config/databaseProvider';
 import { resolveProjectSourceAdmissionInTx } from './projectSourceService';
@@ -58,6 +59,34 @@ export function readProjectSourceAccountReferencesInTx(tx: Tx, accountId: string
                   AND json_extract(attachment.value, '$.publishedBy.accountId') = ${accountId})`;
     return tx.$queryRaw`SELECT s.id FROM ${sourceTable()} s
         WHERE ${contains('audience', { kind: 'account', accountId })} OR ${authoredSetup}`;
+}
+
+/** Erasure inventories the backing Artifact, including setup saved before publisher attribution. */
+export async function readTeamProjectSourceSetupIdsInTx(tx: Tx, artifactIds: readonly string[]): Promise<string[]> {
+    if (artifactIds.length === 0) return [];
+    const provider = dialect();
+    const attachments = column('attachments');
+    const sql = prismaRuntime.sql;
+    const entries = provider === 'mysql' ? sql`JSON_TABLE(IF(JSON_TYPE(${attachments}) = 'ARRAY',
+        ${attachments}, JSON_EXTRACT(${attachments}, '$.items')), '$[*]' COLUMNS (
+        purpose VARCHAR(32) PATH '$.purpose', artifactId VARCHAR(191) PATH '$.ref.artifactId')) attachment`
+        : provider === 'sqlite' ? sql`json_each(CASE WHEN json_type(${attachments}) = 'array'
+            THEN ${attachments} ELSE json_extract(${attachments}, '$.items') END) attachment`
+        : sql`LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(${attachments}) = 'array'
+            THEN ${attachments} ELSE ${attachments}->'items' END) attachment(value)`;
+    const owner = column('owner');
+    const teamOwner = provider === 'postgres' ? sql`${owner}->>'kind'`
+        : provider === 'mysql' ? sql`JSON_UNQUOTE(JSON_EXTRACT(${owner}, '$.kind'))`
+        : sql`json_extract(${owner}, '$.kind')`;
+    const purpose = provider === 'postgres' ? sql`attachment.value->>'purpose'`
+        : provider === 'mysql' ? sql`attachment.purpose` : sql`json_extract(attachment.value, '$.purpose')`;
+    const artifact = provider === 'postgres' ? sql`attachment.value->'ref'->>'artifactId'`
+        : provider === 'mysql' ? sql`attachment.artifactId COLLATE utf8mb4_unicode_ci`
+        : sql`json_extract(attachment.value, '$.ref.artifactId')`;
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT DISTINCT s.id FROM ${sourceTable()} s
+        CROSS JOIN ${entries} WHERE ${teamOwner} = 'team' AND ${purpose} = 'setup'
+        AND ${artifact} IN (${sqlTextSetSubquery(provider, artifactIds, 'utf8mb4_unicode_ci')})`;
+    return rows.map(({ id }) => id);
 }
 
 async function resolveSourceVisibilityInTx(tx: Tx, input: Readonly<{

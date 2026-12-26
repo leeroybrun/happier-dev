@@ -1140,7 +1140,7 @@ async function eraseAccount(input: AccountErasureRequest, invocation: "request" 
         await detachTeamOwnedWorkflowReceiptsInTx(tx, input.accountId);
         await withdrawErasedAccountAccessInTx(tx, { accountId: input.accountId,
             machineIds: admission.erasureScope.machineIds, machineAccountIds: admission.erasureScope.machineAccountIds });
-        await eraseProjectSourceAccountReferencesInTx(tx, input.accountId);
+        await eraseProjectSourceAccountReferencesInTx(tx, input.accountId, deploymentCleanup.retiringSetups);
         // A release keeps its package Artifacts from being deleted.
         await tx.accountPluginUiArtifact.deleteMany({ where: { release: { accountId: input.accountId } } });
         await tx.accountPluginRelease.deleteMany({ where: { accountId: input.accountId } });

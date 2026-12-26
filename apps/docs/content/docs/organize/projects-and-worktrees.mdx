@@ -103,12 +103,17 @@ attachment in the composer before sending.
 A Source remembers repository metadata for reuse or sharing. It is separate
 from an accepted checkout and from your private Project. Open a Source's detail
 to inspect its repository, audience, attached dashboards and **Your checkouts**.
-In 0.3 development, a Source owned by a Team keeps its identity, context and
-history when its creator erases their Account. You can create a Source for the
-Team or move an existing Source to it. Happier-hosted analytics belong to the
-Source's Environment. Authorized queries and exports still include those
-events after the creator erases their Account. Deleting the Environment clears
-its hosted analytics. Git credentials and Machine access remain separate. See
+Team Sources stay with the Team. Before erasing your Account, stop running
+deployments and delete the Team Environments you created. Their history and
+hosted analytics go with them. Your colleagues keep their Environments and
+receipts and take over your removed Targets, removed Domains and chosen deployers.
+
+Ask a Team admin to replace setup and defaults that the Team still uses from
+your Account. Ask colleagues to remove live Targets or Domains you added to
+their live Environments and Automations that still use an Environment you’re
+erasing. Even a removed Target or Domain can block erasure if it needs your
+content or Machine.
+Git credentials and Machine access remain separate. See
 [Source and document sharing](/accounts/session-sharing#project-sources-and-attached-documents-03-development).
 
 **Open** can prepare a folder or repository choice without starting an Agent
