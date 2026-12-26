@@ -121,7 +121,7 @@ export function buildVoiceBrief(input: Readonly<{ inbox: VoiceBriefSource; setti
         const label = prefs.voiceShareSessionSummary ? safeTitle(sessionTitle(candidate) ?? '') : null;
         speechByKey.set(sessionAddressKey(address), {
             ...(label ? { title: label, ...(reason ? { reason: safeTitle(reason) } : {}) } : {}),
-            ...(prefs.voiceSharePermissionRequests ? { requests: requests.map(([kind, id, tool, args]) => summarizeAgentRequestForVoiceHuman(kind, id, tool, args, prefs, label ?? undefined)).filter((value): value is string => Boolean(value)) } : {}),
+            ...(prefs.voiceSharePermissionRequests ? { requests: requests.map(([kind, id, tool, args]) => summarizeAgentRequestForVoiceHuman(kind, id, tool, args, prefs, label ?? undefined, undefined, 'model')).filter((value): value is string => Boolean(value)) } : {}),
         });
     };
     for (const entry of inbox.sessionPresentation.sessionsNeedingAttention) {

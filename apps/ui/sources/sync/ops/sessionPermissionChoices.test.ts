@@ -204,13 +204,14 @@ describe('Session permission offered choices', () => {
         { label: 'available once', allowed: true, omitOnce: false, expected: 'opaque:once' },
         { label: 'unavailable once', allowed: false, omitOnce: false, expected: undefined },
         { label: 'only broader grants', allowed: true, omitOnce: true, expected: undefined },
-    ])('maps Yes only to an available once grant ($label), and No to Deny rather than Stop', ({ allowed, omitOnce, expected }) => {
+        { label: 'a broader decision with once scope', allowed: true, omitOnce: false, mislabeled: true, expected: undefined },
+    ])('maps Yes only to an available once grant ($label), and No to Deny rather than Stop', ({ allowed, omitOnce, mislabeled, expected }) => {
         const choices = resolveSessionPermissionChoices({ toolName: 'Shell', nativeChoices: {
             requirementId: 'spoken-occurrence', source: 'native-agent', choices: [
                 { id: 'opaque:session', label: 'Grant session', decision: 'approved_for_session', scope: 'session',
                     response: { approved: true, decision: 'approved_for_session' } },
                 { id: 'opaque:stop', label: 'Stop', decision: 'abort', scope: 'once', response: { approved: false, decision: 'abort' } },
-                ...(!omitOnce ? [{ id: 'opaque:once', label: 'Grant once', decision: 'approved', scope: 'once',
+                ...(!omitOnce ? [{ id: 'opaque:once', label: 'Grant once', decision: mislabeled ? 'approved_for_session' : 'approved', scope: 'once',
                     response: { approved: true, decision: 'approved' } }] : []),
                 { id: 'opaque:deny', label: 'Refuse', decision: 'denied', scope: 'once', response: { approved: false, decision: 'denied' } },
             ],
@@ -219,6 +220,22 @@ describe('Session permission offered choices', () => {
             .toEqual(expected ? { requirementId: 'spoken-occurrence', choiceId: expected } : undefined);
         expect(selectSessionPermissionChoiceForDecision(choices, 'denied')?.response.nativeChoice)
             .toEqual({ requirementId: 'spoken-occurrence', choiceId: 'opaque:deny' });
+    });
+
+    it.each(['session', 'localPersistent'] as const)('selects only the requested %s grant', scope => {
+        const choices = resolveSessionPermissionChoices({ toolName: 'Shell', nativeChoices: {
+            requirementId: 'occurrence', source: 'native-agent', choices: [
+                { id: 'one', label: 'Allow once', decision: 'approved', scope: 'once', response: { approved: true } },
+                { id: 'lasting', label: 'Allow rule', decision: 'approved', scope, response: { approved: true } },
+            ],
+        } });
+        const lasting = choices.find(choice => choice.id === 'lasting')!;
+        expect(selectSessionPermissionChoiceForDecision(choices, scope)?.response.nativeChoice)
+            .toEqual({ requirementId: 'occurrence', choiceId: 'lasting' });
+        expect(selectSessionPermissionChoiceForDecision(choices, scope === 'session' ? 'localPersistent' : 'session')).toBeUndefined();
+        expect(selectSessionPermissionChoiceForDecision([...choices, { ...lasting, id: 'second' }], scope)).toBeUndefined();
+        expect(selectSessionPermissionChoiceForDecision([{ ...lasting, availability: { choiceId: 'lasting', allowed: false } }], scope))
+            .toBeUndefined();
     });
 
     it.each([true, false])('maps No to the offered Stop only when available (%s), never to Yes', allowed => {

@@ -861,7 +861,7 @@ export default {
           label: 'Spoken approvals',
           icon: 'check',
           title: 'Spoken approvals & Needs you',
-          text: 'Hear waiting approvals and questions aloud, answer by voice or tap the card, and turn spoken approvals off mid-call. Codex Live approvals stay tap-only.',
+          text: 'Hear waiting approvals and questions aloud, answer by voice or tap the card, and turn spoken approvals off mid-call. In Local Voice, say “Allow once” or name an offered permission scope. Voice reads the beginning of a long command and points you to the full command on the card. Codex Live approvals stay tap-only.',
           pic: { ...NEEDS_YOU, crop: CROP_NEEDS_YOU, alt: 'Needs you approval card read aloud by Voice with spoken Yes/No or direct tap fallback.' },
           cap: 'Waiting approvals and questions read aloud with tap fallback and mid-call opt-out.',
         },

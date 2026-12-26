@@ -1,17 +1,22 @@
 import { t } from '@/text';
+import { resolveAgentIdForPermissionUi } from '@/agents/catalog/resolve';
 import { randomUUID } from '@/platform/randomUUID';
 import { areSessionAddressesEqual, type SessionAddress } from '@/sync/domains/session/sessionAddress';
+import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
+import { readSessionOwnerMetadataView } from '@/sync/domains/session/readSessionOwnerMetadataView';
 import { storage } from '@/sync/domains/state/storage';
 import { subscribeRegisteredStorageState } from '@/sync/domains/state/storageStateReaderBridge';
 import { readStoredSessionMessagesForAddress } from '@/sync/domains/messages/readStoredSessionMessagesForAddress';
 import { listPendingSessionRequests, type SessionPendingRequest } from '@/sync/domains/session/pending/listPendingSessionRequests';
 import { createFrontDoorActionExecute, requireActionSuccess } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
 import { mayVoiceApproveBySpokenConsent, readLocalVoiceSpokenDecisionLedger } from '@/sync/ops/actions/voiceActionApprovalAuthority';
-import { getSessionPermissionChoiceKind, resolveSessionPermissionChoices, selectSessionPermissionChoiceForDecision } from '@/sync/ops/sessionPermissionChoices';
+import { resolveSessionPermissionBehavior } from '@/sync/ops/sessionPermissionAnswers';
+import { buildSessionPermissionChoiceActionAnswer, getSessionPermissionChoiceKind, resolveSessionPermissionChoices, resolveSessionPermissionChoiceShortLabels, selectSessionPermissionChoiceForDecision, type SessionPermissionChoice } from '@/sync/ops/sessionPermissionChoices';
 import { resolveSpokenPermissionDecision } from '@/sync/domains/permissions/resolveSpokenPermissionDecision';
 import { resolveVoiceContextSessionFromState } from '@/voice/context/resolveVoiceContextSession';
 import { getVoiceContextFormatterPrefs } from '@/voice/context/voiceContextPrefs';
 import { summarizeAgentRequestForVoiceHuman } from '@/voice/context/contextFormatters';
+import { redactVoicePathLikeString } from '@/voice/shared/redactVoicePathLikeData';
 import { resolveVoiceSessionLabel } from '@/voice/context/resolveVoiceSessionLabel';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import { voiceConversationBindingResolver } from '@/voice/binding/VoiceConversationBindingResolver';
@@ -19,9 +24,11 @@ import { voiceSessionBindingStore } from '@/voice/binding/voiceConversationBindi
 import type { VoiceAgentHandle } from '@/voice/agent/types';
 
 type NativePermissionDecision = 'approved' | 'denied' | 'abort';
+type SettledPermission = Readonly<{ ok: true; decision: NativePermissionDecision; acknowledgement?: string }>;
 
 export type NativeVoicePermissionInput = Readonly<{
   canAccept(): boolean;
+  recognizesAnswer(text: string): boolean;
   beginTurn(): void;
   waitForPendingReadout(): Promise<boolean>;
   resumeReadout(): Promise<boolean>;
@@ -41,7 +48,7 @@ export function createNativeVoicePermissionInput(params: Readonly<{
   readOut: (text: string, listen: boolean, isCurrent: () => boolean, onStarted: () => void) => Promise<void>;
   commitTranscript: (text: string, localId: string) => Promise<void>;
   onResponding: () => void;
-  onResponseSettled: (result: Readonly<{ ok: true; decision: NativePermissionDecision }> | Readonly<{ ok: false; error: unknown }>) => Promise<void>;
+  onResponseSettled: (result: SettledPermission | Readonly<{ ok: false; error: unknown }>) => Promise<void>;
 }>): NativeVoicePermissionInput {
   const ledger = readLocalVoiceSpokenDecisionLedger(params)!;
   const execute = createFrontDoorActionExecute(undefined, {
@@ -71,6 +78,45 @@ export function createNativeVoicePermissionInput(params: Readonly<{
         ? [binding.targetSessionAddress] : [])];
   };
   let addresses = readAddresses();
+  const resolveChoices = ({ address, request }: NativePermissionPrompt) => {
+    const input = {
+      toolName: request.tool, toolInput: request.arguments, source: request.source,
+      nativeChoices: request.nativeChoices, nativeChoiceAvailability: request.nativeChoiceAvailability,
+      suggestions: request.permissionSuggestions, mcpTool: request.mcpTool,
+    };
+    if (request.nativeChoices !== undefined) return resolveSessionPermissionChoices(input);
+    const session = resolveVoiceContextSessionFromState(address, storage.getState());
+    const metadata = session ? readSessionOwnerMetadataView(session) : null;
+    const scope = params.readVoiceAgentHandle()?.accountLifetime.scope;
+    const accountScope = scope && areServerProfileIdentifiersEquivalent(scope.serverId, address.serverId) ? scope : null;
+    const permissionBehavior = resolveSessionPermissionBehavior({
+      agentId: resolveAgentIdForPermissionUi({ metadata, flavor: metadata?.flavor, toolName: request.tool }),
+      metadata, accountScope,
+    });
+    // Retained MCP catalog grants use a separate Account write owned by the card.
+    // Only the native Action can apply a producer-offered catalog follow-up here.
+    return resolveSessionPermissionChoices({ ...input, permissionBehavior });
+  };
+  const interpretAnswer = (text: string, choices: readonly SessionPermissionChoice[]) => {
+    const shortLabels = resolveSessionPermissionChoiceShortLabels(choices);
+    return resolveSpokenPermissionDecision(text, { yes: t('common.yes'), no: t('common.no'),
+      choices: choices.flatMap(choice => {
+        const short = shortLabels.get(choice.id);
+        return short && short !== choice.label ? [choice, { id: choice.id, label: short }] : [choice];
+      }),
+    });
+  };
+  const acknowledgeScope = (choice: SessionPermissionChoice, address: SessionAddress): string | undefined => {
+    if (choice.scope !== 'session' && choice.scope !== 'localPersistent') return undefined;
+    const prefs = getVoiceContextFormatterPrefs({ settings: storage.getState().settings, sessionAddress: address,
+      sessionId: address.sessionId, isCurrentAttemptTarget: true });
+    const scope = t(choice.scope === 'session' ? 'voice.readiness.permissionAllowedForSession' : 'voice.readiness.permissionSavedForFuture');
+    // Like the question itself, the confirmation names what was approved whatever the argument-sharing choice.
+    if (!prefs.voiceSharePermissionRequests || !prefs.voiceShareToolNames) return scope;
+    const speak = (text: string) => prefs.voiceShareFilePaths ? text : redactVoicePathLikeString(text);
+    const consequence = choice.scope === 'session' && choice.rulePreview ? scope : `${scope} ${speak(choice.label)}.`;
+    return choice.rulePreview ? `${consequence} ${t('voice.readiness.permissionRule')} ${speak(choice.rulePreview)}` : consequence;
+  };
   const question = () => t('voice.readiness.permissionQuestion', { approve: t('common.yes'), deny: t('common.no') });
   const readPrompt = (selected: NativePermissionPrompt, text: string, listen: boolean): Promise<void> => {
     selected.ready = false;
@@ -142,6 +188,7 @@ export function createNativeVoicePermissionInput(params: Readonly<{
   observe();
   return {
     canAccept: () => !disposed && !params.signal.aborted && prompt?.ready === true,
+    recognizesAnswer: text => Boolean(prompt?.ready && interpretAnswer(text, resolveChoices(prompt))),
     beginTurn: () => {
       responseSettlement = Promise.resolve(null);
       promptAtTurnStart = prompt;
@@ -179,10 +226,12 @@ export function createNativeVoicePermissionInput(params: Readonly<{
       if (!ledger.consumeDecision(key, 'person', speechTurnSeq ?? ledger.beginPersonTurn())) return null;
       selected.ready = false;
       return async (text: string): Promise<boolean> => {
-        const decision = resolveSpokenPermissionDecision(text, { yes: t('common.yes'), no: t('common.no') });
-        let appliedDecision: NativePermissionDecision | null = decision;
+        let settled: SettledPermission;
         try {
           if (disposed || params.signal.aborted || prompt !== selected) return true;
+          const request = selected.request;
+          const choices = resolveChoices(selected);
+          const decision = interpretAnswer(text, choices);
           if (text.trim() && !decision && !params.isConversationTurnPending()) {
             // Conversation has moved on; a later bare Yes must not answer this request.
             return false;
@@ -195,18 +244,17 @@ export function createNativeVoicePermissionInput(params: Readonly<{
               canApproveRequests ? question() : t('voice.readiness.permissionTapRequired'), true);
             return true;
           }
-          const request = selected.request;
-          const choice = request.nativeChoices === undefined ? undefined
-            : selectSessionPermissionChoiceForDecision(resolveSessionPermissionChoices({
-              toolName: request.tool, toolInput: request.arguments, nativeChoices: request.nativeChoices,
-              nativeChoiceAvailability: request.nativeChoiceAvailability,
-            }), decision);
-          const response = request.nativeChoices === undefined ? { decision } : choice?.response;
+          const choice = selectSessionPermissionChoiceForDecision(choices, decision);
+          const plainDecision = decision === 'approved' || decision === 'denied' ? decision : null;
+          const response = choice ? buildSessionPermissionChoiceActionAnswer(choice)
+            : request.nativeChoices === undefined && plainDecision ? { decision: plainDecision } : null;
           if (!response) {
-            await readPrompt(selected, t('voice.readiness.permissionTapRequired'), true);
+            await readPrompt(selected, plainDecision ? t('voice.readiness.permissionTapRequired')
+              : `${t('voice.readiness.permissionChoiceUnavailable')} ${question()}`, true);
             return true;
           }
-          if (choice && getSessionPermissionChoiceKind(choice) === 'stop') appliedDecision = 'abort';
+          const kind = choice && getSessionPermissionChoiceKind(choice);
+          const appliedDecision = kind === 'stop' ? 'abort' : kind === 'deny' || decision === 'denied' ? 'denied' : 'approved';
           params.onResponding();
           // This is the person's answer to the request just read aloud.
           const responding = execute.confirmed('session.permission.respond', {
@@ -223,11 +271,13 @@ export function createNativeVoicePermissionInput(params: Readonly<{
           answeredRequests.add(requestKey(selected.address, selected.request.id));
           if (prompt === selected) prompt = null;
           observe();
+          settled = { ok: true, decision: appliedDecision,
+            acknowledgement: choice && appliedDecision === 'approved' ? acknowledgeScope(choice, selected.address) : undefined };
         } catch (error) {
           if (!disposed && !params.signal.aborted) await params.onResponseSettled({ ok: false, error });
           return true;
         }
-        if (!disposed && !params.signal.aborted && appliedDecision) await params.onResponseSettled({ ok: true, decision: appliedDecision });
+        if (!disposed && !params.signal.aborted) await params.onResponseSettled(settled);
         return true;
       };
     },

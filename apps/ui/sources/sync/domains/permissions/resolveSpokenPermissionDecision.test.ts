@@ -5,6 +5,25 @@ import { resolveSpokenPermissionDecision } from './resolveSpokenPermissionDecisi
 describe('spoken permission interpretation', () => {
     it.each([
         ['YES ALLOW THE COMMAND', 'approved'],
+        ['Yes, this once', 'approved'],
+        ['Yes, just this once', 'approved'],
+        ['Allow it just this once', 'approved'],
+        ['Just this once', 'approved'],
+        ['Allow it once', 'approved'],
+        ['Allow once', 'approved'],
+        ['Always allow', 'localPersistent'],
+        ['Yes, always', 'localPersistent'],
+        ['Always allow it', 'localPersistent'],
+        ['Yes, always allow it', 'localPersistent'],
+        ['Always allow this command', 'localPersistent'],
+        ['Always', 'localPersistent'],
+        ['Please always allow this command', 'localPersistent'],
+        ['for this Session', 'session'],
+        ['Yes, for this session', 'session'],
+        ['Yes, allow it for this session', 'session'],
+        ['Yes, allow it for this session, please', 'session'],
+        ['Always allow, but only once', null],
+        ['yes but not always', null],
         ["NO, DON'T ALLOW THE COMMAND", 'denied'],
         ['Yes, approve this command please.', 'approved'],
         ['Please do not approve this command.', 'denied'],
@@ -27,5 +46,11 @@ describe('spoken permission interpretation', () => {
         const labels = { yes: 'Oui', no: 'Non' };
         expect(resolveSpokenPermissionDecision('OUI!', labels)).toBe('approved');
         expect(resolveSpokenPermissionDecision('Non.', labels)).toBe('denied');
+    });
+
+    it('recognizes the localized label for an individual choice', () => {
+        expect(resolveSpokenPermissionDecision('Autoriser pour cette session.', {
+            yes: 'Oui', no: 'Non', choices: [{ id: 'keep', label: 'Autoriser pour cette session' }],
+        })).toEqual({ choiceIds: ['keep'] });
     });
 });

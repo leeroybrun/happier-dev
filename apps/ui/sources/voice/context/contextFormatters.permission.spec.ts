@@ -129,6 +129,18 @@ describe('formatPermissionRequest privacy', () => {
     expect(result).not.toContain('req_4');
   });
 
+  it('speaks the beginning of a long command while retaining the complete model context', () => {
+    const command = `printf '${'1234567890'.repeat(470)}TAIL'`;
+    const args = { command };
+    const spoken = summarizeAgentRequestForVoiceHuman('permission', 'long', 'Bash', args, SHARE_ALL);
+    expect(spoken).toContain(command.slice(0, 40));
+    expect(spoken).toContain('The full command is on the approval card.');
+    expect(spoken).not.toContain('TAIL');
+    expect(summarizeAgentRequestForVoiceHuman('permission', 'long', 'Bash', args, SHARE_ALL,
+      undefined, undefined, 'model')).toContain(command);
+    expect(formatPermissionRequest('session', 'long', 'Bash', args, SHARE_ALL)).toContain(command);
+  });
+
   it('names the requesting Session only when Session summary sharing permits it', () => {
     const summarize = (share: boolean) => summarizeAgentRequestForVoiceHuman('permission', 'req_named', 'Bash',
       { command: 'pwd' }, { ...SHARE_ALL, voiceShareSessionSummary: share }, 'Morning Coffee');

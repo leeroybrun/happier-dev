@@ -4,6 +4,11 @@ export type VoiceReadinessCopy = {
   ready: string;
   permissionQuestion: (params: { approve: string; deny: string }) => string;
   permissionTapRequired: string;
+  permissionChoiceUnavailable: string;
+  permissionAllowedForSession: string;
+  permissionSavedForFuture: string;
+  permissionRule: string;
+  permissionLongCommand: string;
   permissionCommandStopped: string;
   permissionAnnouncement: (params: { session: string; summary: string }) => string;
   requestingSession: string;
@@ -113,6 +118,11 @@ export const voiceReadinessTranslationsEnglish = { en: defineVoiceReadinessTrans
     permissionAccessFile: ({ path }) => `work with ${path}`,
     permissionQuestion: ({ approve, deny }) => `Should I allow it? Say “${approve}” or “${deny}”.`,
     permissionTapRequired: "Use the approval card to continue.",
+    permissionChoiceUnavailable: "I can’t apply that choice by voice here.",
+    permissionAllowedForSession: "Allowed for this session.",
+    permissionSavedForFuture: "Saved for future requests.",
+    permissionRule: "Rule.",
+    permissionLongCommand: "This command is longer. The full command is on the approval card.",
     permissionCommandStopped: "I stopped the command. What would you like to do instead?",
     userActionAnnouncement: ({ question }) => `The coding session needs your input. ${question}`,
     userActionFallback: 'The coding session needs your input. Answer the question so I can continue.',

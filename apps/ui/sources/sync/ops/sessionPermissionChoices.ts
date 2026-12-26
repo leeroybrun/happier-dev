@@ -6,6 +6,7 @@ import { parseParenIdentifier } from '@happier-dev/session-core/tools';
 
 import { getPermissionFooterCopy } from '@/agents/catalog/permissionUiCopy';
 import { t } from '@/text';
+import type { SpokenPermissionDecision } from '@/sync/domains/permissions/resolveSpokenPermissionDecision';
 import { resolveSessionPermissionAnswerPolicy, resolveSessionPermissionAnswers, supportsSessionPermissionPersistence,
     type resolveSessionPermissionBehavior } from './sessionPermissionAnswers';
 
@@ -85,14 +86,22 @@ export function resolveSessionPermissionChoiceShortLabels(choices: readonly Sess
 /** Yes grants this occurrence; No prefers Deny, otherwise the offered Stop. */
 export function selectSessionPermissionChoiceForDecision(
     choices: readonly SessionPermissionChoice[],
-    decision: 'approved' | 'denied',
+    decision: SpokenPermissionDecision,
 ): SessionPermissionChoice | undefined {
+    if (decision !== 'approved' && decision !== 'denied') {
+        const matches = choices.filter(choice => typeof decision === 'object'
+            ? decision.choiceIds.includes(choice.id)
+            : choice.scope === decision && !isRefusingPermissionChoice(choice));
+        const [match] = matches;
+        return matches.length === 1 && match?.availability?.allowed !== false ? match : undefined;
+    }
     let stop: SessionPermissionChoice | undefined;
     for (const choice of choices) {
         if (choice.availability?.allowed === false) continue;
         const kind = getSessionPermissionChoiceKind(choice);
         if (decision === 'approved') {
-            if (choice.decision === 'approved' && choice.scope === 'once') return choice;
+            const approval = choice.decision ?? choice.response.decision;
+            if (choice.scope === 'once' && (approval === 'approved' || approval === undefined && choice.response.approved === true)) return choice;
         } else {
             if (kind === 'deny') return choice;
             if (kind === 'stop') stop ??= choice;
@@ -267,21 +276,21 @@ function resolveStoredSessionPermissionChoices(input: SessionPermissionChoicesIn
         const amendment = raw.proposedExecpolicyAmendment ?? raw.proposed_execpolicy_amendment;
         const command = Array.isArray(amendment) ? amendment.filter((part): part is string => typeof part === 'string' && part.length > 0) : [];
         if (persistent && permissionBehavior?.footer?.supportsExecPolicyAmendment === true && command.length > 0) {
-            choices.push({ id: 'allow_execpolicy', label: t(copy.yesAlwaysAllowCommandKey),
+            choices.push({ id: 'allow_execpolicy', label: t(copy.yesAlwaysAllowCommandKey), scope: 'localPersistent', rulePreview: command.join(' '),
                 response: { approved: true, decision: 'approved_execpolicy_amendment', execPolicyAmendment: { command } } });
         }
-        if (answers.includes('allowForSession')) choices.push({ id: 'always_allow', label: t(copy.yesForSessionKey),
+        if (answers.includes('allowForSession')) choices.push({ id: 'always_allow', label: t(copy.yesForSessionKey), scope: 'session',
             response: { approved: true, decision: 'approved_for_session' } });
     } else {
         if (persistent && ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'].includes(toolName)) {
-            choices.push({ id: 'allow_all_edits', label: t(copy.yesAllowAllEditsKey), response: {
+            choices.push({ id: 'allow_all_edits', label: t(copy.yesAllowAllEditsKey), scope: 'session', response: {
                 approved: true, mode: 'acceptEdits',
                 ...(policy.usePermissionUpdates ? { updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] } : {}),
             } });
         }
         const toolRule = (id: SessionPermissionChoice['id'], label: string, identifier: string) => {
             const parsed = parseParenIdentifier(identifier);
-            choices.push({ id, label, response: { approved: true, allowedTools: [identifier],
+            choices.push({ id, label, scope: 'session', rulePreview: identifier, response: { approved: true, allowedTools: [identifier],
                 ...(policy.usePermissionUpdates ? { updatedPermissions: [{ type: 'addRules',
                     rules: [parsed ? { toolName: parsed.name, ...(parsed.spec ? { ruleContent: parsed.spec } : {}) } : { toolName: identifier }],
                     behavior: 'allow', destination: 'session' }] } : {}),

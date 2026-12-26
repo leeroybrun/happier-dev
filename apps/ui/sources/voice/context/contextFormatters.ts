@@ -1,3 +1,4 @@
+import { readHappierTextHead } from '@happier-dev/plugin-ui/presentation';
 import { buildAgentRequestSemanticSummary } from "@happier-dev/protocol/activity/agentRequestSummary";
 import { resolveRequestToolLabel } from '@/components/tools/shell/permissions/presentation/permissionRequestDisplaySummary';
 import { Session } from "@/sync/domains/state/storageTypes";
@@ -17,7 +18,7 @@ import { isInventoryPrivacyVoiceToolName } from '@/sync/domains/settings/actionS
 import { projectUiSessionAwareness } from '@/sync/domains/session/awareness/sessionAwareness';
 import { normalizeSessionAddress, type SessionAddress } from '@/sync/domains/session/sessionAddress';
 import { t } from '@/text';
-import { voiceSettingsDefaults } from '@/sync/domains/settings/voiceSettings';
+import { readLocalConversationVoiceSettings, voiceSettingsDefaults } from '@/sync/domains/settings/voiceSettings';
 import { isAgentThreadTextConversationTurnMeta } from '@happier-dev/protocol/messages/structured/conversationTurnOriginV1';
 import { VOICE_PENDING_SESSION_REQUEST_SCOPE_RULE } from '@happier-dev/agents/voice';
 import type { NativePermissionChoicesV1 } from '@happier-dev/protocol/sessions/permissions/nativeChoicesV1';
@@ -163,6 +164,9 @@ function resolveToolResultVoiceSummary(
     return summary;
 }
 
+// Give the spoken prefix one normal Voice synthesis chunk before returning to the question.
+const SPOKEN_COMMAND_PREFIX_CHARACTERS = readLocalConversationVoiceSettings(voiceSettingsDefaults).streaming.ttsChunkChars;
+
 export function summarizeAgentRequestForVoiceHuman(
     requestKind: 'permission' | 'user_action',
     _requestId: string,
@@ -171,6 +175,7 @@ export function summarizeAgentRequestForVoiceHuman(
     prefs?: VoiceContextFormatterPrefs,
     sessionLabel?: string,
     permissionReadback?: Readonly<{ nativeChoices?: NativePermissionChoicesV1 }>,
+    audience: 'spoken' | 'model' = 'spoken',
 ): string {
     const resolved = resolvePrefs(prefs);
     const sharedToolName = resolved.voiceShareToolNames ? toolName : t('voice.readiness.requestedTool');
@@ -200,8 +205,11 @@ export function summarizeAgentRequestForVoiceHuman(
                 .filter(Boolean).join('. ')
                 || (permissionReadback?.nativeChoices?.choices.find(choice => choice.rulePreview)?.rulePreview ?? semantic.permissionTitle));
         const sharedDetail = detail && (resolved.voiceShareFilePaths ? detail : redactVoicePathLikeString(detail));
+        const commandExcerpt = audience === 'spoken' && semantic.shellCommand && sharedDetail
+            && sharedDetail.length > SPOKEN_COMMAND_PREFIX_CHARACTERS
+            ? readHappierTextHead(sharedDetail, SPOKEN_COMMAND_PREFIX_CHARACTERS) : null;
         const describedSummary = resolved.voiceShareToolNames && includeArguments
-            ? `${summary} (${semantic.toolLabel}${sharedDetail ? `: ${sharedDetail}` : ''})`
+            ? `${summary} (${semantic.toolLabel}${sharedDetail ? `: ${commandExcerpt ?? sharedDetail}` : ''})`
             : summary;
         const sharedSessionLabel = resolved.voiceShareSessionSummary && sessionLabel?.trim();
         const session = sharedSessionLabel
@@ -209,7 +217,9 @@ export function summarizeAgentRequestForVoiceHuman(
                 session: resolved.voiceShareFilePaths ? sharedSessionLabel : redactVoicePathLikeString(sharedSessionLabel),
             })
             : t('voice.readiness.requestingSession');
-        return t('voice.readiness.permissionAnnouncement', { session, summary: describedSummary });
+        const announcement = t('voice.readiness.permissionAnnouncement', { session, summary: describedSummary });
+        return commandExcerpt && resolved.voiceShareToolNames && includeArguments
+            ? `${announcement} ${t('voice.readiness.permissionLongCommand')}` : announcement;
     }
 
     const summary = collectUserActionSummary(toolName, toolArgs, resolved);
@@ -290,6 +300,10 @@ export function formatVoiceApprovalGuidance(canApproveRequests: boolean): string
         canApproveRequests
             ? 'Voice approvals are enabled. Read the request aloud within the sharing policy and ask the person. Use the canonical request tools to approve or deny on the person\'s behalf, following their answer.'
             : 'Voice approvals are off. It waits for a tap on its card on the screen; do not approve or deny through Voice, and do not bypass a present_user_required refusal.',
+        ...(canApproveRequests ? [
+            'For a native permission, read the offered choices from session.status.get. Pass the matching requirementId and choiceId as nativeChoice to session.permission.respond. A plain yes grants once. For a requested Session or lasting grant, use only a unique available choice with that exact reach, or an exact offered label. If no such choice can be used, say so and ask yes or no for this occurrence.',
+            'After the native answer settles, name the granted scope and its offered rule preview, within the sharing policy.',
+        ] : []),
         'Never claim it was settled until canonical session updates show the result.',
     ].join(' ');
 }

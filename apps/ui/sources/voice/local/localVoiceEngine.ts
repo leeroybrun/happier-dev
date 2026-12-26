@@ -812,7 +812,9 @@ function handleRuntimeOwnedEndpointSignal(signal: TurnEndpointSignal): boolean {
           confidence: signal.confidence,
           speakingElapsedMs: resolveBargeInSpeakingElapsedMs(signal.detectedAt),
           bargeInEnabled: isVoiceBargeInEnabled(settings),
-          answersPresentedRequest: !!resolveSpokenPermissionDecision(signal.transcript ?? '', { yes: t('common.yes'), no: t('common.no') })
+          answersPresentedRequest: (activeNativePermissionInput?.canAccept()
+            ? activeNativePermissionInput.recognizesAnswer(signal.transcript ?? '')
+            : !!resolveSpokenPermissionDecision(signal.transcript ?? '', { yes: t('common.yes'), no: t('common.no') }))
             && readLocalVoiceSpokenDecisionLedger(voiceAgentSessions)?.canAnswerPresentedRequest(admission.speechTurnSeq),
           onTakeOver: () => !captureAttempt.toComposer && !activeNativePermissionInput?.canAccept()
             ? takeOverSharedWork(admission, captureAttempt) : Promise.resolve(false),
@@ -1060,8 +1062,9 @@ function startNativePermissionInput(admission: LocalVoiceCaptureAdmission, captu
     onResponseSettled: async result => {
       const failure = !result.ok ? result.error : null;
       const stopped = result.ok && result.decision === 'abort';
-      const acknowledgement = stopped ? t('voice.readiness.permissionCommandStopped')
-        : t(result.ok && result.decision === 'approved' ? 'approvals.status.approved' : 'approvals.status.rejected');
+      const scopedAcknowledgement = result.ok ? result.acknowledgement : undefined;
+      const acknowledgement = scopedAcknowledgement ?? (stopped ? t('voice.readiness.permissionCommandStopped')
+        : t(result.ok && result.decision === 'approved' ? 'approvals.status.approved' : 'approvals.status.rejected'));
       if (result.ok) {
         voiceAgentSessions.appendAttemptContextUpdate(sessionId,
           `Native permission response: ${JSON.stringify({ decision: result.decision })}. ${acknowledgement}`);
@@ -1073,7 +1076,7 @@ function startNativePermissionInput(admission: LocalVoiceCaptureAdmission, captu
         const settlement = pendingTurn.then(
           async () => {
             if (!isCaptureAttemptCurrent(admission, captureAttempt)) return;
-            if (stopped) {
+            if (stopped || scopedAcknowledgement) {
               await readNativeTurnMessage(admission, captureAttempt,
                 acknowledgement, false, () => true, () => {});
               if (!isCaptureAttemptCurrent(admission, captureAttempt)) return;

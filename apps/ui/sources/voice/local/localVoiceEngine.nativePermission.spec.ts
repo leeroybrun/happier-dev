@@ -12,6 +12,7 @@ import {
   waitForLocalVoiceBoundaryEvent, warmLocalVoiceEngineHarnessGraph,
   applyLocalVoiceSessionAgentState,
   readLocalVoiceHttpRequests, setLocalVoiceHttpResponder, localVoiceSpeechOutputBoundary, flushMicrotasks,
+  emitSpeechRecEvent, speechRecStart, speechRecStop,
 } from './localVoiceEngine.testHarness';
 
 const restoreLoader = await warmLocalVoiceEngineHarnessGraph();
@@ -50,6 +51,133 @@ const run120Choices = buildCodexPermissionChoices('16367ecb-d8ca-463b-8155-cf0fd
 
 describe('native Voice permission input', () => {
   registerLocalVoiceEngineHarnessHooks();
+
+  it.each<{
+    answer: string;
+    offeredRule?: boolean;
+    choiceId?: string;
+    readback?: string;
+    rule?: string;
+    shareDetails?: boolean;
+    retainedAgent?: 'claude' | 'gemini' | 'codex';
+    retainedResponse?: object;
+  }>([
+    { answer: 'Yes', offeredRule: false, choiceId: 'accept' },
+    { answer: 'Yes, this once', offeredRule: true, choiceId: 'accept' },
+    { answer: 'For this Session', offeredRule: true, choiceId: 'acceptForSession', readback: 'Allowed for this session.' },
+    { answer: 'Always allow', offeredRule: true, choiceId: 'execpolicy:2', readback: 'Saved for future requests.', rule: 'printf saved-prefix' },
+    { answer: 'Allow this command rule', offeredRule: true, choiceId: 'execpolicy:2', readback: 'Saved for future requests.', rule: 'printf saved-prefix', shareDetails: false },
+    { answer: 'Always allow', offeredRule: false, choiceId: undefined, readback: 'I can’t apply that choice by voice here.' },
+    { answer: 'For this session', retainedAgent: 'claude', readback: 'Allowed for this session.',
+      retainedResponse: { approved: true, allowedTools: ['Bash'], updatedPermissions: [{ type: 'addRules',
+        rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }] } },
+    { answer: 'For this session', retainedAgent: 'gemini', readback: 'Allowed for this session.',
+      retainedResponse: { approved: true, decision: 'approved_for_session' } },
+    { answer: 'Always allow', retainedAgent: 'codex', readback: 'Saved for future requests.', rule: 'printf saved-prefix',
+      retainedResponse: { approved: true, decision: 'approved_execpolicy_amendment', execPolicyAmendment: { command: ['printf', 'saved-prefix'] } } },
+  ])('handles device recognition of $answer after readout ($retainedAgent, lasting offer: $offeredRule)', async ({
+    answer, offeredRule, choiceId, readback, rule, shareDetails = true, retainedAgent, retainedResponse,
+  }) => {
+    const storage = await getStorage();
+    const { settings, sessions } = storage.getState();
+    const target = { serverId: localVoiceHomeId, sessionId: 's1' };
+    if (retainedAgent) {
+      const session = sessions[target.sessionId]!;
+      const metadata = { ...session.metadata!, flavor: retainedAgent };
+      storage.__setState({ sessions: { ...sessions, [session.id]: { ...session, metadata } } });
+    }
+    const config = readLocalConversationVoiceSettings(settings.voice);
+    storage.__setState({ settings: { ...settings, voice: { ...settings.voice,
+      providerId: 'local_conversation', canApproveRequests: true,
+      welcome: { ...settings.voice.welcome, enabled: false },
+      privacy: { ...settings.voice.privacy, shareToolArgs: shareDetails },
+      providers: { ...settings.voice.providers, local_conversation: { schemaVersion: 1,
+        config: { ...config, conversationMode: 'agent', agent: { ...config.agent, prewarmOnConnect: false },
+          handsFree: { ...config.handsFree, enabled: false },
+          stt: { ...config.stt, provider: 'device' }, tts: { ...config.tts, provider: 'device', autoSpeakReplies: true, bargeInEnabled: false } } } },
+    } } });
+    speechRecStart.mockImplementation(() => emitSpeechRecEvent('audiostart'));
+    speechRecStop.mockImplementation(() => emitSpeechRecEvent('end'));
+    const { createLocalConversationVoiceAdapter } = await import('@/voice/adapters/localConversation/localConversationAdapter');
+    const { registerVoiceAdapters } = await import('@/voice/session/voiceAdapterRegistry');
+    const { createVoiceSessionLifecycleController } = await import('@/voice/session/voiceSessionLifecycleController');
+    const { setVoiceSessionLifecycleController } = await import('@/voice/session/voiceSessionLifecycleControllerStore');
+    const { getVoiceSessionPresentedAttemptId, setVoiceSessionSnapshot } = await import('@/voice/session/voiceSessionStore');
+    const { executeVoiceConversationAction } = await import('@/sync/ops/actions/voiceConversationAction');
+    const { voiceAgentSessions } = await import('@/voice/agent/voiceAgentSessions');
+    const { voiceConversationBindingResolver } = await import('@/voice/binding/VoiceConversationBindingResolver');
+    registerVoiceAdapters([createLocalConversationVoiceAdapter()]);
+    const lifecycle = createVoiceSessionLifecycleController();
+    setVoiceSessionLifecycleController(lifecycle);
+    const unsubscribe = lifecycle.subscribe(() => setVoiceSessionSnapshot(lifecycle.getSnapshot()));
+    lifecycle.setConfiguredProviderId('local_conversation');
+    await lifecycle.toggle(target);
+    const controlSessionId = lifecycle.getSnapshot().sessionId!;
+    const permissionCalls = () => sessionRpcWithServerScope.mock.calls
+      .filter(([call]) => call.method === RPC_METHODS.SESSION_PERMISSION_RESPOND).map(([call]) => call);
+    const original = sessionRpcWithServerScope.getMockImplementation()!;
+    sessionRpcWithServerScope.mockImplementation(request =>
+      request.method === RPC_METHODS.SESSION_PERMISSION_RESPOND ? Promise.resolve({ ok: true }) : original(request));
+    const playback = localVoiceSpeechOutputBoundary.holdNextPlayback('device');
+    const commit = () => executeVoiceConversationAction('ui.voice_global.turn_control', {
+      expectedAttempt: getVoiceSessionPresentedAttemptId(), control: 'commit_input',
+    }, { navigate() {} });
+    const hear = (transcript: string) => emitSpeechRecEvent('result', { isFinal: true, results: [{ transcript, confidence: 0.9 }] });
+    const listening = () => vi.waitFor(() => expect(lifecycle.getSnapshot()).toMatchObject({
+      mode: 'listening', canCommitInput: true,
+    }));
+    try {
+      await voiceAgentSessions.ensureRunning(controlSessionId);
+      const requestSessionId = retainedAgent ? target.sessionId
+        : voiceConversationBindingResolver.resolveByControlSessionId({ controlSessionId })!.conversationSessionId;
+      const session = storage.getState().sessions[requestSessionId]!;
+      const choices = buildCodexPermissionChoices('spoken-approval', offeredRule
+        ? ['accept', 'acceptForSession', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['printf', 'saved-prefix'] } }, 'decline']
+        : ['accept', 'decline'], ['Bash(printf:*)']);
+      await applyLocalVoiceSessionAgentState({ ...session, active: true,
+        agentStateVersion: (session.agentStateVersion ?? 0) + 1,
+        updatedAt: Math.max(Date.now(), session.updatedAt + 1),
+        agentState: { requests: { 'terminal-request': { kind: 'permission', tool: 'Bash',
+          arguments: retainedAgent
+            ? { command: 'printf approval | cat', proposedExecpolicyAmendment: ['printf', 'saved-prefix'] }
+            : { command: 'printf approval' },
+          createdAt: Date.now(), ...(retainedAgent ? {} : { nativeChoices: choices }) } } },
+      });
+      await vi.waitFor(() => expect(expoSpeechSpeak).toHaveBeenCalled());
+      await playback.started;
+      expect(expoSpeechSpeak).toHaveBeenLastCalledWith(expect.stringContaining('printf approval'), expect.any(Object));
+      expect(lifecycle.getSnapshot().canCommitInput).not.toBe(true);
+      hear(answer);
+      expect(permissionCalls()).toHaveLength(0);
+      playback();
+      await listening();
+      hear(answer);
+      expect(await commit()).toMatchObject({ status: 'completed' });
+      const acknowledgement = expoSpeechSpeak.mock.calls.at(-1)?.[0];
+      if (readback) expect(acknowledgement).toContain(readback);
+      if (rule) expect(acknowledgement).toContain(rule);
+      if (retainedResponse) {
+        expect(permissionCalls()).toEqual([expect.objectContaining({ sessionId: requestSessionId,
+          payload: expect.objectContaining({ id: 'terminal-request', ...retainedResponse }) })]);
+        return;
+      }
+      if (!choiceId) {
+        expect(permissionCalls()).toHaveLength(0);
+        expect(expoSpeechSpeak.mock.calls.at(-1)?.[0]).toContain('Say “Yes” or “No”.');
+        return;
+      }
+      expect(permissionCalls()).toEqual([expect.objectContaining({ sessionId: requestSessionId,
+        payload: expect.objectContaining({ id: 'terminal-request', nativeChoice: { requirementId: choices.requirementId, choiceId } }) })]);
+      if (answer !== 'Yes') return;
+      await listening();
+      hear(answer);
+      const repeated = commit();
+      await vi.waitFor(() => expect(sessionRpcWithServerScope.mock.calls.some(([call]) =>
+        call.method === SESSION_RPC_METHODS.EXECUTION_RUN_STREAM_START_V2)).toBe(true));
+      expect(permissionCalls()).toHaveLength(1);
+      await repeated;
+    } finally { playback(); await lifecycle.stop(controlSessionId); unsubscribe(); }
+  });
 
   it('admits an answer once native playback of the standalone question starts', async () => {
     const storage = await getStorage();

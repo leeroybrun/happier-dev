@@ -149,10 +149,10 @@ present on your behalf, unless you turn off
 **Voice agent can approve requests**. The ordinary request UI remains available.
 Native Codex Realtime is excluded; tap its requests or switch to Local Voice.
 
-Local Voice names the requesting Session when your sharing settings allow it and
-describes the requested action without reading the shell command aloud. You can
-answer with “Yes, allow it” or “No, deny it”. It speaks the settled outcome before
-listening again when the original turn has already finished.
+Local Voice names the requesting Session and describes the requested action when
+your sharing settings allow it. You can answer with “Yes, allow it” or “No, deny
+it”. Voice speaks the settled outcome before listening again when the original
+turn has already finished.
 
 To continue on another device, open the same synced conversation and start Voice
 there. After the new attempt connects, a continuation note is synchronized. The
@@ -671,6 +671,13 @@ open, if you let it see what is on your screen. The branch and repository it nam
 For Local Voice's native permission readout, a spoken **No** prefers the offered
 **Deny** option. If **Stop** is the only negative option, **No** selects it instead.
 Voice confirms that it stopped the command and asks what you want to do instead.
+
+Say **Yes** or **Allow once** to grant permission for this request. Say **For this
+session** or **Always allow** to request that scope. Voice uses an unambiguous
+offered choice you can apply. If it can't apply the choice, it asks for Yes or No
+again. After it applies a scoped choice, Voice confirms the scope and reads the
+offered rule when your sharing settings allow it. For a long shell command,
+Voice reads the beginning and points you to the full command on the approval card.
 
 Turn the setting off if you want every approval decision to require a tap in the
 request UI. This also stops Voice decisions that have not yet been issued; it
