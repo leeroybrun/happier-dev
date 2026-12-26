@@ -114,7 +114,7 @@ export type MachineTerminalRpcRegistration = Readonly<{
     signal: AbortSignal;
     isCurrentInstallation: () => boolean;
   }>) => Promise<Readonly<{ kind: 'settled' | 'incomplete' }>>;
-  dispose: () => void;
+  dispose: TerminalPtySessionManager['dispose'];
 }>;
 
 export type MachineTerminalRpcHandlerDeps = Readonly<{
@@ -1331,9 +1331,10 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
       }));
       return { kind: incomplete ? 'incomplete' : 'settled' };
     },
-    dispose: () => {
-      sessionManager?.dispose();
+    dispose: async (options) => {
+      const retiring = sessionManager;
       sessionManager = null;
+      await retiring?.dispose(options);
     },
   };
 }

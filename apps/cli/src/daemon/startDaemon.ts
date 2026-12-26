@@ -1449,6 +1449,7 @@ export async function startDaemon(
     // The successor holds the Machine connection now, so this process first gives up reconnecting to it.
     const retireRuntimeForSelfRestartHandover = async () => {
       await apiMachineForSessions?.retireServerConnection();
+      await apiMachineForSessions?.retireTerminalSessionsForHandover();
       await settleQualifiedConnectedAccountRenewals();
       await disposePluginRuntimeRegistry({ retainProjectServices: true });
     };

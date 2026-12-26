@@ -2612,7 +2612,7 @@ describe('registerMachineTerminalRpcHandlers', () => {
     });
     expect(await sessionManager.ensure({ terminalKey: 'closing', cwd: process.cwd() })).toMatchObject({ ok: true });
     expect(sessionManager.list()).toHaveLength(1);
-    registration.dispose();
+    await registration.dispose();
     expect(sessionManager.list()).toEqual([]);
   });
 

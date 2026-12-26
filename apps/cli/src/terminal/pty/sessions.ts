@@ -265,7 +265,7 @@ export type TerminalPtySessionManager = Readonly<{
   /** A viewer left; the terminal keeps its current size. */
   forgetViewer: (input: Readonly<{ terminalId: string; viewerId: string }>) => void;
   close: (input: Readonly<{ terminalId: string }>) => SimpleOk | ErrorResult;
-  dispose: () => void;
+  dispose: (options?: Readonly<{ retainManagedWork?: true }>) => Promise<void>;
   restart: (input: TerminalPtyEnsureInput) => Promise<EnsureResult>;
   metrics: () => ReturnType<TerminalPtyMetrics['snapshot']>;
 }>;
@@ -1624,11 +1624,14 @@ export function createTerminalPtySessionManager(params: Readonly<{
     }
   };
 
-  const dispose = (): void => {
+  const dispose: TerminalPtySessionManager['dispose'] = async (options) => {
     disposed = true;
-    for (const session of allSessions()) {
+    await Promise.all(allSessions().map(async (session) => {
+      if (options?.retainManagedWork && (session.serviceOwned || session.finiteRun)) return;
       removeSession(session);
-    }
+      // The terminal is hung up only once its owner capture settled; a daemon that exits before leaves it running.
+      await session.ownerRetirement;
+    }));
     notifyLiveWorkChanged();
     liveWorkListeners.clear();
   };

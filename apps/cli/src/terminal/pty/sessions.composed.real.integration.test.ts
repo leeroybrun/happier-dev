@@ -43,6 +43,61 @@ const config: TerminalPtySessionManagerConfig = {
 
 // Real POSIX PTY and process-tree evidence. Native Windows carriers are covered by
 // their platform owner suites and the program's native release checks.
+describe.skipIf(process.platform === 'win32')('PTY shutdown', () => {
+  it('hangs up the shell and its foreground job, and leaves detached and nohup work alone', async () => {
+    const provider = createPythonPtyRelayProvider({ env: process.env, platform: process.platform });
+    const python = resolvePythonPtyRelayExecutable({ env: process.env, platform: process.platform });
+    if (!provider || !python) throw new Error('POSIX PTY relay is unavailable');
+    const manager = createTerminalPtySessionManager({ ptyProvider: provider, config });
+    let shellPid = 0;
+    let jobPid = 0;
+    let detachedPid = 0;
+    let nohupPid = 0;
+    try {
+      const opened = await manager.ensure({
+        terminalKey: 'interactive-shutdown',
+        cwd: process.cwd(),
+        launchProcess: {
+          file: '/bin/bash',
+          args: ['--noprofile', '--norc', '-c', `echo "detached:$("$1" -c "$2")"
+            set -m
+            echo "shell:$$"
+            nohup sleep 300 >/dev/null 2>&1 &
+            echo "nohup:$!"
+            /bin/sh -c 'echo "job:$$"; exec sleep 300'
+            exit`, 'interactive-shutdown', python,
+            'import subprocess; print(subprocess.Popen(["sleep", "300"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)'],
+          env: process.env,
+        },
+      });
+      if (!opened.ok) throw new Error(opened.errorCode);
+      await expect.poll(() => {
+        const read = manager.readBytes({ terminalId: opened.terminalId, byteOffset: 0, maxBytes: 4096, maxChunks: 100 });
+        if (!read.ok || read.mode !== 'bytes') return false;
+        const output = Buffer.concat(read.chunks.map(chunk => chunk.bytes)).toString();
+        shellPid = Number(/shell:(\d+)/u.exec(output)?.[1]);
+        jobPid = Number(/job:(\d+)/u.exec(output)?.[1]);
+        detachedPid = Number(/detached:(\d+)/u.exec(output)?.[1]);
+        nohupPid = Number(/nohup:(\d+)/u.exec(output)?.[1]);
+        return shellPid > 1 && jobPid > 1 && detachedPid > 1 && nohupPid > 1;
+      }).toBe(true);
+      expect(isPidAlive(shellPid)).toBe(true);
+      expect(isPidAlive(jobPid)).toBe(true);
+      expect(isPidAlive(detachedPid)).toBe(true);
+
+      await manager.dispose();
+
+      await expect.poll(() => ({ shell: isPidAlive(shellPid), job: isPidAlive(jobPid) })).toEqual({ shell: false, job: false });
+      expect({ detached: isPidAlive(detachedPid), nohup: isPidAlive(nohupPid) }).toEqual({ detached: true, nohup: true });
+    } finally {
+      await manager.dispose();
+      for (const pid of [jobPid, shellPid, detachedPid, nohupPid]) {
+        if (pid > 1 && isPidAlive(pid)) await terminateProcessTree({ pid });
+      }
+    }
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('finite PTY process custody', () => {
   it.each([
     { name: 'retains finite custody on natural parent exit while its non-detached descendant is alive', jobControl: false },

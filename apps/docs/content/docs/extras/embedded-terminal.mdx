@@ -20,7 +20,7 @@ The embedded terminal requires all of the following:
 
 If the machine goes offline, the terminal keeps its last output and says so with **Check again**. If a terminal cannot start, it names the cause and offers **Try again**.
 
-If the terminal ended while the machine was out of reach, for example because Happier or the computer restarted there, the terminal keeps its last output, says that it exited and offers **Restart**. Commands that ran in it have ended too.
+If the terminal ended while the machine was out of reach, for example because Happier or the computer restarted there, the terminal keeps its last output, says that it exited and offers **Restart**. When Happier restarts, it closes its terminals the way you would: the shell and what runs in it end, and work you started with `nohup` goes on. After a crash, some commands can keep running on the machine.
 
 In 0.3 development builds, your own cloud computer can be asleep. Nothing runs there then, so the terminal says **No terminal open**, in a session, on a project and on the machine's page. **Open** starts the computer and goes on to the terminal. A sleeping computer that somebody shared with you is started by its owner.
 

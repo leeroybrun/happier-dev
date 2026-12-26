@@ -7292,6 +7292,11 @@ export class ApiMachineClient {
         await this.connectionSupervisor?.stop();
     }
 
+    async retireTerminalSessionsForHandover(): Promise<void> {
+        await Promise.all(this.rpcLifecycleRegistrations.map(registration =>
+            registration.disposeTerminalSessions({ retainManagedWork: true })));
+    }
+
     requestServerTransportReconnect(): boolean {
         const supervisor = this.connectionSupervisor;
         const scope = supervisor?.captureProbeReportScope?.();

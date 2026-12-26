@@ -649,7 +649,7 @@ describe('TerminalPtySessionManager', () => {
       unsubscribe();
       await manager.ensure({ terminalKey: 'other', cwd: '/project' });
       expect(observations).toHaveLength(3);
-    } finally { unsubscribe(); manager.dispose(); }
+    } finally { unsubscribe(); await manager.dispose(); }
     expect(producer.read()).toEqual({ coverage: 'unknown', items: [] });
   });
 
@@ -1092,7 +1092,7 @@ describe('TerminalPtySessionManager', () => {
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
 
-    (manager as unknown as Readonly<{ dispose: () => void }>).dispose();
+    await manager.dispose();
 
     expect(provider.spawned.map(({ pty }) => pty.killCount)).toEqual([1, 1]);
     if (!first.ok) throw new Error('expected first terminal');
@@ -1101,6 +1101,22 @@ describe('TerminalPtySessionManager', () => {
       errorCode: 'terminal_not_found',
       error: 'terminal_not_found',
     });
+  });
+
+  it('hangs up every terminal before a disposal settles, except managed work it is told to keep', async () => {
+    const provider = new FakePtyProvider();
+    const manager = createTerminalPtySessionManager({ ptyProvider: provider, config: defaultConfig(), env: BASH_ENV, platform: 'linux',
+      ownerRemainder: { capture: async () => { await new Promise(resolve => setTimeout(resolve, 20)); return undefined; },
+        captureTree: async () => undefined, end: async () => ({ status: 'complete', outcomes: [] }),
+        observeEnd: async () => ({ status: 'complete', outcomes: [] }) } });
+    expect(await manager.ensure({ terminalKey: 'person', cwd: '/tmp' })).toMatchObject({ ok: true });
+    expect(await manager.ensure({ terminalKey: 'command', cwd: '/tmp', holdUntilExit: true,
+      launchProcess: { file: '/bin/bash', args: [] } })).toMatchObject({ ok: true });
+
+    await manager.dispose({ retainManagedWork: true });
+    expect(provider.spawned.map(({ pty }) => pty.killCount)).toEqual([1, 0]);
+    await manager.dispose();
+    expect(provider.spawned.map(({ pty }) => pty.killCount)).toEqual([1, 1]);
   });
 
   it('reports resize-unavailable when a reused terminal cannot apply requested dimensions', async () => {

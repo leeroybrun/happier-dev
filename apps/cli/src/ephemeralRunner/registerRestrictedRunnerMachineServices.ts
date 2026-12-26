@@ -205,7 +205,7 @@ export function registerRestrictedRunnerMachineServices(input: Readonly<{
           await localServicesRuntime.stop();
         } finally {
           try {
-            terminal.dispose();
+            await terminal.dispose();
           } finally {
             await filesystem.dispose();
           }

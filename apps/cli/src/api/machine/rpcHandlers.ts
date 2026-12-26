@@ -486,6 +486,7 @@ export type MachineRpcLifecycleRegistration = Readonly<{
   liveWorkProducers?: readonly LiveWorkProducerV1[];
   cleanupRequesterMachineTerminals: MachineTerminalRpcRegistration['cleanupRequesterMachineTerminals'];
   getFiniteTerminalSessions: MachineTerminalRpcRegistration['getSessionManager'];
+  disposeTerminalSessions: MachineTerminalRpcRegistration['dispose'];
   readRecordedProgramFailures: MachineTerminalRpcRegistration['readRecordedProgramFailures'];
   readActiveProjectCommands?: import('@/daemon/actionOperations/actionOperationStore').ActionOperationStore['readActiveProjectCommands'];
   projectFiniteExecutionInstalled: boolean;
@@ -1268,6 +1269,7 @@ function registerMachineRpcHandlersOnce(params: Readonly<{
       detachedExecutionRunManager?.captureResumeMaterialization(runId, occurrenceId) ?? null,
     captureExecutionRunRequester: async runId => (await detachedExecutionRunManager?.captureRequester(runId)) ?? null,
     getFiniteTerminalSessions: terminalRegistration.getSessionManager,
+    disposeTerminalSessions: terminalRegistration.dispose,
     readRecordedProgramFailures: terminalRegistration.readRecordedProgramFailures,
     liveWorkProducers: [
       executionBudgetRegistry.getLiveWorkProducer(),
