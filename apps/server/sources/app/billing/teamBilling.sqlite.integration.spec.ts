@@ -12,9 +12,10 @@ import { createTeamInvitationForActorInTx } from "@/app/teams/invitations/invita
 import { archiveTeamInTx } from "@/app/teams/lifecycle";
 import { removeTeamMemberForActorInTx, setTeamMemberRoleForActorInTx } from "@/app/teams/memberships/memberAdministration";
 import { admitTeamMemberInTx } from "@/app/teams/memberships/membershipService";
+import { registerTeamMemberRoutes } from "@/app/teams/memberships/registerTeamMemberRoutes";
 import { db } from "@/storage/db";
 import { inTx } from "@/storage/inTx";
-import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
+import { createDatabaseIntegrationHarness } from "@/testkit/databaseIntegrationHarness";
 import { observeSqliteRequests } from "@/testkit/observeSqliteRequests";
 import { billingRoutes } from "./registerBillingRoutes";
 import { createPolarClient, type PolarUnitProration } from "./polarClient";
@@ -27,10 +28,10 @@ import { countActiveTeamSeats } from "./teamSeats";
 const productId = "34c6bbff-168b-45a7-a383-d9a54ea1cdad";
 const signingKey = Buffer.from("team-polar-webhook-signing-key");
 
-describe("Team seats and checkout (SQLite integration)", () => {
-    let harness: LightSqliteHarness;
+describe("Team seats and checkout (database integration)", () => {
+    let harness: Awaited<ReturnType<typeof createDatabaseIntegrationHarness>>;
     beforeAll(async () => {
-        harness = await createLightSqliteHarness({ tempDirPrefix: "happier-team-billing-", initAuth: false });
+        harness = await createDatabaseIntegrationHarness({ tempDirPrefix: "happier-team-billing-", initAuth: false });
     }, 120_000);
     afterAll(async () => { if (harness) await harness.close(); });
 
@@ -680,19 +681,23 @@ describe("Team seats and checkout (SQLite integration)", () => {
             teams: { freeSeats: 3, limitsFromPlanId: "plus", polarProductId: productId, seatPrices: [] },
         }));
         vi.stubGlobal("fetch", listOrPatch);
-        const admit = (tx: Parameters<typeof admitTeamMemberInTx>[0], accountId: string) =>
-            admitTeamMemberInTx(tx, { teamId: team.id, accountId, role: "member", historyAccess: "from_membership" });
+        const app = createAuthenticatedTestApp();
+        registerTeamMemberRoutes(app);
         try {
-            await inTx(async tx => {
-                expect(await admit(tx, third.id)).toMatchObject({ outcome: "seat_pending" });
-                expect(await admit(tx, fourth.id)).toMatchObject({ outcome: "seat_pending" });
-                expect(listOrPatch).not.toHaveBeenCalled();
-            });
+            for (const accountId of [third.id, fourth.id]) {
+                const response = await app.inject({
+                    method: "POST", url: "/v1/teams/members/add", headers: { "x-test-user-id": owner.id },
+                    payload: { v: 1, teamId: team.id, accountId, role: "member", historyAccess: "from_membership" },
+                });
+                expect(response.statusCode, response.body).toBe(200);
+                expect(response.json()).toMatchObject({ outcome: "seat_pending" });
+            }
             expect(await db.team.findUniqueOrThrow({ where: { id: team.id } })).toMatchObject({ paidSeats: 4 });
             expect(await db.teamMembership.count({ where: { teamId: team.id } })).toBe(3);
             expect(await db.teamSeatRequest.count({ where: { teamId: team.id, status: "pending_approval" } })).toBe(2);
             expect(listOrPatch).not.toHaveBeenCalled();
         } finally {
+            await app.close();
             vi.unstubAllGlobals();
             vi.unstubAllEnvs();
         }

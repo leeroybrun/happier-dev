@@ -10,7 +10,7 @@ import { registerTeamInvitationRoutes } from "@/app/teams/invitations/registerTe
 import { registerTeamMemberRoutes } from "@/app/teams/memberships/registerTeamMemberRoutes";
 import { registerTeamRoutes } from "@/app/teams/registerTeamRoutes";
 import { db } from "@/storage/db";
-import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
+import { createDatabaseIntegrationHarness } from "@/testkit/databaseIntegrationHarness";
 import { logger } from "@/utils/logging/log";
 
 import { startBillingReconciliationWorker } from "./billingReconciliationWorker";
@@ -274,14 +274,14 @@ function createPolarSimulator() {
     };
 }
 
-describe("A Team's plan from purchase to repurchase (SQLite integration)", () => {
-    let harness: LightSqliteHarness;
+describe("A Team's plan from purchase to repurchase (database integration)", () => {
+    let harness: Awaited<ReturnType<typeof createDatabaseIntegrationHarness>>;
     let polar: ReturnType<typeof createPolarSimulator>;
     let app: ReturnType<typeof createAuthenticatedTestApp>;
     let env: Record<string, string>;
 
     beforeAll(async () => {
-        harness = await createLightSqliteHarness({ tempDirPrefix: "happier-team-plan-journey-", initAuth: false });
+        harness = await createDatabaseIntegrationHarness({ tempDirPrefix: "happier-team-plan-journey-", initAuth: false });
     }, 120_000);
     afterAll(async () => { if (harness) await harness.close(); });
     beforeEach(() => {
@@ -1163,8 +1163,51 @@ describe("A Team's plan from purchase to repurchase (SQLite integration)", () =>
             await deliver(teamId);
             expect(polar.live(teamId)).toMatchObject({ units: 4, pendingUnits: null });
 
-            expect((await approve(teamId, owner, requestId)).json()).toMatchObject({ status: "confirmed" });
+            const retried = await approve(teamId, owner, requestId);
+            expect(retried.statusCode, retried.body).toBe(200);
+            expect(retried.json()).toMatchObject({ status: "confirmed" });
+            expect(await isMember(teamId, joining)).toBe(true);
             expect(polar.charges(teamId)).toHaveLength(2);
+        });
+
+        it("admits only one of two overlapping approvals for the last available seat", async () => {
+            const { owner, teamId } = await startTeam(3);
+            env.HAPPIER_TEAMS__MAX_MEMBERS = "4";
+            vi.stubEnv("HAPPIER_TEAMS__MAX_MEMBERS", "4");
+            const [first, second] = [await createAccount(), await createAccount()];
+            const firstId = await requestSeat(teamId, owner, first);
+            const secondId = await requestSeat(teamId, owner, second);
+            const providerAccepted = Promise.withResolvers<void>();
+            const answer = Promise.withResolvers<void>();
+            polar.interleaveNextUnitChange(async () => {
+                providerAccepted.resolve();
+                await answer.promise;
+            });
+
+            const leading = approve(teamId, owner, firstId);
+            try {
+                await Promise.race([providerAccepted.promise, leading.then(response => {
+                    throw new Error(`First approval finished before the provider accepted it: ${response.body}`);
+                })]);
+                const following = await approve(teamId, owner, secondId);
+                expect(following.statusCode, following.body).toBe(200);
+                expect(following.json()).toMatchObject({ status: "pending_confirmation" });
+            } finally {
+                answer.resolve();
+                await leading;
+            }
+            const confirmed = await leading;
+            expect(confirmed.statusCode, confirmed.body).toBe(200);
+            expect(confirmed.json()).toMatchObject({ status: "confirmed" });
+            await vi.waitFor(async () => expect(await readSeats(teamId, owner)).toMatchObject({
+                paidSeats: 4, pendingRequests: [{ id: secondId, status: "pending_approval" }],
+            }));
+            expect(await isMember(teamId, first)).toBe(true);
+            expect(await isMember(teamId, second)).toBe(false);
+            expect(polar.live(teamId)).toMatchObject({ units: 4, pendingUnits: null });
+            expect(polar.charges(teamId).slice(1)).toEqual([
+                expect.objectContaining({ reason: "subscription_update", paid: true }),
+            ]);
         });
 
         it.each([

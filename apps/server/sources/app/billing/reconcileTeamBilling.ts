@@ -215,9 +215,7 @@ export async function confirmPendingTeamSeatRequest(input: Readonly<{
                 accountId: request.accountId, requestedRole: request.requestedRole, env: input.env,
             });
             if (finalized.outcome === "already_confirmed") return finalized;
-            // Membership finalization admits its Account effects first. Use the same
-            // Team lock as reconciliation before publishing the confirmed quantity.
-            await acquireTeamMutationLockInTx(tx, input.teamId);
+            // Membership finalization holds the Team lock through quantity publication.
             // Another approval can take the seat this one was given while Polar answered.
             if (await countActiveTeamSeats(tx, input.teamId) > confirmedUnits) throw new TeamSeatTakenError();
             await supersedeBillingReconcileEpochInTx(tx, teamCustomerId(input.teamId));

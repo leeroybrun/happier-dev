@@ -16,6 +16,7 @@ import { assertTeamCanGrowInTx, type TeamGrowthRefusal } from "./teamGrowth";
 import { hasActiveTeamPlan } from "./teamGrowth";
 import { scheduleNextTeamSeatConfirmationInTx, scheduleTeamSeatSyncInTx } from "@/app/billing/teamSeats";
 import { isSeatedTeamRole } from "./effectiveMembership";
+import { acquireTeamMutationLockInTx } from "../actorContext";
 import { publishTeamChangedInTx } from "../teamChanges";
 import { mintSessionAccessStartsAt, sessionHistoryAccessOf } from "./sessionHistory";
 import {
@@ -487,6 +488,16 @@ export async function finalizeConfirmedTeamSeatRequestInTx(
     tx: Tx,
     input: Readonly<{ requestId: string; teamId: string; accountId: string; requestedRole: TeamRole; env?: NodeJS.ProcessEnv }>,
 ): Promise<Readonly<{ outcome: "confirmed" | "already_confirmed"; membershipId: string }>> {
+    const recheckAdmission = await acquireTeamMutationAccountAdmissionInTx(tx, {
+        teamId: input.teamId,
+        accountIds: [input.accountId],
+        affectedAccountIds: [input.accountId],
+        membershipChange: { kind: "teamMembership", teamId: input.teamId },
+    });
+    // The webhook and a manual retry can confirm the same paid seat. Read
+    // its status under the Team lock so a replay sees the committed result.
+    await acquireTeamMutationLockInTx(tx, input.teamId);
+    await recheckAdmission();
     const request = await tx.teamSeatRequest.findUnique({
         where: { id: input.requestId },
     });
