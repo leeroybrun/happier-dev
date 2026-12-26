@@ -148,7 +148,8 @@ describe('Settings → Account identity header', () => {
         await vi.waitFor(() => expect(identityHeader(plain).facts).toContain('settingsAccount.notEndToEndEncrypted'));
         expect(identityHeader(plain).facts).not.toContain('settingsAccount.endToEndEncrypted');
         expect(plain.findByTestId('settings-account-recovery-key-loading')).toBeNull();
-        expect(plain.findByTestId('settings-account-signin-recovery-key')).toBeNull();
+        // The key held by this device can still sign in to a plaintext Home.
+        expect(plain.findByTestId('settings-account-signin-recovery-key')).not.toBeNull();
         standardCleanup();
 
         boundary.securityRequests = [];
