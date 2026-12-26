@@ -21446,7 +21446,7 @@ const terminalWorkspaceTranslations = { 'zh-Hans': {
             failedTitle: ({ title }: { title: string }) => `无法启动 ${title}`,
             notOpen: "没有打开的终端",
             tryAgain: "重试",
-            connectionLost: ({ title }: { title: string }) => `与 ${title} 的连接已断开 · 它会继续运行`,
+            connectionLost: ({ title }: { title: string }) => `与 ${title} 的连接已断开 · 它可能仍在运行`,
             reconnect: "重新连接",
             restart: "重启",
             empty: "没有打开的终端。",

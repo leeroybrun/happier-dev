@@ -101,7 +101,7 @@ export const en = {
             failedTitle: ({ title }: { title: string }) => `Couldn’t start ${title}`,
             notOpen: 'No terminal open',
             tryAgain: 'Try again',
-            connectionLost: ({ title }: { title: string }) => `Lost connection to ${title} · it keeps running`,
+            connectionLost: ({ title }: { title: string }) => `Lost connection to ${title} · it may still be running`,
             reconnect: 'Reconnect',
             restart: 'Restart',
             empty: 'No terminals are open.',

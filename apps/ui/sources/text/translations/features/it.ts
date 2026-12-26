@@ -21570,7 +21570,7 @@ const terminalWorkspaceTranslations = { it: {
             failedTitle: ({ title }: { title: string }) => `Impossibile avviare ${title}`,
             notOpen: "Nessun terminale aperto",
             tryAgain: "Riprova",
-            connectionLost: ({ title }: { title: string }) => `Connessione a ${title} persa · resta in esecuzione`,
+            connectionLost: ({ title }: { title: string }) => `Connessione a ${title} persa · potrebbe essere ancora in esecuzione`,
             reconnect: "Riconnetti",
             restart: "Riavvia",
             empty: "Nessun terminale aperto.",

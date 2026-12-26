@@ -21506,7 +21506,7 @@ const terminalWorkspaceTranslations = { ja: {
             failedTitle: ({ title }: { title: string }) => `${title} を開始できませんでした`,
             notOpen: "開いているターミナルはありません",
             tryAgain: "もう一度試す",
-            connectionLost: ({ title }: { title: string }) => `${title} との接続が切れました · 実行は続いています`,
+            connectionLost: ({ title }: { title: string }) => `${title} との接続が切れました · まだ動いている可能性があります`,
             reconnect: "再接続",
             restart: "再起動",
             empty: "開いているターミナルはありません。",

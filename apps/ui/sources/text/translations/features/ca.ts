@@ -21583,7 +21583,7 @@ const terminalWorkspaceTranslations = { ca: {
             failedTitle: ({ title }: { title: string }) => `No s’ha pogut iniciar ${title}`,
             notOpen: "Cap terminal obert",
             tryAgain: "Torna-ho a provar",
-            connectionLost: ({ title }: { title: string }) => `S’ha perdut la connexió amb ${title} · continua en marxa`,
+            connectionLost: ({ title }: { title: string }) => `S’ha perdut la connexió amb ${title} · potser encara està en marxa`,
             reconnect: "Torna a connectar",
             restart: "Reinicia",
             empty: "No hi ha cap terminal obert.",

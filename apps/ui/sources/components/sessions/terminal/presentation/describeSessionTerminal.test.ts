@@ -74,7 +74,7 @@ describe('describeSessionTerminal (terminal lab B1/A1/ST)', () => {
             status: 'error', error: 'terminal_stream_dropped', connectionLost: true,
         }), context())).toMatchObject({
             status: 'connection-lost',
-            detail: 'Lost connection to Shell · it keeps running',
+            detail: 'Lost connection to Shell · it may still be running',
         });
         expect(describeSessionTerminal(shell, summary({
             status: 'error', error: 'terminal_cwd_denied', connectionLost: false,

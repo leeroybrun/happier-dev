@@ -21609,7 +21609,7 @@ const terminalWorkspaceTranslations = { ru: {
             failedTitle: ({ title }: { title: string }) => `Не удалось запустить ${title}`,
             notOpen: "Терминал не открыт",
             tryAgain: "Повторить",
-            connectionLost: ({ title }: { title: string }) => `Потеряна связь с ${title} · работа продолжается`,
+            connectionLost: ({ title }: { title: string }) => `Потеряна связь с ${title} · возможно, ещё работает`,
             reconnect: "Переподключить",
             restart: "Перезапустить",
             empty: "Нет открытых терминалов.",

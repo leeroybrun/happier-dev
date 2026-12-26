@@ -21296,7 +21296,7 @@ const terminalWorkspaceTranslations = { de: {
             emptyAction: "Neues Terminal",
             exited: ({ title }: { title: string }) => `${title} beendet`,
             failedTitle: ({ title }: { title: string }) => `${title} konnte nicht gestartet werden`,
-            connectionLost: ({ title }: { title: string }) => `Verbindung zu ${title} verloren · läuft weiter`,
+            connectionLost: ({ title }: { title: string }) => `Verbindung zu ${title} verloren · läuft möglicherweise noch`,
         },
         closeOne: {
             title: ({ title }: { title: string }) => `${title} schließen?`,

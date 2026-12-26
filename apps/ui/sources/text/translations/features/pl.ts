@@ -21598,7 +21598,7 @@ const terminalWorkspaceTranslations = { pl: {
             failedTitle: ({ title }: { title: string }) => `Nie udało się uruchomić ${title}`,
             notOpen: "Brak otwartego terminala",
             tryAgain: "Spróbuj ponownie",
-            connectionLost: ({ title }: { title: string }) => `Utracono połączenie z ${title} · działa dalej`,
+            connectionLost: ({ title }: { title: string }) => `Utracono połączenie z ${title} · może nadal działać`,
             reconnect: "Połącz ponownie",
             restart: "Uruchom ponownie",
             empty: "Brak otwartych terminali.",

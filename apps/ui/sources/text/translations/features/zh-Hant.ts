@@ -21466,7 +21466,7 @@ const terminalWorkspaceTranslations = { 'zh-Hant': {
             failedTitle: ({ title }: { title: string }) => `無法啟動 ${title}`,
             notOpen: "沒有開啟的終端機",
             tryAgain: "再試一次",
-            connectionLost: ({ title }: { title: string }) => `與 ${title} 的連線已中斷 · 它會繼續執行`,
+            connectionLost: ({ title }: { title: string }) => `與 ${title} 的連線已中斷 · 它可能仍在執行`,
             reconnect: "重新連線",
             restart: "重新啟動",
             empty: "沒有開啟的終端機。",

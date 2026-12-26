@@ -21643,7 +21643,7 @@ const terminalWorkspaceTranslations = { fr: {
             failedTitle: ({ title }: { title: string }) => `Impossible de démarrer ${title}`,
             notOpen: "Aucun terminal ouvert",
             tryAgain: "Réessayer",
-            connectionLost: ({ title }: { title: string }) => `Connexion à ${title} perdue · il continue de tourner`,
+            connectionLost: ({ title }: { title: string }) => `Connexion à ${title} perdue · il tourne peut-être encore`,
             reconnect: "Reconnecter",
             restart: "Redémarrer",
             empty: "Aucun terminal n’est ouvert.",
