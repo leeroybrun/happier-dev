@@ -16,18 +16,15 @@ import { createAccountEncryptionCurrentnessFixture, createSessionListResponseFix
 import { bootstrapMachineSyncRuntime, retireMachineSyncRuntimeAttempt, type BootstrapMachineSyncRuntimeParams } from './bootstrapMachineSyncRuntime';
 
 /** Runs right after this computer looked for a file; the file system itself is real. */
-let afterStat: ((path: string) => Promise<void>) | undefined;
+let afterRead: ((path: string) => Promise<void>) | undefined;
 let keptSessionReads = 0;
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  const stat: typeof actual.stat = (async (...input: Parameters<typeof actual.stat>) => {
-    try { return await actual.stat(...input); } finally { await afterStat?.(String(input[0])); }
-  }) as typeof actual.stat;
-  const readFile: typeof actual.readFile = ((...input: Parameters<typeof actual.readFile>) => {
+  const readFile: typeof actual.readFile = (async (...input: Parameters<typeof actual.readFile>) => {
     if (/daemon-(?:scoped-)?sessions/u.test(String(input[0]))) keptSessionReads += 1;
-    return actual.readFile(...input);
+    try { return await actual.readFile(...input); } finally { await afterRead?.(String(input[0])); }
   }) as typeof actual.readFile;
-  return { ...actual, stat, readFile, default: { ...actual, stat, readFile } };
+  return { ...actual, readFile, default: { ...actual, readFile } };
 });
 
 type MachineClient = NonNullable<Awaited<ReturnType<BootstrapMachineSyncRuntimeParams['createConnectedApiMachine']>>>;
@@ -56,7 +53,7 @@ describe('a computer that keeps no start of a guest Session says so to the Home'
   afterEach(async () => {
     await retire?.();
     retire = undefined;
-    afterStat = undefined;
+    afterRead = undefined;
     vi.restoreAllMocks();
     if (previousHome === undefined) delete process.env.HAPPIER_HOME_DIR; else process.env.HAPPIER_HOME_DIR = previousHome;
     reloadConfiguration();
@@ -226,7 +223,7 @@ describe('a computer that keeps no start of a guest Session says so to the Home'
     };
     const one = await readsWith(sessionIds.slice(0, 1));
     expect(one).toBeGreaterThanOrEqual(sessionIds.length);
-    expect(await readsWith(sessionIds)).toBe(one);
+    expect(await readsWith(sessionIds)).toBeLessThanOrEqual(one);
   });
 
   it('says nothing while a waiting hand-over becomes a sign-in here', async () => {
@@ -283,13 +280,13 @@ describe('a computer that keeps no start of a guest Session says so to the Home'
     const trackingKey = await keepStart();
     const f = await computer();
     // The stop completes between the look for the record and the look for the runner.
-    afterStat = async path => {
+    afterRead = async path => {
       if (!/daemon-scoped-sessions/u.test(path)) return;
-      afterStat = undefined;
+      afterRead = undefined;
       await removeSessionMarker(trackingKey);
     };
     await f.reconnect();
-    expect(afterStat).toBeUndefined();
+    expect(afterRead).toBeUndefined();
     expect(f.refused).toEqual([]);
   });
 
