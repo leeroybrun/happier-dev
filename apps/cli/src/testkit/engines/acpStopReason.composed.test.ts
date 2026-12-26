@@ -5,7 +5,7 @@ import { readRetainedExecutionRunRecord } from '@/daemon/executionRunRegistry.te
 import { withCustomAcpEngine } from './acp';
 import { openSession, startRun } from './host';
 
-describe.each([['Session', openSession], ['kept Run', startRun]] as const)('ACP stop reasons in a %s', (_surface, start) => {
+describe.each([['Session', openSession], ['kept Run', startRun]] as const)('ACP stop reasons in a %s', (surface, start) => {
   it('explains a provider refusal', () => withCustomAcpEngine(async engine => {
     const conversation = await start(engine, 'First message');
     try {
@@ -22,7 +22,10 @@ describe.each([['Session', openSession], ['kept Run', startRun]] as const)('ACP 
       await vi.waitFor(() => expect(engine.vendor.prompts).toHaveLength(1));
       await engine.vendor.replay!([{ id: '$prompt', result: { stopReason: 'end_turn' } }]);
       expect(await conversation.outcome()).toMatchObject({ status: 'completed' });
-      await vi.waitFor(() => expect(conversation.shown()).toContain('finished without returning an answer'));
+      const notice = 'finished without returning an answer';
+      if (surface === 'Session') await vi.waitFor(() => expect(conversation.shown()).toContain(notice));
+      // A Run's text is its result; whoever reads it must not take our sentence for the Agent's answer.
+      else expect(conversation.shown()).not.toContain(notice);
       expect(engine.vendor.prompts).toHaveLength(1);
     } finally { await conversation.dispose(); }
   }));

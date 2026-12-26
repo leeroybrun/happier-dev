@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { withClaudeEngine } from './claude';
 import { openSession, startRun } from './host';
 
-describe.each([['Session', openSession], ['background Run', startRun]] as const)('Claude Code completion in a %s', (_surface, start) => {
+describe.each([['Session', openSession], ['background Run', startRun]] as const)('Claude Code completion in a %s', (surface, start) => {
   // Claude Code 2.1.358 stream-json with a local Anthropic API stand-in. The CLI
   // writes a synthetic error row followed by a result with subtype "success".
   it.each([
@@ -39,7 +39,10 @@ describe.each([['Session', openSession], ['background Run', startRun]] as const)
         api_error_status: null, stop_reason: 'end_turn', terminal_reason: 'completed', result: '',
       }]);
       expect(await conversation.outcome()).toMatchObject({ status: 'completed' });
-      await vi.waitFor(() => expect(conversation.shown()).toContain('Claude finished without returning an answer.'));
+      const notice = 'Claude finished without returning an answer.';
+      if (surface === 'Session') await vi.waitFor(() => expect(conversation.shown()).toContain(notice));
+      // A Run's text is its result; whoever reads it must not take our sentence for the Agent's answer.
+      else expect(conversation.shown()).not.toContain(notice);
       expect(engine.vendor.prompts).toHaveLength(1);
     } finally { await conversation.dispose(); }
   }));

@@ -2037,7 +2037,8 @@ export function createClaudeAgentSdkTurnOperations(
         publishTerminal: (event: ClaudeProviderEvent) => void,
         turnHasPerson: boolean,
     ): void {
-        const emptyAnswerNotice = turnHasPerson && turn.message.result === ''
+        // A Run hands its last text on as the result, so a sentence of ours must not stand there.
+        const emptyAnswerNotice = turnHasPerson && !params.executionRunId && turn.message.result === ''
             && turn.message.stop_reason === 'end_turn' && turn.message.terminal_reason === 'completed';
         publishResultEvidence(turn, true, emptyAnswerNotice);
         if (activeQuery === turn.turnQuery) activeQuery = null;
