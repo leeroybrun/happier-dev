@@ -26594,6 +26594,7 @@ describe("external Action execution authorization", () => {
             const { accessKeysRoutes } = await import('@/app/api/routes/accessKeys/accessKeysRoutes');
             const { sessionPendingRoutes } = await import('@/app/api/routes/session/pendingRoutes');
             const { registerSessionTurnMutationRoute } = await import('@/app/api/routes/session/registerSessionTurnMutationRoute');
+            const { registerSessionDraftRoutes } = await import('@/app/account/sessionDrafts/registerSessionDraftRoutes');
             const { bindRestrictedSessionSocketSigningPathV1, deriveRestrictedSpawnSessionCreationTagV1 } = await import('@happier-dev/protocol/sessions/creation/sessionCreationAuthorizationV1');
             const { createXWingDraft11Recipient } = await import('@happier-dev/protocol/crypto/xWingDraft11');
             const { deriveAccountMlDsa65PublicKey } = await import('@happier-dev/protocol/crypto/accountMlDsa65');
@@ -26607,6 +26608,7 @@ describe("external Action execution authorization", () => {
                 sessionPendingRoutes(routes);
                 registerSessionTurnMutationRoute(routes);
                 registerSessionSystemRecordRoutes(routes);
+                registerSessionDraftRoutes(routes);
             });
             const actionId = 'session.spawn_new';
             const envelope: ExternalActionRequestEnvelopeV1 = { ...fixture.envelope, input: {
@@ -26748,6 +26750,81 @@ describe("external Action execution authorization", () => {
                 expect((await app.inject({ method: 'POST', url: `/v2/sessions/${sessionId}/pending/first:message/discard`,
                     headers: { authorization: `Bearer ${installedBearer}`, ...runtimeProof(sessionId) }, payload: { reason: 'manual' } })).statusCode).toBe(403);
             } finally { await app.close(); }
+        });
+
+        it('answers whether the guest has a draft for the running Session', async () => {
+            const { SESSION_DRAFT_V2_ROUTE_READ } = await import('@happier-dev/protocol/drafts/sessionDraftsV2');
+            const { sessionDraftPhysicalKey } = await import('@/app/account/sessionDrafts/sessionDraftPhysicalKey');
+                const { app, guest, guestBearer, sessionId, sibling, ownersSession, installedBearer, runtimeProof } = await startGuestSession();
+            try {
+                const otherGuest = await db.account.create({ data: { encryptionMode: 'plain' } });
+                const otherSession = await db.session.create({ data: { accountId: otherGuest.id, tag: crypto.randomUUID(),
+                    encryptionMode: 'plain', metadata: '{}' } });
+                const headers = { authorization: `Bearer ${installedBearer}`, ...runtimeProof(sessionId) };
+                const presence = (id: string, admitted = headers) => app.inject({
+                    method: 'GET', url: `/v2/sessions/${id}/draft-presence`, headers: admitted,
+                });
+                const saveDraft = async (id: string, runId?: string) => {
+                    const address = runId ? { kind: 'run' as const, sessionId: id, runId } : { kind: 'session' as const, sessionId: id };
+                    const key = sessionDraftPhysicalKey(address);
+                    if (!key) throw new Error('Expected a valid draft address');
+                    await db.userKVStore.create({ data: { accountId: guest.id, key, version: 1,
+                        value: Buffer.from(JSON.stringify({ t: 'plain', v: { text: 'private draft' } })) } });
+                    return key;
+                };
+                await saveDraft(sibling.id);
+                const empty = await presence(sessionId);
+                expect(empty.statusCode, empty.body).toBe(200);
+                expect(empty.json()).toEqual({ present: false });
+                const key = await saveDraft(sessionId, 'in-session-run');
+                const runDraft = await presence(sessionId);
+                expect(runDraft.statusCode, runDraft.body).toBe(200);
+                expect(runDraft.json()).toEqual({ present: true });
+                await db.userKVStore.update({ where: { accountId_key: { accountId: guest.id, key } }, data: { value: null } });
+                expect((await presence(sessionId)).json()).toEqual({ present: false });
+                await saveDraft(sessionId);
+                expect((await presence(sessionId)).json()).toEqual({ present: true });
+                const plainOwner = { authorization: `Bearer ${guestBearer}`, ...currentAccountStoredContentCompatibilityHeaders };
+                expect((await presence(sessionId, plainOwner)).json()).toEqual({ present: true });
+                expect((await presence(ownersSession.id, plainOwner)).statusCode).toBe(403);
+                expect((await presence(otherSession.id, plainOwner)).statusCode).toBe(403);
+                for (const id of [sibling.id, ownersSession.id, otherSession.id]) {
+                    expect((await presence(id)).statusCode).toBe(403);
+                    expect((await presence(id, { authorization: headers.authorization, ...runtimeProof(id) })).statusCode).toBe(403);
+                }
+                expect((await app.inject({ method: 'POST', url: SESSION_DRAFT_V2_ROUTE_READ, headers,
+                    payload: { address: { kind: 'session', sessionId } } })).statusCode).toBe(403);
+            } finally { await app.close(); }
+        });
+
+        it('finishes the guest Session stop note after its runner has ended', async () => {
+            const { buildSessionStopSystemRecordLocalId } = await import('@happier-dev/protocol/sessions/system/records/activity/activitySystemRecordKinds');
+            const { app, guestBearer, sessionId, sibling, installedBearer, runtimeProof, connectGuestSocket } = await startGuestSession();
+            const runner = await connectGuestSocket();
+            try {
+                const headers = { authorization: `Bearer ${installedBearer}`, ...runtimeProof(sessionId) };
+                const localId = buildSessionStopSystemRecordLocalId({ at: 300_000 });
+                const path = (id: string) => `/v2/sessions/${id}/system-records`;
+                const read = (id: string, admitted = headers) => app.inject({ method: 'GET',
+                    url: `${path(id)}/record?namespace=activity&localId=${encodeURIComponent(localId)}`, headers: admitted });
+                const requested = { v: 1, rule: 'idle_sessions', at: 300_000, status: 'requested' };
+                const write = (id: string, payload: typeof requested) => app.inject({ method: 'PUT', url: path(id), headers,
+                    payload: { namespace: 'activity', kind: 'session_stop.v1', localId, content: { t: 'plain', v: payload } } });
+                const before = await write(sessionId, requested);
+                expect(before.statusCode, before.body).toBe(200);
+                runner.disconnect();
+                await db.session.update({ where: { id: sessionId }, data: { active: false } });
+                expect((await read(sessionId)).json()).toMatchObject({ record: { content: { v: requested } } });
+                const stopped = { ...requested, status: 'stopped', settledAt: 300_100 };
+                const after = await write(sessionId, stopped);
+                expect(after.statusCode, after.body).toBe(200);
+                expect((await read(sessionId, { ...currentAccountStoredContentCompatibilityHeaders, authorization: `Bearer ${guestBearer}` })).json())
+                    .toMatchObject({ record: { content: { v: stopped } } });
+                expect((await write(sibling.id, stopped)).statusCode).toBe(403);
+            } finally {
+                runner.disconnect();
+                await app.close();
+            }
         });
 
         it('hears that a Session reporting to its own has finished, but cannot open that Session', async () => {

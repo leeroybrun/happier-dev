@@ -266,6 +266,7 @@ export function planGuard(input: GuardFacts & Readonly<{ policy: MachineGuardPol
     } else if (!reason && target.kind === 'session') {
       if (root.owner.kind !== 'session' || root.owner.sessionId !== target.tracked.happySessionId) reason = 'unsupported_target';
       else if (!target.eligibility.eligible) reason = target.eligibility.reasons[0]?.kind ?? 'activity_unknown';
+      else if (target.eligibility.idleOnly) reason = 'unsupported_target';
       else {
         const activity = readSessionLiveWorkEligibility(ownerItems);
         if (!activity.eligible) reason = activity.reasons[0]?.kind ?? 'activity_unknown';

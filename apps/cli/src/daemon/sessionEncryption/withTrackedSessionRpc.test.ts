@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SOCKET_RPC_EVENTS, type SocketRpcRequestPayload } from '@happier-dev/protocol/socketRpc';
@@ -27,11 +28,152 @@ import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { acquireRequesterAccountEncryptionCurrentness } from '@/api/client/accountEncryptionCurrentnessObservation';
 import { logger } from '@/ui/logger';
 import type { RequesterSessionRuntimeContext } from './requesterSessionCredentials';
+import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
+import { buildSessionStopSystemRecordLocalId } from '@happier-dev/protocol/sessions/system/records/activity/activitySystemRecordKinds';
+import { SESSION_DRAFT_PRESENCE_ROUTE } from '@happier-dev/protocol/drafts/sessionDraftsV2';
+import { EXTERNAL_ACTION_EXECUTION_AUTHORIZATION_HEADER } from '@happier-dev/protocol/actions/externalActionApi';
+import { createSessionSystemRecordPayloadService } from '@/session/systemRecords/sessionSystemRecordPayloadService';
+import { registerLocalSessionRpcTarget } from '@/session/transport/rpc/localSessionRpcChannel';
+import * as processCustody from '@/subprocess/supervision/processCustody';
+import { captureProcessBirthWitness } from '../processIdentity';
+import { readOrCreateInstallationIdentity } from '../identity/store';
+import { writeSessionMarker } from '../sessionRegistry';
+import { readCurrentSessionEligibility } from '../guard/sessionEligibility';
 
 const sessionId = 'caaaaaaaaaaaaaaaaaaaaaaaa';
 const guardHome = 'https://guard-home.test';
 const requesterStamp = { accountId: 'guest', serverId: 'home', machineId: 'machine', installationId: 'installation' };
 afterEach(() => vi.restoreAllMocks());
+
+it.each([
+  { mode: 'e2ee', lent: false },
+  { mode: 'e2ee', lent: true },
+  { mode: 'plain', lent: true },
+] as const)('stops a guest through the exact running Session ($mode, lent sign-in: $lent)', async ({ mode, lent }) => {
+  await withConfiguredDaemonTestHome({ prefix: 'guard-guest-idle-' }, async ({ homeDir }) => {
+    const installation = await readOrCreateInstallationIdentity();
+    const attribution = { ...requesterStamp, installationId: installation.installationId };
+    const installedToken = 'installed-credential';
+    const guestToken = 'lent-guest-sign-in';
+    const token = mode === 'plain' ? guestToken : installedToken;
+    const startToken = 'fixture-signed-start';
+    const { machineId, serverId, installationId, accountId } = attribution;
+    const scopedSessionRequester: NonNullable<TrackedSession['scopedSessionRequester']> = {
+      attribution, homeServerIdentityId: serverId,
+      start: { v: 1, token: startToken, binding: { actionId: 'session.spawn_new', authentication: { kind: 'account', tokenEpoch: 1 },
+        accountEncryptionMode: mode, accountId, custodianAccountId: 'account', restrictedTarget: true,
+        ...(mode === 'e2ee' ? { restrictedSessionSpawnCodec: true, restrictedSpawnBeforeActionSelection: [], ...(lent ? { sealsRequesterSignIn: true } : {}) } : {}),
+        serverIdentityId: serverId, installationId, machineId, requestId: 'guest-start',
+        requestEnvelopeDigest: 'a'.repeat(43), target: { kind: 'machine', machineId } } },
+    };
+    const tracked: TrackedSession = { trackingKey: legacyPidSessionTrackingKey(process.pid), pid: process.pid,
+      startedBy: 'daemon', happySessionId: sessionId, requesterWorkAttributionV1: attribution,
+      ...(mode === 'e2ee' ? { scopedSessionRequester } : {}) };
+    const base = { token, serverHttpBaseUrl: guardHome };
+    const crypto = mode === 'plain' ? { mode } as const : {
+      mode, ctx: { encryptionKey: randomBytes(32), encryptionVariant: 'dataKey' as const },
+    };
+    retainCommittedTrackedSessionRpcContext(tracked, {
+      ...base, sessionId,
+    }, crypto.mode === 'plain' ? { v: 2, encryptionMode: 'plain' } : { v: 2, encryptionMode: 'e2ee',
+      encryptionKeyBase64: crypto.ctx.encryptionKey.toString('base64'), encryptionVariant: crypto.ctx.encryptionVariant });
+    await writeSessionMarker({ trackingKey: tracked.trackingKey, pid: tracked.pid, happySessionId: sessionId, ...(mode === 'e2ee' ? { scopedSessionRequester } : {}),
+      respawn: { version: 1, directory: homeDir, resume: 'native-conversation' } });
+
+    let receipt: LegacyHostSessionSystemRecord | null = null;
+    let hasDraft = true;
+    let workArrivesDuringDraftRead = false;
+    let inputIsActive = false;
+    let runnerEnded = false;
+    const transcript = vi.fn(async () => ({ persisted: true, delivered: true }));
+    function persistReceipt(request: unknown) {
+      receipt = LegacyHostSessionSystemRecordSchema.parse({
+        ...LegacyHostSessionSystemRecordUpsertRequestSchema.parse(request), id: 'guest-receipt', sessionId,
+        createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
+      });
+      return receipt;
+    }
+    const records = createSessionSystemRecordPayloadService({ sessionId, getStoredContentEncryptionContext: () => crypto,
+      fetchSessionSystemRecord: async () => receipt, upsertSessionSystemRecord: async request => { persistReceipt(request); } });
+    const expectSigned = (headers: unknown) => expect(headers).toMatchObject({
+      Authorization: `Bearer ${token}`, ...(mode === 'e2ee' ? { [EXTERNAL_ACTION_EXECUTION_AUTHORIZATION_HEADER]: startToken } : {}),
+    });
+    // Home HTTP and OS peer credentials are the fixture boundaries.
+    vi.spyOn(axios, 'get').mockImplementation(async (url: string, config) => {
+      expectSigned(config?.headers);
+      if (url === `${guardHome}/v2/sessions/${sessionId}`) {
+        expect(runnerEnded).toBe(false);
+        return { status: 200, data: { session: createSessionRecordFixture({
+          id: sessionId, encryptionMode: mode, dataEncryptionKey: null, pendingCount: 0, pendingVersion: 1,
+        }), ...(mode === 'e2ee' ? { accessKey: { machineEnvelope: 'installation-envelope' },
+          restrictedRuntimeAdmission: { v: 1 } } : {}) } };
+      }
+      if (url === guardHome + SESSION_DRAFT_PRESENCE_ROUTE.replace(':sessionId', sessionId)) {
+        if (workArrivesDuringDraftRead) inputIsActive = true;
+        return { status: 200, data: { present: hasDraft } };
+      }
+      if (url === `${guardHome}/v2/sessions/${sessionId}/system-records/record`) {
+        expect(runnerEnded).toBe(true);
+        return { status: 200, data: { record: receipt } };
+      }
+      throw new Error(`Unexpected Home path: ${new URL(url).pathname}`);
+    });
+    vi.spyOn(axios, 'put').mockImplementation(async (url, body, config) => {
+      expectSigned(config?.headers);
+      expect(url).toBe(`${guardHome}/v2/sessions/${sessionId}/system-records`);
+      return { status: 200, data: { record: persistReceipt(body) } };
+    });
+    const manager = new RpcHandlerManager({ scopePrefix: sessionId, encryptionMode: 'plain', logger: () => {} });
+    registerSessionGuardNoticeRpc({ rpcHandlerRegistrar: manager, machineId, agentId: 'test-agent', sessionOnly: true,
+      notify: async () => { throw new Error('Unexpected Account notification'); },
+      session: { sessionId, getMetadataSnapshot: () => createTestMetadata(), checkCurrentPublisherAuthority: async () => !runnerEnded,
+        updateMetadataAsCurrentPublisher: async () => { throw new Error('Unexpected Account metadata mutation'); },
+        getStoredContentEncryptionContext: () => crypto, fetchSessionSystemRecord: async () => receipt,
+        upsertSessionSystemRecord: async request => { persistReceipt(request); }, enqueueAgentMessageCommitted: transcript },
+    });
+    vi.spyOn(processCustody, 'resolveProcessCustodyPeerIdentityExecutable').mockReturnValue('fixture-peer-identity');
+    vi.spyOn(processCustody, 'observeLocalIpcPeerIdentity').mockResolvedValue({ pid: process.pid, uid: process.getuid?.() ?? null });
+    const daemonBirth = await captureProcessBirthWitness(process.pid);
+    if (!daemonBirth) throw new Error('Missing fixture process birth');
+    const retire = await registerLocalSessionRpcTarget({
+      sessionId, credentialToken: token, rpcCalls: false, registerTranscriptSecrets: () => {},
+      handleRequest: async () => { throw new Error('Unexpected general RPC'); },
+      cancelRequest: () => {}, readTrustedCaller: async () => daemonBirth,
+      readLiveWork: async () => ({ session: 'settled', input: inputIsActive ? 'active' : 'settled', agents: 'settled', settledAt: 20, attention: 'settled' }),
+      publishIdleStopNotice: async notice => {
+        const reply: unknown = await manager.invokeLocal(SESSION_RPC_METHODS.SESSION_GUARD_NOTICE, notice);
+        return reply !== null && typeof reply === 'object' && 'ok' in reply && reply.ok === true;
+      },
+    });
+    const lentContext = lent ? { bootstrap: { attribution, credentials: { token: guestToken, encryption: null },
+      accountEncryptionMode: mode, serverHttpBaseUrl: guardHome, getBoundSessionId: () => sessionId, isCurrent: async () => true },
+    } as RequesterSessionRuntimeContext : null;
+    if (lentContext) tracked.requesterSessionRuntimeContext = lentContext;
+    const guard = createGuardSessionAccess({
+      readAccess: () => ({ ...base, credentials: { token: installedToken, encryption: null }, custodianAccountId: 'account', serverId, machineId }),
+      resolveRequesterSessionRuntimeContext: async () => { throw new Error('Unexpected guest sign-in acquisition'); }, releaseRequesterSessionRuntimeContext: async () => {},
+      isTrackedCurrent: candidate => candidate === tracked && !runnerEnded,
+    });
+    try {
+      const eligibility = () => guard.withEligibilityAccess(tracked, access => readCurrentSessionEligibility({ access }));
+      await expect(eligibility()).resolves.toMatchObject({ eligible: false, reasons: [{ kind: 'unsent_draft' }] });
+      hasDraft = false;
+      workArrivesDuringDraftRead = true;
+      await expect(eligibility()).resolves.toMatchObject({ eligible: false, reasons: [{ kind: 'working' }] });
+      workArrivesDuringDraftRead = false;
+      inputIsActive = false;
+      await expect(eligibility()).resolves.toMatchObject({ eligible: true, resumeOptions: { existingSessionId: sessionId, resume: 'native-conversation' } });
+      await expect(guard.sendNotice(tracked, { kind: 'stopped', at: 300_000, rule: 'idle_sessions' })).resolves.toBe(true);
+      expect(transcript).toHaveBeenCalledOnce();
+      const address = { namespace: 'activity', localId: buildSessionStopSystemRecordLocalId({ at: 300_000 }) } as const;
+      await expect(records.read(address)).resolves.toMatchObject({ payload: { status: 'requested' } });
+      runnerEnded = true;
+      await retire();
+      await expect(tracked.guardStopReceipt?.settle('stopped')).resolves.toBeUndefined();
+      await expect(records.read(address)).resolves.toMatchObject({ payload: { status: 'stopped' } });
+    } finally { if (!runnerEnded) await retire(); }
+  });
+});
 
 function deferred() {
   let resolve!: () => void;
@@ -39,7 +181,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function setup(notify: () => Promise<void>, closeRequester?: () => Promise<void>, runnerPid = 123) {
+async function setup(notify: () => Promise<void>, closeRequester?: () => Promise<void>, foreignRunnerPid?: number) {
   const channel = await createRequesterCurrentnessSocketHarness();
   const channelLifetime = new AbortController();
   let current = true;
@@ -93,7 +235,7 @@ async function setup(notify: () => Promise<void>, closeRequester?: () => Promise
       sharedMetadata: { version: homeMetadata.metadataVersion }, agentState: { version: homeMetadata.agentStateVersion } } };
   });
   const manager = new RpcHandlerManager({ scopePrefix: sessionId, encryptionMode: 'plain', logger: () => {} });
-  registerSessionGuardNoticeRpc({ rpcHandlerRegistrar: manager, machineId: 'machine', agentId: 'test-agent', notify,
+  registerSessionGuardNoticeRpc({ rpcHandlerRegistrar: manager, machineId: 'machine', agentId: 'test-agent', notify, sessionOnly: foreignRunnerPid !== undefined,
     session: { sessionId, getMetadataSnapshot: () => metadata,
       checkCurrentPublisherAuthority: async () => current,
       updateMetadataAsCurrentPublisher: async update => { metadata = update(metadata); },
@@ -114,6 +256,7 @@ async function setup(notify: () => Promise<void>, closeRequester?: () => Promise
       void execution.finally(() => pending.delete(execution));
     });
   });
+  const runnerPid = foreignRunnerPid ?? 123;
   const tracked: TrackedSession = { trackingKey: legacyPidSessionTrackingKey(runnerPid), pid: runnerPid, startedBy: 'daemon', happySessionId: sessionId };
   const sessions = new Map([[tracked.trackingKey, tracked]]);
   function makeRequester(close: () => Promise<void>, attribution = requesterStamp, token = 'fixture-guest') {
@@ -129,10 +272,28 @@ async function setup(notify: () => Promise<void>, closeRequester?: () => Promise
     } as unknown as RequesterSessionRuntimeContext;
     return { runtime, withdraw };
   }
-  const originalRequester = closeRequester ? makeRequester(closeRequester) : undefined;
+  const stamp = foreignRunnerPid === undefined ? { ...requesterStamp, accountId: 'account' } : requesterStamp;
+  const originalRequester = closeRequester ? makeRequester(closeRequester, stamp) : undefined;
   if (originalRequester) {
-    tracked.requesterWorkAttributionV1 = requesterStamp;
+    tracked.requesterWorkAttributionV1 = stamp;
     tracked.requesterSessionRuntimeContext = originalRequester.runtime;
+    retainCommittedTrackedSessionRpcContext(tracked, { token: originalRequester.runtime.bootstrap.credentials.token,
+      sessionId, serverHttpBaseUrl: guardHome }, { v: 2, encryptionMode: 'plain' });
+  }
+  let closeLocal = async () => {};
+  if (foreignRunnerPid !== undefined) {
+    vi.spyOn(processCustody, 'resolveProcessCustodyPeerIdentityExecutable').mockReturnValue('fixture-peer-identity');
+    vi.spyOn(processCustody, 'observeLocalIpcPeerIdentity').mockResolvedValue({ pid: process.pid, uid: process.getuid?.() ?? null });
+    const birth = await captureProcessBirthWitness(process.pid);
+    if (!birth) throw new Error('Fixture runner identity missing');
+    closeLocal = await registerLocalSessionRpcTarget({
+      sessionId, credentialToken: 'fixture-guest', rpcCalls: false, handleRequest: async () => null,
+      registerTranscriptSecrets: () => {}, cancelRequest: () => {}, readTrustedCaller: async () => birth,
+      publishIdleStopNotice: async notice => {
+        const response = await manager.invokeLocal(SESSION_RPC_METHODS.SESSION_GUARD_NOTICE, notice);
+        return response !== null && typeof response === 'object' && 'ok' in response && response.ok === true;
+      },
+    });
   }
   let reopenedRequester: RequesterSessionRuntimeContext | undefined;
   const resolveRequester = createRequesterSessionRuntimeContextResolver({
@@ -176,7 +337,12 @@ async function setup(notify: () => Promise<void>, closeRequester?: () => Promise
       }
       return { previous: originalRequester.runtime, replacement };
     },
-    requestGuardStop: (signal: AbortSignal) => guard.sendNotice(tracked, { kind: 'stopped', at: 300_000, rule: 'idle_sessions' }, signal),
+    requestGuardStop: async (signal: AbortSignal) => {
+      // The fixture owns the runner channel in this process and reports the separate child exit below.
+      tracked.sessionRunnerPid = process.pid;
+      try { return await guard.sendNotice(tracked, { kind: 'stopped', at: 300_000, rule: 'idle_sessions' }, signal); }
+      finally { delete tracked.sessionRunnerPid; await closeLocal(); }
+    },
     sendGuardNotice: () => guard.sendNotice(tracked, { kind: 'stopping', stopAt: 300_000, rule: 'idle_sessions' }),
     send: (signal: AbortSignal, timeoutMs?: number | null) => {
       const access = { tracked: { trackingKey: legacyPidSessionTrackingKey(123), pid: 123, startedBy: 'daemon', happySessionId: sessionId },
@@ -186,7 +352,7 @@ async function setup(notify: () => Promise<void>, closeRequester?: () => Promise
       return withTrackedSessionRpc(access, callRpc => requestSessionGuardNotice({ callRpc,
         request: { sessionId, state: { kind: 'stopping', stopAt: 300_000, rule: 'idle_sessions' } } }));
     },
-    close: async () => { channelLifetime.abort(); await Promise.all(pending); await channel.close(); },
+    close: async () => { channelLifetime.abort(); await closeLocal(); await Promise.all(pending); await channel.close(); },
   };
 }
 
@@ -226,10 +392,9 @@ describe('tracked Session Guard notice acknowledgement lifetime', () => {
         await onChildExited(child.pid, { reason: 'process-missing', code: null, signal: null });
         if (mode !== 'outsider') {
           expect(receiptAtResourceRelease).toMatchObject({ t: 'plain', v: { at: 300_000, status: 'stopped' } });
-          const authorization = mode === 'recovered' ? 'Bearer fixture-guest-renewed' : 'Bearer fixture-guest';
-          expect(owner.receiptAuthorization).toEqual([authorization, authorization]);
-          expect([...owner.metadataAuthorization]).toEqual([authorization]);
-          expect(owner.metadata()).toHaveProperty('sessionGuardStateV1.kind', 'stopped');
+          expect(owner.receiptAuthorization).toEqual(['Bearer fixture-guest', 'Bearer fixture-guest']);
+          expect(owner.metadataAuthorization.size).toBe(0);
+          expect(owner.metadata().sessionGuardStateV1).toBeUndefined();
           expect(owner.sessions.has(owner.tracked.trackingKey)).toBe(false);
           await expect(requester.isCurrent()).resolves.toBe(false);
         } else {
@@ -238,7 +403,7 @@ describe('tracked Session Guard notice acknowledgement lifetime', () => {
           expect(owner.receiptAuthorization).toEqual([]);
           expect(owner.metadataAuthorization.size).toBe(0);
           expect(owner.sessions.get(owner.tracked.trackingKey)).toBe(owner.tracked);
-          await expect(owner.tracked.guardStopReceipt?.settle('stopped')).rejects.toThrow('requester_session_not_current');
+          await expect(owner.tracked.guardStopReceipt?.settle('stopped')).rejects.toThrow('guard_stop_receipt_unavailable');
           await requester.dispose();
         }
       } finally { await owner.close(); }
@@ -339,7 +504,7 @@ describe('tracked Session read operations', () => {
       trackingKey: legacyPidSessionTrackingKey(321), pid: 321, startedBy: 'daemon', happySessionId: sessionId,
     };
     retainCommittedTrackedSessionRpcContext(tracked, {
-      token, serverHttpBaseUrl, session: { id: sessionId, share: null, metadataLayoutVersion: 1 },
+      token, serverHttpBaseUrl, sessionId,
     }, { v: 2, encryptionMode: 'plain' });
     const home = vi.spyOn(axios, 'get').mockRejectedValue(new Error('Unexpected Home read'));
     const caller = new AbortController();

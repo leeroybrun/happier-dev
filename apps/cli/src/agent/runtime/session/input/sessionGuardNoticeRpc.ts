@@ -20,6 +20,7 @@ export type SessionGuardNoticeOwner = Readonly<{
     & RuntimeTranscriptProjectionSession;
   machineId: string;
   agentId: string;
+  sessionOnly?: boolean;
   notify: (event: Extract<ActivityNotificationEvent, { topic: 'guard_stop_warning' | 'guard_attention' }>) => Promise<void>;
 }>;
 
@@ -43,6 +44,7 @@ export function registerSessionGuardNoticeRpc(params: SessionGuardNoticeOwner & 
     const request = SessionGuardNoticeRequestV1Schema.safeParse(raw);
     if (!request.success || request.data.sessionId !== session.sessionId) return { ok: false };
     const state = request.data.state;
+    if (params.sessionOnly && (state.kind !== 'stopped' || state.rule !== 'idle_sessions')) return { ok: false };
     let phase = 'publisher_authority';
     const logRefusal = (reason: 'publisher_not_current' | 'machine_unavailable') => {
       logger.debug('[Guard] Session notice refused', { sessionId: session.sessionId, stateKind: state.kind, phase, reason });
@@ -82,6 +84,7 @@ export function registerSessionGuardNoticeRpc(params: SessionGuardNoticeOwner & 
         phase = 'transcript';
         await commitRuntimeSessionEvent({ session, agentId: params.agentId, localId, event });
         if (!await isCurrent()) return { ok: false };
+        if (params.sessionOnly) return { ok: true };
       }
       phase = 'metadata';
       await session.updateMetadataAsCurrentPublisher(metadata => {

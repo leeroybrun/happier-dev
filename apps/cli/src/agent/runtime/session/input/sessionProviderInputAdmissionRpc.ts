@@ -237,6 +237,7 @@ export function registerSessionProviderInputAdmissionRpc<Mode, Message>(params: 
     get session() { return guardNotice.session; },
     machineId: guardNotice.machineId,
     agentId: guardNotice.agentId,
+    sessionOnly: guardNotice.sessionOnly,
     notify: guardNotice.notify,
     rpcHandlerRegistrar: params.rpcHandlerRegistrar,
   });

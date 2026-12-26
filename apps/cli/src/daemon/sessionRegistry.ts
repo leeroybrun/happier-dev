@@ -50,6 +50,7 @@ import { RequesterWorkAttributionStoredReadV1Schema, RequesterWorkAttributionV1S
   type RequesterWorkAttributionV1 } from './lifecycle/requesterWorkAttribution';
 import type { ConnectedServiceMaterializedStateObservationBinding } from './connectedServices/materialization/materializer';
 import { isPidPlaceholderSessionId, parseSessionTrackingKey, type SessionTrackingKey } from './sessions/sessionTrackingKey';
+import type { TrackedSession } from './types';
 
 const ConnectedServiceMaterializedStateObservationBindingSchema = lazyZodSchema(() => z.strictObject({
   agentId: z.string().check(z.minLength(1)),
@@ -234,15 +235,27 @@ function stoppedSessionRecordPath(sessionId: string): string {
   return join(stoppedScopedSessionsDir(), `${createHash('sha256').update(sessionId).digest('hex')}.json`);
 }
 
-function readStoppedScopedSessionFromMarker(marker: StoredDaemonSessionMarker): StoppedScopedSession | null {
-  if (!marker.scopedSessionRequester?.start || !marker.respawn) return null;
+function readSessionRecoveryFromMarker(marker: StoredDaemonSessionMarker) {
+  if (!marker.respawn) return null;
   const conversationId = marker.agentRuntimeDaemonServiceSessionOpenAttestation?.providerSessionId
     ?? marker.respawn.vendorResumeId ?? marker.respawn.resume;
+  return { respawn: writeSessionRunnerRespawnDescriptorForPersistence(marker.respawn), conversationId };
+}
+
+function readStoppedScopedSessionFromMarker(marker: StoredDaemonSessionMarker): StoppedScopedSession | null {
+  const recovery = readSessionRecoveryFromMarker(marker);
+  if (!marker.scopedSessionRequester?.start || !recovery) return null;
   const memberPlacement = projectSessionMemberPlacement(marker);
   return StoppedScopedSessionSchema.parse({ v: 1, sessionId: marker.happySessionId,
     scopedSessionRequester: marker.scopedSessionRequester, ...(memberPlacement ? { memberPlacement } : {}),
-    respawn: writeSessionRunnerRespawnDescriptorForPersistence(marker.respawn), ...(conversationId ? { conversationId } : {}),
+    ...recovery,
     ...(marker.personStoppedAt === undefined ? {} : { personStoppedAt: marker.personStoppedAt }) });
+}
+
+/** Recovery facts for the exact runner, without scanning other Sessions or using an earlier stopped record. */
+export async function readTrackedSessionRecovery(tracked: Pick<TrackedSession, 'trackingKey' | 'happySessionId'>) {
+  const marker = await readSessionMarker(tracked.trackingKey);
+  return marker && marker.happySessionId === tracked.happySessionId ? readSessionRecoveryFromMarker(marker) : null;
 }
 
 async function keepStoppedSessionRecord(marker: StoredDaemonSessionMarker): Promise<void> {

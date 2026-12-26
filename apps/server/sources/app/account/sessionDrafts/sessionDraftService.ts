@@ -303,16 +303,41 @@ export async function tombstoneSessionDraftsForLifecycleInTx(
     return tombstoneSessionDraftsForSessionsInTx(tx, new Map([[params.sessionId, params.accountIds]]));
 }
 
+function sessionBoundDraftKeys(sessionId: string) {
+    const mainKey = sessionDraftPhysicalKey({ kind: "session", sessionId });
+    return [
+        ...(mainKey ? [{ key: mainKey }] : []),
+        { key: { startsWith: sessionDraftPhysicalKeySessionPrefix(sessionId) } },
+    ];
+}
+
+export async function hasSessionBoundDraft(input: Readonly<{
+    accountId: string;
+    sessionId: string;
+    access: { kind: "admitted-runtime" } | { kind: "owner"; authentication: SessionAccessAuthentication };
+}>): Promise<boolean | null> {
+    return await inReadSnapshot(async tx => {
+        if (input.access.kind === "owner") {
+            const readable = await buildSessionDraftReadAccessWhere(tx, input.accountId, input.access.authentication);
+            const session = await tx.session.findFirst({
+                where: { id: input.sessionId, accountId: input.accountId, encryptionMode: "plain", AND: [readable] },
+                select: { id: true },
+            });
+            if (!session) return null;
+        }
+        return (await tx.userKVStore.findFirst({
+            where: { accountId: input.accountId, value: { not: null }, OR: sessionBoundDraftKeys(input.sessionId) },
+            select: { key: true },
+        })) !== null;
+    });
+}
+
 export async function tombstoneSessionDraftsForSessionsInTx(
     tx: Tx,
     accountIdsBySession: ReadonlyMap<string, readonly string[]>,
 ): Promise<boolean> {
     const scopes = [...accountIdsBySession].flatMap(([sessionId, accountIds]) => {
-        const mainKey = sessionDraftPhysicalKey({ kind: "session", sessionId });
-        const keyMatchers = [
-            ...(mainKey ? [{ key: mainKey }] : []),
-            { key: { startsWith: sessionDraftPhysicalKeySessionPrefix(sessionId) } },
-        ];
+        const keyMatchers = sessionBoundDraftKeys(sessionId);
         return portableQueryChunks({
             values: [...new Set(accountIds)], bindingsPerValue: 1, fixedBindings: keyMatchers.length + 2,
         }).map(accountChunk => ({ accountChunk, keyMatchers }));

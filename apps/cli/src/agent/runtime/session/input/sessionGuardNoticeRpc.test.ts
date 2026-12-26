@@ -15,7 +15,7 @@ import type { ActivityNotificationEvent } from '@/notifications/activity/activit
 import { logger } from '@/ui/logger';
 
 function setup(options?: Readonly<{ rejectTranscript?: boolean; retireAfterRecord?: boolean;
-  metadataError?: Error; notificationCatalog?: NotificationChannelCatalogSnapshotV1 }>) {
+  metadataError?: Error; notificationCatalog?: NotificationChannelCatalogSnapshotV1; sessionOnly?: boolean }>) {
   let metadata: Metadata = { path: '', host: '', homeDir: '', happyHomeDir: '', happyLibDir: '', happyToolsDir: '' };
   let current = true;
   const records: unknown[] = [];
@@ -57,6 +57,7 @@ function setup(options?: Readonly<{ rejectTranscript?: boolean; retireAfterRecor
     },
     machineId: 'machine-1',
     agentId: 'test-agent',
+    sessionOnly: options?.sessionOnly,
   };
   registerSessionProviderInputAdmissionRpc({ consumer, guardNotice,
     rpcHandlerRegistrar: { registerHandler: (method, handler) => handlers.set(method, handler) } });
@@ -71,6 +72,14 @@ function setup(options?: Readonly<{ rejectTranscript?: boolean; retireAfterRecor
 }
 
 describe('runner guard notice receipt', () => {
+  it('records an idle stop with only the Session sign-in', async () => {
+    const owner = setup({ sessionOnly: true, metadataError: new Error('Owner metadata unavailable') });
+    await expect(owner.notice({ kind: 'stopped', at: 300_000, rule: 'memory_guard' })).resolves.toEqual({ ok: false });
+    expect(owner.records).toEqual([]);
+    await expect(owner.notice({ kind: 'stopped', at: 300_000, rule: 'idle_sessions' })).resolves.toEqual({ ok: true });
+    expect(owner.records).toMatchObject([{ content: { v: { rule: 'idle_sessions', status: 'requested' } } }]);
+    expect(owner.transcript).toMatchObject([{ data: { sessionStopV1: { rule: 'idle_sessions' } } }]);
+  });
   it('distinguishes notification admission from metadata failures without logging private error contents', async () => {
     const debug = vi.spyOn(logger, 'debug').mockImplementation(() => {});
     try {

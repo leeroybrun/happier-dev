@@ -39,9 +39,8 @@ describe('requester-qualified live Session network observation', () => {
       requesterWorkAttributionV1: attribution };
     let current = true;
     let loseAdmissionDuringRpc = false;
-    const resumableMetadata = { machineId: 'machine', path: '/project', flavor: 'codex', codexSessionId: 'native-bob-session',
+    const metadata = { machineId: 'machine', path: '/project', flavor: 'codex', codexSessionId: 'native-bob-session',
       runtimeDescriptorV1: { v: 1, agentId: 'codex', agent: { backendMode: 'appServer' } } };
-    let metadata: Record<string, unknown> = resumableMetadata;
     const requesterBootstrap: Pick<AdmittedRequesterSessionBootstrap,
       'credentials' | 'attribution' | 'serverHttpBaseUrl' | 'getBoundSessionId' | 'isCurrent'> = {
       credentials: { token: 'bob-ordinary', encryption: null }, attribution,
@@ -97,61 +96,14 @@ describe('requester-qualified live Session network observation', () => {
     expect(rpcTokens).toEqual(['bob-ordinary']);
     expect(reads.mock.calls.every(([url, config]) => String(url).startsWith('https://bob-home.test/')
       && config?.headers?.Authorization === 'Bearer bob-ordinary')).toBe(true);
-    const posts = vi.spyOn(axios, 'post').mockResolvedValue({ data: { items: [{
-      address: { kind: 'session', sessionId }, content: { t: 'encrypted', c: 'opaque' }, revision: 1, createdAt: 1, updatedAt: 30,
-    }] } });
-    expect(await readCurrentSessionEligibility({ access: input })).toMatchObject({ eligible: false, reasons: [{ kind: 'unsent_draft' }] });
-    expect(posts.mock.calls.every(([url, , config]) => String(url).startsWith('https://bob-home.test/')
-      && config?.headers?.Authorization === 'Bearer bob-ordinary')).toBe(true);
-    posts.mockClear();
-    expect(await readCurrentSessionEligibility({ access: { ...input, requesterBootstrap: undefined } }))
-      .toMatchObject({ eligible: false });
-    expect(posts).not.toHaveBeenCalled();
-    posts.mockResolvedValue({ data: { items: [] } });
-    metadata = resumableMetadata;
-    expect(await readCurrentSessionEligibility({ access: input }))
-      .toMatchObject({ eligible: true, resumeOptions: { existingSessionId: sessionId, directory: '/project' } });
-    posts.mockImplementationOnce(async () => {
-      queue.pushImmediate('input received during draft read', 'mode');
-      return { data: { items: [] } };
-    });
-    expect(await readCurrentSessionEligibility({ access: input }))
-      .toMatchObject({ eligible: false, reasons: expect.arrayContaining([{ kind: 'working' }]) });
-    queue.discardMatching(() => true);
-    metadata = { machineId: 'machine', path: '/project' };
-    expect(await readCurrentSessionEligibility({ access: input }))
-      .toMatchObject({ eligible: false, reasons: expect.arrayContaining([{ kind: 'not_resumable' }]) });
     queue.pushImmediate('private input', 'mode');
     expect(await source.read()).toMatchObject({ coverage: 'complete', items: [
       { category: 'session', state: 'settled' }, { category: 'input', state: 'active' },
       { category: 'agents', state: 'settled' }, { category: 'attention', state: 'settled' },
     ] });
     queue.discardMatching(() => true);
-    metadata = resumableMetadata;
-    const ownInventory = await source.read();
-    const inventory = { coverage: 'unknown' as const, items: [...ownInventory.items,
-      { category: 'session' as const, ownerRef: {}, attribution: { kind: 'unknown' as const }, state: 'unknown' as const }] };
-    const beforeDecision = rpcTokens.length;
-    expect(await readCurrentSessionEligibility({ access: input, inventory })).toMatchObject({ eligible: true });
-    // The first facts already came from this exact admitted Session. The final
-    // post-draft RPC remains fresh; repeating the preliminary RPC adds another
-    // full requester proof without protecting a distinct decision boundary.
-    expect(rpcTokens.length - beforeDecision).toBe(1);
-    posts.mockImplementationOnce(async () => {
-      queue.pushImmediate('new input after the supplied settled observation', 'mode');
-      return { data: { items: [] } };
-    });
-    expect(await readCurrentSessionEligibility({ access: input, inventory }))
-      .toMatchObject({ eligible: false, reasons: expect.arrayContaining([{ kind: 'working' }]) });
-    queue.discardMatching(() => true);
-    const beforeIncomplete = rpcTokens.length;
-    expect(await readCurrentSessionEligibility({ access: input,
-      inventory: { ...inventory, items: inventory.items.filter(item => item.category !== 'attention') } }))
-      .toMatchObject({ eligible: true });
-    expect(rpcTokens.length - beforeIncomplete).toBe(2);
     loseAdmissionDuringRpc = true;
-    expect(await readCurrentSessionEligibility({ access: input, inventory })).toMatchObject({ eligible: true });
-    expect(await readCurrentSessionEligibility({ access: input, inventory })).toMatchObject({ eligible: false });
+    expect(await source.read()).toMatchObject({ coverage: 'complete' });
     expect(await source.read()).toMatchObject({ coverage: 'unknown', items: [
       { category: 'session', state: 'unknown' }, { category: 'input', state: 'unknown' },
       { category: 'agents', state: 'unknown' }, { category: 'attention', state: 'unknown' },

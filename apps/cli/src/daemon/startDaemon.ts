@@ -3417,7 +3417,8 @@ export async function startDaemon(
     });
     sessionActivityOwner = sessionLiveWorkProducer;
     sessionActivity.notifyChanged();
-    const { withAccess: withGuardAccess, sendNotice: sendGuardSessionNotice } = createGuardSessionAccess({
+    const { withAccess: withGuardAccess, withEligibilityAccess: withGuardEligibilityAccess,
+      sendNotice: sendGuardSessionNotice } = createGuardSessionAccess({
       readAccess: () => ({ credentials, custodianAccountId: externalActionAccountId,
         retainedRecordSignal: homeTransportCancellation.signal,
         serverId: requesterRuntimeServerId, machineId, serverHttpBaseUrl: readRequesterRuntimeServerHttpBaseUrl() }),
@@ -3439,14 +3440,14 @@ export async function startDaemon(
     const stopGuardSessionRunner = createGuardSessionRunnerStop(computerStop);
     const stopRestartedSession = createComputerSessionStop(computerStop);
     const readGuardEligibility = async (tracked: TrackedSession, signal?: AbortSignal) =>
-      withGuardAccess(tracked, access => readCurrentSessionEligibility({ access }), signal);
+      withGuardEligibilityAccess(tracked, access => readCurrentSessionEligibility({ access }), signal);
     const guardFacts = createReadGuardFacts({ ...guardSources,
       ...(process.platform === 'linux' ? { readSessionPss: createLinuxPssReader({ readFile: readLinuxProcFile }) } : {}),
       trackedSessions: () => trackedSessionsByKey.values(),
       readInventory: scope => managedActivity.read(scope),
       readSessionEligibility: async (tracked, inventory, signal) =>
         // Every potential candidate and every viewer needs current Session record facts (resume id, Pending).
-        withGuardAccess(tracked, access => readCurrentSessionEligibility({ access, inventory }), signal),
+        withGuardEligibilityAccess(tracked, access => readCurrentSessionEligibility({ access, inventory }), signal),
     });
     const readGuardPolicy = () => readAdmittedDaemonGuardPolicy(machineResourcesPolicy?.read());
     const recordGuardSessionReplacement = async (previous: TrackedSession) => {

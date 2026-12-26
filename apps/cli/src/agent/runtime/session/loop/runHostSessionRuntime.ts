@@ -2936,6 +2936,8 @@ async function runHostedSessionRuntime(
     get session() { return currentLifecycleSession; },
     machineId,
     agentId: config.agentMessageType,
+    sessionOnly: runtimeAuthority.scope === 'session'
+      || protectedRequesterLaunch?.projection.sessionId === currentLifecycleSession.sessionId,
     notify: async event => {
       const operationContext = readSessionOpenAccountOperation();
       if (!operationContext || runtimeAuthority.scope !== 'account') throw new Error('Guard notification Account scope is unavailable');

@@ -13,7 +13,6 @@ import { createSessionSystemRecordPayloadService } from '@/session/systemRecords
 import { fetchSessionSystemRecord, upsertSessionSystemRecord } from '@/session/transport/http/sessionSystemRecordsHttp';
 import { decodeBase64 } from '@/api/encryption';
 import type { SessionAttachFilePayload } from '@/agent/runtime/sessionAttachPayload';
-import type { AdmittedSessionOwnerRead } from '@/daemon/agentIsolation/agentIsolationAccountCustody';
 
 type ResolvedSessionTransport = Extract<Awaited<ReturnType<typeof resolveSessionTransportContext>>, { ok: true }>;
 type SessionRpcEncryption = Readonly<{ mode: 'plain' } | { mode: 'e2ee'; ctx: Extract<ResolvedSessionTransport, { mode: 'e2ee' }>['ctx'] }>;
@@ -58,7 +57,7 @@ const retainedRpcEncryption = new WeakMap<TrackedSession, Readonly<{
 /** A new tracked runner already has exact RPC material from its admitted create reply. */
 export function retainCommittedTrackedSessionRpcContext(
   tracked: TrackedSession,
-  owner: AdmittedSessionOwnerRead,
+  owner: Readonly<{ sessionId: string; token: string; serverHttpBaseUrl: string }>,
   attach: SessionAttachFilePayload,
 ): void {
   const encryption: SessionRpcEncryption = attach.encryptionMode === 'plain' ? { mode: 'plain' } : {
@@ -66,9 +65,19 @@ export function retainCommittedTrackedSessionRpcContext(
     ctx: { encryptionKey: decodeBase64(attach.encryptionKeyBase64), encryptionVariant: attach.encryptionVariant },
   };
   retainedRpcEncryption.set(tracked, {
-    sessionId: owner.session.id, token: owner.token, serverHttpBaseUrl: owner.serverHttpBaseUrl,
+    sessionId: owner.sessionId, token: owner.token, serverHttpBaseUrl: owner.serverHttpBaseUrl,
     encryption: Promise.resolve(encryption),
   });
+}
+
+/** The live runner's exact admitted material, with no Account-envelope recovery. */
+export async function readRetainedTrackedSessionRpcContext(input: Readonly<{
+  tracked: TrackedSession; sessionId: string; token: string; serverHttpBaseUrl: string; signal?: AbortSignal;
+}>): Promise<SessionRpcEncryption | null> {
+  const held = retainedRpcEncryption.get(input.tracked);
+  if (!held || held.sessionId !== input.sessionId || held.token !== input.token
+    || held.serverHttpBaseUrl !== input.serverHttpBaseUrl) return null;
+  return await raceWithAbort(held.encryption, input.signal);
 }
 
 type AdmittedTrackedSession = Readonly<{
@@ -87,7 +96,7 @@ export function isCustodianTrackedSession(input: Pick<TrackedSessionRpcInput,
     && stamp.serverId === input.serverId && stamp.machineId === input.machineId);
 }
 
-async function runAdmittedTrackedSession<T>(input: TrackedSessionRpcInput,
+export async function runAdmittedTrackedSession<T>(input: TrackedSessionRpcInput,
   run: (admitted: AdmittedTrackedSession) => Promise<T | null>): Promise<T | null> {
   const sessionId = input.tracked.happySessionId;
   if (!sessionId || isPidPlaceholderSessionId(sessionId)) return null;
@@ -188,8 +197,11 @@ export async function withTrackedSessionRpcContext<T>(input: TrackedSessionRpcIn
         idOrPrefix: admitted.sessionId, exact: true, ...(input.usage ? { usage: input.usage } : {}) })
         .then(transport => !transport.ok || transport.sessionId !== admitted.sessionId ? null
           : transport.mode === 'plain' ? { mode: 'plain' } : { mode: 'e2ee', ctx: transport.ctx });
-      retainedRpcEncryption.set(input.tracked, { sessionId: admitted.sessionId, token: admitted.credentials.token,
-        serverHttpBaseUrl: admitted.serverHttpBaseUrl, encryption });
+      // A guest's separately lent bearer must never displace the signed runner's admission.
+      if (!held || !input.tracked.scopedSessionRequester?.start) {
+        retainedRpcEncryption.set(input.tracked, { sessionId: admitted.sessionId, token: admitted.credentials.token,
+          serverHttpBaseUrl: admitted.serverHttpBaseUrl, encryption });
+      }
     }
     const entry = encryption;
     const drop = () => { if (retainedRpcEncryption.get(input.tracked)?.encryption === entry) retainedRpcEncryption.delete(input.tracked); };

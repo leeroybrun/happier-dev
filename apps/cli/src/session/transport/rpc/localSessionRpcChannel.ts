@@ -1,6 +1,7 @@
 import { RENEWED_ACCESS_TOKEN_AUTH_GENERATION } from '@/session/runtime/control/credentialRenewal';
 import { ProtectedSessionLiveSettingsSchema, type SessionHostRequesterSettings } from '@/agent/runtime/lifecycle/sessionHostRequesterSettings';
 import type { FeaturesResponse } from '@happier-dev/protocol';
+import { SessionGuardNoticeRequestV1Schema, type SessionGuardNoticeRequestV1 } from '@happier-dev/protocol/machines/guard/sessionGuardStateV1';
 import { isReviewNewRoundRunActionV1 } from '@happier-dev/protocol/actions/actionIds';
 import { readRecord } from '@happier-dev/protocol/inputs/inputRecords';
 import { FeaturesResponseSchema } from '@happier-dev/protocol/features/payload/featuresResponseSchema';
@@ -69,6 +70,7 @@ const CAPABILITY_NOTICE_PATH = '/v1/session-rpc/capability-notice';
 const LIVE_WORK_PATH = '/v1/session-rpc/live-work';
 /** Why the daemon is about to stop this Session's own runner process: a signal can't carry it. */
 const STOP_REASON_PATH = '/v1/session-rpc/stop-reason';
+const IDLE_SESSION_STOP_NOTICE_PATH = '/v1/session-rpc/idle-stop-notice';
 /** Ordinary Session RPC fields, including Home request diagnostics discarded on this hop. */
 const LOCAL_PACKET_FIELDS: ReadonlySet<string> = new Set([
   'method', 'params', 'requestId', 'traceId', 'requestOrigin', 'timeoutMs', 'waitForResultOnCancel', 'authorization',
@@ -123,6 +125,7 @@ export type LocalSessionRpcTarget = Readonly<{
   readLiveWork?: () => Promise<SessionInputLiveWork | null>;
   /** Keeps why the daemon's following signal ends this Session; it starts nothing. */
   keepStopReason?: (reason: SessionLifecycleStateReason | null, stoppedByPerson: boolean) => void;
+  publishIdleStopNotice?: (request: SessionGuardNoticeRequestV1) => Promise<boolean>;
   /**
    * False when this runtime writes the Session's transcript but its Session RPC must keep the
    * server admission (another person's runtime of a shared Session). Restricted credential kinds
@@ -341,7 +344,7 @@ async function handleIngressRequest(current: Ingress, request: IncomingMessage, 
   }
   if (request.method !== 'POST' || (request.url !== CALL_PATH && request.url !== CANCEL_PATH
     && request.url !== TRANSCRIPT_SECRETS_PATH && request.url !== CAPABILITY_NOTICE_PATH && request.url !== LIVE_WORK_PATH
-    && request.url !== STOP_REASON_PATH)) {
+    && request.url !== STOP_REASON_PATH && request.url !== IDLE_SESSION_STOP_NOTICE_PATH)) {
     reply(response, 404, { error: 'Not found', errorCode: 'local_session_unavailable' });
     return;
   }
@@ -426,6 +429,25 @@ async function handleIngressRequest(current: Ingress, request: IncomingMessage, 
     }
     registered.target.keepStopReason(parsed.success ? parsed.data : null, stoppedByPerson === true);
     reply(response, 200, { ok: true });
+    return;
+  }
+  if (request.url === IDLE_SESSION_STOP_NOTICE_PATH) {
+    const notice = SessionGuardNoticeRequestV1Schema.safeParse(body);
+    if (!notice.success || notice.data.state.kind !== 'stopped' || notice.data.state.rule !== 'idle_sessions') {
+      reply(response, 400, { error: 'Invalid idle stop notice', errorCode: 'RPC_FORBIDDEN' });
+      return;
+    }
+    const registered = current.targets.get(notice.data.sessionId);
+    if (!registered?.target.publishIdleStopNotice) {
+      reply(response, 404, { error: 'Session is not hosted on this local channel', errorCode: 'local_session_unavailable' });
+      return;
+    }
+    if (!await isTrustedCaller(registered.target, request)) {
+      reply(response, 403, { error: 'Only the daemon of this host may call it', errorCode: LOCAL_SESSION_PEER_REFUSED });
+      return;
+    }
+    const ok = await registered.target.publishIdleStopNotice(notice.data);
+    reply(response, ok ? 200 : 503, { ok });
     return;
   }
   if (request.url === CANCEL_PATH) {
@@ -848,6 +870,17 @@ export async function handOverLocalSessionStopReason(input: Readonly<{
   if (!descriptor || descriptor.pid !== input.expectedHostPid) return false;
   const response = await postJson(descriptor, STOP_REASON_PATH,
     { sessionId: input.sessionId, reason: input.reason, stoppedByPerson: input.stoppedByPerson }, input.signal).catch(() => null);
+  return response?.status === 200;
+}
+
+export async function publishLocalIdleSessionStopNotice(input: Readonly<{
+  notice: SessionGuardNoticeRequestV1;
+  expectedHostPid: number;
+  signal?: AbortSignal;
+}>): Promise<boolean> {
+  const descriptor = readDescriptor(input.notice.sessionId);
+  if (!descriptor || descriptor.pid !== input.expectedHostPid) return false;
+  const response = await postJson(descriptor, IDLE_SESSION_STOP_NOTICE_PATH, input.notice, input.signal).catch(() => null);
   return response?.status === 200;
 }
 

@@ -2436,11 +2436,14 @@ export async function executeSpawnSessionRequest(
                             { token: params.credentials.token, serverHttpBaseUrl: resolveServerHttpBaseUrl(),
                                 sessionId: committedLaunchSession.sessionId },
                         );
-                        if (trackedSession.committedLaunchOwnerRead) {
-                            retainCommittedTrackedSessionRpcContext(
-                                trackedSession, trackedSession.committedLaunchOwnerRead, committedLaunchSession.attachPayload,
-                            );
-                        }
+                    }
+                    if (launchExistingSessionId && launchSessionAttachPayload && (scopedSessionRequester?.start
+                        || protectedRuntime?.bootstrap.accountEncryptionMode === 'plain' || trackedSession.committedLaunchOwnerRead)) {
+                        retainCommittedTrackedSessionRpcContext(trackedSession, {
+                            sessionId: launchExistingSessionId,
+                            token: params.credentials.token,
+                            serverHttpBaseUrl: resolveServerHttpBaseUrl(),
+                        }, launchSessionAttachPayload);
                     }
                     // This is the runtime's admitted Account and OS placement, not a
                     // Session metadata or a later Action caller's path selection.

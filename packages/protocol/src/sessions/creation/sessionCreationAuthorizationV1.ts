@@ -63,6 +63,7 @@ export const RESTRICTED_SESSION_RUNTIME_CALLS_V1 = [
   { method: 'GET', route: '/v1/sessions/:sessionId/messages' },
   { method: 'GET', route: '/v1/sessions/:sessionId/turns' },
   { method: 'GET', route: '/v2/sessions/:sessionId/pending' },
+  { method: 'GET', route: '/v2/sessions/:sessionId/draft-presence' },
   { method: 'GET', route: '/v2/sessions/:sessionId/execution-runs/:runId/pending' },
   { method: 'GET', route: '/v2/sessions/:sessionId/messages/reply-capability' },
   { method: 'GET', route: '/v2/sessions/:sessionId/messages/by-local-id/:localId/reply', enrolledStepInput: true },

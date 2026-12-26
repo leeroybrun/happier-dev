@@ -108,6 +108,9 @@ export function isSessionDraftAddressV1(address: SessionDraftAddressV2): address
 
 const NEW_DISCUSSION_SEGMENT = 'new-discussion';
 
+export const SESSION_DRAFT_PRESENCE_ROUTE = '/v2/sessions/:sessionId/draft-presence';
+export const SessionDraftPresenceResponseSchema = z.strictObject({ present: z.boolean() });
+
 export function canonicalSessionDraftAddressV2(address: SessionDraftAddressV2): string {
   if (isSessionDraftAddressV1(address)) return canonicalSessionDraftAddressV1(address);
   if (address.kind === 'projectOpen') return `project-open/${address.draftId}`;

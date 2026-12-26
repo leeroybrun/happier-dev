@@ -1,11 +1,12 @@
 import { AccountScopedWritePolicyChangedResponseSchema } from '@happier-dev/protocol/account/encryptionMode';
 import { z } from 'zod/mini';
+import { SESSION_DRAFT_PRESENCE_ROUTE, SessionDraftPresenceResponseSchema } from '@happier-dev/protocol/drafts/sessionDraftsV2';
 import { SESSION_DRAFT_ROUTE_LIST, SESSION_DRAFT_ROUTE_MUTATE, SESSION_DRAFT_ROUTE_READ, SessionDraftListRequestV1Schema, SessionDraftListResponseV1Schema, SessionDraftMutateRequestV1Schema, SessionDraftMutateResponseV1Schema, SessionDraftReadRequestV1Schema, SessionDraftReadResponseV1Schema, SessionDraftRouteErrorResponseV1Schema } from '@happier-dev/protocol/drafts/sessionDrafts';
 import { SESSION_DRAFT_V2_ROUTE_LIST, SESSION_DRAFT_V2_ROUTE_MUTATE, SESSION_DRAFT_V2_ROUTE_READ, SessionDraftListRequestV2Schema, SessionDraftListResponseV2Schema, SessionDraftMutateRequestV2Schema, SessionDraftMutateResponseV2Schema, SessionDraftReadRequestV2Schema, SessionDraftReadResponseV2Schema, SessionDraftEpochUnavailableResponseV2Schema } from '@happier-dev/protocol/drafts/sessionDraftsV2';
 
 import { type Fastify } from "@/app/api/types";
 
-import { listSessionDrafts, mutateSessionDraft, readSessionDraft } from "./sessionDraftService";
+import { hasSessionBoundDraft, listSessionDrafts, mutateSessionDraft, readSessionDraft } from "./sessionDraftService";
 import { readSessionAccessAuthenticationFromRequest } from "@/app/session/access/sessionAccessAuthentication";
 
 type MutationResult = Awaited<ReturnType<typeof mutateSessionDraft>>;
@@ -43,6 +44,22 @@ function mutationFailure(result: MutationFailureResult): MutationFailure {
  * through a V1 response.
  */
 export function registerSessionDraftRoutes(app: Fastify): void {
+    app.get(SESSION_DRAFT_PRESENCE_ROUTE, {
+        preHandler: app.authenticate,
+        schema: {
+            params: z.object({ sessionId: z.string() }),
+            response: { 200: SessionDraftPresenceResponseSchema },
+        },
+    }, async (request, reply) => {
+        const present = await hasSessionBoundDraft({
+            accountId: request.userId, sessionId: request.params.sessionId,
+            access: request.restrictedMachineSessionAdmission?.kind === "runtime-call" ? { kind: "admitted-runtime" }
+                : { kind: "owner", authentication: readSessionAccessAuthenticationFromRequest(request) },
+        });
+        if (present === null) return reply.code(403).send({ error: "credential_scope_denied" });
+        return reply.send({ present });
+    });
+
     app.post(SESSION_DRAFT_ROUTE_READ, {
         preHandler: app.authenticate,
         schema: {

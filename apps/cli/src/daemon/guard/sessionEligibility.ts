@@ -5,7 +5,7 @@ import { buildInactiveSessionResumeSpawnOptions, type BuildInactiveSessionResume
 import type { SessionDraftPresence } from '@/session/drafts/readSessionDraftPresence';
 import type { SpawnSessionOptions } from '@/session/shared/spawnSessionContract';
 import { readSessionDraftPresence } from '@/session/drafts/readSessionDraftPresence';
-import { withTrackedSessionRpc } from '../sessionEncryption/withTrackedSessionRpc';
+import { isCustodianTrackedSession, withTrackedSessionRpc } from '../sessionEncryption/withTrackedSessionRpc';
 import { tryDecryptSessionOwnerMetadataView } from '@/session/transport/encryption/sessionEncryptionContext';
 import { createSessionLiveWorkProducer } from '../lifecycle/sessionLiveWorkProducer';
 import { requestSessionInputLiveWork } from '@/agent/runtime/session/input/sessionProviderInputAdmissionRpc';
@@ -28,7 +28,7 @@ export type SessionEligibilityReason = Readonly<{
   count?: number;
 }>;
 export type SessionEligibility = Readonly<
-  | { eligible: true; settledAt: number; resumeOptions: SpawnSessionOptions }
+  | { eligible: true; settledAt: number; resumeOptions: SpawnSessionOptions; idleOnly?: true }
   | { eligible: false; reasons: readonly SessionEligibilityReason[] }
 >;
 
@@ -71,7 +71,40 @@ export async function readCurrentSessionEligibility(input: Readonly<{
   inventory?: LiveWorkInventoryV1;
 }>): Promise<SessionEligibility> {
   const unavailable = { eligible: false, reasons: [{ kind: 'not_resumable' }] } as const;
+  const { access } = input;
+  const { tracked } = access;
+  const observed = observedSessionActivity(input.inventory?.items.filter(item => item.ownerRef === tracked));
   try {
+    if (!isCustodianTrackedSession(access)) {
+      const { openGuestGuardSession } = await import('./scopedSessionAccess');
+      const guest = await openGuestGuardSession(access);
+      if (!guest) return unavailable;
+      const { sessionId } = guest;
+      const { readLocalSessionLiveWork } = await import('@/session/transport/rpc/localSessionRpcChannel');
+      const readActivity = createSessionLiveWorkProducer({
+        readSessions: () => access.isTrackedCurrent() ? [tracked] : [],
+        readActivity: async () => await readLocalSessionLiveWork({
+          sessionId, expectedHostPid: tracked.sessionRunnerPid ?? tracked.pid, signal: access.signal,
+        }) ?? { session: 'unknown', input: 'unknown' },
+      }).read;
+      const inventory = observed ?? await readActivity();
+      const activity = readSessionActivityEligibility(tracked, inventory);
+      if (!activity.eligible) return activity;
+      const { readTrackedSessionRecovery } = await import('../sessionRegistry');
+      const recovery = await readTrackedSessionRecovery(tracked);
+      if (!recovery?.conversationId) return unavailable;
+      const session = await guest.readSession();
+      if (!session || session.id !== sessionId || !access.isTrackedCurrent()) return unavailable;
+      const pending = readKnownPendingQueueState(session);
+      if (!pending) return { eligible: false, reasons: [{ kind: 'activity_unknown' }] };
+      if (pending.pendingCount > 0) return { eligible: false, reasons: [{ kind: 'working' }] };
+      const draft = await guest.readDraft();
+      const { buildSpawnSessionOptionsFromRespawnDescriptorV1 } = await import('../processSupervision/sessionRunnerRespawnDescriptor');
+      const result = await evaluateSessionEligibility({ tracked, inventory: await readActivity(), draft,
+        resume: { sessionId, options: { ...buildSpawnSessionOptionsFromRespawnDescriptorV1(recovery.respawn),
+          existingSessionId: sessionId, resume: recovery.conversationId } } });
+      return result.eligible ? { ...result, idleOnly: true } : result;
+    }
     return await withTrackedSessionRpc(input.access, async (callRpc, access) => {
       // This stop concerns one runner. Unavailable Sync/Service/other-Session
       // coverage cannot replace its own fresh input, subagent and attention facts.
@@ -98,7 +131,6 @@ export async function readCurrentSessionEligibility(input: Readonly<{
           credentials: access.credentials, signal: input.access.signal, operationContext,
         });
       };
-      const observed = observedSessionActivity(input.inventory?.items.filter(item => item.ownerRef === input.access.tracked));
       const preliminary = await evaluateSessionEligibility({ tracked: input.access.tracked,
         inventory: observed ?? await activity.read(), resume, draft: { status: 'absent' }, readAcpCatalogSnapshot });
       if (!preliminary.eligible) return preliminary;
@@ -115,8 +147,8 @@ export async function readCurrentSessionEligibility(input: Readonly<{
 export async function evaluateSessionEligibility(input: Readonly<{
   tracked: TrackedSession;
   inventory: LiveWorkInventoryV1;
-  draft: SessionDraftPresence;
-  resume: BuildInactiveSessionResumeSpawnOptionsParams;
+  draft: SessionDraftPresence | Readonly<{ status: 'present' }>;
+  resume: BuildInactiveSessionResumeSpawnOptionsParams | Readonly<{ sessionId: string; options: SpawnSessionOptions }>;
   readAcpCatalogSnapshot?(): Promise<AcpCatalogSnapshotV1>;
 }>): Promise<SessionEligibility> {
   const { tracked, inventory, draft } = input;
@@ -131,7 +163,9 @@ export async function evaluateSessionEligibility(input: Readonly<{
   if (draft.status === 'present') add({ kind: 'unsent_draft' });
   else if (draft.status === 'unknown') add({ kind: 'draft_unknown' });
   let resumeOptions: SpawnSessionOptions | null = null;
-  if (tracked.happySessionId === input.resume.sessionId) {
+  if (tracked.happySessionId === input.resume.sessionId && 'options' in input.resume) {
+    resumeOptions = input.resume.options;
+  } else if (tracked.happySessionId === input.resume.sessionId && 'metadata' in input.resume) {
     try {
       resumeOptions = buildInactiveSessionResumeSpawnOptions(input.resume);
       if (resumeOptions) {

@@ -2951,6 +2951,12 @@ transcript message. The exact runner's exit owner settles the same record to
 stopped before retiring its requester resources; rejected eligibility and native
 stop failures settle it to cancelled or failed. Publication uses that runner's
 admitted requester Session record port, bound to its Home and current authority.
+On a shared computer, idle-stop eligibility uses the running Session's retained
+access. For a Session-only sign-in, Home checks its existing signed Session
+admission and returns only whether the Session has a draft. The local runner
+publishes stop intent, and the exit owner settles the same receipt through that
+admitted access. A plain Session can use its retained owner sign-in. These paths
+use the Session's admitted content mode and require no guest Account key.
 Failed exit publication retains the existing exit custody for retry. The mounted
 transcript marker observes the current record through the Session record repository;
 pre-stop intent never proves exit or freed memory. Stored record reads tolerate

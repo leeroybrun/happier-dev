@@ -298,6 +298,7 @@ export async function upsertSessionSystemRecord(params: Readonly<{
   localId: string;
   content: LegacyHostSessionSystemRecordUpsertRequest['content'];
   signal?: AbortSignal;
+  authorizationHeaders?: Readonly<Record<string, string>>;
 }>): Promise<LegacyHostSessionSystemRecord> {
   const serverUrl = resolveServerHttpBaseUrl();
   const encodedSessionId = encodeSessionIdPathSegment(params.sessionId);
@@ -308,7 +309,8 @@ export async function upsertSessionSystemRecord(params: Readonly<{
     localId: params.localId,
     content: params.content,
   }, {
-    headers: buildHeaders(params.token),
+    headers: buildHeaders(params.token, undefined, params.authorizationHeaders),
+    ...(params.authorizationHeaders ? { maxRedirects: 0 } : {}),
     timeout: configuration.sessionControlHttpTimeoutMs,
     validateStatus: () => true,
     ...(params.signal ? { signal: params.signal } : {}),
@@ -385,12 +387,16 @@ export async function fetchSessionSystemRecord(params: Readonly<{
   sessionId: string;
   namespace: LegacyHostSessionSystemRecordLookupQuery['namespace'];
   localId: string;
+  signal?: AbortSignal;
+  authorizationHeaders?: Readonly<Record<string, string>>;
 }>): Promise<LegacyHostSessionSystemRecord | null> {
   const serverUrl = resolveServerHttpBaseUrl();
   const encodedSessionId = encodeSessionIdPathSegment(params.sessionId);
   const route = `/v2/sessions/${params.sessionId}/system-records/record`;
   const response = await axios.get(`${serverUrl}/v2/sessions/${encodedSessionId}/system-records/record`, {
-    headers: buildHeaders(params.token),
+    headers: buildHeaders(params.token, undefined, params.authorizationHeaders),
+    ...(params.authorizationHeaders ? { maxRedirects: 0 } : {}),
+    ...(params.signal ? { signal: params.signal } : {}),
     params: { namespace: params.namespace, localId: params.localId },
     timeout: configuration.sessionControlHttpTimeoutMs,
     validateStatus: () => true,
