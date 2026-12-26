@@ -427,7 +427,7 @@ describe('disconnecting this computer from a removed Home (R15)', () => {
       }
       const readServices = async () => (await discoverHappierServices({ platform: 'win32', roots: [{ path: join(root, 'services'), scope: 'user' }], commands: { run: ({ cmd, args }) => {
         if (cmd === 'powershell.exe' && args.some((arg) => arg.includes('.GetFolder("\\Happier")'))) return JSON.stringify(['\\Happier\\' + label]);
-        if (args.includes('/XML')) return `<Task><Arguments>-File "${path}"</Arguments></Task>`;
+        if (args.includes('/XML')) return `<Task><Actions><Exec><Command>powershell.exe</Command><Arguments>-File "${path}"</Arguments></Exec></Actions></Task>`;
         return `TaskName: \\Happier\\${label}\r\nStatus: Ready\r\n`;
       } } })).services;
       const { executor, calls } = createExecutor(serverList('cloud', [{ id: 'company.profile', serverUrl: target.serverUrl }]));

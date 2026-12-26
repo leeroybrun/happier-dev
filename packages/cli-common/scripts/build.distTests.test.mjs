@@ -18,6 +18,7 @@ it('builds production dist unchanged when test-only dependencies are unavailable
     }));
     writeFileSync(join(packageDir, 'src/index.ts'), 'export const value = 42;\n');
     const build = () => buildPackageDistAtomically({ packageDir, packageJson,
+      lockPath: join(packageDir, '.dist-build.lock'),
       // Real compiler/process boundary; bypass only the outer worker indirection.
       runCommandImpl: spawnSync,
       env: { ...process.env, HAPPIER_WORKSPACE_BUILD_MODE: 'strict' },
