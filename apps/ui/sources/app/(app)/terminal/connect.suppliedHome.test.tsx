@@ -926,7 +926,7 @@ it('retries opening the approved Home without answering the terminal again', asy
     const { TerminalConnectRouteBody } = await import('@/components/terminalConnect/TerminalConnectRouteBody');
     const keys = tweetnacl.box.keyPair.fromSecretKey(new Uint8Array(32).fill(7));
     const request = { ...terminalRequest(targetUrl, descriptor.homeServerIdentityId), homeConnectionDescriptor: descriptor,
-        publicKeyB64Url: encodeBase64(keys.publicKey, 'base64url'), supportsTokenOnly: true };
+        publicKeyB64Url: encodeBase64(keys.publicKey, 'base64url'), supportsTokenOnly: true as const };
     const admission: AdmittedTerminalConnect = { kind: 'ready', request, admittedRequest: {}, serverUrl: targetUrl };
     const screen = await renderScreen(<InjectedAuthProvider credentials={focusedCredentials}>
         <TerminalConnectRouteBody request={request} initialPresentation={admission} />

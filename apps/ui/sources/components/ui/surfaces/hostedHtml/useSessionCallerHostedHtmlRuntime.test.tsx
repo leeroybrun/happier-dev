@@ -178,7 +178,7 @@ describe('useSessionCallerHostedHtmlRuntime', () => {
         storage.setState(state => ({
             settingsScope: scope,
             settings: { ...state.settings, actionsSettingsV1: { v: 1, actions: {
-                [actionKey]: { disabledSurfaces: ['ui'] },
+                [actionKey]: { disabledSurfaces: ['ui' as const] },
             } } },
         }));
         const hook = await renderHook(() => useSessionCallerHostedHtmlRuntime(scope.serverId, 'session-a', runtime));
