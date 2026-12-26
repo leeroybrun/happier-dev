@@ -3200,6 +3200,7 @@ export const PLUGIN_UI_HOST_PROVIDED_PROTOCOL_SPECIFIERS: readonly string[] = Ob
     '@happier-dev/protocol/sessions/organization/attentionAction',
     '@happier-dev/protocol/sessions/organization/attentionActionIdsV1',
     '@happier-dev/protocol/sessions/organization/batch',
+    '@happier-dev/protocol/sessions/organization/batchActionIdsV1',
     '@happier-dev/protocol/sessions/organization/constants',
     '@happier-dev/protocol/sessions/organization/content',
     '@happier-dev/protocol/sessions/organization/contentSchemas',

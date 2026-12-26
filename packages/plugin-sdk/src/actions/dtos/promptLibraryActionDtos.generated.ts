@@ -55,8 +55,8 @@ export type PromptLibraryActionInputById = {
             entry: {
                 ref: ActionDtoShape_43ae6f8cc4eecf19;
                 id: string;
-                enabled?: boolean | undefined;
                 required?: boolean | undefined;
+                enabled?: boolean | undefined;
                 maxChars?: number | undefined;
                 placement?: 'system_append' | undefined;
             };

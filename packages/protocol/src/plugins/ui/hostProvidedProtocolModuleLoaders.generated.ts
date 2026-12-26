@@ -3201,6 +3201,7 @@ export const PLUGIN_UI_HOST_PROVIDED_PROTOCOL_MODULE_LOADERS: Readonly<Record<st
     '@happier-dev/protocol/sessions/organization/attentionAction': () => require('@happier-dev/protocol/sessions/organization/attentionAction'),
     '@happier-dev/protocol/sessions/organization/attentionActionIdsV1': () => require('@happier-dev/protocol/sessions/organization/attentionActionIdsV1'),
     '@happier-dev/protocol/sessions/organization/batch': () => require('@happier-dev/protocol/sessions/organization/batch'),
+    '@happier-dev/protocol/sessions/organization/batchActionIdsV1': () => require('@happier-dev/protocol/sessions/organization/batchActionIdsV1'),
     '@happier-dev/protocol/sessions/organization/constants': () => require('@happier-dev/protocol/sessions/organization/constants'),
     '@happier-dev/protocol/sessions/organization/content': () => require('@happier-dev/protocol/sessions/organization/content'),
     '@happier-dev/protocol/sessions/organization/contentSchemas': () => require('@happier-dev/protocol/sessions/organization/contentSchemas'),

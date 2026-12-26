@@ -3202,6 +3202,7 @@ export const PLUGIN_UI_HOST_PROVIDED_PROTOCOL_MODULE_IMPORTERS: Readonly<Record<
     '@happier-dev/protocol/sessions/organization/attentionAction': () => import('../../sessions/organization/attentionAction.js'),
     '@happier-dev/protocol/sessions/organization/attentionActionIdsV1': () => import('../../sessions/organization/attentionActionIdsV1.js'),
     '@happier-dev/protocol/sessions/organization/batch': () => import('../../sessions/organization/batch.js'),
+    '@happier-dev/protocol/sessions/organization/batchActionIdsV1': () => import('../../sessions/organization/batchActionIdsV1.js'),
     '@happier-dev/protocol/sessions/organization/constants': () => import('../../sessions/organization/constants.js'),
     '@happier-dev/protocol/sessions/organization/content': () => import('../../sessions/organization/content.js'),
     '@happier-dev/protocol/sessions/organization/contentSchemas': () => import('../../sessions/organization/contentSchemas.js'),
