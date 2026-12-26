@@ -18,7 +18,7 @@ test('native tokenization exports every packaged grammar without bundling gramma
     let server;
     try {
         const { assetPaths } = await generateShikiGrammarAssets({ uiPackageDir: uiRoot });
-        const config = require('../metro.config.js');
+        const config = await require('metro').loadConfig({ cwd: uiRoot, config: join(uiRoot, 'metro.config.js') });
         config.maxWorkers = 2;
         config.cacheStores = [new (require('metro-cache').FileStore)({ root: join(scratch, 'transforms') })];
         config.fileMapCacheDirectory = join(scratch, 'filemap');
@@ -51,7 +51,7 @@ test('the complete non-lazy web tokenization graph carries packaged grammar refe
     let server;
     try {
         const { assetPaths } = await generateShikiGrammarAssets({ uiPackageDir: uiRoot });
-        const config = require('../metro.config.js');
+        const config = await require('metro').loadConfig({ cwd: uiRoot, config: join(uiRoot, 'metro.config.js') });
         config.maxWorkers = 2;
         config.cacheStores = [new (require('metro-cache').FileStore)({ root: join(scratch, 'transforms') })];
         config.fileMapCacheDirectory = join(scratch, 'filemap');
@@ -103,8 +103,9 @@ test('the complete non-lazy web tokenization graph carries packaged grammar refe
             bytes: Buffer.byteLength(pierre.code), grammarJavascriptModules: grammarPaths.length }));
         assert.equal(grammarPaths.length, 0, 'Pierre must consume the packaged grammar registry through upstream Shiki');
         assert.equal(pierrePaths.filter(path => path.endsWith('.json.bundle')).length, assetPaths.length);
-        assert.ok(pierrePaths.some(path => path.endsWith('/shiki/dist/index.mjs')), 'upstream Shiki root remains the owner');
-        assert.ok(pierrePaths.some(path => path.endsWith('/shiki/dist/bundle-full.mjs')), 'upstream singleton remains the owner');
+        for (const entry of ['shiki/core', 'shiki/langs']) {
+            assert.ok(pierrePaths.includes(require.resolve(entry).replaceAll('\\', '/')), `Pierre still loads ${entry}`);
+        }
         new Function(pierre.code);
     } finally {
         if (server) await server.end();
