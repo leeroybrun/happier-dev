@@ -2637,15 +2637,15 @@ async function runHostedSessionRuntime(
       await runtime.steerPrompt(text, promptMeta);
     },
     rejectPromptBeforeProvider: (info) => {
-      if (info.preparationFailure) {
+      if (info.failure) {
         for (const localInputId of info.localIds ?? []) {
           observeProviderInputOutcome({
             type: 'input-rejected',
             localInputId,
             userMessageSeq: info.userMessageSeq,
             ...(info.userMessageSeqs ? { userMessageSeqs: info.userMessageSeqs } : {}),
-            diagnostic: { code: info.preparationFailure.code, severity: 'error' },
-            retryable: info.preparationFailure.retryable,
+            diagnostic: { code: info.failure.code, severity: 'error' },
+            retryable: info.failure.retryable,
           });
         }
         return;

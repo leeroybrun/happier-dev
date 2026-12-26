@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { RpcError } from '@happier-dev/protocol/rpcErrors';
 
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { registerPermissionModeMessageQueueBinding } from './bindModeQueue';
@@ -200,7 +201,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     expect(reportPromptEffectMayHaveOccurred).not.toHaveBeenCalled();
     expect(queue.size()).toBe(0);
     expect(rejectPromptBeforeProvider).toHaveBeenCalledWith(expect.objectContaining({
-      localIds: ['invalid-steer'], preparationFailure: { code: expect.any(String), retryable: kind !== 'missing_skill' },
+      localIds: ['invalid-steer'], failure: { code: expect.any(String), retryable: kind !== 'missing_skill' },
     }));
     expect(session.getMetadataSnapshot().replaySeedV1.seedText).toBe('SEED');
     expect(session.getMetadataSnapshot().replaySeedV1.dispatchedToLocalId).toBeUndefined();
@@ -671,20 +672,30 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
   });
 
   it.each([
-    ['the interrupt capability is unavailable', undefined],
+    ['the interrupt capability is unavailable', undefined, { reason: 'unsupported_action' }],
     [
       'the interrupt capability reports unsupported',
       vi.fn(async () => ({ status: 'unsupported' as const, reason: 'runtime_without_interrupt' })),
+      { reason: 'unsupported_action' },
     ],
     [
       'the interrupt capability throws',
       vi.fn(async () => {
         throw new Error('interrupt failed before replacement input');
       }),
+      { reason: 'unsupported_action' },
+    ],
+    [
+      'the runtime refuses cancellation with a typed reason',
+      vi.fn(async () => {
+        throw new RpcError('The active turn could not be interrupted', 'claude_cancel_unavailable');
+      }),
+      { failure: { code: 'claude_cancel_unavailable', retryable: false } },
     ],
   ] as const)('rejects interrupt-and-send before provider input when %s', async (
     _label,
     interruptActiveTurn,
+    expectedFailure,
   ) => {
     const { session, emitUserMessage } = createSessionHarness();
     const { queue, spyPush, spyIsolate } = createQueue();
@@ -722,7 +733,7 @@ describe('registerPermissionModeMessageQueueBinding (in-flight steer)', () => {
     expect(rejectPromptBeforeProvider).toHaveBeenCalledExactlyOnceWith({
       localIds: ['interrupt-and-send-unavailable'],
       userMessageSeq: null,
-      reason: 'unsupported_action',
+      ...expectedFailure,
     });
     expect(reportPromptEffectMayHaveOccurred).not.toHaveBeenCalled();
   });

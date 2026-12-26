@@ -19,6 +19,7 @@ import { materializeActionRequestAttributionV1 } from '@happier-dev/protocol/act
 import { isModelRefGrantedV1, isPermissionModeGrantedV1 } from '@happier-dev/protocol/auth/apiTokenGrant';
 import type { SessionModelRef } from '@happier-dev/protocol';
 import { readAdmittedHappierStructuredInputV1FromMeta } from '@happier-dev/protocol/runtime/input/structuredInputV1';
+import { readRpcErrorCode } from '@happier-dev/protocol/rpcErrors';
 
 import { isAbortLikeError } from '@/agent/runtime/lifecycle/classifyAbortLikeError';
 import { logger } from '@/ui/logger';
@@ -157,7 +158,7 @@ export type InFlightSteerController = Readonly<{
     localIds?: readonly string[];
     userMessageSeq: number | null;
     userMessageSeqs?: readonly number[];
-    preparationFailure?: Readonly<{ code: string; retryable: boolean }>;
+    failure?: Readonly<{ code: string; retryable: boolean }>;
     reason?: 'unsupported_action' | 'steering_unavailable' | 'conditional_steer_unavailable' | PreDispatchInputRejectionCodeV1;
   }>) => void;
   /**
@@ -535,13 +536,13 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       };
       if (pendingProviderAction === 'interrupt_and_send') {
         const interruptActiveTurn = opts.inFlightSteer?.interruptActiveTurn;
-        const rejectUnsupportedInterrupt = (): void => {
+        const rejectInterrupt = (code?: string): void => {
           try {
             opts.inFlightSteer?.rejectPromptBeforeProvider?.({
               ...(localIds.length === 0 ? {} : { localIds }),
               userMessageSeq,
               ...(userMessageSeq === null ? {} : { userMessageSeqs: [userMessageSeq] }),
-              reason: 'unsupported_action',
+              ...(code ? { failure: { code, retryable: false } } : { reason: 'unsupported_action' }),
             });
           } catch {
             // Evidence publication must not crash the session input consumer.
@@ -549,14 +550,14 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         };
         steerSequence = steerSequence.then(async () => {
           if (!isCurrentBinding(session, messageBindingGeneration) || !interruptActiveTurn) {
-            rejectUnsupportedInterrupt();
+            rejectInterrupt();
             return;
           }
           let outcome: InFlightInterruptOutcome;
           try {
             outcome = await interruptActiveTurn(localIds);
-          } catch {
-            rejectUnsupportedInterrupt();
+          } catch (error) {
+            rejectInterrupt(readRpcErrorCode(error));
             return;
           }
           if (
@@ -566,7 +567,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
               && outcome.status !== 'deferred_until_turn_end'
             )
           ) {
-            rejectUnsupportedInterrupt();
+            rejectInterrupt();
             return;
           }
           enqueueClaimedSend();
@@ -894,7 +895,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
                 ...(localIds.length === 0 ? {} : { localIds }),
                 userMessageSeq,
                 ...(userMessageSeq === null ? {} : { userMessageSeqs: [userMessageSeq] }),
-                preparationFailure: { code: preparationFailure.code, retryable: preparationFailure.retryable },
+                failure: { code: preparationFailure.code, retryable: preparationFailure.retryable },
               });
               return;
             }
