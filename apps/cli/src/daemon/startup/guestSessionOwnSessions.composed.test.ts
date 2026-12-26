@@ -875,6 +875,16 @@ it.each(['running', 'stopped by itself', 'stopped by its person'] as const)("let
   }
 }, 180_000);
 
+it("opens a kept encrypted transcript for the Full guest's Agent", async () => {
+  const { fixture, guest, unsharedId, run } = await openGuestJourney('e2ee', undefined, 'admin');
+  const { sessionId } = await startSessionHere(fixture, guest, true);
+  for (const actionId of ['session.transcript.get', 'session.events.get', 'session.history.get', 'session.messages.recent.get'] as const) {
+    const read = await run(actionId, { sessionId });
+    expect(read, `${actionId} ${read.ok ? 'ok' : read.errorCode}`).toMatchObject({ ok: true });
+    expect(await run(actionId, { sessionId: unsharedId }), actionId).toMatchObject({ ok: false, errorCode: 'session_not_found' });
+  }
+}, 180_000);
+
 it.each(['plain', 'e2ee'] as const)("tells a %s guest's Agent that a Session on another computer can't be messaged from here", async encryptionMode => {
   const journey = await openGuestJourney(encryptionMode, encryptionMode === 'plain' ? { 'session.message.send': {} } : undefined);
   const { fixture, guest, ownId, createExecutor } = journey;

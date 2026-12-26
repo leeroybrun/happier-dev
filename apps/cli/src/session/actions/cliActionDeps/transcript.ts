@@ -19,21 +19,36 @@ function homeRefusalResult(error: unknown): Readonly<{ ok: false; errorCode: str
 }
 
 export function createCliTranscriptActionDeps(
-  params: Pick<CliActionDepsParams, 'credentials' | 'resolveServerFeaturesSnapshot' | 'includeInheritedHistory'>,
+  params: Pick<CliActionDepsParams, 'credentials' | 'resolveServerFeaturesSnapshot' | 'includeInheritedHistory' | 'openRequesterSessionHere'>,
   { resolveServerRequestHeaders, projectHomeAdmission, withProjectHome }: Readonly<{
     resolveServerRequestHeaders: (context: ActionExecutorContext | undefined, effectActionId: string, request: Readonly<{ method: string; path: string; body?: unknown }>) => Readonly<Record<string, string>> | null;
   }> & Pick<CliProjectAdmission, 'projectHomeAdmission' | 'withProjectHome'>,
 ): Pick<ActionExecutorDeps, 'sessionHistoryGet' | 'sessionInputResultGet' | 'sessionTranscriptGet' | 'sessionEventsGet' | 'sessionRecentMessagesGet'> {
+  const { credentials } = params;
   const readFromHome = async <T>(serverId: string | null | undefined, context: ActionExecutorContext | undefined,
     read: () => Promise<T>): Promise<T> => {
     const denied = await projectHomeAdmission(serverId ?? undefined, context);
     if (denied) throw createActionExecuteFailureError(denied);
     return withProjectHome(read);
   };
+  const withRequesterSessionMaterial = async <T>(sessionId: string,
+    read: (material: Parameters<typeof getSessionTranscript>[0]['exactSessionMaterial']) => Promise<T>,
+    context?: ActionExecutorContext, signal?: AbortSignal): Promise<T> => {
+    const authorization = context?.externalActionExecutionAuthorization;
+    if (readProvenLimitedApiToken(authorization)) {
+      return read(readRequesterApiTokenExactSessionMaterial(authorization, sessionId));
+    }
+    const here = !credentials?.encryption ? await params.openRequesterSessionHere?.(sessionId, signal) : undefined;
+    try {
+      return await read(here ? { sessionId, material: here.material } : undefined);
+    } finally {
+      here?.material.dataEncryptionKey.fill(0);
+    }
+  };
   return {
 
     sessionHistoryGet: async ({ sessionId, serverId, limit, format, includeMeta, includeStructuredPayload }) => readFromHome(serverId, undefined, async () => {
-	      if (!params.credentials) {
+	      if (!credentials) {
 	        return { ok: false, errorCode: 'not_authenticated', error: 'not_authenticated' };
 	      }
 	      const normalizedLimit =
@@ -42,15 +57,16 @@ export function createCliTranscriptActionDeps(
 	          : 50;
 	      const normalizedFormat = format === 'raw' || format === 'compact' ? format : 'compact';
 	      const { getSessionEvents } = await import("@/session/services/getSessionEvents");
-	      return await getSessionEvents({
-	        credentials: params.credentials,
+	      return await withRequesterSessionMaterial(sessionId, async exactSessionMaterial => getSessionEvents({
+	        credentials,
+	        ...(exactSessionMaterial ? { exactSessionMaterial } : {}),
 	        serverFeaturesSnapshot: await params.resolveServerFeaturesSnapshot?.(),
 	        idOrPrefix: sessionId,
 	        limit: normalizedLimit,
 	        format: normalizedFormat,
 	        includeMeta: includeMeta === true,
 	        includeStructuredPayload: includeStructuredPayload === true,
-	      }).catch(homeRefusalResult);
+	      })).catch(homeRefusalResult);
 	    }),
 
     sessionInputResultGet: async ({ context, sessionId, localId, projection, callerPluginId, serverId, signal }) => readFromHome(serverId, context, async () => {
@@ -89,7 +105,7 @@ export function createCliTranscriptActionDeps(
       maxRawPayloadChars,
       signal,
     }) => readFromHome(serverId, context, async () => {
-      if (!params.credentials) {
+      if (!credentials) {
         return { ok: false, errorCode: 'not_authenticated', errorMessage: 'not_authenticated' };
       }
       const resolveAuthorizationHeaders = (request: Readonly<{
@@ -102,11 +118,8 @@ export function createCliTranscriptActionDeps(
         return { ok: false, errorCode: 'not_authenticated', errorMessage: 'not_authenticated' };
       }
       const { getSessionTranscript } = await import("@/session/services/getSessionTranscript");
-      const authorization = context?.externalActionExecutionAuthorization;
-      const exactSessionMaterial = readProvenLimitedApiToken(authorization)
-        ? readRequesterApiTokenExactSessionMaterial(authorization, sessionId) : undefined;
-      return await getSessionTranscript({
-        credentials: params.credentials,
+      return await withRequesterSessionMaterial(sessionId, async exactSessionMaterial => getSessionTranscript({
+        credentials,
         ...(exactSessionMaterial ? { exactSessionMaterial } : {}),
         serverFeaturesSnapshot: await params.resolveServerFeaturesSnapshot?.(),
         resolveAuthorizationHeaders,
@@ -131,7 +144,7 @@ export function createCliTranscriptActionDeps(
         ...(maxCharsPerMessage !== undefined ? { maxCharsPerMessage } : {}),
         ...(maxRawPayloadChars !== undefined ? { maxRawPayloadChars } : {}),
         ...(signal ? { signal } : {}),
-      }).catch(homeRefusalResult);
+      }), context, signal).catch(homeRefusalResult);
     }),
 
     sessionEventsGet: async ({
@@ -151,13 +164,14 @@ export function createCliTranscriptActionDeps(
       maxTextChars,
       maxPayloadChars,
     }, { context }) => readFromHome(serverId, context, async () => {
-      if (!params.credentials) {
+      if (!credentials) {
         return { ok: false, errorCode: 'not_authenticated', errorMessage: 'not_authenticated' };
       }
       const authorization = context?.externalActionExecutionAuthorization;
       const { getSessionEvents } = await import("@/session/services/getSessionEvents");
-      return await getSessionEvents({
-        credentials: params.credentials,
+      return await withRequesterSessionMaterial(sessionId, async exactSessionMaterial => getSessionEvents({
+        credentials,
+        ...(exactSessionMaterial ? { exactSessionMaterial } : {}),
         serverFeaturesSnapshot: await params.resolveServerFeaturesSnapshot?.(),
         // Home decides an Agent's read by the signed request, as for `sessionTranscriptGet`.
         ...(authorization ? { resolveAuthorizationHeaders: (request: Readonly<{ method: 'GET' | 'POST'; path: string; body?: unknown }>) =>
@@ -176,16 +190,17 @@ export function createCliTranscriptActionDeps(
         ...(typeof includeStructuredPayload === 'boolean' ? { includeStructuredPayload } : {}),
         ...(typeof maxTextChars === 'number' ? { maxTextChars } : {}),
         ...(typeof maxPayloadChars === 'number' ? { maxPayloadChars } : {}),
-      }).catch(homeRefusalResult);
+      }), context).catch(homeRefusalResult);
     }),
 
     sessionRecentMessagesGet: async ({ sessionId, serverId, limit, cursor, includeUser, includeAssistant, maxCharsPerMessage }) => readFromHome(serverId, undefined, async () => {
-      if (!params.credentials) {
+      if (!credentials) {
         return { ok: false, errorCode: 'not_authenticated', errorMessage: 'not_authenticated' };
       }
       const { getSessionTranscript } = await import("@/session/services/getSessionTranscript");
-      return await getSessionTranscript({
-        credentials: params.credentials,
+      return await withRequesterSessionMaterial(sessionId, async exactSessionMaterial => getSessionTranscript({
+        credentials,
+        ...(exactSessionMaterial ? { exactSessionMaterial } : {}),
         serverFeaturesSnapshot: await params.resolveServerFeaturesSnapshot?.(),
         idOrPrefix: sessionId,
         ...(typeof limit === 'number' ? { limit } : {}),
@@ -195,7 +210,7 @@ export function createCliTranscriptActionDeps(
           ...(includeAssistant === false ? [] : ['assistant' as const]),
         ],
         ...(Object.prototype.hasOwnProperty.call({ maxCharsPerMessage }, 'maxCharsPerMessage') ? { maxCharsPerMessage: maxCharsPerMessage ?? null } : {}),
-      }).catch(homeRefusalResult);
+      })).catch(homeRefusalResult);
     }),
   };
 }

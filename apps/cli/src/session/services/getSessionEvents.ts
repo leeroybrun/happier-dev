@@ -43,6 +43,7 @@ function normalizeStoredRoles(value: readonly StoredTranscriptRole[] | undefined
 export async function getSessionEvents(params: Readonly<{
   credentials: StoredCredentials;
   resolveAuthorizationHeaders?: Parameters<typeof resolveSessionTransportContext>[0]['resolveAuthorizationHeaders'];
+  exactSessionMaterial?: Parameters<typeof resolveSessionTransportContext>[0]['exactSessionMaterial'];
   idOrPrefix: string;
   limit?: number;
   cursor?: string | null;
@@ -64,6 +65,7 @@ export async function getSessionEvents(params: Readonly<{
     usage: 'transcript-read',
     credentials: params.credentials,
     idOrPrefix: params.idOrPrefix,
+    ...(params.exactSessionMaterial ? { exactSessionMaterial: params.exactSessionMaterial } : {}),
     ...(params.resolveAuthorizationHeaders ? { resolveAuthorizationHeaders: params.resolveAuthorizationHeaders } : {}),
     ...(params.serverFeaturesSnapshot ? { serverFeaturesSnapshot: params.serverFeaturesSnapshot } : {}),
   });
