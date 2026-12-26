@@ -25,8 +25,18 @@ import {
 } from '@happier-dev/protocol';
 import type { SessionModelRef } from '@happier-dev/protocol/providers/selection/v2';
 import { PluginError } from '@happier-dev/plugin-sdk';
+import { toHostConfigurationOutcome } from '@happier-dev/agent-session-host/nativeSessionConfiguration';
 import { createProviderErrorV1 } from '@happier-dev/protocol/providers/errors';
-import type { AgentSessionProviderBinding } from '@happier-dev/plugin-sdk/agents/runtime';
+import type { AgentSessionModelsSource, AgentSessionProviderBinding, AgentSessionRuntimeContext } from '@happier-dev/plugin-sdk/agents/runtime';
+import {
+  createEventsFixture,
+  createPluginContextFixture,
+  createSdkExecFixture,
+  createSessionHooksFixture,
+  createTerminalHostFixture,
+} from '../../../../../packages/plugins/claude/src/agent/runtime/engine.testkit';
+import { createClaudeNativeSessionRuntimeFromOperations } from '../../../../../packages/plugins/claude/src/agent/runtime/nativeRuntime';
+import { createClaudeAgentSdkTurnOperations } from '../../../../../packages/plugins/claude/src/agent/runtime/remote/sdk/session';
 import { SessionModelTransitionResultV1Schema, formatSessionModelTransitionFailureCode } from '@happier-dev/protocol/sessions/control/modelTransitionV1';
 import { classifyPrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
 import { createModelIntentMetadataCasCandidate, createModelIntentV2MetadataCasCandidate } from '@happier-dev/agents/session/state/metadataWriters';
@@ -824,6 +834,80 @@ describe('createSessionModelTransitionCoordinator', () => {
       expect(harness.coordinator.readEffectiveModelSelection()).toEqual(requested);
       expect(dispatch).toHaveBeenCalledOnce();
     } finally { await harness.coordinator.dispose(); }
+  });
+
+  it('publishes the admitted Connected Account route when a reopened Claude runtime reports its first model', async () => {
+    const current = native('previous-model');
+    const next = native('next-model');
+    const ref = ConnectedAccountSessionModelRefV2Schema.parse({
+      source: 'connected_account',
+      purpose: { consumer: { pluginId: 'provider.test', localId: 'gateway' }, purpose: 'inference' },
+      endpointTemplateId: 'messages', agentTargetKey: current.agentTargetKey, modelId: current.modelId,
+    });
+    const connectedAccountBinding = {
+      purpose: ref.purpose,
+      target: { kind: 'account' as const, account: { service: { pluginId: 'account.test', localId: 'api' }, accountId: 'mine' } },
+    };
+    const requested = { ...ref, endpointTemplateId: 'next-messages', modelId: next.modelId };
+    const successor = { ...authorized(next, 'restart_session'), connectedAccountSelection: requested, connectedAccountBinding };
+
+    const exec = createSdkExecFixture();
+    const ctx = createPluginContextFixture(createTerminalHostFixture().service, createEventsFixture().service, {
+      exec: exec.service, sessionHooks: createSessionHooksFixture().service,
+    });
+    const operations = createClaudeAgentSdkTurnOperations({
+      ctx, directory: '/tmp/claude-project', launchEnv: {}, permissionMode: 'default',
+      happierSessionId: 'session-models', initialModelId: next.modelId,
+    });
+    const bindModels = vi.fn((_source: AgentSessionModelsSource) => ({ dispose() {} }));
+    const context = { session: { services: {
+      activeInput: { bind: () => ({ dispose() {} }) }, models: { bind: bindModels },
+    } } } as unknown as AgentSessionRuntimeContext;
+    const configuration = {
+      mode: { value: null, updatedAtMs: 1 }, model: { value: next.modelId, updatedAtMs: 1 },
+      permissionIntent: { value: 'default', updatedAtMs: 1 }, options: {},
+    } as const;
+    const session = createClaudeNativeSessionRuntimeFromOperations(operations, {
+      kind: 'create', sessionId: 'session-models', cwd: '/tmp/claude-project', configuration,
+    }, context);
+    const source = bindModels.mock.calls[0]![0];
+    const harness = createHarness({
+      initialTarget: { ...authorized(current, 'restart_session'), connectedAccountSelection: ref, connectedAccountBinding },
+      readRuntimeModelId: () => source.read().currentModelId,
+      subscribeRuntimeModelChanges: handler => {
+        const subscription = source.subscribe(snapshot => handler(snapshot.currentModelId));
+        return () => subscription.dispose();
+      },
+    });
+    harness.applyRuntime.mockImplementation(async () =>
+      mapRuntimeConfigUpdateOutcomeToSessionModelTransitionApplyResult(
+        toHostConfigurationOutcome(await session.updateConfiguration!(configuration)),
+      ));
+    try {
+      await expect(harness.coordinator.submit(requested, { source: 'command', applyTiming: 'next_prompt' }))
+        .resolves.toMatchObject({ ok: true, status: 'armed' });
+      const prompt = await harness.coordinator.submit(requested, {
+        source: 'prompt',
+        restartRuntime: { required: false, run: async () => {
+          expect(harness.coordinator.readReplacementPersonalModelSelection()?.ref).toEqual(requested);
+          await harness.coordinator.admitReplacementTarget(successor);
+        } },
+        runWithActiveSelection: async transfer => { await transfer({
+          abortSignal: new AbortController().signal,
+          dispatch: async () => { await operations.sendProviderTurnPrompt('Use the next model'); },
+        }); },
+      });
+      expect(prompt, JSON.stringify(prompt)).toMatchObject({ ok: true });
+      expect(harness.publishActive).toHaveBeenLastCalledWith(successor, null);
+      expect(source.read()).toMatchObject({ currentModelId: null });
+
+      await exec.emit({ type: 'assistant', message: { id: 'first-reply', role: 'assistant', model: next.modelId, content: [] } });
+      expect(source.read()).toMatchObject({ currentModelId: next.modelId, currentModelEvidence: 'provider_observed' });
+      await vi.waitFor(() => expect(harness.publishActive).toHaveBeenLastCalledWith(successor, 'runtime_readback'));
+    } finally {
+      await harness.coordinator.dispose();
+      await session.dispose();
+    }
   });
 
   it('requires an explicit restart for a different exact Pool on the same purpose and model', async () => {

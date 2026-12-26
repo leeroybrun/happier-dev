@@ -7380,8 +7380,15 @@ describe('SessionView (direct sessions)', () => {
     }));
   });
 
-  it('names the applied connected account and settles Continue when its new model is running', async () => {
+  it.each([
+    { newerChoice: false },
+    { newerChoice: true },
+  ])('settles Continue for the applied Connected Account model (newer choice after Send: $newerChoice)', async ({ newerChoice }) => {
     featureEnabledState.providers = true;
+    if (newerChoice) {
+      await seatMachineSendRelay();
+      installRunnerActiveDirectSubmitStatus();
+    }
     connectedAccountProjection = DaemonContributionRegistryProjectionDescribeResponseSchema.parse({
       protocolVersion: 1,
       projection: { ...readyAgentInventory.projection, agentsById: {
@@ -7419,7 +7426,7 @@ describe('SessionView (direct sessions)', () => {
         },
       } };
 
-    const screen = await renderSessionViewAndSettle({ routeServerId: 'server-route-1' });
+    const screen = await renderSessionViewAndSettle({ routeServerId: newerChoice ? canonicalDraftScope.serverId : 'server-route-1' });
     const { t } = await import('@/text');
     await waitForHomeGovernance(() => {
       const routeChip = (findAgentInput(screen).props.extraActionChips as readonly AgentInputExtraActionChip[])
@@ -7446,18 +7453,40 @@ describe('SessionView (direct sessions)', () => {
     await settleDirectSessionView();
     expect(findAgentInput(screen).props.armedRouteContinuation).toBeTruthy();
 
+    const later = { ...next, modelId: 'later-model' };
+    if (newerChoice) {
+      await act(async () => { findAgentInput(screen).props.onChangeText('Send with the first choice'); });
+      await act(async () => { await findAgentInput(screen).props.onSend(); });
+      expect(syncSubmitMessageSpy).toHaveBeenCalledWith(expect.objectContaining({ message: {
+        t: 'plain', v: expect.objectContaining({ meta: expect.objectContaining({
+          modelSelectionV1: { v: 2, updatedAt: 12, ref: next },
+        }) }),
+      } }));
+      modelTransitionReply = () => SessionModelTransitionResultV1Schema.parse({ ok: true, status: 'armed',
+        activeSelection: tuple(modelId), requestedSelection: tuple(later.modelId) });
+      const laterPicker = await mountSessionModelPicker(screen);
+      await act(async () => { await laterPicker.props.onSelect(later, binding); });
+      await settleDirectSessionView();
+      expect(findAgentInput(screen).props.armedRouteContinuation).toBeTruthy();
+    }
+
     await act(async () => {
       const current = storage.getState().sessions.s1;
       storage.getState().applySessions([{ ...current, metadata: { ...current.metadata,
         sessionModelsV1: { v: 1, agentId: 'codex', updatedAt: 13, currentModelId: next.modelId,
           availableModels: [{ id: next.modelId, name: 'Next model' }],
-          activeSelectionV1: { v: 2, source: 'runtime_apply', runner,
+          activeSelectionV1: { v: 2, source: 'runtime_readback', runner,
             selection: tuple(next.modelId), connectedAccountSelection: next },
         },
       } }]);
     });
     await settleDirectSessionView();
-    expect(findAgentInput(screen).props.armedRouteContinuation).toBeFalsy();
+    if (newerChoice) {
+      expect(findAgentInput(screen).props.armedRouteContinuation).toBeTruthy();
+      expect((await mountSessionModelPicker(screen)).props.selected).toEqual(later);
+    } else {
+      expect(findAgentInput(screen).props.armedRouteContinuation).toBeFalsy();
+    }
   });
 
   it('rechecks a mounted current Provider binding after a pushed binding refusal without a catalog change', async () => {

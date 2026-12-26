@@ -820,8 +820,8 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
 
   const publishConfiguredTarget = async (
     target: AuthorizedSessionModelTransitionTarget,
+    basis = awaitingRuntimeConfirmation?.basis ?? activeTarget,
   ): Promise<void> => {
-    const basis = awaitingRuntimeConfirmation?.basis ?? activeTarget;
     await publishActive(target, null);
     if (!isCurrent()) throw new Error('session_publisher_authority_lost');
     const authorization = await targetAuthorizationStillCurrent(target);
@@ -1695,6 +1695,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
     }
 
     let forwardEffectObservationRevision = runtimeObservationRevision;
+    let confirmationBasis = awaitingRuntimeConfirmation?.basis ?? previousTarget;
     let replacementLifetimeEnded = false;
     // Unproven readback can fall back to a restart. Admit that runtime effect
     // under the current publisher because the readback has awaited its owner.
@@ -1723,6 +1724,8 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
         }
         try {
           await restart.run();
+          // Admission supplies the successor's binding. Its model readback belongs to that route.
+          if (runtimeReplacement.target !== target) confirmationBasis = runtimeReplacement.target;
           target = runtimeReplacement.target;
           applied = await safelyApply(target);
         } catch (error) {
@@ -1919,7 +1922,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
         throw new Error('runtime_model_drift_observed_before_publication');
       }
       if (applied.status === 'deferred') {
-        await publishConfiguredTarget(target);
+        await publishConfiguredTarget(target, confirmationBasis);
       } else {
         await publishActive(target);
       }
@@ -1976,7 +1979,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
         observedAppliedTarget = runtimeObservedDriftModelId === null ? target : null;
         awaitingRuntimeConfirmation = null;
       } else {
-        awaitingRuntimeConfirmation ??= { basis: previousTarget };
+        awaitingRuntimeConfirmation ??= { basis: confirmationBasis };
       }
       armedSelection = null;
       reconciliationRequired = true;
