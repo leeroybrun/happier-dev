@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { normalizeUsageQuery } from '@happier-dev/protocol/inputs/usageQuery';
 import { db } from '@/storage/db';
 import { auth } from '@/app/auth/auth';
 import { createLightSqliteHarness, type LightSqliteHarness } from '@/testkit/lightSqliteHarness';
-import { withAuthenticatedTestApp } from '@/app/api/testkit/sqliteFastify';
+import { createAuthenticatedTestApp, withAuthenticatedTestApp } from '@/app/api/testkit/sqliteFastify';
 import { currentAccountStoredContentCompatibilityHeaders } from '@/app/api/testkit/accountStoredContentCompatibility';
 import { registerAccountUsageRoutes } from '@/app/api/routes/account/registerAccountUsageRoutes';
 import { inReadSnapshot, inTx } from '@/storage/inTx';
@@ -16,15 +17,106 @@ import { observeSqliteRequests } from '@/testkit/observeSqliteRequests';
 import { readSessionMessagePages } from '@/app/api/routes/session/readSessionMessagePages';
 import { readSessionAccessAuthenticationFromRequest } from '@/app/session/access/sessionAccessAuthentication';
 import { SESSION_ACCESS_SESSION_BATCH_SIZE } from '@/app/session/access/sessionAccess';
+import { initializeSessionSystemRecordsProtocolV1Activation, resetSessionSystemRecordsProtocolV1ActivationForTests } from '@/app/session/systemRecords/sessionSystemRecordProtocolContract';
 import { TransactionDeadlineExceededError } from '@/storage/transactionErrors';
+import { createUsageSessionEvidenceStreamDecoder, createUsageWorkEvidencePackedDecoder,
+    USAGE_SESSION_EVIDENCE_PATH, USAGE_WORK_EVIDENCE_PACKED_MEDIA_TYPE,
+    type UsageSessionEvidenceResponse } from '@happier-dev/protocol/usage/usageSessionEvidence';
 
 describe('Usage-owned Session evidence demand', () => {
     let harness: LightSqliteHarness;
     beforeAll(async () => {
         harness = await createLightSqliteHarness({ tempDirPrefix: 'usage-session-evidence-', initAuth: true,
             initEncrypt: true, env: { HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY: 'optional' } });
+        await expect(initializeSessionSystemRecordsProtocolV1Activation(db)).resolves.toBe(true);
     }, 120_000);
-    afterAll(async () => { await harness?.close(); });
+    afterAll(async () => { resetSessionSystemRecordsProtocolV1ActivationForTests(); await harness?.close(); });
+
+    it.each([
+        { packed: false, disconnect: false }, { packed: true, disconnect: true },
+    ])('streams the first Session batch while the second is blocked ($packed, $disconnect)', async ({ packed, disconnect }) => {
+        const owner = await db.account.create({ data: { publicKey: randomUUID(), encryptionMode: 'plain' } });
+        const batchSize = SESSION_ACCESS_SESSION_BATCH_SIZE;
+        const sessions = Array.from({ length: 2 * batchSize + 1 }, () => ({ id: randomUUID(),
+            accountId: owner.id, tag: randomUUID(), encryptionMode: 'plain', metadata: '{}' }));
+        await db.session.createMany({ data: sessions });
+        const second = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const closed = Promise.withResolvers<void>();
+        const streamClosed = Promise.withResolvers<void>();
+        const sessionIds = new Set(sessions.map(session => session.id));
+        const batches: string[][] = [];
+        const stop = observeSqliteRequests({ async before(request) {
+            if (request.model !== 'Session' || request.action !== 'findMany') return;
+            const args = request.args as Prisma.SessionFindManyArgs;
+            const ids = typeof args.where?.id === 'object' ? args.where.id.in : undefined;
+            if (!Array.isArray(ids) || !ids.some(id => sessionIds.has(id))) return;
+            batches.push(ids);
+            if (batches.length === 2) {
+                second.resolve();
+                await release.promise;
+                throw new TransactionDeadlineExceededError(undefined);
+            }
+        } });
+        const app = createAuthenticatedTestApp();
+        app.addHook('onRequest', async (_request, reply) => { reply.raw.once('close', closed.resolve); });
+        app.addHook('onSend', async (_request, _reply, payload) => {
+            if (payload instanceof Readable) payload.once('close', streamClosed.resolve);
+            return payload;
+        });
+        registerAccountUsageRoutes(app);
+        const cancel = new AbortController();
+        const rows: UsageSessionEvidenceResponse['results'] = [];
+        const read = async (url: string) => {
+            const response = await fetch(url + USAGE_SESSION_EVIDENCE_PATH, {
+                method: 'POST', signal: cancel.signal, headers: { 'Content-Type': 'application/json',
+                    Accept: packed ? USAGE_WORK_EVIDENCE_PACKED_MEDIA_TYPE : 'application/x-ndjson',
+                    'x-test-user-id': owner.id, ...currentAccountStoredContentCompatibilityHeaders },
+                body: JSON.stringify({ nowMs: Date.now(), ...(packed ? { readWorkFacts: true } : {}), requests: [{
+                    sessionIds: sessions.map(session => session.id), query: normalizeUsageQuery({ includeSessionEvidence: true,
+                        includeTranscriptEvidence: !packed, includeWorkEvidence: packed }) }] }),
+            });
+            expect(response.status).toBe(200);
+            const receiver = { onRequests() {}, onResult(row: UsageSessionEvidenceResponse['results'][number]) { rows.push(row); } };
+            const decoder = packed ? createUsageWorkEvidencePackedDecoder(receiver) : createUsageSessionEvidenceStreamDecoder(receiver);
+            const utf8 = new TextDecoder();
+            for await (const chunk of response.body!) {
+                if (packed) (decoder as ReturnType<typeof createUsageWorkEvidencePackedDecoder>).write(chunk);
+                else (decoder as ReturnType<typeof createUsageSessionEvidenceStreamDecoder>).write(utf8.decode(chunk, { stream: true }));
+            }
+            decoder.finish();
+        };
+        let pending: Promise<void> | undefined;
+        try {
+            pending = read(await app.listen({ host: '127.0.0.1', port: 0 }));
+            void pending.catch(() => {});
+            await Promise.race([second.promise, pending.then(() => { throw new Error("Second Session batch did not start"); })]);
+            await expect.poll(() => rows.length, { timeout: 1_500 }).toBe(batchSize);
+            expect(rows[0]).toMatchObject(packed ? { workFacts: { session: { id: sessions[0]!.id } } }
+                : { detail: { status: 200 } });
+            if (disconnect) {
+                cancel.abort();
+                await closed.promise;
+                release.resolve();
+                await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+                await streamClosed.promise;
+                expect(batches).toHaveLength(2);
+            } else {
+                release.resolve();
+                await pending;
+                expect(batches).toHaveLength(3);
+                expect(rows).toHaveLength(sessions.length);
+                expect(rows[batchSize]).toMatchObject({ detail: { status: 503, body: { error: 'database_transaction_timeout' } } });
+                expect(rows.at(-1)).toMatchObject({ detail: { status: 200 } });
+            }
+        } finally {
+            release.resolve();
+            cancel.abort();
+            await pending?.catch(() => {});
+            await app.close();
+            stop();
+        }
+    });
 
     it.each(['messages', 'state'] as const)('captures plain evidence in the existing Session batches and keeps sibling batches after a %s timeout', async failurePhase => {
         const owner = await db.account.create({ data: { publicKey: randomUUID(), encryptionMode: 'plain' } });

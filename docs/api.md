@@ -1590,8 +1590,11 @@ See [Encryption](encryption-sessions.md#server-visible-usage-timing-bounds-unrel
 for the disclosed fields and the lazy normal-write transition.
 Clients may request `application/x-ndjson`: the first line contains only
 `{requests:[...]}` and each subsequent line is one Session result. Both compact
-and default reads retain this transport and the ordinary JSON response. Streaming
-avoids one combined E2EE-history JSON string; the default path retains its
+and default reads retain this transport and the ordinary JSON response. NDJSON
+and packed streams send the selection before loading evidence. Home loads and
+writes up to 200 admitted Sessions at a time and stops before the next batch if
+the connection closes. The JSON response collects results from the same reader.
+Streaming avoids one combined E2EE-history JSON string. The default path retains its
 whole-document encrypted acquisition cost. The E2EE message result is the ordinary
 first message page, not complete history: the client follows each Session's
 `nextBeforeSeq` until `hasMore` is false, folding private witnesses between pages

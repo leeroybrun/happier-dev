@@ -1263,17 +1263,18 @@ type ActorSessionSystemRecordRead = SessionSystemRecordV1Result<{
     records: readonly Readonly<{ address: SessionSystemRecordAddress; record: SessionSystemRecordStored | null }>[];
 }> & Readonly<{ cause?: unknown }>;
 
-/** Actor records share address admission, batched Session access and mode parsing with scalar reads. */
-export async function readActorSessionSystemRecordsV1(
-    params: Omit<SessionSystemRecordV1BaseParams, 'sessionId'> & Readonly<{
-        sessionIds: readonly string[];
-        addresses: readonly SessionSystemRecordAddress[];
-    }>,
-): Promise<ReadonlyMap<string, ActorSessionSystemRecordRead>> {
-    const ids = [...new Set(params.sessionIds)];
-    const failed = (failure: SessionSystemRecordV1Failure & Readonly<{ cause?: unknown }>) => new Map<string, ActorSessionSystemRecordRead>(ids.map(id => [id, failure]));
-    if (!ids.length) return new Map();
-    if (params.addresses.some(address => !SessionSystemRecordReadRequestSchema.safeParse({ address }).success) || ids.some(id => !id)) {
+type ActorSessionRecordReadParams = Omit<SessionSystemRecordV1BaseParams, 'sessionId'> & Readonly<{
+    sessionIds: readonly string[];
+    addresses: readonly SessionSystemRecordAddress[];
+}>;
+
+type ActorSessionRecordBatchReader = (batch: readonly string[]) => Promise<ReadonlyMap<string, ActorSessionSystemRecordRead>>;
+
+/** Admit actor-owned record addresses once, then open Session access and records one batch at a time. */
+export async function prepareActorSessionSystemRecordBatchesV1(params: ActorSessionRecordReadParams): Promise<ActorSessionRecordBatchReader> {
+    const failed = (failure: SessionSystemRecordV1Failure & Readonly<{ cause?: unknown }>): ActorSessionRecordBatchReader =>
+        async batch => new Map(batch.map(id => [id, failure]));
+    if (params.addresses.some(address => !SessionSystemRecordReadRequestSchema.safeParse({ address }).success) || params.sessionIds.some(id => !id)) {
         return failed({ ok: false, code: 'plugin_session_record_invalid_query' });
     }
     try {
@@ -1297,9 +1298,8 @@ export async function readActorSessionSystemRecordsV1(
             const keys = deriveSessionSystemRecordAddressKeys(expected);
             targets.push({ address, policy, expected, keys, key: Buffer.from(keys.recordAddressKey).toString('hex') });
         }
-        const results = new Map<string, ActorSessionSystemRecordRead>();
-        for (let offset = 0; offset < ids.length; offset += SESSION_ACCESS_SESSION_BATCH_SIZE) {
-            const batch = ids.slice(offset, offset + SESSION_ACCESS_SESSION_BATCH_SIZE);
+        return async batch => {
+            const results = new Map<string, ActorSessionSystemRecordRead>();
             try {
                 const { admitted, records } = await captureReadSnapshot(async tx => {
                     const sessions = await tx.session.findMany({ where: { id: { in: batch } }, select: withSessionContentSelect(actorRecordSessionSelect(params.actorUserId,
@@ -1362,12 +1362,25 @@ export async function readActorSessionSystemRecordsV1(
                 reportSystemRecordFailure('v1-batch-read', error);
                 for (const id of batch) results.set(id, { ok: false, code: 'plugin_session_record_internal', cause: error });
             }
-        }
-        return results;
+            return results;
+        };
     } catch (error) {
         reportSystemRecordFailure('v1-batch-read', error);
         return failed({ ok: false, code: 'plugin_session_record_internal', cause: error });
     }
+}
+
+export async function readActorSessionSystemRecordsV1(params: ActorSessionRecordReadParams): Promise<ReadonlyMap<string, ActorSessionSystemRecordRead>> {
+    const ids = [...new Set(params.sessionIds)];
+    const results = new Map<string, ActorSessionSystemRecordRead>();
+    if (!ids.length) return results;
+    const readBatch = await prepareActorSessionSystemRecordBatchesV1(params);
+    for (let offset = 0; offset < ids.length; offset += SESSION_ACCESS_SESSION_BATCH_SIZE) {
+        for (const [id, row] of await readBatch(ids.slice(offset, offset + SESSION_ACCESS_SESSION_BATCH_SIZE))) {
+            results.set(id, row);
+        }
+    }
+    return results;
 }
 
 export async function listSessionSystemRecordsV1(

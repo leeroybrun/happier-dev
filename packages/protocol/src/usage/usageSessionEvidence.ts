@@ -104,20 +104,31 @@ const UsageSessionEvidenceDictionaryRowSchema = lazyZodSchema(() => z.extend(Usa
 type UsageEvidenceFrame = z.infer<typeof UsageSessionEvidenceHeaderSchema> | UsageSessionEvidenceResponse['results'][number]
     | z.infer<typeof UsageSessionEvidenceDictionaryRowSchema>;
 
+export function createUsageSessionEvidenceFrameProjector(
+    requests: UsageSessionEvidenceResponse['requests'],
+    dictionary: boolean,
+) {
+    const accessIndices = new Map<string, number>();
+    return {
+        header: { requests, ...(dictionary ? { workAccessDictionary: true as const } : {}) },
+        row(row: UsageSessionEvidenceResponse['results'][number]): UsageEvidenceFrame {
+            if (!dictionary || !row.workFacts) return row;
+            const { id: _id, access, ...session } = row.workFacts.session;
+            const key = JSON.stringify(access);
+            const index = accessIndices.get(key);
+            if (index === undefined) accessIndices.set(key, accessIndices.size);
+            return { ...row, workFacts: { ...row.workFacts, session: { ...session, access: index ?? access } } };
+        },
+    };
+}
+
 export function* projectUsageSessionEvidenceStream(
     response: UsageSessionEvidenceResponse,
     dictionary: boolean,
 ): Generator<UsageEvidenceFrame, void, unknown> {
-    yield { requests: response.requests, ...(dictionary ? { workAccessDictionary: true } : {}) };
-    const accessIndices = new Map<string, number>();
-    for (const row of response.results) {
-        if (!dictionary || !row.workFacts) { yield row; continue; }
-        const { id: _id, access, ...session } = row.workFacts.session;
-        const key = JSON.stringify(access);
-        const index = accessIndices.get(key);
-        if (index === undefined) accessIndices.set(key, accessIndices.size);
-        yield { ...row, workFacts: { ...row.workFacts, session: { ...session, access: index ?? access } } };
-    }
+    const projector = createUsageSessionEvidenceFrameProjector(response.requests, dictionary);
+    yield projector.header;
+    for (const row of response.results) yield projector.row(row);
 }
 
 const OpaqueCell = lazyZodSchema(() => z.union([z.null(), z.string(), Time]));
@@ -137,13 +148,29 @@ const PackedWorkEvidenceRow = lazyZodSchema(() => z.looseObject({
     r: z.optional(z.tuple([z.unknown(), z.unknown()])),
 }));
 
-/** Reuse the admitted dictionary stream with positional Session IDs and canonical opaque bytes. */
+/** Pack the same admitted dictionary frames with positional IDs and canonical opaque bytes. */
+export function createPackedUsageWorkEvidenceStreamProjector(
+    requests: UsageSessionEvidenceResponse['requests'], ids = readUsageSessionEvidenceSessionIds(requests),
+) {
+    const projector = createUsageSessionEvidenceFrameProjector(requests, true);
+    let next = 0;
+    return {
+        header: packUsageWorkEvidenceFrame(projector.header),
+        row(row: UsageSessionEvidenceResponse['results'][number]): Uint8Array<ArrayBuffer> {
+            if (row.sessionId !== ids[next++]) throw new Error('Usage evidence results do not match selected Sessions');
+            return packUsageWorkEvidenceFrame(projector.row(row));
+        },
+        finish(): void {
+            if (next !== ids.length) throw new Error('Usage evidence results do not match selected Sessions');
+        },
+    };
+}
+
 export function* projectPackedUsageWorkEvidenceStream(response: UsageSessionEvidenceResponse): Generator<Uint8Array<ArrayBuffer>> {
-    const ids = readUsageSessionEvidenceSessionIds(response.requests);
-    if (response.results.length !== ids.length || response.results.some((row, index) => row.sessionId !== ids[index])) {
-        throw new Error('Usage evidence results do not match selected Sessions');
-    }
-    for (const row of projectUsageSessionEvidenceStream(response, true)) yield packUsageWorkEvidenceFrame(row);
+    const projector = createPackedUsageWorkEvidenceStreamProjector(response.requests);
+    yield projector.header;
+    for (const row of response.results) yield projector.row(row);
+    projector.finish();
 }
 
 function packUsageWorkEvidenceFrame(row: UsageEvidenceFrame): Uint8Array<ArrayBuffer> {
