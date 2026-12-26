@@ -9,8 +9,6 @@ import { promisify } from 'node:util';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { resolveTypeScriptCliInvocation } from '../../../../../../scripts/workspaces/resolveTypeScriptCliInvocation.mjs';
-
 import { buildEmbedSnippetsV1, type EmbedSnippetsInput } from './snippets';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../..');
@@ -65,11 +63,9 @@ async function compile(snippets: Record<string, string>): Promise<void> {
                 files: Object.keys(snippets),
             })),
         ]);
-        const args = ['-p', project, '--pretty', 'false'];
-        const invocation = resolveTypeScriptCliInvocation({ args, workspaceDir: REPO_ROOT });
-        await promisify(execFile)(invocation.command,
-            [...invocation.argsPrefix, ...args, ...(invocation.argsSuffix ?? []), ...(invocation.compilerThreadArgs ?? [])],
-            { env: { ...process.env, ...invocation.compilerThreadEnv } },
+        await promisify(execFile)(process.execPath,
+            [path.join(REPO_ROOT, 'scripts/workspaces/runTypeScriptCli.mjs'), '-p', project, '--pretty', 'false'],
+            { cwd: REPO_ROOT },
         ).catch((error: Error & { stdout?: string; stderr?: string }) => {
             throw new Error([error.message, error.stdout, error.stderr].filter(Boolean).join('\n'), { cause: error });
         });
