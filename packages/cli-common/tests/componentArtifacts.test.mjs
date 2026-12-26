@@ -1346,10 +1346,6 @@ test('buildServerBinaryArtifactPayload stages and finalizes self-contained runti
     assert.equal(compileCalls.length, 2);
     assert.deepEqual(runCalls, [
       {
-        cmd: process.execPath,
-        args: ['apps/server/scripts/buildSharedDeps.mjs', '--quiet'],
-      },
-      {
         cmd: 'pnpm',
         args: ['--dir', 'apps/server', '--silent', 'run', 'generate:providers'],
       },
@@ -1408,6 +1404,7 @@ test('buildServerBinaryArtifactPayload stages and finalizes self-contained runti
             }),
             commandProbe: () => true,
             runCommand: () => {},
+            compilePrismaBinary: async ({ outfile }) => writeFileSync(outfile, 'prisma migrate\n', 'utf8'),
             compileBinary: async ({ outfile }) => {
               writeFileSync(outfile, '#!/bin/sh\necho happier-server\n', 'utf8');
               if (!outfile.endsWith('happier-server')) return;
@@ -1456,10 +1453,7 @@ test('buildServerBinaryArtifactPayload builds managed server code without UI or 
       compileBinary: async ({ outfile }) => writeFileSync(outfile, '#!/bin/sh\necho happier-server\n', 'utf8'),
     });
 
-    assert.deepEqual(runCalls, [{
-      cmd: process.execPath,
-      args: ['apps/server/scripts/buildSharedDeps.mjs', '--quiet'],
-    }]);
+    assert.deepEqual(runCalls, []);
     assert.equal(existsSync(join(payloadDir, 'happier-server')), true);
     assert.equal(existsSync(join(payloadDir, 'happier-server-migrate')), true);
     assert.equal(existsSync(join(payloadDir, 'ui-web')), false);
@@ -1718,7 +1712,7 @@ test('buildServerBinaryArtifactPayload stages sharp runtime sidecars for the ser
         runCommand: () => {},
         compileBinary: async ({ outfile }) => writeFileSync(outfile, '#!/bin/sh\necho happier-server\n', 'utf8'),
       }),
-      /missing runtime package @img\/sharp-libvips-linux-x64/u,
+      { code: 'MODULE_NOT_FOUND', message: /@img\/sharp-libvips-linux-x64/u },
     );
   } finally {
     rmSync(tempRoot, { recursive: true, force: true });
@@ -1768,8 +1762,8 @@ test('buildServerBinaryArtifactPayload delegates provider freshness to generate:
     writeFileSync(join(prismaClientPackageDir, 'index.js'), 'module.exports = { PrismaClient: class PrismaClient {} };\n', 'utf8');
     writeServerSharpRuntimeFixture({ repoRoot });
     writeIrohNativeRuntimeFixture(repoRoot);
-    writeServerPrismaInstallFixture(repoRoot);
     writeServerPackagedMigrationFixtures({ repoRoot });
+    writeServerPrismaInstallFixture(repoRoot);
 
     const artifacts = await import('../dist/componentArtifacts/index.js');
     const runCalls = [];
@@ -1790,8 +1784,7 @@ test('buildServerBinaryArtifactPayload delegates provider freshness to generate:
       commandProbe: () => true,
       runCommand: (cmd, args) => {
         runCalls.push({ cmd, args });
-        const rendered = `${cmd} ${args.join(' ')}`;
-        if (rendered.includes('--cwd apps/server -s generate:providers')) {
+        if (cmd === 'pnpm' && args.join(' ') === '--dir apps/server --silent run generate:providers') {
           writeFileSync(join(sqliteClientDir, 'schema.prisma'), '// canonical sqlite schema\n', 'utf8');
           writeFileSync(join(postgresClientDir, 'schema.prisma'), '// canonical postgres schema\n', 'utf8');
         }
@@ -1803,10 +1796,6 @@ test('buildServerBinaryArtifactPayload delegates provider freshness to generate:
     });
 
     assert.deepEqual(runCalls, [
-      {
-        cmd: process.execPath,
-        args: ['apps/server/scripts/buildSharedDeps.mjs', '--quiet'],
-      },
       {
         cmd: 'pnpm',
         args: ['--dir', 'apps/server', '--silent', 'run', 'generate:providers'],
