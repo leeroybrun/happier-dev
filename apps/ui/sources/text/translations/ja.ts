@@ -9132,6 +9132,8 @@ localTailscale: {
     machineStoppedNamed: ({ machine }: { machine: string }) => `${machine} は停止しています。稼働したらもう一度お試しください。`,
     machineSuspended: 'そのマシンは一時停止中です。稼働したらもう一度お試しください。',
     machineSuspendedNamed: ({ machine }: { machine: string }) => `${machine} は一時停止中です。稼働したらもう一度お試しください。`,
+    machineNotReady: 'そのマシンはまだこの操作の準備ができていません。少し待ってからもう一度お試しください。変わらない場合は、そのマシンの Happier を更新してください。',
+    machineNotReadyNamed: ({ machine }: { machine: string }) => `${machine} はまだこの操作の準備ができていません。少し待ってからもう一度お試しください。変わらない場合は、そのマシンの Happier を更新してください。`,
     requesterCredentialDisclosureRequired: "別の人のマシンへの同期の設定や、そこへのサービスの移動はまだ利用できません。何も送信されていません。",
     requesterAccountMaterialUnavailable: ({ machine }: { machine: string }) => `${machine}ではアカウント設定を利用できません。自分のコンピューターで実行してみてください。`,
     requesterReadmissionRequired: "アカウントの認証情報を更新するには、ご自身のデバイスから承認をもう一度リクエストしてください。",

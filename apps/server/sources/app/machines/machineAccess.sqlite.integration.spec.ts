@@ -63,6 +63,10 @@ import { resolveVerifiedResourceRecipientV1, sealAccountRecipientDataKey } from 
 import type { ResourceRecipientCensusRowV1 } from '@happier-dev/protocol/teams/resourceGrantAccessV1';
 
 
+const capabilitiesUnconfirmed = { kind: 'denied', code: 'machine_unavailable', diagnostic: {
+    reason: 'machine_operation_capability_unconfirmed', requiredFact: 'machine_operation_capability', remedy: 'reconnect_machine',
+} };
+
 describe('Machine current access (real SQLite)', () => {
     let harness: LightSqliteHarness;
     beforeAll(async () => { harness = await createLightSqliteHarness({ tempDirPrefix: 'happier-machine-access-', initAuth: false }); }, 180_000);
@@ -1129,7 +1133,7 @@ describe('Machine current access (real SQLite)', () => {
             diagnostic: { reason: 'machine_offline', requiredFact: 'machine_online', remedy: 'reconnect_machine' } });
         await db.machine.update({ where: { id: f.machine.id }, data: { active: true } });
         expect(await access.resolveMachineAdmission({ actorAccountId: requester.id, machineId: f.machine.id,
-            actionId: 'session.spawn_new' })).toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+            actionId: 'session.spawn_new' })).toEqual(capabilitiesUnconfirmed);
         expect(await access.resolveMachineAdmission({ actorAccountId: f.owner.id, machineId: f.machine.id,
             rpcMethod: RPC_METHODS.DAEMON_WORKSPACE_SYNC_LIST })).toMatchObject({ kind: 'admitted', actorAccountId: f.owner.id });
     });
@@ -1284,7 +1288,7 @@ describe('Machine current access (real SQLite)', () => {
         });
         await db.machine.update({ where: { id: f.machine.id }, data: { active: true, operationProtocolCapabilities: {} } });
         expect(await access.resolveMachineAdmission({ actorAccountId: guest.id, machineId: f.machine.id, rpcMethod }))
-            .toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+            .toEqual(capabilitiesUnconfirmed);
     });
 
     it('mints personal viewer grants only from the installed own-source admission for that guest and Home', async () => {
@@ -1399,10 +1403,10 @@ describe('Machine current access (real SQLite)', () => {
             }
             for (const actionId of ['session.spawn_new', 'session.open']) {
                 expect(await access.resolveMachineAdmission({ actorAccountId: requester.id, machineId: f.machine.id, actionId }))
-                    .toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+                    .toEqual(capabilitiesUnconfirmed);
                 expect(await access.resolveMachineAdmission({ actorAccountId: requester.id, machineId: f.machine.id,
                     actionId, callerAuthority: 'account_automation' }))
-                    .toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+                    .toEqual(capabilitiesUnconfirmed);
             }
         }
         expect(await call(f.owner.id, vectors[0]!, 'account_automation')).toHaveBeenCalledWith({
@@ -1416,16 +1420,16 @@ describe('Machine current access (real SQLite)', () => {
         // Ordinary owner automation remains available; the Agent raw deputy does not.
         expect(await access.resolveMachineAdmission({ actorAccountId: f.owner.id, machineId: f.machine.id,
             rpcMethod: RPC_METHODS.BASH, callerAuthority: 'present_user', sessionActionOrigin }))
-            .toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+            .toEqual(capabilitiesUnconfirmed);
         for (const actionId of ['session.spawn_new', 'session.open']) {
             expect(await access.resolveMachineAdmission({ actorAccountId: f.owner.id, machineId: f.machine.id,
                 actionId, callerAuthority: 'account_automation', sessionActionOrigin })).toMatchObject({ kind: 'admitted' });
             expect(await access.resolveMachineAdmission({ actorAccountId: f.owner.id, machineId: f.machine.id,
                 actionId, operationRpcMethod: RPC_METHODS.BASH, callerAuthority: 'account_automation', sessionActionOrigin }))
-                .toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+                .toEqual(capabilitiesUnconfirmed);
             expect(await access.resolveMachineAdmission({ actorAccountId: f.owner.id, machineId: f.machine.id,
                 actionId, rpcMethod: RPC_METHODS.BASH, callerAuthority: 'account_automation', sessionActionOrigin }))
-                .toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+                .toEqual(capabilitiesUnconfirmed);
         }
         expect(await call(f.owner.id, vectors[0]!)).toHaveBeenCalledWith({ ok: true, result: { status: 'old-daemon-effect' } });
         expect(emitWithAck).toHaveBeenCalledTimes(2);
@@ -1551,7 +1555,7 @@ describe('Machine current access (real SQLite)', () => {
         ];
         for (const rpcMethod of methods) {
             expect(await access.resolveMachineAdmission({ ...actor, rpcMethod }), rpcMethod)
-                .toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+                .toEqual(capabilitiesUnconfirmed);
         }
         await db.machine.update({ where: { id: f.machine.id }, data: {
             operationProtocolCapabilities: { requesterExecutionIsolation: { protocolVersions: [1] } },
@@ -1570,7 +1574,7 @@ describe('Machine current access (real SQLite)', () => {
             operationProtocolCapabilities: { requesterExecutionIsolation: { protocolVersions: [2] }, sessionSpawn: { protocolVersions: [1] } },
         } });
         expect(await access.resolveMachineAdmission({ ...actor, rpcMethod: RPC_METHODS.BASH }))
-            .toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+            .toEqual(capabilitiesUnconfirmed);
         expect(await access.resolveMachineAdmission({ ...actor, rpcMethod: RPC_METHODS.CAPABILITIES_DESCRIBE }))
             .toMatchObject({ kind: 'admitted' });
     });
@@ -1662,7 +1666,7 @@ describe('Machine current access (real SQLite)', () => {
             RPC_METHODS.SESSION_SPAWN_NEW, RPC_METHODS.DAEMON_SESSION_CREATION_DIRECTORY_PREFLIGHT,
             RPC_METHODS.DAEMON_SESSION_CREATION_PREPARE]) {
             expect(await access.resolveMachineAdmission({ ...operation, actorAccountId: requester.id, operationRpcMethod }), operationRpcMethod)
-                .toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+                .toEqual(capabilitiesUnconfirmed);
             expect(await access.resolveMachineAdmission({ ...operation, actorAccountId: f.owner.id, operationRpcMethod }))
                 .toMatchObject({ kind: 'admitted' });
         }
@@ -1766,7 +1770,7 @@ describe('Machine current access (real SQLite)', () => {
             rpcMethod: RPC_METHODS.DAEMON_PROVIDERS_CONNECTIONS_DESCRIBE }))
             .toEqual({ kind: 'denied', code: 'custodian_only' });
         await db.machine.update({ where: { id: f.machine.id }, data: { active: true, operationProtocolCapabilities: {} } });
-        expect(await admit(requester.id)).toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+        expect(await admit(requester.id)).toEqual(capabilitiesUnconfirmed);
         expect(await admit(f.owner.id)).toMatchObject({ kind: 'admitted', role: 'manage' });
         await inTx(tx => access.removeMachineAccessGrantInTx(tx, { actorAccountId: f.owner.id,
             machineId: f.machine.id, principal: { kind: 'account', accountId: requester.id } }));

@@ -9180,6 +9180,8 @@ const enErrors = {
   machineStoppedNamed: ({ machine }: { machine: string }) => `${machine} is stopped. Try again once it’s running.`,
   machineSuspended: 'That Machine is suspended. Try again once it’s running.',
   machineSuspendedNamed: ({ machine }: { machine: string }) => `${machine} is suspended. Try again once it’s running.`,
+  machineNotReady: 'That Machine isn’t ready for this yet. Try again in a moment. If this stays, update Happier on it.',
+  machineNotReadyNamed: ({ machine }: { machine: string }) => `${machine} isn’t ready for this yet. Try again in a moment. If this stays, update Happier on it.`,
   requesterCredentialDisclosureRequired: "Setting up a Sync to, or moving a Service to, a machine that belongs to another person isn’t available yet. Nothing was sent.",
   requesterAccountMaterialUnavailable: ({ machine }: { machine: string }) => `Your Account settings aren't available on ${machine}. Try running it on your own computer.`,
   requesterReadmissionRequired: "Request approval again from your device to refresh your Account credentials.",

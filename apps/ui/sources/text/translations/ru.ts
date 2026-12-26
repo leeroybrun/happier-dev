@@ -8563,6 +8563,8 @@ export const ru: TranslationStructure = {
     machineStoppedNamed: ({ machine }: { machine: string }) => `Машина ${machine} остановлена. Повторите, когда она снова заработает.`,
     machineSuspended: 'Эта машина приостановлена. Повторите, когда она снова заработает.',
     machineSuspendedNamed: ({ machine }: { machine: string }) => `Машина ${machine} приостановлена. Повторите, когда она снова заработает.`,
+    machineNotReady: 'Эта машина ещё не готова к этому. Повторите через минуту. Если ничего не изменится, обновите на ней Happier.',
+    machineNotReadyNamed: ({ machine }: { machine: string }) => `Машина ${machine} ещё не готова к этому. Повторите через минуту. Если ничего не изменится, обновите на ней Happier.`,
     requesterCredentialDisclosureRequired: "Настройка синхронизации на машину другого человека или перенос туда сервиса пока недоступны. Ничего не отправлено.",
     requesterAccountMaterialUnavailable: ({ machine }: { machine: string }) => `Настройки вашего аккаунта недоступны на устройстве ${machine}. Попробуйте выполнить действие на своём компьютере.`,
     requesterReadmissionRequired: "Запросите одобрение ещё раз со своего устройства, чтобы обновить данные для входа в аккаунт.",

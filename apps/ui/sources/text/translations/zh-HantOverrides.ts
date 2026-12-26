@@ -7631,6 +7631,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         machineStoppedNamed: ({ machine }: { machine: string }) => `${machine} 已停止。請等它運作後再試。`,
         machineSuspended: '那台機器已暫停。請等它運作後再試。',
         machineSuspendedNamed: ({ machine }: { machine: string }) => `${machine} 已暫停。請等它運作後再試。`,
+        machineNotReady: '那台機器尚未準備好執行此操作。請稍後再試。如果一直這樣，請在那台機器上更新 Happier。',
+        machineNotReadyNamed: ({ machine }: { machine: string }) => `${machine} 尚未準備好執行此操作。請稍後再試。如果一直這樣，請在那台機器上更新 Happier。`,
         requesterCredentialDisclosureRequired: "尚不支援設定同步到他人的機器，或將服務移到他人的機器。未傳送任何內容。",
         requesterAccountMaterialUnavailable: ({ machine }: { machine: string }) => `你的帳戶設定在 ${machine} 上無法使用。請試著在自己的電腦上執行。`,
         requesterReadmissionRequired: "請從您的裝置重新請求核准，以更新帳戶憑證。",

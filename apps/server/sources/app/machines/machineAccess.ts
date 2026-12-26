@@ -1510,11 +1510,12 @@ async function machineAdmissionFromFactsWithRoleInTx(tx: Tx, row: MachineAdmissi
         rpcMethod: input.operationRpcMethod ?? method, actionId: operationActionId,
         callerAuthority: input.callerAuthority, sessionActionOrigin: input.sessionActionOrigin,
         executionBinding: input.executionBinding })) {
-        // A stopped daemon's protocol versions are not known: that Machine is offline, not outdated.
+        // A new connection must publish its own capabilities. Until then the
+        // missing proof does not identify which version the installation is running.
         const offline = readMachineOnlineAvailabilityDiagnostic(row, true);
-        return offline ? { kind: 'denied', code: 'machine_unavailable',
-            diagnostic: readManagedMachineDisconnectedDiagnostic(row.managedResource?.observation) ?? offline }
-            : { kind: 'denied', code: 'daemon_upgrade_required' };
+        return { kind: 'denied', code: 'machine_unavailable', diagnostic: offline
+            ? readManagedMachineDisconnectedDiagnostic(row.managedResource?.observation) ?? offline
+            : { reason: 'machine_operation_capability_unconfirmed', requiredFact: 'machine_operation_capability', remedy: 'reconnect_machine' } };
     }
     if (access.accessState === 'refused') return { kind: 'denied', code: access.reason ?? 'recipient_encryption_incompatible' };
     if (access.accessState !== 'ready') return { kind: 'denied', code: 'recipient_key_pending' };

@@ -8543,6 +8543,8 @@ export const zhHans: TranslationStructure = {
     machineStoppedNamed: ({ machine }: { machine: string }) => `${machine} 已停止。请等它运行后再试。`,
     machineSuspended: '那台机器已暂停。请等它运行后再试。',
     machineSuspendedNamed: ({ machine }: { machine: string }) => `${machine} 已暂停。请等它运行后再试。`,
+    machineNotReady: '那台机器尚未准备好执行此操作。请稍后重试。如果一直这样，请在那台机器上更新 Happier。',
+    machineNotReadyNamed: ({ machine }: { machine: string }) => `${machine} 尚未准备好执行此操作。请稍后重试。如果一直这样，请在那台机器上更新 Happier。`,
     requesterCredentialDisclosureRequired: "尚不支持设置同步到他人的机器，或将服务移到他人的机器。未发送任何内容。",
     requesterAccountMaterialUnavailable: ({ machine }: { machine: string }) => `你的账户设置在 ${machine} 上不可用。请尝试在自己的电脑上运行。`,
     requesterReadmissionRequired: "请从您的设备重新请求批准，以刷新账户凭据。",

@@ -71,6 +71,13 @@ describe('Machine availability refusal copy', () => {
       .toBe(t(named, { machine: 'Studio Mac' }));
     expect(resolveMachineAvailabilityReasonCopy(reason)).toBe(t(unnamed));
   });
+  it('says a connected Machine that has not confirmed the operation is not ready', () => {
+    const unconfirmed = { reason: 'machine_operation_capability_unconfirmed',
+      requiredFact: 'machine_operation_capability', remedy: 'reconnect_machine' };
+    expect(resolveMachineTargetUnavailableReasonCopy(unconfirmed)).toBe(t('errors.machineNotReady'));
+    expect(resolveMachineTargetUnavailableReasonCopy({ diagnostic: unconfirmed }, 'Studio Mac'))
+      .toBe(t('errors.machineNotReadyNamed', { machine: 'Studio Mac' }));
+  });
   it('keeps stopped and suspended distinct from not answering', () => {
     const sentences = ['machine_offline', 'machine_stopped', 'machine_suspended'].map(reason => resolveMachineAvailabilityReasonCopy(reason));
     expect(new Set(sentences).size).toBe(3);

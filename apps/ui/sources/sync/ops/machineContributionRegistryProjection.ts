@@ -53,7 +53,7 @@ import {
 import { isRpcError } from '@happier-dev/protocol/rpcErrors';
 import { ACCOUNT_MODE_DOWNGRADE_UNVERIFIED } from '@happier-dev/protocol/account/encryptionMode';
 import { classifyMachineReadAccessRefusal, readMachineDaemonRpcFailureEnvelope } from '@/sync/domains/machines/machineDaemonRpcErrors';
-import type { MachineAvailabilityDiagnosticV1 } from '@happier-dev/protocol/machines/machineAccessV1';
+import { MachineAvailabilityDiagnosticV1Schema, type MachineAvailabilityDiagnosticV1 } from '@happier-dev/protocol/machines/machineAccessV1';
 import {
     parseDaemonContributionRegistryProjectionDescribeResponse,
     parseDaemonPluginUiTargetedContributionsReadResponse,
@@ -324,16 +324,11 @@ function classifyMachinePluginTransportError(error: unknown): MachinePluginTrans
     return 'error';
 }
 
-const MACHINE_AVAILABILITY_REASONS = {
-    machine_setup_requires_manage: true, machine_offline: true, machine_stopped: true, machine_suspended: true,
-    machine_installation_missing: true, machine_revoked: true, machine_replaced: true, machine_serves_run_only: true,
-} as const satisfies Record<MachineAvailabilityDiagnosticV1['reason'], true>;
-
 /** True when a projection read settled on Machine admission's own availability fact. */
 export function isMachineAvailabilityProjectionFailure(
     reason: MachineContributionRegistryProjectionFailureReason | 'unavailable',
 ): reason is MachineAvailabilityDiagnosticV1['reason'] {
-    return Object.hasOwn(MACHINE_AVAILABILITY_REASONS, reason);
+    return MachineAvailabilityDiagnosticV1Schema._zod.def.options.some(option => option.shape.reason._zod.def.values[0] === reason);
 }
 
 /** The Machine recovery owner decodes returned and thrown daemon refusals alike. */

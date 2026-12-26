@@ -191,6 +191,7 @@ export type MachineKeyPreparationResultV1 = z.infer<typeof MachineKeyPreparation
 export const MachineAvailabilityDiagnosticV1Schema = lazyZodSchema(() => z.union([
   z.strictObject({ reason: z.literal('machine_setup_requires_manage'), requiredFact: z.literal('machine_manage_role'), remedy: z.literal('request_machine_manage_access') }),
   z.strictObject({ reason: z.literal('machine_offline'), requiredFact: z.literal('machine_online'), remedy: z.literal('reconnect_machine') }),
+  z.strictObject({ reason: z.literal('machine_operation_capability_unconfirmed'), requiredFact: z.literal('machine_operation_capability'), remedy: z.literal('reconnect_machine') }),
   z.strictObject({ reason: z.literal('machine_stopped'), requiredFact: z.literal('machine_online'), remedy: z.literal('reconnect_machine') }),
   z.strictObject({ reason: z.literal('machine_suspended'), requiredFact: z.literal('machine_online'), remedy: z.literal('reconnect_machine') }),
   z.strictObject({ reason: z.literal('machine_installation_missing'), requiredFact: z.literal('machine_installation'), remedy: z.literal('register_machine') }),

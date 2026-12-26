@@ -595,6 +595,7 @@ it('admits only closed transport causes on an uncertain Action acknowledgement',
 it('preserves only closed Machine availability causes and matching remedies on target unavailability', () => {
   const diagnostics = [
     { reason: 'machine_offline', requiredFact: 'machine_online', remedy: 'reconnect_machine' },
+    { reason: 'machine_operation_capability_unconfirmed', requiredFact: 'machine_operation_capability', remedy: 'reconnect_machine' },
     { reason: 'machine_installation_missing', requiredFact: 'machine_installation', remedy: 'register_machine' },
     { reason: 'machine_revoked', requiredFact: 'machine_registration', remedy: 'register_machine' },
     { reason: 'machine_replaced', requiredFact: 'current_machine', remedy: 'select_current_machine' },

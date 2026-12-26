@@ -19,6 +19,8 @@ import { encodeBase64 as encodeProtocolBase64 } from '@happier-dev/protocol/cryp
 import { signMachineInstallationProof } from '@happier-dev/protocol/machines/identity/installationIdentity';
 import { resolveMachineAdmissionInTx, setMachineAccessGrantInTx } from '@/app/machines/machineAccess';
 import { inReadSnapshot, inTx } from '@/storage/inTx';
+import { resolveExternalActionExecutionMachineAdmissionInTx } from '@/app/auth/externalActionExecutionAuthorization';
+import { SessionActionRpcOriginV1Schema } from '@happier-dev/protocol/socketRpc';
 import { makeShareEligibleForTest } from '@/testkit/shareEligibility.testkit';
 import { createAuthenticatedTestApp } from './testkit/sqliteFastify';
 import { registerAccountSessionsSignOutEverywhereRoute } from './routes/auth/registerAccountSessionsSignOutEverywhereRoute';
@@ -319,8 +321,17 @@ describe("startSocket (auth policy enforcement)", () => {
         const admission = (actorAccountId: string) => inReadSnapshot(tx => resolveMachineAdmissionInTx(tx, {
             actorAccountId, machineId: machine.id, actionId: 'session.spawn_new',
         }));
+        const capabilitiesUnconfirmed = { kind: 'denied', code: 'machine_unavailable', diagnostic: {
+            reason: 'machine_operation_capability_unconfirmed', requiredFact: 'machine_operation_capability', remedy: 'reconnect_machine',
+        } };
         expect(await admission(member.id)).toMatchObject(retainedRequesterProtection
-            ? { kind: 'admitted' } : { kind: 'denied', code: 'daemon_upgrade_required' });
+            ? { kind: 'admitted' } : capabilitiesUnconfirmed);
+        const origin = SessionActionRpcOriginV1Schema.parse({ v: 1,
+            caller: { kind: 'session', sessionId: 'private-editor-session', starterDepth: 0, turnDepth: 0 },
+            sourceTurnId: 'verified-source-turn', callerPermissionMode: null, requestId: crypto.randomUUID() });
+        const admitEditorClick = () => inReadSnapshot(tx => resolveExternalActionExecutionMachineAdmissionInTx(tx, {
+            actorAccountId: account.id, machineId: machine.id, actionId: 'computer.input', sessionActionOrigin: origin,
+        }));
         const token = await createMachineSocketToken(machine.id);
         const app = Fastify({ logger: false }) as unknown as AppFastify;
         startSocket(app);
@@ -341,7 +352,7 @@ describe("startSocket (auth policy enforcement)", () => {
         try {
             let connected = waitForConnectionSuccess(oldDaemon); oldDaemon.connect(); await connected;
             // The connect event itself must already observe withdrawal; no daemon publication is sent.
-            expect(await admission(member.id)).toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+            expect(await admission(member.id)).toEqual(capabilitiesUnconfirmed);
             expect(await admission(account.id)).toMatchObject({ kind: 'admitted' });
             await oldDaemon.timeout(10_000).emitWithAck('ping');
             expect(await db.machine.findUniqueOrThrow({ where: { id: machine.id },
@@ -354,6 +365,7 @@ describe("startSocket (auth policy enforcement)", () => {
             const beforeEqual = await publicationState();
             connected = waitForConnectionSuccess(currentDaemon); currentDaemon.connect(); await connected;
             await currentDaemon.timeout(10_000).emitWithAck('ping');
+            expect(await admitEditorClick()).toEqual(capabilitiesUnconfirmed);
             expect(await publicationState()).toEqual(beforeEqual);
             expect(await contentWrites()).toBe(1);
             expect(await db.machine.findUniqueOrThrow({ where: { id: machine.id },
@@ -365,6 +377,7 @@ describe("startSocket (auth policy enforcement)", () => {
             expect((await db.machine.findUniqueOrThrow({ where: { id: machine.id },
                 select: { operationProtocolCapabilities: true } })).operationProtocolCapabilities).toEqual(capabilities);
             expect(await admission(member.id)).toMatchObject({ kind: 'admitted' });
+            expect(await admitEditorClick()).toMatchObject({ kind: 'admitted' });
             expect(await contentWrites()).toBe(2);
 
             // Hold an already-dispatched changed projection at DB acquisition
@@ -393,10 +406,10 @@ describe("startSocket (auth policy enforcement)", () => {
                 await downgradedAgain.timeout(10_000).emitWithAck('ping');
                 expect((await db.machine.findUniqueOrThrow({ where: { id: machine.id },
                     select: { operationProtocolCapabilities: true } })).operationProtocolCapabilities).toEqual(siblingCapabilities);
-                expect(await admission(member.id)).toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+                expect(await admission(member.id)).toEqual(capabilitiesUnconfirmed);
                 paused.release();
                 expect(await publicationResult).toEqual({ v: 1, result: 'error', code: 'machine_unavailable' });
-                expect(await admission(member.id)).toEqual({ kind: 'denied', code: 'daemon_upgrade_required' });
+                expect(await admission(member.id)).toEqual(capabilitiesUnconfirmed);
                 expect(await admission(account.id)).toMatchObject({ kind: 'admitted' });
                 expect(await contentWrites()).toBe(3);
             } finally { paused.release(); paused.restore(); }
