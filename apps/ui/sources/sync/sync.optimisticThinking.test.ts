@@ -1048,6 +1048,52 @@ describe('sync.sendMessage optimistic thinking', () => {
         expect(requestSpy).toHaveBeenCalledTimes(4);
     });
 
+    it('reuses a versioned waiting snapshot until a newer revision arrives during refresh', async () => {
+        const { sync } = await import('./sync');
+        const sessionId = 's_pending_refresh_mounted_revision';
+        const setVersion = (pendingVersion: number) => storage.getState().applySessions([{
+            ...storage.getState().sessions[sessionId], pendingVersion,
+        }]);
+        storage.getState().applySessions([{
+            ...createSession({ sessionId }), encryptionMode: 'plain', pendingVersion: 1,
+        }]);
+        const requestSpy = vi.spyOn(apiSocket, 'request').mockImplementation(async () =>
+            Response.json({ pending: [], pendingVersion: 2 }));
+        const open = () => sync.fetchPendingMessages(sessionId, undefined, undefined, { reason: 'session_open' });
+
+        await open();
+        await open();
+        setVersion(2);
+        await open();
+        expect(requestSpy).toHaveBeenCalledTimes(1);
+
+        let release!: () => void;
+        const heldResponse = new Promise<void>(resolve => { release = resolve; });
+        requestSpy.mockImplementationOnce(async () => {
+            await heldResponse;
+            return Response.json({ pending: [], pendingVersion: 3 });
+        }).mockImplementation(async () => Response.json({
+            pending: [{
+                localId: 'new-waiting-message', status: 'queued', position: 0, createdAt: 100, updatedAt: 100,
+                content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'still waiting' }, meta: {} } },
+            }],
+            pendingVersion: 4,
+        }));
+        setVersion(3);
+        const stale = open();
+        try {
+            await vi.waitFor(() => expect(requestSpy).toHaveBeenCalledTimes(2));
+            setVersion(4);
+            await Promise.all([open(), open()]);
+        } finally {
+            release();
+            await stale;
+        }
+        expect(requestSpy).toHaveBeenCalledTimes(3);
+        expect(storage.getState().sessionPending[sessionId]?.messages.map(message => message.localId))
+            .toEqual(['new-waiting-message']);
+    });
+
     it('shares scoped refreshes and withdraws their projection when the session changes server', async () => {
         const sessionId = 's_pending_refresh_scoped';
         const applied = await upsertServerProfile({ serverUrl: 'https://pending-applied.example.test', name: 'Applied' });

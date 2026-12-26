@@ -1103,6 +1103,36 @@ describe('default Action executor mode and catalog contracts', () => {
       expect(admission()).toBe('held_by_person');
     }
   });
+  it('reads a stopped Session’s Machine once per composer send and observes a later withdrawal', async () => {
+    const sessionId = 'warm-composer-machine';
+    const metadata = { path: '/repo', host: 'tester.local', machineId: 'machine-a', flavor: 'claude' } as const;
+    installSession(sessionId, metadata, serverId, 1, createPlainSessionCurrentProjectionRecordFixture({ id: sessionId, active: false, metadata }));
+    await answerExternalActionAccountForHome(homes, serverId, {
+      machineId: 'machine-a', actionId: 'session.message.send', tokenEpoch: 0,
+      execute(input) {
+        expect(input).toMatchObject({ sessionId, message: 'Go on', localId: 'first-send' });
+        return { status: 'accepted', localId: 'first-send' };
+      },
+    });
+    const { createFrontDoorActionExecute } = await import('./frontDoorRuntimeActionExecutor');
+    let localId = 'first-send';
+    const execute = createFrontDoorActionExecute(undefined, { sessionMessageAuthoringInput: () => ({
+      sessionId, message: 'Go on', localId, reply: 'none', requestedAction: { v: 1, kind: 'send_now' },
+    }) });
+    const reads = () => homes.requestsFor('/v1/machines/read-batch').filter(request => request.method === 'POST');
+    const baseline = reads().length;
+
+    const sent = await execute('session.message.send', { sessionId, message: 'Go on' }, context());
+    expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true, result: { status: 'accepted', localId } });
+    expect(reads().slice(baseline)).toHaveLength(1);
+
+    homes.answer(serverId, 'POST /v1/machines/read-batch', { body: { results: [{ machineId: 'machine-a', status: 'not_found' }] } });
+    localId = 'after-withdrawal';
+    const refused = await execute('session.message.send', { sessionId, message: 'Go on' }, context());
+    expect(refused).toMatchObject({ ok: false, errorCode: 'target_unavailable' });
+    expect(reads().slice(baseline)).toHaveLength(2);
+    expect(homes.requestsFor('/v1/actions/session.message.send/execution-authorization')).toHaveLength(1);
+  });
   it.each(['enqueue', 'send_now'] as const)('notices that the Home withdrew a stopped Session\'s Machine (%s)', async kind => {
     const sessionId = `withdrawn-machine-${kind.replace('_', '-')}`;
     const metadata = { path: '/repo', host: 'bob.local', machineId: 'machine-a', flavor: 'claude' } as const;

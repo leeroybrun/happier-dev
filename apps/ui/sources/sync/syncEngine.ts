@@ -5293,9 +5293,11 @@ class Sync {
      */
     public retireSessionListSnapshot = (serverId?: string | null): 'other-home' | 'retired' | 'idle' => {
         if (serverId && !areServerProfileIdentifiersEquivalent(serverId, this.appliedServerTarget?.serverId)) return 'other-home';
+        const hasCurrentReads = this.sessionListSnapshotReadsInFlight > 0;
         this.sessionListSnapshotGeneration += 1;
+        this.sessionListSnapshotReadsInFlight = 0;
         this.fetchSessionsInFlight = null;
-        if (this.sessionListSnapshotReadsInFlight === 0) return 'idle';
+        if (!hasCurrentReads) return 'idle';
         this.sessionsSync.invalidate();
         return 'retired';
     };
@@ -8206,7 +8208,8 @@ class Sync {
             shouldContinue,
             () => { frontierCommitted = true; },
         ).finally(() => {
-            this.sessionListSnapshotReadsInFlight -= 1;
+            // A retired read can finish after its replacement has started.
+            if (this.sessionListSnapshotGeneration === snapshotGeneration) this.sessionListSnapshotReadsInFlight -= 1;
         }).catch((error): undefined => {
             // The replacement owns this Home's observation. A retired read's
             // late failure must not replace its ready state or trigger recovery.

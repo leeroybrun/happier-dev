@@ -28,7 +28,7 @@ import { SessionSnapshotReadError } from '@/sync/runtime/orchestration/serverSco
 import { projectServerScopedSessionSendMessageResult, sendSessionMessageWithServerScope, STALE_SESSION_ATTACHMENTS } from '@/sync/runtime/orchestration/serverScopedRpc/serverScopedSessionSendMessage';
 import { throwIfAborted } from '@/utils/runtime/abortSignals';
 import { captureLazyActionAccountContext, withActionAccountRequestSignal, type LazyActionAccountContext } from './actionAccountContext';
-import { executeAccountHomeCloudAction, readActionMachineAtHome } from '@/sync/api/externalActionAccountTransport';
+import { executeAccountHomeCloudAction, isActionMachineMissingAtHome, readActionMachineAtHome } from '@/sync/api/externalActionAccountTransport';
 import { randomUUID } from '@/platform/randomUUID';
 import { readSessionExplicitStopV1FromMetadata } from '@happier-dev/protocol/sessions/metadata/sessionExplicitStopV1';
 import { endSessionStopHold } from './endSessionStopHold';
@@ -180,14 +180,22 @@ export function createSessionMessageDelivery(params: Readonly<{
       const mayWaitForMachine = args.requestedAction?.kind === 'enqueue' && machine?.managedMachineRef === null;
       const pendingWhileOffline = mayWaitForMachine && reachability === 'unreachable';
       // That Machine runs the Session without the person's sign-in, and the Action below would carry it there.
-      const pendingWithoutSignIn = isMachineStartedByWaitingInput(machine) && args.requestedAction?.kind !== 'reset_start';
+      const startsWithoutSignIn = isMachineStartedByWaitingInput(machine);
+      const pendingWithoutSignIn = startsWithoutSignIn && args.requestedAction?.kind !== 'reset_start';
       // While the Session runs, it takes its person's files itself and names them in the message before that waits.
       const takesFiles = (pendingWithoutSignIn || mayWaitForMachine) && !target.stopped;
-      // The Home may have stopped showing that Machine to the person since the Session stopped. An exact miss can't say
-      // why, so a message that may wait goes to the Home's own input admission, which can.
+      // Ordinary Send can use the transport's exact Machine read. Input with a target-schema or upload step
+      // still needs to know whether the Home shows the Machine before contacting it.
+      const requiresTargetInputSchema = requiresReplyCustody || !('message' in authoredInput)
+        || authoredInput.structuredInput !== undefined || authoredInput.recipient !== undefined
+        || authoredInput.idempotencyKey !== undefined || authoredInput.forgeEvidence !== undefined
+        || args.actionCaller?.kind === 'plugin' || args.sessionInputSource !== undefined
+        || args.context.authority === 'account_automation' || composerSubmission?.legacyAttachments !== undefined;
       const authoredByPerson = params.authoredInApp === true && args.context.surface === 'ui';
-      const hiddenByHome = authoredByPerson && target.stopped && !isRecipient
-        && machineId !== null && (await readActionMachineAtHome(account, machineId, signal)).notFound;
+      const checksStoppedMachineVisibility = authoredByPerson && target.stopped && !isRecipient && machineId !== null;
+      const hiddenByHome = checksStoppedMachineVisibility
+        && (requiresTargetInputSchema || startsWithoutSignIn)
+        && (await readActionMachineAtHome(account, machineId, signal)).notFound;
       const pendingForHiddenMachine = hiddenByHome && args.requestedAction?.kind === 'enqueue';
       // A message to a Session that isn't running asks for its start; one that is only queued follows its sender's setting.
       // A guest rarely sees the owner's computer, so the Home decides for them whether it answers.
@@ -311,9 +319,10 @@ export function createSessionMessageDelivery(params: Readonly<{
         && refusal.errorCode === 'target_unavailable'
         && MachineAvailabilityDiagnosticV1Schema.safeParse(refusal.details).data?.reason === 'machine_offline';
       if (!isApprovalResult && isSessionMachineNotSharedV1({ role: isRecipient ? 'recipient' : 'owner', machineId })) return refuseSessionMachineNotSharedV1();
-      if (!machineId || hiddenByHome) return { ok: false, errorCode: 'target_unavailable', error: 'target_unavailable' };
+      const unavailableMachine = { ok: false, errorCode: 'target_unavailable', error: 'target_unavailable' } as const;
+      if (!machineId || hiddenByHome) return unavailableMachine;
       // The Home didn't take it, and the transport would refuse it. Say so before anything is read or uploaded there.
-      if (isMachineStartedByWaitingInput(machine)) return refuseActionOnSessionWithoutRequesterSignInV1();
+      if (startsWithoutSignIn) return refuseActionOnSessionWithoutRequesterSignInV1();
       // Relay the validated authored variant, not its local text/metadata projection.
       const authoredTargetInput = { ...authoredInput, sessionId };
       let input = authoredTargetInput;
@@ -321,14 +330,6 @@ export function createSessionMessageDelivery(params: Readonly<{
         serverId: account.serverId, runtimeAccountId: account.accountId,
         externalActionTarget: { kind: 'machine', machineId } };
       const execute = createUiAccountAction({ account });
-      // Authenticated receivers strictly parse ordinary Send, including authored
-      // metadata and the full model selection. The original Send can therefore
-      // reach Home's managed wake without an online descriptor read.
-      const requiresTargetInputSchema = requiresReplyCustody || !('message' in input)
-        || input.structuredInput !== undefined || input.recipient !== undefined
-        || input.idempotencyKey !== undefined || input.forgeEvidence !== undefined
-        || args.actionCaller?.kind === 'plugin' || args.sessionInputSource !== undefined
-        || args.context.authority === 'account_automation' || composerSubmission?.legacyAttachments !== undefined;
       let advertisedInputSchema: object | undefined;
       if (requiresReplyCustody) {
         // Overlap independent machine capability HTTP read and target input-schema RPC while keeping capability refusal precedence first.
@@ -424,6 +425,10 @@ export function createSessionMessageDelivery(params: Readonly<{
         const queued = isApprovalResult ? await queueIfAway(normalizeActionExecutorThrownError(error).errorCode) : null;
         if (queued) return queued;
         throw error;
+      }
+      if (checksStoppedMachineVisibility && !requiresTargetInputSchema && isActionMachineMissingAtHome(result)) {
+        // An exact miss leaves the message untouched. Home's waiting-input admission can say whether it may wait.
+        return canWaitAtHome && args.requestedAction?.kind === 'enqueue' ? await waitAtHome() : unavailableMachine;
       }
       const failure = ActionExecuteFailureSchema.safeParse(result);
       const queued = failure.success ? await queueIfAway(failure.data.errorCode) : null;

@@ -2215,8 +2215,9 @@ export async function fetchAndApplyPendingMessagesV2(params: {
         transcriptAtCapture = storage.getState().sessionMessages[sessionId];
     }
     const mainSnapshot = storage.getState().sessionPending[sessionId]?.mainSnapshot;
+    // The exact response can reach us before the Session update for that same queue revision.
     if (params.reason === 'session_open' && !params.recipient && !params.invalidateSnapshot
-        && mainSnapshot && mainSnapshot.version === pendingVersionAtCapture
+        && pendingVersionAtCapture !== null && mainSnapshot && mainSnapshot.version >= pendingVersionAtCapture
         && areServerAccountScopesEqual(mainSnapshot.scope, params.outboxScope)) {
         return;
     }

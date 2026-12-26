@@ -305,21 +305,21 @@ describe('sync.markSessionViewed (authoritative read cursor)', () => {
             }], nextCursor: null, hasNext: false, attentionNextCursor: null, attentionHasNext: false,
         });
         // The acknowledgement retires the older read and reads the list again; the Home then answers with it.
-        let acknowledged = false;
+        let currentViewer: typeof viewer | typeof acknowledgedViewer = viewer;
         requestMock.mockImplementation(async (path: string) => {
             if (path.endsWith('/read-state')) return Response.json({ success: true,
                 ...SessionReadStateSetResultV1Schema.parse({ state: 'read', lastViewedSessionSeq: 3,
                     didChange: true, viewer: acknowledgedViewer }),
             });
-            if (path.startsWith('/v2/sessions')) return acknowledged
-                ? new Response(listing(acknowledgedViewer), { status: 200 })
+            if (path.startsWith('/v2/sessions')) return currentViewer !== viewer
+                ? new Response(listing(currentViewer), { status: 200 })
                 : delayedSnapshot.then((response) => response.clone());
             return new Response('{}', { status: 404 });
         });
         const refresh = sync.refreshSessions({ awaitSessionListHydration: true });
         try {
             await vi.waitFor(() => expect(requestMock.mock.calls.some(([path]) => String(path).startsWith('/v2/sessions'))).toBe(true));
-            acknowledged = true;
+            currentViewer = acknowledgedViewer;
             if (readKind === 'automatic') {
                 emitReadCursorWithServerScopeMock.mockResolvedValueOnce({ result: 'success', lastViewedSessionSeq: 3, viewer: acknowledgedViewer });
                 await sync.markSessionViewed(activeAddress(sessionId));
@@ -328,10 +328,24 @@ describe('sync.markSessionViewed (authoritative read cursor)', () => {
                 await expect(sessionSetManualReadStateWithServerScope(sessionId, 'read')).resolves.toMatchObject({ success: true });
             }
             expect(storage.getState().sessions[sessionId]?.viewer).toEqual(acknowledgedViewer);
+            if (readKind === 'automatic') {
+                const sessionsQueue = Reflect.get(sync, 'sessionsSync') as { awaitQueue(): Promise<unknown> };
+                await sessionsQueue.awaitQueue();
+                const listReads = () => requestMock.mock.calls.map(([path]) => String(path))
+                    .filter(path => path === '/v2/sessions/active' || path === '/v2/sessions');
+                const afterReplacement = listReads();
+                expect(afterReplacement).toContain('/v2/sessions');
+                // Only the already-retired request is still in flight when the next message is viewed.
+                currentViewer = { ...acknowledgedViewer, readState: { ...acknowledgedViewer.readState, lastViewedSessionSeq: 4 } };
+                emitReadCursorWithServerScopeMock.mockResolvedValueOnce({ result: 'success', lastViewedSessionSeq: 4, viewer: currentViewer });
+                await sync.markSessionViewed(activeAddress(sessionId), { sessionSeq: 4 });
+                await sessionsQueue.awaitQueue();
+                expect(listReads()).toEqual(afterReplacement);
+            }
             resolveSnapshot(new Response(listing(viewer), { status: 200 }));
             await refresh;
-            expect(Object.values(storage.getState().sessionListRowsByServerId).map((rows) => rows[sessionId]).find(Boolean)?.viewer).toEqual(acknowledgedViewer);
-            expect(storage.getState().sessions[sessionId]?.viewer).toEqual(acknowledgedViewer);
+            expect(Object.values(storage.getState().sessionListRowsByServerId).map((rows) => rows[sessionId]).find(Boolean)?.viewer).toEqual(currentViewer);
+            expect(storage.getState().sessions[sessionId]?.viewer).toEqual(currentViewer);
         } finally {
             resolveSnapshot(new Response('{}', { status: 404 }));
             await refresh.catch(() => undefined);

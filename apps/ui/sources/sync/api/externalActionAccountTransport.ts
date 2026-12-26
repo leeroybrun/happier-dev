@@ -631,6 +631,13 @@ export async function readActionMachineAtHome(account: LazyActionAccountContext,
     return { row: projectActionMachine(machine), notFound: machine === null };
 }
 
+const machineMissingAtHome = Symbol('machineMissingAtHome');
+
+/** Only this transport's exact read can report a miss before dispatch. */
+export function isActionMachineMissingAtHome(result: unknown): boolean {
+    return typeof result === 'object' && result !== null && machineMissingAtHome in result;
+}
+
 /** Account discovery has content; validate the canonical identity projection. */
 export async function readOriginalAccountActionMachine(account: LazyActionAccountContext, machineId: string, signal?: AbortSignal) {
     return (await readActionMachineAtHome(account, machineId, signal)).row;
@@ -2241,7 +2248,11 @@ export async function executeOriginalAccountMachineAction(params: OriginalAccoun
         || custody?.accessClass === 'restricted' && isDeploymentCarrierRead);
     // Home shows this Account no such Machine: access was withdrawn or never existed, and the
     // answer cannot tell which. It is access loss, never an admission to retry.
-    if (homeRead?.notFound && !deploymentCarrierDispatch) return { ...failure('access_denied' satisfies MachineAccessRefusalCodeV1), effectAttempted: false };
+    if (homeRead?.notFound && !deploymentCarrierDispatch) {
+        const refusal = { ...failure('access_denied' satisfies MachineAccessRefusalCodeV1), effectAttempted: false,
+            [machineMissingAtHome]: true };
+        return refusal;
+    }
     if (!custody && !telemetryRead && !deploymentCarrierDispatch) return { ...failure('admission_unavailable'), effectAttempted: false };
     const foreignCustody = custody !== null && custody.custodian.accountId !== account.accountId;
     if (needsAccessClass && foreignCustody && custody.accessClass === undefined) {
