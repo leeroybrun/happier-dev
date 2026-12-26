@@ -126,6 +126,9 @@ test('stack daemon start in direct mode launches the checkout CLI instead of a s
   const context = await resolveStackRuntimeLaunchContext({ env, purpose: 'daemon-start', activeRuntimeState });
   assert.equal(context.cliLaunchSpec.entrypoint, join(fixture.root, 'apps/cli/src/index.ts'));
   assert.equal(context.sourceRuntimeLaunchUpdate.launch.entrypoint, join(fixture.root, 'apps/cli/src/index.ts'));
+  const loadedFiles = context.cliLaunchSpec.env.HAPPIER_SOURCE_RUNTIME_LOADED_FILES;
+  assert.ok(loadedFiles, 'a direct Stack computer must record the files it loads for seat refresh');
+  assert.equal(loadedFiles, context.sourceRuntimeLaunchUpdate.launch.loadedSource.path);
 });
 
 test('a direct Home start deploys committed SQLite migrations and refreshes the Prisma clients when they change', async t => {

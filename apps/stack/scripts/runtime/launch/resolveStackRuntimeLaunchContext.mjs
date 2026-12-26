@@ -132,7 +132,11 @@ export async function resolveStackRuntimeLaunchContext({ argv = [], env = proces
     const prepareSource = async (reuseSelected) => {
       // A restart keeps the running daemon until its successor is confirmed (CLI self-restart
       // handoff), so a checkout edit that does not load needs no pre-check here.
-      if (directSource) return resolveDirectSourceRuntimeLaunch({ repoDir: getRepoDir(rootDir, env), component: 'daemon' });
+      if (directSource) return resolveDirectSourceRuntimeLaunch({
+        repoDir: getRepoDir(rootDir, env),
+        component: 'daemon',
+        stackBaseDir: purpose === 'daemon-start' ? stackBaseDir : undefined,
+      });
       const { buildSourceRuntimeBundle } = await import('../../build/build_source_runtime.mjs');
       const built = await buildSourceRuntimeBundle({ repoDir: getRepoDir(rootDir, env),
         stackBaseDir, component: 'daemon', env, reuseSelected, sourceCapturedAfter });
