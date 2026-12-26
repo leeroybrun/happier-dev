@@ -69,6 +69,7 @@ inputSchema:defineProtocolObject({note:defineProtocolString()},{policy:'closed'}
         app.get('/v1/account/encryption/currentness', async () => ({ mode: 'plain', version: 1,
             signingKeyFingerprint: null, contentKeyFingerprint: null, updatedAt: 1 }));
         app.get('/v1/account/encryption', async () => ({ mode: 'plain', updatedAt: 1 }));
+        app.get('/v2/account/settings', async () => ({ version: 1, content: { t: 'plain', v: {} } }));
         await app.ready();
         restore = installAxiosFastifyAdapter({ app, origin: 'http://portable-dispatch.test' });
         const executor = createCliActionExecutor({ token: 'fixture', credentials: {
