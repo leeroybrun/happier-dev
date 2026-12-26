@@ -194,7 +194,7 @@ export type VoiceAdapterController = Readonly<{
     conversationSessionId: string;
     text: string;
     /** Ephemeral parts. Only the original text goes into Pending. */
-    media?: Readonly<{ input: VoiceMediaInput; isCurrent(): boolean }>;
+    media?: Readonly<{ input: VoiceMediaInput; isCurrent(): boolean; didSendImage?(): void }>;
   }>): (dispatch: Readonly<{
     localId: string;
     deliveryCommand: 'interrupt_and_send';

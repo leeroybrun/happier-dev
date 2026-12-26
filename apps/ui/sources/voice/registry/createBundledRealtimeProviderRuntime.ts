@@ -1830,14 +1830,15 @@ export function createBundledRealtimeProviderRuntime(
       }
       if (observation.status !== 'sent') return false;
 
-      // The provider's existing multimodal encoder puts the image before the response request.
+      // The provider's multimodal encoder places user input first, before any response controls.
       const pictures = config.encodeTextTurn('', observation.result.images);
       // Only a reply that is really asked for may take its place before the person's next words.
       runtime!.noteResponseRequested();
       if (pictures.length === 0) return false;
-      for (const event of pictures) {
+      for (const [index, event] of pictures.entries()) {
         if (cancelled()) return true;
         await connection.sendControl(event);
+        if (index === 0) observation.result.source.didSendImage?.();
       }
       return true;
     } finally {
@@ -2435,6 +2436,7 @@ export function createBundledRealtimeProviderRuntime(
         try {
           assertCurrentMedia();
           await sendEvents(events.slice(0, 1), 'person');
+          if (images?.length) media?.didSendImage?.();
           if (host.resolveConversationSessionId(controlSessionId, providerId) !== conversationSessionId) {
             throw new Error('voice_transcript_carrier_changed');
           }

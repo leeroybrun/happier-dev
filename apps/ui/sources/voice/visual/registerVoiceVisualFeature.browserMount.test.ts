@@ -70,20 +70,22 @@ async function mountBrowserControl(selection: Awaited<ReturnType<typeof mountedB
 async function mountBrowserDraft(
     selection: Awaited<ReturnType<typeof mountedBrowser>>['selection'],
     readView: Awaited<ReturnType<typeof mountBrowserControl>>['readView'],
+    source = { uri: 'data:image/png;base64,CQ==', width: 1, height: 1, scale: 1 },
 ) {
     const { browserSessionId, viewId, navigationGeneration } = selection.target;
     const { createBrowserContextAnnotationAdapter } = await import('@/sync/domains/browser/context/annotationAdapter');
     const { registerBrowserContextAnnotationAdapter } = await import('@/sync/domains/browser/context/runtimeAnnotationRegistry');
-    const { startBrowserAnnotationDraft } = await import('@/sync/domains/browser/context/annotationDraft');
+    const { startBrowserAnnotationDraft, updateBrowserAnnotationDocument } = await import('@/sync/domains/browser/context/annotationDraft');
     const { createBrowserContextState } = await import('@/sync/domains/browser/context/state');
     const captured = BrowserContextItemV1Schema.parse({ v: 1, kind: 'browserScreenshot', contextId: 'screenshot',
         sourceViewId: viewId, sourceAdapterKind: 'chromiumSidecar', fidelity: 'cdp', navigationGeneration,
         lifecycleState: 'available', redactionLevel: 'none', capturedAtMs: 3,
-        media: { mediaId: 'image', mediaKind: 'image', width: 1, height: 1, sizeBytes: 1 }, viewport: { width: 1, height: 1 },
+        media: { mediaId: 'image', mediaKind: 'image', width: source.width, height: source.height, sizeBytes: 1 },
+        viewport: { width: source.width / source.scale, height: source.height / source.scale },
     });
     if (captured.kind !== 'browserScreenshot') throw new Error('Expected screenshot fixture');
     let context = startBrowserAnnotationDraft(createBrowserContextState(), { browserSessionId, viewId, navigationGeneration,
-        source: { uri: 'data:image/png;base64,CQ==', width: 1, height: 1, scale: 1 }, capture: captured.media, nowMs: 3,
+        source, capture: captured.media, nowMs: 3,
     });
     const adapter = createBrowserContextAnnotationAdapter({
         resolveBinding: () => ({ state: context, view: readView(), browserContextEnabled: true,
@@ -93,7 +95,12 @@ async function mountBrowserDraft(
         onStateChange: next => { context = next; },
     });
     const stopAnnotation = registerBrowserContextAnnotationAdapter({ browserSessionId, viewId, scope, adapter });
-    return { adapter, stopAnnotation };
+    return {
+        adapter, stopAnnotation,
+        onDocumentChange(document: Parameters<typeof updateBrowserAnnotationDocument>[1]['document']) {
+            context = updateBrowserAnnotationDocument(context, { viewId, document });
+        },
+    };
 }
 
 describe.runIf(existsSync(new URL('../../../../../packages/voice-visual', import.meta.url)))('mounted Browser Voice', () => {
@@ -170,8 +177,140 @@ describe.runIf(existsSync(new URL('../../../../../packages/voice-visual', import
             if (observation?.status !== 'sent') throw new Error('Expected the marked Browser picture');
             expect(machineRpc).not.toHaveBeenCalled();
             expect(observation.result.source.isCurrent?.()).toBe(true);
-            await adapter.applyOperations?.({ reset: true });
+            // Preparation alone does not disclose anything. The next words can still carry the picture.
+            const submitted = await feature.prepareSharedSpokenTurn('first-sent', 'Happier Voice', attempt.signal);
+            expect(submitted).toMatchObject({ status: 'sent', result: { images: [{ bytes: pngWithMark }] } });
+            if (submitted?.status !== 'sent') throw new Error('Expected the marked Browser picture');
+            submitted.result.source.didSendImage?.();
+            stroke.mockClear();
+
+            machineRpc.mockResolvedValue(machineRefusal);
+            const next = await feature.prepareSharedSpokenTurn('unchanged', 'Happier Voice', attempt.signal);
+            expect(next).toEqual({ status: 'refused', code: 'observation_unavailable' });
+            expect(stroke).not.toHaveBeenCalled();
+
+            await adapter.applyOperations?.({ operations: [{ kind: 'mark.add', mark: {
+                id: 'target-2', kind: 'ellipse', rect: { x: 0, y: 0, width: 1, height: 1 }, color: 'blue', size: 'm',
+            } }] });
+            await expect(feature.prepareSharedSpokenTurn('edited', 'Happier Voice', attempt.signal))
+                .resolves.toMatchObject({ status: 'sent', result: { images: [{ bytes: pngWithMark }] } });
             expect(observation.result.source.isCurrent?.()).toBe(false);
+        } finally {
+            vi.unstubAllGlobals();
+            stopAnnotation();
+            stopControl();
+            attempt.abort();
+            machineRpc.mockReset();
+        }
+    });
+
+    it.each(['crop', 'element', 'arrow', 'large', 'wide'] as const)('sends one framed Browser picture from the %s tool', async (tool) => {
+        const { feature, selection, attempt } = await mountedBrowser('see');
+        const { stopControl, readView } = await mountBrowserControl(selection);
+        const source = { uri: 'data:image/png;base64,CQ==', width: 1920, height: 1080, scale: 2 };
+        const { onDocumentChange, stopAnnotation } = await mountBrowserDraft(selection, readView, source);
+        const [{ createImageAnnotator }, { createBrowserAnnotatorElementTool }, { createBrowserAnnotationElementPicker }] = await Promise.all([
+            import('@/components/ui/media/annotation/annotatorStore'),
+            import('@/components/browser/annotation/browserAnnotatorElementTool'),
+            import('@/sync/domains/browser/context/elementPickerAnnotationBridge'),
+        ]);
+        // The arrow points toward a button beyond its tip, close to the right edge.
+        const subject = tool === 'arrow' ? { x: 1880, y: 302, width: 32, height: 18 }
+            : tool === 'large' ? { x: 220, y: 140, width: 1520, height: 820 }
+            : tool === 'wide' ? { x: 110, y: 220, width: 1250, height: 100 }
+            : { x: 1440, y: 740, width: 64, height: 32 };
+        const element = createBrowserAnnotatorElementTool({
+            source,
+            createPicker: onHover => createBrowserAnnotationElementPicker({
+                onHover, scale: source.scale,
+                query: async () => ({
+                    v: 1, pickerRequestId: 'picked-button', viewId: selection.target.viewId,
+                    navigationGeneration: selection.target.navigationGeneration, tier: 'injectedPage', audited: true,
+                    status: 'selected', selectorPath: '#save', accessibleName: 'Save',
+                    rect: { x: 720, y: 370, width: 32, height: 16 },
+                }),
+            }),
+            recordElement: () => {},
+        });
+        const annotator = createImageAnnotator({ source, onDocumentChange, tools: { element } });
+        const crop = { x: 1400, y: 700, width: 170, height: 120 };
+        const outputPng = Uint8Array.of(7, 9);
+        const drawImage = vi.fn<(image: unknown, x: number, y: number, width: number, height: number) => void>();
+        const fillText = vi.fn();
+        const canvases: { width: number; height: number }[] = [];
+        vi.stubGlobal('Path2D', class {});
+        vi.stubGlobal('Image', class {
+            onload?: () => void;
+            set src(_uri: string) { this.onload?.(); }
+        });
+        vi.stubGlobal('OffscreenCanvas', class {
+            constructor(width: number, height: number) { canvases.push({ width, height }); }
+            getContext() {
+                return {
+                    drawImage, fillText, measureText: () => ({ width: 30 }),
+                    translate() {}, save() {}, restore() {}, stroke() {}, fill() {},
+                };
+            }
+            async convertToBlob() { return new Blob([outputPng], { type: 'image/png' }); }
+        });
+        machineRpc.mockResolvedValue(machineRefusal);
+        try {
+            if (tool === 'crop') {
+                annotator.setTool('crop');
+                annotator.previewCrop(crop);
+                annotator.commitCrop();
+            } else if (tool === 'element') {
+                const deactivate = element.activate(() => {});
+                try {
+                    await annotator.pickElement({ x: subject.x + 10, y: subject.y + 10 });
+                } finally {
+                    deactivate();
+                }
+            } else {
+                annotator.apply([{ kind: 'mark.add', mark: tool === 'arrow' ? {
+                    id: 'arrow', kind: 'arrow', from: { x: 1650, y: 165 }, to: { x: 1820, y: 260 },
+                    color: 'blue', size: 'm',
+                } : {
+                    id: 'circled', kind: 'ellipse', rect: subject, color: 'blue', size: 'm',
+                } }]);
+            }
+            const result = await feature.prepareSharedSpokenTurn('what-is-this', 'Happier Voice', attempt.signal);
+            expect(result).toMatchObject({
+                status: 'sent', result: { images: [{ kind: 'image', mimeType: 'image/png', bytes: outputPng }] },
+            });
+            expect(machineRpc).not.toHaveBeenCalled();
+            expect(canvases).toHaveLength(1);
+            const [{ width, height }] = canvases;
+            const [[, dx, dy]] = drawImage.mock.calls;
+            if (tool === 'crop') {
+                expect({ x: -dx, y: -dy, width, height }).toEqual(crop);
+                if (result?.status !== 'sent') throw new Error('Expected the cropped Browser picture');
+                result.result.source.didSendImage?.();
+                const repeated = await feature.prepareSharedSpokenTurn('next-words', 'Happier Voice', attempt.signal);
+                expect(repeated?.status).not.toBe('sent');
+                expect(machineRpc).not.toHaveBeenCalled();
+            } else {
+                expect(-dx).toBeLessThanOrEqual(subject.x);
+                expect(-dy).toBeLessThanOrEqual(subject.y);
+                expect(width - dx).toBeGreaterThanOrEqual(subject.x + subject.width);
+                expect(height - dy).toBeGreaterThanOrEqual(subject.y + subject.height);
+                expect(-dx).toBeGreaterThanOrEqual(0);
+                expect(-dy).toBeGreaterThanOrEqual(0);
+                expect(width - dx).toBeLessThanOrEqual(source.width);
+                expect(height - dy).toBeLessThanOrEqual(source.height);
+                if (tool === 'large') {
+                    expect({ width, height }).toEqual({ width: source.width, height: source.height });
+                } else {
+                    expect(width * height).toBeLessThanOrEqual(source.width * source.height / 2);
+                    expect(width).toBeGreaterThanOrEqual(source.width / 2);
+                    expect(height).toBeGreaterThanOrEqual(source.height / 2);
+                }
+                if (tool === 'arrow') {
+                    expect(-dx).toBeLessThanOrEqual(1650);
+                    expect(-dy).toBeLessThanOrEqual(165);
+                }
+                if (tool === 'element') expect(fillText).toHaveBeenCalledWith('Save', expect.any(Number), expect.any(Number));
+            }
         } finally {
             vi.unstubAllGlobals();
             stopAnnotation();

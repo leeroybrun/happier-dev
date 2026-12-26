@@ -1657,7 +1657,7 @@ describe('realtime_openai source-composed WebRTC gate', () => {
   });
 
   it('updates Hosted Voice when a Computer window is shared and sends its marked picture before a spoken response', async () => {
-    const { getRegisteredVoiceVisualFeature, getVoiceSessionAttemptId } = await import('@/voice/session/voiceSessionStore');
+    const { getRegisteredVoiceVisualFeature, getVoiceSessionAttemptId, getVoiceSessionPresentedBinding } = await import('@/voice/session/voiceSessionStore');
     const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
     const { installVoicePictureCanvas } = await import('@/dev/testkit/harness/voicePictureCanvas');
     const raster = await installVoicePictureCanvas();
@@ -1724,17 +1724,43 @@ describe('realtime_openai source-composed WebRTC gate', () => {
         expect(raster.pixel(uri, 80 - origin.x, 62 - origin.y)).toEqual(raster.pixel(picture.uri, 80, 62));
       };
       const start = sent().length;
-      // The person speaks on while the picture for the first words is still being prepared.
-      emit({ type: 'input_audio_buffer.speech_started', item_id: 'first-words', event_id: 'first_start' });
-      emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'first-words', event_id: 'first_end' });
-      emit({ type: 'input_audio_buffer.committed', item_id: 'first-words', event_id: 'first_commit' });
-      emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'first-words',
-        event_id: 'first_transcript', transcript: 'Look at this window.' });
-      emit({ type: 'input_audio_buffer.speech_started', item_id: 'spoken', event_id: 'speech_start' });
-      emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'spoken', event_id: 'speech_end' });
-      emit({ type: 'input_audio_buffer.committed', item_id: 'spoken', event_id: 'commit' });
-      emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'spoken',
-        event_id: 'transcript', transcript: 'What did I mark?' });
+      // Keep preparation in flight while the second utterance is admitted by the audio and transcript owners.
+      const firstDecodeStarted = createDeferred<void>();
+      const finishFirstDecode = createDeferred<void>();
+      const finishSecondDecode = createDeferred<void>();
+      const setImageSource = Object.getOwnPropertyDescriptor(Image.prototype, 'src')!.set!;
+      const decode = vi.spyOn(Image.prototype, 'src', 'set')
+        .mockImplementationOnce(function (this: HTMLImageElement, uri: string) {
+          firstDecodeStarted.resolve();
+          void finishFirstDecode.promise.then(() => setImageSource.call(this, uri));
+        })
+        .mockImplementationOnce(function (this: HTMLImageElement, uri: string) {
+          void finishSecondDecode.promise.then(() => setImageSource.call(this, uri));
+        });
+      try {
+        emit({ type: 'input_audio_buffer.speech_started', item_id: 'first-words', event_id: 'first_start' });
+        emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'first-words', event_id: 'first_end' });
+        emit({ type: 'input_audio_buffer.committed', item_id: 'first-words', event_id: 'first_commit' });
+        emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'first-words',
+          event_id: 'first_transcript', transcript: 'Look at this window.' });
+        await firstDecodeStarted.promise;
+        expect(sent()).toHaveLength(start);
+        emit({ type: 'input_audio_buffer.speech_started', item_id: 'spoken', event_id: 'speech_start' });
+        emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'spoken', event_id: 'speech_end' });
+        emit({ type: 'input_audio_buffer.committed', item_id: 'spoken', event_id: 'commit' });
+        emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'spoken',
+          event_id: 'transcript', transcript: 'What did I mark?' });
+        const conversation = getVoiceSessionPresentedBinding();
+        if (!conversation) throw new Error('Expected the Hosted Voice transcript');
+        await waitForTestEvent(storage.subscribe, () => expect(
+          readCanonicalVoiceTranscriptSnapshot(conversation.conversationSessionId),
+        ).toContainEqual(expect.objectContaining({ role: 'user', text: 'What did I mark?' })));
+        expect(sent()).toHaveLength(start);
+      } finally {
+        finishFirstDecode.resolve();
+        finishSecondDecode.resolve();
+        decode.mockRestore();
+      }
       await vi.waitFor(() => expect(sent().slice(start).map(event => event.type)).toEqual([
         'conversation.item.create', 'response.create',
       ]));
@@ -1865,6 +1891,141 @@ describe('realtime_openai source-composed WebRTC gate', () => {
     } finally {
       mount.abort();
       const lifecycle = getVoiceSessionLifecycleController();
+      await screen.unmount();
+      await lifecycle?.dispose();
+      setVoiceSessionLifecycleController(null);
+      capture.mockRestore();
+      browser.restore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('sends an unchanged Browser drawing once across typed and spoken Hosted Voice turns', async () => {
+    const { getRegisteredVoiceVisualFeature, getVoiceSessionAttemptId, getVoiceSessionPresentedBinding } = await import('@/voice/session/voiceSessionStore');
+    const { sendVoiceSessionComposerText } = await import('@/voice/binding/sendVoiceSessionComposerText');
+    const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
+    const { installImageAnnotationCanvasBoundary } = await import('@/dev/testkit/mocks/imageAnnotationCanvas');
+    const { applyBrowserControlEvent, createBrowserControlState } = await import('@/sync/domains/browser/control');
+    const { buildBrowserAdapterCapabilities } = await import('@/sync/domains/browser/adapters/capabilities');
+    const { registerBrowserRuntimeControlAdapter } = await import('@/sync/domains/browser/actions/runtimeControlRegistry');
+    const { registerBrowserContextAnnotationAdapter } = await import('@/sync/domains/browser/context/runtimeAnnotationRegistry');
+    const { createBrowserContextAnnotationAdapter } = await import('@/sync/domains/browser/context/annotationAdapter');
+    const { startBrowserAnnotationDraft } = await import('@/sync/domains/browser/context/annotationDraft');
+    const { createBrowserContextState } = await import('@/sync/domains/browser/context/state');
+    installImageAnnotationCanvasBoundary();
+    const browser = installVoiceWebRtcBrowserBoundary({
+      createAudioContext: () => new TestVoiceAudioContext() as unknown as AudioContext,
+    });
+    const capture = vi.spyOn(realtimeMicSession, 'createRealtimeMicSession').mockImplementation(browser.createMicSession);
+    serveHostedVoiceCalls();
+    const voice = voiceSettingsParse(environment.persistedAccountSettings.voiceSettingsV1);
+    await environment.configureVoice({ ...acceptHostedVoiceProcessing(voice), providerId: HAPPIER_HOSTED_VOICE_PROVIDER_ID,
+      visual: { ...voice.visual, observationMode: 'live_watch' } });
+    const surface = new AbortController();
+    const screen = await renderScreen(React.createElement(VoiceSessionRuntime));
+    const lifecycle = getVoiceSessionLifecycleController();
+    let stopControl: (() => void) | undefined;
+    let stopAnnotation: (() => void) | undefined;
+    try {
+      if (!lifecycle) throw new Error('Expected the mounted Voice lifecycle');
+      await act(async () => { await lifecycle.toggle(null); });
+      const binding = getVoiceSessionPresentedBinding();
+      const feature = await getRegisteredVoiceVisualFeature(getVoiceSessionAttemptId());
+      const accountLifetime = captureActiveServerAccountScopeLifetime();
+      if (!feature?.available || !accountLifetime || !binding) throw new Error('Expected the mounted visual attempt');
+      const socket = XaiVoiceWebSocket.instances.at(-1)!;
+      const emit = (event: Readonly<Record<string, unknown>>) => socket.emit('message', { data: JSON.stringify(event) });
+      const sent = () => socket.sent.map(frame => JSON.parse(frame));
+      const pictures = () => sent().flatMap(event => event.item?.role === 'user'
+        ? event.item.content.filter((part: { type: string }) => part.type === 'input_image') : []);
+      const row = { key: 'tab', browserSessionId: 'browser', viewId: 'tab', navigationGeneration: 3,
+        url: 'https://form.example.test/', title: 'Form', platform: 'web' as const };
+      const { browserSessionId, viewId, navigationGeneration } = row;
+      const opened = applyBrowserControlEvent(createBrowserControlState(), {
+        kind: 'sessionCreated', eventId: 'created', browserSessionId, profileId: 'profile', occurredAt: 1,
+      });
+      const state = applyBrowserControlEvent(opened, {
+        kind: 'viewOpened', eventId: 'opened', browserSessionId, viewId, navigationGeneration, occurredAt: 2,
+        target: { kind: 'externalUrl', targetId: 'form', url: row.url }, platform: row.platform,
+        adapterKind: 'chromiumSidecar', engineKind: 'streamedSurface', adapterCapabilities: buildBrowserAdapterCapabilities({
+          adapterKind: 'chromiumSidecar', supportedTargetKinds: ['externalUrl'], supportedRenderEngines: ['streamedSurface'],
+        }),
+      });
+      stopControl = registerBrowserRuntimeControlAdapter({ browserSessionId, managedAutomationMachineId: 'machine',
+        control: { readState: () => state, applyDispatchResult: () => {}, accountLifetime } });
+      const image = { width: 120, height: 80, scale: 1 };
+      let context = startBrowserAnnotationDraft(createBrowserContextState(), { browserSessionId, viewId, navigationGeneration,
+        source: { ...image, uri: 'data:image/png;base64,AQID' }, nowMs: 3,
+        capture: { mediaId: 'picture', mediaKind: 'image', width: image.width, height: image.height, sizeBytes: 1 },
+      });
+      const annotation = createBrowserContextAnnotationAdapter({
+        resolveBinding: () => ({ state: context, view: state.viewsById[viewId], browserContextEnabled: true,
+          contextCapabilities: { enabled: true, available: true, supportedContextKinds: ['browserAnnotation'],
+            supportedAdapterKinds: ['chromiumSidecar'], screenshot: { supported: true, requiresAttachmentUploads: true },
+            text: { maxSelectionChars: 20, maxSummaryChars: 20 }, disabledReasons: [], policyDeniedReasons: [] } }),
+        onStateChange: next => { context = next; },
+      });
+      stopAnnotation = registerBrowserContextAnnotationAdapter({ browserSessionId, viewId, scope: accountLifetime.scope, adapter: annotation });
+      expect(feature.mountVoiceBrowserPicker({ machineId: 'machine', accountLifetime, processingDestination: 'Happier Voice',
+        listViews: () => [row], readView: () => row,
+      }, surface.signal)?.disclose({ key: row.key, access: 'see' })?.share()).toBe(true);
+      const mark = async (id: string, x: number) => await annotation.applyOperations?.({ operations: [{
+        kind: 'mark.add', mark: { id, kind: 'rectangle', rect: { x, y: 13, width: 24, height: 20 }, color: 'red', size: 's' },
+      }] });
+      const type = (text: string) => sendVoiceSessionComposerText({
+        conversationSessionId: binding.conversationSessionId, text, getAdapter: id => getVoiceAdapterRegistry().get(id),
+        visualObservation: { accountScope: accountLifetime.scope, label: 'Shared Browser' },
+        pendingPort: {
+          enqueuePendingMessage: async ({ localId }) => ({ localId, accepted: true, externalHandoffClaimed: true }),
+          markPendingDeliveryHandled: async () => {},
+          blockPendingDelivery: async () => {},
+        },
+      });
+      const say = async (id: string, transcript: string) => {
+        const start = sent().length;
+        emit({ type: 'input_audio_buffer.speech_started', item_id: id, event_id: id + '-start' });
+        emit({ type: 'input_audio_buffer.speech_stopped', item_id: id, event_id: id + '-stop' });
+        emit({ type: 'input_audio_buffer.committed', item_id: id, event_id: id + '-commit' });
+        emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: id, event_id: id + '-words', transcript });
+        await vi.waitFor(() => expect(sent().slice(start).some(event => event.type === 'response.create')).toBe(true));
+      };
+      const endReply = async (id: string) => {
+        emit({ type: 'response.created', event_id: id + '-responding', response: { id, status: 'in_progress' } });
+        emit({ type: 'response.done', event_id: id + '-finished', response: { id, status: 'completed', output: [] } });
+        await vi.waitFor(() => expect(getVoiceSessionSnapshot().mode).toBe('idle'));
+      };
+
+      expect(await mark('first', 10)).toBe(true);
+      const send = socket.send.bind(socket);
+      let rejectPicture = true;
+      vi.spyOn(socket, 'send').mockImplementation(frame => {
+        if (rejectPicture && JSON.parse(frame).item?.role === 'user') {
+          rejectPicture = false;
+          throw new Error('test transport refused the input');
+        }
+        send(frame);
+      });
+      await expect(type('First attempt')).resolves.toMatchObject({ ok: true, disposition: 'ambiguous' });
+      expect(pictures()).toHaveLength(0);
+      await expect(type('What did I draw around?')).resolves.toMatchObject({ ok: true, disposition: 'settled' });
+      expect(pictures()).toHaveLength(1);
+      await endReply('first');
+      await expect(type('Where is it?')).resolves.toMatchObject({ ok: true, disposition: 'settled' });
+      expect(pictures()).toHaveLength(1);
+      await endReply('second');
+      await say('third', 'Give me its name.');
+      expect(pictures()).toHaveLength(1);
+      await endReply('third');
+      await mark('second', 50);
+      await say('fourth', 'And what is this?');
+      expect(pictures()).toHaveLength(2);
+      await endReply('fourth');
+      await expect(type('Tell me more about it.')).resolves.toMatchObject({ ok: true, disposition: 'settled' });
+      expect(pictures()).toHaveLength(2);
+    } finally {
+      stopAnnotation?.();
+      stopControl?.();
+      surface.abort();
       await screen.unmount();
       await lifecycle?.dispose();
       setVoiceSessionLifecycleController(null);

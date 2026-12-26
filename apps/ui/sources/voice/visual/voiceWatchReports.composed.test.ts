@@ -221,6 +221,42 @@ describe('a watch started by speaking', () => {
         });
     });
 
+    it.each(['before', 'after'] as const)('stops a region watch without a failed answer when the words arrive %s speech stops', async timing => {
+        const share = new AbortController();
+        await withCall(async call => {
+            const viewer = await openSharedViewer(share);
+            try {
+                expect(await call.askFor('Keep telling me what changes', 'startVoiceWatch',
+                    { target: { kind: 'marked_region', mode: 'continuous' } })).toMatchObject({ status: 'completed' });
+                call.beginReply('confirmed');
+                call.endReply('confirmed');
+                await vi.waitFor(() => expect(viewer.watching()).toBe(1));
+                await settled();
+                const before = call.replyRequests();
+                const stopSpeech = () => call.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'stop' });
+                call.emit({ type: 'input_audio_buffer.speech_started', item_id: 'stop' });
+                call.emit({ type: 'input_audio_buffer.committed', item_id: 'stop' });
+                if (timing === 'after') {
+                    stopSpeech();
+                    await vi.waitFor(() => expect(call.replyRequests()).toBe(before + 1));
+                    call.beginReply('stop_watching');
+                }
+                call.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'stop', transcript: 'Stop watching.' });
+                if (timing === 'before') stopSpeech();
+                await vi.waitFor(() => expect(viewer.feature.regionWatch.read(viewer.binding)).toMatchObject({ status: 'stopped' }));
+                if (timing === 'after') {
+                    call.emit({ type: 'response.done', response: { id: 'stop_watching', status: 'failed', output: [] } });
+                }
+                await settled();
+                expect(call.replyRequests()).toBe(before + (timing === 'after' ? 1 : 0));
+                expect(call.forcedWords()).toEqual([]);
+            } finally {
+                share.abort();
+                await viewer.screen.unmount();
+            }
+        });
+    });
+
     it('says aloud, once, that a reply failed after the last tool step', async () => {
         const failure = t('settingsVoice.local.machineErrors.voice_response_incomplete');
         await withCall(async call => {

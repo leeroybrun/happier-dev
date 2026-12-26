@@ -457,7 +457,8 @@ export function createRealtimeBargeInCoordinator(deps: Deps) {
       const control = keepsRequest ? 'stop' : directed;
       const isStop = control === 'stop' || control === 'stop_speaking';
       const hook = controlHook(control);
-      if (isStop && !keepsRequest && idleSpeech
+      const endsSharedWork = control === 'stop_watching' || control === 'stop_sharing';
+      if (hook && !keepsRequest && (isStop || endsSharedWork) && idleSpeech
         && (!idleSpeech.itemId || !event.itemId || idleSpeech.itemId === event.itemId)) {
         idleSpeech.stopOnly = true;
       }
@@ -480,7 +481,7 @@ export function createRealtimeBargeInCoordinator(deps: Deps) {
         return;
       }
 
-      if (hook && (control === 'stop_watching' || control === 'stop_sharing' || control === 'continue')) {
+      if (hook && (endsSharedWork || control === 'continue')) {
         clearCandidate('false_alarm');
         if (confirmed) {
           confirmed.awaitingProtectedFinal = false;

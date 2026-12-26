@@ -314,6 +314,7 @@ export async function sendVoiceSessionComposerText(params: Readonly<{
     let localId = params.localId;
     let dispatch: ReturnType<typeof prepare>;
     let visual = params.visual;
+    let didSendImage: (() => void) | undefined;
     let feature: VoiceVisualFeatureRegistration | null = null;
     const observation = params.visualObservation;
     const transport = visual || observation ? adapter.resolveVisualTurn?.(turn.controlSessionId) : null;
@@ -333,8 +334,10 @@ export async function sendVoiceSessionComposerText(params: Readonly<{
             if (!ownsMountedTurn(accountScope, attemptId)) return cancelled;
             const installed = feature?.available ? feature : null;
             const source = installed?.readSharedObservation(label);
-            if (source) visual = { attemptId, accountScope, source,
-                ...(transport.helper ? { helper: transport.helper } : {}) };
+            if (source) {
+                didSendImage = source.didSendImage;
+                visual = { attemptId, accountScope, source, ...(transport.helper ? { helper: transport.helper } : {}) };
+            }
         }
     }
     if (visual) {
@@ -354,7 +357,7 @@ export async function sendVoiceSessionComposerText(params: Readonly<{
             ...visual, turnId: localId, text: params.text,
         }, {
             native: transport?.nativeDestination ?? null,
-            prepare: media => prepare(media ? { ...turn, media: { input: media, isCurrent } } : turn),
+            prepare: media => prepare(media ? { ...turn, media: { input: media, isCurrent, didSendImage } } : turn),
         });
         if (!ownsVisualTurn() || !ownsPendingHome()) return cancelled;
         if (prepared.status === 'refused') {
