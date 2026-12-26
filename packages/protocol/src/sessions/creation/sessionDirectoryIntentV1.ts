@@ -1,11 +1,8 @@
 import { lazyZodSchema } from '../../lazyZodSchema.js';
 import { z } from '../../zodRuntimePolicy.js';
-import { readWorkspacePathSpellingV1 } from '../../workspaces/workspaceRefResolutionV1.js';
+import { WorkspacePathSpellingV1Schema } from '../../workspaces/workspacePathSpellingV1.js';
 
-export const SessionDirectoryPathIntentV1Schema = lazyZodSchema(() => z.string().check(
-  z.overwrite(value => readWorkspacePathSpellingV1(value) ?? ''),
-  z.minLength(1),
-));
+export const SessionDirectoryPathIntentV1Schema = WorkspacePathSpellingV1Schema;
 
 export const ManagedSessionDirectoryIntentV1Schema = lazyZodSchema(() => z.strictObject({ kind: z.literal('managed') }));
 export type ManagedSessionDirectoryIntentV1 = z.infer<typeof ManagedSessionDirectoryIntentV1Schema>;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PluginUiNewSessionSeedV1Schema } from '@happier-dev/protocol/plugins/ui';
 import type { WorkspaceRefV1 } from '@/sync/domains/workspaces/workspaceRefModel';
 import { resolveRepoWorktreeSelection } from '@/components/workspaces/scm/worktrees/resolveRepoWorktreeSelection';
 import { PROJECT_PAGES } from '@/components/workspaceCockpit/project/projectPages';
@@ -102,6 +103,22 @@ describe('project route state', () => {
         if (rootPath === null) throw new Error('Project checkout was unavailable');
         expect(buildProjectNewSessionSeed({ ...workspaceRef, rootPath }).placement).toMatchObject({
             kind: 'exactTarget', directory,
+        });
+    });
+
+    it('admits a Project Session using the exact checkout for launch and return', () => {
+        const rootPath = '/workspace/project ';
+        const origin = buildProjectNewSessionOrigin({
+            scope: { serverId: workspaceRef.serverId, accountId: 'account-a' },
+            page: 'overview',
+            workspace: { serverId: workspaceRef.serverId, machineId: workspaceRef.machineId, workspaceId: workspaceRef.id, rootPath },
+            routeParams: {},
+        });
+        if (!origin) throw new Error('Project Session origin was unavailable');
+        const seed = PluginUiNewSessionSeedV1Schema.parse(buildProjectNewSessionSeed({ ...workspaceRef, rootPath }, origin));
+        expect(seed).toMatchObject({
+            placement: { kind: 'exactTarget', directory: rootPath },
+            origin: { workspace: { rootPath } },
         });
     });
 

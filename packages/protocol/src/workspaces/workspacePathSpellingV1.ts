@@ -1,3 +1,6 @@
+import { lazyZodSchema } from '../lazyZodSchema.js';
+import { z } from '../zodRuntimePolicy.js';
+
 /** Checks whether a path uses POSIX absolute syntax (excluding Windows UNC `//` when platform is unspecified). */
 export function isPosixAbsoluteWorkspacePathV1(value: string, platform?: 'win32' | 'posix' | null): boolean {
   return value.startsWith('/') && (platform === 'posix' || (platform == null && !value.startsWith('//')));
@@ -16,3 +19,8 @@ export function readWorkspacePathSpellingV1(value: unknown, platform?: 'win32' |
   const nativeHomeRelative = platform !== 'win32' && (value.startsWith('~/') || value.startsWith('~\\'));
   return isPosixAbsoluteWorkspacePathV1(value, platform) || nativeHomeRelative ? value : trimmed;
 }
+
+export const WorkspacePathSpellingV1Schema = lazyZodSchema(() => z.string().check(
+  z.overwrite(value => readWorkspacePathSpellingV1(value) ?? ''),
+  z.minLength(1),
+));

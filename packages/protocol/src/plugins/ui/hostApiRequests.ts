@@ -48,7 +48,7 @@ import { NativePermissionChoicesV1Schema, NativePermissionChoiceAnswerV1Schema, 
 import { NativePermissionChoiceV1Schema } from '../../sessions/permissions/nativeChoicesV1.js';
 import { AgentPermissionIntentV1Schema } from '../../runtime/permissionIntentV1.js';
 import { PendingLocalIdSchema } from '../../sessions/pending/pendingLocalId.js';
-import { SessionDirectoryIntentV1Schema } from '../../sessions/creation/sessionDirectoryIntentV1.js';
+import { SessionDirectoryIntentV1Schema, SessionDirectoryPathIntentV1Schema } from '../../sessions/creation/sessionDirectoryIntentV1.js';
 import { SessionInputForgeEvidenceV1Schema } from '../../sessions/messages/sessionInputForgeEvidenceV1.js';
 import { buildSessionInputForgeEvidenceAttachmentValuesV1 } from '../../sessions/messages/sessionInputForgeEvidenceAttachmentV1.js';
 
@@ -824,11 +824,11 @@ export const PluginUiNewSessionPlacementV1Schema = lazyZodSchema(() => z.discrim
     kind: z.literal('exactTarget'),
     serverId: z.string().check(z.trim(), z.minLength(1)),
     machineId: z.string().check(z.trim(), z.minLength(1)),
-    directory: z.optional(z.string().check(z.trim(), z.minLength(1))),
+    directory: z.optional(SessionDirectoryPathIntentV1Schema),
   }),
   z.strictObject({
     kind: z.literal('currentTarget'),
-    directory: z.string().check(z.trim(), z.minLength(1)),
+    directory: SessionDirectoryPathIntentV1Schema,
   }),
 ]));
 export type PluginUiNewSessionPlacementV1 =

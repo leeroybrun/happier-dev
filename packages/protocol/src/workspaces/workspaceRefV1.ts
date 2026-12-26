@@ -3,6 +3,7 @@ import { z } from '../zodRuntimePolicy.js';
 import { createStoredReadSchema } from '../json/storedReadSchema.js';
 import { ScmHostingRepositoryIdentityV1Schema } from '../scm/hostingRepositoryIdentity.js';
 import { projectZodProtocolSchema } from '../plugins/actions/internalProtocolZodAdapter.js';
+import { WorkspacePathSpellingV1Schema } from './workspacePathSpellingV1.js';
 import { ProjectRepositoryObservationV1Schema } from './projectSetup/projectManifestV1.js';
 
 const StoredNonEmptyStringSchema = lazyZodSchema(() => z.string().check(z.minLength(1)));
@@ -70,7 +71,7 @@ const ProjectKeyByIdV1Schema = lazyZodSchema(() => z.strictObject({
 const ProjectKeyByScopeV1Schema = lazyZodSchema(() => z.strictObject({
     serverId: LookupNonEmptyStringSchema,
     machineId: LookupNonEmptyStringSchema,
-    rootPath: LookupNonEmptyStringSchema,
+    rootPath: WorkspacePathSpellingV1Schema,
   }));
 
 export const QualifiedProjectKeyV1Schema = lazyZodSchema(() => z.strictObject({
@@ -83,7 +84,7 @@ export const WorkspaceAddressV1Schema = lazyZodSchema(() => z.strictObject({
   serverId: LookupNonEmptyStringSchema,
   workspaceId: LookupNonEmptyStringSchema,
   machineId: LookupNonEmptyStringSchema,
-  rootPath: LookupNonEmptyStringSchema,
+  rootPath: WorkspacePathSpellingV1Schema,
 }));
 export type WorkspaceAddressV1 = z.infer<typeof WorkspaceAddressV1Schema>;
 /** Native list addresses retain guest identity and controller installation; V1 remains Machine-only. */
@@ -92,7 +93,7 @@ export const ManagedWorkspaceAddressV2Schema = lazyZodSchema(() => z.strictObjec
   serverId: LookupNonEmptyStringSchema, workspaceId: LookupNonEmptyStringSchema,
   managedId: LookupNonEmptyStringSchema,
   controller: z.strictObject({ machineId: LookupNonEmptyStringSchema, installationId: LookupNonEmptyStringSchema }),
-  rootPath: LookupNonEmptyStringSchema,
+  rootPath: WorkspacePathSpellingV1Schema,
 }));
 export const WorkspaceAddressV2Schema = lazyZodSchema(() => z.union([
   z.strictObject({ ...WorkspaceAddressV1Schema.shape, kind: z.optional(z.never()) }),
