@@ -11,6 +11,7 @@ import { describeEngine } from './engineContract';
 import { openSession, startRun } from './host';
 import { projectRuntimeIssueForServer, readNativeFailureReason } from '@/api/session/client/transport/mutations/projectRuntimeIssueForServer';
 import { splitDurableSessionToolOutput } from '@/api/session/client/transport/outboundSessionMessagePayload';
+import { readRetainedExecutionRunRecord } from '@/daemon/executionRunRegistry';
 
 // Isolate only the OS-user startup lock of the Codex client.
 vi.mock('node:os', async importOriginal => {
@@ -242,6 +243,76 @@ function installChildCustodyHttpBoundary() {
   });
   return { writes, restore() { get.mockImplementation(originalGet); post.mockImplementation(originalPost); } };
 }
+
+describe.each(['Session', 'Run'] as const)('Codex in a %s', surface => {
+  const parent = { threadId: '$conversation', turnId: '$turn' };
+  it.each([false, true])('shows the complete proposed plan once through reopening (repeated: %s)', async (repeated) => {
+    await withCodexEngine(async engine => {
+      const { vendor } = engine;
+      let liveRunText = '';
+      const conversation = surface === 'Run' ? await startRun(engine, 'First message', {
+        observeMessage(message) {
+          if (message.type === 'model-output') liveRunText += message.textDelta ?? '';
+        },
+      }) : await openSession(engine, 'First message');
+      let reopened: Awaited<ReturnType<typeof conversation.reopen>> | undefined;
+      try {
+        await vi.waitFor(() => expect(vendor.prompts).toHaveLength(1), { timeout: 5_000 });
+        // Frame shapes from the Codex 0.156.1 proposed_plan recording and agentMessage schema.
+        const first = '1. Read the migration.\n';
+        const second = '2. Run the tests.';
+        const plan = first + second;
+        const item = { id: 'proposed-plan', type: 'plan' };
+        const planRows = (shown: string) => {
+          const rows: unknown[] = JSON.parse(shown);
+          return new Set(rows.flatMap((row, index) => {
+            if (!Array.isArray(row) || row[1]?.type !== 'message' || typeof row[1].message !== 'string'
+              || !row[1].message.includes(first.trim())) return [];
+            // Session checkpoints and finals write the same logical row by local ID.
+            return [row[2]?.localId ?? index];
+          }));
+        };
+        await vendor.replay!([
+          { method: 'item/started', params: { ...parent, item: { ...item, text: '' } } },
+          { method: 'item/plan/delta', params: { ...parent, itemId: item.id, delta: first } },
+          { method: 'item/plan/delta', params: { ...parent, itemId: item.id, delta: second } },
+          { method: 'item/completed', params: { ...parent, item: { ...item, text: plan } } },
+        ]);
+        await vi.waitFor(() => {
+          if (surface === 'Run') expect(liveRunText).toBe(plan);
+          else expect(conversation.shown()).toContain(JSON.stringify(plan));
+        }, { timeout: 5_000 });
+        expect(conversation.working).toBe(true);
+        if (repeated) await vendor.say(plan);
+        await vendor.finishTurn();
+        expect(await conversation.outcome()).toEqual({ status: 'completed', reason: '' });
+        expect(conversation.asked).toBe(0);
+        if ('readRun' in conversation) {
+          const { runId } = conversation.readRun()!;
+          await vi.waitFor(async () => expect((await readRetainedExecutionRunRecord(runId))?.state.latestToolResult).toBe(plan));
+          expect(liveRunText).toBe(plan);
+        } else {
+          expect(planRows(conversation.shown()).size).toBe(1);
+        }
+
+        reopened = await conversation.reopen('Continue');
+        await vi.waitFor(() => expect(vendor.prompts).toHaveLength(2), { timeout: 5_000 });
+        expect(vendor.prompts[1]?.resumed).toBe(vendor.prompts[0]?.conversation);
+        await vendor.say('The tests are ready.');
+        await vendor.finishTurn();
+        expect(await reopened.outcome()).toEqual({ status: 'completed', reason: '' });
+        if (surface === 'Run') expect(liveRunText).toBe(plan + 'The tests are ready.');
+        else {
+          expect(planRows(conversation.shown()).size).toBe(1);
+          expect(planRows(reopened.shown()).size).toBe(0);
+        }
+      } finally {
+        if (reopened) await reopened.dispose();
+        else await conversation.dispose();
+      }
+    });
+  });
+});
 
 it('keeps the typed start refusal on the failed background Run, which the App reads instead of the text', async () => {
   await withCodexEngine(async engine => {

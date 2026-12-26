@@ -43,6 +43,7 @@ type PendingRawAssistantFinal = Readonly<{
     sidechainId: string | null;
     streamScopeId: string;
     itemId: string | null;
+    possiblePlanRepeat?: true;
 }>;
 
 function readString(value: unknown): string | null {
@@ -56,11 +57,12 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
     const assistantPhaseByItemKey = new Map<string, NonNullable<AssistantPhase>>();
     const reasoningTextByItemId = new Map<string, string>();
     const latestAssistantItemIdByStreamScope = new Map<string, string>();
-    const normalizedAssistantFinalItemKeys = new Set<string>();
+    const normalizedAssistantFinals = new Map<string, string>();
     const rawAssistantFinalByItemKey = new Map<string, PendingRawAssistantFinal>();
     let compacting = false;
 
     const buildItemStateKey = (scopeId: string, itemId: string): string => `${scopeId}:${itemId}`;
+    const buildPlanStateKey = (scopeId: string): string => `plan:${scopeId}`;
     const buildRawFallbackStateKey = (scopeId: string): string => `${scopeId}:raw-response-item`;
     const buildItemStreamKey = (scopeId: string, kind: 'assistant' | 'reasoning', itemId: string): string =>
         `${scopeId}:${kind}:${itemId}`;
@@ -101,7 +103,7 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
 
     const hasNormalizedAssistantFinalInScope = (streamScopeId: string): boolean => {
         const keyPrefix = `${streamScopeId}:`;
-        for (const itemKey of normalizedAssistantFinalItemKeys) {
+        for (const itemKey of normalizedAssistantFinals.keys()) {
             if (itemKey.startsWith(keyPrefix)) return true;
         }
         return false;
@@ -113,6 +115,7 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
     };
 
     const commitRawAssistantFinal = (pending: PendingRawAssistantFinal): void => {
+        if (pending.text === normalizedAssistantFinals.get(buildPlanStateKey(pending.streamScopeId))) return;
         const itemId = pending.itemId
             ?? latestAssistantItemIdByStreamScope.get(pending.streamScopeId)
             ?? 'raw-response-item';
@@ -146,7 +149,7 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
             if (options?.beforeItem && (pendingRaw.streamScopeId !== options.beforeItem.streamScopeId
                 || pendingRaw.itemId === options.beforeItem.itemId)) continue;
             if (pendingRaw.itemId) {
-                if (!normalizedAssistantFinalItemKeys.has(itemKey)) {
+                if (!normalizedAssistantFinals.has(itemKey)) {
                     commitRawAssistantFinal(pendingRaw);
                 }
                 rawAssistantFinalByItemKey.delete(itemKey);
@@ -163,7 +166,7 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
         assistantPhaseByItemKey.clear();
         reasoningTextByItemId.clear();
         latestAssistantItemIdByStreamScope.clear();
-        normalizedAssistantFinalItemKeys.clear();
+        normalizedAssistantFinals.clear();
         rawAssistantFinalByItemKey.clear();
     };
 
@@ -185,6 +188,13 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
                 assistantPhaseByItemKey.set(buildItemStateKey(context.streamScopeId, itemId), update.phase);
                 return true;
             }
+            if (update.type === 'assistant-plan-delta') {
+                const text = readString(update.text);
+                if (text === null) return false;
+                const planKey = buildPlanStateKey(context.streamScopeId);
+                assistantTextByItemId.set(planKey, `${assistantTextByItemId.get(planKey) ?? ''}${text}`);
+                return true;
+            }
             if (update.type === 'assistant-text-delta') {
                 const itemId = readString(update.itemId);
                 const text = readString(update.text);
@@ -193,8 +203,18 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
                     beforeItem: { streamScopeId: context.streamScopeId, itemId } });
                 latestAssistantItemIdByStreamScope.set(context.streamScopeId, itemId);
                 const itemKey = buildItemStateKey(context.streamScopeId, itemId);
+                const plan = normalizedAssistantFinals.get(buildPlanStateKey(context.streamScopeId));
+                const pending = rawAssistantFinalByItemKey.get(itemKey);
+                const bufferedText = pending?.possiblePlanRepeat ? pending.text + text : text;
+                // A separate agentMessage can repeat the plan. Hold matching prefixes
+                // until Codex finishes the item or sends text that differs from the plan.
+                if (plan && !assistantTextByItemId.has(itemKey) && plan.startsWith(bufferedText)) {
+                    rawAssistantFinalByItemKey.set(itemKey, { ...context, itemId, text: bufferedText, possiblePlanRepeat: true });
+                    return true;
+                }
+                if (pending?.possiblePlanRepeat) rawAssistantFinalByItemKey.delete(itemKey);
                 const phase = assistantPhaseByItemKey.get(itemKey);
-                appendStreamDelta(itemKey, text, assistantTextByItemId, (deltaText) => {
+                appendStreamDelta(itemKey, bufferedText, assistantTextByItemId, (deltaText) => {
                     params.bridge.appendAssistantDelta({
                         deltaText,
                         streamKey: buildAssistantItemStreamKey(context.streamScopeId, itemId),
@@ -205,18 +225,35 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
                 return true;
             }
 
-            if (update.type === 'assistant-text-final') {
+            if (update.type === 'assistant-text-final' || update.type === 'assistant-plan-final') {
                 const itemId = readString(update.itemId);
-                const text = readString(update.text);
-                if (itemId === null || text === null) return false;
+                const isPlan = update.type === 'assistant-plan-final';
+                const planKey = buildPlanStateKey(context.streamScopeId);
+                const text = readString(update.text) ?? (isPlan ? assistantTextByItemId.get(planKey) : undefined);
+                if (itemId === null || text === undefined) return false;
+                const itemKey = buildItemStateKey(context.streamScopeId, itemId);
+                if (isPlan && normalizedAssistantFinals.has(itemKey)) return true;
+
+                let repeatsPlan = text === normalizedAssistantFinals.get(planKey);
+                if (isPlan) {
+                    assistantTextByItemId.delete(planKey);
+                    const scopePrefix = `${context.streamScopeId}:`;
+                    for (const [completedKey, completedText] of normalizedAssistantFinals) {
+                        if (completedKey.startsWith(scopePrefix) && completedText === text) {
+                            repeatsPlan = true;
+                            break;
+                        }
+                    }
+                    normalizedAssistantFinals.set(planKey, text);
+                }
                 commitPendingRawAssistantFinals({ includeFallbackRawFinals: false,
                     beforeItem: { streamScopeId: context.streamScopeId, itemId } });
                 latestAssistantItemIdByStreamScope.set(context.streamScopeId, itemId);
-                const itemKey = buildItemStateKey(context.streamScopeId, itemId);
                 const phase = update.phase ?? assistantPhaseByItemKey.get(itemKey);
                 assistantPhaseByItemKey.delete(itemKey);
-                normalizedAssistantFinalItemKeys.add(itemKey);
                 deletePendingRawAssistantFinalForNormalizedItem(context.streamScopeId, itemId);
+                normalizedAssistantFinals.set(itemKey, text);
+                if (repeatsPlan && !assistantTextByItemId.has(itemKey)) return true;
                 appendStreamFinal(itemKey, text, assistantTextByItemId, (deltaText) => {
                     params.bridge.appendAssistantDelta({
                         deltaText,
@@ -243,7 +280,7 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
                     ? buildItemStateKey(context.streamScopeId, itemId)
                     : buildRawFallbackStateKey(context.streamScopeId);
                 if (itemId) {
-                    if (normalizedAssistantFinalItemKeys.has(itemKey)) return true;
+                    if (normalizedAssistantFinals.has(itemKey)) return true;
                 } else if (hasNormalizedAssistantFinalInScope(context.streamScopeId)) {
                     return true;
                 }
@@ -299,7 +336,7 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
         ): boolean {
             const normalizedItemId = readString(itemId);
             return normalizedItemId !== null
-                && normalizedAssistantFinalItemKeys.has(buildItemStateKey(context.streamScopeId, normalizedItemId));
+                && normalizedAssistantFinals.has(buildItemStateKey(context.streamScopeId, normalizedItemId));
         },
 
         flushItemScopedRawAssistantFinals(): void {
@@ -309,13 +346,14 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
         supersedeUnfinishedAssistantMessages(context: CodexAppServerAssistantReasoningProjectionContext): void {
             commitPendingRawAssistantFinals({ includeFallbackRawFinals: false });
             assistantPhaseByItemKey.clear();
+            assistantTextByItemId.delete(buildPlanStateKey(context.streamScopeId));
             const prefix = `${context.streamScopeId}:`;
             for (const itemKey of assistantTextByItemId.keys()) {
                 if (!itemKey.startsWith(prefix)) continue;
                 const itemId = itemKey.slice(prefix.length);
                 assistantTextByItemId.delete(itemKey);
                 deletePendingRawAssistantFinalForNormalizedItem(context.streamScopeId, itemId);
-                normalizedAssistantFinalItemKeys.add(itemKey);
+                normalizedAssistantFinals.set(itemKey, '');
                 // A native retry supersedes its unfinished attempt, not earlier
                 // completed messages or the host turn. Reconcile the same row.
                 params.bridge.overrideAssistantText({

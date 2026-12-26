@@ -1846,6 +1846,13 @@ export function createCodexAppServerRuntime(
     }
     const itemId = readProviderEventItemId(notificationParams)
       ?? `${method}:${context.streamScopeId}`;
+    if (method === 'item/plan/delta') {
+      return projector.observeStreamUpdate({
+        type: 'assistant-plan-delta',
+        itemId,
+        text: readProviderEventText(notificationParams, ['delta']),
+      }, context);
+    }
     if (method === 'item/agentMessage/delta') {
       const text = readProviderEventText(notificationParams, ['delta', 'text']);
       return projector.observeStreamUpdate({
@@ -1878,6 +1885,9 @@ export function createCodexAppServerRuntime(
     const itemType = readNormalizedProviderEventItemType(notificationParams);
     const itemRole = readProviderEventItemRole(notificationParams);
     const text = readProviderEventText(notificationParams, ['text', 'message', 'outputText', 'output_text']);
+    if (item?.type === 'plan') {
+      return projector.observeStreamUpdate({ type: 'assistant-plan-final', itemId, text }, context);
+    }
     const isAssistantFinal = (
       itemRole === 'assistant'
       || itemType?.includes('agentmessage')
@@ -2699,6 +2709,7 @@ export function createCodexAppServerRuntime(
     });
     for (const method of [
       'item/agentMessage/delta',
+      'item/plan/delta',
       'turn/diff/updated',
       'item/reasoning/summaryTextDelta',
       'item/reasoning/textDelta',
@@ -2718,6 +2729,7 @@ export function createCodexAppServerRuntime(
         }
         if (!adoptProviderTurnFromActivity(notificationParams, {
           allowUnownedAdoption: method === 'item/agentMessage/delta'
+            || method === 'item/plan/delta'
             || method === 'turn/diff/updated'
             || method === 'item/reasoning/summaryTextDelta'
             || method === 'item/reasoning/textDelta'

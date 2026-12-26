@@ -195,6 +195,12 @@ export async function withCodexNativeAttachFixture(run: (fixture: {
     if (method === 'thread/goal/updated' && params.goal && typeof params.goal === 'object') {
       goal = params.goal as Record<string, unknown>;
     }
+    if (method === 'turn/started' && params.turn && typeof params.turn === 'object' && 'id' in params.turn) {
+      const { id } = params.turn;
+      if (typeof id === 'string' && !turns.some(turn => turn.id === id)) {
+        turns.push({ id, status: 'inProgress' });
+      }
+    }
     if (method === 'turn/completed' && params.turn && typeof params.turn === 'object') {
       const observed = params.turn as { id?: unknown; status?: unknown };
       const turn = turns.find((entry) => entry.id === observed.id);

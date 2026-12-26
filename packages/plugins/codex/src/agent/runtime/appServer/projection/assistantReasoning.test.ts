@@ -45,6 +45,34 @@ describe('createCodexAppServerAssistantReasoningProjector', () => {
         expect(recording.assistantDeltas.map(event => event.deltaText)).toEqual(['New answer']);
     });
 
+    it.each(['before', 'after', 'as a raw snapshot before'] as const)('shows a completed plan live when the same assistant message arrives %s it', async (order) => {
+        const recording = createRecordingBridge();
+        const projector = createCodexAppServerAssistantReasoningProjector({ bridge: recording.bridge });
+        const context = { sidechainId: null, streamScopeId: 'turn_1' };
+        const proposed = '1. Read the migration.\n2. Add a rollback.';
+        const replayMessage = () => {
+            projector.observeStreamUpdate({ type: 'assistant-text-delta', itemId: 'message', text: proposed.slice(0, 15) }, context);
+            projector.observeStreamUpdate({ type: 'assistant-text-delta', itemId: 'message', text: proposed.slice(15) }, context);
+            projector.observeStreamUpdate({ type: 'assistant-text-final', itemId: 'message', text: proposed }, context);
+        };
+        // Codex 0.156.1 proposed_plan recording. The native final can differ from its drafts.
+        if (order === 'before') replayMessage();
+        if (order === 'as a raw snapshot before') {
+            // The app-server enables raw response items alongside the typed stream.
+            projector.observeStreamUpdate({ type: 'assistant-raw-final', itemId: 'message', text: proposed }, context);
+        }
+        projector.observeStreamUpdate({ type: 'assistant-plan-delta', itemId: 'plan', text: '1. Draft' }, context);
+        projector.observeStreamUpdate({ type: 'assistant-plan-final', itemId: 'plan', text: proposed }, context);
+        expect(recording.assistantDeltas.map(event => event.deltaText).join('')).toBe(proposed);
+        if (order === 'after') replayMessage();
+        projector.observeStreamUpdate({ type: 'assistant-text-delta', itemId: 'comment', text: proposed.slice(0, 15) }, context);
+        projector.observeStreamUpdate({ type: 'assistant-text-final', itemId: 'comment', text: '1. Read a different file.' }, context);
+        await projector.flush('turn-end');
+
+        expect(recording.assistantDeltas.map(event => event.deltaText).join('')).toBe(proposed + '1. Read a different file.');
+        expect(recording.assistantOverrides).toEqual([]);
+    });
+
     it('keeps separate Codex assistant items on item-scoped transcript streams', () => {
         const recording = createRecordingBridge();
         const projector = createCodexAppServerAssistantReasoningProjector({ bridge: recording.bridge });
