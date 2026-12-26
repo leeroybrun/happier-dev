@@ -15,8 +15,9 @@ import type { ActivityNotificationEvent } from '@/notifications/activity/activit
 import { logger } from '@/ui/logger';
 
 function setup(options?: Readonly<{ rejectTranscript?: boolean; retireAfterRecord?: boolean;
-  metadataError?: Error; notificationCatalog?: NotificationChannelCatalogSnapshotV1; sessionOnly?: boolean }>) {
-  let metadata: Metadata = { path: '', host: '', homeDir: '', happyHomeDir: '', happyLibDir: '', happyToolsDir: '' };
+  metadataError?: Error; notificationCatalog?: NotificationChannelCatalogSnapshotV1; sessionOnly?: boolean;
+  previousMetadata?: Metadata }>) {
+  let metadata: Metadata = options?.previousMetadata ?? { path: '', host: '', homeDir: '', happyHomeDir: '', happyLibDir: '', happyToolsDir: '' };
   let current = true;
   const records: unknown[] = [];
   const transcript: ACPMessageData[] = [];
@@ -243,5 +244,19 @@ describe('runner guard notice receipt', () => {
     expect(owner.metadata()).not.toHaveProperty('sessionGuardStateV1');
     expect(owner.records).toHaveLength(1);
     expect(owner.transcript).toHaveLength(1);
+  });
+
+  it('starts a Session-only runner with the previous runner’s Guard presentation', async () => {
+    const previous = setup();
+    await expect(previous.notice({ kind: 'stopped', at: 300_000, rule: 'idle_sessions' })).resolves.toEqual({ ok: true });
+    const resumed = setup({
+      sessionOnly: true,
+      previousMetadata: previous.metadata(),
+      metadataError: new Error('Current-publisher Session metadata authority requires owner Session authority.'),
+    });
+    await expect(resumed.clearOnStart()).resolves.toBeUndefined();
+    expect(resumed.metadata()).toEqual(previous.metadata());
+    await expect(resumed.notice({ kind: 'stopped', at: 600_000, rule: 'idle_sessions' })).resolves.toEqual({ ok: true });
+    expect(resumed.records).toMatchObject([{ content: { v: { rule: 'idle_sessions', status: 'requested' } } }]);
   });
 });

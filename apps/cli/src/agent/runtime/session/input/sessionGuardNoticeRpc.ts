@@ -26,6 +26,7 @@ export type SessionGuardNoticeOwner = Readonly<{
 
 /** New runners retire the previous runtime's presentation through the same publisher CAS. */
 export async function clearSessionGuardStateOnRunnerStart(owner: SessionGuardNoticeOwner): Promise<void> {
+  if (owner.sessionOnly) return;
   const session = owner.session;
   if (!session.getMetadataSnapshot()?.sessionGuardStateV1) return;
   if (!await session.checkCurrentPublisherAuthority() || owner.session !== session) return;
