@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { resolveServerScriptCommandInvocation } from "./runCommand";
@@ -21,7 +22,9 @@ type EnsurePrismaCliReadyParams = Readonly<{
     installFn?: (params: Readonly<{ repoRoot: string; env: NodeJS.ProcessEnv; quiet: boolean }>) => Promise<void>;
 }>;
 
-type RunPrismaCliParams = Readonly<{
+type PrismaCommandOutput = Readonly<{ onStdoutLine?: (line: string) => void }>;
+
+type RunPrismaCliParams = PrismaCommandOutput & Readonly<{
     serverRoot: string;
     args: readonly string[];
     /** A Prisma CLI other than the server's `prisma` package (the migrator, see prismaMigrateCli.ts). */
@@ -119,19 +122,24 @@ function redactUrlCredentials(text: string): string {
 
 function runInvocation(
     invocation: CommandInvocation,
-    options: Readonly<{ cwd: string; env: NodeJS.ProcessEnv; quiet: boolean; errorCommand: string }>,
+    options: Readonly<{ cwd: string; env: NodeJS.ProcessEnv; quiet: boolean; errorCommand: string }> & PrismaCommandOutput,
 ): Promise<void> {
     return new Promise((resolvePromise, reject) => {
         const child = spawn(invocation.command, invocation.args, {
             cwd: options.cwd,
             env: options.env as Record<string, string>,
             // A quiet caller still needs the tool's own refusal; keep stderr for the error.
-            stdio: options.quiet ? ["ignore", "ignore", "pipe"] : "inherit",
+            stdio: options.onStdoutLine
+                ? ["ignore", "pipe", options.quiet ? "pipe" : "inherit"]
+                : options.quiet ? ["ignore", "ignore", "pipe"] : "inherit",
             shell: false,
             ...(invocation.windowsVerbatimArguments
                 ? { windowsVerbatimArguments: invocation.windowsVerbatimArguments }
                 : {}),
         });
+        if (child.stdout && options.onStdoutLine) {
+            createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", options.onStdoutLine);
+        }
         let stderr = "";
         child.stderr?.setEncoding("utf8");
         child.stderr?.on("data", (chunk: string) => { stderr += chunk; });
@@ -147,7 +155,7 @@ function runInvocation(
     });
 }
 
-function run(command: string, args: readonly string[], options: Readonly<{ cwd: string; env: NodeJS.ProcessEnv; quiet: boolean }>): Promise<void> {
+function run(command: string, args: readonly string[], options: Readonly<{ cwd: string; env: NodeJS.ProcessEnv; quiet: boolean }> & PrismaCommandOutput): Promise<void> {
     const invocation = resolveServerScriptCommandInvocation(command, args, options.env);
     return runInvocation(invocation, { ...options, errorCommand: command });
 }
@@ -204,5 +212,6 @@ export async function runPrismaCli(params: RunPrismaCliParams): Promise<void> {
         cwd: params.serverRoot,
         env,
         quiet: Boolean(params.quiet),
+        onStdoutLine: params.onStdoutLine,
     });
 }

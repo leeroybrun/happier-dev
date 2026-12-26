@@ -1111,10 +1111,11 @@ describe('relay runtime shared system task kinds', () => {
     const events: unknown[] = [];
     let receivedParams: unknown;
     const kind = createRelayRuntimeInstallOrUpdateTaskKind({
-      installOrUpdate: async (params) => (receivedParams = params, {
-        relayUrl: 'http://127.0.0.1:3005',
-        mode: 'user',
-      }),
+      installOrUpdate: async (params) => {
+        receivedParams = params;
+        params.onDatabaseUpgradeLine?.('Database upgrade: step 1 of 2.');
+        return { relayUrl: 'http://127.0.0.1:3005', mode: 'user' };
+      },
     });
 
     const result = await kind.run({
@@ -1143,6 +1144,7 @@ describe('relay runtime shared system task kinds', () => {
         stepId: 'relay.install',
         message: 'Installing the Home',
       },
+      { type: 'progress', stepId: 'relay.install.databaseUpgrade', message: 'Database upgrade: step 1 of 2.' },
     ]);
     expect(result).toEqual({
       relayUrl: 'http://127.0.0.1:3005',

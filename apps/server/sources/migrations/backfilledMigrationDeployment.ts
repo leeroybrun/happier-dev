@@ -57,7 +57,7 @@ function resolveBackfilledMigrationSequence(
     };
 }
 
-async function listMigrationDirectoryNames(migrationsDir: string): Promise<string[]> {
+export async function listMigrationDirectoryNames(migrationsDir: string): Promise<string[]> {
     const resolvedMigrationsDir = resolve(migrationsDir);
     const entries = await readdir(resolvedMigrationsDir, { withFileTypes: true }).catch((error: unknown) => {
         const detail = error instanceof Error ? `: ${error.message}` : "";

@@ -6,7 +6,7 @@ import { createDbMaintenanceClient } from "../sources/storage/db";
 import { resolveServerWorkspaceRoot } from "./prismaCli";
 import { runPrismaMigrateCli } from "./prismaMigrateCli";
 import { join } from "node:path";
-import { assertMysqlMigrationServerVersion, mysqlMigrationStartNotice, mysqlMigrationStoppedNotice } from "../sources/app/runtime/updaterMigrationAdmission";
+import { assertMysqlMigrationServerVersion, mysqlMigrationStoppedNotice } from "../sources/app/runtime/updaterMigrationAdmission";
 
 type MysqlTriggerExpectation = Readonly<{
     name: string;
@@ -349,8 +349,6 @@ export async function runMysqlMigrationDeploy(input: Readonly<{
         return;
     }
 
-    console.error(mysqlMigrationStartNotice);
-
     const authority = await verifyTriggerAuthority(input.database, pendingMigrations);
     await deploy();
     await verifyTriggerPostflight(input.database, authority, pendingMigrations);
@@ -373,7 +371,7 @@ export async function runMysqlMigrationDeployMain(): Promise<void> {
                     env,
                     migrationsDir: join(serverRoot, "prisma", "mysql", "migrations"),
                     schemaPath: join(serverRoot, "prisma", "mysql", "schema.prisma"),
-                    deploy: stage => runPrismaMigrateCli({ serverRoot, schemaPath: stage.schemaPath!, args: ["deploy"], env }),
+                    deploy: (stage, progress) => runPrismaMigrateCli({ serverRoot, schemaPath: stage.schemaPath!, args: ["deploy"], env, onStdoutLine: progress?.onPrismaStdoutLine }),
                 });
             },
         });

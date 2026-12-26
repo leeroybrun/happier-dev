@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { DATABASE_UPGRADE_STEP_ID, databaseUpgradeLines } from '@happier-dev/cli-common/systemTasks/interactiveTaskKinds';
+import { t } from '@/text';
 
 import { resolveSystemTaskStepLabel } from './resolveSystemTaskStepLabel';
 
@@ -9,6 +11,14 @@ describe('resolveSystemTaskStepLabel', () => {
 
     it('translates known remote SSH step ids', () => {
         expect(resolveSystemTaskStepLabel('ssh.trust')).not.toBe('ssh.trust');
+    });
+
+    it('shows the reported database step with the stopping guidance for that database', () => {
+        const step = t('settings.localRelayRuntime.databaseUpgradeStep', { current: 3, total: 21 });
+        expect(resolveSystemTaskStepLabel(DATABASE_UPGRADE_STEP_ID, databaseUpgradeLines.step(3, 21, false)))
+            .toBe(`${step} ${t('settings.localRelayRuntime.databaseUpgradeResumes')}`);
+        expect(resolveSystemTaskStepLabel(DATABASE_UPGRADE_STEP_ID, databaseUpgradeLines.step(3, 21, true)))
+            .toBe(`${step} ${t('settings.localRelayRuntime.databaseUpgradeDoNotStop')}`);
     });
 
     it('translates every local repair step id the repair task emits', () => {

@@ -60,6 +60,7 @@ export async function runOpenSshCommand(params: Readonly<{
   errorPrefix: string;
   redactedLabel?: string;
   onStdoutChunk?: (text: string) => void;
+  onStderrChunk?: (text: string) => void;
   includeStdoutInError?: boolean;
   input?: string;
   maxInputBytes?: number;
@@ -152,6 +153,7 @@ export async function runOpenSshCommand(params: Readonly<{
         return;
       }
       stderrChunks.push(bytes);
+      params.onStderrChunk?.(bytes.toString('utf8'));
     };
 
     child.stdout?.on('data', (chunk: Buffer | string) => capture('stdout', chunk));
@@ -243,6 +245,7 @@ export async function runOpenSshRemoteCommand(params: Readonly<{
   rejectOnNonZero?: boolean;
   errorPrefix?: string;
   onStdoutChunk?: (text: string) => void;
+  onStderrChunk?: (text: string) => void;
   includeStdoutInError?: boolean;
   input?: string;
   maxInputBytes?: number;
@@ -273,6 +276,7 @@ export async function runOpenSshRemoteCommand(params: Readonly<{
     errorPrefix: params.errorPrefix ?? 'SSH command failed',
     redactedLabel: invocation.redactedLabel,
     onStdoutChunk: params.onStdoutChunk,
+    onStderrChunk: params.onStderrChunk,
     includeStdoutInError: params.includeStdoutInError,
     input: params.input,
     maxInputBytes: params.maxInputBytes,

@@ -201,6 +201,7 @@ export async function runRemoteBootstrapCommandDefault(
       mode: params.parsed.relayRuntime?.mode ?? 'user',
       env: params.parsed.relayRuntime?.env,
       selfHostRelayBinaryOverride: params.parsed.relayRuntime?.selfHostRelayBinaryOverride,
+      onDatabaseUpgradeLine: params.onDatabaseUpgradeLine,
     }, {
       ensureRemoteCliInstalled: false,
     });

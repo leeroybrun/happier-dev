@@ -132,7 +132,8 @@ describe('runFullRuntimeMigration', () => {
         }
         const result = await runFullRuntimeMigration(options).catch((error: unknown) => String(error));
         expect(result).toBe(0);
-        expect(ledgerConnections).toEqual(provider === "mysql" ? [expectedUrl, expectedUrl, expectedUrl] : [expectedUrl, expectedUrl]);
+        expect(ledgerConnections).toHaveLength(provider === "mysql" ? 4 : 3);
+        expect(new Set(ledgerConnections)).toEqual(new Set([expectedUrl]));
         expect(deploys).toEqual([expectedUrl]);
         expect(sessionClosed).toBe(provider === 'pglite');
     });

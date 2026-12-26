@@ -15,6 +15,7 @@ type RunPrismaMigrateCliParams = Readonly<{
     args: readonly string[];
     env?: NodeJS.ProcessEnv;
     quiet?: boolean;
+    onStdoutLine?: (line: string) => void;
 }>;
 
 const DATASOURCE_URL = /^datasource db \{[^}]*^\s*url\s*=/m;
@@ -56,6 +57,7 @@ export async function runPrismaMigrateCli(params: RunPrismaMigrateCliParams): Pr
             args: ["migrate", ...params.args, "--config", configPath],
             env: params.env,
             quiet: params.quiet,
+            onStdoutLine: params.onStdoutLine,
         });
     } finally {
         await rm(stage, { recursive: true, force: true });

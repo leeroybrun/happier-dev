@@ -282,6 +282,7 @@ async function runSshCommandResult(params: Readonly<{
   onStdoutChunk?: (text: string) => void;
   includeStdoutInError?: boolean;
   input?: string;
+  onStderrChunk?: (text: string) => void;
 }>): Promise<RemoteCommandResult> {
   if ((params.knownHostsMode ?? 'app') === 'app' && params.knownHostsPath) {
     mkdirSync(dirname(params.knownHostsPath), { recursive: true });
@@ -301,6 +302,7 @@ async function runSshCommandResult(params: Readonly<{
       signal: params.signal,
       timeoutMs: params.timeoutMs,
       onStdoutChunk: params.onStdoutChunk,
+      onStderrChunk: params.onStderrChunk,
       includeStdoutInError: params.includeStdoutInError,
       input: params.input,
       rejectOnNonZero: false,
@@ -409,6 +411,7 @@ async function runSshPosixCommandResult(params: Readonly<{
   onStdoutChunk?: (text: string) => void;
   includeStdoutInError?: boolean;
   input?: string;
+  onStderrChunk?: (text: string) => void;
 }>): Promise<RemoteCommandResult> {
   return await runSshCommandResult({
     ssh: params.ssh,
@@ -419,6 +422,7 @@ async function runSshPosixCommandResult(params: Readonly<{
     signal: params.signal,
     timeoutMs: params.timeoutMs,
     onStdoutChunk: params.onStdoutChunk,
+    onStderrChunk: params.onStderrChunk,
     includeStdoutInError: params.includeStdoutInError,
     input: params.input,
   });
@@ -456,6 +460,7 @@ async function installRemoteRelayRuntimeUsingSharedEngine(params: Readonly<{
   selfHostRelayBinaryOverride?: string;
   purpose?: Readonly<{ kind: 'personal-home'; canonicalServerUrl: string }>;
   signal?: AbortSignal;
+  onDatabaseUpgradeLine?: (line: string) => void;
 }>): Promise<Readonly<{ relayUrl: string; mode: 'user' | 'system' }>> {
   const engineSsh = params.knownHostsMode === 'app' && params.knownHostsPath
     ? { ...params.ssh, knownHostsPath: params.knownHostsPath }
@@ -481,7 +486,7 @@ async function installRemoteRelayRuntimeUsingSharedEngine(params: Readonly<{
         arch: systemTasks.normalizeRemoteReleaseArch(preflight.arch),
       };
     },
-    runRemoteText: async ({ ssh, remoteCommand, knownHostsMode }) => {
+    runRemoteText: async ({ ssh, remoteCommand, knownHostsMode, onStderrChunk, timeoutMs }) => {
       const transportKnownHostsPath = knownHostsMode === 'app' ? params.knownHostsPath : undefined;
       return runSshPosixCommandResult({
         ssh,
@@ -490,6 +495,8 @@ async function installRemoteRelayRuntimeUsingSharedEngine(params: Readonly<{
         knownHostsMode,
         shellCommand: remoteCommand,
         signal: params.signal,
+        timeoutMs,
+        onStderrChunk,
       });
     },
     copyLocalDirectoryToRemote: async ({ ssh, localPath, remotePath, knownHostsMode }) => {
@@ -561,6 +568,7 @@ async function installRemoteRelayRuntimeUsingSharedEngine(params: Readonly<{
     mode: params.mode,
     env: params.env,
     selfHostRelayBinaryOverride: params.selfHostRelayBinaryOverride,
+    onDatabaseUpgradeLine: params.onDatabaseUpgradeLine,
     ...(params.purpose ? { purpose: params.purpose } : {}),
   });
 
@@ -1011,7 +1019,7 @@ export function createLiveRemoteSshBootstrapTaskKind(options: Pick<systemTasks.R
         ...await resolveLegacyApprovalSelection(parsed.relay),
       });
     }),
-    runRemoteCommand: async ({ label, parsed, auth, knownHostsMode, data, signal, timeoutMs }) => {
+    runRemoteCommand: async ({ label, parsed, auth, knownHostsMode, data, signal, timeoutMs, onDatabaseUpgradeLine }) => {
       const knownHostsPath = resolveKnownHostsPath(parsed.ssh, knownHostsMode);
 
       if (label === 'relay.runtime.install') {
@@ -1025,6 +1033,7 @@ export function createLiveRemoteSshBootstrapTaskKind(options: Pick<systemTasks.R
           env: parsed.relayRuntime?.env,
           selfHostRelayBinaryOverride: parsed.relayRuntime?.selfHostRelayBinaryOverride,
           signal,
+          onDatabaseUpgradeLine,
         });
         return {
           ok: true,

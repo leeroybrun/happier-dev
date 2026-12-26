@@ -18,6 +18,7 @@ type SqliteState = {
   applied: Map<string, string>;
   closeCount: number;
   execStatements: string[];
+  hasAccount?: boolean;
 };
 
 const sqliteStore = new Map<string, SqliteState>();
@@ -127,7 +128,9 @@ function createMaintenanceClient(_provider: string, databaseUrl: string) {
     $connect: async () => undefined,
     $disconnect: async () => undefined,
     $transaction: async (run: (tx: typeof transaction) => Promise<unknown>) => run(transaction),
-    $queryRawUnsafe: async (query: string) => [...state.applied.keys()]
+    $queryRawUnsafe: async (query: string) => query.includes('FROM "Account"')
+      ? state.hasAccount ? [{ present: 1 }] : []
+      : [...state.applied.keys()]
       .filter(name => query.includes(`'${name}'`))
       .map(migration_name => ({ migration_name })),
   };
@@ -155,6 +158,48 @@ describe('light sqlite migrations (unit)', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('reports the pending steps of a populated Home once and stays quiet on the next start', async () => {
+    vi.stubGlobal('Bun', {});
+    const dataDir = await mkdtemp(join(tmpdir(), 'happier-sqlite-upgrade-progress-'));
+    const migrationsDir = join(dataDir, 'migrations');
+    await mkdir(migrationsDir);
+    const databasePath = join(dataDir, 'home.sqlite');
+    const env = { DATABASE_URL: `file:${databasePath}`, HAPPIER_SQLITE_MIGRATIONS_DIR: migrationsDir };
+    async function addMigration(name: string, sql: string) {
+      const directory = join(migrationsDir, name);
+      await mkdir(directory);
+      await writeFile(join(directory, 'migration.sql'), sql);
+    }
+
+    await addMigration('20260101000000_initial', 'CREATE TABLE "Account" (id TEXT);');
+    const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await applySqliteMigrationsFromEnvironment({ env, dataDir });
+    expect(output).not.toHaveBeenCalled();
+
+    const state = getSqliteState(databasePath);
+    state.hasAccount = true;
+    await addMigration('20260102000000_second', 'CREATE TABLE "Second" (id TEXT);');
+    await addMigration('20260103000000_third', 'CREATE TABLE "Third" (id TEXT);');
+    const stepsAtAnnouncement: boolean[] = [];
+    output.mockImplementation((line: string) => {
+      if (line.includes('step 1')) stepsAtAnnouncement.push(state.tables.has('Second'));
+      if (line.includes('step 2')) stepsAtAnnouncement.push(state.tables.has('Third'));
+    });
+    await applySqliteMigrationsFromEnvironment({ env, dataDir });
+    expect(output.mock.calls.map(([line]) => line)).toEqual([
+      'Upgrading the database. Large Homes can take a while. If stopped, the upgrade resumes at the next start.',
+      'Database upgrade: step 1 of 2.',
+      'Database upgrade: step 2 of 2.',
+      'Database upgrade complete.',
+    ]);
+    expect(stepsAtAnnouncement).toEqual([false, false]);
+
+    output.mockClear();
+    await applySqliteMigrationsFromEnvironment({ env, dataDir });
+    expect(output).not.toHaveBeenCalled();
   });
 
   it('resolveSqliteDatabaseFilePath parses file: DATABASE_URL values', () => {

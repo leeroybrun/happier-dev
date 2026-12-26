@@ -4,6 +4,8 @@ import { readHomeAuthorityMismatchFailure } from '@happier-dev/protocol/ssh/comm
 
 import { readKnownSystemTaskFailure, SystemTaskExecutionError } from './runSystemTask.js';
 
+export { DATABASE_UPGRADE_STEP_ID, databaseUpgradeLines, parseDatabaseUpgradeLine } from '../firstPartyRuntime/databaseUpgradeProgress.js';
+
 export type InteractiveSystemTaskEventInput = Readonly<{
   type: string;
   stepId?: string;

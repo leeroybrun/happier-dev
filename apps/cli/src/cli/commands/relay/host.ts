@@ -362,7 +362,7 @@ async function buildSshRunner(ssh: SystemTaskSshConnectionConfig, signal?: Abort
   const auth = resolveOpenSshAuth(ssh);
   return {
     knownHostsMode,
-    runRemoteText: async (remoteCommand: string, timeoutMs?: number | null) => {
+    runRemoteText: async (remoteCommand: string, timeoutMs?: number | null, onStderrChunk?: (chunk: string) => void) => {
       ensureTrustedHostKeySeeded(ssh, knownHostsMode, writeKnownHostsTextSync);
       return await runOpenSshRemoteCommand({
         sshBin: 'ssh',
@@ -377,6 +377,7 @@ async function buildSshRunner(ssh: SystemTaskSshConnectionConfig, signal?: Abort
         serverAliveIntervalSec: 15,
         serverAliveCountMax: 3,
         timeoutMs,
+        onStderrChunk,
         ...(signal ? { signal } : {}),
         rejectOnNonZero: false,
         errorPrefix: `Relay host SSH command failed for ${ssh.target}`,
@@ -697,6 +698,7 @@ export async function runRelayHostSubcommand(
       : null;
     const installParams: RelayRuntimeTaskParams = {
       ...taskParams,
+      onDatabaseUpgradeLine: line => console.error(line),
       ...(mergedEnv ? { env: mergedEnv } : {}),
       ...(selfHostRelayBinaryOverride ? { selfHostRelayBinaryOverride } : {}),
     };
@@ -712,7 +714,7 @@ export async function runRelayHostSubcommand(
           const override = resolveTestFirstPartyPayloadOverride();
           const engine = createRelayHostEngine({
             resolveRemoteReleaseTarget: async () => await resolveRemoteReleaseTarget(),
-            runRemoteText: async ({ remoteCommand, timeoutMs }) => await runner.runRemoteText(remoteCommand, timeoutMs),
+            runRemoteText: async ({ remoteCommand, timeoutMs, onStderrChunk }) => await runner.runRemoteText(remoteCommand, timeoutMs, onStderrChunk),
             copyLocalDirectoryToRemote: async ({ localPath, remotePath }) => {
               await runner.copyLocalDirectoryToRemote(localPath, remotePath);
             },

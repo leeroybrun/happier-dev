@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readlink, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { spawnBackgroundSync } from '../process/spawnBackgroundSync.js';
+import { readDatabaseUpgradeOutput } from './databaseUpgradeProgress.js';
 import { runCommandStreaming } from '../process/runCommandStreaming.js';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, win32 as win32Path } from 'node:path';
@@ -1097,6 +1098,7 @@ async function runInstalledRelayRuntimeMigrations(params: Readonly<{
     installRoot: string;
     platform: NodeJS.Platform;
     env: Record<string, string>;
+    onDatabaseUpgradeLine?: (line: string) => void;
     runMigrationCommand?: (params: Readonly<{ command: string; args: readonly string[]; cwd: string; env: Record<string, string> }>) => Promise<void>;
 }>): Promise<void> {
     const plan = resolveSelfHostServerMigrationPlan(params);
@@ -1111,6 +1113,7 @@ async function runInstalledRelayRuntimeMigrations(params: Readonly<{
         cwd: params.installRoot,
         env: { ...process.env, ...params.env },
         context: 'relay-runtime database migration',
+        onStderrChunk: readDatabaseUpgradeOutput(params.onDatabaseUpgradeLine),
     });
 }
 
@@ -1269,6 +1272,7 @@ async function reconcileInterruptedPersonalHomeUpdate(params: Readonly<{
         layout: PersonalHomeRuntimeLayout;
     }>) => Promise<PersonalHomeRestorePoint>;
     personalHomeRestoreHooks?: PersonalHomeRestoreHooks;
+    onDatabaseUpgradeLine?: (line: string) => void;
     runMigrationCommand?: (params: Readonly<{ command: string; args: readonly string[]; cwd: string; env: Record<string, string> }>) => Promise<void>;
 }>): Promise<Readonly<{ baseUrl: string; version: string | null }>> {
     const references = resolvePersonalHomeUpdateRecoveryReferences({ layout: params.layout, record: params.record });
@@ -1425,7 +1429,8 @@ async function reconcileInterruptedPersonalHomeUpdate(params: Readonly<{
             [SERVER_STARTUP_RECEIPT_NONCE_ENV]: nonce,
         };
         await runInstalledRelayRuntimeMigrations({ serverBinaryPath, installRoot: params.installRoot,
-            platform: params.layout.platform, env, runMigrationCommand: params.runMigrationCommand });
+            platform: params.layout.platform, env, runMigrationCommand: params.runMigrationCommand,
+            onDatabaseUpgradeLine: params.onDatabaseUpgradeLine });
         await protectRelayRuntimeData(params.layout.dataDir, params.layout.platform);
         await rm(receiptPath, { force: true });
         const definition = buildServiceDefinition({ backend: params.backend, homeDir: params.homeDir,
@@ -1491,6 +1496,7 @@ async function installOrUpdateRelayRuntimeLocalUnderMutationLocks(params: Readon
     signal?: AbortSignal;
     skipHealthCheck?: boolean;
     purpose?: ManagedRelayPurpose;
+    onDatabaseUpgradeLine?: (line: string) => void;
     runMigrationCommand?: (params: Readonly<{
         command: string;
         args: readonly string[];
@@ -1655,6 +1661,7 @@ async function installOrUpdateRelayRuntimeLocalUnderMutationLocks(params: Readon
             assertPersonalHomeStopped: params.assertPersonalHomeStopped!,
             openPersonalHomeRestorePoint: params.openPersonalHomeRestorePoint,
             personalHomeRestoreHooks: params.personalHomeRestoreHooks,
+            onDatabaseUpgradeLine: params.onDatabaseUpgradeLine,
             runMigrationCommand: params.runMigrationCommand,
         });
     }
@@ -2056,6 +2063,7 @@ async function installOrUpdateRelayRuntimeLocalUnderMutationLocks(params: Readon
             installRoot: defaults.installRoot,
             env: migrationEnv,
             platform,
+            onDatabaseUpgradeLine: params.onDatabaseUpgradeLine,
             runMigrationCommand: params.runMigrationCommand,
         });
 

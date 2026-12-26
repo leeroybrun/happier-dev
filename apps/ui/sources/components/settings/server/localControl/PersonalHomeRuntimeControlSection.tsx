@@ -4,6 +4,7 @@ import { useRouter } from '@/components/appShell/workspace/destinationRoute';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import { View } from 'react-native';
 import type { SystemTaskSpec } from '@happier-dev/protocol/system/tasks/spec';
+import { DATABASE_UPGRADE_STEP_ID } from '@happier-dev/cli-common/systemTasks/interactiveTaskKinds';
 import { isHappierRuntimePathWithinRoot } from '@happier-dev/cli-common/happierRuntime/runtimePathMatching';
 
 import { Modal } from '@/modal';
@@ -560,7 +561,7 @@ const PersonalHomeRuntimeControlSectionContent = React.memo(function PersonalHom
             control.activeOperationSpec?.params,
         );
     const operationPhase = control.operationSnapshot
-        ? resolveSystemTaskStepLabel(control.operationSnapshot.currentStepId) ?? control.operationSnapshot.latestMessage
+        ? resolveSystemTaskStepLabel(control.operationSnapshot.currentStepId, control.operationSnapshot.latestMessage) ?? control.operationSnapshot.latestMessage
         : null;
 
     React.useEffect(() => {
@@ -744,7 +745,7 @@ const PersonalHomeRuntimeControlSectionContent = React.memo(function PersonalHom
             /> : null}
         </ItemGroup>
         {control.operationSnapshot ? <View>
-            {control.operationSnapshot.status === 'failed' ? <Text testID="system-task-a11y-failure" accessibilityLiveRegion="assertive">{t('personalHome.settings.operationFailed')}</Text> : control.operationSnapshot.result ? null : <Text testID="system-task-a11y-progress" accessibilityLiveRegion="polite">{control.operationSnapshot.latestMessage}</Text>}
+            {control.operationSnapshot.status === 'failed' ? <Text testID="system-task-a11y-failure" accessibilityLiveRegion="assertive">{t('personalHome.settings.operationFailed')}</Text> : control.operationSnapshot.result ? null : <Text testID="system-task-a11y-progress" accessibilityLiveRegion="polite">{control.operationSnapshot.currentStepId === DATABASE_UPGRADE_STEP_ID ? operationPhase : control.operationSnapshot.latestMessage}</Text>}
             <Item
                 testID="settings.personalHomeRuntime.operationSummary"
                 title={t('personalHome.settings.progressTitle')}

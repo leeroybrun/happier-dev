@@ -457,7 +457,7 @@ test('self-host install-time migration delegates to the canonical provider migra
       options: {
         cwd: config.installRoot,
         env,
-        stdio: 'pipe',
+        stdio: 'inherit',
       },
     },
   ]);

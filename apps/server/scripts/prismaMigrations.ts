@@ -242,6 +242,7 @@ export async function applySqliteMigrations(params: Readonly<{
     databasePath: string;
     migrationsDir: string;
     busyTimeoutMs?: number;
+    onMigrationStart?: (name: string) => void;
 }>): Promise<{ applied: string[] }> {
     await mkdir(dirname(params.databasePath), { recursive: true }).catch(() => {});
     const executor = await createNodeSqliteExecutor({
@@ -252,13 +253,14 @@ export async function applySqliteMigrations(params: Readonly<{
         return await applySqliteMigrationsWithExecutor({
             executor,
             migrationsDir: params.migrationsDir,
+            onMigrationStart: params.onMigrationStart,
         });
     } finally {
         executor.close();
     }
 }
 
-export async function applyPostgresMigrations(params: Readonly<{ db: PostgresLikeDatabase; migrationsDir: string }>): Promise<{ applied: string[] }> {
+export async function applyPostgresMigrations(params: Readonly<{ db: PostgresLikeDatabase; migrationsDir: string; onMigrationStart?: (name: string) => void }>): Promise<{ applied: string[] }> {
     await params.db.exec(
         [
             'CREATE TABLE IF NOT EXISTS "_prisma_migrations" (',
@@ -300,6 +302,7 @@ export async function applyPostgresMigrations(params: Readonly<{ db: PostgresLik
             ensureAppliedMigrationChecksum(migration, appliedChecksums);
             continue;
         }
+        params.onMigrationStart?.(migration.name);
         await params.db.exec("BEGIN");
         try {
             await params.db.exec(migration.sql);

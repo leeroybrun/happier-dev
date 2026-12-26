@@ -1,3 +1,4 @@
+import { DATABASE_UPGRADE_STEP_ID } from '../../firstPartyRuntime/databaseUpgradeProgress.js';
 import type { SystemTaskJsonObject, SystemTaskJsonValue } from '@happier-dev/protocol';
 import { GuestCliIdentityV1Schema } from '@happier-dev/protocol/features';
 import type { HostReviewedChildPortV1 } from '@happier-dev/protocol/actions/executor/types';
@@ -409,6 +410,7 @@ export type RemoteSshBootstrapMachineDeps = Readonly<{
     data?: Record<string, unknown>;
     signal?: AbortSignal;
     timeoutMs?: number | null;
+    onDatabaseUpgradeLine?: (line: string) => void;
   }>) => Promise<RemoteCommandResult>;
 }>;
 
@@ -522,6 +524,7 @@ export function createRemoteSshBootstrapMachineTaskKind(
             parsed: parsedRemote,
             auth,
             knownHostsMode,
+            onDatabaseUpgradeLine: message => ctx.emit({ type: 'progress', stepId: DATABASE_UPGRADE_STEP_ID, message }),
           }),
           'relay.runtime.install',
         );

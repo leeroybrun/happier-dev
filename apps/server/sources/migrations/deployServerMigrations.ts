@@ -6,9 +6,52 @@ import { assertSampleMasterSecretHasAccounts, usesPublishedSampleMasterSecret } 
 import type { DbProvider } from "@/config/databaseProvider";
 import { log } from "@/utils/logging/log";
 
-import type { CreatePrismaMigrationLedgerClient } from "./readPrismaMigrationLedger";
-import type { BackfilledMigrationStage } from "./backfilledMigrationDeployment";
+import { databaseUpgradeLines } from "@happier-dev/cli-common/systemTasks/interactiveTaskKinds";
+import { readFinishedPrismaMigrationNames, type CreatePrismaMigrationLedgerClient } from "./readPrismaMigrationLedger";
+import { listMigrationDirectoryNames, type BackfilledMigrationStage } from "./backfilledMigrationDeployment";
 import { recoverPostgresMergedMigration } from "./recoverPostgresMergedMigration";
+
+type DatabaseUpgradeProgress = Readonly<{
+    startStep: (name: string) => boolean;
+    onPrismaStdoutLine: (line: string) => void;
+}>;
+
+async function createDatabaseUpgradeProgress(input: BackfilledMigrationStage & Readonly<{
+    provider: DbProvider;
+    databaseUrl?: string;
+    createClient?: CreatePrismaMigrationLedgerClient;
+}>): Promise<(DatabaseUpgradeProgress & { complete(): void }) | undefined> {
+    if (!input.databaseUrl) return;
+    const pending = await (async () => {
+        const migrationNames = await listMigrationDirectoryNames(input.migrationsDir);
+        const finished = await readFinishedPrismaMigrationNames({ ...input, migrationNames, populatedOnly: true });
+        return finished && migrationNames.filter(name => !finished.has(name));
+    })().catch(() => null); // The migrator owns the actual connection and ledger errors.
+    if (!pending?.length) return;
+
+    const numbers = new Map(pending.map((name, index) => [name, index + 1]));
+    const mysql = input.provider === "mysql";
+    let started = false;
+    const startStep = (name: string): boolean => {
+        const step = numbers.get(name);
+        if (step === undefined) return false;
+        if (!started) {
+            started = true;
+            console.error(mysql ? databaseUpgradeLines.startMysql : databaseUpgradeLines.start);
+        }
+        console.error(databaseUpgradeLines.step(step, pending.length, mysql));
+        return true;
+    };
+    return {
+        startStep,
+        onPrismaStdoutLine: line => {
+            // The pinned Prisma schema engine sends this before running the migration SQL.
+            const migration = /^Applying migration `([^`]+)`$/.exec(line.trim());
+            if (!migration || !startStep(migration[1]!)) console.log(line);
+        },
+        complete: () => { if (started) console.error(databaseUpgradeLines.complete); },
+    };
+}
 
 /** All server migration entry points apply the same application data backfills. */
 export async function deployServerMigrations<T>(input: BackfilledMigrationStage & Readonly<{
@@ -16,7 +59,7 @@ export async function deployServerMigrations<T>(input: BackfilledMigrationStage 
     databaseUrl?: string;
     env: NodeJS.ProcessEnv;
     createClient?: CreatePrismaMigrationLedgerClient;
-    deploy: (stage: BackfilledMigrationStage) => Promise<T>;
+    deploy: (stage: BackfilledMigrationStage, progress?: DatabaseUpgradeProgress) => Promise<T>;
 }>): Promise<{ results: T[]; usesSampleMasterSecret: boolean }> {
     const usesSampleMasterSecret = usesPublishedSampleMasterSecret(input.env);
     if (usesSampleMasterSecret) {
@@ -38,6 +81,7 @@ export async function deployServerMigrations<T>(input: BackfilledMigrationStage 
         }
     }
 
+    const progress = await createDatabaseUpgradeProgress(input);
     const deployAll = async (): Promise<T[]> => {
         const results: T[] = [];
         await runSessionSystemRecordMigrationDeployment({
@@ -48,7 +92,7 @@ export async function deployServerMigrations<T>(input: BackfilledMigrationStage 
                     await import("@/app/session/systemRecords/sessionSystemRecordBackfillExecution");
                 await runSessionSystemRecordFinalContractBackfill(input);
             },
-            deploy: async stage => { results.push(await input.deploy(stage)); },
+            deploy: async stage => { results.push(await input.deploy(stage, progress)); },
         });
         return results;
     };
@@ -77,5 +121,6 @@ export async function deployServerMigrations<T>(input: BackfilledMigrationStage 
             throw retryError;
         }
     }
+    progress?.complete();
     return { results, usesSampleMasterSecret };
 }

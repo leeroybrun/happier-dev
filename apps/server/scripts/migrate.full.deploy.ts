@@ -14,7 +14,7 @@ export async function runPostgresMigrationDeploy(environment: NodeJS.ProcessEnv 
         env,
         migrationsDir: join(serverRoot, "prisma", "migrations"),
         schemaPath: join(serverRoot, "prisma", "schema.prisma"),
-        deploy: stage => runPrismaMigrateCli({ serverRoot, schemaPath: stage.schemaPath!, args: ["deploy"], env }),
+        deploy: (stage, progress) => runPrismaMigrateCli({ serverRoot, schemaPath: stage.schemaPath!, args: ["deploy"], env, onStdoutLine: progress?.onPrismaStdoutLine }),
     });
 }
 

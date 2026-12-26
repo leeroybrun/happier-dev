@@ -28,6 +28,7 @@ export async function runCommandStreaming(params: Readonly<{
   env?: Readonly<Record<string, string | undefined>>;
   context?: string;
   maxCapturedBytes?: number;
+  onStderrChunk?: (chunk: string) => void;
 }>): Promise<void> {
   const cmd = String(params.cmd ?? '').trim();
   if (!cmd) {
@@ -61,6 +62,7 @@ export async function runCommandStreaming(params: Readonly<{
     });
     child.stderr?.on('data', (chunk: string) => {
       stderrTail = appendTail(stderrTail, chunk, maxCapturedBytes);
+      params.onStderrChunk?.(chunk);
     });
 
     child.once('error', (error) => {

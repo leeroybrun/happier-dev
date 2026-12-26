@@ -35,6 +35,4 @@ export async function assertMysqlMigrationServerVersion(
     throw new Error(`Happier 0.3 requires MySQL 8.0.17 or newer. The database reported ${version || 'an unknown version'}. Nothing was changed.`);
 }
 
-export const mysqlMigrationStartNotice = 'Upgrading the MySQL database. If it is already in use, you need a backup made before this start. The upgrade can take up to about 15 minutes. Do not stop it or the database. If Happier reports an interrupted step, restore that backup and start again.';
-
 export const mysqlMigrationStoppedNotice = 'The MySQL upgrade stopped before it finished. Keep all Happier servers stopped. Restore the backup you made before the upgrade, then start the upgrade again.';

@@ -67,7 +67,8 @@ export async function runSqliteMigrationDeploy(
         provider: "sqlite",
         databaseUrl,
         env,
-        deploy: stage => applySqliteMigrations({
+        deploy: (stage, progress) => applySqliteMigrations({
+            onMigrationStart: progress?.startStep,
             databasePath,
             busyTimeoutMs: resolveSqliteMigrationBusyTimeoutMs(databaseUrl),
             migrationsDir: stage.migrationsDir,

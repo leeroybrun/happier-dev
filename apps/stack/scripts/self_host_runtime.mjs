@@ -361,7 +361,7 @@ export async function applySelfHostServerMigrationsAtInstallTime({
   return runCommandImpl(plan.command, [...plan.args], {
     cwd: config.installRoot,
     env,
-    stdio: 'pipe',
+    stdio: 'inherit',
   });
 }
 

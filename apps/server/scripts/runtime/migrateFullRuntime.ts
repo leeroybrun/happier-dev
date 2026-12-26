@@ -1,12 +1,12 @@
 import { deployServerMigrations } from "../../sources/migrations/deployServerMigrations";
 import { RELAY_RUNTIME_IRREVERSIBLE_MIGRATIONS } from '@happier-dev/cli-common/firstPartyRuntime/server';
 import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { openPgliteMigrationSession } from '../pgliteMigrationSession';
 import {
     assertMysqlMigrationServerVersion,
-    mysqlMigrationStartNotice,
     mysqlMigrationStoppedNotice,
     readForwardRecoveryUpdaterRefusal,
 } from '../../sources/app/runtime/updaterMigrationAdmission';
@@ -24,6 +24,7 @@ export interface FullRuntimeMigrationProcessBoundary {
         cwd: string;
         env: NodeJS.ProcessEnv;
         stdio: 'inherit';
+        onStdoutLine?: (line: string) => void;
     }): Promise<{
         error?: Error;
         status: number | null;
@@ -92,10 +93,16 @@ async function requirePath(path: string, kind: 'file' | 'directory'): Promise<vo
 }
 
 const defaultProcessBoundary: FullRuntimeMigrationProcessBoundary = {
-    spawn(command, args, options) {
+    spawn(command, args, { onStdoutLine, ...options }) {
         // PGlite serves Prisma's connection on this event loop while migrations run.
         return new Promise((complete) => {
-            const child = spawn(command, args, options);
+            const child = spawn(command, args, {
+                ...options,
+                stdio: onStdoutLine ? ['inherit', 'pipe', 'inherit'] : options.stdio,
+            });
+            if (child.stdout && onStdoutLine) {
+                createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', onStdoutLine);
+            }
             child.once('error', (error) => complete({ error, status: null, signal: null }));
             child.once('close', (status, signal) => complete({ status, signal }));
         });
@@ -165,7 +172,7 @@ export async function runFullRuntimeMigration({
         ? await pgliteBoundary.open(env, migrationNames.length > 0 ? refusal ?? undefined : undefined)
         : null;
     const databaseUrl = pgliteSession?.databaseUrl ?? configuredDatabaseUrl;
-    const deploy = async (stageSchemaPath: string): Promise<void> => {
+    const deploy = async (stageSchemaPath: string, onStdoutLine?: (line: string) => void): Promise<void> => {
         const completion = await processBoundary.spawn(runnerPath, ['migrate', 'deploy', '--schema', stageSchemaPath], {
             cwd: artifactRoot,
             env: {
@@ -175,6 +182,7 @@ export async function runFullRuntimeMigration({
                 PRISMA_SCHEMA_ENGINE_BINARY: schemaEnginePath,
             },
             stdio: 'inherit',
+            ...(onStdoutLine ? { onStdoutLine } : {}),
         });
         if (completion.error) {
             throw new Error(`[happier-server-migrate] failed to launch packaged Prisma: ${completion.error.message}`);
@@ -198,8 +206,7 @@ export async function runFullRuntimeMigration({
         }
         if (migrationNames.length > 0) {
             const finished = await readFinishedPrismaMigrationNames({ provider, databaseUrl, migrationNames, createClient });
-            if (migrationNames.some((name) => !finished.has(name))) {
-                if (provider === 'mysql') console.error(mysqlMigrationStartNotice);
+            if (migrationNames.some((name) => !finished?.has(name))) {
                 if (refusal) throw refusal;
             }
         }
@@ -210,7 +217,7 @@ export async function runFullRuntimeMigration({
             databaseUrl,
             env,
             createClient,
-            deploy: stage => deploy(stage.schemaPath!),
+            deploy: (stage, progress) => deploy(stage.schemaPath!, progress?.onPrismaStdoutLine),
         });
         return 0;
     } catch (error) {

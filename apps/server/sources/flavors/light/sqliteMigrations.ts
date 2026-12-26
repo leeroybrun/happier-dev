@@ -304,6 +304,7 @@ async function createBunSqliteExecutor(params: {
 export async function applySqliteMigrations(params: Readonly<{
   executor: SqliteMigrationExecutor;
   migrationsDir: string;
+  onMigrationStart?: (name: string) => void;
 }>): Promise<{ applied: string[] }> {
   await params.executor.exec(
     [
@@ -333,6 +334,7 @@ export async function applySqliteMigrations(params: Readonly<{
       ensureAppliedMigrationChecksum(migration, appliedChecksums);
       continue;
     }
+    params.onMigrationStart?.(migration.name);
     const temporarilyDisablesForeignKeys = migrationTemporarilyDisablesForeignKeys(migration.sql);
     if (temporarilyDisablesForeignKeys) {
       // SQLite ignores PRAGMA foreign_keys changes inside a transaction. Honor
@@ -448,7 +450,7 @@ export async function applySqliteMigrationsFromEnvironment(params: Readonly<{
       provider: "sqlite",
       databaseUrl,
       env: params.env,
-      deploy: stage => applySqliteMigrations({ executor, migrationsDir: stage.migrationsDir }),
+      deploy: (stage, progress) => applySqliteMigrations({ executor, migrationsDir: stage.migrationsDir, onMigrationStart: progress?.startStep }),
     });
     return { applied: results.flatMap(result => result.applied), usesSampleMasterSecret };
   } finally {

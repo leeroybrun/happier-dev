@@ -48,7 +48,7 @@ async function main() {
             provider: "pglite",
             databaseUrl: env.DATABASE_URL,
             env,
-            deploy: stage => applyPostgresMigrations({ db: pglite!, migrationsDir: stage.migrationsDir }),
+            deploy: (stage, progress) => applyPostgresMigrations({ db: pglite!, migrationsDir: stage.migrationsDir, onMigrationStart: progress?.startStep }),
         });
     } finally {
         await server?.stop().catch(() => {});

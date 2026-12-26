@@ -83,8 +83,7 @@ Keep `HANDY_MASTER_SECRET` unchanged across updates. Persistent auth tokens and 
 If you are upgrading from a relay that used the Bun 1.3.5 signing-key retry, stop or drain all old relay processes before bringing the replacement into service. The replacement can verify existing tokens from that runtime. An old process may reject tokens issued by the replacement if both serve the same endpoint during the upgrade.
 
 Before going from 0.2 to 0.3, read [Upgrading from 0.2 to 0.3](/self-hosting/docker#upgrading-from-02-to-03). It applies to every way of running the server.
-Allow up to 15 minutes for MySQL or about two minutes for a large SQLite Home.
-Keep the server and database running until the upgrade finishes.
+The installer shows each upgrade step in the terminal.
 
 ## Option B: Docker image
 

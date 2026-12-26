@@ -9,7 +9,7 @@ export type CreatePrismaMigrationLedgerClient = (
     $queryRawUnsafe(query: string): PromiseLike<readonly Readonly<Record<string, unknown>>[]>;
 }>>;
 
-function isMissingMigrationLedger(error: unknown): boolean {
+function isMissingMigrationTable(error: unknown): boolean {
     const message = String((error as { message?: unknown })?.message ?? error ?? "").toLowerCase();
     return message.includes("no such table")
         || message.includes("does not exist")
@@ -26,14 +26,25 @@ export async function readFinishedPrismaMigrationNames(params: Readonly<{
     databaseUrl?: string;
     migrationNames: readonly string[];
     createClient?: CreatePrismaMigrationLedgerClient;
-}>): Promise<ReadonlySet<string>> {
-    if (params.migrationNames.length === 0) return new Set();
+    populatedOnly?: true;
+}>): Promise<ReadonlySet<string> | null> {
+    if (params.migrationNames.length === 0) return params.populatedOnly ? null : new Set();
     params.migrationNames.forEach(assertPrismaMigrationName);
     const createClient: CreatePrismaMigrationLedgerClient = params.createClient ?? (await import("@/storage/prismaClientConstruction")).createDbMaintenanceClient;
     const client = await createClient(params.provider, params.databaseUrl);
     let failed = false;
     try {
         await client.$connect();
+        if (params.populatedOnly) {
+            const accountTable = params.provider === "mysql" ? "`Account`" : '"Account"';
+            try {
+                const accounts = await client.$queryRawUnsafe(`SELECT 1 AS present FROM ${accountTable} LIMIT 1`);
+                if (!accounts.length) return null;
+            } catch (error) {
+                if (isMissingMigrationTable(error)) return null;
+                throw error;
+            }
+        }
         const rows = await client.$queryRawUnsafe(
             "SELECT migration_name FROM _prisma_migrations "
             + `WHERE migration_name IN (${params.migrationNames.map((name) => `'${name}'`).join(", ")}) `
@@ -41,7 +52,7 @@ export async function readFinishedPrismaMigrationNames(params: Readonly<{
         );
         return new Set(rows.flatMap(({ migration_name }) => typeof migration_name === "string" ? [migration_name] : []));
     } catch (error) {
-        if (isMissingMigrationLedger(error)) return new Set();
+        if (isMissingMigrationTable(error)) return new Set();
         failed = true;
         throw error;
     } finally {
@@ -61,5 +72,5 @@ export async function hasFinishedPrismaMigration(params: Readonly<{
 }>): Promise<boolean> {
     const { migrationName, ...connection } = params;
     const finished = await readFinishedPrismaMigrationNames({ ...connection, migrationNames: [migrationName] });
-    return finished.has(migrationName);
+    return finished?.has(migrationName) ?? false;
 }

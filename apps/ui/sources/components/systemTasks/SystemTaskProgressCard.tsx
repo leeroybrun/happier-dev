@@ -1,3 +1,4 @@
+import { DATABASE_UPGRADE_STEP_ID } from '@happier-dev/cli-common/systemTasks/interactiveTaskKinds';
 import { buildApprovalHref } from '@/components/approvals/approvalNavigation';
 import * as React from 'react';
 import { readRpcRequestDisposition } from '@happier-dev/sync-client';
@@ -223,19 +224,21 @@ export const SystemTaskProgressCard = React.memo(function SystemTaskProgressCard
     const showStepMessages = props.showStepMessages ?? true;
     const showOpenLogs = props.showOpenLogs ?? true;
     const canCancel = Boolean(props.onCancel) && (props.snapshot.status === 'running' || props.snapshot.status === 'canceling');
-    const stepLabel = resolveSystemTaskStepLabel(props.snapshot.currentStepId);
+    const databaseUpgrade = props.snapshot.currentStepId === DATABASE_UPGRADE_STEP_ID;
+    const stepLabel = resolveSystemTaskStepLabel(props.snapshot.currentStepId, props.snapshot.latestMessage);
     const acquisition = presentActiveCliAcquisition(props.snapshot);
     const latestMessage = props.snapshot.result && !props.snapshot.result.ok
         ? resolveSystemTaskFailureMessage(props.snapshot.result.error) ?? props.snapshot.latestMessage
-        : acquisition?.status ?? props.snapshot.latestMessage;
+        : acquisition?.status ?? (databaseUpgrade ? stepLabel : props.snapshot.latestMessage);
     const checklistSteps = React.useMemo(() => buildChecklistSteps(props.snapshot), [props.snapshot]);
     const presentedChecklistSteps = React.useMemo(() => projectReportedSteps(
         checklistSteps.map((step) => {
-            const message = showStepMessages ? step.message?.trim() : undefined;
+            const databaseStep = step.stepId === DATABASE_UPGRADE_STEP_ID;
+            const message = showStepMessages && !databaseStep ? step.message?.trim() : undefined;
             return {
                 key: step.stepId,
                 state: step.state,
-                title: renderValue(resolveSystemTaskStepLabel(step.stepId)),
+                title: renderValue(resolveSystemTaskStepLabel(step.stepId, step.message)),
                 ...(message ? { detail: message } : {}),
             };
         })

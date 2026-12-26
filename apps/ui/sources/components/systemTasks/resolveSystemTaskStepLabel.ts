@@ -1,3 +1,5 @@
+import { DATABASE_UPGRADE_STEP_ID, parseDatabaseUpgradeLine } from '@happier-dev/cli-common/systemTasks/interactiveTaskKinds';
+
 import { t, type TranslationKey } from '@/text';
 
 const SYSTEM_TASK_STEP_TRANSLATION_KEYS: Readonly<Record<string, TranslationKey>> = {
@@ -57,7 +59,7 @@ const SYSTEM_TASK_STEP_TRANSLATION_KEYS: Readonly<Record<string, TranslationKey>
     'ssh.complete': 'settings.machineEnrollStageFinish',
 };
 
-export function resolveSystemTaskStepLabel(stepId: string | null): string | null {
+export function resolveSystemTaskStepLabel(stepId: string | null, message?: string | null): string | null {
     if (!stepId) {
         return null;
     }
@@ -65,6 +67,19 @@ export function resolveSystemTaskStepLabel(stepId: string | null): string | null
     const normalizedStepId = String(stepId).trim();
     if (!normalizedStepId) {
         return null;
+    }
+
+    if (normalizedStepId === DATABASE_UPGRADE_STEP_ID) {
+        const progress = parseDatabaseUpgradeLine(message);
+        if (!progress) return t('settings.localRelayRuntime.databaseUpgradeStart');
+        if (progress.phase === 'complete') return t('settings.localRelayRuntime.databaseUpgradeComplete');
+        const phase = progress.phase === 'start'
+            ? t('settings.localRelayRuntime.databaseUpgradeStart')
+            : t('settings.localRelayRuntime.databaseUpgradeStep', { current: progress.current, total: progress.total });
+        const stopping = progress.mysql
+            ? t('settings.localRelayRuntime.databaseUpgradeDoNotStop')
+            : t('settings.localRelayRuntime.databaseUpgradeResumes');
+        return `${phase} ${stopping}`;
     }
 
     const translationKey = SYSTEM_TASK_STEP_TRANSLATION_KEYS[normalizedStepId];

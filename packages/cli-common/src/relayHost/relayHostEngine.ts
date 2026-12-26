@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readDatabaseUpgradeOutput } from '../firstPartyRuntime/databaseUpgradeProgress.js';
 import { existsSync } from 'node:fs';
 import type { spawnBackgroundSync as SpawnBackgroundSync } from '../process/spawnBackgroundSync.js';
 import { rm, readFile } from 'node:fs/promises';
@@ -191,6 +192,7 @@ type RemoteDeps = Readonly<{
     knownHostsMode?: 'app' | 'system';
     timeoutMs?: number | null;
     signal?: AbortSignal;
+    onStderrChunk?: (chunk: string) => void;
   }>) => Promise<RelayHostRemoteCommandResult>;
   copyLocalDirectoryToRemote: (params: Readonly<{
     ssh: SystemTaskSshConnectionConfig;
@@ -1957,6 +1959,7 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
       version,
       runServiceCommands: policy.runServiceCommands !== false,
       signal: parsed.signal,
+      onDatabaseUpgradeLine: parsed.onDatabaseUpgradeLine,
       skipHealthCheck: policy.skipHealthCheck === true,
       cleanupLegacyServiceBeforeInstall,
       ...(assertPersonalHomeMutationPrecondition ? { assertPersonalHomeMutationPrecondition } : {}),
@@ -2287,6 +2290,7 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
     const result = await deps.runRemoteText({
       ssh: params.ssh,
       knownHostsMode,
+      onStderrChunk: readDatabaseUpgradeOutput(params.parsed.onDatabaseUpgradeLine),
       // Let the remote installer finish its migrations or report its own result.
       timeoutMs: null,
       remoteCommand: buildRemoteBootstrapCommand({
