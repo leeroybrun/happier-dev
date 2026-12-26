@@ -6406,7 +6406,7 @@ describe('Database workbench surfaces', () => {
   });
   it.each(['answer', 'failure'] as const)('shows Refresh running over the held rows until the %s arrives', async outcome => {
     const daemon = daemonAnswers([descriptor]);
-    let reading: PromiseWithResolvers<void> | undefined;
+    let reading: ReturnType<typeof createDeferred<void>> | undefined;
     const fixture = await createPluginUiTestkit({
       identity: { instanceId: 'refresh-running', mountNonce: outcome },
       authorPlugin: { id: 'happier.database', version: '0.0.0' },
@@ -6429,7 +6429,7 @@ describe('Database workbench surfaces', () => {
       await settle(20);
       expect(await fixture.getByText('48212')).toBeTruthy();
       expect(await refreshBusy()).toBe(false);
-      reading = Promise.withResolvers<void>();
+      reading = createDeferred<void>();
       await fixture.press(await fixture.getByRole('button', { name: 'Refresh' }));
       await settle(20);
       expect(await refreshBusy()).toBe(true);
