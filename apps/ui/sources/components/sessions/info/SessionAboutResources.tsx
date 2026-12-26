@@ -10,17 +10,19 @@ import { sessionAddressKey } from '@/sync/domains/session/sessionAddress';
 import { t } from '@/text';
 import { formatAsOfTime } from '@/utils/time/formatAsOfTime';
 
-import { useSessionMachineControlTargetState } from '../model/useSessionMachineTarget';
+import { useSessionMachineControlTargetState, useSessionWorkspaceNotShared } from '../model/useSessionMachineTarget';
 
 type AboutResourcesProps = Readonly<{ serverId: string; sessionId: string; onOpen?: (() => void) | undefined }>;
 
 export function SessionAboutResources(props: AboutResourcesProps) {
     const target = useSessionMachineControlTargetState(props.sessionId, props.serverId);
+    const notShared = useSessionWorkspaceNotShared(props.sessionId, props.serverId);
     if (target.status === 'ready') {
         return <MachineSessionAboutResources {...props} machineId={target.machineId} />;
     }
     // While the Machine is still being worked out there is no answer yet: the row waits without a value.
-    const hostless = target.status === 'unavailable';
+    // A guest is never told the Machine, so for them there is nothing to wait for.
+    const hostless = notShared || target.status === 'unavailable';
     return <Item testID="session-info-resources" title={t('session.rightPanel.tabs.resources')}
         {...(hostless ? { detail: t('session.rightPanel.resources.notApplicable') } : {})} showChevron={false} />;
 }
@@ -72,9 +74,8 @@ export function readSessionResourceFigures(resources: SessionAboutResourcesReadi
     const reason = resources.refused ? undefined
         : resources.offline ? t('session.rightPanel.resources.offlineTitle', { machine: machineName })
         : resources.failure?.reason === 'older_happier' ? t('session.rightPanel.resources.olderTitle', { machine: machineName })
-        : reading?.state === 'empty' && !resources.held ? t('session.rightPanel.resources.emptyTitle')
         : reading?.state === 'unavailable' && reading.reason === 'monitoring_off' ? t('session.rightPanel.resources.monitoringOffTitle', { machine: machineName })
-        // A held "nothing is running" is no longer known to be true.
+        // A Session in the shared process can be running with no attributable measurements.
         : resources.failure || reading?.state === 'empty' || reading?.state === 'unavailable' || memory?.state === 'unknown' || cpu?.state === 'unknown' && !warming
             ? t('session.rightPanel.resources.couldntBeMeasured')
         : missingCount > 0 ? t('session.rightPanel.resources.notMeasured', { count: missingCount })

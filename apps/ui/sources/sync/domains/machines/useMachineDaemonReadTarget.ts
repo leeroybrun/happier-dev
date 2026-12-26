@@ -172,6 +172,7 @@ export function useMachineDaemonReadTarget(input: MachineDaemonReadTargetInput):
     presenceOffline: boolean;
     machineIsKnown: boolean;
     machineName: string | null;
+    machineSentenceName: string | null;
     accountBinding: ServerCredentialAccountScopeBinding | null;
     credentialResolution: ServerCredentialAccountScopeResolution['kind'];
     /** Settled identity may retain content during a profile recheck, never across credential mutation. */
@@ -218,6 +219,7 @@ export function useMachineDaemonReadTarget(input: MachineDaemonReadTargetInput):
     const canRead = asking || presence.reachability === 'reachable' || (!offline && input.readWhilePresenceUnknown === true);
     const enabled = identity.enabled && input.online !== false && input.online !== null && canRead;
     return { key, enabled, machineIsKnown: presence.machineIsKnown === true, machineName: presence.name,
+        machineSentenceName: presence.sentenceName ?? null,
         offline, presenceOffline: presence.presenceOnline === false, accountBinding: binding,
         credentialResolution, accountMatches: identity.accountMatches,
         daemonStateVersion: input.daemonStateVersion ?? reportedVersion, retry };

@@ -241,7 +241,7 @@ export function useMachineSessionSummary(
     const presentedReading: (SessionSummaryReading & { observedAtMs?: number }) | undefined =
         reading?.state === 'live' && observedAtMs !== undefined ? { ...reading, observedAtMs } : reading;
     const availability = readSessionSummaryAvailability({ eligible: active && available, refused, held: isHeld, reading });
-    return { reading: presentedReading, failure: value.failure, refused, machineName: target.machineName,
+    return { reading: presentedReading, failure: value.failure, refused, machineName: target.machineSentenceName,
         offline: target.presenceOffline, held: isHeld, availability,
         binding: binding ? readServerAccountScopeOwnerLifetime(binding) : null };
 }

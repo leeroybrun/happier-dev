@@ -1,26 +1,23 @@
 import * as React from 'react';
 import { afterEach, expect, it } from 'vitest';
 
-import { renderScreen } from '@/dev/testkit';
+import { createSessionFixture, renderScreen } from '@/dev/testkit';
 import { standardCleanup } from '@/dev/testkit/cleanup/standardCleanup';
+
+import { getStorage } from '@/sync/domains/state/storage';
 
 import { SessionAboutResources, SessionAboutResourcesItem } from './SessionAboutResources';
 
 afterEach(standardCleanup);
 
 it.each([
-    ['answering', false, true],
-    ['no longer answering', true, false],
-] as const)('says nothing is running only while the Machine is %s', async (_name, held, claimsEmpty) => {
+    ['answering', false],
+    ['no longer answering', true],
+] as const)('reports missing measurements without asserting liveness when the Machine is %s', async (_name, held) => {
     const screen = await renderScreen(<SessionAboutResourcesItem machineName="build-box" onPress={() => {}}
         resources={{ reading: { state: 'empty' }, held, offline: false, failure: undefined, refused: false }} />);
     try {
-        const text = screen.getTextContent();
-        if (claimsEmpty) expect(text).toContain('Nothing is running for this session');
-        else {
-            expect(text).not.toContain('Nothing is running');
-            expect(text).toContain('Couldn’t be measured');
-        }
+        expect(screen.getTextContent()).toContain('Couldn’t be measured');
     } finally { await screen.unmount(); }
 });
 
@@ -38,6 +35,17 @@ it.each([
         if (reason) expect(text).toContain(reason);
         expect(text.includes('—')).toBe(dash);
     } finally { await screen.unmount(); }
+});
+
+it('says resources don’t apply for a guest, who is never told the Session’s computer', async () => {
+    const initial = getStorage().getState();
+    const serverId = 'about-resources-home';
+    getStorage().setState({ sessions: { s1: createSessionFixture({ id: 's1', serverId, active: true, accessLevel: 'edit',
+        metadataLayoutVersion: 1, metadata: { path: '', flavor: 'codex' } as never, ownerMetadataView: null }) } });
+    const screen = await renderScreen(<SessionAboutResources serverId={serverId} sessionId="s1" />);
+    try {
+        expect(screen.getTextContent()).toContain('Not applicable');
+    } finally { await screen.unmount(); getStorage().setState(initial, true); }
 });
 
 // DESIGN-ACCEPT-1221 S9: while the Session's Machine is still being worked out, About has no answer yet, not a "—".

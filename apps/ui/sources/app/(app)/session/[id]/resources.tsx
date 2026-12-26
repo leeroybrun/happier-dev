@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { WorkspaceRouteEntry } from '@/components/appShell/workspace/createWorkspaceRouteEntry';
 import { useLocalSearchParams, useRouter } from '@/components/appShell/workspace/destinationRoute';
-import { useSessionMachineControlTargetState } from '@/components/sessions/model/useSessionMachineTarget';
+import { useSessionMachineControlTargetState, useSessionWorkspaceNotShared } from '@/components/sessions/model/useSessionMachineTarget';
 import { SessionResourcesUnreadPage, SessionResourcesView } from '@/components/sessions/panes/resources/SessionResourcesView';
 import { serializeSessionPaneUrlState } from '@/components/sessions/panes/url/sessionPaneUrlState';
 import { SessionInvalidLinkFallback } from '@/components/sessions/shell/SessionInvalidLinkFallback';
@@ -22,6 +22,8 @@ export function WorkspaceRouteBody() {
     const hydration = useHydrateSessionForRoute(sessionId, 'SessionResourcesRoute.ensureSessionVisible', routeScope.hydrationOptions);
     const serverId = usePreferredServerIdForSession({ sessionId, serverId: routeScope.serverId });
     const target = useSessionMachineControlTargetState(sessionId, serverId);
+    // A guest is never told the Machine: there is no page for them, so the link leads to the Session.
+    const notShared = useSessionWorkspaceNotShared(sessionId, serverId);
     const router = useRouter();
     const phone = useDeviceType() === 'phone';
     const presented = useLayoutPresentationActive();
@@ -38,10 +40,10 @@ export function WorkspaceRouteBody() {
         else safeRouterBack({ router, fallbackHref: listHref as never });
     }, [listHref, router]);
     React.useEffect(() => {
-        if (phone || !presented || !ready || !serverId || target.status === 'loading') return;
+        if (!presented || !ready || !serverId || !notShared && (phone || target.status === 'loading')) return;
         router.redirect({ ...href, params: { ...href.params, ...(target.status === 'ready'
             ? serializeSessionPaneUrlState({ rightTabId: 'resources' }) : {}) } });
-    }, [href, phone, presented, ready, router, serverId, target.status]);
+    }, [href, notShared, phone, presented, ready, router, serverId, target.status]);
 
     if (!sessionId || isSessionRouteHydrationMissing(hydration)) return <SessionInvalidLinkFallback hydration={hydration} />;
     if (!phone) return null;

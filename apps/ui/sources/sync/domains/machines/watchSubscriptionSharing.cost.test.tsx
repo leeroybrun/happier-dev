@@ -629,3 +629,22 @@ it('shows a non-actionable About Resources value for a hostless Session', async 
         expect(network.execute).not.toHaveBeenCalled();
     } finally { await screen.unmount(); }
 });
+
+it('names an offline Machine in About as its encrypted details become readable', async () => {
+    const serverId = await homes.addHome({ name: 'Offline About', serverUrl: 'https://offline-about.test',
+        serverIdentityId: 'srv_offline_about', accountId: 'owner', currentAccount: true });
+    await setActiveServer({ serverId, scope: 'tab' });
+    const scope = { serverId, accountId: 'owner' };
+    const machine = createHydratedPlainMachineFixture({ id: 'm1', accountId: scope.accountId,
+        machine: { active: false, activeAt: Date.now(), presenceProtocolVersion: 1, metadata: { ...createMachineFixture().metadata!, host: 'build-box', displayName: 'Build box' } } });
+    const session = createSessionFixture({ id: 's-offline', serverId, metadata: { machineId: machine.id, host: 'build-box', path: '/repo' } });
+    storage.getState().applySessions([session]);
+    await publishMachineInventoryForTest(scope, [{ ...machine, metadata: null, availability: undefined }]);
+    const { SessionAboutResources } = await import('@/components/sessions/info/SessionAboutResources');
+    const screen = await renderScreen(<SessionAboutResources serverId={serverId} sessionId={session.id} />);
+    try {
+        expect(screen.getTextContent()).toContain('This machine is offline.');
+        await act(async () => publishMachineInventoryForTest(scope, [machine]));
+        expect(screen.getTextContent()).toContain('Build box is offline.');
+    } finally { await screen.unmount(); }
+});
