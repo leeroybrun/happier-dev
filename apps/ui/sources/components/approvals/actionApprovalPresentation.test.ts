@@ -4,7 +4,6 @@ import { getActionSpec } from '@happier-dev/protocol/actions/actionSpecs';
 import { ROTATED_E2EE_REENABLE_UNAVAILABLE } from '@happier-dev/protocol/crypto/accountPqEnrollment';
 import { ACCOUNT_ENCRYPTION_OPT_OUT_UNAVAILABLE } from '@happier-dev/protocol/encryption/storagePolicyDecisions';
 import { buildApprovalPreviewSummary } from '@happier-dev/protocol/actions/actionExecutor';
-import { readAccountEncryptionConversionApprovalCopyV1 } from '@happier-dev/protocol/actions/settings/settingsDeclarations';
 import { preloadTranslations, setPreferredLanguageFromSettings, t } from '@/text';
 import { presentActionApproval, readActionApprovalSubject, readApprovalPreviewSummary } from './actionApprovalPresentation';
 import { buildRoleCatalog } from '@/sync/domains/roles/roleCatalog';
@@ -405,13 +404,20 @@ describe('the shared Action approval presentation owner', () => {
         const actionArgs = { anchor: 'account.encryptionMode', input: { kind: 'account_encryption_mode_convert', toMode: 'plain' } };
         const name = t('settingsAccount.turnOffEncryption');
         const confirmation = presentActionApproval({ actionId: 'settings.invoke', kind: 'confirmation', actionArgs });
-        expect(confirmation).toMatchObject({ title: name, confirmLabel: name });
-        expect(confirmation.summary).toBeTruthy();
-        // The consequence is read in the person's own language, not in the agent summary's English.
-        expect(confirmation.summary === readAccountEncryptionConversionApprovalCopyV1(actionArgs)?.summary).toBe(language === 'en');
-        // A retained request says the same name and keeps its approval verb.
+        const summary = t('settingsAccount.turnOffEncryptionSummary');
+        expect(confirmation).toMatchObject({ title: name, confirmLabel: name, summary });
+        if (language === 'en') {
+            expect(confirmation.summary).toContain('this Home can read your Account content');
+            expect(confirmation.summary).toContain('even if those people no longer have access');
+            expect(confirmation.summary).toContain('will lose access to those comments');
+            expect(confirmation.summary).toContain('stay encrypted and become read-only');
+            expect(confirmation.summary).toContain('Workflow triggers for these sessions stop');
+        } else {
+            expect(confirmation.summary).toContain('ce Home peut lire le contenu de ton compte');
+        }
+        // A retained request keeps the localized consequence alongside its approval verb.
         expect(presentActionApproval({ actionId: 'settings.invoke', actionArgs }))
-            .toMatchObject({ title: name, confirmLabel: t('approvals.approve') });
+            .toMatchObject({ title: name, confirmLabel: t('approvals.approve'), summary });
         // An Account that can't turn it on again reads so before agreeing, in the dialog and in a retained request.
         const limit = t('settingsAccount.rotatedE2eeReenableUnavailable');
         expect(confirmation.summary).not.toContain(limit);
