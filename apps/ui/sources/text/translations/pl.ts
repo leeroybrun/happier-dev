@@ -6520,6 +6520,8 @@ export const pl: TranslationStructure = {
           interruptTitle: "Wyślij teraz (przerwij)?",
           body: "To przerwie bieżącą turę i wyśle tę wiadomość natychmiast.",
           resumeBody: "To wznowi sesję i natychmiast wyśle tę wiadomość.",
+          takenTitle: 'Nie przerwano pracy agenta',
+          takenBody: 'Ta wiadomość była już w drodze do agenta. Zatrzymać to, co agent teraz robi?',
         },
         discarded: {
           title: "Odrzucone wiadomości",

@@ -6142,6 +6142,8 @@ export const fr: TranslationStructure = {
                 interruptTitle: 'Envoyer maintenant (interrompre) ?',
                 body: 'Cela arrêtera le tour en cours et enverra ce message immédiatement.',
                 resumeBody: 'Cela reprendra la session et enverra ce message immédiatement.',
+                takenTitle: 'L’agent n’a pas été interrompu',
+                takenBody: 'Ce message était déjà en route vers l’agent. Arrêter ce qu’il fait en ce moment ?',
             },
             discarded: {
                 title: 'Messages abandonnés',
