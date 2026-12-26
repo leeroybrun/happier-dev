@@ -160,9 +160,9 @@ export type ProvidersActionInputById = {
         mode?: 'management' | 'native_inventory' | 'picker' | undefined;
         connectedAccountTarget?: ActionDtoShape_d6cdae8f0954230c;
         application?: ActionDtoShape_fedb09e60fd0dcff;
-        nativeSource?: ActionDtoShape_1e52173b2f5af9e7;
         agentTargetKey: string;
         connectedServices?: ActionDtoShape_545fef31e0a5b41d;
+        nativeSource?: ActionDtoShape_1e52173b2f5af9e7;
         includeDirectMaterialization?: true | undefined;
         includeTeamCredentialRequestPolicySupport?: true | undefined;
         providerConnection?: ActionDtoShape_fb2da1a22384e4c3;
