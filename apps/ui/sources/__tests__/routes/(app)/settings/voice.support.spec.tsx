@@ -205,18 +205,27 @@ async function openAdvancedAgent(screen: Awaited<ReturnType<typeof renderSetting
 }
 
 describe('VoiceSettingsScreen (server voice unsupported)', () => {
-    it('keeps Happier Voice visible but disabled without destroying the unavailable hosted selection', async () => {
-        voiceState.providerId = ' happier.voice.elevenlabs/realtime-elevenlabs ';
+    it('retains the saved Happier Voice choice and disables switching to it on an unsupported Home', async () => {
+        const { HAPPIER_HOSTED_VOICE_PROVIDER_ID } = await import('@happier-dev/protocol/voice/settings/providerSettings');
+        voiceState.providerId = HAPPIER_HOSTED_VOICE_PROVIDER_ID;
+        const selected = await renderVoiceSettings('conversations');
 
-        const screen = await renderVoiceSettings("conversations");
+        expect(selected.findByTestId('settings.voice.mode.off')).toBeTruthy();
+        const getHostedChoice = (screen: Awaited<ReturnType<typeof renderVoiceSettings>>) => screen.findAll((node) =>
+            typeof node.type === 'string' && node.props.role === 'radio' && node.props.testID === 'settings.voice.mode.hosted')[0];
+        expect(getHostedChoice(selected)?.props.accessibilityState?.checked).toBe(true);
+        await selected.pressByTestIdAsync('settings.voice.mode.hosted');
+        expect(account!.persistedSettings.voice.providerId).toBe(HAPPIER_HOSTED_VOICE_PROVIDER_ID);
+        expect(account!.writes).toEqual([]);
+        await selected.unmount();
 
-        expect(screen.findByTestId('settings.voice.mode.off')).toBeTruthy();
-        // The Happier Voice mode stays visible, refuses the press and says why; the saved selection is untouched.
-        const hosted = screen.findAll((node) => typeof node.type === 'string' && node.props?.role === 'radio'
-            && node.props?.testID === 'settings.voice.mode.hosted')[0];
-        expect(hosted).toBeTruthy();
-        expect(hosted!.props.accessibilityState?.disabled).toBe(true);
-        expect(hosted!.props.accessibilityHint).toBe(tLoose('voice.readiness.hosted_voice_unconfigured'));
+        voiceState.providerId = null;
+        const off = await renderVoiceSettings('conversations');
+        const hosted = getHostedChoice(off);
+        expect(hosted?.props.accessibilityState?.disabled).toBe(true);
+        expect(hosted?.props.accessibilityHint).toBe(tLoose('voice.readiness.hosted_voice_unconfigured'));
+        await off.pressByTestIdAsync('settings.voice.mode.hosted');
+        expect(account!.persistedSettings.voice.providerId).toBeNull();
         expect(account!.writes).toEqual([]);
     });
 });
@@ -546,6 +555,7 @@ describe('VoiceSettingsScreen (voice settings UX)', () => {
     });
 
     it('keeps the selected provider disclosure in Privacy & data and the policy entry last', async () => {
+        voiceState.providers['happier.voice.elevenlabs/realtime-elevenlabs'].config.billingMode = 'byo';
         const privacy = await renderVoiceSettings("privacy");
         const disclosureId = 'settings.voice.privacy.path';
         const details = findItemByTestId(privacy, `${disclosureId}.details`);
