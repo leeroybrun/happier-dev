@@ -1,5 +1,6 @@
 import { DeploymentTemplateMappingCorrection } from '@/components/projects/deployments/DeploymentTemplateMappingCorrection';
 import { formatContentDigestPrefix } from '@/utils/formatContentDigestPrefix';
+import { describeTemplateDiagnostic } from './describeTemplateDiagnostic';
 import { StoreVerifiedBadge } from './catalog/StoreVerifiedBadge';
 import { useRegistrySourceDescriptor } from '@/registries/useRegistrySourceRevision';
 import { appListingCatalogFacts, appListingHeadlineFacts, appListingImage, appListingProse, curatedListingSentence } from './catalog/storeAppListingFacts';
@@ -327,7 +328,7 @@ export function StoreAppListingBody(props: Readonly<{ state: StoreAppListingPres
                   {diagnostic.field}
                 </Text>
               }
-              subtitle={diagnostic.reason}
+              subtitle={describeTemplateDiagnostic(diagnostic.reason)}
             />
           ))}
         </ItemGroup>

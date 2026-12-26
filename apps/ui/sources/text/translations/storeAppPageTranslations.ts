@@ -42,6 +42,11 @@ export type StoreAppPageTranslation = Readonly<{
   firstRunBody: string;
   reviewTitle: string;
   reviewDescription: string;
+  reviewVariable: string;
+  reviewSecret: string;
+  reviewFile: string;
+  reviewAddress: string;
+  reviewUnsupported: string;
   prepareTitle: (params: Name) => string;
   prepareDescription: string;
   whereTitle: string;
@@ -120,6 +125,11 @@ const en: StoreAppPageTranslation = {
   reviewTitle: 'Needs review',
   reviewDescription:
     'Happier can’t map these settings from the template yet. Nothing installs until each one is mapped.',
+  reviewVariable: 'Uses a value Happier can’t fill in. Replace it with the real one.',
+  reviewSecret: 'Contains a secret. Make it a variable, so it’s kept in Saved Secrets.',
+  reviewFile: 'Needs a file or folder that isn’t part of the template.',
+  reviewAddress: 'Happier can’t tell which address or port belongs to which service.',
+  reviewUnsupported: 'Happier doesn’t support this setting. Change it or take it out.',
   prepareTitle: ({ name }) => `Install ${name}`,
   prepareDescription: 'Nothing is created until you confirm.',
   whereTitle: 'Where it runs',
@@ -205,6 +215,11 @@ const ca: StoreAppPageTranslation = {
   reviewTitle: 'Cal revisar',
   reviewDescription:
     'Happier encara no pot assignar aquests paràmetres de la plantilla. No s’instal·la res fins que estiguin tots assignats.',
+  reviewVariable: 'Fa servir un valor que Happier no pot omplir. Substitueix-lo pel valor real.',
+  reviewSecret: 'Conté un secret. Converteix-lo en una variable perquè es desi a Secrets desats.',
+  reviewFile: 'Necessita un fitxer o una carpeta que no forma part de la plantilla.',
+  reviewAddress: 'Happier no pot saber quina adreça o quin port correspon a cada servei.',
+  reviewUnsupported: 'Happier no admet aquest paràmetre. Canvia’l o treu-lo.',
   prepareTitle: ({ name }) => `Instal·la ${name}`,
   prepareDescription: 'No es crea res fins que confirmis.',
   whereTitle: 'On s’executa',
@@ -290,6 +305,11 @@ const de: StoreAppPageTranslation = {
   reviewTitle: 'Prüfung nötig',
   reviewDescription:
     'Happier kann diese Einstellungen der Vorlage noch nicht zuordnen. Nichts wird installiert, bis jede zugeordnet ist.',
+  reviewVariable: 'Verwendet einen Wert, den Happier nicht einsetzen kann. Ersetze ihn durch den echten.',
+  reviewSecret: 'Enthält ein Secret. Mach daraus eine Variable, damit es unter Gespeicherte Secrets liegt.',
+  reviewFile: 'Braucht eine Datei oder einen Ordner, der nicht zur Vorlage gehört.',
+  reviewAddress: 'Happier erkennt nicht, welche Adresse oder welcher Port zu welchem Dienst gehört.',
+  reviewUnsupported: 'Happier unterstützt diese Einstellung nicht. Ändere oder entferne sie.',
   prepareTitle: ({ name }) => `${name} installieren`,
   prepareDescription: 'Nichts wird angelegt, bis du bestätigst.',
   whereTitle: 'Wo sie läuft',
@@ -376,6 +396,11 @@ const es: StoreAppPageTranslation = {
   reviewTitle: 'Necesita revisión',
   reviewDescription:
     'Happier aún no puede asignar estos ajustes de la plantilla. No se instala nada hasta que estén todos asignados.',
+  reviewVariable: 'Usa un valor que Happier no puede rellenar. Sustitúyelo por el real.',
+  reviewSecret: 'Contiene un secreto. Conviértelo en una variable para que quede en Secretos guardados.',
+  reviewFile: 'Necesita un archivo o una carpeta que no forma parte de la plantilla.',
+  reviewAddress: 'Happier no puede saber qué dirección o puerto corresponde a cada servicio.',
+  reviewUnsupported: 'Happier no admite este ajuste. Cámbialo o quítalo.',
   prepareTitle: ({ name }) => `Instalar ${name}`,
   prepareDescription: 'No se crea nada hasta que confirmes.',
   whereTitle: 'Dónde se ejecuta',
@@ -461,6 +486,11 @@ const fr: StoreAppPageTranslation = {
   reviewTitle: 'À vérifier',
   reviewDescription:
     'Happier ne peut pas encore associer ces réglages du modèle. Rien ne s’installe tant qu’ils ne sont pas tous associés.',
+  reviewVariable: 'Utilise une valeur que Happier ne peut pas remplir. Remplace-la par la vraie.',
+  reviewSecret: 'Contient un secret. Fais-en une variable pour qu’il soit gardé dans Secrets enregistrés.',
+  reviewFile: 'A besoin d’un fichier ou d’un dossier qui ne fait pas partie du modèle.',
+  reviewAddress: 'Happier ne peut pas savoir quelle adresse ou quel port correspond à quel service.',
+  reviewUnsupported: 'Happier ne prend pas en charge ce réglage. Modifie-le ou retire-le.',
   prepareTitle: ({ name }) => `Installer ${name}`,
   prepareDescription: 'Rien n’est créé tant que tu ne confirmes pas.',
   whereTitle: 'Où elle tourne',
@@ -546,6 +576,11 @@ const it: StoreAppPageTranslation = {
   reviewTitle: 'Da verificare',
   reviewDescription:
     'Happier non può ancora mappare queste impostazioni del modello. Non si installa nulla finché non sono tutte mappate.',
+  reviewVariable: 'Usa un valore che Happier non può compilare. Sostituiscilo con quello reale.',
+  reviewSecret: 'Contiene un segreto. Trasformalo in una variabile, così resta in Segreti salvati.',
+  reviewFile: 'Richiede un file o una cartella che non fa parte del modello.',
+  reviewAddress: 'Happier non può sapere quale indirizzo o porta appartiene a quale servizio.',
+  reviewUnsupported: 'Happier non supporta questa impostazione. Modificala o rimuovila.',
   prepareTitle: ({ name }) => `Installa ${name}`,
   prepareDescription: 'Non viene creato nulla finché non confermi.',
   whereTitle: 'Dove gira',
@@ -626,6 +661,11 @@ const ja: StoreAppPageTranslation = {
   reviewTitle: '確認が必要',
   reviewDescription:
     'Happier はテンプレートのこれらの設定をまだ対応付けできません。すべて対応付けられるまで何もインストールされません。',
+  reviewVariable: 'Happier が入力できない値を使っています。実際の値に置き換えてください。',
+  reviewSecret: 'シークレットが含まれています。変数にすると、保存済みシークレットに保管されます。',
+  reviewFile: 'テンプレートに含まれていないファイルまたはフォルダが必要です。',
+  reviewAddress: 'どのアドレスやポートがどのサービスのものか、Happier には判断できません。',
+  reviewUnsupported: 'Happier はこの設定に対応していません。変更するか削除してください。',
   prepareTitle: ({ name }) => `${name} をインストール`,
   prepareDescription: '確認するまで何も作成されません。',
   whereTitle: '実行場所',
@@ -711,6 +751,11 @@ const pl: StoreAppPageTranslation = {
   reviewTitle: 'Wymaga przeglądu',
   reviewDescription:
     'Happier nie potrafi jeszcze przypisać tych ustawień szablonu. Nic się nie zainstaluje, dopóki każde nie zostanie przypisane.',
+  reviewVariable: 'Używa wartości, której Happier nie może uzupełnić. Zastąp ją właściwą.',
+  reviewSecret: 'Zawiera sekret. Zamień go na zmienną, aby trafił do Zapisanych sekretów.',
+  reviewFile: 'Wymaga pliku lub folderu, który nie jest częścią szablonu.',
+  reviewAddress: 'Happier nie potrafi ustalić, który adres lub port należy do której usługi.',
+  reviewUnsupported: 'Happier nie obsługuje tego ustawienia. Zmień je lub usuń.',
   prepareTitle: ({ name }) => `Zainstaluj ${name}`,
   prepareDescription: 'Nic nie zostanie utworzone, dopóki nie potwierdzisz.',
   whereTitle: 'Gdzie działa',
@@ -795,6 +840,11 @@ const pt: StoreAppPageTranslation = {
   reviewTitle: 'Precisa de revisão',
   reviewDescription:
     'O Happier ainda não consegue mapear estas definições do modelo. Nada é instalado até estarem todas mapeadas.',
+  reviewVariable: 'Usa um valor que o Happier não consegue preencher. Substitui-o pelo valor real.',
+  reviewSecret: 'Contém um segredo. Transforma-o numa variável para ficar em Segredos guardados.',
+  reviewFile: 'Precisa de um ficheiro ou de uma pasta que não faz parte do modelo.',
+  reviewAddress: 'O Happier não consegue saber que endereço ou porta pertence a que serviço.',
+  reviewUnsupported: 'O Happier não suporta esta definição. Altera-a ou retira-a.',
   prepareTitle: ({ name }) => `Instalar ${name}`,
   prepareDescription: 'Nada é criado até confirmares.',
   whereTitle: 'Onde corre',
@@ -876,6 +926,11 @@ const ru: StoreAppPageTranslation = {
   reviewTitle: 'Нужна проверка',
   reviewDescription:
     'Happier пока не может сопоставить эти настройки шаблона. Ничего не установится, пока все они не будут сопоставлены.',
+  reviewVariable: 'Использует значение, которое Happier не может подставить. Замените его настоящим.',
+  reviewSecret: 'Содержит секрет. Сделайте его переменной, чтобы он хранился в «Сохранённых секретах».',
+  reviewFile: 'Нужен файл или папка, которых нет в шаблоне.',
+  reviewAddress: 'Happier не может определить, какой адрес или порт относится к какому сервису.',
+  reviewUnsupported: 'Happier не поддерживает эту настройку. Измените или удалите её.',
   prepareTitle: ({ name }) => `Установить ${name}`,
   prepareDescription: 'Ничего не создаётся, пока вы не подтвердите.',
   whereTitle: 'Где работает',
@@ -954,6 +1009,11 @@ const zhHans: StoreAppPageTranslation = {
   reviewTitle: '需要审核',
   reviewDescription:
     'Happier 还无法映射模板中的这些设置。全部映射之前不会安装任何内容。',
+  reviewVariable: '使用了 Happier 无法填写的值。请替换为实际值。',
+  reviewSecret: '包含密钥。请改为变量，以便保存在“已保存的密钥”中。',
+  reviewFile: '需要模板中没有的文件或文件夹。',
+  reviewAddress: 'Happier 无法判断哪个地址或端口属于哪个服务。',
+  reviewUnsupported: 'Happier 不支持此设置。请修改或移除。',
   prepareTitle: ({ name }) => `安装 ${name}`,
   prepareDescription: '确认之前不会创建任何内容。',
   whereTitle: '运行位置',
@@ -1030,6 +1090,11 @@ const zhHant: StoreAppPageTranslation = {
   reviewTitle: '需要審核',
   reviewDescription:
     'Happier 還無法對應範本中的這些設定。全部對應之前不會安裝任何內容。',
+  reviewVariable: '使用了 Happier 無法填入的值。請替換為實際值。',
+  reviewSecret: '包含密鑰。請改為變數，以便保存在「已儲存的密鑰」中。',
+  reviewFile: '需要範本中沒有的檔案或資料夾。',
+  reviewAddress: 'Happier 無法判斷哪個位址或連接埠屬於哪個服務。',
+  reviewUnsupported: 'Happier 不支援此設定。請修改或移除。',
   prepareTitle: ({ name }) => `安裝 ${name}`,
   prepareDescription: '確認之前不會建立任何內容。',
   whereTitle: '執行位置',
