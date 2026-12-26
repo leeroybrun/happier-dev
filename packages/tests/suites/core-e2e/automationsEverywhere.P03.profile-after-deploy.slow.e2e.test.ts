@@ -257,7 +257,6 @@ describe('AE.P03 profile-scoped After Deploy triggers', () => {
     const docker = await createOwnServerDockerBoundary(toolsDir);
     fixture = await startTeamSetupFFixture({
       testDir,
-      personActionSurface: 'coreAction',
       serverEnv: { HAPPIER_FEATURE_AUTOMATIONS__ENABLED: '1' },
     });
     const author = await fixture.createAccount('author');
