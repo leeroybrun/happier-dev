@@ -591,7 +591,9 @@ export const CLAUDE_PLUGIN = definePlugin({
           CLAUDE_AUTH_ISOLATION_ENV_KEYS.map(environmentKey => ({ purpose, environmentKey }))),
         stateSharingDescriptor: AGENT_STATE_SHARING_DESCRIPTOR,
         continuity: {
-          generationApplicationScope: 'shared_group_auth_surface',
+          generationApplicationScope: serviceId => readClaudeAccountSwitchTiming(serviceId) === 'mid_turn'
+            ? 'shared_group_auth_surface'
+            : 'per_session_runtime',
           nativeAuthCodec: createClaudeConnectedAccountNativeAuthCodec(),
           runtimeAuthAdapter: createClaudeConnectedServiceRuntimeAuthAdapter(),
           verifyResumeReachable: verifyResumeReachableClaude,

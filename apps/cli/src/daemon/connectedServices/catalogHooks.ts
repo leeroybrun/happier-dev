@@ -160,8 +160,9 @@ export async function resolveConnectedServiceGenerationApplicationScope(
       if (sessionSource === 'cloud' && entry.connectedAccountCloudRequestTimeServiceIds?.includes(serviceId)) {
         return { status: 'supported', scope: 'request_time_auth', ownerId };
       }
-      if (entry.connectedAccountGenerationApplicationScope) {
-        return { status: 'supported', scope: entry.connectedAccountGenerationApplicationScope, ownerId };
+      const scope = entry.connectedAccountGenerationApplicationScope;
+      if (scope) {
+        return { status: 'supported', scope: typeof scope === 'function' ? scope(serviceId) : scope, ownerId };
       }
       if (entry.connectedAccountRequestAuthServiceIds?.includes(serviceId)) {
         return {

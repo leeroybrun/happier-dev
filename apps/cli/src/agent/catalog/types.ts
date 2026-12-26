@@ -1,4 +1,4 @@
-import type { AgentCliSessionCommandPluginSettingsV1 } from '@happier-dev/plugin-sdk/agents/runtime';
+import type { AgentCliSessionCommandPluginSettingsV1, AgentConnectedAccountContinuityV1 } from '@happier-dev/plugin-sdk/agents/runtime';
 import type { CommandHandler } from '@/cli/commandRegistry';
 import type { AgentSessionStartupContributionV1 } from '@happier-dev/plugin-sdk/agents/runtime';
 import type { SettingsService } from '@happier-dev/plugin-sdk/settings';
@@ -213,7 +213,7 @@ export type AgentCatalogEntry = Readonly<{
   connectedServiceIds?: readonly ConnectedServiceId[];
   /** Service identity derived only from the Agent's public connectedAccounts declaration. */
   connectedAccountServiceIds?: readonly ConnectedAccountServiceKey[];
-  connectedAccountGenerationApplicationScope?: 'per_session_runtime' | 'shared_group_auth_surface';
+  connectedAccountGenerationApplicationScope?: AgentConnectedAccountContinuityV1['generationApplicationScope'];
   connectedAccountRequestAuthUses?: readonly ConnectedAccountRequestAuthUseV1[];
   /** Services of manifest purposes that the activated Agent reads at request time. */
   connectedAccountRequestAuthServiceIds?: readonly ConnectedAccountServiceKey[];

@@ -339,8 +339,11 @@ export type AgentConnectedAccountSharedStateFileMergeV1 = (
 ) => Readonly<{ appendText: string }> | null;
 
 export type AgentConnectedAccountContinuityV1 = Readonly<{
-  /** Credential adoption authority: writing a home alone never proves process adoption. */
-  generationApplicationScope?: 'per_session_runtime' | 'shared_group_auth_surface';
+  /** Credential adoption authority for the selected service. Writing a home alone never proves process adoption. */
+  generationApplicationScope?:
+    | 'per_session_runtime'
+    | 'shared_group_auth_surface'
+    | ((serviceId: ConnectedAccountServiceKey) => 'per_session_runtime' | 'shared_group_auth_surface');
   /** This Agent's cloud Sessions read their current account for every request, so a changed account needs no restart. */
   cloudReadsCurrentAccount?: true;
   nativeAuthCodec?: AgentConnectedAccountNativeAuthCodecV1;
