@@ -358,7 +358,8 @@ export const UsageQueryResultSliceSchema = lazyZodSchema(() => z.strictObject({
     || (slice.shownQuery.period.endMs !== undefined && slice.coach.period.endMs !== slice.shownQuery.period.endMs))) {
     context.addIssue({ code: 'custom', path: ['coach'], message: 'Coach must identify the exact admitted query period' });
   }
-  if (slice.coach?.findings.some(finding => finding.evidence.some(evidence => evidence.kind !== 'accounting'))
+  // Accounting and plan readings carry their own admission; every other evidence comes from Session detail.
+  if (slice.coach?.findings.some(finding => finding.evidence.some(evidence => evidence.kind !== 'accounting' && evidence.kind !== 'plan'))
     && !slice.sources.some(isUsageDetailSourceReadable)) {
     context.addIssue({ code: 'custom', path: ['coach'], message: 'Unavailable detail cannot disclose private Coach evidence' });
   }

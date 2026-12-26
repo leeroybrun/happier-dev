@@ -11,7 +11,7 @@ import { UsageAnalyticsQueryResponseSchema } from '../usageAnalyticsContracts.js
 import { UsageModelPriceCatalogSchema } from '../usageModelPriceCatalog.js';
 import { repriceUsageAnalyticsResponse } from '../usageCostProjection.js';
 import { resolveUsageHowYouWork } from '../resolveUsageHowYouWork.js';
-import { resolveUsagePageAggregation } from '../resolveUsagePageAggregation.js';
+import { resolveUsagePageAggregation, UsageQueryBatchResultSchema } from '../resolveUsagePageAggregation.js';
 import { normalizeUsageQuery, type UsageQuery } from '../../inputs/usageQuery.js';
 
 const base = { queryKey: 'evidence', period: { startMs: 0, endMs: 1000 }, asOfMs: 1000, currentness: 'current' as const };
@@ -58,6 +58,17 @@ const allowanceRow = (...input: Parameters<typeof allowance>) =>
     allowance(...input).evaluations.find(row => row.detectorId === 'unused_allowance');
 
 describe('allowance that would go unused', () => {
+    it.each(['error', 'unknown', 'not_loaded'] as const)('still delivers the page with the plan advice when Session detail is %s', status => {
+        const nowMs = 1_000 * HOUR;
+        const query = normalizeUsageQuery({ period: { relative: '7days' } });
+        const batch = resolveUsagePageAggregation({ queries: [query], nowMs,
+            accounting: [{ query, status: 'available', value: accounting([10]), asOfMs: nowMs }],
+            quota: { status: 'available', asOfMs: nowMs, value: [quotaRead('a', [{ id: 'week', hours: 168, usedPct: 10, resetInHours: 24 }])] },
+            sources: [{ source: 'how_you_work', status, ...(status === 'error' ? { errorCode: 'usage_session_evidence_failed' } : {}) }] },
+            bundledUsageModelPriceCatalog);
+        expect(batch.results[0]!.coach?.findings.map(row => row.detectorId)).toContain('unused_allowance');
+        expect(UsageQueryBatchResultSchema.safeParse(batch).error?.issues).toBeUndefined();
+    });
     it('says how much of the most unused plan would be left at its reset, and when that is', () => {
         const evaluation = allowance([
             // Half the week gone, 40% used: 80% by the reset. The short window is not the plan's allowance.
