@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { readdirSync } from 'node:fs';
+
+import { withIndexedBundledDeclaration } from '../../../../apps/cli/src/plugins/projection/registry/builtIn/declarationAssetFormat.mjs';
 
 import { describe, expect, it } from 'vitest';
 
@@ -258,13 +259,11 @@ type PublishedAgentContribution = Readonly<{
  * rather than against the source the projection already produces.
  */
 function readPublishedBundledAgentContributions(): ReadonlyMap<string, PublishedAgentContribution> {
-  const pluginsRoot = fileURLToPath(new URL('../../../plugins/', import.meta.url));
+  const publication = new URL('../../../../apps/cli/assets/bundled-plugin-manifests/', import.meta.url);
   const contributions = new Map<string, PublishedAgentContribution>();
-  for (const entry of readdirSync(pluginsRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const manifestPath = `${pluginsRoot}${entry.name}/.happier-plugin/plugin.json`;
-    if (!existsSync(manifestPath)) continue;
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+  for (const entry of readdirSync(publication, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    const manifest = withIndexedBundledDeclaration(new URL(entry.name, publication), (header) => header.manifest) as {
       contributes?: { agents?: readonly PublishedAgentContribution[] };
     };
     for (const agent of manifest.contributes?.agents ?? []) {
@@ -315,11 +314,19 @@ describe('bundled Agent capability contributions', () => {
     for (const definition of definitionEntries) {
       const contribution = published.get(definition.id.toLowerCase());
       expect(contribution, `no published Agent contribution for '${definition.id}'`).toBeDefined();
+      // The plugin manifest supplies cloud modes, and definePlugin supplies the other executable facts.
+      const {
+        cloudModes: _cloudModes,
+        cloudModels: _cloudModels,
+        connectedToNativeSwitchUnsupported: _switchUnsupported,
+        providerStateSharing: _stateSharing,
+        ...authoredAndDefinitionCapabilities
+      } = contribution!.capabilities;
       const projected = projectAgentCapabilitiesV2FromDefinition(
         definition.core,
-        withoutDefinitionOwnedFacts(contribution!.capabilities) as never,
+        withoutDefinitionOwnedFacts(authoredAndDefinitionCapabilities) as never,
       );
-      expect(projected, `capability drift for '${definition.id}'`).toEqual(contribution!.capabilities);
+      expect(projected, `capability drift for '${definition.id}'`).toEqual(authoredAndDefinitionCapabilities);
     }
   });
 });
