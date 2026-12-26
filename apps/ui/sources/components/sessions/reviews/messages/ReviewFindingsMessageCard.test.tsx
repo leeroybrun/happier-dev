@@ -162,6 +162,7 @@ async function sendThroughComposer(screen: Screen, containerTestID: string, text
     await act(async () => {
         changeTextTestInstance(input, text);
     });
+    expect(composerText(screen, containerTestID)).toBe(text);
     await act(async () => {
         await composerPart(screen, containerTestID, 'new-session-composer-send', 'onPress').props.onPress();
     });
@@ -447,12 +448,14 @@ describe('ReviewFindingsMessageCard', () => {
     });
 
     it('leaves out of Implement a fix that was switched to Ignore while the decisions were being re-read', async () => {
+        let applying = false;
+        let reread = false;
         serveComments([
             commentFor('f1', { reviewTriageStatus: 'accept', state: 'open', serverRevision: 7 }),
             commentFor('f2', { reviewTriageStatus: 'accept', state: 'open', serverRevision: 5 }),
-        ], (listCount, comments) => {
-            // The re-read Implement does: meanwhile f1 was ignored on another surface.
-            if (listCount === 2) {
+        ], (_listCount, comments) => {
+            if (applying) {
+                reread = true;
                 const f1 = comments.get('comment-f1')!;
                 comments.set('comment-f1', { ...f1, state: 'dismissed', reviewTriageStatus: 'reject', serverRevision: 8 });
             }
@@ -460,12 +463,13 @@ describe('ReviewFindingsMessageCard', () => {
         const screen = await renderScreen(
             <ReviewFindingsMessageCard serverId={home.serverId} payload={payloadFor([finding('f1', 'high'), finding('f2', 'low')])} sessionId="sess_1" canSendMessages presentation="page" />,
         );
-        await flush();
+        await vi.waitFor(() => expect(screen.findByTestId('review-findings-publish-accepted')?.props.disabled).toBe(false));
 
+        applying = true;
         await act(async () => {
             await screen.pressByTestIdAsync('review-findings-publish-accepted');
         });
-        await flush();
+        await vi.waitFor(() => expect(reread).toBe(true));
 
         expect(submitMessageSpy).not.toHaveBeenCalled();
         expect(actionSendSpy).not.toHaveBeenCalled();
@@ -481,9 +485,10 @@ describe('ReviewFindingsMessageCard', () => {
         ], undefined, undefined, () => transition.promise);
         const screen = await renderScreen(<ReviewFindingsMessageCard serverId={home.serverId}
             payload={payloadFor([finding('f1', 'high'), finding('f2', 'low')])} sessionId="sess_1" canSendMessages presentation="page" />);
-        await flush();
+        await screen.pressByTestIdAsync('review-finding-toggle:f1');
+        await vi.waitFor(() => expect(screen.findByTestId('review-finding-triage:f1:accept')?.props.accessibilityState)
+            .toMatchObject({ checked: true, disabled: false }));
         try {
-            await screen.pressByTestIdAsync('review-finding-toggle:f1');
             await screen.pressByTestIdAsync('review-finding-triage:f1:reject');
             await flush();
             expect(screen.findByTestId('review-findings-publish-accepted')!.props.disabled).toBe(true);
@@ -777,10 +782,27 @@ describe('ReviewFindingsMessageCard', () => {
     it('keeps a question typed in the one composer when the review could not take it', async () => {
         serveComments([commentFor('f1')]);
         sessionExecutionRunActionSpy.mockResolvedValueOnce({ ok: false, errorCode: 'execution_run_busy', error: 'busy' });
+        const [{ SessionViewerDestinationScope, useSessionDestinationAccountBinding }, { InjectedAuthProvider }, { TokenStorage }] =
+            await Promise.all([
+                import('@/components/sessions/viewer/SessionViewerDestinationScope'),
+                import('@/auth/context/AuthContext'),
+                import('@/auth/storage/tokenStorage'),
+            ]);
+        const credentials = await TokenStorage.getCredentialsForServerUrl('https://review-card-home.test', { serverId: home.serverId });
+        expect(credentials !== null).toBe(true);
+        const payload = payloadFor([finding('f1', 'high')]);
+        function ReviewPage() {
+            const binding = useSessionDestinationAccountBinding('sess_1', home.serverId);
+            return <ReviewFindingsMessageCard serverId={home.serverId} payload={payload} sessionId="sess_1"
+                canSendMessages={binding?.isCurrent() === true} presentation="page" />;
+        }
         const screen = await renderScreen(
-            <ReviewFindingsMessageCard serverId={home.serverId} payload={payloadFor([finding('f1', 'high')])} sessionId="sess_1" canSendMessages presentation="page" />,
+            <InjectedAuthProvider credentials={credentials}>
+                <SessionViewerDestinationScope serverId={home.serverId} sessionId="sess_1">
+                    <ReviewPage />
+                </SessionViewerDestinationScope>
+            </InjectedAuthProvider>,
         );
-        await flush();
 
         await sendThroughComposer(screen, 'review-findings-follow-up', 'Is the key per tenant?');
 
@@ -865,7 +887,7 @@ describe('ReviewFindingsMessageCard', () => {
         expect(screen.findByTestId('review-reviewer:run_2')).not.toBeNull();
         expect(screen.getTextContent()).toContain('Codex agrees on the key.');
         expect(screen.findByTestId('review-finding:run_1:f1')).not.toBeNull();
-        expect(screen.findByTestId('review-finding:run_2:g1')).toBeNull();
+        await vi.waitFor(() => expect(screen.findByTestId('review-finding:run_2:g1')).toBeNull());
         expect(screen.findByTestId('review-finding:run_2:g2')).not.toBeNull();
         expect(screen.findByTestId('review-finding-attribution:run_1:f1')!
             .findAll((node) => node.props.children === 'runPage.review.both')).not.toHaveLength(0);
