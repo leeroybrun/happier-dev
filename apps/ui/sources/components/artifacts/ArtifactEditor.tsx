@@ -146,7 +146,7 @@ export function ArtifactEditor(props: Readonly<{ artifact: DecryptedArtifact | n
         editorRef.current?.focus?.();
     }, [mode]);
     const draftChanged = React.useCallback((title: string, body: string) => mode === 'new'
-        ? title.trim().length > 0 || body.trim().length > 0
+        ? title.trim().length > 0 || body.length > 0
         : title !== (opening?.title ?? '') || body !== (opening?.body ?? ''), [mode, opening]);
     const changed = draftChanged(title, body);
     const isDirtyRef = React.useRef(changed);
@@ -178,7 +178,7 @@ export function ArtifactEditor(props: Readonly<{ artifact: DecryptedArtifact | n
             await editorRef.current?.flushPendingChange();
             const body = editorRef.current?.getValue() ?? bodyRef.current;
             if (!draftChanged(title, body)) return false;
-            if (!title.trim() && !body.trim()) {
+            if (!title.trim() && !body) {
                 await Modal.alert(t('common.error'), t('artifacts.emptyFieldsError'));
                 return false;
             }
@@ -187,8 +187,8 @@ export function ArtifactEditor(props: Readonly<{ artifact: DecryptedArtifact | n
             }
             const header = ArtifactHeaderMetadataV1Schema.parse({ ...(mode === 'edit' ? opening?.rawHeader : {}), title: title.trim() || null });
             const outcome = mode === 'new'
-                ? await client.createArtifact({ artifactId: draftId, header, body: body.trim() })
-                : await client.updateArtifact({ artifactId: opening!.id, header, body: body.trim(),
+                ? await client.createArtifact({ artifactId: draftId, header, body })
+                : await client.updateArtifact({ artifactId: opening!.id, header, body,
                     expectedRevision: { headerVersion: opening!.headerVersion, bodyVersion: opening!.bodyVersion! } });
             if ('approvalId' in outcome) {
                 if (scope) router.pushRetainingCurrent(`/inbox/approvals/${encodeURIComponent(outcome.approvalId)}?serverId=${encodeURIComponent(scope.serverId)}` as never);

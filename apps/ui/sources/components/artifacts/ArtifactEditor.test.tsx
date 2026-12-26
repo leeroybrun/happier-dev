@@ -665,29 +665,31 @@ describe('ArtifactEditor', () => {
         expect(navigation.back).not.toHaveBeenCalled();
     });
 
-    it('creates and updates a Markdown document through the real admitted Action and acknowledged store publication', async () => {
+    it('preserves Markdown whitespace when creating and updating a Document', async () => {
         const serverId = await restoreEditorHome('https://artifact-editor-success.test');
+        const createdBody = '    const value = 1;\n\n';
+        const editedBody = ' \n ';
         const persisted = homes.artifacts(serverId);
         const screen = await renderScreen(<ArtifactEditor artifact={null} mode="new" />);
-        await act(async () => { changeTextTestInstance(screen.findHostByTestId('artifact-editor:body:source'), 'First body'); });
+        await act(async () => { changeTextTestInstance(screen.findHostByTestId('artifact-editor:body:source'), createdBody); });
         await screen.pressByTestIdAsync('artifact-editor:save');
         const stored = persisted.list()[0];
         expect(stored).toBeDefined();
         expect(navigation.replace).toHaveBeenCalledWith(`/artifacts/${stored!.id}`);
-        expect(persisted.readPlainBody(stored!.id)).toBe('First body');
+        expect(persisted.readPlainBody(stored!.id)).toBe(createdBody);
         await screen.unmount();
         // The edit route opens the full HTTP body/authority tuple, not its create-list header.
         const { sync } = await import('@/sync/sync');
         await sync.fetchArtifactWithBody(stored!.id);
         const artifact = getStorage().getState().artifacts[stored!.id]!;
         const editor = await renderScreen(<ArtifactEditor artifact={artifact} mode="edit" />);
-        await act(async () => { changeTextTestInstance(editor.findHostByTestId('artifact-editor:body:source'), 'Second body'); });
+        await act(async () => { changeTextTestInstance(editor.findHostByTestId('artifact-editor:body:source'), editedBody); });
         const { MarkdownCodeEditorField } = await import('@/components/ui/markdown/editor/MarkdownCodeEditorField');
-        expect(editor.findByType(MarkdownCodeEditorField).props.editorRef.current.getValue()).toBe('Second body');
+        expect(editor.findByType(MarkdownCodeEditorField).props.editorRef.current.getValue()).toBe(editedBody);
         await editor.pressByTestIdAsync('artifact-editor:save');
         await vi.waitFor(() => {
-            expect(persisted.readPlainBody(stored!.id)).toBe('Second body');
-            expect(getStorage().getState().artifacts[stored!.id]).toMatchObject({ body: 'Second body', headerVersion: 2, bodyVersion: 2 });
+            expect(persisted.readPlainBody(stored!.id)).toBe(editedBody);
+            expect(getStorage().getState().artifacts[stored!.id]).toMatchObject({ body: editedBody, headerVersion: 2, bodyVersion: 2 });
             expect(navigation.back).toHaveBeenCalledOnce();
         });
         await editor.unmount();
