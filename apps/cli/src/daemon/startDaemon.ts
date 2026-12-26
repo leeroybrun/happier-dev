@@ -4079,8 +4079,13 @@ export async function startDaemon(
       });
     };
     markRequesterRuntimeCreatable();
-    // Retained Sessions recover requester custody through the factory installed above.
-    await initializeReattachedSessions();
+    // Retained Sessions use the requester factory above. Their native providers can wait for
+    // Machine metadata, so recovery runs alongside startup.
+    const reattachedSessionsInitialization = settleDaemonOptionalCapability(
+      'connected_service_reconcile',
+      initializeReattachedSessions(),
+      reportOptionalCapabilityUnavailable,
+    );
     const openManagedProjectWorkspace: NonNullable<ApiMachineClientLifecycleDependencies['openManagedProjectWorkspace']> =
       request => managedMachinePolicyAdapter.openProjectWorkspaceTarget({
         ...request, lifetime: AbortSignal.any([request.lifetime, homeTransportCancellation.signal]),
@@ -5447,7 +5452,11 @@ export async function startDaemon(
           void restoreReattachedSessionTargetRelays();
           void settleDaemonOptionalCapability(
             'connected_service_reconcile',
-            reconcileReattachedConnectedServiceCredentialProjection(),
+            reattachedSessionsInitialization.then(async result => {
+              if (result.status === 'ready') {
+                await reconcileReattachedConnectedServiceCredentialProjection();
+              }
+            }),
             reportOptionalCapabilityUnavailable,
           );
           await pluginRuntimeInitialization;
