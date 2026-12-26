@@ -26,10 +26,8 @@ import { buildUsageAnalyticsViewModel } from '../sync/api/account/usageAnalytics
 import type { UsageQueryAccountContext } from '../sync/api/account/usageQueryResource';
 import type { UsagePeriod } from '../sync/api/account/usagePeriods';
 import { upsertServerProfile } from '../sync/domains/server/serverProfiles';
-import { primeServerFeaturesSnapshot, resetServerFeaturesClientForTests } from '../sync/api/capabilities/serverFeaturesClient';
 import { TokenStorage } from '../auth/storage/tokenStorage';
 import { installLocalStorageMock, installWebLockManagerMock } from '../auth/storage/tokenStorage.web.testHelpers';
-import { createRootLayoutFeaturesResponse } from './testkit/fixtures/featureFixtures';
 import { seedUsageRigAccountingRows, USAGE_RIG_NOW } from './testkit/fixtures/usageRigAccounting';
 import { buildUsageRigPresetPlans } from './testkit/fixtures/usageRigPresets';
 
@@ -436,12 +434,6 @@ async function openAccount(origin: string, accountId: string) {
     return { scope, credentials };
 }
 
-function selectTransport(serverId: string, compact: boolean) {
-    primeServerFeaturesSnapshot({ serverId, snapshot: { status: 'ready',
-        features: createRootLayoutFeaturesResponse({ features: { usage: { compactBatch: { enabled: compact } } } }),
-    } });
-}
-
 /** Capture the canonical SQLite read on an observed connection outside the timed HTTP measurement. */
 async function observeSqliteRead(accountId: string, batch: UsageAnalyticsQueryBatchRequest) {
     const driverStatementMs: number[] = [];
@@ -457,27 +449,38 @@ async function observeSqliteRead(accountId: string, batch: UsageAnalyticsQueryBa
         // isolated observation doesn't add Prisma query logging to timed reads.
         const { timeoutMs } = readDatabaseTransactionConfigFromEnv(process.env, 'sqlite');
         const captureStarted = performance.now();
-        const captured = await sqlite.$transaction(tx => captureUsageAnalyticsBatchInTx(tx, accountId, batch.queries, undefined, batch),
+        const captured = await sqlite.$transaction(tx => captureUsageAnalyticsBatchInTx(tx, accountId, batch.queries),
             { timeout: timeoutMs });
         const captureMs = performance.now() - captureStarted;
         const driver = { statements: driverStatementMs.length, durationMs: driverStatementMs.reduce((total, duration) => total + duration, 0) };
         const bodyRows = new Set([...captured.snapshots.values()].flatMap(snapshot => snapshot.rows.map(row => row.id))).size;
         const evidenceRows = Math.max(...[...captured.snapshots.values()].map(snapshot => snapshot.evidenceRows?.length ?? 0));
-        const shape = (query: string) => /\bid["\x60]\s+IN\s*\(/u.test(query) ? 'body-by-id'
-            : query.includes('inputTokens') ? 'body-range' : 'evidence-range';
-        const byShape = new Map(statements.map(statement => [shape(statement.query), statement]));
-        const plans = await Promise.all([...byShape].map(async ([kind, statement]) => {
+        const plans = await Promise.all(statements.map(async statement => {
             const params: unknown = JSON.parse(statement.params);
             if (!Array.isArray(params)) throw new Error('Expected SQLite statement bind array');
-            const plan = await sqlite.$queryRawUnsafe<Array<{ detail: string }>>(`EXPLAIN QUERY PLAN ${statement.query}`, ...params);
-            const matching = statements.filter(event => shape(event.query) === kind);
-            return { kind, statements: matching.length, detail: plan.map(step => step.detail) };
+            // Prisma query events serialize DateTime binds as ISO strings. The
+            // SQLite adapter executes those binds as integer milliseconds.
+            const dates = params.flatMap(value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/u.test(value) ? [value] : []);
+            const binds = params.map(value => dates.includes(value) ? BigInt(Date.parse(value)) : value);
+            const where = statement.query.split(' WHERE ')[1] ?? '';
+            const kind = /\bid["\x60]\s+IN\s*\(/u.test(where) ? 'body-by-id'
+                : statement.query.includes('inputTokens') ? 'body-range'
+                : /\bsource["\x60]\s*=/u.test(where) ? 'legacy-bridges'
+                : /\bscope["\x60]\s*=/u.test(where) ? 'retention-boundaries'
+                : /\bsessionId["\x60]\s+IN\s*\(/u.test(where) ? 'session-predecessors'
+                : 'evidence-range';
+            const plan = await sqlite.$queryRawUnsafe<Array<{ detail: string }>>(`EXPLAIN QUERY PLAN ${statement.query}`, ...binds);
+            const [{ rows }] = await sqlite.$queryRawUnsafe<Array<{ rows: bigint }>>(`SELECT COUNT(*) AS rows FROM (${statement.query})`, ...binds);
+            return { kind, rows: Number(rows), dates, detail: plan.map(step => step.detail) };
         }));
         console.info(JSON.stringify({ kind: 'usage-accounting-sqlite-plan', view: 'sources', bodyRows, evidenceRows, captureMs, driver, plans }));
         expect(bodyRows).toBe(45_000);
         expect(evidenceRows).toBe(45_000);
-        expect(plans.map(({ kind, statements }) => ({ kind, statements }))).toEqual([
-            { kind: 'evidence-range', statements: 1 }, { kind: 'body-range', statements: 1 },
+        // The compatibility and predecessor probes are separate from the page's body selection.
+        // None repeats a population read for these 45,000 ordinary in-period events.
+        expect(plans.map(({ kind, rows }) => ({ kind, rows })).sort((left, right) => left.kind.localeCompare(right.kind))).toEqual([
+            { kind: 'body-range', rows: 45_000 }, { kind: 'legacy-bridges', rows: 0 },
+            { kind: 'retention-boundaries', rows: 0 }, { kind: 'session-predecessors', rows: 0 },
         ]);
     } finally { await sqlite.$disconnect(); }
 }
@@ -540,9 +543,9 @@ describe('Usage RIG accounting phase census', () => {
     it.each(cases)('profiles canonical $period/$costBasis presets over loopback', async ({ period, costBasis }) => {
         const readUiUsageQueryBatch = (await import('../sync/api/account/usageQueryResource')).readUiUsageQueryBatch;
         const clock = vi.spyOn(Date, 'now').mockReturnValue(USAGE_RIG_NOW + 1);
-        const failures: Array<{ view: string; compact: boolean; error: string }> = [];
+        const failures: Array<{ view: string; error: string }> = [];
         let sqliteProbe: UsageAnalyticsQueryBatchRequest | undefined;
-        const profileLegacy = period === 'year' && costBasis === 'auto';
+        const inspectSqlite = period === 'year' && costBasis === 'auto';
         try {
             const { scope, credentials } = await openAccount(origin, accountId);
             const selectedViews = process.env.HAPPIER_USAGE_RIG_PROFILE_VIEWS?.split(',');
@@ -553,189 +556,191 @@ describe('Usage RIG accounting phase census', () => {
             if (selectedViews) expect(plans.map(plan => plan.id).sort()).toEqual([...selectedViews].sort());
             const presentationPlans = (['tokens', 'cost'] as const).map(metric => ({ metric,
                 plans: new Map(buildUsageRigPresetPlans(scope, period, costBasis, metric).map(view => [view.id, view.plan])) }));
-            for (const compact of profileLegacy ? [true, false] : [true]) {
-                selectTransport(scope.serverId, compact);
-                for (const { id: view, plan, inventory } of plans.filter(plan => compact || plan.id === 'sources')) {
-                    const observations: RequestObservation[] = [];
-                    const { context, deliveryErrors, readBatch, settleTransport, retire } = makeContext(origin, credentials, scope, observations, eventTimes,
-                        { coalesceBody, profileAllocations });
-                    const input = plan.input!;
-                    let projectMs = 0;
-                    let projects = 0;
-                    let pendingProjection: Promise<void> | undefined;
-                    let latestProjection: (() => void) | undefined;
-                    const metrics = [...new Set(input.queries.map(query => `${query.metric}/${query.costBasis}`))];
-                    const needsContributionRows = input.queries.some(query => query.includeAccounting && usageQueryNeedsContributionRows(query));
-                    let slices: unknown;
-                    let observedCold = false;
-                    let allocations: AccountingAllocationSample | undefined;
-                    let started = performance.now();
-                    try {
-                        const readCold = async () => {
-                            started = performance.now();
-                            try {
-                                const result = await readUiUsageQueryBatch(context, input, undefined, undefined, { onProgress(reproject) {
-                                    // Queue the latest progress projection and time its actual call.
-                                    latestProjection = () => {
-                                        const projectionStarted = performance.now();
-                                        reproject(undefined);
-                                        projectMs += performance.now() - projectionStarted;
-                                        projects++;
-                                    };
-                                    return pendingProjection ??= Promise.resolve().then(() => {
-                                        pendingProjection = undefined;
-                                        latestProjection?.();
-                                        latestProjection = undefined;
-                                    });
-                                } });
-                                return { result, elapsedMs: performance.now() - started };
-                            } finally {
-                                await settleTransport();
-                                // Counts already live in deliveryScope; drop the spy's raw call and result references.
-                                if (profileAllocations) deliveryObserver?.mockClear();
-                            }
-                        };
-                        if (profileAllocations) deliveryObserver?.mockClear();
-                        const { result, elapsedMs } = profileAllocations
-                            ? await sampleAccountingColdRead(readCold, sample => { allocations = sample; }) : await readCold();
-                        const byKey = new Map(result.results.map(slice => [slice.key, slice]));
-                        const inventoryAccounting = byKey.get(getUsageQueryKey(inventory))?.accounting;
-                        const expected = seededTotals.get(period)!;
-                        if (inventoryAccounting?.totals.eventCount !== expected.eventCount
-                            || inventoryAccounting.totals.tokens.total !== expected.tokens) {
-                            failures.push({ view, compact, error: `period inventory did not conserve ${expected.eventCount} events and ${expected.tokens} tokens` });
-                        }
-                        const shapeCensusStarted = performance.now();
-                        const namedProjects = new Set<string>();
-                        let workPresentationMs: number | undefined;
-                        slices = input.queries.map(query => {
-                            const slice = byKey.get(getUsageQueryKey(query));
-                            const accountingStatus = slice?.sources.find(source => source.source === 'accounting');
-                            if (!slice || slice.pending || query.includeAccounting && (!slice.accounting || accountingStatus?.status === 'error')) {
-                                failures.push({ view, compact, error: accountingStatus?.errorCode ?? 'accounting slice did not settle' });
-                            }
-                            const accounting = slice?.accounting;
-                            // These fixtures have no named Projects. Other tabs use their own Work presenters.
-                            let work: ReturnType<typeof summarizeUsageWork> | undefined;
-                            if (view === 'work' && slice?.work) {
-                                const workStarted = performance.now();
-                                work = summarizeUsageWork(slice.work, slice.accounting!.contributions!, query, namedProjects);
-                                workPresentationMs = (workPresentationMs ?? 0) + (performance.now() - workStarted);
-                            }
-                            const coachFindings = slice?.coach?.findings.map(finding => ({
-                                detector: finding.detectorId,
-                                observations: finding.evidence.length,
-                                seriesPoints: finding.evidenceSeries?.map(series => series.points.length) ?? [],
-                            }));
-                            if (query.includeCoach) {
-                                // The fixture has complete measured input categories for every event.
-                                // Each reading is available to Why/Diagnostics and to the wide row's trend.
-                                const cache = coachFindings?.find(finding => finding.detector === 'cache_economics');
-                                if (cache?.observations !== expected.eventCount || cache.seriesPoints.length !== 3
-                                    || cache.seriesPoints.some(points => points !== expected.eventCount)) {
-                                    failures.push({ view, compact, error: 'Coach lost exact accounting observations or trend points' });
-                                }
-                            }
-                            return { metric: query.metric, costBasis: query.costBasis, events: accounting?.totals.eventCount,
-                                series: accounting?.series?.length,
-                                modelBuckets: accounting?.modelTimeline?.length,
-                                calendarDays: accounting?.activity?.calendarDays?.length,
-                                weekdayHourBuckets: accounting?.activity?.weekdayHourBuckets?.length,
-                                sourceCoverageRows: accounting?.coverage?.sources.length,
-                                breakdownRows: Object.values(accounting?.breakdowns ?? {}).reduce((count, entries) => count + (entries?.length ?? 0), 0),
-                                coachFindings,
-                                contributions: accounting?.contributions?.length, sourceErrors: slice?.sources.filter(source => source.status === 'error'),
-                                omissions: slice?.incomplete?.omittedSections,
-                                ...(work ? { work: { projects: work.projects.length, sessions: work.sessions.length,
-                                    branches: work.branches.length, outcomes: work.outcomes.length } } : {}),
-                            };
-                        });
-                        const shapeCensusMs = performance.now() - shapeCensusStarted;
-                        for (const query of input.queries) {
-                            const accounting = byKey.get(getUsageQueryKey(query))?.accounting;
-                            if (accounting) for (const error of verifyAccountingGroups(accounting, query)) failures.push({ view, compact, error });
-                        }
-                        if (observations.length !== 1 || observations[0]?.demand.compact !== compact) failures.push({ view, compact,
-                            error: `unexpected accounting acquisitions ${observations.length}` });
-                        if (observations.some(observation => !observation.driver || observation.driver.statements <= 0
-                            || !(observation.driver.durationMs > 0))) failures.push({ view, compact,
-                            error: 'real accounting response had no request-scoped driver timing' });
-                        if (compact && observations.some(observation => (observation.demand.detail > 0) !== needsContributionRows)) {
-                            failures.push({ view, compact, error: 'accounting transport raw-row demand differs from rendered queries' });
-                        }
-                        if (compact) {
-                            for (const error of deliveryErrors) failures.push({ view, compact, error });
-                            for (const observation of observations) {
-                                const delivery = observation.delivery;
-                                const expectedInputs = needsContributionRows ? expected.eventCount : 0;
-                                if (!delivery || delivery.groupedResults !== observation.demand.queries || delivery.exactInputs !== expectedInputs
-                                    || observation.bytes > delivery.catalogBytes + delivery.groupedBytes + delivery.detailBytes) {
-                                    failures.push({ view, compact, error: 'accounting wire exceeded the admitted grouped and exact-input byte envelope' });
-                                }
-                            }
-                        }
-                        const wireShape = !compact ? 'legacy contributions' : needsContributionRows ? 'exact detail' : 'grouped summary';
-                        console.info(JSON.stringify({ kind: 'usage-accounting-phases', view, period, costBasis, compact, metrics, bodyMode, allocations,
-                            elapsedMs, projectMs, projects, workPresentationMs, shapeCensusMs, observations, slices, wireShape }));
-                        observedCold = true;
-                        if (compact) {
-                            let previous = result;
-                            let previousBatchKey = plan.batchKey;
-                            for (const { metric, plans: configured } of presentationPlans) {
-                                const presentation = configured.get(view);
-                                if (!presentation?.input) throw new Error(`Usage ${view} ${metric} presentation has no query plan`);
-                                // Keep the same Account Resource and cost basis through the toolbar rebinds.
-                                const before = observations.length;
-                                const presentationStarted = performance.now();
-                                if (presentation.batchKey !== previousBatchKey) {
-                                    previous = await readUiUsageQueryBatch(context, presentation.input, undefined, previous);
-                                    previousBatchKey = presentation.batchKey;
-                                }
-                                await settleTransport();
-                                const accountingRequests = observations.length - before;
-                                const delivered = new Map(previous.results.map(slice => [slice.key, slice]));
-                                const keys = new Set([...presentation.widgets.values()].flatMap(row =>
-                                    row.key && row.query?.metric === metric && row.query.includeAccounting ? [row.key] : []));
-                                const projectedAmounts = [...keys].map(key => {
-                                    const slice = delivered.get(key);
-                                    if (!slice || slice.pending || slice.requestedQuery.metric !== metric || !slice.accounting) {
-                                        failures.push({ view, compact, error: `${metric} widget accounting slice did not settle` });
-                                        return null;
-                                    }
-                                    return metric === 'cost' ? resolveEffectiveUsageCostUsd(slice.accounting.totals.cost, costBasis)
-                                        : slice.accounting.totals.tokens.total;
+            for (const { id: view, plan, inventory } of plans) {
+                const observations: RequestObservation[] = [];
+                const { context, deliveryErrors, readBatch, settleTransport, retire } = makeContext(origin, credentials, scope, observations, eventTimes,
+                    { coalesceBody, profileAllocations });
+                const input = plan.input!;
+                let projectMs = 0;
+                let projects = 0;
+                let pendingProjection: Promise<void> | undefined;
+                let latestProjection: (() => void) | undefined;
+                const metrics = [...new Set(input.queries.map(query => `${query.metric}/${query.costBasis}`))];
+                const needsContributionRows = input.queries.some(query => query.includeAccounting && usageQueryNeedsContributionRows(query));
+                let slices: unknown;
+                let observedCold = false;
+                let allocations: AccountingAllocationSample | undefined;
+                let started = performance.now();
+                try {
+                    const readCold = async () => {
+                        started = performance.now();
+                        try {
+                            const result = await readUiUsageQueryBatch(context, input, undefined, undefined, { onProgress(reproject) {
+                                // Queue the latest progress projection and time its actual call.
+                                latestProjection = () => {
+                                    const projectionStarted = performance.now();
+                                    reproject(undefined);
+                                    projectMs += performance.now() - projectionStarted;
+                                    projects++;
+                                };
+                                return pendingProjection ??= Promise.resolve().then(() => {
+                                    pendingProjection = undefined;
+                                    latestProjection?.();
+                                    latestProjection = undefined;
                                 });
-                                console.info(JSON.stringify({ kind: 'usage-accounting-metric-switch', view, period, costBasis, metric, bodyMode,
-                                    elapsedMs: performance.now() - presentationStarted, accountingRequests, projectedAmounts,
-                                    observations: observations.slice(before) }));
-                                const expectedAmount = metric === 'cost' && inventoryAccounting
-                                    ? resolveEffectiveUsageCostUsd(inventoryAccounting.totals.cost, costBasis) : expected.tokens;
-                                if (accountingRequests !== 0 || view === 'overview' && !projectedAmounts.length
-                                    || projectedAmounts.some(amount => expectedAmount == null || expectedAmount <= 0 || amount !== expectedAmount)) {
-                                    failures.push({ view, compact, error: `${metric} presentation failed exact accounting reuse or amount` });
-                                }
+                            } });
+                            return { result, elapsedMs: performance.now() - started };
+                        } finally {
+                            await settleTransport();
+                            // Counts already live in deliveryScope; drop the spy's raw call and result references.
+                            if (profileAllocations) deliveryObserver?.mockClear();
+                        }
+                    };
+                    if (profileAllocations) deliveryObserver?.mockClear();
+                    const { result, elapsedMs } = profileAllocations
+                        ? await sampleAccountingColdRead(readCold, sample => { allocations = sample; }) : await readCold();
+                    const byKey = new Map(result.results.map(slice => [slice.key, slice]));
+                    const inventoryAccounting = byKey.get(getUsageQueryKey(inventory))?.accounting;
+                    const expected = seededTotals.get(period)!;
+                    if (inventoryAccounting?.totals.eventCount !== expected.eventCount
+                        || inventoryAccounting.totals.tokens.total !== expected.tokens) {
+                        failures.push({ view, error: `period inventory did not conserve ${expected.eventCount} events and ${expected.tokens} tokens` });
+                    }
+                    const shapeCensusStarted = performance.now();
+                    const namedProjects = new Set<string>();
+                    let workPresentationMs: number | undefined;
+                    slices = input.queries.map(query => {
+                        const slice = byKey.get(getUsageQueryKey(query));
+                        const accountingStatus = slice?.sources.find(source => source.source === 'accounting');
+                        if (!slice || query.includeAccounting && (!slice.accounting || accountingStatus?.status !== 'available')) {
+                            failures.push({ view, error: accountingStatus?.errorCode ?? 'accounting slice did not settle' });
+                        } else if (!query.includeAccounting && slice.accounting) {
+                            failures.push({ view, error: 'non-accounting widget received accounting' });
+                        }
+                        const accounting = slice?.accounting;
+                        // These fixtures have no named Projects. Other tabs use their own Work presenters.
+                        let work: ReturnType<typeof summarizeUsageWork> | undefined;
+                        if (view === 'work' && slice?.work) {
+                            const workStarted = performance.now();
+                            work = summarizeUsageWork(slice.work, slice.accounting!.contributions!, query, namedProjects);
+                            workPresentationMs = (workPresentationMs ?? 0) + (performance.now() - workStarted);
+                        }
+                        const coachFindings = slice?.coach?.findings.map(finding => ({
+                            detector: finding.detectorId,
+                            observations: finding.evidence.length,
+                            seriesPoints: finding.evidenceSeries?.map(series => series.points.length) ?? [],
+                        }));
+                        if (query.includeCoach) {
+                            // The fixture has complete measured input categories for every event.
+                            // Each reading is available to Why/Diagnostics and to the wide row's trend.
+                            const cache = coachFindings?.find(finding => finding.detector === 'cache_economics');
+                            if (cache?.observations !== expected.eventCount || cache.seriesPoints.length !== 3
+                                || cache.seriesPoints.some(points => points !== expected.eventCount)) {
+                                failures.push({ view, error: 'Coach lost exact accounting observations or trend points' });
                             }
                         }
-                    } catch (error) {
-                        const reason = error instanceof Error ? error.message : String(error);
-                        const elapsedMs = performance.now() - started;
-                        await settleTransport();
-                        failures.push({ view, compact, error: reason });
-                        if (!observedCold) console.info(JSON.stringify({ kind: 'usage-accounting-phases', view, period, costBasis, compact, metrics, bodyMode, allocations,
-                            elapsedMs, projectMs, projects, observations, slices, error: reason }));
-                    } finally {
-                        if (compact && view === 'sources') sqliteProbe = readBatch();
-                        retire();
+                        return { metric: query.metric, costBasis: query.costBasis, events: accounting?.totals.eventCount,
+                            series: accounting?.series?.length,
+                            modelBuckets: accounting?.modelTimeline?.length,
+                            calendarDays: accounting?.activity?.calendarDays?.length,
+                            weekdayHourBuckets: accounting?.activity?.weekdayHourBuckets?.length,
+                            sourceCoverageRows: accounting?.coverage?.sources.length,
+                            breakdownRows: Object.values(accounting?.breakdowns ?? {}).reduce((count, entries) => count + (entries?.length ?? 0), 0),
+                            coachFindings,
+                            contributions: accounting?.contributions?.length, sourceErrors: slice?.sources.filter(source => source.status === 'error'),
+                            accountingStatus: accountingStatus?.status, omissions: slice?.incomplete?.omittedSections,
+                            ...(work ? { work: { projects: work.projects.length, sessions: work.sessions.length,
+                                branches: work.branches.length, outcomes: work.outcomes.length } } : {}),
+                        };
+                    });
+                    const shapeCensusMs = performance.now() - shapeCensusStarted;
+                    for (const query of input.queries) {
+                        const accounting = byKey.get(getUsageQueryKey(query))?.accounting;
+                        if (accounting) for (const error of verifyAccountingGroups(accounting, query)) failures.push({ view, error });
                     }
+                    if (observations.length !== 1 || !observations[0]?.demand.compact) failures.push({ view,
+                        error: `unexpected accounting acquisitions ${observations.length}` });
+                    if (observations.some(observation => !observation.driver || observation.driver.statements <= 0
+                        || !(observation.driver.durationMs > 0))) failures.push({ view,
+                        error: 'real accounting response had no request-scoped driver timing' });
+                    if (observations.some(observation => (observation.demand.detail > 0) !== needsContributionRows)) {
+                        failures.push({ view, error: 'accounting transport raw-row demand differs from rendered queries' });
+                    }
+                    for (const error of deliveryErrors) failures.push({ view, error });
+                    for (const observation of observations) {
+                        const delivery = observation.delivery;
+                        const expectedInputs = needsContributionRows ? expected.eventCount : 0;
+                        if (!delivery || delivery.groupedResults !== observation.demand.queries || delivery.exactInputs !== expectedInputs
+                            || observation.bytes > delivery.catalogBytes + delivery.groupedBytes + delivery.detailBytes) {
+                            failures.push({ view, error: 'accounting wire exceeded the admitted grouped and exact-input byte envelope' });
+                        }
+                    }
+                    const wireShape = needsContributionRows ? 'exact detail' : 'grouped summary';
+                    console.info(JSON.stringify({ kind: 'usage-accounting-phases', view, period, costBasis, compact: observations[0]?.demand.compact, metrics, bodyMode, allocations,
+                        elapsedMs, projectMs, projects, workPresentationMs, shapeCensusMs, observations, slices, wireShape }));
+                    observedCold = true;
+                    let previous = result;
+                    let previousBatchKey = plan.batchKey;
+                    for (const { metric, plans: configured } of presentationPlans) {
+                        const presentation = configured.get(view);
+                        if (!presentation?.input) throw new Error(`Usage ${view} ${metric} presentation has no query plan`);
+                        // Keep the same Account Resource and cost basis through the toolbar rebinds.
+                        const before = observations.length;
+                        const presentationStarted = performance.now();
+                        if (presentation.batchKey !== previousBatchKey) {
+                            previous = await readUiUsageQueryBatch(context, presentation.input, undefined, previous);
+                            previousBatchKey = presentation.batchKey;
+                        }
+                        await settleTransport();
+                        const accountingRequests = observations.length - before;
+                        const delivered = new Map(previous.results.map(slice => [slice.key, slice]));
+                        const keys = new Set([...presentation.widgets.values()].flatMap(row =>
+                            row.key && row.query?.metric === metric && row.query.includeAccounting ? [row.key] : []));
+                        const projectedAmounts = [...keys].map(key => {
+                            const slice = delivered.get(key);
+                            if (!slice?.accounting || slice.requestedQuery.metric !== metric
+                                || slice.sources.find(source => source.source === 'accounting')?.status !== 'available') {
+                                failures.push({ view, error: `${metric} widget accounting slice did not settle` });
+                                return null;
+                            }
+                            return metric === 'cost' ? resolveEffectiveUsageCostUsd(slice.accounting.totals.cost, costBasis)
+                                : slice.accounting.totals.tokens.total;
+                        });
+                        console.info(JSON.stringify({ kind: 'usage-accounting-metric-switch', view, period, costBasis, metric, bodyMode,
+                            elapsedMs: performance.now() - presentationStarted, accountingRequests, projectedAmounts,
+                            observations: observations.slice(before) }));
+                        const expectedAmount = metric === 'cost' && inventoryAccounting
+                            ? resolveEffectiveUsageCostUsd(inventoryAccounting.totals.cost, costBasis) : expected.tokens;
+                        // The Cost sky colours each day by its leading agent; the Tokens sky does not.
+                        // The new daily engine timeline is the only acquisition on that switch.
+                        const reads = observations.slice(before);
+                        const needsSkyTimeline = view === 'how-you-work' && metric === 'cost';
+                        const reusesAccounting = needsSkyTimeline
+                            ? reads.length === 1 && reads[0]?.demand.queries === 1 && reads[0].demand.detail === 0
+                            : reads.length === 0;
+                        if (!reusesAccounting || view === 'overview' && !projectedAmounts.length
+                            || projectedAmounts.some(amount => expectedAmount == null || expectedAmount <= 0 || amount !== expectedAmount)) {
+                            failures.push({ view, error: `${metric} presentation failed exact accounting reuse or amount` });
+                        }
+                    }
+                } catch (error) {
+                    const reason = error instanceof Error ? error.message : String(error);
+                    const elapsedMs = performance.now() - started;
+                    await settleTransport();
+                    failures.push({ view, error: reason });
+                    if (!observedCold) console.info(JSON.stringify({ kind: 'usage-accounting-phases', view, period, costBasis, compact: observations[0]?.demand.compact, metrics, bodyMode, allocations,
+                        elapsedMs, projectMs, projects, observations, slices, error: reason }));
+                } finally {
+                    if (view === 'sources') sqliteProbe = readBatch();
+                    retire();
                 }
             }
-            if (profileLegacy && plans.some(plan => plan.id === 'sources')) {
+            if (inspectSqlite && plans.some(plan => plan.id === 'sources')) {
                 expect(sqliteProbe).toBeDefined();
                 await observeSqliteRead(accountId, sqliteProbe!);
             }
         } finally {
             clock.mockRestore();
-            resetServerFeaturesClientForTests();
         }
         console.info(JSON.stringify({ kind: 'usage-accounting-contract-failures', period, costBasis, failures }));
         expect(failures).toEqual([]);
@@ -764,7 +769,6 @@ describe('Usage RIG accounting phase census', () => {
         const clock = vi.spyOn(Date, 'now').mockReturnValue(USAGE_RIG_NOW + 1);
         try {
             const { scope, credentials } = await openAccount(origin, account.id);
-            selectTransport(scope.serverId, true);
             const input = buildUsageRigPresetPlans(scope, '7days').find(candidate => candidate.id === 'work')?.plan.input;
             if (!input) throw new Error('Work preset has no Usage query plan');
             const observations: RequestObservation[] = [];
@@ -788,7 +792,6 @@ describe('Usage RIG accounting phase census', () => {
             } finally { retire(); }
         } finally {
             clock.mockRestore();
-            resetServerFeaturesClientForTests();
         }
     }, 60_000);
 });
