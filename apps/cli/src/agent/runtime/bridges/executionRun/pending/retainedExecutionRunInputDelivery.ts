@@ -19,6 +19,7 @@ import {
     isSessionProviderInputOutcomeTerminal,
     type SessionProviderInputOutcome,
 } from '@happier-dev/agent-session-host/providerInputOutcome';
+import { readRuntimeTurnFailureAlreadySurfacedEvent } from '@happier-dev/agent-session-host/runtimeTurnOperations';
 import { readAdmittedSessionMediaInputForDispatchV1 } from '@/session/services/admitSessionStructuredInputV1';
 import { resolveStructuredInputProviderDispatchContext } from '@/agent/runtime/turns/resolveStructuredInputProviderContext';
 import { projectExecutionRunWorkflowInputAcceptance, projectExecutionRunWorkflowTurnStart } from '../executionRunWorkflowObservation';
@@ -413,14 +414,17 @@ export function createRetainedExecutionRunInputDelivery(
         if (providerAction === 'interrupt_and_send') {
             try {
                 interruptedTurnId = turnObservation.readActiveTurnId();
+                const incumbentTurnId = interruptedTurnId ?? controller.lastInputTurn?.turnId;
                 await controller.backend.cancel(runtimeId);
                 // The native acknowledgement precedes the incumbent turn's terminal event.
                 try {
                     await controller.backend.waitForTurnCompletion?.();
                 } catch (error) {
-                    // A turn that ended on a refused tool leaves the conversation ready.
-                    if (!readExecutionRunRefusedTool(error)
-                        && (!(error instanceof ExecutionRunTurnCancelledError) || !options.prepareNextBoundedTurn)) throw error;
+                    // This is the incumbent turn's result, after the provider accepted Stop.
+                    const failedTurn = readRuntimeTurnFailureAlreadySurfacedEvent(error);
+                    const incumbentFailed = failedTurn && failedTurn.turnId === incumbentTurnId;
+                    if (!incumbentFailed && !readExecutionRunRefusedTool(error)
+                        && !(error instanceof ExecutionRunTurnCancelledError)) throw error;
                 }
                 await controller.pendingHostBarrier;
             } catch (cause) {
