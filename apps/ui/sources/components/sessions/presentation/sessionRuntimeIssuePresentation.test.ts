@@ -25,6 +25,17 @@ import { resolveActionExecutionErrorMessage } from '@/sync/ops/actions/resolveAc
 
 const KNOWN_CODE = 'native_agent_privileged_effect_authority_unavailable';
 
+it.each([
+    { exitCode: 23, signal: null, observed: '23' },
+    { exitCode: null, signal: 15, observed: '15' },
+])('shows the observed process outcome in a reloaded Plan result ($observed)', ({ observed, ...outcome }) => {
+    const error = {
+        code: 'project_setup_step_failed',
+        finiteCommandFailure: { kind: 'finiteCommand', phase: 'setup', step: 0, ...outcome },
+    } as const;
+    expect(presentExecutionRunResultFailure({ status: 'failed', error })).toContain(observed);
+});
+
 it.each(['claude_billing_error', 'pi_provider_session_error'])('says that the provider wants credit for an HTTP 402 of %s', async (code) => {
     await useLanguage('en');
     const presented = presentSessionRuntimeIssue({ v: 1, scope: 'primary_session', status: 'failed', code, source: 'agent_session_error', occurredAt: 1,

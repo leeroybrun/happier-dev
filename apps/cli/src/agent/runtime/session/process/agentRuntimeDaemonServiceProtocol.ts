@@ -12,6 +12,7 @@ import { AgentSessionConnectedAccountIdentityObservedEventV1Schema } from '@happ
 import { MachineReachV1Schema, SessionAgentSpawnPolicyV1StrictSchema } from '@happier-dev/protocol/account/settings/sessionAgentSpawnPolicyV1';
 import { SessionAgentStartAllowListsV1StrictSchema } from '@happier-dev/protocol/account/settings/sessionAgentStartAllowListsV1';
 import { RUNNER_EXECUTION_RUN_SNAPSHOT_OPERATIONS, RUNNER_EXECUTION_RUN_SNAPSHOT_RESULTS } from './executionRunSnapshotProtocol';
+import { FiniteCommandFailureDetailsV1Schema } from '@happier-dev/protocol/actions/operations/finiteCommandFailureV1';
 import { ActionIdSchema } from '@happier-dev/protocol/actions/actionIds';
 import { ReviewCommentPrincipalHeaderV1Schema } from '@happier-dev/protocol/reviews/comments/actions';
 import { ManagedExecutableRefSchema } from '@happier-dev/protocol/plugins/contributions/agentAcpTransport';
@@ -794,6 +795,7 @@ function createFailureResponseSchema() {
       retryable: z.optional(z.boolean()),
       failureCause: z.optional(asHostProtocolZod(ActionFailureCauseV1Schema)),
       providerError: z.optional(asHostProtocolZod(ProviderErrorV1Schema)),
+      finiteCommandFailure: z.optional(asHostProtocolZod(FiniteCommandFailureDetailsV1Schema)),
     }),
   });
 }

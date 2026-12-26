@@ -1,4 +1,5 @@
 import { createManagedProviderAuthorityError, readManagedProviderAuthorityRefusalSite } from './managedProviderAuthorityError';
+import { readFiniteCommandFailureDetailsV1 } from '@happier-dev/protocol/actions/operations/finiteCommandFailureV1';
 import { projectActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { readTeamCredentialRefusal } from '@/agent/runtime/bridges/executionRun/errors';
 import { ProviderErrorV1Schema } from '@happier-dev/protocol/providers/errors';
@@ -124,6 +125,7 @@ export function projectRunnerDaemonPluginServicesFailure(
         && /^[a-z][a-z0-9_]{0,127}$/u.test(candidateCode)
         ? candidateCode
         : RUNNER_PLUGIN_SERVICES_UNTYPED_FAILURE_CODE;
+    const finiteCommandFailure = readFiniteCommandFailureDetailsV1(code, rawDetails);
     const retainedCause = RunnerDaemonPluginServicesPreparationCauseV1Schema.safeParse(details?.cause);
     const providerError = pluginError && !options?.preserveProviderError
         ? undefined
@@ -153,6 +155,7 @@ export function projectRunnerDaemonPluginServicesFailure(
         failureCause: teamRefusal && !('kind' in actionCause) ? { ...actionCause, nativeErrorReason: teamRefusal.reason } : actionCause,
         ...(retryable === undefined ? {} : { retryable }),
         ...(options?.preserveProviderError && providerError ? { providerError } : {}),
+        ...(finiteCommandFailure ? { finiteCommandFailure } : {}),
     };
 }
 

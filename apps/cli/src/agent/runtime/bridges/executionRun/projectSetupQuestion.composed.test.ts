@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { PluginError } from '@happier-dev/plugin-sdk';
+import { ExecutionRunPublicStateSchema } from '@happier-dev/protocol/execution/runs/responseSchemas';
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -30,6 +32,32 @@ function heldSetup() {
 }
 
 describe("a Session's background Run whose setup question is open in the daemon", () => {
+  it.each([
+    { exitCode: 23, signal: null },
+    { exitCode: null, signal: 15 },
+  ])('keeps the daemon Setup failure on a later Run read (%j)', async outcome => {
+    const details = { kind: 'finiteCommand', phase: 'setup', step: 0, ...outcome };
+    await withAdmittedSessionRun({ directOwner: true, projectSetup: {
+      watchQuestion: createRunSetupQuestion().watch,
+      async prepare() {
+        // The native Setup owner has already settled the process in the daemon.
+        throw new PluginError({ code: 'project_setup_step_failed', message: 'Setup failed', details });
+      },
+    }, run: async fixture => {
+      const openAgent = fixture.nativeOpen.getMockImplementation()!;
+      fixture.nativeOpen.mockImplementation(async (request, context) => {
+        const launch = await authorizeResolvedAgentNativeExecLaunchForHost(context.services.exec,
+          { command: process.execPath, args: ['--version'], cwd: fixture.directory, env: {} }, undefined, undefined, 'exec');
+        await launch.release();
+        return await openAgent(request, context);
+      });
+      const { runId } = await fixture.start();
+      await expect.poll(() => fixture.bridge!.getPublic(runId)?.status).toBe('failed');
+      const reopened = ExecutionRunPublicStateSchema.parse(fixture.bridge!.getPublic(runId));
+      expect(reopened.error).toMatchObject({ code: 'project_setup_step_failed', finiteCommandFailure: details });
+    } });
+  });
+
   it.each(['answered', 'stopped', 'daemon restarted'] as const)('says so until it is %s', async ending => {
     const setup = heldSetup();
     const published: ExecutionRunPublicState[] = [];

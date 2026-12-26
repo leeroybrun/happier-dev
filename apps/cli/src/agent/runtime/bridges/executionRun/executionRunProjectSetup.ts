@@ -93,7 +93,11 @@ export function projectExecutionRunSetupBase(run: Pick<ExecutionRunState, 'runId
   return { version: 1, operationId: run.runId, actionId: 'execution.run.start', state, scope,
     title: 'Start execution run', createdAt: run.startedAtMs, startedAt: run.startedAtMs,
     ...(state === 'running' ? {} : { settledAt: run.finishedAtMs ?? run.startedAtMs }),
-    ...(run.error ? { error: { errorCode: run.error.code, error: run.error.message ?? run.error.code } } : {}),
+    ...(run.error ? { error: {
+      errorCode: run.error.code,
+      error: run.error.message ?? run.error.code,
+      ...(run.error.finiteCommandFailure ? { details: run.error.finiteCommandFailure } : {}),
+    } } : {}),
     cancellation: 'supported' };
 }
 

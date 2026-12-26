@@ -786,7 +786,7 @@ export async function dispatchCurrentRunnerDaemonPluginService(
     && response.error.code
       !== NATIVE_AGENT_SESSION_EFFECT_OUTCOME_UNKNOWN_CODE
   ) {
-    const { cause, providerError } = response.error;
+    const { cause, providerError, finiteCommandFailure } = response.error;
     // As in the daemon and on Home, a plugin's HTTP request fails untyped when it got no answer.
     if (response.error.code === RUNNER_PLUGIN_SERVICES_UNTYPED_FAILURE_CODE && input.operation.kind === 'plugin_fetch.request_v1') {
       throw Object.assign(new Error(response.error.message), { code: cause?.code ?? response.error.code,
@@ -796,7 +796,7 @@ export async function dispatchCurrentRunnerDaemonPluginService(
       code: response.error.code,
       message: response.error.message,
       ...(response.error.retryable === undefined ? {} : { retryable: response.error.retryable }),
-      ...(cause || providerError ? { details: {
+      ...(finiteCommandFailure || cause || providerError ? { details: finiteCommandFailure ?? {
         ...(cause ? { cause } : {}),
         ...(providerError ? { providerError } : {}),
       } } : {}),

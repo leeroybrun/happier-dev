@@ -4,6 +4,7 @@ import { SessionUsageLimitRecoveryV1Schema } from '../../sessions/state/valueSch
 import { ExternalActionRequesterInvocationBaseV1Schema as ExternalActionRequesterInvocationV1Schema } from '../../sessions/creation/externalActionRequesterInvocationBaseV1.js';
 import { FOREIGN_PAGE_REFUSAL_CAUSE } from '../../actions/executor/foreignPageActionIds.js';
 import { ApprovalProfileIdV1Schema } from '../../actions/approvalProfileIdV1.js';
+import { FiniteCommandFailureDetailsV1Schema } from '../../actions/operations/finiteCommandFailureV1.js';
 import { ActionFailureCauseV1Schema } from '../../actions/actionExecutionResult.js';
 import { ExecutionRunPreparedInstructionsForSchema } from './runPrimitives.js';
 import { ExecutionRunAttentionKindSchema, ExecutionRunPermissionRequestIdentitySchema } from './runPrimitives.js';
@@ -281,6 +282,7 @@ export const ExecutionRunErrorSchema: z.ZodMiniObject<{
     providerError: z.ZodMiniOptional<typeof ProviderErrorV1Schema>;
     failureCause: z.ZodMiniOptional<typeof ActionFailureCauseV1Schema>;
     refusedTool: z.ZodMiniOptional<typeof ExecutionRunRefusedToolSchema>;
+    finiteCommandFailure: z.ZodMiniOptional<typeof FiniteCommandFailureDetailsV1Schema>;
 }, z.core.$loose> = lazyZodSchema(() => z.looseObject({
   code: z.string().check(z.minLength(1)),
   message: z.optional(z.string()),
@@ -292,6 +294,7 @@ export const ExecutionRunErrorSchema: z.ZodMiniObject<{
   providerError: z.optional(ProviderErrorV1Schema),
   failureCause: z.optional(ActionFailureCauseV1Schema),
   refusedTool: z.optional(ExecutionRunRefusedToolSchema),
+  finiteCommandFailure: z.optional(FiniteCommandFailureDetailsV1Schema),
 }));
 export type ExecutionRunError = z.infer<typeof ExecutionRunErrorSchema>;
 

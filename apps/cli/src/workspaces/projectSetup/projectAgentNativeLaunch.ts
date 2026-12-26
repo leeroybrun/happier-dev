@@ -12,6 +12,7 @@ import { workspaceAddressFromRefV1 } from '@happier-dev/protocol/workspaces/work
 import type { WorkspaceRefV1 } from '@happier-dev/protocol/workspaces/workspaceRefV1';
 import { projectNativeJsonValueForTransport } from '@happier-dev/protocol/json/strictJsonValue';
 import { ProjectSetupConsentFailureDetailsV1Schema } from '@happier-dev/protocol/actions/projectActionFamily';
+import { readFiniteCommandFailureDetailsV1 } from '@happier-dev/protocol/actions/operations/finiteCommandFailureV1';
 import { validatePath } from '@/rpc/handlers/pathSecurity';
 import { confineWorkspaceTargetPath } from '@/rpc/handlers/fileSystem/accessPolicy/filesystemPathAuthorization';
 import { createProjectDotenvPreparation, type ProjectDotenvPreparation } from './projectDotenv';
@@ -261,7 +262,7 @@ export function createProjectAgentNativeLaunchOwner(input: Readonly<{
                 if (!result.ok) {
                     const outcome = prepared.outcome;
                     return fail(result.errorCode, outcome.kind === 'pendingApproval' && result.errorCode === outcome.code
-                        ? pending(outcome) : undefined);
+                        ? pending(outcome) : readFiniteCommandFailureDetailsV1(result.errorCode, result.details));
                 }
                 if (result.result && typeof result.result === 'object' && 'kind' in result.result && result.result.kind === 'not_accepted') {
                     return fail('project_worker_not_accepted');

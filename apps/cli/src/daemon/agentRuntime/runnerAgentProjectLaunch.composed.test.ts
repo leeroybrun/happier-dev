@@ -1125,7 +1125,8 @@ it('keeps autostart services stopped when cold Agent setup fails', async () => {
   void launching.catch(() => {});
   await expect.poll(() => h.spawned.length).toBe(1);
   h.spawned[0]!.exit(1);
-  await expect(launching).rejects.toMatchObject({ code: 'project_setup_step_failed' });
+  await expect(launching).rejects.toMatchObject({ code: 'project_setup_step_failed',
+    details: { kind: 'finiteCommand', phase: 'setup', step: 0, exitCode: 1, signal: 0 } });
   expect(h.autostarts).toEqual([]);
   expect(h.admission.dependencies()).toEqual([]);
 });

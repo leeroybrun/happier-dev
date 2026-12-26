@@ -24,6 +24,7 @@ import axios from 'axios';
 import { normalizeConnectedServiceUxDiagnosticV1, readConnectedServiceUxDiagnosticFromError } from '@happier-dev/protocol/connect/connectedServiceUxDiagnostics';
 import { withActionFailureCauseDiagnostic } from '@happier-dev/protocol/actions/executor/actionFailureDiagnostic';
 import { ActionFailureCauseV1Schema, projectActionFailureCauseV1, readActionFailureCauseV1, type ActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
+import { readFiniteCommandFailureDetailsV1 } from '@happier-dev/protocol/actions/operations/finiteCommandFailureV1';
 import { AcpCatalogUnavailableError } from '@happier-dev/protocol/acp/catalog/catalogRowsV1';
 import { isPluginError } from '@happier-dev/protocol/plugins/errorPredicate';
 import { readPluginErrorRequestIdV1 } from '@happier-dev/cli-common/plugins/errors';
@@ -223,6 +224,10 @@ function withExecutionRunFailureRequestId(
   return cause && !('kind' in cause) && !cause.requestId && requestId ? { ...cause, requestId } : cause;
 }
 
+function readExecutionRunFiniteCommandFailure(code: string | null, error: unknown) {
+  return readFiniteCommandFailureDetailsV1(code, error && typeof error === 'object' && 'details' in error ? error.details : undefined);
+}
+
 export function projectExecutionRunError(
   error: unknown,
   context?: Readonly<{ runId: string; requestId?: string | null; inputRejected?: true }>,
@@ -264,7 +269,9 @@ export function projectExecutionRunError(
   // The Agent's own missing sign-in shares its code with a Provider's missing credential; a Session names it apart too.
   const code = ownCode === 'provider_endpoint_auth_required' && runtimeIssueV1?.source === 'auth_error'
     ? SPAWN_SESSION_ERROR_CODES.AGENT_SIGNED_OUT : ownCode;
+  const finiteCommandFailure = readExecutionRunFiniteCommandFailure(ownCode, error);
   return { code, message,
+    ...(finiteCommandFailure ? { finiteCommandFailure } : {}),
     ...(uxDiagnostic ? { uxDiagnostic } : {}),
     ...(reason ? { details: { reason } } : {}),
     ...(providerError ? { providerError } : {}),
@@ -330,11 +337,11 @@ export function sanitizeExecutionRunError(
     ? ActionFailureCauseV1Schema.safeParse(redactPluginInvocationResultData(failureCause, sanitize)).data : undefined;
   const startupDetails = readAgentStartupFailureDetails(error);
   const contextReason = readExecutionRunContextRefusalReason(error);
-  const details = safeProviderError || contextReason ? {
+  const details = readExecutionRunFiniteCommandFailure(code, error) ?? (safeProviderError || contextReason ? {
     ...startupDetails,
     ...(safeProviderError ? { providerError: safeProviderError } : {}),
     ...(contextReason ? { reason: contextReason } : {}),
-  } : startupDetails;
+  } : startupDetails);
   const teamRefusal = readTeamCredentialRefusal(error);
   const uxDiagnostic = readConnectedServiceUxDiagnosticFromError(error);
   // Redaction can invalidate a typed identifier or enum. Omit that projection

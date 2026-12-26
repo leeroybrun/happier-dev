@@ -430,7 +430,7 @@ function readExecutionRunIssueReason(presented: Parameters<typeof readUnexplaine
     return readUnexplainedTurnReason(presented, issue);
 }
 
-type ExecutionRunFailureInput = Readonly<Pick<ExecutionRunError, 'code' | 'runtimeIssueV1' | 'details' | 'refusedTool'>>;
+type ExecutionRunFailureInput = Readonly<Pick<ExecutionRunError, 'code' | 'runtimeIssueV1' | 'details' | 'refusedTool' | 'finiteCommandFailure'>>;
 
 export function presentRunTeamCredentialRejection(reason: SessionTeamCredentialBindingRejectionV1): string {
     if (reason === 'team_context_required') return t('session.startFailure.teamCredentialBinding.runTeamContextRequired');
@@ -462,6 +462,13 @@ export function presentExecutionRunFailure(error: ExecutionRunFailureInput | nul
     if (!error) return null;
     const teamCredentialFailure = presentExecutionRunTeamCredentialFailure(error);
     if (teamCredentialFailure) return { message: teamCredentialFailure, reset: null, recovery: null };
+    if (error.finiteCommandFailure) {
+        const { exitCode, signal } = error.finiteCommandFailure;
+        const outcome = signal
+            ? `${t('approvals.failureTechnicalLabels.signal')} ${signal}`
+            : exitCode === null ? null : t('localServices.actions.failure.exitCode', { code: String(exitCode) });
+        if (outcome) return { message: `${t('projects.scripts.setup.failed')} · ${outcome}`, reset: null, recovery: null };
+    }
     if (error.refusedTool) return { reset: null, recovery: null, message: t('runs.runDetails.toolRefusedNamed', {
         tool: error.refusedTool.name, readOnly: error.refusedTool.readOnly }) };
     if (agent && error.code === EXECUTION_RUN_OWN_AGENT_UNAVAILABLE) return { reset: null, recovery: null,
@@ -490,7 +497,7 @@ export function presentExecutionRunFailureSummary(error: ExecutionRunFailureInpu
 export function presentExecutionRunFailureSummary(error: ExecutionRunFailureInput | null | undefined, agent?: string | null): ExecutionRunFailureSummary | null;
 export function presentExecutionRunFailureSummary(error: ExecutionRunFailureInput | null | undefined, agent?: string | null): ExecutionRunFailureSummary | null {
     if (!error) return null;
-    if (error.runtimeIssueV1) {
+    if (error.runtimeIssueV1 && !error.finiteCommandFailure) {
         const teamCredentialFailure = presentExecutionRunTeamCredentialFailure(error);
         if (teamCredentialFailure) return { summary: teamCredentialFailure, reset: null };
         const issue = presentSessionRuntimeIssue(error.runtimeIssueV1, { sessionRestart: 'unavailable' });
