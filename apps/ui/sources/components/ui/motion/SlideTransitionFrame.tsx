@@ -28,14 +28,20 @@ import type { SlideTransitionFrameProps } from './_types';
 
 const stylesheet = StyleSheet.create({
     container: {
-        flex: 1,
         minHeight: 0,
         position: 'relative',
         overflow: 'hidden',
     },
     layer: {
-        flex: 1,
         minHeight: 0,
+    },
+    fill: {
+        flex: 1,
+    },
+    contentSized: {
+        flexBasis: 'auto',
+        flexGrow: 1,
+        flexShrink: 1,
     },
     overlayLayer: {
         ...StyleSheet.absoluteFill,
@@ -49,8 +55,10 @@ export function SlideTransitionFrame(props: SlideTransitionFrameProps): React.Re
     const blurEnabled = props.blur !== false && !props.reducedMotion;
     const maxBlur = blurEnabled ? presetTokens.maxBlurPx : 0;
 
+    const sizing = props.contentSized ? stylesheet.contentSized : stylesheet.fill;
+
     return (
-        <View style={[stylesheet.container, props.style]} testID={props.testID}>
+        <View style={[stylesheet.container, sizing, props.style]} testID={props.testID}>
             {props.previous != null ? (
                 <SlideTransitionLayer
                     key={props.previousKey ?? 'previous'}
@@ -75,6 +83,7 @@ export function SlideTransitionFrame(props: SlideTransitionFrameProps): React.Re
                 maxBlurPx={maxBlur}
                 nativeBlurIntensityScale={presetTokens.nativeBlurIntensityScale}
                 overlay={false}
+                sizing={sizing}
                 testID={props.testID ? `${props.testID}-current-layer` : undefined}
                 blurTestID={props.testID ? `${props.testID}-current-blur` : undefined}
                 blurEnabled={blurEnabled}
@@ -109,6 +118,7 @@ type SlideTransitionLayerProps = Readonly<{
     nativeBlurIntensityScale: number;
     children: React.ReactNode;
     overlay: boolean;
+    sizing?: ViewStyle;
     blurEnabled: boolean;
     testID?: string;
     blurTestID?: string;
@@ -134,8 +144,8 @@ const SlideTransitionLayer = React.memo(function SlideTransitionLayer(props: Sli
         ? stylesheet.overlayLayer
         : stylesheet.layer;
     const animatedViewStyle = React.useMemo(
-        () => [containerStyle, layerStyle],
-        [containerStyle, layerStyle],
+        () => [containerStyle, props.sizing, layerStyle],
+        [containerStyle, props.sizing, layerStyle],
     );
 
     return (

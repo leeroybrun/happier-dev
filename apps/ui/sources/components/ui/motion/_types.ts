@@ -45,6 +45,8 @@ export type SlideTransitionFrameProps = Readonly<{
     blur?: boolean;
     /** Role controls translation distance, blur peak, and spring config the adapters use. Defaults to 'signature'. */
     preset?: SlideTransitionRole;
+    /** Size the frame and current layer from the current content. */
+    contentSized?: boolean;
     /** Optional override; defaults via `useReducedMotionPreference()` inside adapters. */
     reducedMotion?: boolean;
     style?: StyleProp<ViewStyle>;
@@ -62,6 +64,8 @@ export type SlideTransitionSwitchProps = Readonly<{
     blur?: boolean;
     /** Defaults to 'routine'. */
     preset?: SlideTransitionRole;
+    /** Size the frame and current layer from the current content. */
+    contentSized?: boolean;
     /** Optional override; defaults via `useReducedMotionPreference()`. */
     reducedMotion?: boolean;
     style?: StyleProp<ViewStyle>;

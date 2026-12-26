@@ -1746,6 +1746,7 @@ export function SelectionList(props: SelectionListProps): React.ReactElement {
             direction={direction}
             blur={false}
             preset="routine"
+            contentSized={useContentSizedFrame}
             testID={selectionListTestId(resolvedTestId, 'transition')}
         >
             {body}

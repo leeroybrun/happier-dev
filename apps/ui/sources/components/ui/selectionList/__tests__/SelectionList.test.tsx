@@ -417,6 +417,25 @@ describe('SelectionList (orchestrator)', () => {
         }
     });
 
+    it('lets the transition and its in-flow layer size to the results within a content-height cap', async () => {
+        const { SelectionList } = await import('../SelectionList');
+        const screen = await renderScreen(
+            <SelectionList {...defaultProps({
+                disableTransitions: false,
+                heightBehavior: 'stabilizedContentHeight',
+                maxHeight: 320,
+            })} />,
+        );
+
+        for (const id of ['sl:transition', 'sl:transition-current-layer']) {
+            const frame = screen.findByTestId(id);
+            expect(flattenStyle(frame.props.style)).toMatchObject({
+                flexBasis: 'auto',
+                flexShrink: 1,
+            });
+        }
+    });
+
     it('does not render the footer when keyboardHintsEnabled is false', async () => {
         const { SelectionList } = await import('../SelectionList');
         const screen = await renderScreen(

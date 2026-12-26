@@ -210,6 +210,7 @@ export function SlideTransitionSwitch(props: SlideTransitionSwitchProps): React.
             blur={resolvedBlur}
             preset={resolvedPreset}
             reducedMotion={effectiveReducedMotion}
+            contentSized={props.contentSized}
             style={containerStyle}
             testID={props.testID}
         />
