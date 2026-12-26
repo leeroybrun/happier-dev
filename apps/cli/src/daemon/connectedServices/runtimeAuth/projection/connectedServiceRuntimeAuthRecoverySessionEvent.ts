@@ -1,6 +1,7 @@
 import type { ConnectedServiceRuntimeFailureClassification } from '../types';
 import type { ConnectedServiceRuntimeAuthFailureDaemonReport } from '../reportConnectedServiceRuntimeAuthFailureToDaemon';
 import {
+  buildRuntimeAuthRecoveryScheduledUxDiagnostic,
   buildRuntimeAuthRecoveryTranscriptEvent,
   type ConnectedServiceRuntimeAuthRecoveryProjection,
   type ConnectedServiceRuntimeAuthRecoveryTranscriptEventV1,
@@ -40,7 +41,11 @@ export function projectConnectedServiceRuntimeAuthRecoveryReport(input: Readonly
   }
 
   const localTranscriptEvent = !hasDaemonTranscriptEvent && input.report.statusCode === 'temporary_retry_armed' && input.classification
-    ? buildRuntimeAuthRecoveryTranscriptEvent({ status: 'retry_scheduled', classification: input.classification })
+    ? buildRuntimeAuthRecoveryTranscriptEvent({
+      status: 'retry_scheduled',
+      classification: input.classification,
+      uxDiagnostic: buildRuntimeAuthRecoveryScheduledUxDiagnostic({ classification: input.classification }),
+    })
     : null;
   const requiresFallback = Boolean(statusMessage) && !typedProjectionCommitted && !hasDaemonTranscriptEvent && !localTranscriptEvent;
   if (statusMessage && requiresFallback && input.sendGenericStatusMessage) {

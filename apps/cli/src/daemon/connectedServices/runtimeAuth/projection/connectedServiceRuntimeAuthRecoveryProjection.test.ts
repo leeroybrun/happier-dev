@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { TranscriptRawAgentEventV1Schema } from '@happier-dev/protocol/sessions/messages/transcriptRawRecordV1';
 
 import {
   buildRuntimeAuthRecoveryAttemptTransitionLocalId,
@@ -34,16 +35,15 @@ describe('connected service runtime auth recovery projection', () => {
     const projection = normalizeConnectedServiceRuntimeAuthRecoveryProjection({ report, statusNote });
     const result = projectConnectedServiceRuntimeAuthRecoveryReport({
       report: { handled: true, report, projection, statusCode: statusNote?.code ?? null, statusMessage: statusNote?.message ?? null },
-      classification: { ...classification, kind: 'rate_limit' },
+      classification: { ...classification, kind: 'rate_limit', serviceId: 'happier.agent.claude/claude-subscription' },
     });
 
-    expect(result).toMatchObject({
-      requiresFallback: false,
-      localTranscriptEvent: {
-        type: 'connected-service-runtime-auth-recovery',
-        status: 'retry_scheduled',
-        profileId: 'primary',
-      },
+    expect(result.requiresFallback).toBe(false);
+    expect(TranscriptRawAgentEventV1Schema.parse(result.localTranscriptEvent)).toMatchObject({
+      type: 'connected-service-runtime-auth-recovery',
+      status: 'retry_scheduled',
+      serviceId: 'happier.agent.claude/claude-subscription',
+      profileId: 'primary',
     });
   });
 
