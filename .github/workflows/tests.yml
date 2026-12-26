@@ -2684,6 +2684,20 @@ jobs:
           src/daemon/browser/automation/adapters/controlBridge.native.composed.test.ts
           src/daemon/browser/context/cdp/sourcePrivacy.test.ts
 
+      - name: Run disposable Docker CLI contracts
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        env:
+          HAPPIER_TEST_PRIVATE_SERVICE_CONTAINER_BRIDGE: "1"
+        run: |
+          docker pull busybox:1.37
+          docker_executable="$(command -v docker)"
+          export HAPPIER_TEST_PRIVATE_SERVICE_DOCKER_EXECUTABLE="$docker_executable"
+          export HAPPIER_TEST_RESTORE_VOLUMES_DOCKER_EXECUTABLE="$docker_executable"
+          pnpm --dir apps/cli exec vitest run --config vitest.config.ts \
+            src/daemon/local/services/launch/nativeComposeVolumes.docker.test.ts \
+            src/deployments/targets/ownServer/privateServiceContainerBridge.docker.test.ts \
+            src/deployments/targets/ownServer/privateServiceLocalNetwork.docker.test.ts
+
       - name: Run integration tests
         if: ${{ !cancelled() }}
         # It needs about ten minutes; one once stood still until the six-hour limit, and the log was lost with it.
