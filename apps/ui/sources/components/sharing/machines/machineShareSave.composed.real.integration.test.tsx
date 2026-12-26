@@ -22,6 +22,9 @@ import type { PrincipalRefV1 } from '@happier-dev/protocol/teams/principal';
 import { registerTeamRoutes } from '../../../../../server/sources/app/teams/registerTeamRoutes';
 import { TEAM_DIRECTORY_PAGE_LIMIT_DEFAULT_V1 } from '@happier-dev/protocol/teams/projections';
 import { db } from '../../../../../server/sources/storage/db';
+import { inTx } from '../../../../../server/sources/storage/inTx';
+import { setEligibleMachineAccessGrantInTx } from '../../../../../server/sources/testkit/machineAccessGrant.testkit';
+import { CURRENT_ACCOUNT_STORED_CONTENT_PROTOCOL_VERSION } from '@happier-dev/protocol/clientCompatibility/accountStoredContentCompatibilityV1';
 
 vi.mock('react-native', async () => {
     const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
@@ -93,7 +96,7 @@ describe('Machine sharing save result through the real route and SQLite', () => 
                 await delayedTeamSearch;
             }
             const response = await app.inject({ method: request.method, url: request.path,
-                headers: { 'x-test-user-id': request.accountId ?? '', 'x-happier-account-stored-content-protocol': '4' },
+                headers: { 'x-test-user-id': request.accountId ?? '', 'x-happier-account-stored-content-protocol': String(CURRENT_ACCOUNT_STORED_CONTENT_PROTOCOL_VERSION) },
                 ...(request.body === undefined ? {} : { payload: request.body }) });
             if (!searched && response.statusCode === 200) inventoryServed = true;
             return new Response(response.body, { status: response.statusCode, headers: { 'Content-Type': 'application/json' } });
@@ -182,17 +185,17 @@ describe('Machine sharing save result through the real route and SQLite', () => 
                     name: serializePrivateLabelStoredV1({ content: { t: 'plain', v: 'QA Group' }, recipients: [] }),
                 } });
                 principal = { kind: 'group', teamId: team.id, groupId: group.id };
-                await db.machineGroupGrant.create({ data: { machineId: machine.id, teamGroupId: group.id,
-                    accessLevel: 'view', createdByAccountId: owner.id } });
             } else {
                 principal = { kind: 'team', teamId: team.id };
-                await db.machineTeamGrant.create({ data: { machineId: machine.id, teamId: team.id,
-                    accessLevel: 'view', createdByAccountId: owner.id } });
             }
-        } else await db.machineAccountGrant.create({ data: { machineId: machine.id, accountId: recipient.id,
-            accessLevel: 'view', createdByAccountId: owner.id } });
+        }
         const grantPrincipal = principal;
-        const table = kind === 'account' ? 'MachineAccountGrant' : kind === 'team' ? 'MachineTeamGrant' : 'MachineGroupGrant';
+        await expect(inTx(tx => setEligibleMachineAccessGrantInTx(tx, {
+            machineId: machine.id, actorAccountId: owner.id, principal: grantPrincipal, level: 'view',
+        }))).resolves.toMatchObject({ kind: 'saved' });
+        const { id: grantId } = await db.machineGrant.findFirstOrThrow({
+            where: { machineId: machine.id, principalKind: grantPrincipal.kind },
+        });
         const app = createAuthenticatedTestApp();
         machinesRoutes(app);
         await app.ready();
@@ -203,7 +206,7 @@ describe('Machine sharing save result through the real route and SQLite', () => 
         }], route: async request => {
             if (request.path !== `/v1/machines/${machine.id}/access`) return undefined;
             const response = await app.inject({ method: request.method, url: request.path,
-                headers: { 'x-test-user-id': request.accountId ?? '', 'x-happier-account-stored-content-protocol': '4' },
+                headers: { 'x-test-user-id': request.accountId ?? '', 'x-happier-account-stored-content-protocol': String(CURRENT_ACCOUNT_STORED_CONTENT_PROTOCOL_VERSION) },
                 ...(request.body === undefined ? {} : { payload: request.body }) });
             return new Response(response.body, { status: response.statusCode, headers: { 'Content-Type': 'application/json' } });
         } });
@@ -220,11 +223,7 @@ describe('Machine sharing save result through the real route and SQLite', () => 
             const screen = await renderScreen(<Surface />);
             const principalKey = sessionAccessSubjectKey(principal);
             const announcement = () => browser.window.document.querySelector('[data-happier-live-region="true"]')?.textContent;
-            const grant = () => grantPrincipal.kind === 'account'
-                ? db.machineAccountGrant.findUniqueOrThrow({ where: { machineId_accountId: { machineId: machine.id, accountId: recipient.id } } })
-                : grantPrincipal.kind === 'team'
-                    ? db.machineTeamGrant.findUniqueOrThrow({ where: { machineId_teamId: { machineId: machine.id, teamId: grantPrincipal.teamId } } })
-                    : db.machineGroupGrant.findUniqueOrThrow({ where: { machineId_teamGroupId: { machineId: machine.id, teamGroupId: grantPrincipal.groupId } } });
+            const grant = () => db.machineGrant.findUniqueOrThrow({ where: { id: grantId } });
             await vi.waitFor(() => expect(screen.findByTestId(`machine-share-grant-${principalKey}`)).not.toBeNull());
             await screen.pressByTestIdAsync(`machine-share-grant-${principalKey}`);
             await screen.pressByTestIdAsync(`machine-share-level:${principalKey}:admin`);
@@ -236,8 +235,8 @@ describe('Machine sharing save result through the real route and SQLite', () => 
             expect(current?.model.grants[0]?.operation.kind).toBe('idle');
             expect((await grant()).accessLevel).toBe('admin');
             // A real storage failure after route admission rolls back the actual grant transaction.
-            await db.$executeRawUnsafe(`CREATE TRIGGER reject_machine_share_downgrade BEFORE UPDATE ON ${table}
-                WHEN NEW.accessLevel = 'view' BEGIN SELECT RAISE(ABORT, 'fixture-storage-failure'); END`);
+            await db.$executeRawUnsafe("CREATE TRIGGER reject_machine_share_downgrade BEFORE UPDATE ON MachineGrant " +
+                "WHEN NEW.accessLevel = 'view' BEGIN SELECT RAISE(ABORT, 'fixture-storage-failure'); END");
             await screen.pressByTestIdAsync(`machine-share-level:${principalKey}:view`);
             await vi.waitFor(() => expect(screen.findByTestId(`machine-share-retry:${principalKey}`)).not.toBeNull());
             const operation = current?.model.grants[0]?.operation;
