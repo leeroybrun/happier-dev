@@ -13,7 +13,8 @@ import { DeploymentEnvironmentGetResultV1Schema } from '../deployments/deploymen
 import { createDeploymentEnvironmentHeaderV1 } from '../testing/deploymentHeaderFixturesV1.js';
 import { executeActionOperationActionV1 } from './executor/actionOperationActions.js';
 import { ActionOperationGetV2RequestSchema } from './operations/v1.js';
-import { API_TOKEN_FULL_GRANT_V1, evaluateApiTokenGrantV1 } from '../auth/apiTokenGrant.js';
+import { API_TOKEN_FULL_GRANT_V1, ApiTokenGrantV1Schema, evaluateApiTokenGrantV1 } from '../auth/apiTokenGrant.js';
+import { ExternalActionExecutionAuthorizationV1Schema } from './externalActionApi.js';
 
 function context(ids: string[], sessions = ['s1']): ActionExecutorContext {
   return {
@@ -590,6 +591,42 @@ describe('ActionExecutor API token grant admission', () => {
     expect(await prepared.invocation.run()).toMatchObject({ ok: true });
     expect(sessionStateFieldSet).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    { patSurface: 'api', disabledSurface: 'api', allowed: false },
+    { patSurface: 'api', disabledSurface: 'agent', allowed: true },
+    { patSurface: 'mcp', disabledSurface: 'api', allowed: true },
+  ] as const)('uses the signed $patSurface grant for Workflow discovery and execution when $disabledSurface is disabled',
+    async ({ patSurface, disabledSurface, allowed }) => {
+      const sessionStateFieldSet = vi.fn(async () => ({ ok: true }));
+      const executor = createActionExecutor({ sessionStateFieldSet } as unknown as ActionExecutorDeps);
+      const actionId = 'session.title.set';
+      const target = { kind: 'session' as const, sessionId: 's1' };
+      const principal = { accountId: 'a1', principalId: 't1', credentialId: 't1' };
+      const grant = ApiTokenGrantV1Schema.parse({
+        ...context(['workflow.run.start', actionId]).externalActionCredential!.grant,
+        actionPolicy: { [actionId]: { disabledSurfaces: [disabledSurface] } },
+      });
+      const ctx: ActionExecutorContext = {
+        surface: 'agent', authority: 'account_automation', defaultSessionId: target.sessionId,
+        externalActionTarget: target,
+        externalActionCredential: { ...principal, grant },
+        externalActionExecutionAuthorization: ExternalActionExecutionAuthorizationV1Schema.parse({ v: 1, token: 'signed-root', binding: {
+          ...principal, grant, patSurface, target,
+          serverIdentityId: 'home', custodianAccountId: 'a1', machineId: 'worker', installationId: 'install',
+          actionId: 'workflow.run.start', requestId: 'start', requestEnvelopeDigest: 'a'.repeat(43),
+        } }),
+        actionCaller: { kind: 'workflowRun', runId: 'run', authorization: {
+          principal: { kind: 'api', ...principal }, admittedPermissionCeiling: 'default',
+        } },
+      };
+      const refused = { ok: false, errorCode: 'credential_scope_denied' };
+      const spec = await executor.execute('action.spec.get', { id: actionId, includeOutputSchema: false }, ctx);
+      expect.soft(spec).toMatchObject(allowed ? { ok: true, result: { actionSpec: { id: actionId } } } : refused);
+      const result = await executor.execute(actionId, { sessionId: target.sessionId, title: 'Workflow title' }, ctx);
+      expect.soft(result).toMatchObject(allowed ? { ok: true } : refused);
+      expect(sessionStateFieldSet).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    });
 
   it('filters discovery and refuses schemas and options for an ungranted action', async () => {
     const executor = createActionExecutor({} as ActionExecutorDeps);

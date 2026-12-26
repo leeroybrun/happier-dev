@@ -11,7 +11,7 @@ import { isProjectCheckoutRemovalActionIdV1, isProjectSessionDefaultsPreparation
 import { SCM_WORKTREE_CREATE_ACTION_ID_V1 } from '@happier-dev/protocol/actions/scmActionIdsV1';
 import { PROJECT_DEFINITION_ACTION_IDS, isRequesterProjectDefinitionActionIdV1 } from '@happier-dev/protocol/actions/projectDefinitionActionIdsV1';
 import { projectActionFailureCauseV1, readActionErrorCodeV1, readActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
-import { readAcceptedWorkflowRunId } from '@/daemon/sessionEncryption/acceptedWorkflowRunAuthorization';
+import { admitAcceptedWorkflowRunAuthorization, readAcceptedWorkflowRunId } from '@/daemon/sessionEncryption/acceptedWorkflowRunAuthorization';
 import { APPROVED_ASK_REPLAY_VERIFY_HEADER_V1, EXTERNAL_ACTION_WORKFLOW_RUN_HEADER_V1, parseExternalActionResponseEnvelopeV1, readExternalActionResponseExecutionV1 } from '@happier-dev/protocol/actions/externalActionApi';
 import { type ExternalActionHeaderRefusal, refuseExternalActionHeaders } from './externalActionHeaderRefusal';
 import type { ExternalActionIssuerRefusal } from './externalActionIssuerRefusal';
@@ -3198,6 +3198,8 @@ export async function projectExternalActionRequesterHttpAuthorization(input: Rea
     || (parsed.data.binding.installationId !== input.installationId && !input.forwardedMove)
     || !input.serverId || !input.serverHttpBaseUrl) return null;
   const authorization: ExternalActionExecutionAuthorizationV1 = { ...parsed.data };
+  const workflowRunId = readAcceptedWorkflowRunId(input.authorization);
+  if (workflowRunId) admitAcceptedWorkflowRunAuthorization(authorization, workflowRunId);
   const requesterAccountProjection = input.authorization.requesterAccountProjection;
   const requesterContext = readRequesterAccountActionContext(input.authorization);
   if (requesterContext && (requesterContext.authorization.token !== authorization.token

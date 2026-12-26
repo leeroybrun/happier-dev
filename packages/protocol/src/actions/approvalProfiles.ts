@@ -346,6 +346,8 @@ export type ProfiledActionsSettingsOptionsV1 = Readonly<{
   context?: Pick<ActionExecutorContext, 'surface' | 'callerSurface' | 'actionCaller' | 'actionsSettings' | 'authority' | 'sessionApprovalConsents'>;
   targetApproval?: ActionTargetApprovalV1;
   credentialActionPolicy?: Readonly<Record<string, ApprovalProfileActionRowV1>>;
+  /** The signed requester surface when a Workflow acts for a credential. */
+  credentialSurface?: 'api' | 'mcp';
   /** True when the Action spec declares a mutating, external, or dangerous effect that the built-in External / Restricted profile must tighten. */
   restrictActionBySpec?: boolean;
   /** Approval routing reads only the explicit rows; enablement resolves the unlisted default separately. */
@@ -428,13 +430,16 @@ export function resolveProfiledActionsSettingsV1(settings: ActionsSettingsV1, ap
   const effective = applyAdmittedTargetApproval(applySessionApprovalConsentsV1(settings, sessionConsents), profiled, options);
   const context = options.context;
   const surface = context?.surface;
-  const credentialRequiresApproval = surface != null && credentialAsk?.includes(surface);
+  const credentialSurface = options.credentialSurface ?? surface;
+  const credentialRequiresApproval = credentialSurface != null && credentialAsk?.includes(credentialSurface);
+  const credentialAskOnInvocation = options.credentialSurface === undefined ? credentialAsk
+    : credentialRequiresApproval && surface ? [surface] : undefined;
   const retainedInvitationPolicy = options.actionId && isDiscussionInviteActionIdV1(options.actionId)
     && context?.actionCaller?.kind === 'workflowRun' && context.actionCaller.discussionModelReservation !== undefined
     ? context.actionsSettings : undefined;
   const settingsForAction = retainedInvitationPolicy ? tightenActionsSettingsV1(retainedInvitationPolicy, effective) : effective;
-  return { settings: actionId && credentialAsk?.length
-    ? applyApprovalProfileActionRowsV1(settingsForAction, { actions: { [actionId]: { approvalRequiredSurfaces: credentialAsk } } }, 'tighten-only')
+  return { settings: actionId && credentialAskOnInvocation?.length
+    ? applyApprovalProfileActionRowsV1(settingsForAction, { actions: { [actionId]: { approvalRequiredSurfaces: credentialAskOnInvocation } } }, 'tighten-only')
     : settingsForAction,
     ...(selected ? { profile: selected.resolution } : {}),
     ...(credentialRequiresApproval ? { credentialRequiresApproval: true } : {}) };

@@ -15,6 +15,7 @@ import {
 import { isWorkflowStepOfOwner, type WorkflowActionAdmission } from './workflowActionAdmission';
 import { readWorkflowRunRequesterStartV1 } from '@happier-dev/protocol/workflows/workflowDefinitionV1';
 import { admitAcceptedWorkflowRunAuthorization } from '@/daemon/sessionEncryption/acceptedWorkflowRunAuthorization';
+import { projectExternalActionRequesterHttpAuthorization } from '@/api/externalActionExecutionAuthorization';
 
 /** Says which of the starting Run's limits a step works under, so a missing tool is no riddle. */
 export function describeWorkflowCallerLimits({ callerLimits }: Pick<WorkflowAcceptedAuthorizationV1, 'callerLimits'>): string | undefined {
@@ -258,6 +259,8 @@ export function createWorkflowActionContextResolver(
   resolveMaterializer: ReturnType<typeof createCredentialedWorkflowMaterializationHostV1>,
   requesterWorkAttributionV1?: RequesterWorkAttributionV1,
   resolveRequesterContext?: () => Promise<Pick<ActionExecutorContext, 'machineAdmission' | 'verifyMachineAdmissionCurrent'> | null>,
+  requesterHttpHost?: Pick<Parameters<typeof projectExternalActionRequesterHttpAuthorization>[0],
+    'serverId' | 'serverIdentityId' | 'serverHttpBaseUrl' | 'installationId' | 'privateKey'>,
 ): (execution: Readonly<{
   runId: string;
   source?: WorkflowAcceptedSnapshotV1['source'];
@@ -344,8 +347,14 @@ export function createWorkflowActionContextResolver(
     ]);
     const current = materialization.agentStartPolicySnapshot;
     const context = buildWorkflowActionContext(execution, requesterWorkAttributionV1);
+    const root = context.externalActionExecutionAuthorization;
+    const requesterHttpAuthorization = root && requesterHttpHost && execution.authorization.principal.kind === 'api'
+      ? await projectExternalActionRequesterHttpAuthorization({
+        ...requesterHttpHost, authorization: root, target: root.binding.target, rootAdmitted: true, signal,
+      }) : null;
     const { callerLimits } = execution.authorization;
     return { ...context, ...requester,
+      ...(requesterHttpAuthorization ? { externalActionExecutionAuthorization: requesterHttpAuthorization } : {}),
       ...(requester?.machineAdmission && !context.runtimeAccountId
         ? { runtimeAccountId: requester.machineAdmission.actorAccountId } : {}),
       ...(requester?.machineAdmission && execution.authorization.principal.kind === 'host'

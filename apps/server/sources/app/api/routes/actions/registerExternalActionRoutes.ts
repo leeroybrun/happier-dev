@@ -1963,7 +1963,8 @@ export function registerExternalActionRoutes(
                                 ...(target ? { target } : {}) });
                             if (!grantDecision.ok) {
                                 return sendExternalActionCredentialScopeRefusal(reply, request, 'credential_action_admission',
-                                    envelope.requestId, undefined, { admissionStage: 'execution_authorization', grantReason: grantDecision.reason });
+                                    envelope.requestId, undefined, { admissionStage: 'execution_authorization', grantReason: grantDecision.reason,
+                                        ...(grantDecision.reason === 'action_not_granted' ? { actionId: publicAction.data } : {}) });
                             }
                         }
                         const surface = 'grant' in principal ? readExternalActionPatAdmissionSurfaceV1(principal.patSurface) : 'api';

@@ -506,7 +506,10 @@ export function createProductionDaemonWorkflowRuntime(params: Readonly<{
           }) };
       };
       const resolveWorkflowActionContext = createWorkflowActionContextResolver(resolveMaterializer, requesterWorkAttributionV1,
-        input.resolveActionRequesterContext);
+        input.resolveActionRequesterContext, input.installationIdentity && input.serverIdentityId
+          ? { ...input.installationIdentity, serverId, serverIdentityId: input.serverIdentityId,
+            serverHttpBaseUrl: resolveServerHttpBaseUrl() }
+          : undefined);
       const resolveConversation = async ({ sessionId, machineId, signal, onUnavailable }: Readonly<{
         sessionId: string;
         machineId: string;

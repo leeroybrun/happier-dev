@@ -106,6 +106,13 @@ type ApprovalInvocationContext = Pick<ActionExecutorContext,
   | 'externalActionCredential' | 'externalActionExecutionAuthorization' | 'rpcSessionAuthorization' | 'workflowTriggerMutationAdmission'
   | 'mountedHostedUiEffect' | 'sideChatUiRouteV1' | 'actionRequestAttributionV1' | 'runtimeAccountId' | 'typedTerminalCommand' | 'contentFromAnotherPerson'>;
 
+export function readWorkflowTokenApprovalSurface(ctx: ApprovalInvocationContext | null | undefined): 'api' | 'mcp' | undefined {
+  const caller = ctx?.actionCaller;
+  const binding = ctx?.externalActionExecutionAuthorization?.binding;
+  return caller?.kind === 'workflowRun' && caller.authorization.principal.kind === 'api'
+    && binding && !('authentication' in binding) ? binding.patSurface ?? 'api' : undefined;
+}
+
 /**
  * Who already said yes to this call. `named_token`: it is made with a token that names this Action, or the Action whose
  * own step this is. That answers the person's settings too; what a Team or an External profile requires stays above it.
@@ -120,7 +127,10 @@ export function readPersonsYesV1(ctx: ApprovalInvocationContext | null | undefin
   if (ctx?.surface === 'cli' && (isOwnPersonInvocation(actionId, ctx) || isTypedTerminalCommand(ctx, actionId))
     && !asksDespiteTypedCommandV1(actionId)) return 'typed_command';
   const grant = ctx?.externalActionCredential?.grant;
-  if (!ctx || !grant || ctx.surface !== 'api' && ctx.surface !== 'mcp' || ctx.actionCaller && ctx.actionCaller.kind !== 'host'
+  const caller = ctx?.actionCaller;
+  const tokenSurface = readWorkflowTokenApprovalSurface(ctx)
+    ?? (!caller || caller.kind === 'host' ? ctx?.surface : undefined);
+  if (!ctx || !grant || tokenSurface !== 'api' && tokenSurface !== 'mcp'
     || ctx.approvalProfileTeamOrGroupDerived || isExternalRestrictedApprovalProfileIdV1(ctx.approvalProfileId)
     || isExternalRestrictedApprovalProfileIdV1(ctx.approvalProfile?.profile?.id)) return null;
   // For a deploy the token's visible Automatic or Ask decides, on the Environments it names. Edits to them don't withdraw it.
@@ -132,9 +142,9 @@ export function readPersonsYesV1(ctx: ApprovalInvocationContext | null | undefin
       return apps === undefined || Array.isArray(apps) && apps.length === 0;
     })
     : environments === null || environments.some(id => id === readRecord(input).environmentId);
-  return covered && isApiTokenActionNamedV1(grant, actionId, ctx.surface)
-    || parentActionId !== undefined && isApiTokenActionNamedV1(grant, parentActionId, ctx.surface)
-      && !isApiTokenActionAskChosenV1(grant, actionId, ctx.surface) ? 'named_token' : null;
+  return covered && isApiTokenActionNamedV1(grant, actionId, tokenSurface)
+    || parentActionId !== undefined && isApiTokenActionNamedV1(grant, parentActionId, tokenSurface)
+      && !isApiTokenActionAskChosenV1(grant, actionId, tokenSurface) ? 'named_token' : null;
 }
 
 function usesMountedHostedUiDirectDefault(spec: ActionSpec, ctx: ApprovalInvocationContext | null | undefined, input: unknown): boolean {
@@ -709,6 +719,7 @@ export function resolveActionApprovalRouting(args: ResolveActionApprovalRoutingA
       approvalOnly: true,
       actionId: policyActionId,
       credentialActionPolicy,
+      credentialSurface: readWorkflowTokenApprovalSurface(args.context),
       ...(!accountSettingsOnly ? {
         boundProfile: boundApprovalProfile,
         approvalProfileTeamOrGroupDerived: args.context?.approvalProfileTeamOrGroupDerived,

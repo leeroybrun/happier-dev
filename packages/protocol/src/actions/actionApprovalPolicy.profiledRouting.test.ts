@@ -10,6 +10,8 @@ import { getActionSpec } from './actionSpecs.js';
 import { ACTION_IDS, type ActionId } from './actionIds.js';
 import { APPROVAL_PROFILE_CHOICE_FIELDS_V1, EXTERNAL_RESTRICTED_APPROVAL_PROFILE_ID } from './approvalProfileIdV1.js';
 import type { BoundApprovalProfileV1 } from './approvalProfiles.js';
+import { API_TOKEN_FULL_GRANT_V1, ApiTokenGrantV1Schema } from '../auth/apiTokenGrant.js';
+import { ExternalActionExecutionAuthorizationV1Schema } from './externalActionApi.js';
 
 const actionId = 'deployments.deploy';
 const spec = getActionSpec(actionId);
@@ -21,6 +23,34 @@ const context = { surface: 'agent' as const, authority: 'account_automation' as 
   approvalProfileId: 'picked-profile', approvalProfile: profile };
 
 describe('profile and admitted target inputs at the approval router', () => {
+  it('uses the signed token surface for its own Ask row in a Workflow', () => {
+    const actionId = 'machines.list';
+    const target = { kind: 'machine', machineId: 'worker' };
+    const route = (patSurface: 'api' | 'mcp') => {
+      const grant = ApiTokenGrantV1Schema.parse({ ...API_TOKEN_FULL_GRANT_V1,
+        actions: { families: [], ids: ['workflow.run.start', actionId] },
+        actionPolicy: { [actionId]: { approvalRequiredSurfaces: ['api'] } },
+      });
+      const authorization = ExternalActionExecutionAuthorizationV1Schema.parse({ v: 1, token: 'signed-root', binding: {
+        serverIdentityId: 'home', accountId: 'owner', custodianAccountId: 'owner', principalId: 'owner', credentialId: 'credential',
+        machineId: 'worker', installationId: 'install', actionId: 'workflow.run.start',
+        requestId: 'start', requestEnvelopeDigest: 'a'.repeat(43), target, grant, patSurface,
+      } });
+      return resolveActionApprovalRouting({ actionId, input: {}, spec: getActionSpec(actionId),
+        settings: normalizeActionsSettingsV1({ v: 1, approvalWaivedSurfaces: { [actionId]: ['agent'] } }),
+        context: { surface: 'agent', authority: 'account_automation',
+          externalActionCredential: { accountId: 'owner', principalId: 'owner', credentialId: 'credential', grant },
+          externalActionExecutionAuthorization: authorization,
+          actionCaller: { kind: 'workflowRun', runId: 'run',
+            authorization: { principal: { kind: 'api', accountId: 'owner', principalId: 'owner', credentialId: 'credential' },
+              admittedPermissionCeiling: 'default' } },
+        },
+      }).required;
+    };
+    expect(route('api')).toBe(true);
+    expect(route('mcp')).toBe(false);
+  });
+
   it('accepts a picked profile waiver but keeps the same inherited profile tighten-only', () => {
     const settings = normalizeActionsSettingsV1({ v: 1,
       actions: { [actionId]: { approvalRequiredSurfaces: ['agent'] } } });

@@ -37,6 +37,7 @@ import { EXECUTION_RUN_CAPABILITY_ID } from '@happier-dev/protocol/execution/run
 import { readContextRetainedVerifiedExternalActionRequester, readRetainedVerifiedExternalActionRequester } from '@/daemon/agentIsolation/verifiedExternalActionRequester';
 import { areServerProfileIdentifiersEquivalent } from '@happier-dev/protocol/features/payload/capabilities/serverIdentityCapabilities';
 import { canUseAuthenticatedLocalRequesterForScmRpc } from '@/scm/actions/placement';
+import { readAcceptedWorkflowRunId } from '@/daemon/sessionEncryption/acceptedWorkflowRunAuthorization';
 
 export { executionRunAuthorityCeiling } from '@/session/transport/rpc/machineRpc';
 
@@ -483,6 +484,14 @@ export function createCliMachineActionTransport(
     // the installed receiver still owns target/currentness and execution identity.
     const admittedLocalCommand = input.method === RPC_METHODS.BASH && input.effectActionId === 'machines.command.run'
       && input.context?.machineAdmission?.machineId === input.machineId;
+    // The Workflow executor admitted the leaf under its stored grant. Its
+    // installed claim carries the requester to the native Machine owner.
+    const workflowCaller = input.context?.actionCaller;
+    const admittedLocalWorkflowAction = boundToThisMachine && executionAuthorization !== undefined
+      && workflowCaller?.kind === 'workflowRun' && workflowCaller.authorization.principal.kind === 'api'
+      && direct?.workflowRunId === workflowCaller.runId && readAcceptedWorkflowRunId(executionAuthorization) === workflowCaller.runId
+      && (admittedLocalCommand || input.method === RPC_METHODS.DAEMON_WORKSPACE_FILES_SEARCH
+        && input.effectActionId === 'workspace.files.search');
     // The local receiver still authorizes the directory preflight. Reuse the
     // receiving Machine's admission only for the custodian's exact Start target.
     const directoryAdmission = input.context?.machineAdmission;
@@ -512,9 +521,10 @@ export function createCliMachineActionTransport(
       && localRootCustody.installationId === params.externalActionMachineInstallationId;
     const canInvokeDirect = !requiresScmSessionIngress && !requiresWorkflowStopIngress
       && direct?.machineId === input.machineId && (!externalRequest || admittedWorkflowPreflight || retainedLocalRequester
-        || admittedLocalRequesterAction || admittedProcessRead || admittedLocalManaged || admittedLocalDiscovery || admittedLocalAction)
+        || admittedLocalRequesterAction || admittedProcessRead || admittedLocalManaged || admittedLocalDiscovery || admittedLocalAction
+        || admittedLocalWorkflowAction)
       && (!getAuthenticatedMachineIngressMethods(Boolean(params.credentials)).has(input.method) || admittedProcessRead || admittedLocalCommand
-        || admittedLocalDirectoryPreflight || admittedLocalAction);
+        || admittedLocalDirectoryPreflight || admittedLocalAction || admittedLocalWorkflowAction);
     const needsOwnAccountAdmission = canInvokeDirect && !externalRequest
       && (ownAccountAutomation || signedCustodianPreview)
       && resolveMachineRpcRoutePolicy(input.method).requesterExecutionIsolationRequired === true

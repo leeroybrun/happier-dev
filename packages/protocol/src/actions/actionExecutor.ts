@@ -8,6 +8,7 @@ import { EXECUTION_RUN_ENSURE_OR_START_ACTION_ID_V1, MANAGED_SESSION_HOOKS_ACTIO
 import { ACCOUNT_DELETE_ACTION_ID_V1 } from './accountLifecycleActionIdsV1.js';
 import { USAGE_SOURCE_DISMISS_ACTION_ID, USAGE_SOURCE_DISCOVER_ACTION_ID } from '../usage/usageSourcesActionIdsV1.js';
 import { isModelRefGrantedByConstraintsV1 } from '../auth/apiTokenGrant.js';
+import { readApiTokenGrantDenialMessageV1 } from '../auth/apiTokenGrantDenialReasonV1.js';
 import { ACCOUNT_API_TOKENS_CREATE_ACTION_ID_V1, MCP_APP_RESOURCE_READ_ACTION_ID_V1, MCP_APP_TOOL_CALL_ACTION_ID_V1 } from './actionIds.js';
 import { MACHINE_DETAIL_ACTION_ID_V1, SESSION_TOOLS_SEARCH_ACTION_ID_V1, SESSION_TOOLS_DESCRIBE_ACTION_ID_V1, SESSION_TOOLS_CALL_ACTION_ID_V1 } from './actionIds.js';
 import type { McpAppResourceReadInputV1, McpAppToolCallInputV1 } from '../mcp/apps/mcpAppSessionV1.js';
@@ -461,7 +462,7 @@ import { parseInputTypeOptionsSourceId } from '../inputs/inputTypes.js';
 import { readInputFieldOptionsSourceId } from '../inputs/inputTypeRuntime.js';
 import { MACHINE_PRESET_PREPARE_ACTION_ID_V1 } from '../machines/managed/machinePresetActionIdsV1.js';
 import { readUnattendedPresetPreparationEvidenceV1 } from './managedPresetPreparationApproval.js';
-import { isSharedRequesterActionV1, isSignedCliMachineGrantReviewInvocationV1, readActionApprovalDeciderRequirement, readSideChatUiApprovalRoute, readExternalActionRequesterPolicy, resolveActionApprovalRouting, type ActionApprovalPolicyScopeV1, type ActionApprovalRoutingDecision } from './actionApprovalPolicy.js';
+import { isSharedRequesterActionV1, isSignedCliMachineGrantReviewInvocationV1, readActionApprovalDeciderRequirement, readSideChatUiApprovalRoute, readExternalActionRequesterPolicy, readWorkflowTokenApprovalSurface, resolveActionApprovalRouting, type ActionApprovalPolicyScopeV1, type ActionApprovalRoutingDecision } from './actionApprovalPolicy.js';
 import { readActionCallerLedSubtreeSessionIds } from './executor/sessionLedSubtree.js';
 import { resolveApprovalRequestApproveAdmission, readPluginInstallApprovalPendingReview } from './actionApprovalPresentation.js';
 import { resolveRequestedSessionModeId } from './sessionModeIds.js';
@@ -1655,6 +1656,8 @@ export function createActionExecutor(deps: ActionExecutorDeps, hostOptions?: Rea
   ): ActionExecuteFailure | null {
     const grant = ctx.externalActionCredential?.grant;
     if (!grant) return null;
+    const workflowTokenSurface = readWorkflowTokenApprovalSurface(ctx);
+    const credentialSurface = workflowTokenSurface ?? ctx.surface ?? undefined;
     const usageChild = (ctx as UsageReadChildContext)[admittedUsageReadChild];
     if (actionId !== ACTION_INVOKE_ACTION_ID_V1 && usageChild?.actionId === actionId
       && sameStrictJsonValue(usageChild.input, input)
@@ -1686,7 +1689,7 @@ export function createActionExecutor(deps: ActionExecutorDeps, hostOptions?: Rea
     if (environmentScoped) {
       // Discovery checks the Action ceiling only. Execution consumes the decoded
       // operand and the Home's exact Environment/receiving-host admission.
-      if (discovery) return isApiTokenGrantActionAllowedV1(grant, actionId) ? null
+      if (discovery) return isApiTokenGrantActionAllowedV1(grant, actionId, undefined, undefined, workflowTokenSurface) ? null
         : { ok: false, errorCode: 'credential_scope_denied', error: 'credential_scope_denied' };
       const binding = ctx.externalActionExecutionAuthorization?.binding;
       if (!binding || binding.actionId !== actionId || binding.environmentId !== readRecord(input).environmentId
@@ -1722,8 +1725,9 @@ export function createActionExecutor(deps: ActionExecutorDeps, hostOptions?: Rea
       // concrete operand reaches the full grant owner once, below.
       return isApiTokenGrantActionAllowedV1(grant,
         rootInputAction ?? (contributedQualifiedId && actionId !== 'action.invoke' ? 'action.invoke' : actionId),
-        contributedQualifiedId && !reviewedRoot && !deploymentRoot ? contributedQualifiedId : undefined, contributedDefinition, ctx.surface ?? undefined)
-        ? null : { ok: false, errorCode: 'credential_scope_denied', error: 'credential_scope_denied',
+        contributedQualifiedId && !reviewedRoot && !deploymentRoot ? contributedQualifiedId : undefined, contributedDefinition, credentialSurface)
+        ? null : { ok: false, errorCode: 'credential_scope_denied',
+          error: readApiTokenGrantDenialMessageV1('action_not_granted', actionId) ?? 'credential_scope_denied',
           details: { reason: 'action_not_granted', actionId } };
     }
     const widgetSurface = (actionId === 'widgets.snapshot.post' || isActionFamilyId(actionId, WidgetInstanceActionIdV1Schema)) ? readWidgetActionSurfaceV1(input) : null;
@@ -1746,7 +1750,9 @@ export function createActionExecutor(deps: ActionExecutorDeps, hostOptions?: Rea
     if (inheritedRead) {
       const nativeId = ActionIdSchema.safeParse(actionId);
       const deny = (reason: 'action_not_granted' | 'target_not_granted'): ActionExecuteFailure => ({
-        ok: false, errorCode: 'credential_scope_denied', error: 'credential_scope_denied', effectAttempted: false,
+        ok: false, errorCode: 'credential_scope_denied',
+        error: readApiTokenGrantDenialMessageV1(reason, contributedQualifiedId ?? actionId) ?? 'credential_scope_denied',
+        effectAttempted: false,
         details: { reason, actionId: contributedQualifiedId ?? actionId },
       });
       // A contributed child still consumes its leased read-only declaration at dispatch.
@@ -1766,7 +1772,7 @@ export function createActionExecutor(deps: ActionExecutorDeps, hostOptions?: Rea
     }
     const result = evaluateScope({
       grant: actionId === 'approval.request.decide' ? { ...grant, targets: null } : grant,
-      surface: ctx.surface ?? undefined,
+      surface: credentialSurface,
       actionId: rootInputAction ?? (contributedQualifiedId && actionId !== 'action.invoke' ? 'action.invoke' : actionId),
       ...(contributedQualifiedId && !reviewedRoot && !deploymentRoot ? { contributedQualifiedId, contributedDefinition } : {}),
       ...((actionId === 'session.spawn_new' || actionId === BOT_TEMPLATE_INSTANTIATE_ACTION_ID_V1) && input !== undefined
@@ -1816,9 +1822,12 @@ export function createActionExecutor(deps: ActionExecutorDeps, hostOptions?: Rea
     // must admit spawn without a substituted target before compute is purchased.
     const continuationResult = copyResult.ok && managedContinuation && Object.keys(managedContinuation).length > 0
       ? evaluateApiTokenGrantV1({ grant, actionId: 'workflowRun' in managedContinuation ? 'workflow.run.start' : 'session.spawn_new' }) : copyResult;
-    return continuationResult.ok ? null : {
-      ok: false, errorCode: 'credential_scope_denied', error: 'credential_scope_denied', details: { reason: continuationResult.reason,
-        actionId: continuationResult.deniedActionId ?? (inheritedRead ? contributedQualifiedId : undefined) ?? actionId,
+    if (continuationResult.ok) return null;
+    const deniedActionId = continuationResult.deniedActionId ?? (inheritedRead ? contributedQualifiedId : undefined) ?? actionId;
+    return {
+      ok: false, errorCode: 'credential_scope_denied',
+      error: readApiTokenGrantDenialMessageV1(continuationResult.reason, deniedActionId) ?? 'credential_scope_denied',
+      details: { reason: continuationResult.reason, actionId: deniedActionId,
         ...(finalResult.ok && copySessionId && !copyResult.ok ? { sourceSessionId: copySessionId } : {}),
       },
     };

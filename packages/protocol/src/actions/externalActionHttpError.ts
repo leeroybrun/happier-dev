@@ -3,12 +3,12 @@ import { ACCOUNT_UPGRADE_REQUIRED_MESSAGE, ACCOUNT_UPGRADE_REQUIRED_REASON, PQ_A
   PRESET_NEEDS_MANAGING_COMPUTER_MESSAGE, PRESET_NEEDS_MANAGING_COMPUTER_REASON, TEAM_PRESET_ENCRYPTED_ACCOUNT_MESSAGE, TEAM_PRESET_ENCRYPTED_ACCOUNT_REASON } from '../sessions/creation/sessionMachineEncryptionAdmission.js';
 import { z } from '../zodRuntimePolicy.js';
 import { lazyZodSchema } from '../lazyZodSchema.js';
-import { ApiTokenGrantDenialReasonV1Schema } from '../auth/apiTokenGrantDenialReasonV1.js';
+import { ApiTokenGrantDenialReasonV1Schema, readApiTokenGrantDenialMessageV1 } from '../auth/apiTokenGrantDenialReasonV1.js';
 import { ClientActionRpcFailureCodeV1Schema, ActionExecuteFailureSchema, ActionFailureCauseV1Schema, UNEXPECTED_ACTION_FAILURE_CODES_V1, projectUnexpectedActionFailureV1, type ActionExecuteFailure, type ActionFailureCauseV1 } from './actionExecutionResult.js';
 import { RPC_ERROR_CODES } from '../rpc/errors.js';
 import { ACCOUNT_MODE_DOWNGRADE_UNVERIFIED } from '../account/encryptionMode.js';
 import { MACHINE_MANAGE_REQUIRED, MACHINE_MANAGE_REQUIRED_MESSAGE, MACHINE_OWNER_SHARE_REQUIRED, MACHINE_SHARE_SYNC_PENDING, MachineAvailabilityDiagnosticV1Schema, type MachineAvailabilityDiagnosticV1 } from '../machines/machineAccessV1.js';
-import { ExternalActionRequestIdV1Schema } from './externalActionRequestId.js';
+import { ExternalActionActionIdV1Schema, ExternalActionRequestIdV1Schema } from './externalActionRequestId.js';
 import { MachineReachDenialDetailsV1Schema, type MachineReachDenialDetailsV1 } from '../account/settings/sessionAgentSpawnPolicyV1.js';
 
 export { ExternalActionRequestIdV1Schema };
@@ -145,8 +145,9 @@ const ExternalActionAuthenticationHttpErrorSchema = lazyZodSchema(() => z.strict
 }));
 export const ExternalActionCredentialScopeDiagnosticV1Schema = lazyZodSchema(() => z.union([
   z.strictObject({
-    admissionStage: z.literal('execution_authorization'),
+    admissionStage: z.enum(['action_admission', 'execution_authorization']),
     grantReason: ApiTokenGrantDenialReasonV1Schema,
+    actionId: z.optional(ExternalActionActionIdV1Schema),
   }),
   z.strictObject({
     admissionStage: z.literal('daemon_rpc'),
@@ -178,7 +179,7 @@ const ExternalActionSubmittedUnknownHttpErrorSchema = lazyZodSchema(() => z.stri
 export type ActionCredentialScopeDeniedFailureV1 = Pick<ActionExecuteFailure, 'details' | 'failureCause' | 'requestId'> & Readonly<{
   ok: false;
   errorCode: 'credential_scope_denied';
-  error: 'credential_scope_denied';
+  error: string;
 }>;
 
 /** Authentication can refuse a domain route before its closed result exists. */
@@ -189,7 +190,7 @@ export function readActionCredentialScopeDeniedHttpFailureV1(
   if (status !== 403) return null;
   const parsed = ExternalActionCredentialScopeHttpErrorSchema.safeParse(payload);
   if (!parsed.success) return null;
-  return { ...projectExternalActionHttpFailureV1(parsed.data), errorCode: 'credential_scope_denied', error: 'credential_scope_denied' };
+  return { ...projectExternalActionHttpFailureV1(parsed.data), errorCode: 'credential_scope_denied' };
 }
 
 /** One strict redacted outer error union shared by both Action HTTP origins. */
@@ -230,8 +231,10 @@ export function projectExternalActionHttpFailureV1(refusal: ExternalActionHttpEr
       ? refusal.diagnostic
       : 'phase' in refusal || 'managedAdmission' in refusal || 'diagnostic' in refusal || 'authorizationRefusal' in refusal
         ? refusal : failure.details;
-  const tokenMessage = code === 'invalid_token' && details && typeof details === 'object'
-    && 'message' in details && typeof details.message === 'string' ? details.message : undefined;
+  const grantMessage = refusal.error === 'credential_scope_denied' && refusal.diagnostic && 'grantReason' in refusal.diagnostic
+    ? readApiTokenGrantDenialMessageV1(refusal.diagnostic.grantReason, refusal.diagnostic.actionId) : undefined;
+  const tokenMessage = grantMessage ?? (code === 'invalid_token' && details && typeof details === 'object'
+    && 'message' in details && typeof details.message === 'string' ? details.message : undefined);
   return { ...failure,
     ...(tokenMessage === undefined ? {} : { error: tokenMessage }),
     ...(requestId === undefined ? {} : { requestId }),

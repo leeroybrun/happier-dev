@@ -747,7 +747,9 @@ export function createExternalActionDaemonDispatcher(params: Readonly<{
                 actionId: request.actionId, contributedActionAdmission: 'pre_open', automationAdmission: 'pre_open' });
             if (!admission.ok && admission.reason === 'action_not_granted') {
                 return createPlacementError({ code: 'credential_scope_denied', refusalBranch: 'credential_scope_denied',
-                    requestId: request.envelope.requestId });
+                    requestId: request.envelope.requestId, credentialScopeDiagnostic: {
+                        admissionStage: 'action_admission', grantReason: admission.reason, actionId: request.actionId,
+                    } });
             }
         }
         const pendingReset = await runDispatchPhase('pending_reset_admission',
@@ -1158,6 +1160,7 @@ export function createExternalActionDaemonDispatcher(params: Readonly<{
                     ...(authorization.grantReason === null ? {} : { credentialScopeDiagnostic: {
                         admissionStage: 'execution_authorization',
                         grantReason: authorization.grantReason,
+                        ...(authorization.grantReason === 'action_not_granted' ? { actionId: request.actionId } : {}),
                     } }),
                 });
             }

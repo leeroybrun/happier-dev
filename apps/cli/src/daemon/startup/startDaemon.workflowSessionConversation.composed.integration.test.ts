@@ -1,6 +1,6 @@
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod/mini';
@@ -20,6 +20,10 @@ import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { SESSION_SPAWN_NEW_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { APPROVAL_PROFILE_ARTIFACT_KIND_V1, ApprovalProfileArtifactV1Schema, buildApprovalProfileArtifactHeaderV1 } from '@happier-dev/protocol/actions/approvalProfileArtifactV1';
 import { WorkflowTriggerAddRequestV1Schema } from '@happier-dev/protocol/workflows/triggers/workflowTriggerActionsV1';
+import { API_TOKEN_FULL_GRANT_V1, type ApiTokenGrantV1 } from '@happier-dev/protocol/auth/apiTokenGrant';
+import { createCliActionExecutorFromCredentials } from '@/session/actions/createCliActionExecutorFromCredentials';
+import { auth } from '../../../../server/sources/app/auth/auth';
+import { plainPrivateLabel } from '../../../../server/sources/testkit/privateLabelFixture';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -41,6 +45,148 @@ beforeAll(async () => {
     registerCleanup: cleanup => { stopDaemon = cleanup; } });
 }, 120_000);
 afterAll(async () => { await stopDaemon?.(); }, 120_000);
+
+function machineWorkflowContext() {
+  const project = { machineId: f.machineId, directory: f.directory };
+  const target = { kind: 'machine' as const, machineId: f.machineId, project };
+  return { surface: 'cli' as const, authority: 'present_user' as const, externalActionTarget: target };
+}
+
+async function workflowToken(accountId: string, ids: NonNullable<ApiTokenGrantV1['actions']>['ids'], actionPolicy?: ApiTokenGrantV1['actionPolicy']) {
+  const tokenId = randomUUID();
+  const issued = await auth.createApiToken({ accountId, tokenId, label: plainPrivateLabel('Workflow Machine Actions'),
+    grant: { ...API_TOKEN_FULL_GRANT_V1, actions: { families: [], ids },
+      targets: { sessions: [], machines: [f.machineId] }, ...(actionPolicy ? { actionPolicy } : {}) },
+  });
+  const executor = createCliActionExecutorFromCredentials({
+    credentials: { token: issued.token, encryption: null, credentialProvenance: 'api_token' },
+    externalActionClient: true, serverId: f.serverId, serverIdentityId: f.home.homeId, serverApiUrl: f.home.baseUrl,
+  });
+  return { executor, tokenId, token: issued.token };
+}
+
+it('runs the named Machine Actions of a scoped API token on its admitted Workflow', async () => {
+  const tokenActions = (accountId: string) => workflowToken(accountId, [
+    'workflow.run.start', 'workspace.files.search', 'machines.command.run', 'machines.list',
+    'machines.presence.read', 'machines.detail',
+  ]);
+  const context = machineWorkflowContext();
+  const search = { machineId: f.machineId, rootPath: f.directory, query: 'workflow-fixture' };
+  await writeFile(join(f.directory, 'workflow-fixture.txt'), 'workflow-fixture');
+  const command = { command: { kind: 'literal' as const, value: 'printf workflow-fixture > workflow-result.txt && printf workflow-fixture' } };
+  const machineInput = { machineId: f.machineId, serverId: f.home.homeId };
+  const machineStepInput = Object.fromEntries(Object.entries(machineInput).map(([field, value]) => [field, { kind: 'literal', value }]));
+  const searchBlock = { kind: 'action', id: 'search', actionId: 'workspace.files.search', input: {
+    machineId: { kind: 'literal', value: search.machineId }, rootPath: { kind: 'literal', value: search.rootPath },
+    query: { kind: 'literal', value: search.query },
+  } };
+  const owner = f.createActionExecutor();
+  const childId = randomUUID();
+  const saved = await owner.execute('workflow.definition.create', { definitionId: childId,
+    metadata: { title: 'Search child' }, definition: { version: 1, blocks: [{ ...searchBlock, id: 'child-search' }] },
+  }, context);
+  expect(saved, JSON.stringify(saved)).toMatchObject({ ok: true, result: { definitionId: childId } });
+  const request = (runId: string) => ({ runId, executionTarget: { kind: 'detached_run' }, source: { kind: 'inline',
+    definition: { version: 1, blocks: [
+      searchBlock,
+      { kind: 'workflow', id: 'child', workflowRef: childId, input: {} },
+      { kind: 'action', id: 'command', actionId: 'machines.command.run', input: command },
+      { kind: 'action', id: 'list', actionId: 'machines.list', input: {} },
+      { kind: 'action', id: 'presence', actionId: 'machines.presence.read', input: machineStepInput },
+      { kind: 'action', id: 'detail', actionId: 'machines.detail', input: machineStepInput },
+    ] },
+  } });
+  const stranger = await f.home.createForeignAccount();
+  const strangerRunId = randomUUID();
+  const { executor: foreignToken } = await tokenActions(stranger.accountId);
+  const refused = await foreignToken.execute('workflow.run.start', request(strangerRunId), context);
+  expect(refused).toMatchObject({ ok: false });
+  expect(await foreignToken.execute('machines.presence.read', machineInput, context)).toMatchObject({ ok: false });
+  expect((await f.home.readWorkflowSessionEffects()).runs.some(run => run.id === strangerRunId)).toBe(false);
+
+  const { executor: token } = await tokenActions(f.home.accountId);
+  const runId = randomUUID();
+  const started = await token.execute('workflow.run.start', request(runId), context);
+  expect(started, JSON.stringify(started)).toMatchObject({ ok: true, result: { run: { id: runId, ownerAccountId: f.home.accountId } } });
+  const details = await vi.waitFor(async () => {
+    const listed = await owner.execute('workflow.run.invocations.list', { runId, includeContent: true }, { ...context, surface: 'rpc' });
+    if (!listed.ok) throw new Error('Workflow invocation read refused');
+    const entries = WorkflowInvocationListResultV1Schema.parse(listed.result).invocationDetails;
+    const detail = entries?.find(entry => entry.progress.invocationPath.blockId === 'detail');
+    expect(detail).toMatchObject({ index: { lifecycle: 'failed' }, progress: { reason: { code: 'machine_content_key_unavailable' } } });
+    return entries;
+  }, { timeout: 30_000 });
+  expect(details?.filter(detail => detail.progress.execution?.kind === 'action').map(detail => detail.index.lifecycle))
+    .toEqual(['completed', 'completed', 'completed', 'completed', 'completed', 'failed']);
+  expect(JSON.stringify(details?.find(detail => detail.progress.invocationPath.blockId === 'child-search')?.progress.result)).toContain('workflow-fixture.txt');
+  expect(JSON.stringify(details?.find(detail => detail.progress.invocationPath.blockId === 'search')?.progress.result)).toContain('workflow-fixture.txt');
+  expect(JSON.stringify(details?.find(detail => detail.progress.invocationPath.blockId === 'command')?.progress.result)).toContain('workflow-fixture');
+  for (const id of ['list', 'presence']) {
+    expect(JSON.stringify(details?.find(detail => detail.progress.invocationPath.blockId === id)?.progress.result)).toContain(f.machineId);
+  }
+  for (const [actionId, input] of [['machines.list', {}], ['machines.presence.read', machineInput]] as const) {
+    const direct = await token.execute(actionId, input, context);
+    expect(direct, JSON.stringify({ actionId, direct })).toMatchObject({ ok: true });
+  }
+  // Compare the direct path without substituting a private Account projection.
+  const directDetail = await token.execute('machines.detail', machineInput, context);
+  expect(directDetail, JSON.stringify(directDetail)).toMatchObject({ ok: false });
+  expect(await readFile(join(f.directory, 'workflow-result.txt'), 'utf8')).toBe('workflow-fixture');
+}, 120_000);
+
+it('explains an omitted token Action in the terminal and on the Workflow step', async () => {
+  const context = machineWorkflowContext();
+  const { executor } = await workflowToken(f.home.accountId, ['workflow.run.start']);
+  const actionId = 'workspace.files.search';
+  const input = { machineId: f.machineId, rootPath: f.directory, query: 'workflow-fixture' };
+  const direct = await executor.execute(actionId, input, context);
+  const runId = randomUUID();
+  const start = await executor.execute('workflow.run.start', {
+    runId, executionTarget: { kind: 'detached_run' }, source: { kind: 'inline', definition: { version: 1, blocks: [
+      { kind: 'action', id: 'search', actionId,
+        input: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, { kind: 'literal', value }])) },
+    ] } },
+  }, context);
+  expect(start, JSON.stringify(start)).toMatchObject({ ok: true });
+  const owner = f.createActionExecutor();
+  const settled = await owner.execute('workflow.run.wait', { runId, timeoutSeconds: 30 }, context);
+  expect(settled).toMatchObject({ ok: true, result: { run: { state: 'failed' } } });
+  const listed = await owner.execute('workflow.run.invocations.list', { runId, includeContent: true }, context);
+  if (!listed.ok) throw new Error('Workflow invocation read refused');
+  const step = WorkflowInvocationListResultV1Schema.parse(listed.result).invocationDetails
+    ?.find(detail => detail.progress.invocationPath.blockId === 'search');
+  const message = expect.stringMatching(/workspace\.files\.search.*create a token.*start as yourself/i);
+  expect({ direct, step: step?.progress.reason }, JSON.stringify(direct)).toMatchObject({
+    direct: { ok: false, errorCode: 'credential_scope_denied', error: message },
+    step: { code: 'credential_scope_denied', message },
+  });
+}, 120_000);
+
+it('reports a withdrawn API token when its owner answers a pending terminal Ask', async () => {
+  const context = machineWorkflowContext();
+  const { executor, tokenId } = await workflowToken(f.home.accountId, ['machines.command.run'], {
+    'machines.command.run': { approvalRequiredSurfaces: ['api'] },
+  });
+  const reply = await executor.execute('machines.command.run', { command: 'printf workflow-fixture' }, context);
+  expect(reply, JSON.stringify(reply)).toMatchObject({
+    ok: true, result: { kind: 'approval_request_created', actionId: 'machines.command.run' },
+  });
+  if (!reply.ok) throw new Error('Token did not create an Ask');
+  const { artifactId } = z.object({ artifactId: z.string() }).parse(reply.result);
+  const terminal = createCliActionExecutorFromCredentials({
+    credentials: f.installedCredentials, readCredentials: async () => f.installedCredentials, machineId: f.machineId,
+    serverId: f.serverId, serverIdentityId: f.home.homeId, serverApiUrl: f.home.baseUrl,
+  });
+  const terminalContext = { surface: 'cli' as const, actionRequestId: randomUUID(), serverIdentityId: f.home.homeId };
+  const pending = await terminal.execute('approval.request.get', { artifactId }, terminalContext);
+  expect(pending, JSON.stringify(pending)).toMatchObject({ ok: true, result: { request: { status: 'open' } } });
+  await auth.revokeApiToken({ accountId: f.home.accountId, tokenId });
+  const allowed = await terminal.execute('approval.request.decide', { artifactId, decision: 'approve' }, terminalContext);
+  expect(allowed, JSON.stringify(allowed)).toMatchObject({
+    ok: false, errorCode: expect.stringMatching(/^(approval_stale|run_access_denied)$/),
+    error: expect.stringMatching(/token.*no longer valid/i),
+  });
+}, 120_000);
 
 it('reports the Home content-root refusal at the foreground CLI boundary', async () => {
   const post = axios.post;

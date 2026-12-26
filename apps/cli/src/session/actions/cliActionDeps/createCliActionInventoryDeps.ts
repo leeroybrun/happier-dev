@@ -12,9 +12,9 @@ import { AgentModelsProbeObservationSchema, AgentSessionModesProbeObservationSch
   AgentConfigOptionsProbeObservationSchema, projectProbedConfigOptionDefinitions } from '@happier-dev/protocol/capabilities';
 import type { ActionExecuteFailure, ActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { projectAgentModelInventoryLimit } from '@happier-dev/protocol/actions/actionSpecs';
-import { REVIEW_ENGINES_LIST_ACTION_ID_V1, WORKFLOW_RUN_START_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { MACHINE_LIST_ACTION_ID_V1, REVIEW_ENGINES_LIST_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { ReviewEngineInventorySchema } from '@happier-dev/protocol/reviews/reviewEngines';
-import { isAcceptedWorkflowRunAuthorization } from '@/daemon/sessionEncryption/acceptedWorkflowRunAuthorization';
+import { readAcceptedWorkflowRunId } from '@/daemon/sessionEncryption/acceptedWorkflowRunAuthorization';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 import { DaemonContributionRegistryProjectionDescribeResponseSchema } from '@happier-dev/protocol/daemon/contributionRegistryProjection';
 import type { DaemonProviderModelProjectionResponseV1 } from '@happier-dev/protocol/rpc/providers';
@@ -580,14 +580,15 @@ export function createCliActionInventoryDeps(params: Readonly<{
       // CLI home's profile id, which another Machine on the same Home spells differently.
       const serverId = params.serverIdentityId ?? args.serverId ?? params.serverId ?? configuration.activeServerId;
       const authorization = context?.externalActionExecutionAuthorization;
-      if (authorization?.binding.actionId === WORKFLOW_RUN_START_ACTION_ID_V1
-        && !('authentication' in authorization.binding) && isAcceptedWorkflowRunAuthorization(authorization)) {
+      const apiWorkflow = authorization && !('authentication' in authorization.binding) && readAcceptedWorkflowRunId(authorization);
+      if (apiWorkflow && !authorization?.requesterHttpProjection) {
         return { ok: false, errorCode: 'requester_account_context_unavailable',
           error: 'requester_account_context_unavailable', effectAttempted: false } satisfies ActionExecuteFailure;
       }
       const credentials = authorization ? readRequesterAccountActionContext(authorization)?.credentials : params.credentials;
       const items = (await listCurrentAccountMachines({ token: params.token, credentials, authorization,
-        effectActionId: authorization?.binding.actionId ?? 'machines.list', signal: context?.signal,
+        effectActionId: apiWorkflow ? MACHINE_LIST_ACTION_ID_V1 : authorization?.binding.actionId ?? MACHINE_LIST_ACTION_ID_V1,
+        signal: context?.signal,
         serverHttpBaseUrl: params.serverHttpBaseUrl,
         ...(args.sharedWithTeamId ? { sharedWithTeamId: args.sharedWithTeamId } : {}) })).map((machine) => ({
         serverId, id: machine.id, value: machine.id, label: machine.label, machineId: machine.id,

@@ -780,6 +780,9 @@ export async function executePatPublicActionPlan(params: Readonly<{
     // Home's typed refusal (such as target_not_local) passes through unchanged;
     // only a codeless transport failure stays a thrown reachability error.
     if (error instanceof sdk.HappierTransportError && error.code) {
+      const credentialRefusal = error.code === 'credential_scope_denied'
+        ? readActionCredentialScopeDeniedHttpFailureV1(error.status ?? 0, error.details) : null;
+      if (credentialRefusal) return credentialRefusal;
       return {
         ...actionFailure(error.code),
         // The SDK pairs these codes with the sentence a person should read.

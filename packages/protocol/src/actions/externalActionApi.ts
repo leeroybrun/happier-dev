@@ -1,3 +1,4 @@
+import { ExternalActionActionIdV1Schema, type ExternalActionActionIdV1 } from './externalActionRequestId.js';
 import { isOriginalAccountSessionSpawnCustodyV1, isOriginalSessionInputExternalActionCustody } from './externalActionBindingAuthority.js';
 import { AutomationScheduledSocialPostIdSchema } from '../automations/automationApiV3.js';
 import { EXTERNAL_SESSION_TRANSCRIPT_READ_AFTER_ACTION_ID, isBackgroundRunRequestV1 } from './actionIds.js';
@@ -197,6 +198,8 @@ export {
   measureExternalActionResultResponseEnvelopeUtf8BytesV1,
 };
 
+export { ExternalActionActionIdV1Schema, type ExternalActionActionIdV1 } from './externalActionRequestId.js';
+
 /** Relative path prefix; the Action id is the final path segment. */
 export const EXTERNAL_ACTION_HTTP_PATH_PREFIX_V1 = '/v1/actions/' as const;
 
@@ -204,14 +207,6 @@ export const EXTERNAL_ACTION_HTTP_PATH_PREFIX_V1 = '/v1/actions/' as const;
 export function isExternalActionSubmittedUnknownHttpResponse(status: number, body: unknown): boolean {
   return status === 502 && body === '';
 }
-
-/**
- * The public path segment is an opaque identifier to the server relay. Its
- * finite scalar bound matches the other external Action identity fields while
- * admission remains exclusively with the target daemon's Action registry.
- */
-export const ExternalActionActionIdV1Schema = lazyZodSchema(() => z.string().check(z.minLength(1), maxCodeUnits(EXTERNAL_ACTION_ACTION_ID_MAX_LENGTH), z.refine((value) => value.trim() === value, 'actionId must not have outer whitespace')));
-export type ExternalActionActionIdV1 = z.infer<typeof ExternalActionActionIdV1Schema>;
 
 /** Public retry identity, never private content or authorization. */
 export function projectExternalActionRunNowIdempotencyKeyV1(actionId: string, input: unknown): string | undefined {

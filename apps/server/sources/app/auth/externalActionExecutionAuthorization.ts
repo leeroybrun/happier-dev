@@ -2254,8 +2254,7 @@ function readGrantedSessionAgentReadinessChild(binding: ExternalActionExecutionA
  * A step of a signed Run does its own Action from the computer that holds the Run it names, while that Run is active. On
  * another person's computer that takes a start by the signed-in person that isn't Restricted. Which Actions a step may be
  * is decided once, by the step catalog; one that needs the person in front of it stays theirs.
- * A token keeps its limits: the Action, the computer, and only a Session step when it names targets. The route
- * keeps the requester's own access.
+ * A token keeps its Action and target limits. The request's transport is checked independently.
  */
 async function isWorkflowStepEffect(binding: ExternalActionExecutionAuthorizationBindingV1,
     effectActionId: string, target: ExternalActionTargetV1, workflowRunId: string | undefined): Promise<boolean> {
@@ -2263,9 +2262,8 @@ async function isWorkflowStepEffect(binding: ExternalActionExecutionAuthorizatio
         || binding.accountId !== binding.custodianAccountId && (binding.restrictedTarget === true || !('authentication' in binding))) return false;
     const spec = findActionSpec(effectActionId);
     if (!spec || !isWorkflowStepActionSpecV1(spec) || spec.requiredAuthority === 'present_user') return false;
-    if (!('authentication' in binding) && !((target.kind === 'session' || !isTargetRestrictedTokenBinding(binding))
-        && evaluateApiTokenGrantV1({ grant: binding.grant, actionId: effectActionId,
-            target: binding.target, targetMachineId: binding.machineId }).ok)) return false;
+    if (!('authentication' in binding) && !evaluateApiTokenGrantV1({ grant: binding.grant,
+        actionId: effectActionId, surface: binding.patSurface ?? 'api', target, targetMachineId: binding.machineId }).ok) return false;
     const run = await db.automationRun.findFirst({ where: { id: workflowRunId, accountId: binding.accountId,
         claimedByMachineId: binding.machineId, workflowCustodyState: 'pending',
         state: { in: [...activeWorkflowRunStates] } }, select: { createdAt: true } });
@@ -3280,9 +3278,11 @@ async function verifyCommon(
     // One signed request admits each fact once. A change after this point applies
     // at the next request; the holder stops already-admitted work on its local signal.
     let apiTokenNotCurrent = false;
-    const currentPrincipal = await verifyCurrentExternalActionPrincipalForPurpose(binding, purpose, deploymentContinuation, retainedCreationAdmission,
-        { requesterSignInId, ...(retainedRestrictedSession ? { retainedRestrictedSession: true } : {}),
-            ...(proof.approvedAskReplay ? { onApiTokenNotCurrent: () => { apiTokenNotCurrent = true; } } : {}) });
+    const currentPrincipal = signedChildPurpose.workflowStep && boundMachineSigned && 'grant' in binding
+        ? projectAcceptedDeploymentPrincipal(binding)
+        : await verifyCurrentExternalActionPrincipalForPurpose(binding, purpose, deploymentContinuation, retainedCreationAdmission,
+            { requesterSignInId, ...(retainedRestrictedSession ? { retainedRestrictedSession: true } : {}),
+                ...(proof.approvedAskReplay ? { onApiTokenNotCurrent: () => { apiTokenNotCurrent = true; } } : {}) });
     const principal = currentPrincipal && projectVerifiedExternalActionBoundPrincipal(binding, currentPrincipal);
     if (!principal) return apiTokenNotCurrent
         ? refuseExternalActionExecutionRequest('principal', proof, {
@@ -6192,6 +6192,7 @@ async function isAccountActionHttpPurpose(verified: VerifiedSignedChildRequest,
         if (isTargetRestrictedTokenBinding(verified.binding)) return refuseScopedTokenGrant(proof, 'target_not_granted');
         if (await isReviewCommentHttpPurpose(root, proof)) return true;
     }
+    if (verified.effectActionId === root && isRequesterMachineActionHttpRead(verified, proof)) return true;
     // An unrestricted token (a remote assistant's full OAuth grant included) carries the same Account route
     // rights on its signed original effect; the route still checks the concrete resource and bytes. A token
     // restricted by Action, target or another grant field keeps its specialized roots only.
@@ -6488,15 +6489,33 @@ async function isWorkflowStepSessionHttpRead(verified: VerifiedSignedChildReques
             target: binding.target, targetMachineId: binding.machineId }).ok;
 }
 
+/** Use the same signed requester transport for a direct Action and an admitted Run step. */
+function isRequesterMachineActionHttpRead(verified: VerifiedSignedChildRequest,
+    proof: ExternalActionExecutionRequestProof): boolean {
+    if (!isRequesterOwnMachineRequest(verified) || proof.method.toUpperCase() !== 'GET' || proof.body !== undefined) return false;
+    // The existing inventory route projects discovery metadata for this requester.
+    if (verified.effectActionId === MACHINE_LIST_ACTION_ID_V1) return proof.path.split('?')[0] === '/v1/machines';
+    if (verified.target.kind !== 'machine') return false;
+    const spec = findActionSpec(verified.effectActionId);
+    const transport = spec?.serverTransport;
+    // These reads take their operand from the path. Home identity is already
+    // bound by the signature and the route still checks the requester's access.
+    return spec?.executionPlacement === 'account' && spec.sideEffectClass === 'read'
+        && transport?.method === 'GET' && transport.path.split('/').includes(':machineId')
+        && proof.path === transport.path.replace(':machineId', encodeURIComponent(verified.target.machineId));
+}
+
 /** A step's own Action: its Session's routes for reading and for exactly that Action, or its one declared Account request. */
 function isWorkflowStepActionHttpPurpose(verified: VerifiedSignedChildRequest,
     proof: ExternalActionExecutionRequestProof): boolean {
     if (!verified.signedChildPurpose.workflowStep || !verified.boundMachineSigned) return false;
     const route = proof.sessionRouteTarget;
     if (!route) return isAccountEncryptionCurrentnessHttpRead(proof)
-        || isAccountActionHttpOperation(verified.effectActionId, proof)
-        || (verified.target.kind === 'machine' && verified.target.machineId === verified.binding.machineId
-            && isExactExecutionMachineLookup(verified.binding.machineId, proof));
+        || isRequesterMachineActionHttpRead(verified, proof)
+        || (!isTargetRestrictedTokenBinding(verified.binding)
+            && (isAccountActionHttpOperation(verified.effectActionId, proof)
+                || (verified.target.kind === 'machine' && verified.target.machineId === verified.binding.machineId
+                    && isExactExecutionMachineLookup(verified.binding.machineId, proof))));
     return verified.target.kind === 'session' && route.sessionId === verified.target.sessionId
         && (proof.method.toUpperCase() === 'GET' && proof.body === undefined || route.actionId === verified.effectActionId);
 }
@@ -7089,9 +7108,8 @@ export async function verifyExternalActionDomainExecutionRequest(
         if (!managedBoundSessionPurpose) return refuse('managed_bound_session_setup');
     } else if (verified.binding.actionId === MACHINE_LIST_ACTION_ID_V1 && !admittedReadRootRequesterGet) {
         // API-token roots keep the list transport; a foreign custodian has no access to the requester's list.
-        if (verified.effectActionId !== verified.binding.actionId || proof.method.toUpperCase() !== 'GET'
-            || proof.body !== undefined || proof.path.split('?')[0] !== '/v1/machines'
-            || !isRequesterOwnMachineRequest(verified)) return refuse('verification_purpose');
+        if (verified.effectActionId !== verified.binding.actionId
+            || !isRequesterMachineActionHttpRead(verified, proof)) return refuse('verification_purpose');
     } else if (verified.binding.actionId === MACHINE_REPLACEMENT_SET_ACTION_ID_V1
         || verified.binding.actionId === MACHINE_REPLACEMENT_CLEAR_ACTION_ID_V1
         || verified.binding.actionId === MACHINE_REMOVE_ACTION_ID_V1) {
@@ -8928,7 +8946,8 @@ export async function verifyExternalActionMachineRpcExecution(
             publicKey: signingPublicKey,
             signature: execution.machineSignature,
     })) return refuse('machine_signature');
-    const currentPrincipal = await verifyCurrentExternalActionPrincipal(binding);
+    const currentPrincipal = workflowStepMessage && prepareInputPurpose && 'grant' in binding
+        ? projectAcceptedDeploymentPrincipal(binding) : await verifyCurrentExternalActionPrincipal(binding);
     const principal = currentPrincipal && projectVerifiedExternalActionBoundPrincipal(binding, currentPrincipal);
     if (!principal) return refuse('principal');
     const credentialAction = isTransitionRoot || refineInputPurpose || messageChildPurpose || nestedRunStartPurpose || projectPrepareReviewPurpose || reviewScmPreparationPurpose ? parseExternalActionEffectAction(binding, binding.actionId) : binding.handoffContinuation

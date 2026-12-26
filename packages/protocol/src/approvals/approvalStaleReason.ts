@@ -22,5 +22,8 @@ export const ApprovalStaleFailureDetailsSchema = z.strictObject({ reason: Approv
 /** Lost private custody is availability; changed authority or subject facts are staleness. */
 export function buildApprovalOriginFailure(reason: ApprovalStaleReason, failureCause?: ActionFailureCauseV1): ActionExecuteFailure {
   const errorCode = reason === 'live_invocation_unavailable' ? 'approval_origin_unavailable' : 'approval_stale';
-  return { ok: false, errorCode, error: errorCode, details: { reason }, ...(failureCause ? { failureCause } : {}) };
+  const error = reason === 'credential_not_current'
+    ? 'The API token that requested this Action is no longer valid. Start it again as yourself.'
+    : errorCode;
+  return { ok: false, errorCode, error, details: { reason }, ...(failureCause ? { failureCause } : {}) };
 }
