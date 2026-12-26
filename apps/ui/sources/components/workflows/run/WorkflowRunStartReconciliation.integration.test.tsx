@@ -31,7 +31,7 @@ import type { NewSessionSimplePanelProps } from '@/components/sessions/new/compo
 installDisconnectedServerSocketBoundary();
 const { useNewSessionWorkflowStart } = await import('@/components/sessions/new/hooks/useNewSessionWorkflowStart');
 const { createNewSessionPromptStore } = await import('@/components/sessions/new/hooks/screenModel/newSessionPromptStore');
-const { Modal, ModalProvider, useModal } = await import('@/modal/ModalProvider');
+const { ModalProvider, useModal } = await import('@/modal/ModalProvider');
 const { useWorkflowRunNowController } = await import('./useWorkflowRunNowController');
 const { useWorkflowInlineRunControls } = await import('./useWorkflowInlineRunControls');
 const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
@@ -317,10 +317,8 @@ it('lets the requester reopen the exact pending Start after closing the review',
     const review = () => h.readModals().find(modal => modal.visible && modal.chrome?.testID === 'approvals.in-place.modal');
     await vi.waitFor(() => expect(review()).toBeDefined());
     const first = review()!;
-    await act(async () => {
-        first.onRequestClose?.();
-        Modal.hide(first.id);
-    });
+    await vi.waitFor(() => expect(h.screen.findByTestId('modal-card-close')).not.toBeNull());
+    await h.screen.pressByTestIdAsync('modal-card-close');
     await vi.waitFor(() => expect(h.screen.findByTestId('workflow-run-inputs-approval.open')).not.toBeNull());
     expect(h.screen.findByTestId('workflow-run-inputs-run')?.props.disabled).toBe(true);
     await h.screen.pressByTestIdAsync('workflow-run-inputs-approval.open');
