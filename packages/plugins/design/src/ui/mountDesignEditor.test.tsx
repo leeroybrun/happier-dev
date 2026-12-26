@@ -1735,8 +1735,10 @@ describe('hosted Design editor mounted observation', () => {
             if (change.operation === 'add') {
                 const token = selfReactions.length === 0 ? equalityToken : 'C'.repeat(43);
                 selfReactions = [...selfReactions, { reaction: change.reaction, equalityToken: token, actorId: 'designer' }];
-            } else {
+            } else if (change.operation === 'remove') {
                 selfReactions = selfReactions.filter(entry => entry.equalityToken !== change.equalityToken);
+            } else {
+                throw new Error('Unexpected discussion reaction replacement in the toggle fixture');
             }
             return { ok: true, reactions: selfReactions };
         });
