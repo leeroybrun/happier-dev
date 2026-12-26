@@ -1396,7 +1396,9 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                     return parseActionExecuteFailure(error) ?? failure('requester_account_material_unavailable');
                 }
             } else try {
-                const { material: { contentRoot } } = await resolveActionAccountOwnerCrypto(account, params.signal, 'fresh-authority');
+                const { material: { contentRoot } } = await resolveActionAccountOwnerCrypto(
+                    account, params.signal, 'fresh-authority', undefined, { includeContentRoot: true },
+                );
                 if (!contentRoot) return failure('requester_account_material_unavailable');
                 const dataKey = restrictedSessionDataKey ?? getRandomBytes(32);
                 const dataEncryptionKey = encodeBase64(sealOwnResourceDataKeyEnvelopeV1({ purpose: encryptedForeignReview ? resolveArtifactDataKeyPurposeV1(REVIEW_ARTIFACT_KIND_V1) : 'workflow-run',

@@ -1323,8 +1323,11 @@ reports `armedWorkflowOutdated` until the person saves it.
 A schedule held for another person's computer or for a Home-managed cloud computer
 includes the requester's scoped Roles for that Workflow. The due reader uses those
 same Role sources at materialization. Automatic renewal keeps the approved Roles.
-When the current Roles differ, or a schedule names a Role and has no saved digest,
-save again to replace that copy. If the Role library can't be read, the earlier copy
+If a named Role selects a Provider connection, the connection and its version go
+through the same grant and key-lending checks as a Provider selected directly in a step.
+When a Role is edited or deleted, or a schedule names a Role and has no saved digest,
+save again to replace that copy. Until then, the schedule still uses its saved Role.
+If the Role library can't be read, the earlier copy
 stays and the read failure doesn't mark the schedule outdated. Save names steps
 
 The arm holds no connected account. A paired controller reads the accounts at the

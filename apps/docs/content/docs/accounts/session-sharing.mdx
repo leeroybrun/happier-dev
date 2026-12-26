@@ -57,7 +57,7 @@ A background Run on someone else's **Full** Machine works the same way with your
 
 A Workflow step Session on a Machine that holds the Workflow without your Account keys starts without your library Skills or saved prompts. The Session shows a notice when a source was selected or couldn't be checked.
 
-When you save a schedule for someone else's Machine or for a cloud computer that starts while your devices are offline, Happier saves the Roles its steps name with the schedule. Save again to pick up Role changes. The schedule names steps that need a Role it couldn't carry. If a step uses a private Session Preset, Happier names that step and refuses to save the schedule.
+When you save a schedule for someone else's Machine or for a cloud computer that starts while your devices are offline, Happier saves the Roles its steps name with the schedule. If a Role uses your model Provider connection on someone else's Machine, enable that connection for the Machine before saving. Turning off a Provider connection for that Machine does not change a saved schedule, so turn off, delete, or save the schedule again to stop using the connection. The schedule uses the saved Role until you save again, even if you edit or delete the Role from your library. The schedule names steps that need a Role it couldn't carry. If a step uses a private Session Preset, Happier names that step and refuses to save the schedule.
 
 On an encrypted Account, when your Agent starts a Workflow on someone else's Machine, your App always asks you first, even where you allow Workflow starts without a question: only your App can add your accounts.
 

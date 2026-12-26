@@ -5,6 +5,7 @@ import { buildBackendTargetKeyV2 } from '../backends/targets/backendTargetRefV2.
 import { createAccountProviderActionExecuteV1, type AccountProviderDeclarationV1 } from '../providers/connections/accountProviderActionV1.js';
 import { DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1, type ProviderConnectionsCatalogV1 } from '../providers/connections/connectionRowsV1.js';
 import { LaunchProfileV2Schema, SESSION_PRESET_BODY_VERSION } from '../profiles/v2/schema.js';
+import type { RequesterRolesV1 } from '../prompts/roles/requesterRolesV1.js';
 import { ProviderContributionV1Schema } from '../providers/contributions/v1.js';
 import { parseProviderActionRequestV1 } from '../providers/providerActionsV1.js';
 import { SessionModelSelectionV2Schema } from '../providers/selection/v2.js';
@@ -148,4 +149,25 @@ it('notices a connection that is turned off, moved to a new address, given anoth
   const unread = { status: 'unavailable' as const, reason: 'unreachable' as const };
   expect(readRunProviderVersionsV1(['all'], unread)).toBeUndefined();
   expect(() => readRunProvidersV1(['all'], { snapshot: unread, definitions, computer: { kind: 'new-own' } })).toThrow('provider_catalog_unavailable');
+});
+
+it('lends only the Providers of Roles selected by authored steps, including saved children', () => {
+  const roleIds = ['overridden', 'input-value', 'child-role'];
+  const roles: RequesterRolesV1 = { changes: { status: 'ready', overrides: {} }, leftOut: [],
+    own: { status: 'ready', entries: roleIds.map(roleId => ({ roleId, role: { name: roleId, instructions: [],
+      engine: { agentTargetKey: buildBackendTargetKeyV2(agentTarget), providerConnectionId: roleId, modelId: 'model-a' },
+      runsAs: { kind: 'background_run', intent: 'task' }, enabled: true, workspaceWrites: 'deny', secondOpinion: 'off' } })) } };
+  const id = '00000001-0000-4000-8000-000000000000';
+  const step = (id: string, execution: unknown) => ({ kind: 'step', id, document: { text: 'Go' }, execution });
+  const definition = WorkflowDefinitionV1Schema.parse({ version: 1, inputs: [], defaults: { roleId: 'overridden' },
+    blocks: [step('native', { agentTarget }), step('input', { engine: { kind: 'input', name: 'engine' } }),
+      { kind: 'workflow', id: 'embedded', workflowRef: id, input: {} }] });
+  const child = WorkflowDefinitionV1Schema.parse({ version: 1, inputs: [], defaults: {},
+    blocks: [step('chosen', { roleId: 'child-role' })] });
+  const needs = readWorkflowRunSignInNeedsV1({ request: { source: { kind: 'inline', definition },
+    inputs: { engine: { role: 'input-value' }, note: { roleId: 'input-value' } } }, roles,
+    savedSources: [{ artifactId: id, revision: { headerVersion: 1, bodyVersion: 1 }, header: {}, access: 'owner',
+      body: JSON.stringify({ kind: 'workflow-definition.v1', definition: child }) }] });
+  expect(needs.roleIds).toEqual(new Set(roleIds));
+  expect(needs.providerConnectionIds).toEqual(new Set(['child-role']));
 });

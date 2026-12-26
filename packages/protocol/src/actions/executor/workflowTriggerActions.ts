@@ -463,9 +463,11 @@ export async function readTriggerWorkflowCopy({ target, source, inputs, resolveW
   if (!read.ok) refuse(read.error.code, read.error);
   const definitions = [definition, ...Object.values(read.copy.children).map(child => child.definition)];
   const actionChoices = readActionsSettings ? selectWorkflowActionChoicesV1(await readActionsSettings(), definitions) : undefined;
-  const { providerConnectionIds, roleIds } = readWorkflowRunSignInNeedsV1({ request: { source: definitions, inputs }, savedSources: [] });
+  const choices = { request: { source: definitions, inputs }, savedSources: [] };
+  const { roleIds } = readWorkflowRunSignInNeedsV1(choices);
   const roles = await readScheduledWorkflowRoles(roleIds, readRequesterRoles, signal);
   const rolesDigest = readScheduledWorkflowRolesDigest(roleIds, roles);
+  const { providerConnectionIds } = readWorkflowRunSignInNeedsV1({ ...choices, roles });
   const providerConnections = providerConnectionIds.size > 0 && readProviderConnections
     ? readRunProviderVersionsV1(providerConnectionIds, await readProviderConnections()) : undefined;
   const versions: ArmedWorkflowVersionsV1 = { ...(actionChoices ? { actionChoices } : {}), ...(providerConnections ? { providerConnections } : {}),

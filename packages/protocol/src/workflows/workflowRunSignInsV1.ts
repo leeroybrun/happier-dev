@@ -25,9 +25,12 @@ import { ProviderErrorCodeV1Schema } from '../providers/errors.js';
 import { ProviderConnectionIdSchema, type ProviderConnectionId } from '../providers/ids.js';
 import type { SessionModelSelection } from '../providers/selection/v2.js';
 import { readSessionModelSelectionProviderConnectionId } from '../providers/selection/projection.js';
-import type { RequesterRolesV1 } from '../prompts/roles/requesterRolesV1.js';
+import { readRequesterWorkflowRoleSelectionV1, type RequesterRolesV1 } from '../prompts/roles/requesterRolesV1.js';
+import { resolveRoleSelectionV1 } from '../prompts/roles/resolveRoleSelectionV1.js';
+import { collectWorkflowLeavesV1 } from './workflowDestinationsV1.js';
+import { resolveWorkflowEngineSelectionV1 } from './workflowStepSelectionV1.js';
 import type { WorkflowRunSavedSourceV1 } from './workflowRunSourcesV1.js';
-import type { WorkflowDefinitionV1 } from './workflowV1.js';
+import { WorkflowDefinitionV1Schema, type WorkflowDefinitionV1 } from './workflowV1.js';
 
 /** Why a connected account could not be lent, as its export owner says it. */
 const refusalSchema = lazyZodSchema(() => z.enum(['connected_account_not_lendable', 'access_only_expiry_unavailable', 'access_only_expired',
@@ -153,9 +156,9 @@ export function readWorkflowRunSignInNeedsV1(input: Readonly<{
     const target = AgentExecutionTargetV1Schema.safeParse(value);
     if (target.success) agentTargets.set(buildBackendTargetKeyV2(target.data), target.data);
   };
-  const visit = (value: unknown): void => {
+  const visit = (value: unknown, providers = true): void => {
     if (!value || typeof value !== 'object') return;
-    if (Array.isArray(value)) { value.forEach(visit); return; }
+    if (Array.isArray(value)) { value.forEach(child => visit(child, providers)); return; }
     for (const [key, child] of Object.entries(value)) {
       if (key === 'agentTarget') addAgent(child);
       else if (key === 'agentTargetKey' && typeof child === 'string') {
@@ -165,19 +168,19 @@ export function readWorkflowRunSignInNeedsV1(input: Readonly<{
         const targetKey = readBackendTargetKeyV2(child);
         addAgent(targetKey ? parseBackendTargetKeyV2(targetKey) : { kind: 'agent', identity: parseQualifiedPluginContributionKey(child) });
       } else if (key === 'providerConnectionId') {
-        const connectionId = ProviderConnectionIdSchema.safeParse(child);
-        if (connectionId.success) providerConnectionIds.add(connectionId.data);
+        const connectionId = providers && ProviderConnectionIdSchema.safeParse(child);
+        if (connectionId && connectionId.success) providerConnectionIds.add(connectionId.data);
       }
       else if ((key === 'roleId' || key === 'role') && typeof child === 'string') roleIds.add(child);
       else if (key === 'connectedServices') {
         const bindings = ConnectedServiceBindingsV2IngressSchema.safeParse(child);
         if (bindings.success) connectedServices.push(bindings.data);
-      } else visit(child);
+      } else visit(child, providers);
     }
   };
   visit(input.request.source);
   visit(input.request.inputs);
-  visit(input.roles);
+  visit(input.roles, false);
   for (const profile of input.launchProfiles ?? []) {
     const preset = projectSessionStartPresetV1(profile);
     const targetKey = readBackendTargetKeyV2(preset.preferredAgentTargetKey);
@@ -192,8 +195,36 @@ export function readWorkflowRunSignInNeedsV1(input: Readonly<{
       if (selection) connectedServices.push(selection);
     }
   }
-  for (const { body } of input.savedSources) {
-    try { visit(JSON.parse(body)); } catch { /* The materializer refuses a saved Workflow it cannot read. */ }
+  const saved = new Map<string, unknown>();
+  for (const { artifactId, body } of input.savedSources) {
+    try {
+      const content: unknown = JSON.parse(body);
+      visit(content);
+      if (input.roles) saved.set(artifactId, readRecord(content).definition);
+    } catch { /* The materializer refuses a saved Workflow it cannot read. */ }
+  }
+
+  const roleSelection = readRequesterWorkflowRoleSelectionV1(input.roles);
+  if (roleSelection) {
+    const source = readRecord(input.request.source);
+    const pending = Array.isArray(input.request.source) ? [...input.request.source]
+      : [source.kind === 'saved' && typeof source.definitionId === 'string' ? saved.get(source.definitionId) : source.definition ?? input.request.source];
+    for (const value of pending) {
+      const { data: definition } = WorkflowDefinitionV1Schema.safeParse(value);
+      if (!definition) continue;
+      for (const leaf of collectWorkflowLeavesV1(definition)) {
+        // An inline draft's saved source is only metadata unless a step actually embeds it.
+        if (leaf.kind === 'workflow' && saved.has(leaf.workflowRef)) {
+          pending.push(saved.get(leaf.workflowRef));
+          saved.delete(leaf.workflowRef);
+        }
+        if (leaf.kind !== 'step') continue;
+        const engine = resolveWorkflowEngineSelectionV1({ defaults: definition.defaults, step: leaf.execution, purpose: 'authoring' });
+        if (!engine || !('role' in engine)) continue;
+        const role = resolveRoleSelectionV1({ ...roleSelection, workflowRoles: definition.roles, roleId: engine.role });
+        if (role.ok && role.selection.engine?.providerConnectionId) providerConnectionIds.add(role.selection.engine.providerConnectionId);
+      }
+    }
   }
   return { agentTargets, connectedServices, providerConnectionIds, roleIds };
 }

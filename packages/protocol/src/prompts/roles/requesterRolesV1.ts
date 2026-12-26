@@ -10,7 +10,9 @@ import { RoleInstructionsOverrideV1Schema } from './rolesV1.js';
 
 const InstructionTextV1Schema = lazyZodSchema(() => RoleInstructionsV1Schema.check(z.refine(
   instructions => instructions.every(entry => entry.kind === 'inline'), 'Roles for another computer carry no library document')));
-const EngineV1Schema = lazyZodSchema(() => z.strictObject(z.pick(RoleEngineV1Schema, { agentTargetKey: true, modelId: true, effort: true }).shape));
+const EngineV1Schema = lazyZodSchema(() => z.strictObject(z.pick(RoleEngineV1Schema, {
+  agentTargetKey: true, modelId: true, effort: true, providerConnectionId: true,
+}).shape));
 /** The fields that travel. A field added to Roles later doesn't, until it is named here. */
 const TravellingRoleV1Schema = lazyZodSchema(() => z.strictObject({
   ...z.pick(RoleArtifactV1Schema, { name: true, runsAs: true, workspaceWrites: true, secondOpinion: true,
@@ -49,10 +51,11 @@ function copyFields(schema: Readonly<{ shape: Fields }>, value: Fields & Readonl
 }
 
 function readLeftOutReason(roleId: string, instructions: z.infer<typeof RoleInstructionsV1Schema> | undefined,
-  engine: z.infer<typeof RoleEngineV1Schema> | undefined): RoleLeftOutV1['reason'] | undefined {
+  engine: z.infer<typeof RoleEngineV1Schema> | undefined, workflowRoleIds: ReadonlySet<string> | undefined): RoleLeftOutV1['reason'] | undefined {
   if (roleId.startsWith('plugin:')) return 'plugin';
   if (instructions?.some(entry => entry.kind !== 'inline')) return 'library_document';
-  return engine?.providerConnectionId ? 'provider_connection' : undefined;
+  // Only a named Workflow Role can use the Provider grant that travels with the Workflow.
+  return engine?.providerConnectionId && !workflowRoleIds?.has(roleId) ? 'provider_connection' : undefined;
 }
 
 /**
@@ -66,6 +69,7 @@ export function projectRequesterRolesV1(input: Readonly<{
   roleIds?: ReadonlySet<string> | string;
 }>): RequesterRolesV1 {
   const { roleIds } = input;
+  const workflowRoleIds = typeof roleIds === 'string' ? undefined : roleIds;
   const wanted = (roleId: string) => typeof roleIds === 'string' ? roleId === roleIds
     : !roleIds || roleIds.has(roleId) || Object.hasOwn(BUILT_IN_ROLES_V1, roleId);
   // One Role that can't be read doesn't hold back the others.
@@ -75,7 +79,7 @@ export function projectRequesterRolesV1(input: Readonly<{
     .map(([roleId, role]) => [roleId, role.name]));
   const leftOut = new Map<string, RoleLeftOutV1>();
   const travels = (roleId: string, instructions: Parameters<typeof readLeftOutReason>[1], engine: Parameters<typeof readLeftOutReason>[2]) => {
-    const reason = readLeftOutReason(roleId, instructions, engine);
+    const reason = readLeftOutReason(roleId, instructions, engine, workflowRoleIds);
     if (reason && !leftOut.has(roleId)) leftOut.set(roleId, { roleId, name: names.get(roleId) ?? roleId, reason });
     return !reason;
   };

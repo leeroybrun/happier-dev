@@ -2338,7 +2338,7 @@ describe('captured Account Action response decoding', () => {
         expect([secret, contentRoot].some(key => carried.includes(encodeBase64(key)) || carried.includes(encodeBase64(key, 'base64url')))).toBe(false);
     });
 
-    it.each(['signed encrypted', 'encrypted replay', 'encrypted replay with new input', 'encrypted replay with a participant Preset', 'encrypted Review replay', 'encrypted replay with a replacement engine', 'unreadable encrypted replay',
+    it.each(['signed encrypted', 'predecessor Account with a Session step', 'predecessor Account with a background step', 'encrypted replay', 'encrypted replay with new input', 'encrypted replay with a participant Preset', 'encrypted Review replay', 'encrypted replay with a replacement engine', 'unreadable encrypted replay',
         'replay away from the computer that ran it', 'signed plain', 'other installation key',
         'Workflow with a chosen Preset', 'Workflow with a typed secret Preset', 'Workflow with an own saved secret Preset',
         'Workflow with an own saved secret only', 'Workflow with a deleted secret Preset',
@@ -2349,8 +2349,15 @@ describe('captured Account Action response decoding', () => {
         const { deriveAccountContentRootV2 } = await import('@happier-dev/protocol/crypto/keyDerivation');
         const { openEncryptedDataKeyEnvelopeV1 } = await import('@happier-dev/protocol/crypto/encryptedDataKeyEnvelopeV1');
         const secret = new Uint8Array(32).fill(71);
-        const captured = await captureEncryptedActionHome(secret, 1);
+        const predecessor = variant.startsWith('predecessor Account');
+        const captured = await captureEncryptedActionHome(secret, predecessor ? null : 1);
         if (!captured) throw new Error('Expected captured encrypted Account');
+        if (predecessor) {
+            homes.answer(serverId, '/v1/account/encryption/currentness', { body: {
+                ...createAccountEncryptionCurrentnessFixtureForCredentials(captured.credentials),
+                accountScopedWriteV2At: null, pqEnrollmentAvailable: true,
+            } });
+        }
         // Reading the person's defaults looks at the Home in use. The connection owner, not run here, would let go of it.
         onTestFinished(async () => {
             const { publishAppliedActiveServerSnapshot } = await import('@/sync/runtime/orchestration/appliedActiveServerRuntime');
@@ -2438,6 +2445,15 @@ describe('captured Account Action response decoding', () => {
         if (standalone) authored = { definition: { version: 1, inputs: [], defaults: {}, blocks: [{ kind: 'step', id: 'guest-work',
             document: { text: 'Go' }, execution: { agentTarget: { kind: 'agent', identity: chosenAgent },
                 secretReferenceOverlay: { v: 1, bindings: { START_TOKEN: { ref: savedRef, revision: 2 } } } } }] } };
+        if (predecessor) {
+            const background = variant === 'predecessor Account with a background step';
+            authored = { definition: { version: 1, inputs: [], defaults: {},
+                ...(background ? { roles: [{ roleId: 'helper', name: 'Helper', instructions: [],
+                    runsAs: { kind: 'background_run', intent: 'task' } }] } : {}),
+                blocks: [{ kind: 'step', id: 'guest-work', document: { text: 'Go' },
+                    ...(background ? { execution: { roleId: 'helper' } } : {}) }],
+            } };
+        }
         const originalInput = { runId: '3dd1f1f0-6d5a-4f0c-9d62-0f3f7a1c2b3d',
             ...(replayWithNewInput ? { inputs: { params: { sessionId: 'own-here' } } } : {}), source: { kind: 'inline',
             ...(replay ? { replay: { runId: sourceRunId, ...(reviewReplay ? { intent: 'another_round' } : {}),
@@ -2580,8 +2596,8 @@ describe('captured Account Action response decoding', () => {
         await homes.setActionPolicy(serverId, actionId, 'ui', 'allowed');
         homes.answer(serverId, '/v2/account/settings', { body: { version: 7, content: { t: 'encrypted',
             c: sealAccountScopedBlobCiphertext({ kind: 'account_settings', randomBytes: getRandomBytes,
-                writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: 1 }),
-                material: { type: 'contentRoot', contentRoot: deriveAccountContentRootV2(secret) },
+                writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: predecessor ? null : 1 }),
+                material: predecessor ? { type: 'legacy', secret } : { type: 'contentRoot', contentRoot: deriveAccountContentRootV2(secret) },
                 payload: { workDepthLimit: 3, actionsSettingsV1: { v: 1, actions: { [actionId]: { approvalRequiredSurfaces: [] } } } },
             }) } } });
         homes.answer(serverId, authorizationPath, { select: body => {
@@ -2642,6 +2658,14 @@ describe('captured Account Action response decoding', () => {
             installationXWing: installationXWingFixture(installation.secretKey), purpose: { kind: 'external_action' as const }, includeInvocation: true as const };
         const opened = openExternalActionRequesterAccountContextV1(address);
         if (!opened?.workflowRunBirth) throw new Error('Expected the Run key');
+        if (predecessor) {
+            const root = deriveAccountContentRootV2(secret);
+            const carried = JSON.stringify(opened);
+            expect([secret, root].some(key =>
+                carried.includes(encodeBase64(key)) || carried.includes(encodeBase64(key, 'base64url')))).toBe(false);
+            expect(opened.workflowRunBirth.launchFacts).toMatchObject({ workDepthLimit: 3 });
+            return;
+        }
         if (reviewReplay) {
             expect(opened.workflowRunBirth.reviewKey).toMatchObject({ discussionId: reviewId, reviewDataKey: encodeBase64(reviewDataKey) });
             expect(readReview.mock.calls.map(([id]) => id)).toEqual([reviewId]);

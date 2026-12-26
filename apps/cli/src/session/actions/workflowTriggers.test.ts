@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AutomationRunCauseSchema } from '@happier-dev/protocol/automations/automationRunCause';
 import fastify from 'fastify';
-import { resolveServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
+import { resolveServerHttpBaseUrl, runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { installAxiosFastifyAdapter } from '@/testkit/http/axiosAdapter';
 import { createOtherComputerSignInToken, registerOtherComputerSignInRoute } from '@/testkit/http/otherComputerSignIn';
 import { createMachineAccessReadFixture } from '@/daemon/workflows/machineAccessRead.testkit';
@@ -32,7 +32,19 @@ import { sealSavedSecretResourceRecipientEnvelopeV1, sealSavedSecretResourceStor
 import { formatSharedSavedSecretRefV1 } from '@happier-dev/protocol/account/settings/savedSecretReferenceV1';
 import { digestScopedSessionKey } from '@happier-dev/protocol/crypto/scopedSessionKeyDigestV1';
 import { createSessionOwnerMetadataV1, sealSessionOwnerMetadataEnvelopeV1 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataEnvelopesV1';
-import { createSessionDataKeyCipher } from '@/api/encryption';
+import { createSessionDataKeyCipher, encodeBase64, encryptWithDataKey } from '@/api/encryption';
+import { createResourceDataKey } from '@/api/encryption/resourceDataKey';
+import { buildBackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
+import { BUILT_IN_ROLES_V1 } from '@happier-dev/protocol/prompts/roles/builtInRolesV1';
+import { readRequesterWorkflowRoleSelectionV1 } from '@happier-dev/protocol/prompts/roles/requesterRolesV1';
+import { roleInstructionsFromTextV1 } from '@happier-dev/protocol/prompts/roles/roleInstructionsV1';
+import { PROMPT_LIBRARY_ROWS_ROUTE_V1 } from '@happier-dev/protocol/prompts/library/promptLibraryRowsV1';
+import { createAccountProviderActionExecuteV1 } from '@happier-dev/protocol/providers/connections/accountProviderActionV1';
+import { DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1, PROVIDER_CONNECTIONS_ROWS_ROUTE_V1, sealProviderConnectionsContentV1 } from '@happier-dev/protocol/providers/connections/connectionRowsV1';
+import { parseProviderActionRequestV1 } from '@happier-dev/protocol/providers/providerActionsV1';
+import { resolveWorkflowStepSelectionV1 } from '@happier-dev/protocol/workflows/workflowStepSelectionV1';
+import { selectWorkflowStepProviderV1 } from '@happier-dev/protocol/workflows/workflowRunSignInsV1';
+import { readCurrentContributionRegistry } from '@/agent/catalog/snapshot';
 import { configuration } from '@/configuration';
 import { writeSessionMarker } from '@/daemon/sessionRegistry';
 import { mintSessionTrackingKey } from '@/daemon/sessions/sessionTrackingKey';
@@ -418,6 +430,7 @@ describe('CLI workflow trigger Account codec', () => {
     app.get('/v1/account/profile', async () => ({ id: 'requester' }));
     app.get('/v1/account/encryption', async () => ({ mode: 'e2ee', updatedAt: 1 }));
     app.get('/v1/account/encryption/currentness', async () => network.currentness());
+    app.get(PROMPT_LIBRARY_ROWS_ROUTE_V1, async () => ({ status: 'listed', rows: [] }));
     let accountSettings: Readonly<{ content: unknown; version: number }> = { content: null, version: 0 };
     app.get('/v2/account/settings', async () => accountSettings);
     app.post('/v2/account/settings', async request => {
@@ -453,10 +466,30 @@ describe('CLI workflow trigger Account codec', () => {
         recipientEnvelope: sealSavedSecretResourceRecipientEnvelopeV1({ resourceDataKey, recipientContentPublicKey: tweetnacl.box.keyPair.fromSecretKey(deriveAccountMachineKeyFromRecoverySecret(secret)).publicKey, randomBytes: sealing.randomBytes }),
         storedContent: sealSavedSecretResourceStoredContentV1({ resourceId: 'mine-key', mode: 'e2ee', resourceDataKey, randomBytes: sealing.randomBytes,
           content: { v: 1, kind: 'apiKey', name: 'Mine', value: ownKey.value } }),
-        entry: { ref: formatSharedSavedSecretRefV1('mine-key'), name: 'Mine', source: 'shared_resource', relationship: 'recipient', kind: 'apiKey',
+        entry: { ref: formatSharedSavedSecretRefV1('mine-key'), name: 'Mine', source: 'shared_resource',
+          relationship: keyOwner === 'requester' ? 'owner' : 'recipient', kind: 'apiKey',
           ownerAccountId: keyOwner, revision: ownKey.revision, materialStatus: 'ready',
           capabilities: { use: true, rename: true, rotate: true, manageAccess: true, delete: true } } }] };
     });
+    const roleId = 'harbor-voice';
+    const roleKey = await createResourceDataKey({ suite: 'legacy', purpose: 'session', credentials: { encryption: { type: 'legacy', secret } }, mode: 'e2ee' });
+    if (roleKey.mode !== 'e2ee') throw new Error('Expected the guest Role’s encryption key');
+    const sealRole = (value: unknown) => encodeBase64(encryptWithDataKey(value, roleKey.dataKey));
+    let roleText: string | undefined = 'First harbor directions';
+    let bodyVersion = 1;
+    app.get('/v1/artifacts/:artifactId', async (request, reply) => {
+      if ((request.params as { artifactId: string }).artifactId !== roleId || roleText === undefined) return reply.code(404).send();
+      return { id: roleId, ownerAccountId: 'requester', access: 'owner', encryptionMode: 'e2ee', publicAudience: 'none',
+        dataEncryptionKey: roleKey.dataEncryptionKey, header: sealRole({ kind: 'role.v1' }),
+        body: sealRole({ body: JSON.stringify({ ...BUILT_IN_ROLES_V1.builder, name: 'Harbor voice', instructions: roleText,
+          engine: { agentTargetKey: buildBackendTargetKeyV2(definition.defaults.agentTarget!), modelId: 'deepseek-chat', providerConnectionId: 'mine' } }) }),
+        headerVersion: 1, bodyVersion, seq: bodyVersion, createdAt: 1, updatedAt: bodyVersion };
+    });
+    app.get('/v1/artifacts/:artifactId/access/recipients', async () => ({ artifactId: roleId, ownerAccountId: 'requester',
+      access: 'owner', encryptionMode: 'e2ee', dataEncryptionKey: roleKey.dataEncryptionKey, callerDataEncryptionKey: roleKey.dataEncryptionKey, recipients: [] }));
+    let providerCatalog = DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1;
+    app.get(PROVIDER_CONNECTIONS_ROWS_ROUTE_V1, async () => ({ status: 'present', revision: 1,
+      content: sealProviderConnectionsContentV1({ ...sealing, mode: 'e2ee', catalog: providerCatalog }) }));
     app.post('/v3/automations/runs/workflow-storage', readRunKeyCensus);
     app.post('/v1/machines/read-batch', async request => ({ results: [await network.preparedMachine(request.headers.accept)] }));
     app.get('/v1/machines/:machineId/access', async () => createMachineAccessReadFixture({
@@ -753,6 +786,113 @@ describe('CLI workflow trigger Account codec', () => {
     network.list.mockRejectedValue(new Error('offline'));
     expect(await switchStart(false)).toEqual({ actionId: 'session.spawn_new', change: { kind: 'enabled', enabled: false }, schedulesKeepEarlierChoice: true });
     expect(network.machineRpc).toHaveBeenCalledOnce();
+
+    // Save a Role-backed schedule while signed in, then use the real held start with neither an App nor the guest's Account key.
+    const providers = [...readCurrentContributionRegistry().providersByContributionKey]
+      .map(([contributionKey, { definition, provenance }]) => ({ contributionKey, definition, provenance }));
+    const changeProvider = createAccountProviderActionExecuteV1({ assertCurrent() {}, now: () => 10,
+      readDefinitions: async () => providers, readCatalog: async () => ({ status: 'ready', revision: 1, catalog: providerCatalog }),
+      writeCatalog: async ({ catalog }) => { providerCatalog = catalog; return { status: 'updated' }; } });
+    expect(await changeProvider(parseProviderActionRequestV1('providers.connections.create_contribution', { action: 'createContribution',
+      connectionId: 'mine', contributionKey: 'happier.provider.deepseek/deepseek', displayName: 'My Provider',
+      savedSecretId: formatSharedSavedSecretRefV1('mine-key'), enable: true }), {})).toMatchObject({ ok: true });
+    const withGrant = { ...providerCatalog, machineGrants: [{ ...providerCatalog.accountGrants[0]!, machineId: row.id, endpointSetFingerprint: 'address' }] };
+    ownKey = { revision: 3, value: 'guest-provider-key' };
+    keyOwner = 'requester';
+    const roleWorkflow = WorkflowDefinitionV1Schema.parse({ version: 1, defaults: {},
+      blocks: [{ ...definition.blocks[0], name: 'Harbor check', execution: { roleId } }] });
+    const addRoleSchedule = () => actions.add({ target: { kind: 'inline', definition: roleWorkflow },
+      project: { machineId: row.id, directory: '/work' }, trigger }, { surface: 'cli', authority: 'present_user' });
+    providerCatalog = withGrant;
+    const [{ bootstrapAccountSettingsContext }, { resetActiveAccountSettingsSnapshotForTests }, { refreshActiveProviderConnectionsCatalog }] = await Promise.all([
+      import('@/settings/accountSettings/bootstrapAccountSettingsContext'), import('@/settings/accountSettings/activeAccountSettingsSnapshot'),
+      import('@/providers/settings/hydrate')]);
+    onTestFinished(resetActiveAccountSettingsSnapshotForTests);
+    await runWithServerHttpBaseUrl(origin, async () => {
+      const credentials = { token, encryption: { type: 'legacy' as const, secret } };
+      await bootstrapAccountSettingsContext({ credentials, mode: 'blocking', refresh: 'force' });
+      expect(await refreshActiveProviderConnectionsCatalog({ credentials })).toMatchObject({ status: 'ready' });
+    });
+    const roleSchedule = await addRoleSchedule();
+    if (!roleSchedule.triggerId) throw new Error('Expected a Role schedule');
+    const roleTriggerId = AutomationTriggerIdSchema.parse(roleSchedule.triggerId);
+    stored = { ...stored, triggers: [{ id: roleTriggerId, kind: 'schedule', enabled: true, revision: 1, createdAt: 1, updatedAt: 1,
+      nextRunAt: 2000, triggerDefinitionEnvelope: null, schedule: trigger.schedule }] };
+    network.list.mockImplementation(schedules);
+    const listedRoleSchedule = async () => (await actions.list({ scope: 'account_inline' })).sets[0];
+    const dueRole = async () => {
+      const requester = await acquireWorkflowRequesterCredentials({ scopeId: roleTriggerId, happyHomeDir, serverId: 'owner-profile',
+        machineId: row.id, installationId: 'installation', serverHttpBaseUrl: origin });
+      if (!requester?.armedWorkflow) throw new Error('Expected the saved Role start');
+      try {
+        return await runRetainedArmedWorkflow({ homeId: 'srv_home', home: { token: 'computer', serverId: 'owner-profile', serverHttpBaseUrl: origin },
+          happyHomeDir, installationXWingSeed: computerSeed, requester: { ...requester, armedWorkflow: requester.armedWorkflow },
+          claim: { runId: '33333333-3333-4333-8333-333333333333', automationId: roleSchedule.set.automationId, attempt: 1, expectedRevision: 1,
+            definitionEnvelope: 'sealed-for-the-guest', accountCurrentness: { mode: 'e2ee', version: 1, contentKeyFingerprint },
+            automationCause: AutomationRunCauseSchema.parse({ kind: 'trigger', triggerId: roleTriggerId, triggerRevision: 1, triggerKind: 'schedule',
+              occurrenceKey: Buffer.alloc(32, 8).toString('base64url'), occurredAt: 2000, evidence: { scheduledFor: 2000 } }) },
+          run: async (claim: import('@/daemon/workflows/worker').WorkflowClaimForCoordination, credentials) => {
+            const birth = credentials.heldWorkflowRun?.birth;
+            const authored = claim.restrictedFirstStart?.definition.inlineDefinition;
+            const block = authored?.blocks[0];
+            if (!birth || !authored || block?.kind !== 'step') throw new Error('Expected the saved Workflow step');
+            const selected = resolveWorkflowStepSelectionV1({ defaults: authored.defaults, step: block.execution,
+              roleSelection: readRequesterWorkflowRoleSelectionV1(birth.roles) });
+            return { instructions: selected.role?.instructions, encryption: credentials.encryption,
+              provider: selectWorkflowStepProviderV1(birth.signIns, selected.selection.modelSelection, { machineId: row.id, own: false }) };
+          } });
+      } finally { await requester.release(); }
+    };
+    const expectDueRole = async (text: string) => expect(await dueRole()).toMatchObject({
+      instructions: roleInstructionsFromTextV1(text), encryption: null,
+      provider: { ok: true, keys: { HAPPIER_SESSION_PROVIDER_KEY_1: 'guest-provider-key' } } });
+    await expectDueRole('First harbor directions');
+    const savedCopy = (await listedRoleSchedule())?.context?.armedWorkflow;
+    expect(savedCopy).not.toHaveProperty('failingSteps');
+    expect(savedCopy).toMatchObject({ rolesDigest: expect.any(String),
+      providerConnections: [{ connectionId: 'mine', version: expect.any(String) }] });
+    const refreshProviders = () => runWithServerHttpBaseUrl(origin, () => refreshActiveProviderConnectionsCatalog({
+      credentials: { token, encryption: { type: 'legacy', secret } },
+    }));
+    providerCatalog = { ...withGrant, machineGrants: [] };
+    await refreshProviders();
+    expect(await listedRoleSchedule()).toMatchObject({ armedWorkflowOutdated: true });
+    await expectDueRole('First harbor directions');
+    providerCatalog = withGrant;
+    await refreshProviders();
+
+    const resaveRoleSchedule = () => actions.update({ automationId: stored.id, triggerId: roleTriggerId,
+      expectedRevision: stored.templateVersion, patch: { trigger: { kind: 'schedule', schedule: trigger.schedule }, enabled: true } },
+    { surface: 'cli', authority: 'present_user' });
+    roleText = 'Updated harbor directions';
+    bodyVersion++;
+    expect(await listedRoleSchedule()).toMatchObject({ armedRolesOutdated: true });
+    await expectDueRole('First harbor directions');
+    await resaveRoleSchedule();
+    const resaved = await listedRoleSchedule();
+    expect(resaved?.armedRolesOutdated).toBeUndefined();
+    expect(resaved?.context?.armedWorkflow?.rolesDigest).not.toBe(savedCopy?.rolesDigest);
+    await expectDueRole(roleText);
+
+    roleText = undefined;
+    expect(await listedRoleSchedule()).toMatchObject({ armedRolesOutdated: true, triggers: [{ enabled: true, nextRunAt: 2000 }] });
+    await expectDueRole('Updated harbor directions');
+    await resaveRoleSchedule();
+    const deleted = await listedRoleSchedule();
+    expect(deleted?.armedRolesOutdated).toBeUndefined();
+    expect(deleted?.context?.armedWorkflow?.failingSteps).toMatchObject([{ name: 'Harbor check', roleUnavailable: true }]);
+    await expect(dueRole()).rejects.toMatchObject({ refusal: { code: 'role_target_unavailable' } });
+
+    // A grant for this exact computer is required, even when the guest has enabled the Provider on their Account.
+    roleText = 'Updated harbor directions';
+    providerCatalog = { ...withGrant, machineGrants: [] };
+    await expect(resaveRoleSchedule()).rejects.toMatchObject({ code: 'placement_cannot_use_provider' });
+    const withOverriddenRole = WorkflowDefinitionV1Schema.parse({ ...roleWorkflow, defaults: { roleId },
+      blocks: [{ ...definition.blocks[0], execution: { agentTarget: { kind: 'agent', identity: { pluginId: 'happier.agent.codex', localId: 'codex' } } } }] });
+    const unused = await actions.add({ target: { kind: 'inline', definition: withOverriddenRole },
+      project: { machineId: row.id, directory: '/work' }, trigger }, { surface: 'cli', authority: 'present_user' });
+    expect(unused.triggerId).toBeDefined();
+    expect(unused.set.context?.armedWorkflow?.providerConnections).toBeUndefined();
   }, 60_000);
   it('authors and opens a Workflow trigger on a root-only daemon', async () => {
     const contentRoot = new Uint8Array(32).fill(8);
