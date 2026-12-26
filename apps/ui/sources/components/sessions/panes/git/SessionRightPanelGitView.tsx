@@ -72,7 +72,7 @@ import { t } from '@/text';
 import { GitPaneLayout, resolveGitPaneActiveSubTab } from '@/components/workspaces/scm/GitPaneLayout';
 import { SessionRightPanelGitCommitTabContent } from './SessionRightPanelGitCommitTabContent';
 import { useWorkspaceScmTabState } from '@/components/workspaces/scm/useWorkspaceScmTabState';
-import { useSessionRightPanelGitOpenDetails } from './useSessionRightPanelGitOpenDetails';
+import { useSessionRightPanelGitOpenDetails, type OpenGitChangedFile } from './useSessionRightPanelGitOpenDetails';
 import type { SourceControlRemoteAction } from '@/components/workspaces/scm/SourceControlRemoteActionsRail';
 import {
     createSessionScmReviewDetailsTab,
@@ -102,8 +102,8 @@ export type SessionRightPanelGitViewProps = Readonly<{
     sessionId: string;
     serverId?: string;
     scopeId: string;
-    onOpenFile?: (fullPath: string) => void;
-    onOpenFilePinned?: (fullPath: string) => void;
+    onOpenFile?: OpenGitChangedFile;
+    onOpenFilePinned?: OpenGitChangedFile;
     onOpenCommit?: (sha: string) => void;
     onOpenReviewAllChanges?: () => void;
     onOpenStashDetails?: () => void;
@@ -175,11 +175,11 @@ export const SessionRightPanelGitView = React.memo((props: SessionRightPanelGitV
     openFileInDetailsRef.current = openFileInDetailsSource;
     openFileInDetailsPinnedRef.current = openFileInDetailsPinnedSource;
     openCommitInDetailsRef.current = openCommitInDetailsSource;
-    const openFileInDetails = React.useCallback((fullPath: string) => {
-        openFileInDetailsRef.current(fullPath);
+    const openFileInDetails = React.useCallback<OpenGitChangedFile>((fullPath, changesScope) => {
+        openFileInDetailsRef.current(fullPath, changesScope);
     }, []);
-    const openFileInDetailsPinned = React.useCallback((fullPath: string) => {
-        openFileInDetailsPinnedRef.current(fullPath);
+    const openFileInDetailsPinned = React.useCallback<OpenGitChangedFile>((fullPath, changesScope) => {
+        openFileInDetailsPinnedRef.current(fullPath, changesScope);
     }, []);
     const openCommitInDetails = React.useCallback((sha: string) => {
         openCommitInDetailsRef.current(sha);

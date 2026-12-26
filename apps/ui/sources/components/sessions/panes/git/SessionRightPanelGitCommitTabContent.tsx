@@ -8,6 +8,7 @@ import { CopiedPill } from '@/components/ui/copy/CopiedPill';
 import { useHappierCopyFeedback } from '@happier-dev/plugin-ui/presentation';
 import { applyFileDiscardAction } from '@/scm/operations/applyFileDiscardAction';
 import { fireAndForget } from '@/utils/system/fireAndForget';
+import type { OpenGitChangedFile } from './useSessionRightPanelGitOpenDetails';
 import type { ScmFileStatus } from '@/scm/scmStatusFiles';
 import { filterDirectoryLikeScmFileStatuses } from '@/scm/isDirectoryLikeScmFileStatus';
 import {
@@ -81,8 +82,8 @@ export type SessionRightPanelGitCommitTabContentProps = Readonly<{
     agentId?: React.ComponentProps<typeof SessionRightPanelGitCommitTab>['agentId'];
     completedOperationId?: string | null;
     onOpenStashDetails: () => void;
-    openFileInDetails: (fullPath: string) => void;
-    openFileInDetailsPinned: (fullPath: string) => void;
+    openFileInDetails: OpenGitChangedFile;
+    openFileInDetailsPinned: OpenGitChangedFile;
     /** The Unified layout's timeline, under the changes in one scroll. */
     listFooter?: React.ReactElement | null;
     /** The finished state when nothing is left to commit. */
@@ -356,13 +357,16 @@ export const SessionRightPanelGitCommitTabContent = React.memo((props: SessionRi
 
     // With Review on screen a tap brings the file into Review; otherwise it opens the file.
     const activeReviewFileKey = activeReviewFileKeyForSession(props.sessionId, props.serverId);
+    const opensWorkingTree = scopedChangedFilesViewMode === 'repository' || scopedChangedFilesViewMode === 'selected';
     const onFilePress = React.useCallback((file: ScmFileStatus) => {
-        openChangedFileFromList(activeReviewFileKey, file.fullPath, props.openFileInDetails);
-    }, [activeReviewFileKey, props.openFileInDetails]);
+        openChangedFileFromList(activeReviewFileKey, file.fullPath, path => {
+            props.openFileInDetails(path, opensWorkingTree ? { kind: 'workingTree' } : undefined);
+        });
+    }, [activeReviewFileKey, opensWorkingTree, props.openFileInDetails]);
 
     const onFilePressPinned = React.useCallback((file: ScmFileStatus) => {
-        props.openFileInDetailsPinned(file.fullPath);
-    }, [props.openFileInDetailsPinned]);
+        props.openFileInDetailsPinned(file.fullPath, opensWorkingTree ? { kind: 'workingTree' } : undefined);
+    }, [opensWorkingTree, props.openFileInDetailsPinned]);
 
     const onOpenCommitPlan = props.onOpenCommitPlan;
     const clearProposedSelection = React.useCallback(() => setProposedSelection(null), []);

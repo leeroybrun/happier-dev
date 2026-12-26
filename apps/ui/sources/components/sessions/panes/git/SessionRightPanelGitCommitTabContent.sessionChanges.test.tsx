@@ -181,7 +181,7 @@ describe('SessionRightPanelGitCommitTabContent', () => {
         expect(next.onFilePressPinned).toBe(first.onFilePressPinned);
         next.onFilePress(file('src/a.ts'));
         next.onFilePressPinned?.(file('src/a.ts'));
-        expect(openFileInDetails).toHaveBeenCalledWith('src/a.ts');
-        expect(openFileInDetailsPinned).toHaveBeenCalledWith('src/a.ts');
+        expect(openFileInDetails).toHaveBeenCalledWith('src/a.ts', { kind: 'workingTree' });
+        expect(openFileInDetailsPinned).toHaveBeenCalledWith('src/a.ts', { kind: 'workingTree' });
     });
 });

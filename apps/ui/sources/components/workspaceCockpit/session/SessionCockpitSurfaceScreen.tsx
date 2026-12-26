@@ -54,6 +54,8 @@ import {
 } from '@/components/sessions/panes/details/sessionDetailsTabBuilders';
 import { SessionTranscriptNavigationPane } from '@/components/sessions/panes/SessionTranscriptNavigationPane';
 import { SessionBrowseFilesSurface } from '@/components/sessions/panes/surfaces/SessionBrowseFilesSurface';
+import type { OpenGitChangedFile } from '@/components/sessions/panes/git/useSessionRightPanelGitOpenDetails';
+import type { FileChangesScope } from '@happier-dev/protocol/scm';
 import { SessionGitSurface } from '@/components/sessions/panes/surfaces/SessionGitSurface';
 import { SessionTerminalSurface } from '@/components/sessions/panes/surfaces/SessionTerminalSurface';
 import { parseSessionPaneUrlState, type SessionPaneUrlDetailsTarget } from '@/components/sessions/panes/url/sessionPaneUrlState';
@@ -673,12 +675,12 @@ const SessionCockpitSurfaceScreenContent = React.memo((props: SessionCockpitSurf
 
     const openDetailsRoute = React.useCallback((
         target: Extract<SessionPaneUrlDetailsTarget, { kind: 'file' | 'commit' | 'scmReview' }>,
-        intent?: { intent: 'pinned' },
+        options?: { intent?: 'pinned'; changesScope?: FileChangesScope },
     ) => {
         if (target.kind === 'file') {
             if (!sessionAddress) return;
             void openWorkspaceFile({ kind: 'session', ...sessionAddress, path: target.path },
-                { intent: intent?.intent ?? 'preview', ...(props.surface === 'git' ? { view: 'changes' } : {}),
+                { intent: options?.intent ?? 'preview', changesScope: options?.changesScope, ...(props.surface === 'git' ? { view: 'changes' } : {}),
                     ...(target.anchor ? { anchor: target.anchor } : {}), ...(target.anchorSource ? { anchorSource: target.anchorSource } : {}) });
             return;
         }
@@ -687,20 +689,20 @@ const SessionCockpitSurfaceScreenContent = React.memo((props: SessionCockpitSurf
                 const tab = createSessionCommitDetailsTab(target.sha);
                 if (!tab) return;
 
-                pane.openDetailsTab(tab, intent);
+                pane.openDetailsTab(tab, options);
                 return;
             }
 
-            pane.openDetailsTab(createSessionScmReviewDetailsTab(), intent);
+            pane.openDetailsTab(createSessionScmReviewDetailsTab(), options);
         });
     }, [openWorkspaceFile, pane, props.surface, sessionAddress]);
 
-    const openFileInDetails = React.useCallback((fullPath: string) => {
-        openDetailsRoute({ kind: 'file', path: fullPath });
+    const openFileInDetails = React.useCallback<OpenGitChangedFile>((fullPath, changesScope) => {
+        openDetailsRoute({ kind: 'file', path: fullPath }, { changesScope });
     }, [openDetailsRoute]);
 
-    const openFileInDetailsPinned = React.useCallback((fullPath: string) => {
-        openDetailsRoute({ kind: 'file', path: fullPath }, { intent: 'pinned' });
+    const openFileInDetailsPinned = React.useCallback<OpenGitChangedFile>((fullPath, changesScope) => {
+        openDetailsRoute({ kind: 'file', path: fullPath }, { intent: 'pinned', changesScope });
     }, [openDetailsRoute]);
 
     const openCommitInDetails = React.useCallback((sha: string) => {

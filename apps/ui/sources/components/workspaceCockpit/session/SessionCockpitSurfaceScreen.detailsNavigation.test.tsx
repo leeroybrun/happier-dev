@@ -730,13 +730,14 @@ it('selects Chat from a retained Computer Details destination without replacing 
     } finally { await screen.unmount(); Object.assign(Platform, { OS: platform }); }
 });
 
-it.each(['tabs', 'git', 'git-review', 'empty', 'file-tree', 'file-recent'] as const)('keeps the Session tab route when opening phone Details through %s', async (entry) => {
+it.each(['tabs', 'git', 'git-review', 'git-uncommitted', 'git-uncommitted-pinned', 'empty', 'file-tree', 'file-recent'] as const)('keeps the Session tab route when opening phone Details through %s', async (entry) => {
     // Owner ruling 2026-10-31: the cockpit's Tabs button opens or focuses the chosen Details page as its own rail tab;
     // the Session tab keeps its identity and route, so at wide it still shows its cockpit. A phone web workspace.
     const { Platform } = await import('react-native');
     const platform = Platform.OS;
     Object.assign(Platform, { OS: 'web' });
     onTestFinished(() => { Object.assign(Platform, { OS: platform }); });
+    const gitUncommitted = entry === 'git-uncommitted' || entry === 'git-uncommitted-pinned';
     const fileText = 'phone destination file body\n';
     const read = entry === 'file-tree' || entry === 'file-recent'
         ? await (await import('@/dev/testkit/harness/externalActionAccountHttpBoundary'))
@@ -744,7 +745,7 @@ it.each(['tabs', 'git', 'git-review', 'empty', 'file-tree', 'file-recent'] as co
                 accountId: 'alice', machineId: 'm1', tokenEpoch: 0, actionId: 'daemon.filesystem.readFile',
                 execute: () => ({ success: true, content: Buffer.from(fileText).toString('base64') }) }) : null;
     const snapshot = fileViewSnapshot({ rootPath: '/tmp/repo', capabilities: { readDiffFile: true }, entries: [{
-        path: 'alpha.txt', kind: 'modified', includeStatus: 'unmodified', pendingStatus: 'modified',
+        path: 'alpha.txt', kind: gitUncommitted ? 'untracked' : 'modified', includeStatus: 'unmodified', pendingStatus: 'modified',
         hasIncludedDelta: false, hasPendingDelta: true, previousPath: null,
         stats: { includedAdded: 0, includedRemoved: 0, pendingAdded: 1, pendingRemoved: 0, isBinary: false },
     }] });
@@ -762,6 +763,7 @@ it.each(['tabs', 'git', 'git-review', 'empty', 'file-tree', 'file-recent'] as co
         // Every case uses the same advertised Home identity, including those without a file read.
         serverIdentityId: 'srv_phone_intents', rpc: request => {
             if (request.method === 'scm.diffSummary.capture') {
+                if (gitUncommitted) return { success: false, errorCode: 'scm_exec_unavailable', error: 'scm_exec_unavailable' };
                 const source = ScmComparisonCaptureInputSchema.parse(request.payload).source;
                 if (!source) throw new Error('Expected the captured comparison to name its source');
                 const comparison = { ...captured, source, id: (source.kind === 'session' ? 'e' : 'd').repeat(64) };
@@ -804,7 +806,7 @@ it.each(['tabs', 'git', 'git-review', 'empty', 'file-tree', 'file-recent'] as co
         recentWorkspaceFilesState.set(key, ['recent.txt']);
         onTestFinished(() => recentWorkspaceFilesState.remove(key));
     }
-    const gitEntry = entry === 'git' || entry === 'git-review';
+    const gitEntry = entry === 'git' || entry === 'git-review' || gitUncommitted;
     route.params = { id: 's1', serverId: fixture.home.id, mobileSurface: gitEntry ? 'git' : 'chat' };
     if (gitEntry) route.params.right = 'git';
     route.href = `/session/s1?${new URLSearchParams(route.params)}`;
@@ -897,6 +899,25 @@ it.each(['tabs', 'git', 'git-review', 'empty', 'file-tree', 'file-recent'] as co
             }
             await vi.waitFor(() => expect(screen.findHostByTestId('file-details-scroll'), bodyEvidence()).not.toBeNull());
             expect(workspace.state.tabs[sessionTabId].target).toEqual(sessionTarget);
+            return;
+        }
+        if (gitUncommitted) {
+            const rowId = 'scm-change-row-alpha.txt';
+            await vi.waitFor(() => expect(screen.findHostByTestId(rowId)).not.toBeNull());
+            if (entry === 'git-uncommitted-pinned') {
+                await act(async () => { invokeTestInstanceHandler(screen.findHostByTestId(rowId)!, 'onDoubleClick', {
+                    preventDefault() {}, stopPropagation() {},
+                }); });
+            } else {
+                await screen.pressByTestIdAsync(rowId);
+            }
+            await settle();
+            expect(selectedTab().target.kind).toBe('sessionDetails');
+            expect(parseSessionPaneUrlState(selectedTab().target.params)?.details).toMatchObject({
+                kind: 'file', path: 'alpha.txt', view: 'changes', changes: { kind: 'workingTree' },
+            });
+            await vi.waitFor(() => expect(screen.findHostByTestId('file-review-bar'), bodyEvidence()).not.toBeNull());
+            expect(workspace.state.tabs[sessionTabId].target).toEqual(originalTarget);
             return;
         }
         if (entry === 'git-review') {
