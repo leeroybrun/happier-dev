@@ -117,7 +117,7 @@ describe('deleting an Account that has a connected OAuth account', () => {
 
     it('revokes the provider connection, then deletes, from a CLI sign-in no Machine uses', async () => {
         await withConnectedAccount('unbound', async ({ accountRows, revoke, deleteInCli }) => {
-            expect(await deleteInCli()).toEqual({ ok: true, data: { status: 'deleted' } });
+            expect(await deleteInCli()).toEqual({ ok: true, data: { status: 'deleted', unconfirmedExternalSteps: [] } });
             expect(revoke.calls()).toBe(1);
             expect(await accountRows()).toEqual({ accounts: 0, connected: 0 });
         });

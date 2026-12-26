@@ -16,6 +16,11 @@ import { setRuntimeFetch } from '@/utils/system/runtimeFetch';
 import { captureLazyActionAccountContext } from './actionAccountContext';
 import { createDefaultActionExecutor } from './defaultActionExecutor';
 
+vi.mock('@/modal', async () => {
+    const { createModalModuleMock } = await import('@/dev/testkit/mocks/modal');
+    return createModalModuleMock().module;
+});
+
 let database: LightSqliteHarness;
 let app: ReturnType<typeof createAuthenticatedTestApp>;
 let serverUrl: string;
