@@ -1,10 +1,22 @@
-import { createClaudeConnectedServiceRuntimeAuthAdapter } from './failure.js';
+import { createClaudeConnectedServiceRuntimeAuthAdapter, readClaudeSignInFailure } from './failure.js';
 import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CLAUDE_CODE_RECOMMENDED_OAUTH_SCOPE } from '../native/scopes.js';
 
 describe('canonical Claude failure evidence', () => {
+  it('keeps a configured Provider key refusal out of selected Claude subscription recovery', () => {
+    const failure = readClaudeSignInFailure({
+      type: 'result', is_error: true, errors: ['Invalid API key'],
+    }, true);
+    expect(failure).toMatchObject({ code: 'claude_authentication_failed', source: 'auth_error' });
+    expect(createClaudeConnectedServiceRuntimeAuthAdapter().classifyRuntimeAuthFailure({
+      target: { agentId: 'claude' },
+      selection: { kind: 'profile', serviceId: 'happier.agent.claude/claude-subscription', profileId: 'selected' },
+      error: failure,
+    })).toBeNull();
+  });
+
   it.each([
     { entry: 'assistant', text: "You've hit your weekly limit · resets Nov 9, 4pm (Europe/Amsterdam)", resetAtMs: Date.parse('2026-11-09T15:00:00Z') },
     { entry: 'result', text: "You've hit your weekly limit · resets Nov 9, 4pm (Europe/Amsterdam)", resetAtMs: Date.parse('2026-11-09T15:00:00Z') },
@@ -764,7 +776,7 @@ describe('Claude runtime auth service classification', () => {
     });
   });
 
-  it('classifies nested Claude auth evidence as auth-expired', async () => {
+  it('classifies the Claude result’s own OAuth error string as auth-expired', async () => {
     const { classifyClaudeConnectedServiceRuntimeAuthFailure } = await import('./index.js');
 
     expect(classifyClaudeConnectedServiceRuntimeAuthFailure({
@@ -774,12 +786,7 @@ describe('Claude runtime auth service classification', () => {
       error: {
         type: 'result',
         subtype: 'error_during_execution',
-        errors: [
-          {
-            type: 'authentication_error',
-            message: 'OAuth token has expired',
-          },
-        ],
+        errors: ['OAuth token has expired'],
       },
     })).toMatchObject({
       kind: 'auth_expired',

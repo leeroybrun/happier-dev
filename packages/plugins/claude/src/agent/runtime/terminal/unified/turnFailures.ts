@@ -76,7 +76,7 @@ type ClaudeUnifiedFailurePublicationParams = Readonly<{
   allocateTurnWhenIdle?: boolean;
 }>;
 
-function publishRecordedFailure(
+export function publishClaudeUnifiedRecordedFailure(
   params: ClaudeUnifiedFailurePublicationParams,
   issue: ClaudeSessionRuntimeIssue,
   fallbackMessage: string,
@@ -108,24 +108,32 @@ function publishRecordedFailure(
   return error;
 }
 
-export function recordClaudeUnifiedTurnFailure(params: ClaudeUnifiedFailurePublicationParams & Readonly<{
+type ClaudeUnifiedTurnFailureEvidence = Readonly<{
   evidence: unknown;
+  usesConfiguredProvider?: boolean;
   quotaWindows?: readonly NormalizedClaudeRuntimeRateLimitMeter[];
   fallbackMessage: string;
-}>): Error {
-  return publishRecordedFailure(params, projectClaudeRuntimeIssueQuotaWindows(buildClaudeRuntimeIssue({
+}>;
+
+export function buildClaudeUnifiedTurnFailureIssue(params: ClaudeUnifiedTurnFailureEvidence): ClaudeSessionRuntimeIssue {
+  return projectClaudeRuntimeIssueQuotaWindows(buildClaudeRuntimeIssue({
     evidence: params.evidence,
+    usesConfiguredProvider: params.usesConfiguredProvider,
     occurredAt: params.evidence !== null && typeof params.evidence === 'object' && !Array.isArray(params.evidence)
       ? readClaudeJsonlRowTimestampMs(params.evidence as Readonly<Record<string, unknown>>) ?? Date.now() : Date.now(),
     fallbackMessage: params.fallbackMessage,
-  }), params.quotaWindows ?? []), params.fallbackMessage);
+  }), params.quotaWindows ?? []);
+}
+
+export function recordClaudeUnifiedTurnFailure(params: ClaudeUnifiedFailurePublicationParams & ClaudeUnifiedTurnFailureEvidence): Error {
+  return publishClaudeUnifiedRecordedFailure(params, buildClaudeUnifiedTurnFailureIssue(params), params.fallbackMessage);
 }
 
 export function recordClaudeUnifiedHookActivationFailure(
   params: ClaudeUnifiedFailurePublicationParams,
 ): ClaudeUnifiedTerminalHookActivationError {
   const error = new ClaudeUnifiedTerminalHookActivationError();
-  publishRecordedFailure(params, buildClaudeSessionRuntimeIssue({
+  publishClaudeUnifiedRecordedFailure(params, buildClaudeSessionRuntimeIssue({
     code: error.code,
     source: 'agent_session_error',
     occurredAt: Date.now(),
@@ -139,7 +147,7 @@ export function recordClaudeUnifiedResumeIdentityMismatchFailure(
   params: ClaudeUnifiedFailurePublicationParams,
 ): ClaudeUnifiedResumeIdentityMismatchError {
   const error = new ClaudeUnifiedResumeIdentityMismatchError();
-  publishRecordedFailure(params, buildClaudeSessionRuntimeIssue({
+  publishClaudeUnifiedRecordedFailure(params, buildClaudeSessionRuntimeIssue({
     code: error.code,
     source: 'agent_session_error',
     occurredAt: Date.now(),
@@ -159,7 +167,7 @@ export function recordClaudeUnifiedProcessExitFailure(params: ClaudeUnifiedFailu
     signal: params.signal,
     turnWasInFlight: params.allocateTurnWhenIdle !== true,
   });
-  return publishRecordedFailure(
+  return publishClaudeUnifiedRecordedFailure(
     params,
     issue,
     issue.sanitizedPreview ?? 'Claude unified terminal process exited',

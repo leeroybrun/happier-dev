@@ -105,6 +105,13 @@ describe('Claude remote SDK stream event helpers', () => {
             type: 'assistant',
             isSidechain: true,
             message: {
+                content: [{ type: 'text', text: 'Please run /login · API Error: 401 OAuth access token has been revoked.' }],
+            },
+        })).toBe(false);
+        expect(hasClaudeAgentSdkDefinitiveSubagentRuntimeAuthFailureEvidence({
+            type: 'assistant',
+            isSidechain: true,
+            message: {
                 content: [{ type: 'text', text: 'The logs mention: API Error: 401 OAuth access token has been revoked.' }],
             },
         })).toBe(false);
@@ -138,7 +145,7 @@ describe('Claude remote SDK stream event helpers', () => {
                 type: 'authentication_error',
                 message: 'invalid oauth token',
             },
-        })).toBe(true);
+        })).toBe(false);
 
         expect(hasClaudeAgentSdkRuntimeAuthFailureEvidence({
             type: 'result',

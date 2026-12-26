@@ -1,12 +1,11 @@
 import { enum as zEnum, int as zInt, literal as zLiteral, maxLength as zMaxLength, minLength as zMinLength, nonnegative as zNonnegative, nullable as zNullable, number as zNumber, object as zObject, optional as zOptional, readonly as zReadonly, refine as zRefine, strictObject as zStrictObject, string as zString, trim as zTrim, type infer as ZodInfer } from 'zod/mini';
 import { SessionRuntimeFailureCauseV1Schema, SessionRuntimeIssueSourceV1Schema, projectSessionRuntimeFailureCause } from '@happier-dev/plugin-sdk/sessions';
 import {
-  CLAUDE_OAUTH_ORGANIZATION_REFUSAL_CODE,
   ClaudeSessionRuntimeUsageLimitDetailsSchema,
   ClaudeSessionRuntimeTemporaryThrottleDetailsSchema,
-  isClaudeOAuthOrganizationRefusal,
 } from './providerFailureDetails.js';
 import { runtimeMeterToQuotaMeter } from '../../auth/services/usage/snapshot.js';
+import { readClaudeSignInFailure } from '../../auth/services/runtime/failure.js';
 import { resolveClaudeRuntimeQuotaWindows, type NormalizedClaudeRuntimeRateLimitMeter } from '../../auth/services/runtime/usage.js';
 import { mapClaudeProviderFailureToUsageDetails as mapProviderFailure } from '../../auth/services/runtime/usage.js';
 
@@ -151,7 +150,7 @@ function buildClaudeIssue(
   return buildClaudeSessionRuntimeIssue({
     ...issue,
     failureCause: issue.failureCause ?? projectSessionRuntimeFailureCause(evidence, 'turn', 'agent.turn'),
-    sanitizedPreview: readPreview(evidence, fallbackMessage),
+    sanitizedPreview: issue.sanitizedPreview ?? readPreview(evidence, fallbackMessage),
   });
 }
 
@@ -194,6 +193,7 @@ export function buildClaudeRuntimeIssue(params: Readonly<{
   evidence: unknown;
   occurredAt: number;
   fallbackMessage?: string | null;
+  usesConfiguredProvider?: boolean;
 }>): ClaudeSessionRuntimeIssue {
   const usageLimit = mapClaudeProviderFailureToUsageDetails(params.evidence);
   if (usageLimit?.limitCategory === 'capacity') {
@@ -214,11 +214,9 @@ export function buildClaudeRuntimeIssue(params: Readonly<{
       usageLimit,
     }, params.evidence, params.fallbackMessage), []);
   }
+  const failure = readClaudeSignInFailure(params.evidence, params.usesConfiguredProvider);
   return buildClaudeIssue({
-    code: isClaudeOAuthOrganizationRefusal(params.evidence)
-      ? CLAUDE_OAUTH_ORGANIZATION_REFUSAL_CODE
-      : 'claude.provider.failure',
-    source: 'agent_session_error',
+    ...(failure ?? { code: 'claude.provider.failure', source: 'agent_session_error' }),
     occurredAt: params.occurredAt,
     agentId: 'claude',
   }, params.evidence, params.fallbackMessage);

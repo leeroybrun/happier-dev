@@ -1070,8 +1070,8 @@ describe('createClaudeUnifiedProviderTranscriptPublisher', () => {
     const liveFailure = {
       type: 'assistant',
       uuid: 'live-api-error-row',
-      isApiErrorMessage: true,
-      message: { content: 'API Error: failure observed after attach' },
+      is_api_error_message: true,
+      message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] },
     };
 
     await ctx.fileFollows[0]?.emit(jsonLine(liveFailure));

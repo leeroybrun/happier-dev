@@ -1,6 +1,7 @@
 import { readTranscriptPeerSenderV1 } from '@happier-dev/plugin-sdk/sessions';
 import { readClaudeProviderIdentityValue, readClaudeTranscriptProviderSessionId } from '../../protocol/providerIdentity.js';
 import { readSessionHookSidechainAgentId } from '../hooks/sidechain.js';
+import { isClaudeNativeAssistantApiError } from '../auth/services/runtime/failure.js';
 import {
   CLAUDE_NON_TRANSCRIPT_RECORD_TYPES,
   isClaudeInternalEventType,
@@ -559,7 +560,7 @@ export function classifyClaudeNativeTranscriptRow(
   }
 
   if (row.type === 'assistant') {
-    if ((row as Readonly<Record<string, unknown>>).isApiErrorMessage === true) {
+    if (isClaudeNativeAssistantApiError(row)) {
       return {
         ...base,
         lifecycle: { kind: 'assistant_api_error' },

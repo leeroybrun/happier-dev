@@ -18,6 +18,37 @@ describe('mapClaudeProviderFailureToUsageDetails', () => {
     } });
   });
 
+  it('carries Claude StopFailure sign-in evidence into the terminal Turn issue', () => {
+    expect(buildClaudeRuntimeIssue({ evidence: { hook_event_name: 'StopFailure', error: 'invalid_grant',
+      message: 'OAuth access token has been revoked.' }, occurredAt: 100 })).toMatchObject({
+      source: 'auth_error', failureCause: { phase: 'authentication', failureReason: 'authentication_required' },
+    });
+  });
+
+  it.each([
+    { type: 'assistant', is_api_error_message: true, message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } },
+    { hook_event_name: 'StopFailure', error: 'authentication_failed', message: 'Invalid API key · Please run /login' },
+    { hook_event_name: 'StopFailure', message: 'Please run /login' },
+    { hook_event_name: 'StopFailure', message: 'API Error: 401 Unauthorized' },
+  ])('projects the same sign-in result from Claude JSONL and StopFailure ($type $message)', evidence => {
+    expect(buildClaudeRuntimeIssue({ evidence, occurredAt: 100 })).toMatchObject({
+      code: 'provider_endpoint_auth_required', source: 'auth_error',
+      failureCause: { phase: 'authentication', failureReason: 'authentication_required' },
+    });
+    expect(buildClaudeRuntimeIssue({ evidence, occurredAt: 100, usesConfiguredProvider: true })).toMatchObject({
+      code: 'claude_authentication_failed', source: 'auth_error',
+      failureCause: { phase: 'authentication', failureReason: 'authentication_required' },
+    });
+  });
+
+  it('preserves an explicit StopFailure refusal inside the sign-in wrapper', () => {
+    expect(buildClaudeRuntimeIssue({ occurredAt: 100, evidence: { hook_event_name: 'StopFailure',
+      error: 'authentication_failed', api_error_status: 403, api_error_type: 'permission_error' } })).toMatchObject({
+      code: 'claude_permission_error', source: 'agent_session_error',
+      failureCause: { phase: 'turn', failureReason: 'unclassified_provider_error', httpStatus: 403, providerErrorCode: 'permission_error' },
+    });
+  });
+
   it.each(['result', 'errors'] as const)('retains failed SDK %s evidence and its own reset without allowance telemetry', (field) => {
     const text = 'Claude AI usage limit reached|1792656000';
     const evidence = { type: 'result', subtype: 'error_during_execution', is_error: true,

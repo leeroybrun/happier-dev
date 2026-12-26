@@ -75,7 +75,7 @@ import { CLAUDE_NATIVE_PERMISSION_MODES } from '../../../permissionModes.js';
 import type { ClaudeRuntimeLogger } from '../../dependencies.js';
 import { createClaudeTaskCauseLedger, readNotifiedClaudeTasks, type ClaudeTaskCauseEvent, type ClaudeTurnCause } from '../../taskCauseLedger.js';
 import {
-  containsDefinitiveClaudeOAuthRevocationEvidence,
+  readClaudeSignInFailure,
   createClaudeConnectedServiceRuntimeAuthAdapter,
   readClaudeSubscriptionRuntimeAuthSelectionFromEnv,
 } from '../../../auth/services/runtime/index.js';
@@ -175,12 +175,14 @@ import { createClaudeUnifiedTerminalRuntimeState } from './runtimeState.js';
 import {
   ClaudeUnifiedResumeIdentityMismatchError,
   ClaudeUnifiedTerminalInjectionFailureError,
+  buildClaudeUnifiedTurnFailureIssue,
+  publishClaudeUnifiedRecordedFailure,
   recordClaudeUnifiedHookActivationFailure,
   recordClaudeUnifiedProcessExitFailure,
   recordClaudeUnifiedResumeIdentityMismatchFailure,
   recordClaudeUnifiedTurnFailure,
 } from './turnFailures.js';
-import { mapClaudeProviderFailureToUsageDetails } from '../../issues/runtimeIssues.js';
+import { mapClaudeProviderFailureToUsageDetails, type ClaudeSessionRuntimeIssue } from '../../issues/runtimeIssues.js';
 import { buildClaudeAssistantUsageObservation } from '../../../usage/buildAssistantObservation.js';
 import { buildClaudeSdkResultUsageObservation, resolveClaudeSdkResultMainModelId } from '../../../usage/buildSdkResultObservation.js';
 import type {
@@ -313,25 +315,25 @@ function isJsonRecord(value: JsonValue): value is Readonly<Record<string, JsonVa
 async function reportClaudeUnifiedTerminalStopFailureRuntimeAuth(params: Readonly<{
   ctx: ClaudeUnifiedTerminalContext;
   happierSessionId: string;
-  evidence: unknown;
+  issue: Pick<ClaudeSessionRuntimeIssue, 'code' | 'source'>;
+  observedAtMs: number;
   launchEnv: Readonly<Record<string, string>>;
   runtimeAuthIdentity: ClaudeRuntimeAuthIdentity;
   nativeSessionId: string | null;
 }>): Promise<void> {
+  if (params.issue.source !== 'auth_error') return;
   const refreshRuntimeAuth = params.ctx.sessions.current.auth?.services?.refreshRuntimeAuth;
   if (typeof refreshRuntimeAuth !== 'function') return;
   const launchSelection = readClaudeSubscriptionRuntimeAuthSelectionFromEnv(params.launchEnv);
   if (!launchSelection) return;
-  const observedAtMs = params.evidence !== null && typeof params.evidence === 'object' && !Array.isArray(params.evidence)
-    ? readClaudeJsonlRowTimestampMs(params.evidence as Readonly<Record<string, unknown>>) ?? Date.now() : Date.now();
-  const requestIdentity = params.runtimeAuthIdentity.readFailure(observedAtMs, params.nativeSessionId);
+  const requestIdentity = params.runtimeAuthIdentity.readFailure(params.observedAtMs, params.nativeSessionId);
   const selection = {...launchSelection, ...requestIdentity,
     activeProfileId: requestIdentity?.profileId ?? null,
     generation: requestIdentity?.groupGeneration ?? null};
   const classification = claudeUnifiedTerminalRuntimeAuthAdapter.classifyRuntimeAuthFailure({
     target: { agentId: 'claude' },
     selection,
-    error: params.evidence,
+    error: params.issue,
   });
   // Only genuine auth failures route to recovery; usage/rate/capacity classifications stay on the
   // existing usage-snapshot path.
@@ -4677,24 +4679,32 @@ export function createClaudeUnifiedTerminalTurnOperations(
         return;
       }
       if (observation.type === 'turn_failed') {
+        const failureFallbackMessage = observation.source === 'hook'
+          ? observation.detail ?? observation.reason
+          : observation.reason;
+        const failureEvidence = observation.source === 'hook' && observation.reason === 'stop_failure_hook'
+          ? { ...(observation.evidence && typeof observation.evidence === 'object' ? observation.evidence : {}),
+            hook_event_name: 'StopFailure' }
+          : observation.evidence ?? failureFallbackMessage;
         if (observation.source === 'hook' && observation.sidechainAgentId) {
           // Sidechain StopFailure carve-out (ported R-11 / HF-3): subagent usage/auth evidence
           // stays valid at the ACCOUNT level but must never terminalize the parent turn.
           await recordClaudeRuntimeProviderAccountUsageSnapshot({
             ctx: params.ctx,
-            evidence: observation.evidence ?? observation.detail ?? observation.reason,
+            evidence: failureEvidence,
             runtimeAuthIdentity,
             sessionId: params.happierSessionId,
             launchEnv: params.launchEnv,
           });
-          const sidechainFailureEvidence = observation.evidence ?? observation.detail ?? observation.reason;
-          if (containsDefinitiveClaudeOAuthRevocationEvidence(sidechainFailureEvidence)) {
+          const signIn = readClaudeSignInFailure(failureEvidence, currentProviderModel !== undefined, true);
+          if (signIn?.source === 'auth_error') {
             void reportClaudeUnifiedTerminalStopFailureRuntimeAuth({
               runtimeAuthIdentity,
               nativeSessionId: state.providerSessionId,
               ctx: params.ctx,
               happierSessionId: params.happierSessionId,
-              evidence: sidechainFailureEvidence,
+              issue: signIn,
+              observedAtMs: (isRecord(failureEvidence) ? readClaudeJsonlRowTimestampMs(failureEvidence) : null) ?? Date.now(),
               launchEnv: params.launchEnv,
             });
           }
@@ -4707,12 +4717,6 @@ export function createClaudeUnifiedTerminalTurnOperations(
         // dispatch. It remains a session failure; sidechains were excluded above.
         const allocateFailedTurn = !state.activeTurnId;
         state.dispatchAttemptInFlight = false;
-        const failureEvidence = observation.evidence ?? (observation.source === 'hook'
-          ? observation.detail ?? observation.reason
-          : observation.reason);
-        const failureFallbackMessage = observation.source === 'hook'
-          ? observation.detail ?? observation.reason
-          : observation.reason;
         const failureQuotaWindows = runtimeAuthIdentity.readQuotaWindows();
         await recordClaudeRuntimeProviderAccountUsageSnapshot({
           ctx: params.ctx,
@@ -4722,28 +4726,30 @@ export function createClaudeUnifiedTerminalTurnOperations(
           launchEnv: params.launchEnv,
           policyDisposition: 'evidence_only',
         });
-        // Route an auth-failure StopFailure (not a usage limit) into the daemon's runtime-auth
-        // recovery owner so an auth-failed turn triggers the same reactive recovery as the SDK path.
+        const issue = buildClaudeUnifiedTurnFailureIssue({
+          evidence: failureEvidence,
+          usesConfiguredProvider: currentProviderModel !== undefined,
+          quotaWindows: failureQuotaWindows,
+          fallbackMessage: failureFallbackMessage,
+        });
         void reportClaudeUnifiedTerminalStopFailureRuntimeAuth({
           runtimeAuthIdentity,
           nativeSessionId: state.providerSessionId,
           ctx: params.ctx,
           happierSessionId: params.happierSessionId,
-          evidence: failureEvidence,
+          issue,
+          observedAtMs: issue.occurredAt,
           launchEnv: params.launchEnv,
         });
         recordPrimaryProviderUnavailableForPromptDelivery(failureEvidence, Date.now());
-        state.lastTurnFailure = recordClaudeUnifiedTurnFailure({
-          evidence: failureEvidence,
-          quotaWindows: failureQuotaWindows,
-          fallbackMessage: failureFallbackMessage,
+        state.lastTurnFailure = publishClaudeUnifiedRecordedFailure({
           handlers,
           logger: params.ctx.logger,
           publishedFailureTurnIds,
           sessionId: params.happierSessionId,
           turnId: state.activeTurnId,
           allocateTurnWhenIdle: allocateFailedTurn,
-        });
+        }, issue, failureFallbackMessage);
         arbiter.observePendingProviderAcceptanceTerminalFailure();
         state.turnCompleted = true;
         settleTurnCompletionWaiters();

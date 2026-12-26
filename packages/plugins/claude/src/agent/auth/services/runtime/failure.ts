@@ -5,6 +5,7 @@ import type {
     TokenCredentialRecord,
 } from '@happier-dev/plugin-sdk/connected-accounts';
 import { parseCredentialRecord } from '@happier-dev/plugin-sdk/connected-accounts';
+import { projectProviderSessionFailureCause, readProviderErrorDiagnosticFacts } from '@happier-dev/plugin-sdk/sessions';
 import type {
   AgentConnectedAccountNativeAuthCodecV1,
   AgentConnectedAccountRuntimeAuthAdapterResultV1,
@@ -27,6 +28,7 @@ import {
 import { mapClaudeProviderFailureToUsageDetails } from './usage.js';
 import type { ClaudeSessionRuntimeIssue } from '../../../runtime/issues/runtimeIssues.js';
 import {
+  CLAUDE_OAUTH_ORGANIZATION_REFUSAL_CODE,
   ClaudeSessionRuntimeUsageLimitDetailsSchema,
   ClaudeSessionRuntimeTemporaryThrottleDetailsSchema,
   isClaudeOAuthOrganizationRefusal,
@@ -47,18 +49,11 @@ export type ClaudeConnectedServiceRuntimeFailureKind =
   | 'account_disabled'
   | 'unknown';
 
-export function containsDefinitiveClaudeOAuthRevocationEvidence(value: unknown, depth = 0): boolean {
-  if (depth > 5 || value === null || value === undefined) return false;
-  if (typeof value === 'string') {
-    return /\boauth(?: access)? token (?:has been (?:revoked|expired)|has expired)\b/i.test(value);
-  }
-  if (Array.isArray(value)) {
-    return value.some((entry) => containsDefinitiveClaudeOAuthRevocationEvidence(entry, depth + 1));
-  }
-  if (typeof value !== 'object') return false;
-  return Object.values(value as Record<string, unknown>).some((entry) =>
-    containsDefinitiveClaudeOAuthRevocationEvidence(entry, depth + 1),
-  );
+export const CLAUDE_AUTHENTICATION_FAILED_CODE = 'claude_authentication_failed';
+const CLAUDE_MACHINE_SIGN_IN_CODE = 'provider_endpoint_auth_required';
+
+export function isClaudeNativeAssistantApiError(record: Readonly<Record<string, unknown>>): boolean {
+  return record.type === 'assistant' && (record.isApiErrorMessage === true || record.is_api_error_message === true);
 }
 
 export type ClaudeConnectedServiceRuntimeFailureClassification = Readonly<{
@@ -183,34 +178,89 @@ function readMessage(error: unknown): string {
   return typeof error === 'string' ? error : String(error ?? '');
 }
 
-function hasClaudeAuthFailureEvidence(value: unknown): boolean {
-  if (typeof value === 'string') {
-    return /auth|credential|login|oauth|token|unauthori[sz]ed|api[_ -]?error[_ -]?status.*401|401/u.test(value);
+export function normalizeClaudeProviderErrorCode(value: string | null): string {
+  const normalized = value?.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '_').replace(/^_+|_+$/gu, '');
+  if (!normalized) return 'claude_sdk_result_error';
+  return normalized.startsWith('claude_') ? normalized : `claude_${normalized}`;
+}
+
+function readClaudeNativeErrorText(record: Record<string, unknown>): readonly unknown[] {
+  if (isClaudeNativeAssistantApiError(record)) {
+    const content = readRecord(record.message)?.content;
+    return Array.isArray(content) ? content.flatMap(block => {
+      const part = readRecord(block);
+      return part?.type === 'text' ? [part.text] : [];
+    }) : [];
   }
-  if (Array.isArray(value)) return value.some(hasClaudeAuthFailureEvidence);
+  if (record.type === 'result' && (record.is_error === true || readString(record.subtype)?.startsWith('error_'))) {
+    return [record.result, ...(Array.isArray(record.errors) ? record.errors : [])];
+  }
+  if ((record.hook_event_name ?? record.hookEventName) === 'StopFailure') {
+    return [record.message, record.error, record.error_details, record.errorDetails, record.detail];
+  }
+  return [];
+}
+
+type ClaudeSignInFailure = Pick<ClaudeSessionRuntimeIssue, 'code' | 'source' | 'sanitizedPreview'>
+  & Readonly<{ failureCause: NonNullable<ClaudeSessionRuntimeIssue['failureCause']> }>;
+
+const CLAUDE_OAUTH_REVOCATION = /^(?:(?:Please run \/login · )?API Error: 401 )?OAuth(?: access)? token (?:has been (?:revoked|expired)|has expired)\.?(?: Re-authenticate to continue\.)?$/u;
+const CLAUDE_SIGN_IN_SENTENCE = /^(?:Not logged in|Please run \/login|Invalid API key)\.?(?:$| · )/u;
+const CLAUDE_API_UNAUTHORIZED = /^(?:Please run \/login · )?API Error: 401\b/u;
+
+/** Project Claude's own sign-in evidence and the refusals that take precedence over it. */
+export function readClaudeSignInFailure(
+  value: unknown,
+  usesConfiguredProvider = false,
+  definitiveRevocationOnly = false,
+): ClaudeSignInFailure | undefined {
   const record = readRecord(value);
-  if (!record) return false;
-  const status =
+  if (!record) return undefined;
+  const nativeError = record.type === 'error' ? readRecord(record.error) : null;
+  const status = readNonnegativeInteger(
     record.apiErrorStatus
     ?? record.api_error_status
     ?? record.errorStatus
     ?? record.error_status
     ?? record.status
     ?? record.statusCode
-    ?? record.status_code;
-  if (status === 401 || status === '401') return true;
-  return [
-    record.error,
-    record.errors,
-    record.code,
-    record.type,
-    record.kind,
-    record.message,
-    record.detail,
-    record.details,
-    record.description,
-    record.response,
-  ].some(hasClaudeAuthFailureEvidence);
+    ?? record.status_code
+    ?? record.httpStatus,
+  );
+  if (isClaudeOAuthOrganizationRefusal(record)) {
+    return {
+      code: CLAUDE_OAUTH_ORGANIZATION_REFUSAL_CODE, source: 'agent_session_error',
+      failureCause: { phase: 'turn', failureReason: 'plan', ...(status === 403 ? { httpStatus: status } : {}) },
+    };
+  }
+  if (status === 403) {
+    // The outer SDK kind is ambiguous. Decode the explicit provider kind without HTTP 403.
+    const actualType = record.api_error_type ?? record.apiErrorType ?? record.error_type ?? nativeError?.type;
+    const { code: providerErrorCode } = readProviderErrorDiagnosticFacts({ code: actualType });
+    if (providerErrorCode && projectProviderSessionFailureCause(undefined, 'turn', { code: providerErrorCode })?.phase !== 'authentication') {
+      return {
+        code: normalizeClaudeProviderErrorCode(record.error === 'billing_error' ? 'billing_error' : providerErrorCode),
+        source: 'agent_session_error',
+        failureCause: { phase: 'turn', failureReason: 'unclassified_provider_error', httpStatus: status, providerErrorCode },
+      };
+    }
+  }
+  const nativeText = readClaudeNativeErrorText(record).map(readString).filter(text => text !== null);
+  const revoked = nativeText.some(text => CLAUDE_OAUTH_REVOCATION.test(text));
+  if (definitiveRevocationOnly && !revoked) return undefined;
+  const unauthorized = status === 401 || nativeText.some(text => CLAUDE_API_UNAUTHORIZED.test(text));
+  const typed = [record.error, record.type, record.code, record.providerErrorCode].includes('authentication_failed');
+  if (!typed && !unauthorized && !revoked && !nativeText.some(text => CLAUDE_SIGN_IN_SENTENCE.test(text))) return undefined;
+  return {
+    code: usesConfiguredProvider ? CLAUDE_AUTHENTICATION_FAILED_CODE : CLAUDE_MACHINE_SIGN_IN_CODE,
+    source: 'auth_error',
+    ...(usesConfiguredProvider ? { sanitizedPreview: 'The configured Provider requires a valid credential.' } : {}),
+    failureCause: {
+      phase: 'authentication', failureReason: 'authentication_required',
+      ...(typed ? { providerErrorCode: 'authentication_failed' } : {}),
+      ...(unauthorized ? { httpStatus: 401 } : status === 403 ? { httpStatus: 403 } : {}),
+    },
+  };
 }
 
 function classifyGenericRuntimeAuthFailure(
@@ -220,19 +270,6 @@ function classifyGenericRuntimeAuthFailure(
   if (/usage\s*limit|rate\s*limit|quota|too many requests/.test(message)) {
     return {
       kind: /rate\s*limit|too many requests/.test(message) ? 'rate_limit' : 'usage_limit',
-      serviceId: input.serviceId,
-      profileId: input.profileId,
-      groupId: input.groupId,
-      ...runtimeFailureIdentity(input),
-      resetsAtMs: null,
-      planType: null,
-      rateLimits: null,
-      source: 'stable_provider_message',
-    };
-  }
-  if (/auth|credential|login|token/.test(message)) {
-    return {
-      kind: 'auth_expired',
       serviceId: input.serviceId,
       profileId: input.profileId,
       groupId: input.groupId,
@@ -276,9 +313,13 @@ export function classifyClaudeConnectedServiceRuntimeAuthFailure(
   const details = input.normalizedDetails?.usageLimit
     ?? mapClaudeProviderFailureToUsageDetails(input.error);
   if (!details) {
-    // The SDK reports an organization policy refusal separately from failed authentication.
-    const organizationRejectsOAuth = isClaudeOAuthOrganizationRefusal(input.error);
-    if (!organizationRejectsOAuth && !hasClaudeAuthFailureEvidence(input.error)) {
+    const issue = readRecord(input.error);
+    if (issue?.source === 'auth_error' && issue.code === CLAUDE_AUTHENTICATION_FAILED_CODE) return null;
+    const projectedMachineSignIn = issue?.source === 'auth_error' && issue.code === CLAUDE_MACHINE_SIGN_IN_CODE;
+    const decision = projectedMachineSignIn ? undefined : readClaudeSignInFailure(input.error);
+    const organizationRejectsOAuth = decision?.failureCause.failureReason === 'plan';
+    const signInFailed = projectedMachineSignIn || decision?.source === 'auth_error';
+    if (!organizationRejectsOAuth && !signInFailed) {
       return classifyGenericRuntimeAuthFailure(input);
     }
     return {

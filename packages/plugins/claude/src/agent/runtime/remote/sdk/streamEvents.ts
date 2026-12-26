@@ -3,8 +3,8 @@ import type { SDKMessage } from '../../../sdk/types.js';
 import { readClaudeNativeToolResultBlock, readClaudeToolResultText, withClaudeNativeToolResultMetadata } from '../../../transcripts/nativeSemanticProjection.js';
 import { redactBugReportSensitiveText, trimBugReportTextToMaxBytes } from '@happier-dev/plugin-sdk';
 import {
-    containsDefinitiveClaudeOAuthRevocationEvidence,
     createClaudeConnectedServiceRuntimeAuthAdapter,
+    readClaudeSignInFailure,
 } from '../../../auth/services/runtime/index.js';
 import { resolveClaudeAgentSdkRuntimeAuthRetryDecision } from './runtimeAuthRetryDecision.js';
 
@@ -71,14 +71,8 @@ export function shouldSurfaceClaudeAgentSdkRuntimeFailure(message: unknown): boo
 }
 
 export function hasClaudeAgentSdkDefinitiveSubagentRuntimeAuthFailureEvidence(message: unknown): boolean {
-    if (!isClaudeSidechainRuntimeEvidence(message)) return false;
-    if (!containsDefinitiveClaudeOAuthRevocationEvidence(message)) return false;
-    const classification = claudeRuntimeAuthAdapter.classifyRuntimeAuthFailure({
-        target: { agentId: 'claude' },
-        selection: { serviceId: 'claude-subscription' },
-        error: message,
-    });
-    return classification?.limitCategory === 'auth_invalid' || classification?.kind === 'auth_expired';
+    return isClaudeSidechainRuntimeEvidence(message)
+        && readClaudeSignInFailure(message, false, true)?.source === 'auth_error';
 }
 
 export function hasClaudeAgentSdkRuntimeAuthFailureEvidence(message: unknown): boolean {

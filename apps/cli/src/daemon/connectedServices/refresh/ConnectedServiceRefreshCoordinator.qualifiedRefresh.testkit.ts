@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { vi } from 'vitest';
 import {
   buildConnectedServiceCredentialRecord,
+  BUNDLED_LEGACY_CONNECTED_ACCOUNT_COMPATIBILITY_BY_SERVICE_ID,
   openQualifiedConnectedAccountContentEnvelope,
   parseQualifiedConnectedAccountCredentialPlaintextV1,
   QualifiedConnectedAccountCredentialMutationV4Schema,
@@ -44,6 +45,7 @@ const thirdRevision = 'csr_cdefghijklmnopqrstuvwx';
 const now = 1_000_000;
 
 export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
+  serviceId?: 'openai-codex' | 'claude-subscription';
   runAccountOperation?: ConstructorParameters<typeof ConnectedServiceRefreshCoordinator>[0]['runAccountOperation'];
   primaryAccountId?: string;
   accountMode?: 'plain' | 'e2ee';
@@ -66,6 +68,9 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
     readCredential: (input?: Readonly<{ ref: QualifiedConnectedAccountRef }>) => Promise<Readonly<{ credentialRevision: string; authenticationModeId: string | null; health?: ConnectedServiceCredentialHealthV1 }>>;
   }>) => ReturnType<typeof createDaemonConnectedAccountPurposeBindingRuntime>;
 }> = {}) {
+  const serviceId = input.serviceId ?? 'openai-codex';
+  const compatibility = BUNDLED_LEGACY_CONNECTED_ACCOUNT_COMPATIBILITY_BY_SERVICE_ID[serviceId];
+  const service = compatibility.service;
   const account = Object.freeze({ service, accountId: input.primaryAccountId ?? 'work' });
   // Production also constructs the real purpose owner before publishing the registry that
   // consumes it. No already-admitted registry is patched with a replacement internal owner.
@@ -75,7 +80,7 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
   const accountMode = input.accountMode ?? 'plain';
   const material = { type: 'legacy' as const, secret: new Uint8Array(32).fill(8) };
   const credentials: Credentials = { token: 'happier-token', encryption: material };
-  let qualifiedAuthenticationModeId = 'oauth';
+  let qualifiedAuthenticationModeId: string = compatibility.authenticationModeByCredentialKind.oauth;
   let qualifiedRevision = firstRevision;
   let qualifiedHealth: ConnectedServiceCredentialHealthV1 | undefined;
   let qualifiedMetadata: QualifiedConnectedAccountCredentialSnapshotV4['metadata'] = {
@@ -99,7 +104,7 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
   });
   let legacyRecord = buildConnectedServiceCredentialRecord({
     now,
-    serviceId: 'openai-codex',
+    serviceId,
     profileId: account.accountId,
     kind: 'oauth',
     expiresAt: null,
@@ -115,7 +120,7 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
   });
   const backupAccount = { service, accountId: 'backup' };
   let backupCredential = QualifiedConnectedAccountCredentialSnapshotV4Schema.parse({
-    ref: backupAccount, authenticationModeId: 'oauth', revisionSemantics: 'revisioned',
+    ref: backupAccount, authenticationModeId: compatibility.authenticationModeByCredentialKind.oauth, revisionSemantics: 'revisioned',
     credentialRevision: firstRevision, configurationRevision: null,
     content: sealQualifiedConnectedAccountContentEnvelope({ kind: 'credential', accountMode: 'plain',
       payload: { v: 1, values: { accessToken: 'access-backup', refreshToken: 'refresh-backup',
@@ -124,7 +129,7 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
     ...(input.backupNeedsReauth ? { health: { v: 1, status: 'needs_reauth', reconnectRequired: true } } : {}),
   });
   const backupLegacyRecord = buildConnectedServiceCredentialRecord({
-    now, serviceId: 'openai-codex', profileId: 'backup', kind: 'oauth', expiresAt: null,
+    now, serviceId, profileId: 'backup', kind: 'oauth', expiresAt: null,
     oauth: { accessToken: 'access-backup', refreshToken: 'refresh-backup', idToken: 'id-backup',
       providerAccountId: 'backup', providerEmail: null, scope: null, tokenType: 'Bearer' },
   });
@@ -172,7 +177,7 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
     getAccountEncryptionMode: vi.fn(async () => 'plain' as const),
     getAccountEncryptionCurrentness: async () => createAccountEncryptionCurrentnessFixture(),
     getConnectedServiceCredentialPlain: vi.fn(async (input?: Readonly<{ serviceId: string; profileId: string }>) => {
-      if (input && (input.serviceId !== 'openai-codex' || ![account.accountId, 'backup'].includes(input.profileId))) return null;
+      if (input && (input.serviceId !== serviceId || ![account.accountId, 'backup'].includes(input.profileId))) return null;
       const isBackup = input?.profileId === 'backup';
       return {
         content: { t: 'plain' as const, v: isBackup ? backupLegacyRecord : legacyRecord },
@@ -233,14 +238,14 @@ export async function createBuiltInQualifiedRefreshHarness(input: Readonly<{
         : ConnectedServiceCredentialRevisionV1Schema.parse(`csr_${randomBytes(24).toString('base64url')}`);
     legacyRecord = buildConnectedServiceCredentialRecord({
       now,
-      serviceId: 'openai-codex',
+      serviceId,
       profileId: account.accountId,
       kind: 'oauth',
       expiresAt: opened.values.expiresAtMs === undefined ? null : Number(opened.values.expiresAtMs),
       oauth: {
         accessToken: opened.values.accessToken!,
         refreshToken: opened.values.refreshToken!,
-        idToken: opened.values.idToken!,
+        idToken: opened.values.idToken ?? null,
         providerAccountId: opened.values.providerAccountId!,
         providerEmail: null,
         scope: null,

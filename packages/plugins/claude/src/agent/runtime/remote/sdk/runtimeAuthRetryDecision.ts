@@ -4,8 +4,7 @@ import {
     type RecoverableTurnFailureRetryDecision,
 } from '@happier-dev/plugin-sdk/agents/runtime';
 
-import { projectProviderSessionFailureCause } from '@happier-dev/plugin-sdk/sessions';
-
+import { isClaudeNativeAssistantApiError, readClaudeSignInFailure } from '../../../auth/services/runtime/failure.js';
 import { isClaudePrimaryNativeActivity } from '../../nativeActivity.js';
 import type { SDKMessage } from '../../../sdk/types.js';
 
@@ -53,7 +52,7 @@ export function readClaudeAgentSdkRuntimeRetry(message: unknown): Readonly<{
 }> | null {
     if (!isRecord(message) || !readProviderWillRetry(message)) return null;
     if (!(message.type === 'system' && message.subtype === 'api_error')
-        && !(message.type === 'assistant' && message.isApiErrorMessage === true)) return null;
+        && !isClaudeNativeAssistantApiError(message)) return null;
     const attempt = readAgentSessionRuntimeRetryAttempt(readProviderRetryAttempt(message));
     const status = readFiniteNumber(message.error_status ?? message.apiErrorStatus);
     return {
@@ -67,13 +66,11 @@ export function readClaudeAgentSdkRuntimeRetry(message: unknown): Readonly<{
  * Claude Code can back off after a bound Provider rejects the credential.
  * Its first foreground 401 already establishes the failure.
  */
-export function readClaudeAgentSdkBoundProviderRetryAuthCause(message: SDKMessage) {
+export function readClaudeAgentSdkBoundProviderRetryAuthFailure(message: SDKMessage) {
     if (message.type !== 'system' || message.subtype !== 'api_retry'
-        || readFiniteNumber(message.error_status) !== 401 || !isClaudePrimaryNativeActivity(message)) return undefined;
-    return projectProviderSessionFailureCause(undefined, 'turn', {
-        ...(message.error === 'authentication_failed' ? { code: message.error } : {}),
-        httpStatus: 401,
-    });
+        || !isClaudePrimaryNativeActivity(message)) return undefined;
+    const failure = readClaudeSignInFailure(message, true);
+    return failure?.failureCause.httpStatus === 401 ? failure : undefined;
 }
 
 function readFailureRetryAfterMs(record: Readonly<Record<string, unknown>>): number | null {
