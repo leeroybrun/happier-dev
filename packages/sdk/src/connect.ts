@@ -345,6 +345,22 @@ async function projectTransportError(
     const code = 'code' in externalActionError.data
       ? externalActionError.data.code
       : externalActionError.data.error;
+    const refusal = externalActionError.data;
+    if (refusal.error === 'credential_scope_denied' && refusal.diagnostic && 'grantReason' in refusal.diagnostic) {
+      // Keep the closed HTTP envelope for the caller's refusal projector.
+      // The response's free-form details are outside the protected boundary.
+      const cause = refusal.failureCause === undefined ? {} : { failureCause: refusal.failureCause };
+      return {
+        code,
+        details: {
+          error: refusal.error,
+          diagnostic: refusal.diagnostic,
+          ...(refusal.requestId === undefined ? {} : { requestId: refusal.requestId }),
+          ...cause,
+        },
+        ...cause,
+      };
+    }
     return {
       code,
       ...('failureCause' in externalActionError.data && externalActionError.data.failureCause !== undefined

@@ -31,6 +31,7 @@ import {
   type ExternalActionEncryptionBindingV2,
   type ExternalActionRequestEnvelopeV2,
 } from '@happier-dev/protocol/actions';
+import { readActionCredentialScopeDeniedHttpFailureV1 } from '@happier-dev/protocol/actions/externalActionApi';
 
 // Exercise the published entry point: protected credentials are useful only if
 // the public SDK export reaches the privacy-preserving client implementation.
@@ -1324,6 +1325,27 @@ describe('SDK protected invocation lifecycle through real HTTP', () => {
         '/v1/account/encryption/currentness',
         '/v1/actions/session.message.send',
       ]);
+    } finally { await client.close(); await server.close(); }
+  });
+
+  it('lets callers explain why a limited token cannot send to an encrypted Session', async () => {
+    const server = await serve({ invoke: (invocation, response) => server.send(response, {
+      error: 'credential_scope_denied',
+      requestId: invocation.binding.requestId,
+      diagnostic: { admissionStage: 'execution_authorization', grantReason: 'action_not_granted' },
+      details: { message: 'private-response-sentinel' },
+    }, 403) });
+    const client = connect({ endpoint: server.endpoint, token });
+    try {
+      const error = await client.machine('machine-1').sessions.get('session-1').send('private-input-sentinel')
+        .catch((failure: unknown) => failure);
+      expect(error).toBeInstanceOf(HappierTransportError);
+      if (!(error instanceof HappierTransportError)) throw new Error('Expected the Home refusal');
+      expect(readActionCredentialScopeDeniedHttpFailureV1(error.status ?? 0, error.details)).toMatchObject({
+        errorCode: 'credential_scope_denied',
+        details: { diagnostic: { grantReason: 'action_not_granted' } },
+      });
+      expect(JSON.stringify(error.details)).not.toContain('private-response-sentinel');
     } finally { await client.close(); await server.close(); }
   });
 
