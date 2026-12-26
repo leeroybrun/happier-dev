@@ -1,5 +1,7 @@
 import type { AuthCredentialLifecycleResult } from '@/auth/context/AuthContext';
 import { presentFirstKeyCredentialLifecycle } from '@/components/account/presentFirstKeyCredentialLifecycle';
+import { Modal } from '@/modal';
+import { t } from '@/text';
 
 export async function completeApiTokenSettingsSignOutEverywhere(params: Readonly<{
     signOutEverywhere(): Promise<boolean>;
@@ -24,6 +26,8 @@ export async function completeApiTokenSettingsSignOutEverywhere(params: Readonly
         return actionSucceeded;
     } catch (error) {
         if (error === actionFailed) return false;
-        throw error;
+        if (!actionSucceeded) throw error;
+        Modal.alert(t('common.success'), t('settingsAccount.deviceSignIns.signOutFailed'));
+        return true;
     }
 }

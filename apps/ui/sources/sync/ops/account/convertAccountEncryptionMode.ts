@@ -876,7 +876,6 @@ export async function convertAccountEncryptionMode(params: Readonly<{
 
         if (result === 'interaction_opened') return result;
         if (!result) return null;
-        if (firstKeyArtifactCustody && result.mode === nextMode) await persistCustody();
         return { mode: result.mode, ...(sharedReadersAwaitingEncryption ? { sharedReadersAwaitingEncryption: true } : {}) };
 
     } catch (error) {

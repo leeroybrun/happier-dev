@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { Modal } from '@/modal';
+import { t } from '@/text';
+
 import { completeApiTokenSettingsSignOutEverywhere } from './apiTokenSettingsSignOutLifecycle';
 import { apiTokenSettingsTranslations } from '@/text/translations/apiTokenSettingsTranslations';
 
@@ -30,6 +33,23 @@ describe('completeApiTokenSettingsSignOutEverywhere', () => {
         expect(guardAuthorized.mock.invocationCallOrder[0]).toBeLessThan(signOutEverywhere.mock.invocationCallOrder[0]!);
         expect(signOutEverywhere.mock.invocationCallOrder[0]).toBeLessThan(replace.mock.invocationCallOrder[0]!);
         expect(replace.mock.invocationCallOrder[0]).toBeLessThan(deleteLocalCredentials.mock.invocationCallOrder[0]!);
+    });
+
+    it('keeps the committed result when local credential removal rejects', async () => {
+        const alert = vi.spyOn(Modal, 'alert').mockImplementation(() => {});
+        try {
+            await expect(completeApiTokenSettingsSignOutEverywhere({
+                signOutEverywhere: async () => true,
+                logout: async options => {
+                    await options?.beforeMutation?.();
+                    throw new Error('local credential removal failed');
+                },
+                replace: () => {},
+            })).resolves.toBe(true);
+            expect(alert).toHaveBeenCalledWith(t('common.success'), t('settingsAccount.deviceSignIns.signOutFailed'));
+        } finally {
+            alert.mockRestore();
+        }
     });
 
     it('does not mutate local credentials or navigation when the Account Action fails', async () => {

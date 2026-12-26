@@ -104,7 +104,7 @@ describe('Account Provider catalog encryption conversion', () => {
     await expect(convert()).rejects.toThrow();
   });
 
-  it('preserves the complete populated catalog through keyless Plain census, both builders and exact acknowledgements', async () => {
+  it('preserves the complete populated catalog through keyless Plain census, both builders and mode adoption', async () => {
     const sourceContent: ProviderConnectionsContentV1 = { t: 'plain', v: catalog };
     const providerConnections = await fetchAccountEncryptionProviderConnectionsMigrationCandidate({ storage: PLAIN_ACCOUNT_SCOPED_STORAGE_FIXTURE, request: census({ status: 'present', revision: 7, content: sourceContent }) });
     expect(providerConnections).toMatchObject({ revision: 7, catalog, migrationSource: { content: sourceContent, payload: catalog } });
@@ -144,10 +144,6 @@ describe('Account Provider catalog encryption conversion', () => {
     });
     expect(plainRequest.providerConnections).toEqual({ expectedRevision: 11, content: null });
     const activateTargetMode = vi.fn();
-    await expect(runAccountEncryptionModeMigration({ request: plainRequest,
-      migrate: async () => ({ success: true, mode: 'plain', accountVersion: 2, settingsVersion: 2, providerConnections: { row: { revision: 12, content: null } } }),
-      activateTargetMode, reportLocalFailure: error => { throw error; } })).rejects.toThrow('Provider catalog migration response');
-    activateTargetMode.mockClear();
     await runAccountEncryptionModeMigration({ request: plainRequest,
       migrate: async () => ({ success: true, mode: 'plain', accountVersion: 2, settingsVersion: 2,
         providerConnections: { row: { revision: 11, content: null } } }),

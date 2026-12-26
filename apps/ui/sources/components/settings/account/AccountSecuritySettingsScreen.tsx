@@ -47,6 +47,7 @@ import type { AccountRecoveryRotationError } from './prepareAccountRecoveryKeyRo
 import { Icon } from '@/components/ui/icons/Icon';
 
 const rotationErrorMessages = {
+    action_outcome_unknown: 'session.startFailure.cause.action_outcome_unknown',
     invalid_backup: 'settingsAccount.rotateRecoveryKeyBackupInvalid',
     stale_binding: 'settingsAccount.rotateRecoveryKeyBackupStale',
     credential_revision_conflict: 'settingsAccount.rotateRecoveryKeyCredentialsChanged',

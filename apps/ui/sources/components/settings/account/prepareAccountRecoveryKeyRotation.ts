@@ -24,7 +24,7 @@ import { deriveLegacyAccountContentKey } from '@/sync/encryption/encryption';
 import type { ServerFetch } from '@/sync/http/client';
 
 export class AccountRecoveryRotationError extends Error {
-    constructor(readonly code: AccountRecoveryRotationErrorCodeV1 | 'invalid_backup' | 'history_unavailable') {
+    constructor(readonly code: AccountRecoveryRotationErrorCodeV1 | 'invalid_backup' | 'history_unavailable' | 'action_outcome_unknown') {
         super(code);
         this.name = 'AccountRecoveryRotationError';
     }
@@ -137,7 +137,14 @@ export async function prepareAccountRecoveryKeyRotation(input: Readonly<{
         };
         return {
             backup: formatRecoveryKey(nextRecovery, locator),
-            commit: async () => (await mutate(payload)).status === 'rotated',
+            commit: async () => {
+                try {
+                    if ((await mutate(payload)).status === 'rotated') return true;
+                } catch (error) {
+                    if (error instanceof AccountRecoveryRotationError) throw error;
+                }
+                throw new AccountRecoveryRotationError('action_outcome_unknown');
+            },
         };
     } finally {
         for (const secret of allocated) secret.fill(0);
