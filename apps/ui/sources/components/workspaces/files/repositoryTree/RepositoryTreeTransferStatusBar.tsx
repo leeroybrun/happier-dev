@@ -12,7 +12,7 @@ import { formatHappierDataBytes } from '@happier-dev/plugin-ui/presentation';
 import type { WorkspaceDownloadState, WorkspaceUploadState } from '@/hooks/workspaces/transfers/useWorkspaceFileTransfers';
 import { Icon } from '@/components/ui/icons/Icon';
 import { describeUploadFailure } from '@/components/transfers/describeUploadFailure';
-import { SurfaceFreshnessLine } from '@/components/ui/surfaces/SurfaceFreshnessLine';
+import { TextLinkButton } from '@/components/ui/buttons/TextLinkButton';
 
 const BAR_HEIGHT = 4;
 const DOWNLOAD_CANCEL_BUTTON_SIZE = 28;
@@ -29,10 +29,6 @@ const stylesheet = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         alignItems: 'center',
         gap: theme.space.s20,
-    },
-    recovery: {
-        flex: 1,
-        minWidth: 0,
     },
     label: {
         flex: 1,
@@ -131,21 +127,17 @@ function UploadFailureRow(props: Readonly<{ state: Extract<WorkspaceUploadState,
     const retry = props.state.retry;
     return (
         <View testID="repository-tree-upload-failure" style={styles.row}>
+            <Icon name={retry || props.state.reason === 'unreachable' ? 'wifi-slash' : 'warning'} size={16} color={theme.colors.text.secondary} />
+            <Text numberOfLines={retry ? undefined : 2} style={styles.label}>{label}</Text>
             {retry ? (
-                <View style={styles.recovery}>
-                    <SurfaceFreshnessLine
-                        presentation="inline"
-                        glyph="wifi-slash"
-                        reason={label}
-                        action={{ label: t('common.retry'), testID: 'repository-tree-upload-retry', onPress: () => { void retry(); } }}
-                    />
-                </View>
-            ) : (
-                <>
-                    <Icon name={props.state.reason === 'unreachable' ? 'wifi-slash' : 'warning'} size={16} color={theme.colors.text.secondary} />
-                    <Text numberOfLines={2} style={styles.label}>{label}</Text>
-                </>
-            )}
+                <TextLinkButton
+                    tone="strong"
+                    size="meta"
+                    label={t('common.retry')}
+                    testID="repository-tree-upload-retry"
+                    onPress={retry}
+                />
+            ) : null}
             <IconButton
                 testID="repository-tree-upload-failure-dismiss"
                 accessibilityLabel={t('common.close')}
