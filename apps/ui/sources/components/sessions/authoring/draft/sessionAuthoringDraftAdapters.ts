@@ -402,7 +402,7 @@ export function buildNewSessionAuthoringDraft(params: NewSessionAuthoringDraftPa
         ...(params.temporaryComputerActivationRef !== undefined
             ? { temporaryComputerActivationRef: params.temporaryComputerActivationRef }
             : {}),
-        directory: normalizeRequiredString(params.directory),
+        directory: readWorkspacePathSpellingV1(params.directory) ?? '',
         ...(params.directoryKind === 'managed' ? { directoryKind: 'managed' as const } : {}),
         checkoutCreationDraft: params.checkoutCreationDraft,
         organizationPlacement: normalizeOrganizationPlacement(params.organizationPlacement),
@@ -836,7 +836,7 @@ export function resolveSessionAuthoringDirectoryIntent(
 ): SessionDirectoryIntentV1 {
     return draft.directoryKind === 'managed'
         ? { kind: 'managed' }
-        : { kind: 'path', path: normalizeRequiredString(draft.directory) };
+        : { kind: 'path', path: readWorkspacePathSpellingV1(draft.directory) ?? '' };
 }
 
 function authoringDirectoryFieldsFromIntent(

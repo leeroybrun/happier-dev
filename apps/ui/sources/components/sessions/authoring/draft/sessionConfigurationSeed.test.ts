@@ -11,9 +11,34 @@ import {
 } from '@happier-dev/agents';
 
 import { buildNewSessionConfigurationDraft, buildNewSessionTempDataFromSessionConfiguration } from './sessionConfigurationSeed';
-import { buildNewSessionAuthoringDraftFromPersistedDraft, buildNewSessionTempDataFromAuthoringDraft } from './sessionAuthoringDraftAdapters';
+import { buildNewSessionAuthoringDraftFromPersistedDraft, buildNewSessionTempDataFromAuthoringDraft, resolveSessionAuthoringDirectoryIntent } from './sessionAuthoringDraftAdapters';
 
 describe('sessionConfigurationSeed', () => {
+    it.each([
+        { folder: 'project', directorySource: 'target' },
+        { folder: ' project', directorySource: 'target' },
+        { folder: 'project ', directorySource: 'target' },
+        { folder: 'project ', directorySource: 'metadata' },
+    ])('reopens the copied setup in the exact $directorySource folder ($folder)', ({ folder, directorySource }) => {
+        const directory = `/workspace/${folder}`;
+        const seed = buildNewSessionTempDataFromSessionConfiguration({
+            session: {
+                id: 'source-session',
+                encryptionMode: 'plain',
+                metadata: {
+                    path: directorySource === 'metadata' ? directory : '/workspace/source',
+                    host: 'dev-host',
+                    flavor: 'codex',
+                },
+            },
+            machineId: 'machine-target',
+            directoryOverride: directorySource === 'target' ? directory : undefined,
+        });
+        const reopened = buildNewSessionAuthoringDraftFromPersistedDraft(buildNewSessionConfigurationDraft(seed));
+        expect(reopened.directory).toBe(directory);
+        expect(resolveSessionAuthoringDirectoryIntent(reopened)).toEqual({ kind: 'path', path: directory });
+    });
+
     it.each(['unspecified', 'stored-automatic', 'local-automatic'] as const)(
         'preserves model intent when opening a copied configuration (%s)', source => {
             const seed = buildNewSessionTempDataFromSessionConfiguration({

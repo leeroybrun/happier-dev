@@ -2,6 +2,7 @@ import { resolvePermissionIntentFromSessionMetadata } from '@happier-dev/agents'
 import { buildBackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { readRuntimeDescriptorV1FromMetadata } from '@happier-dev/protocol/sessions/metadata/runtime-descriptor-compat';
 import { readSessionCapabilitySelectionFromMetadataV1 } from '@happier-dev/protocol/reach/sessionCapabilityMetadataV1';
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 
 import { readSessionModelAuthoringChoice } from '@/sync/domains/models/modelOverride';
 import { getPermissionModeOverrideForSpawn } from '@/sync/domains/permissions/permissionModeOverride';
@@ -12,7 +13,6 @@ import {
     normalizeSessionAuthoringConnectedServices,
     normalizeOptionalRecord,
     normalizeOptionalString,
-    normalizeRequiredString,
     normalizeTerminalFromSessionMetadata,
     normalizeTranscriptStorage,
 } from './sessionAuthoringNormalization';
@@ -49,11 +49,9 @@ export function deriveSessionAuthoringSnapshot(params: Readonly<{
     const capabilitySelection = readSessionCapabilitySelectionFromMetadataV1(metadata);
 
     return {
-        directory: normalizeRequiredString(
-            normalizeOptionalString(metadata?.path)
-            ?? normalizeOptionalString(metadata?.homeDir)
+        directory: readWorkspacePathSpellingV1(metadata?.path)
+            ?? readWorkspacePathSpellingV1(metadata?.homeDir)
             ?? '/',
-        ),
         agentId: defaultBackend?.defaultAgentId ?? null,
         agentTarget,
         backendTarget,

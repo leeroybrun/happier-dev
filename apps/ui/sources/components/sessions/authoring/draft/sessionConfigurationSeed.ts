@@ -1,4 +1,5 @@
 import { readSessionDirectoryKind } from '@happier-dev/protocol/sessions/metadata/directory';
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 import {
     AcpConfigOptionOverridesV1Schema,
     AcpSessionModeOverrideV1Schema,
@@ -82,7 +83,7 @@ export function buildNewSessionTempDataFromSessionConfiguration(params: Readonly
     // Continuing from a no-folder session starts another no-folder session: each gets its own
     // private folder, so the source's is never seeded as a directory.
     const withoutFolder = readSessionDirectoryKind(metadata) === 'managed';
-    const directoryOverride = normalizeOptionalString(params.directoryOverride);
+    const directoryOverride = readWorkspacePathSpellingV1(params.directoryOverride);
     const draft = buildNewSessionAuthoringDraft({
         executionTarget: null,
         directory: withoutFolder ? '' : directoryOverride ?? snapshot.directory,
