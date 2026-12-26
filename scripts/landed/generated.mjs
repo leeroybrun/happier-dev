@@ -70,6 +70,12 @@ export const generators = [
   ],
 ];
 
+const owned = generators.flat().flatMap(({ writes }) => writes);
+
+/** Whether only a script writes this file. People also edit the package list and the website's texts by hand. */
+export const madeByScript = path => owned.some(start => path.startsWith(start))
+  && !/\/package\.json$|^apps\/website\/src\/(?:i18n|data)\//u.test(path);
+
 const nameOf = ({ name, run }) => name ?? (typeof run === 'function' ? run() : run)[0].split('/').at(-1);
 
 /** Runs the writers, or only the first groups. Returns the generated files that changed and the writers that failed. */
@@ -94,7 +100,6 @@ export async function writeGenerated({ log = () => {}, groups = generators.lengt
     });
   });
   for (const group of generators.slice(0, groups)) await Promise.all(group.map(write));
-  const owned = generators.flat().flatMap(({ writes }) => writes);
   const changed = git('status', '--porcelain', '--untracked-files=all', '--no-renames', '-z').split('\0').filter(Boolean).map(row => row.slice(3));
   return { failed, changed: changed.filter(path => owned.some(start => path.startsWith(start))) };
 }

@@ -110,6 +110,21 @@ test('never undoes a landed line: a conflicting file is kept, refused, and lands
   a.land(['file.txt']);
 });
 
+test('a clash in a file that only a script writes takes the landed version, a file people edit keeps the draft', t => {
+  const made = 'apps/cli/assets/bundled-plugin-manifests/example.json';
+  const edited = 'packages/protocol/package.json';
+  const { a, b } = setup(t, { [made]: '{"v":1}\n', [edited]: '{"v":1}\n', 'other.txt': 'other\n' });
+  a.write(made, '{"v":"an older build"}\n');
+  a.write(edited, '{"v":"draft"}\n');
+  b.write(made, '{"v":2}\n');
+  b.write(edited, '{"v":2}\n');
+  b.land([made, edited]);
+  a.write('other.txt', 'other changed\n');
+  a.land(['other.txt']);
+  assert.equal(a.read(made), '{"v":2}\n');
+  assert.equal(a.read(edited), '{"v":"draft"}\n');
+});
+
 test('a landed deletion stays deleted when a draft has the removed line in another form', t => {
   for (const [change, landing] of [['one\nthree\n', 'removed'], ['one\nnew\n', 'fewer lines']]) {
     const { a, b, landed } = setup(t, { 'file.txt': 'one\ntwo\nthree\n', 'far.txt': numbered, 'other.txt': 'x\n' });

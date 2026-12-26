@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { madeByScript } from '../landed/generated.mjs';
 
 const BRANCH = 'refs/heads/v0.3';
 const ORIGIN = 'refs/remotes/origin/v0.3';
@@ -362,7 +363,9 @@ function advance(repo, to, scratch, merged = new Map(), from = repo.rev('HEAD'))
       const draft = here.get(name);
       const start = merged.get(name) ?? holdOf(repo, name);
       const base = start ? versions(repo, start, [name]).get(name) : old;
-      const next = combine(repo, draft, base, landed);
+      let next = combine(repo, draft, base, landed);
+      // An old copy of a file that only a script writes holds nobody's work.
+      if (next === false && madeByScript(name)) next = landed;
       // A file that never comes to rest waits for its author.
       if (next === false || round > 20) hold(name, start);
       else if (next !== draft) { files.push({ name, draft, next }); starts.set(name, start); }
