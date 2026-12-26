@@ -2425,6 +2425,7 @@ export function createNativeAgentSessionInteractionHostRuntime(params: Readonly<
         readOnly: normalizeExecutionRunPermissionMode(params.options.permissionMode) === 'read-only',
     });
     let pendingTurnInputId: string | null = null;
+    let pendingTurnIsHostPrompt = false;
     let pendingTurnAdmissionFailure: Exclude<AgentSessionSendResult, { status: 'admitted' }> | null = null;
     const readPendingTurnAdmissionFailure = () => pendingTurnAdmissionFailure;
     let transcriptOpenRequest: AgentSessionOpenRequest | undefined;
@@ -2596,7 +2597,10 @@ export function createNativeAgentSessionInteractionHostRuntime(params: Readonly<
                     for (const listener of inputOutcomeListeners) listener(outcome);
                 });
                 const publish = (event: AgentSessionRuntimeEvent) => {
-                    for (const listener of runtimeEventListeners) listener(event);
+                    const evidence = event.kind === 'input-accepted' && pendingTurnIsHostPrompt && pendingTurnInputId
+                        ? { ...event, hostPromptInputId: pendingTurnInputId }
+                        : event;
+                    for (const listener of runtimeEventListeners) listener(evidence);
                     const message = sessionEventToHostMessage(event, sanitize);
                     if (message) emit(message);
                 };
@@ -2850,6 +2854,7 @@ export function createNativeAgentSessionInteractionHostRuntime(params: Readonly<
                 if (options?.initialPrompt !== undefined) {
                     const turnId = `${runId}-turn-${++turnOrdinal}`;
                     pendingTurnInputId = `${runId}-input-${turnOrdinal}`;
+                    pendingTurnIsHostPrompt = true;
                     pendingTurnAdmissionFailure = null;
                     refusedTurnFailure = null;
                     operations!.beginTurnLifecycle();
@@ -2898,6 +2903,7 @@ export function createNativeAgentSessionInteractionHostRuntime(params: Readonly<
                 return rejectStructuredInputBeforeProviderEffect(error);
             }
             pendingTurnInputId = localId;
+            pendingTurnIsHostPrompt = meta?.localId === undefined || meta.managedChildJobWake === true;
             pendingTurnAdmissionFailure = null;
             refusedTurnFailure = null;
             operations!.beginTurnLifecycle();

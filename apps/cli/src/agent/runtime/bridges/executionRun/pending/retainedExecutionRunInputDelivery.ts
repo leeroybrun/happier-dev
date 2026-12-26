@@ -168,14 +168,19 @@ export function observeRetainedExecutionRunTurns(options: Pick<RetainedExecution
             }
             projectExecutionRunWorkflowInputAcceptance(controller, runId, event);
             const previous = controller.currentInputTurn;
+            const accepted = 'hostPromptInputId' in event
+                ? event.inputIds.filter(inputId => inputId !== event.hostPromptInputId)
+                : event.inputIds;
             const inputIds = previous?.turnId === event.delivery.turnId
-                ? [...new Set([...previous.inputIds, ...event.inputIds])]
-                : [...event.inputIds];
-            controller.currentInputTurn = {
-                turnId: event.delivery.turnId,
-                inputIds: [inputIds[0]!, ...inputIds.slice(1)],
-                state: 'active',
-            };
+                ? [...new Set([...previous.inputIds, ...accepted])]
+                : [...accepted];
+            if (inputIds.length > 0) {
+                controller.currentInputTurn = {
+                    turnId: event.delivery.turnId,
+                    inputIds: [inputIds[0]!, ...inputIds.slice(1)],
+                    state: 'active',
+                };
+            }
             beginTurn(event.delivery.turnId);
             options.onInputTurnUpdated?.();
         } else if (event.kind === 'turn-start') {

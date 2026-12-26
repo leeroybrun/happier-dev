@@ -24,6 +24,7 @@ import { createExecutionRunTranscriptCustodyError } from '../executionRunTranscr
 import { reloadConfiguration } from '@/configuration';
 import { readRetainedExecutionRunRecord } from '@/daemon/executionRunRegistry';
 import { createExecutionRunControllerMessageHandler } from '../messages/sessionStateEmission';
+import { observeRetainedExecutionRunTurns } from '../pending/retainedExecutionRunInputDelivery';
 import { enqueueExecutionRunMarkerWrite, writeExecutionRunActivityMarker } from '../activityMarkers';
 
 function createController(backend: ExecutionRunHostRuntime, runtimeId: string): ExecutionRunBackendController {
@@ -75,6 +76,65 @@ function createRuntime(params: Partial<ExecutionRunHostRuntime>): ExecutionRunHo
 }
 
 describe('executeBoundedBackendRun', () => {
+    it('settles an invalid Delegate repair without waiting for a reply to the host prompt', async () => {
+      const boundary = createNativeSessionBoundary();
+      const state: ExecutionRunState = {
+        runId: 'delegate-repair', callId: 'delegate-call', sidechainId: 'delegate-side', sessionId: 'session',
+        depth: 0, intent: 'delegate', backendTarget: { kind: 'builtInAgent', agentId: 'codex' }, backendId: 'codex',
+        instructions: 'Check the links.', permissionMode: 'default', retentionPolicy: 'ephemeral',
+        runClass: 'bounded', ioMode: 'request_response', status: 'running', startedAtMs: 0,
+      };
+      const host = createNativeAgentSessionInteractionHostRuntime({
+        runtime: { sessions: { open: boundary.open } },
+        lease: { pluginId: 'acme.boundary', pluginVersion: '1.0.0', agentId: 'acme.boundary/default',
+          localAgentId: 'default', occurrenceId: 'delegate-repair-fixture', isCurrent: () => true },
+        options: { cwd: process.cwd(), runId: state.runId, scope: 'session_owned', backendId: 'acme.boundary/default',
+          permissionMode: 'default', start: { intent: 'delegate', runClass: 'bounded', retentionPolicy: 'ephemeral' } },
+        sessionCapabilities: { open: ['create'], delivery: ['newTurn'], cancel: true },
+        createSessionContext: ({ services, signal }) => createVoiceSessionContextLease({ services, signal, async dispose() {} }),
+      });
+      const { runtimeId } = await host.provisionRuntime();
+      const ctrl = createController(host, runtimeId);
+      const runs = new Map([[state.runId, state]]);
+      const controllers = new Map([[state.runId, ctrl]]);
+      const sendAcp = async () => {};
+      const unsubscribe = host.subscribeMessages(createExecutionRunControllerMessageHandler({
+        ctrl, runId: state.runId, sidechainId: state.sidechainId, computeSidechainStreamText: text => text,
+        sendAcp, parentProvider: 'codex', runs, backendSupportsResume: false, getNowMs: Date.now, writeActivityMarker: async () => {},
+      }));
+      let stopObserving = () => {};
+      let signalReplyAttempt!: () => void;
+      const replyAttempted = new Promise<void>(resolve => { signalReplyAttempt = resolve; });
+      let releaseReply!: () => void;
+      const homeReply = new Promise<void>(resolve => { releaseReply = resolve; });
+      const run = executeBoundedBackendRun({
+        ...state, params: state, runs, controllers, sendAcp, parentProvider: 'codex', getNowMs: Date.now, boundedTimeoutMs: null,
+        attachFollowUpInput: () => {
+          stopObserving = observeRetainedExecutionRunTurns({ controller: ctrl, runId: state.runId }).dispose;
+        },
+        publishInputReply: async () => { signalReplyAttempt(); await homeReply; },
+        finishRun: async (runId, next, toolResult, structuredMeta) => {
+          await finishExecutionRun({ runId, next, toolResult, structuredMeta, runs, controllers, budgetRegistry: null,
+            parentProvider: 'codex', sendAcp, terminalMarkerWritePromises: new Map(), enqueueMarkerWrite: async () => {} });
+        },
+      });
+      try {
+        await boundary.waitForInputs(1);
+        boundary.complete('The tool checked the links.');
+        await Promise.race([boundary.waitForInputs(2), run]);
+        expect(boundary.inputs).toHaveLength(2);
+        boundary.complete('The links work.');
+        await Promise.race([run, replyAttempted]);
+        expect(runs.get(state.runId)).toMatchObject({ status: 'failed', error: { code: 'invalid_output' } });
+      } finally {
+        releaseReply();
+        await run;
+        stopObserving();
+        unsubscribe();
+        await host.dispose();
+      }
+    });
+
     it.each([
       { selectedModelSupportsStructuredOutput: true, returnsSchemaEcho: false },
       { selectedModelSupportsStructuredOutput: false, returnsSchemaEcho: false },
