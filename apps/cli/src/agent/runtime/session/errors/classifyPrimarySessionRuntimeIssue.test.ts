@@ -631,6 +631,22 @@ describe('classifyPrimarySessionRuntimeIssue', () => {
     });
   });
 
+  it.each([
+    { profileId: null, groupId: null },
+    { profileId: 'work', groupId: 'team-pool', quotaScope: 'account' },
+  ])('does not mark a connected-service rate limit that cannot retry the current credential (%j)', binding => {
+    const error = Object.assign(new Error('429 Too many requests'), {
+      runtimeAuthClassification: {
+        kind: 'rate_limit', serviceId: 'openai-codex', ...binding, limitCategory: 'rate_limit',
+        retryAfterMs: 35_000, resetsAtMs: null, planType: null, rateLimits: null, source: 'structured_provider_error',
+      },
+    });
+    const issue = classifyPrimarySessionRuntimeIssue({ provider: 'codex', cause: 'status_error', error, occurredAt: 1_000 });
+
+    expect(issue.usageLimit?.limitCategory).toBe('rate_limit');
+    expect(issue.temporaryThrottle).toBeUndefined();
+  });
+
   it('keeps the failed turn’s measured quota window alongside its runtime auth classification', () => {
     const resetAtMs = 20_000;
     const measuredWindow = { meterId: 'five_hour', remainingPct: 0, resetAtMs };

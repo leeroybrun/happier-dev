@@ -482,10 +482,12 @@ When several inactive sessions on one machine are due to check the same native
 service, connected profile, or connected group, Happier spaces their automatic
 checks about a second apart. You can still choose **Check now** at any time.
 
-When a connected account is waiting to retry after a temporary throttle, **Stop
-retrying** cancels the queued retry. A guest with **Can steer** access can also
-stop the queued retry from the running Session. If the retry has already
-started, the reply continues and the Session shows the retry in progress.
+When Happier schedules a retry on the same connected account after a temporary
+rate limit, the Session card shows when it will retry. **Stop retrying** cancels
+that attempt. A guest with **Can steer** access can also stop the queued retry
+from the running Session. If the retry has already started, the reply continues
+and the Session shows the retry in progress. If no retry was scheduled,
+**Send again** stays available on the failed turn.
 
 Everyone you share the Session with sees that it waits and until when, but not
 which account reached its limit. Someone with **Can steer** who may also use the

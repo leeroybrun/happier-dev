@@ -9,6 +9,7 @@ import type {
 } from '@happier-dev/plugin-sdk/agents/runtime';
 import type { CreateCliExecutionRunBackendParams } from '@/agent/runtime/registry/engineRegistryTypes';
 import { readAgentSessionProviderIdentityConflict } from '@happier-dev/agent-session-host/agentSessionTurnInvariant';
+import { isTemporaryThrottleRecoveryFingerprint } from '@happier-dev/protocol/sessions/state/valueSchemas/usageLimitRecovery';
 import type { ExecutionRunHostRuntimeEvent } from '../executionRunHostRuntime';
 import { logger } from '@/ui/logger';
 
@@ -37,7 +38,7 @@ export async function continueNativeRuntimeAfterFailure(params: Readonly<{
             waiting = true;
             const kind = readConnectedServiceRuntimeFailureFromDiagnostic(params.input.diagnostic)?.kind;
             const reason = kind === 'capacity' || kind === 'rate_limit' || kind === 'usage_limit' || kind === 'temporary_throttle'
-                ? kind : recovery.issueFingerprint.startsWith('temporary-throttle:') ? 'temporary_throttle' : 'usage_limit';
+                ? kind : isTemporaryThrottleRecoveryFingerprint(recovery.issueFingerprint) ? 'temporary_throttle' : 'usage_limit';
             params.onRecoveryWaiting({ kind: 'recovery-waiting', turnId: params.turnId, recovery, reason });
         },
     }).finally(() => {

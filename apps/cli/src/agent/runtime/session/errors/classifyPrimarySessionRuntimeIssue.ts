@@ -18,6 +18,8 @@ import { HomeTargetResolutionError } from '@happier-dev/cli-common/homeTarget';
 import { isWithdrawnTeamTurnPublication } from '@/api/session/client/transport/mutations/deliverSessionTurnMutation';
 import { AGENT_STARTUP_FAILURE_PREVIEWS, readAgentStartupFailureCode, readRequesterSessionRuntimeRefusalCode, readSessionPreparationFailureCode, REQUESTER_SESSION_RUNTIME_REFUSAL_PREVIEWS, SESSION_PREPARATION_FAILURE_PREVIEWS, SessionRuntimeTeamCredentialDenialDetailsV1Schema, SessionRuntimeUsageLimitDetailsV1Schema } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
 import { readConnectedServiceRuntimeFailureFromDiagnostic } from '@/daemon/connectedServices/runtimeAuth/sanitizeConnectedServiceRuntimeFailureClassification';
+import { decideConnectedServiceRecovery } from '@/daemon/connectedServices/runtimeAuth/ConnectedServiceRecoveryPolicy';
+import type { ConnectedServiceRuntimeFailureClassification } from '@/daemon/connectedServices/runtimeAuth/types';
 import { hasConnectedServiceRuntimeAuthRecoveryContext } from './connectedServiceRuntimeAuthRecoveryContext';
 import { presentNativeSessionSignInPreview, presentSessionTeamCredentialRefusalPreview, presentSessionRuntimeIssueSourcePreview, SESSION_RUNTIME_ISSUE_PREVIEW_BY_SOURCE } from './sessionRuntimeIssuePreview';
 import { resolveAgentDisplayTitle } from '@/agent/catalog/agentDisplayTitle';
@@ -331,7 +333,15 @@ function isTemporaryThrottleError(error: unknown): boolean {
 
 function buildTemporaryThrottleDetails(
   error: unknown,
+  classification: ConnectedServiceRuntimeFailureClassification | null,
 ): SessionRuntimeTemporaryThrottleDetailsV1 | null {
+  if (classification) {
+    if (classification.kind !== 'rate_limit' && classification.kind !== 'temporary_throttle') return null;
+    if (!hasConnectedServiceRuntimeAuthRecoveryContext(classification)) return null;
+    const decision = decideConnectedServiceRecovery({ actor: 'automatic', issue: classification, selection: null });
+    if (decision.action !== 'temporary_retry' || (!decision.profileId && !decision.groupId)) return null;
+    return { v: 1, retryAfterMs: decision.retryAfterMs, recoverability: 'retry' };
+  }
   if (!isTemporaryThrottleError(error)) return null;
   return {
     v: 1,
@@ -399,6 +409,7 @@ function buildUsageLimitDetailsFromRuntimeAuthClassification(
   if (![
     'usage_limit',
     'rate_limit',
+    'temporary_throttle',
     'capacity',
     'auth_expired',
     'refresh_failed',
@@ -457,6 +468,7 @@ function refineRuntimeAuthClassificationSource(
     case 'usage_limit':
       return 'usage_limit';
     case 'rate_limit':
+    case 'temporary_throttle':
       return 'agent_status_error';
     case 'auth_expired':
     case 'refresh_failed':
@@ -748,7 +760,7 @@ export function classifyPrimarySessionRuntimeIssue(
     ?? (source === 'usage_limit'
       ? buildUsageLimitDetailsFromProviderFailure(input.error, occurredAt, failureCause.data?.resetAtMs) : null);
   const temporaryThrottle = source === 'agent_status_error'
-    ? buildTemporaryThrottleDetails(input.error)
+    ? buildTemporaryThrottleDetails(input.error, runtimeAuthClassification)
     : null;
   const agentId = normalizeNonEmptyString(input.provider);
   const agentTurnId = normalizeNonEmptyString(input.agentTurnId);
@@ -757,7 +769,7 @@ export function classifyPrimarySessionRuntimeIssue(
     : catalogUnavailable ? DAEMON_PLUGIN_TOOL_CATALOG_UNAVAILABLE_CODE
     : metadataPrivacyUpgradeRequired ? 'metadata_privacy_upgrade_required'
     : reLinkRequired ? PAIRING_CONTENT_RELINK_REQUIRED
-    : promptPreparationCode ?? startupFailureCode ?? sessionPreparationFailureCode ?? requesterRefusalCode ?? providerFailure?.code ?? (temporaryThrottle ? 'provider_temporary_throttle'
+    : promptPreparationCode ?? startupFailureCode ?? sessionPreparationFailureCode ?? requesterRefusalCode ?? providerFailure?.code ?? (temporaryThrottle && !runtimeAuthClassification ? 'provider_temporary_throttle'
       : source === 'agent_session_error' || source === 'agent_status_error'
         || (source === 'auth_error' && diagnosticAuthenticationFailure)
         ? typedDiagnostic?.code ?? source : source);

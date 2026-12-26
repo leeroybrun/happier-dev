@@ -11,6 +11,8 @@ import type {
 import type { MultiProviderPoolRecoveryV1 } from '@happier-dev/protocol/connect/multiProviderPoolV1';
 import {
     buildUsageLimitIssueFingerprint,
+    isDaemonRetryWaitForIssue,
+    isTemporaryThrottleRecoveryFingerprint,
     isSessionUsageLimitRecoveryForIssue,
     isSessionUsageLimitIssueCurrentV1,
 } from '@happier-dev/protocol/sessions/state/valueSchemas/usageLimitRecovery';
@@ -327,11 +329,6 @@ function actionTestIdForMode(mode: UsageLimitRecoveryPrimaryMode): string {
     return 'session-usageLimit-recovery-enable';
 }
 
-/** The daemon's same-Session automatic retry, projected under its temporary-throttle fingerprint. */
-function readDaemonRetryRecovery(recovery: SessionUsageLimitRecoveryState | null): SessionUsageLimitRecoveryState | null {
-    return recovery?.issueFingerprint.startsWith('temporary-throttle:') ? recovery : null;
-}
-
 /** One card for an automatic retry: its real state, when it runs next, and Stop retrying / Retry now. */
 function buildDaemonRetryPresentation(params: Readonly<{
     issue: SessionRuntimeIssueV1;
@@ -416,8 +413,9 @@ export function buildSessionUsageLimitRecoveryPresentation(params: Readonly<{
     if (!lastRuntimeIssue) return null;
     const temporaryThrottle = isTemporaryThrottleIssue(lastRuntimeIssue);
     if (!isUsageLimitedRuntimeIssue(lastRuntimeIssue) && !temporaryThrottle) return null;
-    const daemonRetry = readDaemonRetryRecovery(params.recoveryState);
+    const daemonRetry = isTemporaryThrottleRecoveryFingerprint(params.recoveryState?.issueFingerprint) ? params.recoveryState : null;
     if (temporaryThrottle) {
+        if (lastRuntimeIssue.usageLimit?.connectedService && !isDaemonRetryWaitForIssue(lastRuntimeIssue, daemonRetry)) return null;
         if (params.latestTurnStatus === 'completed' || (!daemonRetry && params.hasActivityAfterRuntimeIssue === true)) return null;
         return buildDaemonRetryPresentation({ ...params, issue: lastRuntimeIssue, recovery: daemonRetry, usageLimit: false });
     }

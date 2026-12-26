@@ -197,6 +197,7 @@ describe('Claude SDK quota failure through the primary runtime issue owner', () 
   );
 
   it.each([
+    { entry: 'short-throttle', text: 'Too many requests', resetAtMs: null },
     { entry: 'assistant', text: "You've hit your weekly limit · resets Nov 9, 4pm (Europe/Amsterdam)", resetAtMs: Date.parse('2026-11-09T15:00:00Z') },
     { entry: 'result', text: "You've hit your weekly limit · resets Nov 9, 4pm (Europe/Amsterdam)", resetAtMs: Date.parse('2026-11-09T15:00:00Z') },
     { entry: 'result', text: 'Usage limit reached · resets sometime (Unknown/Zone)', resetAtMs: null },
@@ -243,7 +244,12 @@ describe('Claude SDK quota failure through the primary runtime issue owner', () 
     try {
       await host.sendTurnPrompt('prompt', { localId: 'quota-input', turnId: 'quota-turn' });
       await vi.waitFor(() => expect(exec.spawnClient).toHaveBeenCalledOnce());
-      if (entry === 'assistant') {
+      if (entry === 'short-throttle') {
+        await exec.emit({ type: 'assistant', error: 'rate_limit', is_api_error_message: true,
+          api_error_type: 'rate_limit_error', api_error_status: 429, headers: { 'Retry-After': '35' },
+          session_id: 'native-quota',
+          message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }] } });
+      } else if (entry === 'assistant') {
         // Q2 native transcript: be82cee5-ec9d-4c1f-b92e-913600215c7a,
         // 2026-11-07T14:46:42.636Z (non-error content and identities redacted).
         await exec.emit({ type: 'assistant', error: 'rate_limit', apiErrorStatus: 429, isApiErrorMessage: true,
@@ -258,6 +264,13 @@ describe('Claude SDK quota failure through the primary runtime issue owner', () 
       if (failure?.kind !== 'turn-failed') throw new Error('Missing native failure');
       const issue = classifyPrimarySessionRuntimeIssue({ cause: 'session_error', provider: 'claude',
         occurredAt: Date.now(), error: failure.diagnostic });
+      if (entry === 'short-throttle') {
+        expect(issue).toMatchObject({ source: 'agent_status_error', temporaryThrottle: {
+          v: 1, retryAfterMs: 35_000, recoverability: 'retry',
+        } });
+        return;
+      }
+      expect(issue).not.toHaveProperty('temporaryThrottle');
       expect(issue).toMatchObject({ code: 'usage_limit', source: 'usage_limit', agentId: 'claude', usageLimit: {
         v: 1, resetAtMs, quotaScope: 'account', recoverability: groupId ? 'switch_account' : 'wait',
         connectedService: { serviceId: 'happier.agent.claude/claude-subscription', profileId: 'issued-profile', groupId },

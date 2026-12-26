@@ -105,6 +105,7 @@ describe('MessageView runtime failure rows', () => {
     });
     it.each([
         ['usage_limit', null, null, null],
+        ['claude.provider.rate_limit', null, null, null],
         ['opencode_provider_session_error', 'model_not_found', null, null],
         ['codex_request_failed', 'permission_denied', null, null],
         ['agent_session_error', 'permission_denied', null, null],
@@ -125,10 +126,17 @@ describe('MessageView runtime failure rows', () => {
         const { SESSION_MODEL_PICKER_CHIP_KEY } = await import('../presentation/useSessionModelPickerEntry');
         const { RoundButton } = await import('@/components/ui/buttons/RoundButton');
         const credentialRefused = providerErrorCode === 'API_KEY_INVALID';
+        const connectedThrottle = code === 'claude.provider.rate_limit';
         // The retained OpenCode Workflow step printed the daemon's CLI preview in the old transcript row.
         const preview = endpointCopy ? `Provider request failed (${endpointCode}). Reload current Provider state and try again.` : undefined;
         const issue = { v: 1, scope: 'primary_session', status: 'failed', code, source: credentialRefused ? 'auth_error' : 'agent_session_error',
             ...(preview ? { sanitizedPreview: preview } : {}),
+            ...(connectedThrottle ? { source: 'agent_status_error',
+                usageLimit: { v: 1, quotaScope: 'unknown', recoverability: 'wait', limitCategory: 'rate_limit',
+                    resetAtMs: null, retryAfterMs: 35_000, connectedService: { serviceId: 'happier.agent.claude/claude-subscription',
+                        profileId: 'work', groupId: null } },
+                temporaryThrottle: { v: 1, retryAfterMs: 35_000, recoverability: 'retry' },
+            } as const : {}),
             occurredAt: 1_000, ...(providerErrorCode === 'plan_invalid' ? { usageLimit: { v: 1, resetAtMs: null, retryAfterMs: null, quotaScope: 'model', recoverability: 'manual', limitCategory: 'plan_invalid' } } as const : {}),
             ...(providerErrorCode === 'access_removed' ? { source: 'team_credential', teamCredential: { v: 1, resourceId: 'removed', reasonCode: 'access_removed' } } as const : {}),
             failureCause: credentialRefused
@@ -160,13 +168,25 @@ describe('MessageView runtime failure rows', () => {
         try {
             const row = <MessageView message={failure} metadata={null} sessionId="s1" serverId="home-a" />;
             const screen = await renderScreen(row, source);
-            if (code === 'usage_limit') {
+            if (code === 'usage_limit' || connectedThrottle) {
                 // Both an owner and a guest who can steer reach the same recovery controls.
                 const failureIdentity = (candidate: SessionRuntimeIssueV1) =>
                     readUsageLimitIssueFailureIdentity(buildUsageLimitIssueFingerprint(candidate));
                 const withCard = (identity: string) => <VisibleUsageLimitFailureContext.Provider value={identity}>
                     {row}
                 </VisibleUsageLimitFailureContext.Provider>;
+                if (connectedThrottle) {
+                    const { buildSessionUsageLimitRecoveryPresentation } = await import('../usageLimitRecovery/sessionUsageLimitRecoveryPresentation');
+                    const present = (armedAtMs: number | null) => buildSessionUsageLimitRecoveryPresentation({
+                        featureEnabled: true, lastRuntimeIssue: issue, latestTurnStatus: 'failed',
+                        recoveryState: armedAtMs === null ? null : { status: 'waiting', issueFingerprint: 'temporary-throttle:retry',
+                            armedAtMs, nextCheckAtMs: 36_000, resetAtMs: null, attemptCount: 0 },
+                        settings: { v: 1, mode: 'ask' }, translate: key => key,
+                    });
+                    expect(present(1_001)?.banner.mode).toBe('cancel');
+                    expect(present(999)).toBeNull();
+                    expect(present(null)).toBeNull();
+                }
                 const sameFailure = await renderScreen(withCard(failureIdentity(issue)), source);
                 expect(sameFailure.findByTestId('transcript-event-runtime-issue-details-toggle')).not.toBeNull();
                 expect(sameFailure.findByTestId('transcript-turn-failure-retry')).toBeNull();

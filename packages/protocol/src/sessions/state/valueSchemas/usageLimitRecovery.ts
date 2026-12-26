@@ -47,6 +47,23 @@ export const SessionUsageLimitWaitPageV1Schema = lazyZodSchema(() => z.strictObj
 export const SESSION_USAGE_LIMIT_RECOVERY_STATE_FIELD_ID = 'runtime.usageLimitRecovery' as const;
 export const SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY = 'sessionUsageLimitRecoveryV1' as const;
 
+const temporaryThrottleFingerprintPrefix = 'temporary-throttle:' as const;
+
+export function isTemporaryThrottleRecoveryFingerprint(fingerprint: string | null | undefined): fingerprint is `${typeof temporaryThrottleFingerprintPrefix}${string}` {
+  return fingerprint?.startsWith(temporaryThrottleFingerprintPrefix) === true;
+}
+
+export function projectTemporaryThrottleRecoveryFingerprint(fingerprint: string): string {
+  return isTemporaryThrottleRecoveryFingerprint(fingerprint) ? fingerprint : `${temporaryThrottleFingerprintPrefix}${fingerprint}`;
+}
+
+export function isDaemonRetryWaitForIssue(
+  issue: Pick<SessionRuntimeIssueV1, 'occurredAt'>,
+  wait: Pick<SessionUsageLimitRecoveryV1, 'issueFingerprint' | 'armedAtMs'> | null | undefined,
+): boolean {
+  return !!wait && isTemporaryThrottleRecoveryFingerprint(wait.issueFingerprint) && wait.armedAtMs >= issue.occurredAt;
+}
+
 const SessionUsageLimitRecoveryNativeAuthSelectionV1Schema = lazyZodSchema(() => z.strictObject({
     kind: z.literal('native'),
     serviceId: z.optional(z.nullable(ConnectedAccountServiceKeyIngressSchema)),
@@ -158,7 +175,7 @@ export function readSessionUsageLimitWaitFromMetadata(metadata: unknown): Sessio
  */
 export function projectSessionSharedUsageLimitWaitV1(metadata: Record<string, unknown>): SessionSharedUsageLimitWaitV1 | null {
   const wait = readSessionUsageLimitWaitFromMetadata(metadata);
-  if (!wait?.issueFingerprint.startsWith('temporary-throttle:')) return wait;
+  if (!wait || !isTemporaryThrottleRecoveryFingerprint(wait.issueFingerprint)) return wait;
   const auth = createStoredReadSchema(SessionUsageLimitRecoveryV1Schema)
     .safeParse(metadata[SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY]).data?.selectedAuth;
   const names = auth?.kind === 'group' ? [auth.groupId, auth.profileId] : auth?.kind === 'profile' ? [auth.profileId] : [];

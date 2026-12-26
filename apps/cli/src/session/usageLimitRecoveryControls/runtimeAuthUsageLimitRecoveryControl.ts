@@ -14,15 +14,7 @@ export type CheckRuntimeAuthUsageLimitRecovery = (input: Readonly<{
 /** Hands a wait's start or cancel to the daemon that keeps it, as a check already goes. */
 export type ForwardUsageLimitWaitToDaemon = (operation: 'enable' | 'cancel', request: Readonly<Record<string, unknown>> & Readonly<{ sessionId: string }>) => Promise<unknown>;
 
-const temporaryThrottleFingerprintPrefix = 'temporary-throttle:';
-
-export function isTemporaryThrottleRecoveryFingerprint(fingerprint: string | null | undefined): fingerprint is `${typeof temporaryThrottleFingerprintPrefix}${string}` {
-  return fingerprint?.startsWith(temporaryThrottleFingerprintPrefix) === true;
-}
-
-export function projectTemporaryThrottleRecoveryFingerprint(fingerprint: string): string {
-  return isTemporaryThrottleRecoveryFingerprint(fingerprint) ? fingerprint : `${temporaryThrottleFingerprintPrefix}${fingerprint}`;
-}
+export { isTemporaryThrottleRecoveryFingerprint, projectTemporaryThrottleRecoveryFingerprint } from '@happier-dev/protocol/sessions/state/valueSchemas/usageLimitRecovery';
 
 export type CancelTemporaryThrottleRecovery = (request: Readonly<{
   sessionId: string;
