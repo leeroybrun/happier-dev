@@ -4,6 +4,7 @@ import type { z } from 'zod/v4';
 import { act } from 'react';
 import { ActionsSettingsV1Schema } from '@happier-dev/protocol/actions';
 import { ActionApprovalRequestCreatedResultSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
+import { projectSessionBoardActionFailureV1 } from '@happier-dev/protocol/sessions/board/actions';
 import { buildWorkflowActionContext } from '../../../../../apps/cli/src/daemon/workflows/workflowActionContext';
 import { installBrowserRuntimeForTests } from '../../../../../apps/ui/sources/dev/testkit/harness/browserRuntimeHarness';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -54,6 +55,8 @@ import { createNativeAgentExecutionRunContextLeaseFactory } from '../../../../..
 import { readExecutionRunWorkflowObservationSink, type ExecutionRunWorkflowObservationSink } from '../../../../../apps/cli/src/agent/runtime/bridges/executionRun/executionRunWorkflowObservation';
 import { createUnavailablePluginServices } from '../../../../../apps/cli/src/plugins/runtime/invocation/services/unavailable';
 import { formatWorkflowDefinitionRefV1 } from '@happier-dev/plugin-sdk/automations';
+import { prepareWorkflowRunStartV1 } from '@happier-dev/protocol/workflows/workflowStartPreparationV1';
+import { openWorkflowAcceptedSnapshotStoredEnvelopeV1, parseWorkflowStoredContentEnvelopeV1 } from '@happier-dev/protocol/workflows/workflowStoredContentV1';
 import { isPluginError, PluginError } from '@happier-dev/plugin-sdk/errors';
 import { createInMemoryWorkflowCoordinatorStore, createTestWorkflowCoordinator } from '../../../../../apps/cli/src/daemon/workflows/workflowCoordinator.testkit';
 import { WORKFLOW_CANCEL_REQUESTED_ABORT_REASON } from '../../../../../apps/cli/src/daemon/workflows/coordinator';
@@ -88,6 +91,19 @@ import { designPlacements, DESIGN_PANEL_CARD_ID } from '../ui/designPage.js';
 import { mountDesignPanelWidget } from '../ui/mountDesignPanelWidget.js';
 import { designPanelPublication, DESIGN_PANEL_IMPROVE_WORKFLOW, DESIGN_PANEL_WORKFLOW } from './designPanel.js';
 import { DESIGN_PANEL_KEEP_BEST_ID, DESIGN_PANEL_PREPARE_DRAFT_ID, designPanelImproveEvaluationProjection, DesignPanelImproveEvaluationSchema, DesignPanelNoteSchema, DesignPanelSummarySchema, projectDesignImprovementRounds } from './designPanelResults.js';
+
+function loadPanelWidgetCandidates() {
+    const locator = BUNDLED_FIRST_PARTY_PLUGIN_LOCATORS.find(candidate => candidate.pluginId === DESIGN_PLUGIN_ID);
+    if (!locator) throw new Error('Expected the bundled Design plugin');
+    const loaded = loadBundledPluginLocatorResult([locator]);
+    expect(loaded.pluginFailures).toEqual([]);
+    const projection = buildPluginProjectionV2({ generation: 1, registry: createResolvedContributionRegistry(
+        { ...projectLoadedPluginContributes({ loadResult: { loadedPlugins: loaded.loadedPlugins, diagnosticsByPluginId: {} },
+            admittedGraph: loaded.admittedGraph, provenance: 'first_party' }),
+        occurrenceIdsByPluginId: { [DESIGN_PLUGIN_ID]: createPluginRuntimeOccurrenceId(DESIGN_PLUGIN_ID) } },
+    ) });
+    return readCliWidgetCatalogProjectionV1(projection);
+}
 
 it.each([
     { judge: 'absent', allFailed: false },
@@ -248,16 +264,7 @@ it.each([
     if (panelPlacement?.container !== 'widget') throw new Error('Expected the Design Panel widget placement');
     const { inputs, inputSchema, sizeDeclaration, sessionInputPath } = panelPlacement;
     const descriptor = { inputs, inputSchema, sizeDeclaration, sessionInputPath };
-    const locator = BUNDLED_FIRST_PARTY_PLUGIN_LOCATORS.find(candidate => candidate.pluginId === DESIGN_PLUGIN_ID);
-    if (!locator) throw new Error('Expected the bundled Design plugin');
-    const loaded = loadBundledPluginLocatorResult([locator]);
-    expect(loaded.pluginFailures).toEqual([]);
-    const projection = buildPluginProjectionV2({ generation: 1, registry: createResolvedContributionRegistry(
-        { ...projectLoadedPluginContributes({ loadResult: { loadedPlugins: loaded.loadedPlugins, diagnosticsByPluginId: {} },
-            admittedGraph: loaded.admittedGraph, provenance: 'first_party' }),
-        occurrenceIdsByPluginId: { [DESIGN_PLUGIN_ID]: createPluginRuntimeOccurrenceId(DESIGN_PLUGIN_ID) } },
-    ) });
-    const widgetCandidates = readCliWidgetCatalogProjectionV1(projection);
+    const widgetCandidates = loadPanelWidgetCandidates();
     const panelActions = {
         ...designPanelResultActions,
         [DESIGN_ACTION_IDS.read]: designActions[DESIGN_ACTION_IDS.read],
@@ -1787,3 +1794,130 @@ it.each([
         expect(admissionWrites).toHaveLength(1);
     }
 });
+
+it.each([DESIGN_PANEL_WORKFLOW, DESIGN_PANEL_IMPROVE_WORKFLOW])(
+    'publishes a fresh Board card when repeating a $id Run',
+    async contribution => {
+        const accountId = 'requester';
+        const session = { serverId: 'home', sessionId: 'coding-session' };
+        const project = { machineId: 'runner', directory: '/repo', checkoutRootPath: '/repo' };
+        const witness = { mode: 'plain', version: 1, contentKeyFingerprint: null } as const;
+        const workflow = formatWorkflowDefinitionRefV1({
+            kind: 'plugin', contribution: { pluginId: DESIGN_PLUGIN_ID, localId: contribution.id },
+        });
+        const authored = normalizePluginWorkflowContributionV1(contribution, DESIGN_PLUGIN_ID).definition;
+        const publication = authored.blocks.find(block => block.id === 'publish');
+        if (!publication) throw new Error('Expected the authored Board publication');
+        const definition = { ...authored, inputs: authored.inputs.filter(input => input.name === 'publication'),
+            blocks: [publication], finalOutput: undefined };
+        const runs = new Map<string, { run: unknown; acceptedEnvelope: string }>();
+        const owner = createWorkflowAccountRunActionOwner({
+            resolveAccountId: async () => accountId,
+            resolveEncryption: async () => ({ kind: 'available', witness }),
+            normalizeAbsolutePath: path => path.startsWith('/') ? path : null,
+            randomBytes: () => { throw new Error('Plain Account requires no key material'); },
+            definitions: { get: async () => { throw new Error('Expected the installed Design Workflow'); } },
+            readPluginWorkflows: () => [{ workflow, pluginId: DESIGN_PLUGIN_ID, version: PLUGIN_MANIFEST.version, title: 'Design panel', definition }],
+            prepareWorkspace: async () => ({ ok: true, workspaceTarget: { project } }),
+            resolveMaterializationContext: async () => ({ effects: {
+                resolveTargetAvailability: async () => true,
+                readActionContract: async actionId => freezeWorkflowActionContractV1(actionSpecToActionDefinitionV1(getActionSpec(ActionIdSchema.parse(actionId)))),
+            } }),
+            storage: { async execute(operation) {
+                if (!('runId' in operation)) throw new Error('Expected a single Run');
+                const census = { runId: operation.runId, ownerAccountId: accountId, visibleTeamId: null,
+                    encryptionMode: witness.mode, access: 'owner', ownerAccountCurrentness: witness,
+                    dataEncryptionKey: null, callerDataEncryptionKey: null, recipients: [] };
+                if (operation.operation === 'get') {
+                    const record = runs.get(operation.runId);
+                    if (record) return { ...record, keyCensus: census, checkpointEnvelope: null, resultEnvelope: null };
+                    if (operation.prepareAdmission) return { run: null, keyCensus: census };
+                    throw Object.assign(new Error('Run does not exist'), { code: 'run_not_found' });
+                }
+                if (operation.operation === 'run-key.census') return census;
+                if (operation.operation !== 'admit') throw new Error('Unexpected Run storage operation');
+                const run = { id: operation.runId, sourceArtifactId: null, ownerAccountId: accountId, visibleTeamId: null,
+                    origin: { kind: 'direct' }, state: 'failed', revision: 1, machineId: project.machineId,
+                    workflowCustodyState: 'pending', originDeliveryAckRevision: null,
+                    finishedAt: '2026-01-01T00:00:00.000Z', attentionSeenFailureAt: null, failureUnseen: true,
+                    invocationAttentionRequired: false, attentionRequired: true,
+                    availability: { pause: false, resumeBoundary: false, restoreWorkspace: false, cancel: false,
+                        inspectExecution: false, disabledReasons: [] },
+                    createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
+                runs.set(operation.runId, { run, acceptedEnvelope: String(operation.acceptedEnvelope) });
+                return { kind: 'created', run };
+            } },
+        });
+        const items = new Map<string, z.output<typeof SessionBoardItemUpsertInputV1Schema>>();
+        const revision = 'ssr1.AAAACHN5c3JlY18xAAAAAQ';
+        const widgetCandidates = loadPanelWidgetCandidates();
+        const deps: ActionExecutorDeps = {
+            widgetAccountScope: () => ({ serverId: session.serverId, accountId }),
+            ...createCliWidgetInputActionDepsV1({
+                getDeps: () => deps, serverId: session.serverId, accountId,
+                readCandidates: async (_signal, owner) => owner?.sessionId === session.sessionId ? widgetCandidates : [],
+                validateSession: async address => address.serverId === session.serverId && address.sessionId === session.sessionId,
+            }),
+            sessionBoardAction: async ({ actionId, input }) => {
+                if (actionId === SESSION_BOARD_ACTION_IDS_V1[0]) return {
+                    v: 1, serverId: session.serverId, sessionId: session.sessionId,
+                    capabilities: { readTranscript: true, editSessionRecords: true },
+                    layout: null, items: [], incomplete: false, page: { hasNext: false, cursor: null },
+                };
+                const request = SessionBoardItemUpsertInputV1Schema.parse(input);
+                const currentItemRevision = items.has(request.itemId) ? revision : null;
+                if (currentItemRevision !== request.expectedItemRevision) {
+                    return projectSessionBoardActionFailureV1({ error: 'session_board_revision_conflict', currentItemRevision });
+                }
+                const placement = { itemId: request.itemId, placement: request.placement ?? {} };
+                const placed = applySessionBoardItemPlacementV1({ v: 1, tabs: [] }, placement);
+                if (!placed.ok) return createSessionBoardFailureV1(placed.error);
+                const destination = resolveSessionBoardItemPlacementDestinationV1(placed.layout, placement);
+                items.set(request.itemId, request);
+                return { v: 1, serverId: session.serverId, sessionId: session.sessionId,
+                    result: { operation: 'upsert_item', itemId: request.itemId, outcome: 'created',
+                        itemRevision: revision, layoutRevision: revision },
+                    destination,
+                    itemDestination: request.destination, preview: { title: 'Design panel', sourceKind: 'widget' } };
+            },
+        };
+        const executor = createActionExecutor(deps);
+        const initialRunId = randomUUID();
+        const context = { surface: 'ui', authority: 'present_user', callerPermissionMode: 'default',
+            serverId: session.serverId, defaultSessionId: session.sessionId,
+            externalActionTarget: { kind: 'machine', machineId: project.machineId, project } } as const;
+        async function startAndPublish(runId: string, request: object) {
+            await expect(owner.execute({ actionId: WORKFLOW_RUN_START_ACTION_ID_V1,
+                input: WorkflowRunStartRequestV1Schema.parse({ ...request, runId }), context }))
+                .resolves.toMatchObject({ admission: 'created' });
+            const opened = openWorkflowAcceptedSnapshotStoredEnvelopeV1({ mode: 'plain',
+                envelope: parseWorkflowStoredContentEnvelopeV1(runs.get(runId)?.acceptedEnvelope),
+                binding: { v: 1, purpose: 'accepted_snapshot', accountId, runId } });
+            if (opened.kind !== 'available') throw new Error('Expected the admitted Run');
+            const store = createInMemoryWorkflowCoordinatorStore();
+            const coordinator = createTestWorkflowCoordinator({
+                store, resolveWorkspace: async () => ({ ok: true, workspace: project }),
+                executeStep: async () => { throw new Error('Expected only the Board publication'); },
+                action: { executor, buildContext: async () => ({ ...context, bypassApprovals: true }),
+                    observeRun: async () => { throw new Error('Unexpected Run observer'); } },
+            });
+            const outcome = await coordinator.run({ ...opened.content, runId, originSessionId: session.sessionId });
+            expect(outcome, JSON.stringify(store.list().map(({ blockId, lifecycle, reason }) => ({ blockId, lifecycle, reason }))))
+                .toMatchObject({ state: 'succeeded' });
+            expect(items.get(runId)).toMatchObject({ expectedItemRevision: null,
+                item: { source: designPanelPublication(runId, session).source } });
+            return opened.content;
+        }
+        let runId = initialRunId;
+        let accepted = await startAndPublish(runId, { source: { kind: 'catalog', workflow },
+            inputs: { publication: designPanelPublication(runId, session) } });
+        for (const nextRunId of [randomUUID(), randomUUID()]) {
+            const repeat = prepareWorkflowRunStartV1({ definition: accepted.authoredDefinition,
+                acceptedContext: accepted, replay: { runId } });
+            accepted = await startAndPublish(nextRunId, { source: repeat.source, inputs: repeat.inputs });
+            runId = nextRunId;
+        }
+        expect(items.get(initialRunId)).toMatchObject({ item: { source: designPanelPublication(initialRunId, session).source } });
+        expect(items.size).toBe(3);
+    },
+);

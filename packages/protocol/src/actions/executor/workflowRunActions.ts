@@ -83,7 +83,7 @@ import { AgentPermissionIntentV1Schema } from '../../runtime/permissionIntentV1.
 import { SessionInputCausalPermissionAuthorityV1Schema } from '../../sessions/messages/sessionInputAdmission.js';
 import { EXTERNAL_ACTION_RESPONSE_MAX_SERIALIZED_BYTES } from '../externalActionLimits.js';
 import { assertNonEscalatingPermissionMode, resolveEffectivePermissionMode } from '../permissionPrivilege.js';
-import { StrictJsonValueSchema, sameStrictJsonValue } from '../../json/strictJsonValue.js';
+import { StrictJsonValueSchema, isJsonObject, sameStrictJsonValue, type JsonValue } from '../../json/strictJsonValue.js';
 import { createRecoveredWorkflowInvocationProgress, normalizeWorkflowInvocationRecoveryInput } from './workflowInvocationRecoveryProgress.js';
 import type { ActionExecutorContext, ActionExecutorDeps, HostReviewedChildrenPreparationV1, WorkflowActionExecuteArgs } from './types.js';
 import { prepareWorkflowRunApprovalPreview } from './workflowRunApproval.js';
@@ -400,6 +400,14 @@ function readStoredAcceptedContent(runId: string, snapshot: ReturnType<typeof pa
   });
   if (opened.kind !== 'available') throw workflowError(workflowStoredContentReadErrorCodeV1(opened));
   return opened.content;
+}
+
+/** A Run whose inputs name the Run itself (a Design panel's Board card) names the new Run once it is repeated. */
+function renameRunInReplayInput(value: JsonValue, from: string, to: string): JsonValue {
+  if (value === from) return to;
+  if (Array.isArray(value)) return value.map((entry: JsonValue) => renameRunInReplayInput(entry, from, to));
+  if (!isJsonObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, renameRunInReplayInput(entry, from, to)]));
 }
 
 /** The owner's device lends a source key only after it opens that Run's accepted content. */
@@ -1563,6 +1571,8 @@ export function createWorkflowAccountRunActionOwner(deps: WorkflowAccountRunActi
       throw workflowError('review_reviewer_retry_unavailable');
     }
     let startInputs = input.inputs ?? replaySource?.accepted.inputs;
+    if (fullReplay && startInputs) startInputs = Object.fromEntries(Object.entries(startInputs)
+      .map(([name, value]) => [name, renameRunInReplayInput(value, fullReplay.runId, input.runId)]));
     if (replayRequest?.intent === 'another_round' && replaySource) {
       const { state } = replaySource.snapshot.run;
       // An interrupted Run executes nothing (a reviewer that hit its usage limit leaves one): a person may start anew.
