@@ -52,6 +52,8 @@ type PendingPermissionRequest = {
     toolName: string;
     toolInput: unknown;
     hookEventName: ClaudePermissionHookEventName;
+    /** The mode Claude was in when it asked. It can differ from the mode Happier last recorded. */
+    claudeMode: string | undefined;
     sidechainAgentId: string | null;
     createdAt: number;
     /**
@@ -308,6 +310,7 @@ export class ClaudeLocalPermissionBridge {
                 toolName,
                 toolInput,
                 hookEventName,
+                claudeMode: data.permission_mode ?? data.permissionMode,
                 sidechainAgentId: readSessionHookSidechainAgentId(data),
                 createdAt,
                 expiresAt: this.computeProviderHookExpiry(createdAt),
@@ -749,6 +752,7 @@ export class ClaudeLocalPermissionBridge {
         const updatedPermissions = this.resolveResponseUpdatedPermissions({
             payload: normalizedPayload,
             toolName: context.toolName,
+            claudeMode: this.pendingRequests.get(requestId)?.claudeMode ?? mapToClaudeMode(this.permissionMode),
             resolvedMode,
         });
         const hookResponse = this.buildHookResponse({
@@ -806,10 +810,11 @@ export class ClaudeLocalPermissionBridge {
     private resolveResponseUpdatedPermissions(params: {
         payload: PermissionRpcPayload;
         toolName: string;
+        claudeMode: string;
         resolvedMode: PermissionMode | string | undefined;
     }): unknown {
         if (typeof params.payload.updatedPermissions !== 'undefined') {
-            return this.permissionMode === 'safe-yolo' && !getToolDescriptor(params.toolName).exitPlan
+            return params.claudeMode === 'auto' && !getToolDescriptor(params.toolName).exitPlan
                 ? keepClaudeAutoMode(params.payload.updatedPermissions)
                 : params.payload.updatedPermissions;
         }
