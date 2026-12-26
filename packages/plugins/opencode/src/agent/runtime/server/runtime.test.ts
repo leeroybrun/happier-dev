@@ -1732,7 +1732,7 @@ describe('createOpenCodeServerRuntime', () => {
         } });
       }
     };
-    await emitThought('first', 'First');
+    await emitThought('first', 'First\n\n');
     await emitThought('second', 'Second');
     await runtime.handleProviderEvent({ type: 'message.part.created', properties: { part: {
       id: 'child-tool', type: 'tool', sessionID: childId, messageID: 'second', callID: 'call',

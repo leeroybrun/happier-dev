@@ -13,9 +13,61 @@ import { withTempDir } from '@/testkit/fs/tempDir';
 import { SessionProviderBindingMetadataV1Schema } from '@happier-dev/protocol/providers/sessions/bindingMetadataV1';
 import { ENGINE_MACHINE_ID, openSession, startRun } from './host';
 import { withOpenCodeEngine } from './opencode';
+import twoThoughts from './recordings/opencode-two-thoughts.json';
 import type { SimulatedEngine } from './types';
 
 describeEngine('OpenCode', withOpenCodeEngine);
+
+it('shows recorded OpenCode V1 thoughts as paragraphs live and after reopening', () => withOpenCodeEngine(async engine => {
+  const { vendor } = engine;
+  const conversation = await openSession(engine, 'Reason twice and answer.');
+  const live = createReducer();
+  let consumed = 0;
+  const readLive = () => {
+    const { rows, agentState } = conversation.readTranscriptSources();
+    reducer(live, rows.slice(consumed), agentState);
+    consumed = rows.length;
+    return readThoughts(live);
+  };
+  const readThoughts = (state: ReturnType<typeof createReducer>) =>
+    [...state.messages.values()].flatMap(message => message.isThinking ? [message.text] : []);
+  try {
+    await vi.waitFor(() => expect(vendor.prompts).toHaveLength(1));
+    await vendor.replay!(twoThoughts.reasoning);
+    await vi.waitFor(() => expect(readLive().join('')).toContain('First'));
+    await vendor.replay!([...twoThoughts.answer, ...twoThoughts.idle]);
+    expect(await conversation.outcome()).toEqual(COMPLETED);
+    const liveThoughts = readLive();
+    expect(liveThoughts).toEqual(['First thought.\n\nSecond thought.']);
+    const { rows, agentState } = conversation.readTranscriptSources();
+    const reopened = createReducer();
+    reducer(reopened, rows, agentState, [], { mainHistoryStartLoaded: true });
+    expect(readThoughts(reopened)).toEqual(liveThoughts);
+    expect([...reopened.messages.values()].map(message => message.text)).toContain('Done.');
+  } finally {
+    await conversation.dispose();
+  }
+}));
+
+it('carries the same recorded OpenCode V1 paragraphs through a Run', () => withOpenCodeEngine(async engine => {
+  const thoughtDeltas: string[] = [];
+  const run = await startRun(engine, 'Reason twice and answer.', {
+    observeMessage(message) {
+      if (message.type !== 'event' || message.name !== 'thinking') return;
+      if (message.payload && typeof message.payload === 'object' && 'textDelta' in message.payload
+        && typeof message.payload.textDelta === 'string') thoughtDeltas.push(message.payload.textDelta);
+    },
+  });
+  try {
+    await vi.waitFor(() => expect(engine.vendor.prompts).toHaveLength(1));
+    await engine.vendor.replay!([...twoThoughts.reasoning, ...twoThoughts.answer, ...twoThoughts.idle]);
+    expect(await run.outcome()).toEqual(COMPLETED);
+    expect(thoughtDeltas.join('')).toBe('First thought.\n\nSecond thought.');
+    expect(run.shown()).toContain('Done.');
+  } finally {
+    await run.dispose();
+  }
+}));
 
 const COMPLETED = { status: 'completed', reason: '' };
 const INPUT_REFUSAL = 'This message was not accepted: The attached file is not supported. Change it, then send again.';

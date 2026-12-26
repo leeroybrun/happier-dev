@@ -131,6 +131,49 @@ async function createRuntime(params: Readonly<{
 }
 
 describe('OpenCode native interactions', () => {
+  it('keeps a paragraph break between adjacent root thoughts before a tool', async () => {
+    const client = createClient();
+    const runtime = await createRuntime({ client, dialect: 'v2', askQuestions: vi.fn() });
+    const sessionId = 'provider-session-1';
+    const events: OpenCodeRuntimeEvent[] = [];
+    const unsubscribe = runtime.subscribeRuntimeEvents(event => events.push(event));
+    const emitThought = async (ordinal: number, ...deltas: string[]) => {
+      const part = { sessionID: sessionId, assistantMessageID: 'assistant', ordinal };
+      for (const delta of deltas) {
+        await runtime.handleProviderEvent(normalizeOpenCodeV2Event('session.reasoning.delta', { ...part, delta }));
+      }
+      await runtime.handleProviderEvent(normalizeOpenCodeV2Event('session.reasoning.ended', { ...part, text: deltas.join('') }));
+    };
+    const thinking = (slice: readonly OpenCodeRuntimeEvent[]) => slice.flatMap(event =>
+      event.kind === 'message-delta' && event.channel === 'reasoning' ? [event.text] : []).join('');
+    try {
+      runtime.beginTurnLifecycle('reasoning-turn');
+      await emitThought(0, 'First ', 'thought.');
+      await emitThought(1, 'Second thought.\n\n');
+      await emitThought(2, 'Third thought.');
+      await emitThought(3, '\n\nFourth thought.');
+      await runtime.handleProviderEvent({ type: 'message.part.created', properties: { part: {
+        id: 'tool-part', type: 'tool', sessionID: sessionId, messageID: 'assistant',
+        callID: 'shell-call', tool: 'bash', state: { status: 'running', input: { command: 'pwd' } },
+      } } });
+      await emitThought(4, 'After tool.');
+      const answerIndex = events.length;
+      await runtime.handleProviderEvent(normalizeOpenCodeV2Event('session.text.delta', {
+        sessionID: sessionId, assistantMessageID: 'assistant', ordinal: 5, delta: 'An answer.',
+      }));
+      expect(events.slice(answerIndex)).toContainEqual(expect.objectContaining({ kind: 'message-delta', channel: 'assistant', text: 'An answer.' }));
+      await emitThought(6, 'After answer.');
+      const tool = events.findIndex(event => event.kind === 'tool-call' && event.toolCallId === 'shell-call');
+      expect(tool).toBeGreaterThanOrEqual(0);
+      expect(thinking(events.slice(tool + 1, answerIndex))).toBe('After tool.');
+      expect(thinking(events.slice(answerIndex))).toBe('After answer.');
+      expect(thinking(events.slice(0, tool))).toBe('First thought.\n\nSecond thought.\n\nThird thought.\n\nFourth thought.');
+    } finally {
+      unsubscribe();
+      await runtime.resetOrDisposeRuntime();
+    }
+  });
+
   it('publishes the chosen-turn fork identity to the first watcher after early native output', async () => {
     const client = createClient();
     const providerSessionId = 'provider-session-child';

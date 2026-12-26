@@ -1,0 +1,35 @@
+{
+  "cli": "1.19.6",
+  "madeWith": "OpenCode V1 /global/event against a loopback Anthropic SSE fixture with two thinking blocks.",
+  "reasoning": [
+    {"type":"message.updated","properties":{"sessionID":"$conversation","info":{"id":"$user","role":"user","sessionID":"$conversation","time":{"created":1798295746245},"agent":"build","model":{"providerID":"n9","modelID":"fixture"}}}},
+    {"type":"message.part.updated","properties":{"sessionID":"$conversation","part":{"type":"text","text":"Reason twice and answer.","messageID":"$user","sessionID":"$conversation","id":"recorded-1"},"time":1798295746279}},
+    {"type":"session.status","properties":{"sessionID":"$conversation","status":{"type":"busy"}}},
+    {"type":"message.updated","properties":{"sessionID":"$conversation","info":{"id":"$assistant","parentID":"$user","role":"assistant","mode":"build","agent":"build","path":{"cwd":"$workspace","root":"/"},"cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"modelID":"fixture","providerID":"n9","time":{"created":1798295748323},"sessionID":"$conversation"}}},
+    {"type":"message.updated","properties":{"sessionID":"$conversation","info":{"role":"user","time":{"created":1798295746245},"agent":"build","model":{"providerID":"n9","modelID":"fixture"},"id":"$user","sessionID":"$conversation","summary":{"diffs":[]}}}},
+    {"type":"session.status","properties":{"sessionID":"$conversation","status":{"type":"busy"}}},
+    {"type":"message.part.updated","properties":{"sessionID":"$conversation","part":{"id":"recorded-2","messageID":"$assistant","sessionID":"$conversation","type":"step-start"},"time":1798295750737}},
+    {"type":"message.part.updated","properties":{"sessionID":"$conversation","part":{"id":"recorded-3","messageID":"$assistant","sessionID":"$conversation","type":"reasoning","text":"","time":{"start":1798295750748}},"time":1798295750748}},
+    {"type":"message.part.delta","properties":{"sessionID":"$conversation","messageID":"$assistant","partID":"recorded-3","field":"text","delta":"First "}},
+    {"type":"message.part.delta","properties":{"sessionID":"$conversation","messageID":"$assistant","partID":"recorded-3","field":"text","delta":"thought."}},
+    {"type":"message.part.delta","properties":{"sessionID":"$conversation","messageID":"$assistant","partID":"recorded-3","field":"text","delta":""}},
+    {"type":"message.part.updated","properties":{"sessionID":"$conversation","part":{"id":"recorded-3","messageID":"$assistant","sessionID":"$conversation","type":"reasoning","text":"First thought.","time":{"start":1798295750748,"end":1798295750759},"metadata":{"anthropic":{"signature":"fixture"}}},"time":1798295750760}},
+    {"type":"message.part.updated","properties":{"sessionID":"$conversation","part":{"id":"recorded-4","messageID":"$assistant","sessionID":"$conversation","type":"reasoning","text":"","time":{"start":1798295750770}},"time":1798295750770}},
+    {"type":"message.part.delta","properties":{"sessionID":"$conversation","messageID":"$assistant","partID":"recorded-4","field":"text","delta":"Second thought."}},
+    {"type":"message.part.delta","properties":{"sessionID":"$conversation","messageID":"$assistant","partID":"recorded-4","field":"text","delta":""}},
+    {"type":"message.part.updated","properties":{"sessionID":"$conversation","part":{"id":"recorded-4","messageID":"$assistant","sessionID":"$conversation","type":"reasoning","text":"Second thought.","time":{"start":1798295750770,"end":1798295750775},"metadata":{"anthropic":{"signature":"fixture"}}},"time":1798295750775}}
+  ],
+  "answer": [
+    {"type":"message.part.updated","properties":{"sessionID":"$conversation","part":{"id":"recorded-5","messageID":"$assistant","sessionID":"$conversation","type":"text","text":"","time":{"start":1798295750779}},"time":1798295750780}},
+    {"type":"message.part.delta","properties":{"sessionID":"$conversation","messageID":"$assistant","partID":"recorded-5","field":"text","delta":"Done."}},
+    {"type":"message.part.updated","properties":{"sessionID":"$conversation","part":{"id":"recorded-5","messageID":"$assistant","sessionID":"$conversation","type":"text","text":"Done.","time":{"start":1798295750779,"end":1798295750783}},"time":1798295750785}},
+    {"type":"message.part.updated","properties":{"sessionID":"$conversation","part":{"id":"recorded-6","reason":"stop","messageID":"$assistant","sessionID":"$conversation","type":"step-finish","tokens":{"total":17,"input":7,"output":10,"reasoning":0,"cache":{"write":0,"read":0}},"cost":0},"time":1798295750791}},
+    {"type":"message.updated","properties":{"sessionID":"$conversation","info":{"id":"$assistant","parentID":"$user","role":"assistant","mode":"build","agent":"build","path":{"cwd":"$workspace","root":"/"},"cost":0,"tokens":{"total":17,"input":7,"output":10,"reasoning":0,"cache":{"write":0,"read":0}},"modelID":"fixture","providerID":"n9","time":{"created":1798295748323,"completed":1798295750813},"sessionID":"$conversation","finish":"stop"}}},
+    {"type":"message.updated","properties":{"sessionID":"$conversation","info":{"id":"$assistant","parentID":"$user","role":"assistant","mode":"build","agent":"build","path":{"cwd":"$workspace","root":"/"},"cost":0,"tokens":{"total":17,"input":7,"output":10,"reasoning":0,"cache":{"write":0,"read":0}},"modelID":"fixture","providerID":"n9","time":{"created":1798295748323,"completed":1798295750813},"sessionID":"$conversation","finish":"stop"}}},
+    {"type":"session.status","properties":{"sessionID":"$conversation","status":{"type":"busy"}}}
+  ],
+  "idle": [
+    {"type":"session.status","properties":{"sessionID":"$conversation","status":{"type":"idle"}}},
+    {"type":"session.idle","properties":{"sessionID":"$conversation"}}
+  ]
+}

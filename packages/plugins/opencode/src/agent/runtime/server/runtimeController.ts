@@ -69,7 +69,7 @@ import {
   classifyOpenCodePartForProjection,
   extractOpenCodeProjectedText,
 } from './transcript/projection/index.js';
-import { OPEN_CODE_TRANSCRIPT_PART_BREAK } from './transcript/projection/text.js';
+import { OPEN_CODE_TRANSCRIPT_PART_BREAK, readOpenCodeTranscriptPartBreak } from './transcript/projection/text.js';
 import { publishOpenCodeToolPartRuntimeEvents } from './toolEvents.js';
 import { buildOpenCodeHostQuestions } from './openCodeQuestions.js';
 import {
@@ -250,6 +250,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
   const livePartTypes = new Map<string, string>();
   const liveMessagesWithText = new Set<string>();
   const livePartTexts = new Map<string, { text: string; finished: boolean }>();
+  let lastLiveReasoningPartId: string | null = null;
   let nextAssistantHistoryRefreshAtMs = 0;
   let serverConnectedDeferred = createDeferred<void>();
   let serverConnected = false;
@@ -418,6 +419,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
   };
 
   const publishRuntimeEvent = (event: OpenCodeRuntimeEvent): void => {
+    if (event.kind === 'tool-call') lastLiveReasoningPartId = null;
     retryProgress.observePublishedEvent(event);
     publishMessage(event);
   };
@@ -659,6 +661,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
   };
 
   const resetCurrentTurnObservations = (): void => {
+    lastLiveReasoningPartId = null;
     turnCompletionReadAbort?.abort();
     turnCompletionReadAbort = null;
     activeInventorySettlement?.abortController.abort();
@@ -2843,6 +2846,15 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       frameLength, publishedLength: text.length, finished, ...(publicationId ? { publicationId } : {}),
     });
     if (!text) return;
+    if (partType === 'reasoning') {
+      if (partId && lastLiveReasoningPartId && partId !== lastLiveReasoningPartId) {
+        const previous = livePartTexts.get(lastLiveReasoningPartId);
+        if (previous) text = readOpenCodeTranscriptPartBreak(previous.text, text) + text;
+      }
+      lastLiveReasoningPartId = partId || null;
+    } else {
+      lastLiveReasoningPartId = null;
+    }
     const firstTextInPart = partType === 'text' && partId && !livePartTexts.get(partId)?.text;
     if (firstTextInPart) {
       if (liveMessagesWithText.has(messageId)) text = OPEN_CODE_TRANSCRIPT_PART_BREAK + text;

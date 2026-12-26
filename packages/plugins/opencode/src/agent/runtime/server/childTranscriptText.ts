@@ -1,4 +1,4 @@
-import { OPEN_CODE_TRANSCRIPT_PART_BREAK } from './transcript/projection/text.js';
+import { readOpenCodeTranscriptPartBreak } from './transcript/projection/text.js';
 
 type ChildTextPart = {
   messageId: string;
@@ -71,7 +71,10 @@ export function createOpenCodeChildTranscriptText(params: {
         const first = visible[0];
         if (first) params.publish(childSessionId, {
           ...first,
-          text: visible.map(part => part.text).join(OPEN_CODE_TRANSCRIPT_PART_BREAK),
+          text: visible.map((part, index) => {
+            const previous = visible[index - 1];
+            return previous ? readOpenCodeTranscriptPartBreak(previous.text, part.text) + part.text : part.text;
+          }).join(''),
         });
       }
       if (child.rows.size === 0) children.delete(childSessionId);
