@@ -36,7 +36,7 @@ describe('ElevenLabs public Voice settings declaration', () => {
     const builtDeclaration = published.manifest.contributes.voiceProviders?.[0];
     expect(builtDeclaration).toBeDefined();
     expect(builtDeclaration).not.toHaveProperty('accountMediation');
-    expect(builtDeclaration?.capabilities).not.toHaveProperty('readiness');
+    expect(builtDeclaration).not.toHaveProperty('capabilities.readiness');
     expect(builtDeclaration?.settings?.readiness).toEqual([{
       kind: 'setting_nonempty',
       settingId: 'agentId',

@@ -28,6 +28,6 @@ describe('Kiro activation', () => {
   });
 
   it('declares a custom runtime for the native Session factory', () => {
-    expect(PLUGIN_MANIFEST.contributes.agents[0]?.runtime).toEqual({ kind: 'custom' });
+    expect(PLUGIN_MANIFEST.contributes.agents?.[0]?.runtime).toEqual({ kind: 'custom' });
   });
 });

@@ -151,8 +151,10 @@ describe('Kimi plugin manifest', () => {
     if (!published.ok) throw new Error(JSON.stringify(published.diagnostics));
 
     const publishedAgent = published.manifest.contributes.agents?.[0];
-    expect(publishedAgent?.capabilities?.tools?.delivery).toBe('native_mcp');
-    expect(publishedAgent?.runtime?.kind).toBe('custom');
+    expect(publishedAgent).toMatchObject({
+      capabilities: { tools: { delivery: 'native_mcp' } },
+      runtime: { kind: 'custom' },
+    });
     expect(published.manifest.contributes.systemTools?.find((tool) => tool.id === 'kimi-cli')?.executableNames)
       .toEqual(['kimi']);
   });

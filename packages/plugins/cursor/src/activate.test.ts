@@ -114,6 +114,7 @@ describe('activate', () => {
       },
     } as unknown as AgentSessionRuntimeContext;
 
+    if (!runtime.sessions) throw new Error('Cursor did not register a Session runtime');
     const session = await runtime.sessions.open(request, context);
 
     expect(settings.forScope).toHaveBeenCalledWith({ kind: 'daemon' });
