@@ -14,11 +14,11 @@ import { probeAgentModelsBestEffort } from '@/capabilities/probes/agentModelsPro
 import { probeAgentModesBestEffort } from '@/capabilities/probes/agentModesProbe';
 import { preflightCatalogEntryFixture } from '@/capabilities/probes/preflightSessionControlsProbeAdapter.testkit';
 
-async function fixture(openCodeModes?: Readonly<{ bindProbe: boolean }>, callbackMethod: 'probeCatalogs' | 'probeModes' = 'probeCatalogs') {
+async function fixture(openCodeModes?: Readonly<{ bindProbe: boolean; requireDataHome?: boolean }>, callbackMethod: 'probeCatalogs' | 'probeModes' = 'probeCatalogs') {
   const root = await mkdtemp(join(tmpdir(), 'happier-managed-preflight-'));
   const script = join(root, 'server.cjs');
   const pendingMarker = join(root, 'inventory-pending');
-  await writeFile(script, `const http=require('node:http');const args=process.argv.slice(2);if(args.includes('--version')){process.stdout.write('1.18.33');process.exit(0);}const port=Number(args[args.indexOf('--port')+1]);http.createServer((req,res)=>{if(req.url==='/pending'||req.url==='/agent?pending'){require('node:fs').writeFileSync(${JSON.stringify(pendingMarker)},'pending');return;}res.setHeader('content-type','application/json');
+  await writeFile(script, `const http=require('node:http');const args=process.argv.slice(2);if(args.includes('--version')){process.stdout.write('1.18.33');process.exit(0);}if (${Boolean(openCodeModes?.requireDataHome)} && process.env.XDG_DATA_HOME !== ${JSON.stringify(root)}) process.exit(1);const port=Number(args[args.indexOf('--port')+1]);http.createServer((req,res)=>{if(req.url==='/pending'||req.url==='/agent?pending'){require('node:fs').writeFileSync(${JSON.stringify(pendingMarker)},'pending');return;}res.setHeader('content-type','application/json');
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path === '/api/plugin') return res.end(JSON.stringify({data: [{id: 'fixture'}]}));
     if (path === '/api/provider') return res.end(JSON.stringify({data: [{id: 'native-source'}]}));
@@ -145,14 +145,14 @@ describe('scoped managed preflight service', () => {
     } finally { await f.dispose(); }
   }, 60_000);
 
-  it('uses the selected native OpenCode model tool when the interactive CLI is unavailable', async () => {
-    const f = await fixture({ bindProbe: true });
+  it('reads the native OpenCode model catalog with the selected tool and native data directory', async () => {
+    const f = await fixture({ bindProbe: true, requireDataHome: true });
     try {
       if (!f.adapter?.probeModelsRaw) throw new Error('Missing real projected model adapter');
       const params = {
         cwd: f.root,
         accountSettings: { opencodeCliGeneration: 'v2' },
-        env: { PATH: f.root, HOME: f.root, USERPROFILE: f.root, HAPPIER_HOME_DIR: f.root },
+        env: { PATH: f.root, HOME: f.root, USERPROFILE: f.root, XDG_DATA_HOME: f.root, HAPPIER_HOME_DIR: f.root },
       };
       // The scoped tool can start the native service without an OpenCode binary on ambient PATH.
       await expect(f.adapter.probeModelsRaw({ ...params, timeoutMs: 30_000 })).resolves.toEqual([
