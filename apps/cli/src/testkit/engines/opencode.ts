@@ -25,6 +25,8 @@ const apiError = (message: string, statusCode: number) => ({ name: 'APIError', d
 export type OpenCodeVendor = SimulatedVendor & {
   /** Hold back what the event stream still reports about a stopped turn; it is a connection of its own. */
   holdStopEvents(): void;
+  holdNextCommandCatalog(until: () => Promise<void>): void;
+  finishTurnAndDrainEvents(): Promise<void>;
   readHistory: AgentExternalSessionsManagedEndpointRead;
   dropNextPromptResponse(): void;
   failNextPromptWithServerError(): void;
@@ -55,6 +57,8 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
   let ids = 0;
   let refusal: string | null = null;
   let answerLost = false;
+  let holdCommandCatalog: (() => Promise<void>) | undefined;
+  let onTodoRead: (() => void) | undefined;
   let dropPromptResponse = false;
   let failPromptWithServerError = false;
   let keyRefused = false;
@@ -226,9 +230,18 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
       }
       if (path === '/session/status') return answer(turn && status.type !== 'idle' ? { [turn.sessionID]: status } : {});
       if (area === 'session' && action === 'message') return method === 'POST' ? prompt(server, id!, read<PromptBody>()) : answer(conversations.get(id!));
-      if (path === '/command') return answer([{ name: 'review', description: 'Review changes' }]);
+      if (path === '/command') {
+        const hold = holdCommandCatalog;
+        holdCommandCatalog = undefined;
+        await hold?.();
+        return answer([{ name: 'review', description: 'Review changes' }]);
+      }
       if (area === 'session' && action === 'command') return prompt(server, id!, { parts: [{ type: 'text', text: read<{ arguments: string }>().arguments }] });
       if (area === 'session' && action === 'abort') return abort();
+      if (area === 'session' && action === 'todo') {
+        onTodoRead?.();
+        return answer([]);
+      }
       if (area === 'session' && !action) return answer({ id, directory: cwd });
       if (area === 'permission' && action === 'reply') {
         const { reply, message } = read<{ reply: string; message?: string }>();
@@ -334,7 +347,16 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
         if (!running.assistant.parts.length) await say('Done');
         endTurn({ finish: 'stop' });
       },
-      async askForTool({ name, input }) {
+      async finishTurnAndDrainEvents() {
+        const { server, sessionID } = readTurn();
+        await this.finishTurn();
+        // The Event stream handles the idle frames before it fetches these todos.
+        const read = new Promise<void>(resolve => { onTodoRead = resolve; });
+        server.emit('todo.updated', { sessionID });
+        await read;
+        onTodoRead = undefined;
+      },
+      async askForTool({ name, input }, runAllowedTool) {
         const running = readTurn();
         const tool = name.toLowerCase();
         // OpenCode asks for every tool that changes files under one name.
@@ -348,6 +370,7 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
             tool: { messageID: running.assistant.info.id, callID } });
         });
         const allowed = reply !== 'reject';
+        if (allowed) await runAllowedTool?.();
         putPart(running, { id: part.id, state: { input, ...(allowed ? { status: 'completed', output: 'ok' } : { status: 'error', error: message ?? 'The user rejected permission to use this specific tool call.' }) } });
         // A plain refusal ends the turn; one with a reason lets the model go on.
         if (!allowed && message === undefined) endTurn({ finish: 'tool-calls' });
@@ -377,6 +400,7 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
         return labels;
       },
       refuseStart(reason) { refusal = reason; },
+      holdNextCommandCatalog(until) { holdCommandCatalog = until; },
       loseNextAnswer() { answerLost = true; },
       dropNextPromptResponse() { dropPromptResponse = true; },
       failNextPromptWithServerError() { failPromptWithServerError = true; },

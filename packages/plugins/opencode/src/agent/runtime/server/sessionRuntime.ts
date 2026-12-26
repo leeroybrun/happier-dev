@@ -1,3 +1,5 @@
+import { STEER_REQUIRES_OWN_TURN } from '@happier-dev/protocol/sessions/messages/pendingDeliveryBlockedReason';
+
 import type {
   AgentSessionOpenRequest,
   AgentSessionConversationRollbackControl,
@@ -25,7 +27,7 @@ import {
   OpenCodePromptProjectionError,
 } from './promptParts.js';
 import { projectOpenCodeSessionConfiguration } from './promptConfig.js';
-import { isOpenCodeInputRefusal, OpenCodePromptIdentityUnresolvedError } from './promptSubmissionError.js';
+import { isOpenCodeInputRefusal, OpenCodePromptIdentityUnresolvedError, OpenCodePromptTurnRetiredBeforeDispatchError } from './promptSubmissionError.js';
 import { createOpenCodeRuntimeDiagnostic as diagnostic, mapOpenCodeRuntimeEvent, type OpenCodeNativeEventInput } from './openCodeRuntimeEvents.js';
 import type { OpenCodeActiveSkillsReaderRegistrar } from '../controls.js';
 import { OPEN_CODE_TURN_COMPLETION_FALLBACK_INTERVAL_MS } from './timeoutPolicy.js';
@@ -425,6 +427,15 @@ export function createOpenCodeSessionRuntime(params: Readonly<{
     } catch (error) {
       if (error instanceof AgentInputImageUnavailableError) {
         return error.toSendResult();
+      }
+      if (ownedPendingSend && request.delivery.kind === 'steer' && error instanceof OpenCodePromptTurnRetiredBeforeDispatchError) {
+        // Release the incumbent turn's terminal output. The send result returns the input to the queue.
+        prepareReplay(ownedPendingSend.deferredRuntimeEvents, ({ input, emittedAtMs }) => publish(input, emittedAtMs))();
+        return {
+          status: 'rejected' as const,
+          diagnostic: { code: STEER_REQUIRES_OWN_TURN, severity: 'warning' as const },
+          retryable: true,
+        };
       }
       const identityUnproven = error instanceof OpenCodePromptIdentityUnresolvedError;
       // The host releases a pre-start wait when a lost submission response already emitted its custody receipt.

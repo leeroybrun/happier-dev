@@ -48,7 +48,7 @@ import {
   readOpenCodePermissionRequestId,
 } from './permissionBridge.js';
 import type { OpenCodePromptModel } from './promptConfig.js';
-import { isOpenCodeInputRefusal, OpenCodePromptIdentityUnresolvedError } from './promptSubmissionError.js';
+import { isOpenCodeInputRefusal, OpenCodePromptIdentityUnresolvedError, OpenCodePromptTurnRetiredBeforeDispatchError } from './promptSubmissionError.js';
 import { normalizeOpenCodePromptConfigUpdate } from './promptConfig.js';
 import { isOpenCodeProviderBindingKey } from '../../providerBinding/adapter.js';
 import { maybeFailOnOpenCodeRetryStatus } from './retryFailure.js';
@@ -125,15 +125,6 @@ function projectOpenCodeNativeChildStatus(
     || part.state.status === 'aborted'
   ) return 'aborted';
   return 'running';
-}
-
-class OpenCodePromptTurnRetiredBeforeDispatchError extends Error {
-  readonly code = 'opencode_prompt_turn_retired_before_dispatch';
-
-  constructor() {
-    super('OpenCode prompt turn was cancelled before prompt submission');
-    this.name = 'OpenCodePromptTurnRetiredBeforeDispatchError';
-  }
 }
 
 function normalizeOpenCodePromptResponseMessages(response: unknown): readonly unknown[] {

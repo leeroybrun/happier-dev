@@ -271,6 +271,7 @@ const MCP_TOOLS: McpToolPolicyContext = {
 /** The ordinary Session path: authored declaration, real plugin runtime, the host's Session owner, message queue and turn loop. Without a text it only opens, as for a turn that goes on. */
 export async function openSession(engine: SimulatedEngine, text: string | null, stored?: Metadata): Promise<EngineConversation & {
   readMetadata(): Metadata | null;
+  readRefusals(): readonly string[];
   readOutcomes(): readonly Awaited<ReturnType<EngineConversation['outcome']>>[];
   /** What the App builds this Session's transcript from. */
   readTranscriptSources(): Readonly<{ rows: NormalizedMessage[]; agentState: AgentState }>;
@@ -363,8 +364,10 @@ export async function openSession(engine: SimulatedEngine, text: string | null, 
   const queue = createPermissionModeQueueState({ session, agentTargetKey: agent.id, initialPermissionMode: 'default', inFlightSteer: {
     isTurnInFlight, supportsInFlightSteer: () => operations.supportsInFlightSteer?.() === true,
     canSteerPrompt: () => operations.canSteerPrompt?.() ?? isTurnInFlight(),
+    isProviderNativeCommand: prompt => operations.isProviderNativeCommand?.(prompt) === true,
     steerText: async (steered, meta) => { await operations.steerInFlightTurn!(steered, meta); }, registerProviderAcceptedEffect: accepted.registerProviderAcceptedEffect,
     rejectPromptBeforeProvider: ({ localIds, reason }) => { for (const id of localIds ?? []) refused.set(id, reason ?? 'refused'); },
+    reportPromptEffectMayHaveOccurred: ({ localIds }) => { for (const id of localIds ?? []) refused.set(id, 'delivery_outcome_uncertain'); },
     interruptActiveTurn: async () => {
       if (operations.canInterruptForPendingInput?.() === false) return { status: 'deferred_until_turn_end' };
       await stopTurn!();
@@ -449,6 +452,7 @@ export async function openSession(engine: SimulatedEngine, text: string | null, 
     shown: () => JSON.stringify(written),
     readOutcomes: () => outcomes.slice(),
     readMetadata: () => session.getMetadataSnapshot(),
+    readRefusals: () => [...refused.values()],
     readTranscriptSources: () => ({ agentState: structuredClone(readState()), rows: written.flatMap((row, index) => {
       if (!Array.isArray(row) || typeof row[0] !== 'string' || !row[1] || typeof row[1] !== 'object') return [];
       const normalized = normalizeRawMessage(`row-${index}`, null, index + 1, { role: 'agent', content: { type: 'acp', agentId: row[0], data: row[1] } } as never);

@@ -176,8 +176,9 @@ export const withClaudeEngine = (run: (engine: SimulatedEngine & { vendor: Claud
       await sdk.emit(row);
     },
     finishTurn: () => result({}),
-    async askForTool({ name, input }) {
+    async askForTool({ name, input }, runAllowedTool) {
       const { behavior, updatedPermissions } = await askPermission(name, input);
+      if (behavior === 'allow') await runAllowedTool?.();
       return behavior !== 'allow' ? 'refused' : updatedPermissions?.length ? 'allowed from now on' : 'allowed';
     },
     async askQuestions(questions) {

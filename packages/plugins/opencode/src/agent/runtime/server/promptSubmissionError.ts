@@ -5,6 +5,15 @@ import { OpenCodeServerHttpError } from './openCodeServerClient.js';
 
 import { projectSessionRuntimeFailureCause } from '@happier-dev/plugin-sdk/sessions';
 
+export class OpenCodePromptTurnRetiredBeforeDispatchError extends Error {
+  readonly code = 'opencode_prompt_turn_retired_before_dispatch';
+
+  constructor() {
+    super('OpenCode prompt turn was cancelled before prompt submission');
+    this.name = 'OpenCodePromptTurnRetiredBeforeDispatchError';
+  }
+}
+
 /** Native dispatch may have committed input without a usable identity receipt. */
 export class OpenCodePromptIdentityUnresolvedError extends Error {
   readonly code = 'opencode_prompt_identity_unresolved';

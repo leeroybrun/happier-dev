@@ -51,7 +51,7 @@ export interface SimulatedVendor {
   /** End the running ACP request with a recorded vendor error reply. */
   refuseTurn?(error: Readonly<{ code: number; message: string; data?: object }>): void;
   /** Ask the person for a tool; resolves with what the vendor was told. A vendor told 'allowed from now on' does not ask again by itself. */
-  askForTool(tool: VendorTool): Promise<VendorAnswer>;
+  askForTool(tool: VendorTool, runAllowedTool?: () => Promise<void>): Promise<VendorAnswer>;
   askForFileEdit?(edit: Readonly<{ path: string; oldText: string; newText: string }>): Promise<VendorAnswer>;
   /** Play what the real CLI wrote, optionally in reply to the person's Stop. */
   replay?(frames: readonly unknown[], onStop?: true): Promise<void>;

@@ -121,7 +121,7 @@ export const withCodexEngine = (async (run: (engine: CodexEngine) => Promise<voi
           emitNotification('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { total: usage, last: usage, modelContextWindow: 200_000 } });
         },
         async finishTurn() { endTurn({ status: 'completed' }); },
-        async askForTool({ name, input }) {
+        async askForTool({ name, input }, runAllowedTool) {
           const { threadId, turnId } = readNative();
           const itemId = `${name === 'Patch' ? 'change' : 'command'}-${calls + 1}`;
           if (name === 'Patch') {
@@ -136,6 +136,7 @@ export const withCodexEngine = (async (run: (engine: CodexEngine) => Promise<voi
               availableDecisions: ['accept', 'cancel'] }));
           // `decline` leaves the turn running; `cancel` interrupts it.
           if (decision === 'cancel') endTurn({ status: 'interrupted' });
+          if (decision === 'accept' || decision === 'acceptForSession') await runAllowedTool?.();
           return decision === 'acceptForSession' ? 'allowed from now on' : decision === 'accept' ? 'allowed' : 'refused';
         },
         requestCommandApproval(params) {
