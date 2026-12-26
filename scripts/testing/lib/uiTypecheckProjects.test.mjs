@@ -29,7 +29,8 @@ function isSharedDeclaration(file) {
 
 function publicFiniteCompiler(packageDir, fixtureDir, write, invocation) {
   const pkg = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
-  const [command, owner, ...compilerArgs] = pkg.scripts['typecheck:source:finite'].trim().split(/\s+/u);
+  const compilerStep = pkg.scripts['typecheck:source:finite'].trim().split(/\s+&&\s+/u).at(-1);
+  const [command, owner, ...compilerArgs] = compilerStep.split(/\s+/u);
   assert.equal(command, 'node');
   assert.equal(resolve(packageDir, owner), resolve('scripts/workspaces/runTypeScriptCli.mjs'));
   const projects = [];
@@ -41,13 +42,15 @@ function publicFiniteCompiler(packageDir, fixtureDir, write, invocation) {
   });
   const spawnLog = join(fixtureDir, 'compiler-spawns.jsonl');
   const preload = join(fixtureDir, 'record-compiler-spawns.cjs');
+  const checkInvocation = resolveTypeScriptCliInvocation({ workspaceDir: fixtureDir, args: ['--noEmit'] });
+  const compilerPaths = new Set([invocation.compilerPath, checkInvocation.compilerPath]);
   // Observe only the genuine OS spawn boundary; execute the native compiler
   // unchanged, including the measured Linux adapter's compiler invocation.
   write('record-compiler-spawns.cjs', `
     const cp = require('node:child_process');
     const spawn = cp.spawn;
     cp.spawn = function(command, args, options) {
-      const compilerIndex = args.indexOf(${JSON.stringify(invocation.compilerPath)});
+      const compilerIndex = args.findIndex(arg => ${JSON.stringify([...compilerPaths])}.includes(arg));
       const compilerArgs = compilerIndex >= 0 ? args.slice(compilerIndex + 1) : null;
       if (compilerArgs) require('node:fs').appendFileSync(${JSON.stringify(spawnLog)}, JSON.stringify(compilerArgs) + '\\n');
       return spawn(command, args, options);
@@ -66,7 +69,16 @@ function publicFiniteCompiler(packageDir, fixtureDir, write, invocation) {
 }
 
 function assertOneCheckerInvocations(nativeCalls, projects) {
-  assert.deepEqual(nativeCalls.map((args) => args[args.findIndex((arg) => arg === '--project' || arg === '-p') + 1]), projects);
+  const checkedProjects = nativeCalls.map((args) => {
+    const configPath = args[args.findIndex((arg) => arg === '--project' || arg === '-p') + 1];
+    if (projects.includes(configPath)) return configPath;
+    // The source compiler checks an overlay that extends the authored project.
+    const { config, error } = ts.readConfigFile(configPath, ts.sys.readFile);
+    assert.equal(error, undefined);
+    assert.equal(typeof config.extends, 'string');
+    return resolve(dirname(configPath), config.extends);
+  });
+  assert.deepEqual(checkedProjects, projects);
   for (const args of nativeCalls) {
     const checkerOption = args.indexOf('--singleThreaded');
     assert.equal(args.filter((arg) => arg === '--singleThreaded').length, 1,
