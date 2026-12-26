@@ -113,7 +113,9 @@ export function CommittedMessageActions(props: Props) {
                 id: `${action.id}:recovery`, title: action.disabledRecovery.title,
                 icon: <Icon name="gear" size={ICON_SIZE.sm} color={theme.colors.text.secondary} />,
             }] : [])]);
-    const items = toMenuItems(availableActions);
+    // Copy must enter the mounted Action while the menu still demands its Home. perform closes
+    // the menu itself, in the same press that hands off that demand to the pending write.
+    const items = toMenuItems(availableActions).map((item) => item.id === 'copy' ? { ...item, keepMenuOpen: true } : item);
     // A saved prompt or decision confirms in the row until the row is recycled.
     const savedInRow = (id: string) => (id === 'savePrompt' && savedArtifactId !== null) || (id === 'saveDecision' && decisionSaved);
     const rowActions = availableActions.filter((action) => action.id !== 'plugins' && action.id !== 'pin'

@@ -511,6 +511,28 @@ describe('Committed row and native menu availability', () => {
         expect(screen.findHostByTestId('transcript-message-copy:recycled-icon')!.findByType(Icon).props.name).toBe('copy');
     });
 
+    it('copies a hidden Android row from the long-press menu when the menu closes', async () => {
+        platformState.os = 'android';
+        const Clipboard = await import('expo-clipboard');
+        const { Modal } = await import('@/modal');
+        const screen = await renderScreen(element('agent-text', {}, false, 'hidden-answer', false,
+            'Useful prompt', false, false, undefined, undefined, 'hidden-answer', false));
+        const hold = findGestureByKind(screen.findAllByType('GestureDetector')[0].props.gesture, 'longPress')!;
+        await act(async () => { hold.__handlers.onStart(); });
+        expect(screen.findByType(ContextMenu).props.open).toBe(true);
+        vi.mocked(Clipboard.setStringAsync).mockClear();
+        vi.mocked(Modal.alert).mockClear();
+        const completed = waitForTestEvent(screen.subscribe, () => {
+            expect(vi.mocked(Clipboard.setStringAsync).mock.calls.length + vi.mocked(Modal.alert).mock.calls.length)
+                .toBeGreaterThan(0);
+        });
+        await screen.pressByTestIdAsync('transcript-message-copy:hidden-answer');
+        await completed;
+        expect(screen.findByType(ContextMenu).props.open).toBe(false);
+        expect(Clipboard.setStringAsync).toHaveBeenCalledWith('Useful prompt');
+        expect(Modal.alert).not.toHaveBeenCalled();
+    });
+
     it.each(['android', 'ios'] as const)('keeps the %s message passive while native hold and child copy stay usable', async (platform) => {
         platformState.os = platform;
         const Clipboard = await import('expo-clipboard');
