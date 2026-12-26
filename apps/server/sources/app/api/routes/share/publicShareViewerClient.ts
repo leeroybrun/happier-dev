@@ -311,7 +311,7 @@ function renderTranscriptMessage(document: Document, message: Message, renderTex
 }
 
 function renderSessionMessages(root: HTMLElement, messages: readonly PublicSessionOpenedMessage[], head: HTMLElement, action: (() => void) | undefined,
-    renderText: PublicShareViewerRenderOptions['renderText']): void {
+    options: PublicShareViewerRenderOptions): void {
     const document = root.ownerDocument;
     let presentation = sessionPresentations.get(root);
     if (!presentation) { presentation = { active: true, rows: new Map() }; sessionPresentations.set(root, presentation); }
@@ -322,7 +322,7 @@ function renderSessionMessages(root: HTMLElement, messages: readonly PublicSessi
         const stableId = message.realID ?? message.id;
         let row = current.rows.get(stableId);
         if (!row) {
-            const element = renderTranscriptMessage(document, message, renderText);
+            const element = renderTranscriptMessage(document, message, options.renderText);
             const body = document.createElement('div');
             body.setAttribute('aria-live', 'polite');
             element.append(body);
@@ -459,9 +459,10 @@ function renderSessionMessages(root: HTMLElement, messages: readonly PublicSessi
     if (action) {
         const button = document.createElement('button');
         button.type = 'button'; button.textContent = 'Load earlier messages';
-        button.addEventListener('click', action, { once: true });
+        button.addEventListener('click', action);
         children.push(button);
     }
+    if (options.newerMessagesControl) children.push(options.newerMessagesControl);
     const retained = new Set<Node>(children);
     for (const child of Array.from(root.childNodes)) {
         if (!retained.has(child)) root.removeChild(child);
@@ -474,6 +475,7 @@ function renderSessionMessages(root: HTMLElement, messages: readonly PublicSessi
 
 export interface PublicShareViewerRenderOptions {
     delivery?: 'main-origin' | 'isolated-origin';
+    newerMessagesControl?: HTMLElement;
     /** Where this Home's app opens, for a viewer that can hand its content over. */
     appUrl?: string;
     /** Opened text as escaped reading HTML, as the app presents it; absent, it shows as written. */
@@ -580,7 +582,7 @@ export function renderPublicShareViewer(root: HTMLElement, result: PublicShareVi
         if (result.messages) {
             const { head, slot } = renderPublicShareHeader(document, title, result);
             appendOpenApp(slot, options.appUrl);
-            renderSessionMessages(root, result.messages, head, action, options.renderText);
+            renderSessionMessages(root, result.messages, head, action, options);
             return;
         }
         // Guest comments sit beside any Artifact surface (a sheet under it on phones) while the owner keeps them on.

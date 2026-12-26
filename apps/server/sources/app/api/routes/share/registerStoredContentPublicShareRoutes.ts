@@ -375,7 +375,8 @@ export function registerStoredContentPublicShareRoutes(app: Fastify): void {
         if (request.headers.authorization || request.headers.cookie) return reply.code(403).send({ error: "public_share_credentials_forbidden" });
         const hash = createHash("sha256").update(request.params.lookupId, "utf8").digest();
         const configEnv = await readRequestHomeEnv(request);
-        const isPagedReadOnly = request.query.beforeSeq !== undefined;
+        const grantHeader = request.headers[PUBLIC_SHARE_MESSAGES_ACCESS_TOKEN_HEADER];
+        const isPagedReadOnly = request.query.beforeSeq !== undefined || grantHeader !== undefined;
         const loadPublicShareContent = async (tx: Tx) => {
             const admitted = await admitFragmentPublicShareInTx(tx, { hostname: request.hostname, ip: request.ip, hash, configEnv, consent: request.query.consent });
             if (admitted.type !== 'ok') return admitted;
@@ -423,7 +424,6 @@ export function registerStoredContentPublicShareRoutes(app: Fastify): void {
                 let metadata;
                 try { metadata = projectSessionMetadataForRecipient({ session, recipient: { type: "shared", accountId: null, ownerAccountMode: session.metadataLayoutVersion === 1 ? deriveSessionMetadataOwnerAccountMode(session.account) : undefined } }); }
                 catch (error) { if (isSessionMetadataPrivacyUpgradeRequiredError(error)) return { type: "privacy-error" as const }; throw error; }
-                const grantHeader = request.headers[PUBLIC_SHARE_MESSAGES_ACCESS_TOKEN_HEADER];
                 if (isPagedReadOnly) {
                     pageGrant = validatePublicShareMessagesAccessToken({ token: typeof grantHeader === "string" ? grantHeader : undefined, publicShareId: share.id, sessionId: share.sessionId, tokenHashHex: hash.toString("hex") });
                     if (!pageGrant) return { type: "missing" as const };

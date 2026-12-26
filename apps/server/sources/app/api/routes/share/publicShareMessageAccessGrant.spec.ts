@@ -56,6 +56,12 @@ describe("public share message access grants", () => {
         }, LEGACY_ENV)).toBe(false);
     });
 
+    it("keeps an open page's visit through a working day", () => {
+        const claims = { publicShareId: PUBLIC_SHARE_ID, sessionId: SESSION_ID, tokenHashHex: TOKEN_HASH_HEX };
+        const token = createPublicShareMessagesAccessToken({ ...claims, nowMs: 1_000 }, LEGACY_ENV);
+        expect(validatePublicShareMessagesAccessToken({ ...claims, token, nowMs: 1_000 + 8 * 60 * 60 * 1000 }, LEGACY_ENV)).toBe(true);
+    });
+
     it("rejects expired or tampered grants", () => {
         const token = createToken();
         const tamperedToken = token.replace(/.$/, token.endsWith("0") ? "1" : "0");

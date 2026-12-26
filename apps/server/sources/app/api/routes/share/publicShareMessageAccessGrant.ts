@@ -41,7 +41,8 @@ const TOKEN_MAX_LENGTH = 4096;
 const readPurposeKeys = createServerAuthPurposeKeyReader("public-share-messages-access");
 
 export const PUBLIC_SHARE_MESSAGES_ACCESS_TOKEN_HEADER = "x-public-share-messages-access-token";
-export const PUBLIC_SHARE_MESSAGES_ACCESS_TOKEN_TTL_MS = 10 * 60 * 1000;
+// One visit: a page left open while an Agent works must still read on. The link's own state is checked on every read.
+export const PUBLIC_SHARE_MESSAGES_ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type PublicShareUseLimit =
     | Readonly<{ type: "unlimited" }>

@@ -1299,6 +1299,49 @@ describe("isolated public viewer browser boundary", () => {
         expect(fetch).toHaveBeenCalledTimes(2);
     });
 
+    it("appends all newer Session messages to the open transcript without reopening the link", async () => {
+        const { elements, document, detached } = createBrowserBoundary();
+        const page = (sequences: number[], nextBeforeSeq: number | null) => Response.json({
+            subject: { kind: "session", id: "session" }, encryptionMode: "plain", encryptedDataKey: null,
+            keyDerivation: "fragment_v1", isConsentRequired: true, messagesAccessToken: "grant", content: {
+                kind: "session", metadata: null, metadataVersion: 0, agentState: null, agentStateVersion: 0,
+                messages: sequences.map(seq => ({ id: `m${seq}`, seq, createdAt: seq, messageRole: "user",
+                    content: { t: "plain", v: { role: "user", content: { type: "text", text: `Turn ${seq}` } } } })),
+                hasMore: nextBeforeSeq !== null, nextBeforeSeq,
+            },
+        });
+        const fetch = vi.fn<BrowserFetchBoundary>()
+            .mockResolvedValueOnce(Response.json({ requiresConsent: true }, { status: 403 }))
+            .mockResolvedValueOnce(page([3], 3))
+            .mockResolvedValueOnce(page([10, 9], 9))
+            .mockResolvedValueOnce(page([6, 3], 3))
+            .mockResolvedValueOnce(page([10, 9], 9))
+            .mockResolvedValueOnce(page([1], null))
+            .mockResolvedValueOnce(Response.json({ error: "public_share_unavailable" }, { status: 404 }));
+        runInNewContext(viewerBrowserScript, { document, location, fetch, TextEncoder, TextDecoder, URL, URLSearchParams, crypto: globalThis.crypto, Uint8Array,
+            addEventListener() {} });
+        const button = (label: string) => attachedElements(elements).find(element => element.tag === "button" && element.textContent === label);
+        const newer = "Show newer messages";
+        await vi.waitFor(() => expect(button("Continue")).toBeDefined());
+        button("Continue")!.click?.();
+        await vi.waitFor(() => expect(openedTexts(elements)).toEqual(["Turn 3"]));
+        expect(button(newer)).toBeDefined();
+        button(newer)!.click?.();
+        await vi.waitFor(() => expect(openedTexts(elements)).toEqual(["Turn 3", "Turn 6", "Turn 9", "Turn 10"]));
+        expect(detached).not.toContain("m3");
+        button(newer)!.click?.();
+        await vi.waitFor(() => expect(attachedElements(elements).some(element => element.textContent === "No newer messages.")).toBe(true));
+        button("Load earlier messages")!.click?.();
+        await vi.waitFor(() => expect(openedTexts(elements)).toEqual(["Turn 1", "Turn 3", "Turn 6", "Turn 9", "Turn 10"]));
+        button(newer)!.click?.();
+        await vi.waitFor(() => expect(openedTexts(elements)).toEqual([]));
+        expect(attachedElements(elements).some(element => element.textContent?.includes("Ask the owner for a new one."))).toBe(true);
+        expect(fetch.mock.calls.slice(2).map(([url, init]) => [
+            new URL(String(url)).searchParams.get("beforeSeq"), new URL(String(url)).searchParams.get("consent"),
+            new Headers(init?.headers).get("x-public-share-messages-access-token"),
+        ])).toEqual([[null, "true", "grant"], ["9", "true", "grant"], [null, "true", "grant"], ["3", "true", "grant"], [null, "true", "grant"]]);
+    });
+
     it('the served browser bundle opens a binary image and releases its URL when the fragment changes', async () => {
         const { elements, document } = createBrowserBoundary();
         const bytes = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGgAAAABJRU5ErkJggg==', 'base64'));
