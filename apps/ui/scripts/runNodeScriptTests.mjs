@@ -12,7 +12,6 @@ const exclude = [
   'apps/ui/tools/postinstall/notificationResponseCompletion.test.mjs',
   // Local bundle, Metro and plugin inventory builds failed or exhausted the shared runner.
   'apps/ui/scripts/generateBundledPluginUiArtifacts.test.mjs',
-  'apps/ui/scripts/metroDependencyConsumption.test.mjs',
   'apps/ui/scripts/sourcePluginUiCompiler.test.mjs',
   'apps/ui/scripts/sourcePluginUiInventoryCost.test.mjs',
   'apps/ui/scripts/sourcePluginUiInventoryLifecycle.test.mjs',

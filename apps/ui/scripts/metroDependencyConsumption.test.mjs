@@ -1,3 +1,4 @@
+import { on } from 'node:events';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { readMetroFileChanges } from './metroFileChanges.mjs';
@@ -9,7 +10,7 @@ const { tmpdir } = require('node:os');
 const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 const { performance } = require('node:perf_hooks');
-test('Metro watcher and HTTP/HMR readers consume completed installs and stop on close', { timeout: 60_000 }, async () => {
+test('Metro watcher and HTTP/HMR readers consume completed installs and stop on close', { timeout: 60_000 }, async context => {
   let root, metro, http, release;
   try {
   const repo = process.cwd();
@@ -75,11 +76,11 @@ test('Metro watcher and HTTP/HMR readers consume completed installs and stop on 
     }
     return cacheGet(...args);
   };
-  const changed = (file, type) => new Promise(resolve => {
-    const listener = event => {
-      if (readMetroFileChanges(event).some(entry => entry.filePath === file && (!type || entry.type === type))) { watcher.off('change', listener); resolve(); }
-    }; watcher.on('change', listener);
-  });
+  const changed = async (file, type) => {
+    for await (const [event] of on(watcher, 'change', { signal: context.signal })) {
+      if (readMetroFileChanges(event).some(entry => entry.filePath === file && entry.type === type)) return;
+    }
+  };
   const { readdir } = require('node:fs/promises');
   const readLockDirectory = owner.resolveDependencyRefreshLockPath(root, env) + '.readers';
   const queuedChange = changed(generated, 'change');
@@ -124,7 +125,8 @@ test('Metro watcher and HTTP/HMR readers consume completed installs and stop on 
   let partialEvents = 0;
   const onChange = () => { partialEvents++; };
   watcher.on('change', onChange);
-  const publication = changed(generated, 'change');
+  const publication = changed(generated, 'add');
+  void publication.catch(() => {});
   const held = new Promise(resolve => { release = resolve; });
   let enter; const entered = new Promise(resolve => { enter = resolve; });
   const writer = owner.withDependencyRefresh({ installDir: root, env, force: true }, async () => {
@@ -143,7 +145,7 @@ test('Metro watcher and HTTP/HMR readers consume completed installs and stop on 
   }));
   for (const read of reads) void read.catch(() => {});
   const start = performance.now();
-  assert.equal(await (await fetch(`http://127.0.0.1:${http.address().port}/status`)).text(), 'packager-status:running');
+  assert.equal(await (await fetch(`http://127.0.0.1:${http.address().port}/status`, { signal: context.signal })).text(), 'packager-status:running');
   const statusMs = performance.now() - start;
   // Diagnostic checkpoint while the writer is explicitly held. No runtime
   // timer or retry participates in protecting package consumption.
