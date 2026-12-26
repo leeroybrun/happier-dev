@@ -13,7 +13,7 @@ import { CHANGES_AFTER_CURSOR_HTTP_HEADER, ChangesResponseSchema, CurrentCursorR
 import { readProviderAccountUsageChangedRecordIdsV1 } from '@happier-dev/protocol/changes/providerAccountUsage';
 import { CONNECTED_ACKNOWLEDGEMENTS_ROWS_ROUTE_V1, CONNECTED_PRESENTATION_ROWS_ROUTE_V1 } from '@happier-dev/protocol/connect/connectedAccountPresentationRowsV1';
 import { ConnectedAccountUiProjectionEntryV1Schema } from '@happier-dev/protocol/connect/connectedAccountUiProjectionV1';
-import { openProviderAccountUsageDaySummaryV1, PROVIDER_ACCOUNT_USAGE_DAY_MS, PROVIDER_ACCOUNT_USAGE_DAY_SUMMARY_ENCODING, ProviderAccountUsageDaySummaryBatchReadV1Schema, ProviderAccountUsageDaySummaryResponseV1Schema, type ProviderAccountUsageDaySummaryBatchFrameV1 } from '@happier-dev/protocol/connect/providerAccountUsageDaySummary';
+import { computeProviderAccountUsageDaySummaryBasisDigest, openProviderAccountUsageDaySummaryV1, PROVIDER_ACCOUNT_USAGE_DAY_MS, PROVIDER_ACCOUNT_USAGE_DAY_SUMMARY_ENCODING, ProviderAccountUsageDaySummaryBatchReadV1Schema, ProviderAccountUsageDaySummaryResponseV1Schema, type ProviderAccountUsageDaySummaryBatchFrameV1 } from '@happier-dev/protocol/connect/providerAccountUsageDaySummary';
 import { resolveProviderAccountUsageRecentHistoryRangesV1 } from '@happier-dev/protocol/connect/deriveProviderAccountUsagePace';
 import type { QualifiedProviderAccountUsageHistoryResponseV4Schema } from '@happier-dev/protocol/connect/providerAccountUsageHistorySchemasV1';
 import { PROVIDER_ACCOUNT_USAGE_DAY_SUMMARY_BATCH_PATH, QualifiedConnectedServiceUsageSourceResolutionV4Schema } from '@happier-dev/protocol/connect/qualifiedConnectedAccountsV4';
@@ -570,7 +570,9 @@ describe('Usage RIG: mixed Provider quota at retained-history scale', () => {
                 expect(selectUsagePacedWindows(plans.accounts).map(row => row.account.accountId)).toContain('gemini-work');
                 const claudeSeries = series.find(row => row.account === claude)!;
                 const renderedWindows = claudeSeries.days.reduce((count, day) => count + day.windows.length, 0);
-                expect(renderedWindows).toBe(8_538);
+                // The retained reset seconds cluster into 141 windows under the 60-second
+                // clock tolerance. Today adds one window, and the packed days must match.
+                expect(renderedWindows).toBe(142);
                 const claudeBodies = reads.flatMap(row => row.coverageBatch?.summaries ?? [])
                     .filter(row => row.recordId === claude.read?.current?.recordId);
                 const transferredDays = claudeBodies.flatMap(row => row.days ?? []);
@@ -1125,6 +1127,7 @@ describe('Usage RIG: mixed Provider quota at retained-history scale', () => {
             expect(persisted.dailySummary).toEqual({ status: 'written', days: 1 });
         };
         await persist(previous);
+        await persist(quotaSnapshot(provider, previous.fetchedAtMs + HOUR, today + 3 * DAY, 25));
         await persist(current);
         const alias = { ...source, ref: { ...source.ref, accountId: `${source.ref.accountId}-alias` } };
         const aliasCredential = await send<{ credentialRevision: string }>('/v4/connect/qualified/credential', 'POST', {
@@ -1146,9 +1149,11 @@ describe('Usage RIG: mixed Provider quota at retained-history scale', () => {
         const observedAtRange = expanded.observedAtRange;
         if (!observedAtRange) throw new Error('Expected day clock bounds');
         const legacyPayload = { v: payload.v, coverage: payload.coverage, content: {
-            t: 'plain', v: { ...expanded, observedAtRange: { ...observedAtRange, startAtMs: observedAtRange.startAtMs - 1 } },
+            t: 'plain' as const, v: { ...expanded, observedAtRange: { ...observedAtRange, startAtMs: observedAtRange.startAtMs - 1 } },
         } };
-        await send(summaryPath, 'PUT', { recordId: current.recordId, dayStartAtMs: yesterday, payload: legacyPayload });
+        const legacyWrite = { recordId: current.recordId, dayStartAtMs: yesterday, payload: legacyPayload,
+            baseSummaryDigest: computeProviderAccountUsageDaySummaryBasisDigest(payload) };
+        await send(summaryPath, 'PUT', legacyWrite);
         const documents: import('../sync/api/account/apiProviderAccountUsage').ProviderAccountUsageProjectionDocuments = new Map();
         const read = async (nowMs: number) => {
             const { cursor } = CurrentCursorResponseSchema.parse(await (await request('/v2/cursor')).json());
@@ -1162,7 +1167,7 @@ describe('Usage RIG: mixed Provider quota at retained-history scale', () => {
         };
         const cold = await read(now);
         expect(cold).toHaveLength(1);
-        expect(cold[0]?.history).toMatchObject({ observations: 2, terminalFrames: 1 });
+        expect(cold[0]?.history).toMatchObject({ observations: 3, terminalFrames: 1 });
         const same = await read(now);
         const later = await read(now + 1_000);
         const { createPresentUserSessionAccessAuthentication } = await import('../../../server/sources/app/session/access/sessionAccessAuthentication.testkit');
@@ -1211,9 +1216,10 @@ describe('Usage RIG: mixed Provider quota at retained-history scale', () => {
         const warmAlias = await readExact(now + 1_000, alias);
 
         // Re-sealing an identical day is a no-op. Publishing its packed replacement changes the day.
-        await send(summaryPath, 'PUT', { recordId: current.recordId, dayStartAtMs: yesterday, payload: legacyPayload });
+        await send(summaryPath, 'PUT', legacyWrite);
         expect(await read(now + 1_000)).toEqual([]);
-        await send(summaryPath, 'PUT', { recordId: current.recordId, dayStartAtMs: yesterday, payload });
+        await send(summaryPath, 'PUT', { recordId: current.recordId, dayStartAtMs: yesterday, payload,
+            baseSummaryDigest: computeProviderAccountUsageDaySummaryBasisDigest(legacyPayload) });
         const rewritten = await read(now + 1_000);
         await persist(quotaSnapshot(provider, now + 250, today + 3 * DAY, 33));
         const late = await read(now + 1_000);
@@ -1221,7 +1227,7 @@ describe('Usage RIG: mixed Provider quota at retained-history scale', () => {
         const { pruneProviderAccountUsageSummaryDetail } = await import('../../../server/sources/app/api/routes/connect/providerAccountUsage/daySummaryStorage');
         const beforePrune = CurrentCursorResponseSchema.parse(await (await request('/v2/cursor')).json()).cursor;
         const compacted = await inTx(tx => pruneProviderAccountUsageSummaryDetail({ accountId: account.id, recordId: current.recordId,
-            dayStartAtMs: yesterday, cutoff: new Date(today), dryRun: false, limit: 1 }, tx));
+            dayStartAtMs: yesterday, cutoff: new Date(today), dryRun: false, limit: 2 }, tx));
         expect(compacted.deleted).toBe(1);
         expect(CurrentCursorResponseSchema.parse(await (await request('/v2/cursor')).json()).cursor).toBe(beforePrune);
         const prunedExact = await readExact(now + 1_000);
@@ -1230,7 +1236,7 @@ describe('Usage RIG: mixed Provider quota at retained-history scale', () => {
         console.info('quota-rig fresh demand', JSON.stringify({ cold: summarize(cold), same: summarize(same), later: summarize(later), rewritten: summarize(rewritten), late: summarize(late) }));
         const selected = (rows: readonly Traffic[]) => rows.map(row => ({ recordId: row.recordId, range: row.range, observations: row.history?.observations }));
         expect({ same: summarize(same), later: summarize(later), rewritten: selected(rewritten), late: selected(late), warmExact: warmExact.counts }).toEqual({
-            same: summarize([]), later: summarize([]), rewritten: [{ recordId: current.recordId, range: { startAtMs: yesterday, endAtMs: today }, observations: 1 }],
+            same: summarize([]), later: summarize([]), rewritten: [{ recordId: current.recordId, range: { startAtMs: yesterday, endAtMs: today }, observations: 2 }],
             late: [{ recordId: current.recordId, range: { startAtMs: today, endAtMs: now + 251 }, observations: 2 }],
             warmExact: { history: 0, resetStarts: 0 },
         });
@@ -1240,7 +1246,7 @@ describe('Usage RIG: mixed Provider quota at retained-history scale', () => {
         expect(changedExact.counts.history).toBeGreaterThan(0);
         expect(changedExact.counts.resetStarts).toBe(1);
         expect(prunedExact.counts.history).toBeGreaterThan(0);
-        expect(prunedExact.readiness).toMatchObject({ status: 'waiting', reason: 'witness_unavailable' });
+        expect(prunedExact.readiness).toEqual(coldExact.readiness);
     }, 30_000);
 
     it.each([1, 3, 12])('batches cold current and day coverage for %i accounts and reads exact history for live pace', async count => {
