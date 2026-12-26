@@ -36,7 +36,7 @@ it('retains the native Codex model refusal in Home and offers Choose model', asy
   if (!spawn.ok) {
     const details = SessionSpawnNewActionResultV1Schema.safeParse(spawn.details);
     const launchCode = details.success && details.data.type === 'error'
-      ? details.data.launchError?.code ?? details.data.code
+      ? ('launchError' in details.data ? details.data.launchError?.code : undefined) ?? details.data.code
       : undefined;
     throw new Error(`Fixture Codex Session launch refused: ${spawn.errorCode}${launchCode ? ` (${launchCode})` : ''}`);
   }

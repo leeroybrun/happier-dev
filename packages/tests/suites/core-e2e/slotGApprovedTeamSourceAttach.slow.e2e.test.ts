@@ -13,7 +13,7 @@ import { PRIVATE_LABEL_SEAL_RECIPIENT_CENSUS_PATH } from '@happier-dev/protocol/
 import { sealPrivateLabelV1 } from '@happier-dev/protocol/crypto/privateLabelV1';
 import { deriveAccountXWingDraft11PublicKey } from '@happier-dev/protocol/crypto/xWingDraft11';
 import { MachineAccessGrantsListResultV1Schema, MachineAccessMutationResultV1Schema } from '@happier-dev/protocol/machines/machineAccessV1';
-import { ProjectSourcesReadOutputV1Schema } from '@happier-dev/protocol/projects/sources/projectSourceV1';
+import { ProjectSourcesReadOutputV1Schema, type ProjectSourcesUpdateInputV1 } from '@happier-dev/protocol/projects/sources/projectSourceV1';
 import { TeamMembershipV1Schema } from '@happier-dev/protocol/teams/membership';
 import { TeamSummaryV1Schema } from '@happier-dev/protocol/teams/projections';
 import { ProjectManifestV1Schema } from '@happier-dev/protocol/workspaces/projectSetup/projectManifestV1';
@@ -171,7 +171,7 @@ it.each([
     try {
         const ref = { kind: 'doc' as const, artifactId: setup.artifactId, serverId: home.serverId };
         const attachment = { purpose: 'setup' as const, ref, contentRevision: setup.revision };
-        const update = { ...address, expectedRevision: created.revision, patch: { attachment: { kind: 'attach', attachment } } };
+        const update: ProjectSourcesUpdateInputV1 = { ...address, expectedRevision: created.revision, patch: { attachment: { kind: 'attach', attachment } } };
         const target = { kind: 'machine' as const, machineId: machine.target.machineId };
         const submitFromApiToken = () => {
             if (!client) throw new Error('This fixture uses the signed terminal');

@@ -319,7 +319,7 @@ it('TS.P3.F3: an editor applies through the bounded write role; editing off, mis
         sql: 'UPDATE dbw_f3 SET note=$1 WHERE id=1',
         parameters: [{ type: 'text' as const, value }],
       });
-      const expectNativeWrite = async (result: Awaited<ReturnType<typeof execute>>, value: string) => {
+      const expectNativeWrite = async (result: Awaited<ReturnType<typeof finish>>, value: string) => {
         expect(result.ok).toBe(true);
         if (!result.ok) throw new Error(`Deployed Agent write refused (${result.errorCode})`);
         expect(DatabaseOperationResultV1Schema.parse(result.result)).toMatchObject({

@@ -295,7 +295,6 @@ describe('F10 real agent database access', { concurrent: false }, () => {
       return { receipt, artifactId };
     });
     const { receipt: askReceipt, artifactId } = ask.result;
-    if (!askReceipt.ok) throw new Error(`F10 asks-first Apply refused (${askReceipt.errorCode})`);
     const held = ActionOperationAcceptedResultSchema.parse(askReceipt.result);
     const waiting = await fixture.owner.execute(ACTION_OPERATION_GET_ACTION_ID_V1, {
       ...fixture.machine.target, machineId: held.machineId, operationId: held.operationId,

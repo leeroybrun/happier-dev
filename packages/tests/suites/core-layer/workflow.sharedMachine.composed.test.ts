@@ -37,6 +37,7 @@ import { deriveAccountXWingDraft11PublicKey, loadXWingDraft11 } from '@happier-d
 import { openInstalledRequesterAccountContext } from '../../../../apps/cli/src/daemon/externalActions/openInstalledControllerCodec';
 import { createWorkflowRunActionOwner } from '../../../../apps/cli/src/session/actions/workflowRunActions';
 import { createAutomationClaimClient } from '../../../../apps/cli/src/daemon/automation/automationClaimClient';
+import { legacyPidSessionTrackingKey } from '../../../../apps/cli/src/daemon/sessions/sessionTrackingKey';
 import { startAutomationWorker } from '../../../../apps/cli/src/daemon/automation/automationWorker';
 import { resolveAutomationWorkerAccountEncryption } from '../../../../apps/cli/src/plugins/runtime/automations/automationAccountCurrentness';
 import { createCliWorkflowTriggerActions } from '../../../../apps/cli/src/session/actions/workflowTriggers';
@@ -456,7 +457,7 @@ async function fixture(mode: 'plain' | 'e2ee' = 'plain', laterBlocks: WorkflowDe
                     externalActionExecutionAuthorization: authorization, externalActionTarget: target }, effectActionId: actionId,
                     method, path, body, daemonToken: machine.token, serverIdentityId: server.homeId,
                     privateKey: machine.keys.secretKey, installationId: machine.installationId });
-                if (!signed.ok) throw new Error(signed.errorCode);
+                if (!signed.ok) throw new Error(signed.reason);
                 return signed.headers;
             } });
         // The shared computer never holds an encrypted guest's Account keys, only the key of this one Run.
@@ -684,7 +685,7 @@ it.each(['while the Session of a step runs', 'before a step opens its Session', 
         },
     }, awaitAgentSessionOpen: async input => {
         const result = await awaitTrackedRunnerAgentSessionOpen({ ...input, subscribeChanges: () => () => {}, getTrackedSessions: () => [{
-            pid: 101, startedBy: 'daemon', happySessionId: childId,
+            pid: 101, trackingKey: legacyPidSessionTrackingKey(101), startedBy: 'daemon', happySessionId: childId,
             agentRuntimeDaemonServiceAuthorityFilePath: '/private/authority.json',
             agentRuntimeDaemonServiceSessionOpenAttestation: { request: { kind: 'create', sessionId: childId, cwd: f.directory }, providerSessionId: 'native' },
         }] });
@@ -709,7 +710,7 @@ it.each(['while the Session of a step runs', 'before a step opens its Session', 
         prompts.push(record.content.text);
         if (!beforeStep) await withdraw();
         const meta = 'meta' in record && record.meta && typeof record.meta === 'object' && !Array.isArray(record.meta)
-            ? record.meta : undefined;
+            ? Object.fromEntries(Object.entries(record.meta)) : undefined;
         // Native transcript observation retains the admitted Workflow metadata;
         // its external observation source does not replace input provenance.
         expect(await nativeSession.enqueueUserTextMessageCommitted(record.content.text, { localId: request.localId,
@@ -742,7 +743,7 @@ it.each(['while the Session of a step runs', 'before a step opens its Session', 
         await expect(nextStart()).rejects.toMatchObject({ code: 'target_unavailable', response: { status: 422 } });
     };
     const coordinateForRequester: NonNullable<Parameters<typeof startAutomationWorker>[0]['coordinateWorkflowRun']> = async (claim, requester) => {
-        if (!requester) throw new Error('worker_requester_custody_missing');
+        if (requester?.kind !== 'requester') throw new Error('worker_requester_custody_missing');
         const requesterTransport = createWorkflowRunMachineTransport({ runId, credentials: requester.credentials,
             requesterWorkAttributionV1: requester.attribution, machineAdmission: claim.machineAdmission,
             boundary: { serverId: daemon.serverId, serverHttpBaseUrl: f.server.baseUrl, happyHomeDir: daemon.home,
@@ -774,7 +775,7 @@ it.each(['while the Session of a step runs', 'before a step opens its Session', 
                 // The daemon reaches its own computer directly, as `startDaemon` hands it over.
                 machineActionDirectTargetTransport: requesterTransport.transport, runActionOperation: requesterTransport.runActionOperation,
                 readMachineMetadataSnapshot: () => machine.getMachineMetadataSnapshot(),
-                sessionCreationInstallation: { installationId: f.machine.installationId, privateKey: f.machine.keys.secretKey },
+                sessionCreationInstallation: { installationId: f.machine.installationId, privateKey: encodeBase64(f.machine.keys.secretKey, 'base64url') },
                 rpcContext: { requesterSessionBootstrap: prepared.admitted },
                 transport: operation => ({ spawn: (request, options) => spawnHandler(request, { ...options,
                     localActionContext: operation, requesterSessionBootstrap: prepared.admitted }),
@@ -815,7 +816,7 @@ it.each(['while the Session of a step runs', 'before a step opens its Session', 
             env: { ...process.env, HAPPIER_FEATURE_WORKFLOWS__ENABLED: '1' },
             coordinateWorkflowRun: async (claim, requester) => {
                 try {
-                    if (!requester) throw new Error('worker_requester_custody_missing');
+                    if (requester?.kind !== 'requester') throw new Error('worker_requester_custody_missing');
                     expect(requester.attribution.accountId).toBe(f.server.guest.accountId);
                     expect(requester.credentials.token === f.credentials.token).toBe(true);
                     executionCredentials = requester.credentials;
@@ -905,7 +906,7 @@ it.each([['Can steer', 'edit'], ['Can view', 'view']] as const)(
             requesterWorkAttributionV1: { ...attribution, accountId: f.server.accountId },
             env: { ...process.env, HAPPIER_FEATURE_WORKFLOWS__ENABLED: '1' },
             coordinateWorkflowRun: async (claim, requester) => {
-                if (!requester) throw new Error('worker_requester_custody_missing');
+                if (requester?.kind !== 'requester') throw new Error('worker_requester_custody_missing');
                 const transport = createWorkflowRunMachineTransport({ runId: claim.runId, credentials: requester.credentials,
                     requesterWorkAttributionV1: requester.attribution, machineAdmission: claim.machineAdmission,
                     boundary: { serverId, serverHttpBaseUrl: f.server.baseUrl, happyHomeDir: home,

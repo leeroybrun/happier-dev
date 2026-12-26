@@ -38,6 +38,7 @@ export async function startTeamSetupFFixture(params: Readonly<{
   captureUpgradedMessages?: boolean;
   requestBodyMaxBytes?: number;
   serverEnv?: Parameters<typeof startProjectDaemonFixture>[0]['serverEnv'];
+  personActionSurface?: Parameters<typeof startProjectDaemonFixture>[0]['personActionSurface'];
   serverPreloadModules?: Parameters<typeof startProjectDaemonFixture>[0]['serverPreloadModules'];
 }>) {
   const core = await startProjectDaemonFixture({ testDir: params.testDir,
@@ -46,6 +47,7 @@ export async function startTeamSetupFFixture(params: Readonly<{
     advertiseRequestObservationEndpoint: params.advertiseRequestObservationEndpoint,
     dbProvider: params.dbProvider, guestReachableHome: params.guestReachableHome, serverEnv: params.serverEnv,
     serverPreloadModules: params.serverPreloadModules,
+    personActionSurface: params.personActionSurface,
     ...((params.observeActionRequests || params.observeSavedHealthSourceSelections || params.observeAutomationWriteFailures || params.beforeHttpRequest || params.beforeForwardResponse || params.captureRequestBody || params.captureResponseBody || params.captureUpgradedMessages)
       ? { requestObservation: {
         onRequestStart: params.beforeHttpRequest,

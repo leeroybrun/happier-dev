@@ -172,7 +172,7 @@ describe('AE.P03.F9-profile-subject direct recipients', () => {
     if (!repeated.ok) throw new Error(repeated.errorCode);
     const repeatedPending = ActionApprovalRequestCreatedResultSchema.safeParse(repeated.result);
     if (repeatedPending.success) {
-      expect((await readPending(repeatedPending.data.artifactId)).automaticChecks?.phase).not.toBe('consent');
+      expect(await readPending(repeatedPending.data.artifactId)).not.toMatchObject({ automaticChecks: { phase: 'consent' } });
       await waitFor(async () => (await readPending(repeatedPending.data.artifactId)).status === 'executed',
         { context: 'Direct recipient current consent reuse', failFast: true });
     } else expect(repeated, JSON.stringify(repeated)).toMatchObject({ ok: true, result: { exitCode: 0 } });

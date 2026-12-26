@@ -501,8 +501,10 @@ async function bindSlackToBot(
   const authenticationModeId = 'bot-tokens';
   const payload = projectQualifiedConnectedAccountCredentialPlaintextV1({ ref, authenticationModeId,
     payload: { v: 1, values: { botToken: 'xoxb-fin-test-only', appToken: 'xapp-fin-test-only' } }, metadata, now: Date.now() });
+  const encryption = account.credentials.encryption;
+  if (encryption?.type !== 'dataKey') throw new Error('Dispatch fixture needs Account data-key credentials');
   const content = sealQualifiedConnectedAccountContentEnvelope({ writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }), kind: 'credential', accountMode: 'e2ee',
-    material: { type: 'dataKey', machineKey: account.credentials.encryption.machineKey }, payload, randomBytes });
+    material: { type: 'dataKey', machineKey: encryption.machineKey }, payload, randomBytes });
   const mutation = QualifiedConnectedAccountCredentialMutationV4Schema.parse({ ref, authenticationModeId, content,
     metadata, expectedCredentialRevision: null, directExportContract: CONNECTED_ACCOUNT_DIRECT_EXPORT_CONTRACT_V1 });
   const imported = await fetchJson<unknown>(`${home.server.baseUrl}/v4/connect/qualified/credential`, {

@@ -641,8 +641,12 @@ async function exerciseGuestSecretQuestion(mode: 'plain' | 'e2ee', restoresAcces
       const waiting = [`guest-next-${randomUUID()}`, `guest-last-${randomUUID()}`];
       const receipts = [await send(waiting[0]!), await send(waiting[1]!)];
       expect(receipts.map(receipt => receipt.status)).toEqual(['accepted', 'accepted']);
+      const acceptedIds = receipts.map(receipt => {
+        if (receipt.status !== 'accepted') throw new Error('Pending guest Send was refused');
+        return receipt.localId;
+      });
       const pending = await listPendingQueueV2({ baseUrl, token: guest.auth.token, sessionId });
-      expect(pending.data.pending?.map(row => row.localId)).toEqual(receipts.map(receipt => receipt.localId));
+      expect(pending.data.pending?.map(row => row.localId)).toEqual(acceptedIds);
       const received = async () => (await readFakeClaudeLogEvents(agent.logPath))
         .filter(event => event.type === 'sdk_stdin')
         .flatMap(event => waiting.filter(text => String(event.userText).includes(text)));
@@ -905,7 +909,9 @@ it("starts a guest Session with a saved secret in a Workflow Preset on a shared 
     const asked = events.find(event => event.type === 'sdk_stdin' && String(event.userText).includes(prompt));
     expect(asked).toBeDefined();
     const launch = events.find(event => event.type === 'invocation' && event.invocationId === asked?.invocationId);
-    expect(launch?.environmentAttestation?.[name]).toEqual({
+    const attestation = launch?.environmentAttestation;
+    if (!attestation || typeof attestation !== 'object' || !(name in attestation)) throw new Error('Agent launch omitted the saved secret attestation');
+    expect(attestation[name]).toEqual({
       present: true, byteLength: Buffer.byteLength(value), sha256: createHash('sha256').update(value).digest('hex'),
     });
     const listed = await act('workflow.run.invocations.list', { runId: run.id, includeContent: true }, true);

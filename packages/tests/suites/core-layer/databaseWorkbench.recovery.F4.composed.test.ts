@@ -53,8 +53,8 @@ const execute = promisify(execFile);
 // as in the recovery fixture. Loading Channels must also work in that order.
 it('loads Channels terminal attention from the R6 entry order', async () => {
     const { PLUGIN_MANIFEST } = await import('../../../plugins/channels/src/manifest');
-    const attention = PLUGIN_MANIFEST.contributes.actions?.find(action => action.id === 'ingress/attention-v1');
-    if (attention?.resultSchema === undefined) throw new Error('Channels omitted the terminal-attention result schema');
+    const attention = PLUGIN_MANIFEST.contributes?.actions?.find(action => action.id === 'ingress/attention-v1');
+    if (attention?.resultSchema == null) throw new Error('Channels omitted the terminal-attention result schema');
     const { compilePluginJsonSchema } = await import('@happier-dev/plugin-sdk/manifest');
     const validate = compilePluginJsonSchema(attention.resultSchema);
     expect(validate({ obligations: [{
@@ -193,7 +193,7 @@ it('R6 preserves native backup verification and isolated restore-drill outcomes 
         if (!receipt.ok) throw new Error(`R6 setup native deployment failed: ${JSON.stringify({
             receipt, failedHttpRequests: failedHttpRequests(),
         })}`);
-        if (!('deploymentId' in receipt)) throw new Error(`R6 setup native deployment has not settled: ${JSON.stringify({
+        if (!('deploymentId' in receipt) || !receipt.deploymentId) throw new Error(`R6 setup native deployment has not settled: ${JSON.stringify({
             receipt, failedHttpRequests: failedHttpRequests(),
         })}`);
         expect(receipt.state, `R6 setup native deployment receipt: ${JSON.stringify({
@@ -485,9 +485,11 @@ it('R6 preserves native backup verification and isolated restore-drill outcomes 
             { type: 'text', value: marker }, { type: 'null' }, { type: 'text', value: '' },
             { type: 'integer', value: '9007199254740993' }], }], completeness: { complete: true } }] };
         expect(resultFor('confirmRestore')?.progress.result).toMatchObject({ evidence: { dataCheck: restoredData } });
+        if (!drillDeploymentId) throw new Error('R6 drill receipt has no deployment id');
+        const stoppedDeploymentId = drillDeploymentId;
         async function assertDrillStopped() {
             const read = await account.execute('deployments.receipts.get', { serverId: fixture.serverId,
-                environmentId: drill.environmentId, deploymentId: drillDeploymentId });
+                environmentId: drill.environmentId, deploymentId: stoppedDeploymentId });
             if (!read.ok) throw new Error(`R6 drill receipt read refused (${read.errorCode})`);
             const stored = DeploymentReceiptGetResultV1Schema.parse(read.result);
             if (!stored.ok) throw new Error(`R6 drill receipt unavailable (${stored.error})`);

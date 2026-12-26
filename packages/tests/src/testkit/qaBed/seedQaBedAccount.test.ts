@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import {
   AccountEncryptionCurrentnessResponseSchema, AccountEncryptionModeResponseSchema, buildAccountStoredContentCompatibilityHttpHeadersV1,
   CURRENT_ACCOUNT_STORED_CONTENT_COMPATIBILITY_DECLARATION, decodePlainArtifactStoredContent, decodePlainMachineStoredContent,
-  DeploymentActionOutputSchemasV1, FeaturesResponseSchema,
+  DeploymentActionOutputSchemasV1,
 } from '@happier-dev/protocol';
 import { createProjectAccountRowCipherV1 } from '@happier-dev/protocol/projects/projectAccountRowCipherV1';
 import { PROJECT_ACCOUNT_ROWS_ROUTE_V1, ProjectAccountRowListResponseV1Schema, ProjectAccountWorkspaceRefV1Schema }
@@ -13,7 +13,7 @@ import { projectProjectListV1, resolveProjectContextSourceV1 } from '@happier-de
 import { readDeploymentDomainServingUrlV1 } from '@happier-dev/protocol/deployments/deploymentDomainContentV1';
 
 import { fetchArtifactViaApi, decodeEncryptedArtifactJsonBase64ForCliAccessKey, listArtifactsViaApi } from '../artifactApi';
-import { buildTestAccountCliAuthCredentials } from '../cliAuth';
+import { buildTestAccountCliAuthCredentials, readTestHomeServerIdentityId } from '../cliAuth';
 import { fetchJson } from '../http';
 import type { MachineIdentityRow } from '../machineIdentity';
 import { fetchAllMessages, fetchSessionV2, fetchSessionsV2 } from '../sessions';
@@ -81,8 +81,7 @@ it('seeds Production and a deployed preview as ordinary API records without a da
     extraEnv: { HAPPIER_FEATURE_DEPLOYMENTS__ENABLED: '1', HAPPIER_FEATURE_WORKFLOWS__ENABLED: '1' } });
   const seeded = await seedQaBedAccount({ baseUrl: server.baseUrl, profile, seed: 90210 });
   if (!('accountMachineKey' in seeded.auth)) throw new Error('deploy-preview fixture requires E2EE');
-  const features = await fetchJson<unknown>(`${server.baseUrl}/v1/features`);
-  const serverId = FeaturesResponseSchema.parse(features.data).capabilities.serverIdentity.serverIdentityId;
+  const serverId = await readTestHomeServerIdentityId(server.baseUrl);
   const headers = { Authorization: `Bearer ${seeded.auth.token}` };
   const census = await fetchJson<unknown>(`${server.baseUrl}${PROJECT_ACCOUNT_ROWS_ROUTE_V1}/list`, {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ serverId }),
@@ -116,8 +115,10 @@ it('seeds Production and a deployed preview as ordinary API records without a da
   if (!domains.ok || !domains.domains[0]) throw new Error('preview Domain missing');
   const domain = domains.domains[0];
   const saved = await fetchArtifactViaApi({ baseUrl: server.baseUrl, token: seeded.auth.token, artifactId: domain.contentArtifactId });
+  const cliAccessKey = buildTestAccountCliAuthCredentials({ auth: seeded.auth, mode: 'dataKey' });
+  if (!('encryption' in cliAccessKey)) throw new Error('Expected demo Account data-key credentials');
   const opened = decodeEncryptedArtifactJsonBase64ForCliAccessKey<{ body: string }>({ encryptedJsonBase64: saved.body,
-    dataEncryptionKeyBase64: saved.dataEncryptionKey, cliAccessKey: buildTestAccountCliAuthCredentials({ auth: seeded.auth, mode: 'dataKey' }) });
+    dataEncryptionKeyBase64: saved.dataEncryptionKey, cliAccessKey });
   expect(readDeploymentDomainServingUrlV1(JSON.parse(opened?.body ?? 'null'))).toBe('https://preview.records-only.invalid/');
   expect(domain.targetLinkId).toBe(detail.ok ? detail.targetLinks[0]?.id : undefined);
 }, 240_000);
@@ -130,6 +131,7 @@ it('seeds the demo story world: named Sessions, a featured turn with a diff and 
   const seeded = await seedQaBedAccount({ baseUrl: demoServer.baseUrl, profile, seed: 4242 });
   if (!('accountMachineKey' in seeded.auth)) throw new Error('demo fixture expected E2EE');
   const cliAccessKey = buildTestAccountCliAuthCredentials({ auth: seeded.auth, mode: 'dataKey' });
+  if (!('encryption' in cliAccessKey)) throw new Error('Expected demo Account data-key credentials');
   const open = <T>(encryptedJsonBase64: string, dataEncryptionKeyBase64: unknown) => decodeEncryptedArtifactJsonBase64ForCliAccessKey<T>({
     encryptedJsonBase64, dataEncryptionKeyBase64: String(dataEncryptionKeyBase64), cliAccessKey });
 

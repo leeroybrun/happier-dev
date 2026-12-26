@@ -13,7 +13,7 @@ type RunLoggedCommand = (params: {
   env?: NodeJS.ProcessEnv;
   stdoutPath: string;
   stderrPath: string;
-  timeoutMs?: number;
+  timeoutMs?: number | null;
 }) => Promise<void>;
 
 async function exists(path: string): Promise<boolean> {

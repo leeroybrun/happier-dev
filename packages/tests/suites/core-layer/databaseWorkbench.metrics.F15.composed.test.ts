@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DeploymentActionOutputSchemasV1 } from '@happier-dev/protocol';
+import { DeploymentActionOutputSchemasV1, DeploymentEnvironmentCreateResultV1Schema } from '@happier-dev/protocol/deployments/deploymentActionsV1';
 import { DEPLOYMENT_ENVIRONMENT_TELEMETRY_SET_ACTION_ID_V1 } from '@happier-dev/protocol/deployments/deploymentActionIdsV1';
 import { DeploymentTelemetryAssignmentsV1Schema } from '@happier-dev/protocol/deployments/deploymentTelemetryV1';
 import { MachineRolesGetResultV1Schema, DATABASE_TELEMETRY_MACHINE_ROLE_ID_V1 } from '@happier-dev/protocol/machines/roles/machineRolesV1';
@@ -48,8 +48,8 @@ it('F15 chooses Metrics independently on a fresh Environment through Action, Pos
             presentUserConfirmation: { actionId: 'deployments.environments.create' } });
         expect(created.ok, JSON.stringify(created)).toBe(true);
         if (!created.ok) throw new Error(`F15 Environment create refused (${JSON.stringify(created)})`);
-        const environment = DeploymentActionOutputSchemasV1['deployments.environments.create'].parse(created.result);
-        if (!environment.ok) throw new Error(`F15 Environment unavailable (${environment.error})`);
+        const environment = DeploymentEnvironmentCreateResultV1Schema.parse(created.result);
+        if (!environment.ok) throw new Error(environment.error);
         const identity = MachineInstallationIdentityV1Schema.parse(JSON.parse(await readFile(join(machine.homeDir, 'installation-identity.json'), 'utf8')));
         const linked = await account.executeReviewed('deployments.targets.link', {
             serverId: fixture.serverId, environmentId: environment.environmentId, expectedRevision: environment.revision,

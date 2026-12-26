@@ -28,6 +28,10 @@
       // This program runs in Node. React Native's global timer, fetch and process declarations conflict with it, so
       // plugin-ui is read through its declarations and React Native types resolve to the Server's empty module.
       "react-native": ["./../../apps/server/sources/app/account/profile/render/reactNativeTypes.d.ts"],
+      // Expo and Expo Modules add Metro globals. Vitest runs these App test fixtures in Node.
+      "expo/types": ["./../../apps/server/sources/app/account/profile/render/reactNativeTypes.d.ts"],
+      "expo-modules-core": ["./../../apps/server/sources/app/account/profile/render/reactNativeTypes.d.ts"],
+      "expo-modules-core/types": ["./../../apps/server/sources/app/account/profile/render/reactNativeTypes.d.ts"],
       "@happier-dev/plugin-ui": ["./../plugin-ui/dist/index.d.ts"],
       "@happier-dev/plugin-ui/*": ["./../plugin-ui/dist/*/index.d.ts", "./../plugin-ui/dist/*.d.ts"],
       // This program reaches CLI source through `@/*`; resolve its public SDK imports

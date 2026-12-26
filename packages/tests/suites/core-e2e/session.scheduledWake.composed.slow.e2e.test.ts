@@ -60,6 +60,7 @@ it('wakes an idle Session for the schedule its admitted agent created', async ()
       let schedulingTurn: string | null | undefined;
       await waitFor(async () => {
         const session = await readSession();
+        if (typeof session.latestTurnId !== 'string') return false;
         schedulingTurn = session.latestTurnId;
         return schedulingTurn !== previousTurn && session.latestTurnStatus === 'completed';
       }, { timeoutMs: 30_000, context: 'the Agent returns to idle after scheduling its wake' });

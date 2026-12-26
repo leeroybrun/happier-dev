@@ -1012,10 +1012,11 @@ describe('core e2e: configured native-Agent external-session sources', () => {
       180_000,
     );
     expect(unwrapDataKeyRpcResult(resumed, 'Pi exact-file resume')).toMatchObject({ ok: true, progress: { operationId } });
+    const serverBaseUrl = server.baseUrl;
     let progress: unknown;
     await waitFor(async () => {
       progress = (await fetchSessionMetadataV2({
-        baseUrl: server.baseUrl,
+        baseUrl: serverBaseUrl,
         token: auth.token,
         sessionId: linked.sessionId,
         machineKeys: [auth.accountMachineKey],

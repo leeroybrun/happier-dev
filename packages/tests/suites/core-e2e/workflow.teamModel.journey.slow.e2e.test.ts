@@ -228,10 +228,11 @@ await import(${JSON.stringify(pathToFileURL(fakeClaudeFixturePath()).href)});
     }, { timeoutMs: FAKE_CLAUDE_OBSERVATION_TIMEOUT_MS, context: 'Account B persists a native assistant reply' });
     // The same recipient selection also enters a detached Workflow Run; its
     // model carrier differs from the ordinary Session spawn above.
+    const homeServerId = home.serverId;
     async function workflowAct(actionId: ActionId, input: unknown) {
       if (!ui) throw new Error('Team model UI Action client is not mounted');
       const result = await ui.executeConfirmed(actionId, input, { surface: 'ui', authority: 'present_user',
-        actionCaller: { kind: 'host' }, serverId: ui.serverId, serverIdentityId: home.serverId,
+        actionCaller: { kind: 'host' }, serverId: ui.serverId, serverIdentityId: homeServerId,
         actionRequestId: randomUUID(), externalActionTarget: { kind: 'machine', machineId: worker.target.machineId,
           project: { machineId: worker.target.machineId, directory: worker.workspaceDir } } });
       expect(result.ok, `${actionId}: ${JSON.stringify(result)}`).toBe(true);

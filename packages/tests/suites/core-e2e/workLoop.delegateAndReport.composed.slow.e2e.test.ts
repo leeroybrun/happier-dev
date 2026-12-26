@@ -305,7 +305,7 @@ it('returns the exact parent reply after its Delegate Run settles', { timeout: j
     });
     if (!reply.ok) throw new Error('Missing parent reply');
     const sent = SessionMessageSendResultV1Schema.parse(reply.result);
-    if (sent.status !== 'replied' || sent.outcome.kind !== 'answer' || !('text' in sent.outcome)) {
+    if (sent.status !== 'replied' || sent.outcome.kind !== 'answer' || !('text' in sent.outcome) || !('messageRef' in sent.outcome)) {
       throw new Error('Missing inline parent answer');
     }
     expect(stored).toMatchObject({ result: { result: {

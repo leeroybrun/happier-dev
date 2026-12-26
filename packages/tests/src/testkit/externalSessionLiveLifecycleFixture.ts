@@ -106,10 +106,11 @@ type MachineRpcCall = (
   params: Readonly<Record<string, unknown>>,
 ) => Promise<unknown>;
 
-type DaemonPluginPostJson = (params: Readonly<{
+export type DaemonPluginPostJson = (params: Readonly<{
   port: number;
   path: string;
   body: Readonly<Record<string, unknown>>;
+  timeoutMs?: number;
   controlToken?: string | null;
 }>) => Promise<Readonly<{ status: number; data: unknown }>>;
 
@@ -535,6 +536,7 @@ const postDaemonPluginFixtureJson: DaemonPluginPostJson = async (request) => {
     path: request.path,
     body: request.body,
     headers: buildDaemonControlHttpHeaders(request.controlToken),
+    signal: request.timeoutMs === undefined ? undefined : AbortSignal.timeout(request.timeoutMs),
   });
   const data: unknown = response.body ? JSON.parse(response.body) : null;
   return { status: response.status, data };

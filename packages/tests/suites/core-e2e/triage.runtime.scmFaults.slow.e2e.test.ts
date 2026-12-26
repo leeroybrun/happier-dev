@@ -47,7 +47,7 @@ const mergePath = '/repos/octo-org/example-tools/pulls/1284';
 const mergeHead = GITHUB_PULL_REQUEST_RESPONSE.head.sha;
 const mergeHeadline = 'Forge-specific squash headline';
 const mergeMessage = 'Explain the change.\n\nCo-authored-by: Rowan <rowan@example.com>\nCo-authored-by: Claude <noreply@anthropic.com>';
-let currentMergeHead = mergeHead;
+let currentMergeHead: string = mergeHead;
 let mergeApplied = false;
 const body = 'Two distinct Happier comments intentionally share this body.';
 const anchor = { kind: 'file' as const, filePath: 'README.md' };
@@ -242,8 +242,9 @@ it('QB-34/QB-47 atomically admits one first writer, preserves same-body comment 
   if (!read.ok) throw new Error(`Configured source read failed (${read.errorCode})`);
   const configured = TriageReadConfiguredSourceInstancesResultV1Schema.parse(read.result);
   if (configured.kind !== 'read') throw new Error(`Configured source read unavailable (${configured.kind})`);
-  const instance = configured.instances.find(row => row.configured.instance.sourceInstanceId === createdSource.sourceInstanceId)?.configured;
-  if (!instance) throw new Error('Publication source missing from authoritative configured read');
+  const instance = TriageConfiguredSourceConnectedAccountInstanceV1Schema.parse(
+    configured.instances.find(row => row.configured.instance.sourceInstanceId === createdSource.sourceInstanceId)?.configured,
+  );
   const defaultReads = () => github!.entries().filter(row => row.method === 'POST' && row.path === '/graphql'
     && row.body.includes('viewerMergeHeadlineText'));
   const mergeWrites = () => github!.entries().filter(row => row.method === 'PUT' && row.path === `${mergePath}/merge`);

@@ -479,8 +479,8 @@ export function matchesVoiceMediaCaptureIdentity(params: Readonly<{
     && params.observedAdmissionAtMs === params.capturedAdmissionAtMs;
 }
 
-export function installVoiceMediaInstrumentation(page: Page): Promise<void> {
-  return page.addInitScript(() => {
+export async function installVoiceMediaInstrumentation(page: Page): Promise<void> {
+  await page.addInitScript(() => {
     type QaState = {
       calls: number;
       stoppedTracks: number;

@@ -102,7 +102,10 @@ it.each([
         },
         executionRunGet: async (_sessionId, request) => await getRun(request.runId),
     });
-    const encryption = { kind: 'available' as const, witness: account.currentness };
+    if (account.currentness.mode !== 'plain' || account.currentness.contentKeyFingerprint !== null) {
+        throw new Error('Expected the plain Account currentness witness');
+    }
+    const encryption = { kind: 'available' as const, witness: { ...account.currentness, mode: 'plain' as const, contentKeyFingerprint: null } };
     const makeOwner = (selected: typeof storage) => createWorkflowRunActionOwner({ storage: selected, resolveAccountId: async () => account.accountId,
         resolveEncryption: async () => encryption,
         definitions: { get: async () => { throw new Error('inline_source_has_no_definition'); } },
@@ -128,7 +131,7 @@ it.each([
                 externalActionExecutionAuthorization: authorization, externalActionTarget: target }, effectActionId: actionId,
                 method, path, body, daemonToken: machine.token, serverIdentityId: server.homeId,
                 privateKey: machine.keys.secretKey, installationId: machine.installationId });
-            if (!signed.ok) throw new Error(signed.errorCode);
+            if (!signed.ok) throw new Error(signed.reason);
             return signed.headers;
         });
     }

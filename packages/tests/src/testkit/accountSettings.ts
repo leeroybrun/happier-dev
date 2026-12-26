@@ -17,7 +17,7 @@ import {
 import { admitAccountWritePolicy,
   openAccountScopedBlobCiphertext,
   sealAccountScopedBlobCiphertext,
-  type AccountScopedCryptoMaterial,
+  type AccountScopedContentCryptoMaterial,
   type AdmittedAccountWritePolicy,
 } from '@happier-dev/protocol/crypto/accountScopedCipher';
 
@@ -25,7 +25,7 @@ import { fetchJson } from './http';
 
 type EncryptedAccountSettingsMaterial =
   | Readonly<{ secret: Uint8Array; material?: never }>
-  | Readonly<{ secret?: never; material: AccountScopedCryptoMaterial }>;
+  | Readonly<{ secret?: never; material: AccountScopedContentCryptoMaterial }>;
 
 export type EncryptedAccountSettingsV2Row = Readonly<{
   settings: AccountSettings;
@@ -33,7 +33,7 @@ export type EncryptedAccountSettingsV2Row = Readonly<{
   settingsVersion: number;
 }>;
 
-function resolveAccountSettingsMaterial(params: EncryptedAccountSettingsMaterial): AccountScopedCryptoMaterial {
+function resolveAccountSettingsMaterial(params: EncryptedAccountSettingsMaterial): AccountScopedContentCryptoMaterial {
   return params.material ?? { type: 'legacy', secret: params.secret };
 }
 

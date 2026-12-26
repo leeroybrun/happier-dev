@@ -9,7 +9,7 @@ import { AUTOMATION_ACTION_ADMIT_HTTP_PATH_V1, AutomationActionAdmitRequestV1Sch
 import { ActionApprovalRequestCreatedResultSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { ApprovalRequestGetResultV1Schema } from '@happier-dev/protocol/approvals/approvalRequestPublicRead';
 import { ActionAutomationIndexV1Schema, AUTOMATION_ACTION_INDEX_HTTP_PATH_V1 } from '@happier-dev/protocol/automations/automationActionTriggerV1';
-import { automationSubjectKeyV1 } from '@happier-dev/protocol/automations/automationSubjectV1';
+import { automationSubjectKeyV1, type AutomationSubjectV1 } from '@happier-dev/protocol/automations/automationSubjectV1';
 import { WorkflowRunListResultV1Schema, WorkflowRunGetResultV1Schema } from '@happier-dev/protocol/workflows/actionsV1';
 import { AutomationDefinitionDetailSchema, buildAccountStoredContentCompatibilityHttpHeadersV1, CURRENT_ACCOUNT_STORED_CONTENT_COMPATIBILITY_DECLARATION } from '@happier-dev/protocol';
 import { fetchJson } from '../../src/testkit/http';
@@ -62,6 +62,7 @@ describe('Automations everywhere: selected attached summaries', () => {
     await assertAutomationStatusPublicationEconomy({ fixture, owner, machine, censusPath });
     const ownerId = readAccountIdFromToken(owner.credentials.token);
     const readerId = readAccountIdFromToken(reader.credentials.token);
+    if (!ownerId || !readerId) throw new Error('F4 fixture tokens lack Account ids');
     // New resource grants admit friends or teammates. These fresh Accounts
     // establish that relationship through the same person Actions as the app.
     for (const [account, id] of [[owner, ownerId], [reader, readerId]] as const) {
@@ -77,7 +78,7 @@ describe('Automations everywhere: selected attached summaries', () => {
     expect(accepted, JSON.stringify(accepted)).toMatchObject({
       ok: true, result: { user: { id: ownerId, status: 'friend' } },
     });
-    const subject = { kind: 'machine', serverId: fixture.serverId, machineId: machine.target.machineId };
+    const subject: AutomationSubjectV1 = { kind: 'machine', serverId: fixture.serverId, machineId: machine.target.machineId };
     const machineGrant = await owner.executeAsPerson('machines.access.grant.set', { ...machine.target,
       principal: { kind: 'account', accountId: readerId }, level: 'view' });
     expect(machineGrant, JSON.stringify(machineGrant)).toMatchObject({
@@ -425,8 +426,9 @@ describe('Automations everywhere: selected attached summaries', () => {
     expect(healthSelection.ok, JSON.stringify(healthSelection)).toBe(true);
     if (!healthSelection.ok) throw new Error(`Saved-check selection refused (${healthSelection.errorCode})`);
     subjectsSpec.outputSchema.parse(healthSelection.result);
+    const { serverId } = fixture;
     expect(healthSelection.result).toMatchObject({ nextCursor: null, subjects: ['ready', 'healthy'].map(checkId => ({
-      subject: { kind: 'healthCheck', serverId: fixture.serverId, sourceInstanceId: healthSources[0], checkId },
+      subject: { kind: 'healthCheck', serverId, sourceInstanceId: healthSources[0], checkId },
       source: healthSourceRefs[0],
     })) });
     const healthSelectedReads = fixture.takeRequestObservations();
@@ -467,7 +469,7 @@ describe('Automations everywhere: selected attached summaries', () => {
     expect(discoveredHealthPages).toHaveLength(2);
     expect(discoveredHealthPages).toEqual(expect.arrayContaining(healthSources.map((sourceInstanceId, index) =>
       expect.objectContaining({ subjects: ['ready', 'healthy'].map(checkId => expect.objectContaining({
-        subject: expect.objectContaining({ kind: 'healthCheck', serverId: fixture.serverId, sourceInstanceId, checkId }),
+        subject: expect.objectContaining({ kind: 'healthCheck', serverId, sourceInstanceId, checkId }),
         source: index === 0 ? preferredHealthSource : healthSourceRefs[1],
       })) }))));
     // Withdrawal changes discovery at the next read; it never exposes the old row.

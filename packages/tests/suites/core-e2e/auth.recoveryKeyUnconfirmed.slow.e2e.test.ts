@@ -25,7 +25,7 @@ it('starts Sessions on a computer whose recovery-key sign-in could not confirm i
   });
   try {
     const account = await fixture.createAccount('recovery-key-owner');
-    const vendor = await createIsolatedFakeClaudeControlShim({ testDir: run.testDir('agent'), captureEnvironmentKeys: [] });
+    const vendor = await createIsolatedFakeClaudeControlShim({ testDir: run.testDir('agent'), captureEnvironmentKeys: [], logFullStdin: false });
     const homeDir = run.testDir('computer');
     // This computer knows the Home by its own address and reaches it through the observer.
     const throughObserver = { HAPPIER_PUBLIC_SERVER_URL: fixture.server.baseUrl, HAPPIER_SERVER_URL: fixture.actionServerApiUrl };

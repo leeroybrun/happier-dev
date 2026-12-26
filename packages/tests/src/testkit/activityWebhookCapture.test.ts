@@ -32,7 +32,9 @@ describe('activityWebhookCapture', () => {
     try {
       await expect(server.nextPayload(50)).rejects.toThrow('Timed out waiting for webhook payload');
 
+      expect(server.pendingPayloadCount()).toBe(0);
       await postReadyPayload(server.url, 'session-after-timeout');
+      expect(server.pendingPayloadCount()).toBe(1);
 
       await expect(server.nextPayload(1_000)).resolves.toMatchObject({
         payload: {
@@ -41,6 +43,7 @@ describe('activityWebhookCapture', () => {
           },
         },
       });
+      expect(server.pendingPayloadCount()).toBe(0);
     } finally {
       await server.stop();
     }

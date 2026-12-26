@@ -206,8 +206,10 @@ describe('TS.F.spawnMatrix: creation entry × defaults context', () => {
     if (actor.pat) return actor.pat;
     const { account } = actor;
     const tokenId = randomUUID();
+    const accountId = readAccountIdFromToken(account.credentials.token);
+    if (!accountId) throw new Error('Matrix account token has no Account id');
     const label = await prepareCliPrivateLabel({ endpoint: fixture.server.baseUrl, token: account.credentials.token,
-      accountId: readAccountIdFromToken(account.credentials.token), accountMode: 'e2ee',
+      accountId, accountMode: 'e2ee',
       recipientCensusPath: '/v1/account/private-labels/recipient-census',
       binding: { entity: 'account_api_token', field: 'label', id: tokenId }, value: 'Matrix PAT' });
     const token = await account.executeAsPerson('account.apiTokens.create', { tokenId, label, grant: API_TOKEN_FULL_GRANT_V1 });

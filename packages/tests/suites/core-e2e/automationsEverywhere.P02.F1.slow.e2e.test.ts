@@ -88,8 +88,8 @@ describe('Automations everywhere: after commit', () => {
       expect(read.ok, JSON.stringify(read)).toBe(true);
       if (!read.ok) throw new Error(read.errorCode);
       const { request } = ApprovalRequestGetResultV1Schema.parse(read.result);
-      expect(request.executionOriginV1, 'ordinary approval retains its admitted Session Machine')
-        .toMatchObject({ machineId: machine.target.machineId });
+      expect(request, 'ordinary approval retains its admitted Session Machine')
+        .toMatchObject({ executionOriginV1: { machineId: machine.target.machineId } });
       const decision = await actor.executeAsPerson('approval.request.decide', { artifactId, decision: 'approve' });
       expect(decision, JSON.stringify(decision)).toMatchObject({ ok: true });
       return decision;

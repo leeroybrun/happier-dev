@@ -386,7 +386,7 @@ export function assertMountedTargetedContributionProjection(params: Readonly<{
   if (parsed.data.status === 'unavailable') {
     throw new Error(`targeted_projection_unavailable:${parsed.data.code}`);
   }
-  if (parsed.data.status === 'sourceDeclarations') {
+  if (parsed.data.status === 'sourceDeclarations' || parsed.data.status === 'sourceDeclarationsUnchanged') {
     throw new Error('targeted_projection_source_declarations_only');
   }
 

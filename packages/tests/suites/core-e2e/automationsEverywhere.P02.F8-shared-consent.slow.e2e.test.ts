@@ -10,7 +10,7 @@ import type { MachineAccessGrantSetInputV1 } from '@happier-dev/protocol/machine
 import { WorkflowDefinitionCreateResultV1Schema, WorkflowDefinitionEditResultV1Schema, WorkflowRunListResultV1Schema,
   WorkflowRunGetResultV1Schema, WorkflowInvocationListResultV1Schema } from '@happier-dev/protocol/workflows/actionsV1';
 import { ActionApprovalRequestCreatedResultSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
-import { SESSION_PERMISSION_MODE_SET_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { SESSION_MESSAGE_SEND_ACTION_ID_V1, SESSION_PERMISSION_MODE_SET_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { ActionPolicyOutputSchemas } from '@happier-dev/protocol/actions/actionPolicyActionFamily';
 import { ApprovalQueueListResultV1Schema, ApprovalRequestGetResultV1Schema } from '@happier-dev/protocol/approvals/approvalRequestPublicRead';
 import { ActionAutomationIndexV1Schema, AUTOMATION_ACTION_INDEX_HTTP_PATH_V1 } from '@happier-dev/protocol/automations/automationActionTriggerV1';
@@ -31,10 +31,12 @@ import { roleInstructionsFromTextV1 } from '@happier-dev/protocol/prompts/roles/
 import { buildBackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { formatQualifiedPluginActionId } from '@happier-dev/protocol/plugins/actions/qualifiedActionId';
 import { sealAutomationTriggerDefinitionStoredEnvelopeV1 } from '@happier-dev/protocol/automations/automationTriggerDefinitionStoredContent';
+import { AutomationTriggerIdSchema } from '@happier-dev/protocol/automations/automationTriggerIdentity';
 import { automationSubjectKeyV1 } from '@happier-dev/protocol/automations/automationSubjectV1';
 import { ProjectSourcesReadOutputV1Schema } from '@happier-dev/protocol/projects/sources/projectSourceV1';
-import { DeploymentActionOutputSchemasV1 } from '@happier-dev/protocol/deployments/deploymentActionsV1';
+import { DeploymentActionOutputSchemasV1, DeploymentEnvironmentCreateResultV1Schema } from '@happier-dev/protocol/deployments/deploymentActionsV1';
 import { readAccountIdFromToken } from '../../../../apps/cli/src/cloud/decodeJwtPayload';
+import { resolveCliAccountScopedCryptoMaterial } from '../../../../apps/cli/src/auth/accountScopedCryptoMaterial';
 import { prepareCliPrivateLabel } from '../../../../apps/cli/src/api/privateLabels';
 import { getAutomationDefinition } from '../../../../apps/cli/src/api/automations';
 import { runWithServerHttpBaseUrl } from '../../../../apps/cli/src/api/client/serverHttpBaseUrl';
@@ -85,7 +87,7 @@ describe('AE.P02.F8-shared-consent', () => {
       ...buildAccountStoredContentCompatibilityHttpHeadersV1(CURRENT_ACCOUNT_STORED_CONTENT_COMPATIBILITY_DECLARATION) };
     const subject = { kind: 'machine' as const, ...machine.target, machineId: randomUUID() };
     for (const scoped of [true, false]) {
-      const triggerId = randomUUID();
+      const triggerId = AutomationTriggerIdSchema.parse(randomUUID());
       const trigger = { kind: 'action' as const, phase: 'after' as const, actionIds: ['machines.command.run'],
         ...(scoped ? { subject } : {}) };
       const envelope = sealAutomationTriggerDefinitionStoredEnvelopeV1({ mode: 'e2ee',
@@ -121,8 +123,10 @@ describe('AE.P02.F8-shared-consent', () => {
     const teamId = TeamSummaryV1Schema.parse(teamResult.result).id;
     expect(await author.executeAsPerson('teams.members.add', { v: 1, teamId, role: 'admin', historyAccess: 'from_membership',
       accountId: readAccountIdFromToken(actor.credentials.token) })).toMatchObject({ ok: true });
+    const actorId = readAccountIdFromToken(actor.credentials.token);
+    if (!actorId) throw new Error('Environment manager has no Account id');
     const machineGrant = await author.executeAsPerson('machines.access.grant.set', { ...machine.target,
-      principal: { kind: 'account', accountId: readAccountIdFromToken(actor.credentials.token) }, level: 'admin' } satisfies MachineAccessGrantSetInputV1);
+      principal: { kind: 'account', accountId: actorId }, level: 'admin' } satisfies MachineAccessGrantSetInputV1);
     expect(machineGrant, JSON.stringify(machineGrant)).toMatchObject({ ok: true, result: { kind: 'saved' } });
     const sourceOwnerMachineGrant = await author.executeAsPerson('machines.access.grant.set', { ...machine.target,
       principal: { kind: 'team', teamId }, level: 'view' } satisfies MachineAccessGrantSetInputV1);
@@ -143,7 +147,7 @@ describe('AE.P02.F8-shared-consent', () => {
     });
     expect(environmentResult.ok, JSON.stringify(environmentResult)).toBe(true);
     if (!environmentResult.ok) throw new Error(environmentResult.errorCode);
-    const environment = DeploymentActionOutputSchemasV1['deployments.environments.create'].parse(environmentResult.result);
+    const environment = DeploymentEnvironmentCreateResultV1Schema.parse(environmentResult.result);
     if (!environment.ok) throw new Error(environment.error);
     const workflowResult = await author.executeAsPerson('workflow.definition.create', { definitionId: randomUUID(),
       metadata: { title: 'Shared Environment review' }, definition: { version: 1,
@@ -270,7 +274,7 @@ describe('AE.P02.F8-shared-consent', () => {
     const settings = await fetchJson<unknown>(`${fixture.server.baseUrl}/v2/account/settings`, { headers: purposeHeaders });
     expect(settings.status).toBe(200);
     const { version } = AccountSettingsV2GetResponseSchema.parse(settings.data);
-    const material = actor.credentials.encryption;
+    const material = resolveCliAccountScopedCryptoMaterial(actor.credentials);
     if (!material) throw new Error('F8 actor requires Account encryption material');
     const purposes = await fetchJson<unknown>(`${fixture.server.baseUrl}${CONNECTED_ACCOUNT_CATALOG_ROWS_ROUTE_V1}/purposes`, {
       method: 'POST', headers: purposeHeaders, body: JSON.stringify({
@@ -471,7 +475,7 @@ describe('AE.P02.F8-shared-consent', () => {
       subject: { kind: 'account', accountId: readAccountIdFromToken(author.credentials.token) },
       accessLevel: 'edit', canApprovePermissions: true })).toMatchObject({ ok: true });
     const botPrompt = `DAEMON_RUNTIME_CONTINUITY_HOLD_${randomUUID()}`;
-    expect(await author.executeAsPerson('session.send', { sessionId: { serverId: fixture.serverId, sessionId: session.sessionId },
+    expect(await author.executeAsPerson(SESSION_MESSAGE_SEND_ACTION_ID_V1, { sessionId: session.sessionId,
       message: botPrompt, reply: 'none' })).toMatchObject({ ok: true });
     let botInvocationId: string | undefined;
     await waitFor(async () => {
@@ -528,7 +532,8 @@ describe('AE.P02.F8-shared-consent', () => {
         requesterAccountId: readAccountIdFromToken(author.credentials.token),
         executionAccountId: readAccountIdFromToken(actor.credentials.token),
       } });
-      expect(pendingRequester.automaticChecks?.consents.filter(row => row.automationId === shared.set.automationId
+      const checks = 'automaticChecks' in pendingRequester ? pendingRequester.automaticChecks : undefined;
+      expect(checks?.consents.filter(row => row.automationId === shared.set.automationId
         && row.triggerId === shared.triggerId && row.decision === 'pending') ?? []).toEqual([]);
       if (consent !== 'current') {
         expect(await author.executeAsPerson('approval.request.decide', { artifactId: botApprovalId, decision: 'approve', triggerConsent: {
@@ -581,8 +586,10 @@ describe('AE.P02.F8-shared-consent', () => {
       decidingCaller)).toMatchObject({ ok: false, errorCode: 'present_user_required' });
     expect(await consentRows()).toEqual([]);
     const tokenId = randomUUID();
+    const actorAccountId = readAccountIdFromToken(actor.credentials.token);
+    if (!actorAccountId) throw new Error('F8 actor token lacks an Account id');
     const label = await prepareCliPrivateLabel({ endpoint: fixture.server.baseUrl, token: actor.credentials.token,
-      accountId: readAccountIdFromToken(actor.credentials.token), accountMode: 'e2ee',
+      accountId: actorAccountId, accountMode: 'e2ee',
       recipientCensusPath: '/v1/account/private-labels/recipient-census',
       binding: { entity: 'account_api_token', field: 'label', id: tokenId }, value: 'Consent refusal fixture' });
     const tokenResult = await actor.executeAsPerson('account.apiTokens.create', { tokenId, label, grant: API_TOKEN_FULL_GRANT_V1 });

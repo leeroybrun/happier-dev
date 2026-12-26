@@ -255,13 +255,14 @@ describe('core e2e: machine installation identity replacement', () => {
         const identity = MachineInstallationIdentityV1Schema.parse(JSON.parse(
           await readFile(join(homeDir, 'installation-identity.json'), 'utf8')));
         const api = await ApiClient.create(credentials);
+        const contentPublicKeyFingerprint = computeContentPublicKeyFingerprint(credentials.encryption.publicKey);
         await runWithServerHttpBaseUrl(fixture!.server.baseUrl, () => api.getOrCreateMachine({
           machineId,
           metadata: { host: 'registration-winner', platform: process.platform,
             happyCliVersion: 'composed-fixture', homeDir, happyHomeDir: homeDir },
           registrationIdentity: buildInstallationProofForMachine({ identity, machineId,
             token: credentials.token,
-            contentPublicKeyFingerprint: computeContentPublicKeyFingerprint(credentials.encryption.publicKey) }),
+            contentPublicKeyFingerprint }),
         }));
         const published = await fetchJson<{ machine: unknown }>(`${fixture!.server.baseUrl}/v1/machines/${machineId}`, {
           headers: { Authorization: `Bearer ${account.auth.token}` },

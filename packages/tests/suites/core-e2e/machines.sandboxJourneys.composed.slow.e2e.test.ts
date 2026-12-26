@@ -412,7 +412,7 @@ it('MACH-J3 reuses a shared-kept guest after rename and never borrows the interm
 /** The public CLI Action executor owns signing/admission; approval is settled
  * through the person's real UI executor, never by a test dispatcher. */
 async function publicAction(id: ActionId, input: unknown) {
-  let execution = await account.execute(id, input);
+  const execution = await account.execute(id, input);
   const approval = execution.ok ? ActionApprovalRequestCreatedResultSchema.safeParse(execution.result) : null;
   if (approval?.success) {
     await action('approval.request.decide', { artifactId: approval.data.artifactId, decision: 'approve' });
@@ -420,7 +420,7 @@ async function publicAction(id: ActionId, input: unknown) {
     if (!outputSchema) throw new Error('Approval read has no canonical output schema');
     const stored = outputSchema.parse(await action('approval.request.get', { artifactId: approval.data.artifactId }));
     if (!stored || typeof stored !== 'object' || !('request' in stored)) throw new Error('Approval settlement missing');
-    execution = ApprovalRequestPublicSettlementSchema.parse(stored.request).execution;
+    return ApprovalRequestPublicSettlementSchema.parse(stored.request).execution;
   }
   return execution;
 }
@@ -645,7 +645,7 @@ it('J6 uses the unattended Workflow Sandbox default when the saved trigger has n
     { runId: run.id, includeContent: true })).invocationDetails?.find(row => row.progress.blockKind === 'step');
   const execution = invocation?.progress.execution;
   if (execution?.kind !== 'session' && execution?.kind !== 'session_ready') {
-    const cause = invocation?.progress.failureCause;
+    const cause = invocation?.progress.reason?.failureCause;
     throw new Error(`Workflow Session did not start: ${JSON.stringify({
       runState: settled.run.state,
       runErrorCode: settled.run.errorCode,

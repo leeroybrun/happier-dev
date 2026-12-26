@@ -161,7 +161,7 @@ export async function runSessionFoldersShipJourney({
   console.log('Mounted visible sidebar labels', visible.split('\n').slice(0, 30).join(' | '));
   const snapshot = await fetchSessionOrganizationSnapshot({ baseUrl: homeUrl, token: recovery.token });
   console.log('Snapshot folder identity and ancestry', JSON.stringify((snapshot.folders ?? []).map(
-    (folder: { folderId: string; parentFolderId?: string }) => ({ id: folder.folderId, parent: folder.parentFolderId }))));
+    folder => ({ id: folder.folderId, parent: folder.parentFolderId }))));
   assert.equal(before.folders.length, 0);
   assert.equal(snapshot.folders.find((folder) => folder.folderId === legacyNestedId)?.parentFolderId, legacyRootId);
   const legacyHeader = (id: string) => page.getByTestId(`session-folder-header-${id}`).filter({ visible: true }).first();

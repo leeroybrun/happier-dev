@@ -94,7 +94,7 @@ it('starts an encrypted guest\'s Session on a shared computer with a model of th
     const saved = await fetchJson<unknown>(`${fixture.server.baseUrl}/v4/connect/qualified/credential`, {
       method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(QualifiedConnectedAccountCredentialMutationV4Schema.parse({ ref, authenticationModeId: 'oauth',
-        content: sealQualifiedConnectedAccountContentEnvelope({ writePolicy: admitAccountWritePolicy({ mode, accountScopedWriteV2At }),
+        content: sealQualifiedConnectedAccountContentEnvelope({ writePolicy: admitAccountWritePolicy({ mode, accountScopedWriteV2At: accountScopedWriteV2At ?? null }),
           kind: 'credential', accountMode: mode, material, randomBytes, payload: projectQualifiedConnectedAccountCredentialPlaintextV1({ ref,
             authenticationModeId: 'oauth', payload: { v: 1, values: { accessToken: key, refreshToken: `refresh-${randomUUID()}`,
               idToken: `id-${randomUUID()}`, expiresAtMs: String(Date.now() + 86_400_000), providerAccountId: ref.accountId } }, metadata, now: Date.now() }) }),

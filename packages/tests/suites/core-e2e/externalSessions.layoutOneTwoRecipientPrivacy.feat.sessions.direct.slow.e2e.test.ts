@@ -820,9 +820,9 @@ describe('core e2e: External Sessions layout-1 two-recipient privacy', () => {
       progress: expectedProgress,
       presentation: expectedPresentation,
     });
-    let ownerDetail: JsonRecord | null = null;
+    const converged: { ownerDetail?: JsonRecord } = {};
     await waitFor(async () => {
-      ownerDetail = await fetchSessionDetailRaw({
+      const ownerDetail = await fetchSessionDetailRaw({
         baseUrl: server!.baseUrl,
         token: scenario.owner.token,
         sessionId: scenario.sessionId,
@@ -832,13 +832,16 @@ describe('core e2e: External Sessions layout-1 two-recipient privacy', () => {
         ownerDetail,
         `${mode} owner detail`,
       );
-      return JSON.stringify(
+      const matches = JSON.stringify(
         shared[EXTERNAL_SESSION_OPERATION_PRESENTATION_METADATA_KEY],
       ) === JSON.stringify(expectedPresentation);
+      if (matches) converged.ownerDetail = ownerDetail;
+      return matches;
     }, {
       timeoutMs: 30_000,
       context: `${mode} operation tuple publication`,
     });
+    const { ownerDetail } = converged;
     if (!ownerDetail) throw new Error('Expected converged owner detail');
 
     const ownerShared = assertExactSharedPresentation({

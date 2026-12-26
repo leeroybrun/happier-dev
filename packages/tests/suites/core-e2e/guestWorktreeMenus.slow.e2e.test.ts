@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { act, ModalProvider, projectSetupStorage, renderScreen } from '@happier-tests/ui-action-client';
+import { ModalProvider, projectSetupStorage, renderScreen } from '@happier-tests/ui-action-client';
 import { createScmCapabilities, type ScmWorkingSnapshot } from '@happier-dev/protocol/scm';
 import React from 'react';
 import { SCM_WORKTREE_REMOVE_ACTION_ID_V1 } from '@happier-dev/protocol/actions/scmActionIdsV1';
@@ -130,7 +130,7 @@ it('removes worktrees from the App for the custodian and an encrypted Full guest
                                         checkFailure();
                                         return show.mock.calls.length === 2 && Boolean(screen.findHostByTestId(approveRemoval));
                                     }, { timeoutMs: 30_000, failFast: true, context: `${label} ${branch} question about uncommitted changes` });
-                                    expect(JSON.stringify(screen.tree.toJSON())).toContain('Uncommitted changes that are lost: 1.');
+                                    expect(screen.getTextContent()).toContain('Uncommitted changes that are lost: 1.');
                                     expect(await readFile(uncommitted, 'utf8')).toBe('not committed');
                                     await screen.pressByTestIdAsync(approveRemoval);
                                 }
@@ -157,7 +157,7 @@ it('removes worktrees from the App for the custodian and an encrypted Full guest
                                 }, { timeoutMs: 30_000, failFast: true, context: `${label} ${branch} worktree removed` });
                                 expect(show).toHaveBeenCalledTimes(expectReview || uncommitted ? 2 : 1);
                             } finally {
-                                await act(async () => { screen.tree.unmount(); });
+                                await screen.unmount();
                             }
                         };
                         const checkout = join(machine.workspaceDir, `${label}-tracked`);

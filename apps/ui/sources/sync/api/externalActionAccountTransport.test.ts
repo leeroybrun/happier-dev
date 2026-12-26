@@ -782,7 +782,7 @@ describe('captured Account Action response decoding', () => {
         let accessClass: 'restricted' | 'full' = 'restricted';
         const noticeWrites: unknown[] = [];
         retirePresentationNotice();
-        onTestFinished(retirePresentationNotice);
+        onTestFinished(() => retirePresentationNotice());
         homes.answer(serverId, 'POST /v1/kv', { select: body => {
             noticeWrites.push(body);
             return { body: { success: true, results: [{ key: requesterMachineNoticeKey(machineId), version: 0 }] } };
@@ -1611,7 +1611,7 @@ describe('captured Account Action response decoding', () => {
         const { getBundledAgentDeclaration } = await import('@/agents/catalog/catalog');
         const codex = getBundledAgentDeclaration('codex')!;
         homes.answer(serverId, 'GET /v1/account/entity-rows/connected-accounts/purposes', { body: { status: 'present', revision: 1,
-            content: sealConnectedAccountCatalogContentV1({ mode: 'plain', material: null, record: { key: 'purposes', value: { v: 1, bindings: [{
+            content: sealConnectedAccountCatalogContentV1({ mode: 'plain', material: null, writePolicy: admitAccountWritePolicy({ mode: 'plain' }), record: { key: 'purposes', value: { v: 1, bindings: [{
                 target: { kind: 'account', account: { service: ownCodex.service, accountId: 'own-account' } },
                 purpose: { consumer: codex.identity, purpose: codex.connectedAccounts![0]!.purpose } }] } } }) } });
         await expect(run('saved-default')).resolves.toMatchObject({ ok: true, result: { sessionId } });
@@ -2269,7 +2269,7 @@ describe('captured Account Action response decoding', () => {
         const dataEncryptionKey = encodeBase64('sealedByOther' in scenario
             ? sealEncryptedDataKeyEnvelopeV1({ suite: 'other', purpose: 'review', dataKey: discussionKey, kem: installationXWingFixture(installation.secretKey).kem, randomBytes: getRandomBytes,
                 recipientPublicKey: (await createXWingDraft11Recipient(deriveAccountXWingSeedV1(contentRoot))).publicKey })
-            : sealOwnResourceDataKeyEnvelopeV1({ purpose: 'keyPurpose' in scenario ? scenario.keyPurpose : 'review', contentRoot, dataKey: discussionKey, randomBytes: getRandomBytes }));
+            : sealOwnResourceDataKeyEnvelopeV1({ purpose: scenario.keyPurpose ?? 'review', contentRoot, dataKey: discussionKey, randomBytes: getRandomBytes }));
         const opened = 'discussion' in scenario ? scenario.discussion : { dataKey: discussionKey, dataEncryptionKey,
             artifact: { rawHeader: 'header' in scenario ? scenario.header : { kind: 'review.v1', v: 1, reviewId: discussionId, title: 'Review' } } };
         const openDiscussion = vi.spyOn(captured, 'openArtifactForCarriedAsk').mockResolvedValue(opened as never);
@@ -2614,6 +2614,7 @@ describe('captured Account Action response decoding', () => {
         // Two of this person's rules: one about starting Sessions, one about something else.
         const { sealAutomationTriggerDefinitionStoredEnvelopeV1 } = await import('@happier-dev/protocol/automations/automationTriggerDefinitionStoredContent');
         const { AUTOMATION_ACTION_INDEX_HTTP_PATH_V1 } = await import('@happier-dev/protocol/automations/automationActionTriggerV1');
+        const { AutomationTriggerIdSchema } = await import('@happier-dev/protocol/automations/automationTriggerIdentity');
         const rule = (triggerId: string, ruleActionId: string) => ({ kind: 'action' as const, phase: 'before' as const, mode: 'notify' as const,
             actionIds: [ruleActionId], filter: { v: 1 as const, all: [{ op: 'eq' as const, field: '/machineId', value: `private ${triggerId}` }] } });
         const ruleRow = (triggerId: string, ruleActionId: string) => ({ automationId: 'own-rules', triggerId, triggerRevision: 4,
@@ -2621,7 +2622,7 @@ describe('captured Account Action response decoding', () => {
             ownDefinitionEnvelope: sealAutomationTriggerDefinitionStoredEnvelopeV1({ mode: 'e2ee', randomBytes: getRandomBytes,
                 writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: 1 }),
                 material: { type: 'contentRoot', contentRoot: deriveAccountContentRootV2(secret) },
-                binding: { v: 1, automationId: 'own-rules', triggerId, triggerRevision: 4, triggerKind: 'action' }, definition: rule(triggerId, ruleActionId) }) });
+                binding: { v: 1, automationId: 'own-rules', triggerId: AutomationTriggerIdSchema.parse(triggerId), triggerRevision: 4, triggerKind: 'action' }, definition: rule(triggerId, ruleActionId) }) });
         homes.answer(serverId, AUTOMATION_ACTION_INDEX_HTTP_PATH_V1, { body: { v: 1, rows: [
             ruleRow('before-session', 'session.spawn_new'), ruleRow('before-archive', 'session.archive')] } });
         const requesterDisclosure = { custodianAccountId: custodian.accountId, effectiveAccessClass: 'full' as const };
@@ -4682,13 +4683,13 @@ describe("a Sync link of an encrypted person on another person's computer", () =
             const { executionAuthorization } = ExternalActionExecutionAuthorizationRequestV1Schema.parse(body);
             const box = openExternalActionRequesterAccountContextV1({ ...app.opening, authorization: executionAuthorization!, purpose: { kind: 'external_action' } });
             seen.push({ folders: box?.workspaceSyncRows?.workspaceRefs.map(value => value.id), link: box?.workspaceSyncRows?.relationship,
-                key: box?.credentials.encryption, accountLinks: app.readLinks().length });
+                hasEncryptionKey: box != null && 'encryption' in box.credentials, accountLinks: app.readLinks().length });
             const refusal = projectExternalActionHttpError('credential_scope_denied');
             return { status: refusal.statusCode, body: refusal.payload };
         } });
         expect(await app.execute({ v: 1, sourceWorkspaceRefId: 'source', targetMachineId: 'machine-1', targetPath: '/target',
             mode: 'keep_both_in_sync', contentPolicy: policy, destinationIntent: 'use_existing' })).toMatchObject({ ok: false, errorCode: 'credential_scope_denied' });
-        expect(seen).toEqual([{ folders: ['source', 'target'], link: undefined, key: undefined, accountLinks: 2 }]);
+        expect(seen).toEqual([{ folders: ['source', 'target'], link: undefined, hasEncryptionKey: false, accountLinks: 2 }]);
         expect(app.readLinks()).toEqual(['private-link']);
     });
 

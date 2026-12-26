@@ -108,9 +108,9 @@ describe('AE.P02 retained CLI credential', () => {
       expect(original.ok, JSON.stringify(original)).toBe(true);
       if (!original.ok) throw new Error(original.errorCode);
       const pending = ActionApprovalRequestCreatedResultSchema.parse(original.result);
-      expect((await readApproval(pending.artifactId)).automaticChecks).toMatchObject({
+      expect(await readApproval(pending.artifactId)).toMatchObject({ automaticChecks: {
         selected: [expect.objectContaining({ automationId: saved.set.automationId, triggerId: saved.triggerId })], runs: [],
-      });
+      } });
       expect(await actor.executeAsPerson('approval.request.decide', { artifactId: pending.artifactId, decision: 'approve' }))
         .toMatchObject({ ok: true });
       await waitFor(async () => (await readApproval(pending.artifactId)).status === 'failed',

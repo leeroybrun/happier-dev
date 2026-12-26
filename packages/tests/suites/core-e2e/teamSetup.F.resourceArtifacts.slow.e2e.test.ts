@@ -174,7 +174,7 @@ describe('Team setup F: Artifact resource discovery', () => {
       promptStack: [{ id: 'selected-document', ref: { kind: 'doc', artifactId: documentId }, enabled: true, placement: 'system_append' }],
     }));
     expect(launched.type).toBe('success');
-    if (launched.type !== 'success') throw new Error(`Resource use refused (${launched.code})`);
+    if (launched.type !== 'success') throw new Error(`Resource use refused (${'code' in launched ? launched.code : launched.type})`);
     expect(await member.readSessionMetadata(launched.sessionId)).toMatchObject({ work: { promptStack: [expect.objectContaining({
       ref: expect.objectContaining({ artifactId: documentId }),
     })] } });

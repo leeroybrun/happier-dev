@@ -43,7 +43,7 @@ it('observes public child correspondence after a valid Session startup exceeds t
 });
 
 it('fails immediately when public invocation history refuses the child read', async () => {
-  const execute = async (): Promise<ActionExecuteResult> => ({ ok: false, errorCode: 'storage_unavailable' });
+  const execute = async (): Promise<ActionExecuteResult> => ({ ok: false, errorCode: 'storage_unavailable', error: 'History is unavailable' });
   await expect(waitForWorkflowChildSession(async () => await readWorkflowChildSession({
     execute, serverBaseUrl: 'http://localhost', token: 'fixture-token', runId: 'run', blockId: 'diagnose',
   }) !== null, 'Refused public child')).rejects.toThrow('storage_unavailable');

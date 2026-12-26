@@ -366,11 +366,13 @@ async function exerciseManagedDatabase(provider: (typeof providers)[number], mod
         expect(person).toMatchObject({ ok: true, result: selected });
 
         if (!requesterVendor) throw new Error('F4 native Session vendor fixture is missing');
+        const nativeFixture = fixture;
+        const readAction = { action: { pluginId: DATABASE_PLUGIN_ID_V1, localId: databaseActionLocalIdV1(DATABASE_STATEMENT_RUN_ACTION_ID_V1) }, input };
         const ownerSession = await fixture.assertKnownGoodSessionControl(account, machine);
         try {
           await setDefaultPermissionMode(account, ownerSession.sessionId);
-          const runRead = () => fixture.executeSessionMcpAction(account,
-            { ...ownerSession, logPath: requesterVendor.logPath }, DATABASE_STATEMENT_RUN_ACTION_ID_V1, input);
+          const runRead = () => nativeFixture.executeSessionMcpAction(account,
+            { ...ownerSession, logPath: requesterVendor.logPath }, ACTION_INVOKE_ACTION_ID_V1, readAction);
           const setAgentAccess = async (dataAgentAccess: 'none' | 'read') => {
             const current = DeploymentEnvironmentGetResultV1Schema.parse(await invoke('deployments.environments.get', address));
             if (!current.ok) throw new Error(`Managed role policy read refused (${current.error})`);
@@ -406,8 +408,8 @@ async function exerciseManagedDatabase(provider: (typeof providers)[number], mod
             await setDefaultPermissionMode(requester, sessionId);
             observeSessionReads = true;
             const providerRequests = boundary.entries().length;
-            const refused = await fixture.executeSessionMcpAction(requester, { sessionId, logPath: requesterVendor.logPath },
-              DATABASE_STATEMENT_RUN_ACTION_ID_V1, input);
+            const refused = await nativeFixture.executeSessionMcpAction(requester, { sessionId, logPath: requesterVendor.logPath },
+              ACTION_INVOKE_ACTION_ID_V1, readAction);
             expect(refused, requester.name).toMatchObject({ ok: false, errorCode: 'credential_scope_denied' });
             expect(sessionReadAdmissions, requester.name).toContainEqual({ sessionId, target, statusCode: 403 });
             expect(boundary.entries().slice(providerRequests).some(request => request.path.endsWith('/endpoints'))).toBe(false);
@@ -502,7 +504,7 @@ async function exerciseManagedDatabase(provider: (typeof providers)[number], mod
         };
         const after = await armAfter(link.targetLinkId);
         const neighborAfter = await armAfter(randomUUID());
-        const serverBaseUrl = fixture.server.baseUrl;
+        const { server: { baseUrl: serverBaseUrl }, serverId } = fixture;
         const runs = async (automationId: string) => {
           const response = await fetchJson<unknown>(`${serverBaseUrl}/v3/automations/${encodeURIComponent(automationId)}/runs`, {
             headers: { Authorization: `Bearer ${account.credentials.token}`,
@@ -570,7 +572,7 @@ async function exerciseManagedDatabase(provider: (typeof providers)[number], mod
           const arm = async (targetLinkId: string) => {
             const setup = await account.execute('action.invoke', { action: { pluginId: DATABASE_PLUGIN_ID_V1, localId: DATABASE_FINDING_SETUP_LOCAL_ID },
               input: { v: 1, sourceScope: machine.target,
-                subject: projectAutomationDatabaseFindingSubjectV1(fixture.serverId, { ...target, targetLinkId }) } },
+                subject: projectAutomationDatabaseFindingSubjectV1(serverId, { ...target, targetLinkId }) } },
             { externalActionTarget: { kind: 'machine', machineId: machine.target.machineId } });
             if (!setup.ok) throw new Error(`Plan 85 source setup refused (${setup.errorCode})`);
             const source = PluginEventAutomationSetupResultV1Schema.parse(setup.result);

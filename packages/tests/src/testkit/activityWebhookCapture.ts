@@ -14,6 +14,7 @@ export type CapturedActivityWebhookRequest = Readonly<{
 export type StartedActivityWebhookCaptureServer = Readonly<{
   url: string;
   stop: () => Promise<void>;
+  pendingPayloadCount: () => number;
   nextPayload: (timeoutMs?: number) => Promise<CapturedActivityWebhookRequest>;
 }>;
 
@@ -61,6 +62,7 @@ export async function startActivityWebhookCaptureServer(): Promise<StartedActivi
       server.close();
       await once(server, 'close');
     },
+    pendingPayloadCount: () => payloadQueue.length,
     nextPayload: async (timeoutMs = 30_000) => {
       if (payloadQueue.length > 0) {
         return payloadQueue.shift()!;

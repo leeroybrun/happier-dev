@@ -136,7 +136,7 @@ it('launches the exact qualified Direct offer and presents incompatibility for a
     primaryTeamId: team.id, agentTarget, permissionMode: 'read-only',
     terminal: { mode: 'plain' }, connectedServices: { v: 2, bindingsByServiceId: {} } };
   const selectedTeamRef = { source: 'team_resource', resourceId: resource.id, teamId: team.id,
-    expectedResourceRevision: resource.revision, deliveryMode, agentTargetKey, modelId };
+    expectedResourceRevision: resource.revision, deliveryMode, agentTargetKey, modelId } satisfies Extract<SessionModelSelectionV2['ref'], { source: 'team_resource' }>;
   const selectModel = (ref: Extract<SessionModelSelectionV2['ref'], { source: 'team_resource' }>): SessionModelSelectionV2 =>
     ({ v: 2, updatedAt: Date.now(), ref });
   const registry = readCurrentContributionRegistry();
@@ -173,7 +173,8 @@ it('launches the exact qualified Direct offer and presents incompatibility for a
   });
   if (!started.ok) {
     const details = SessionSpawnNewActionResultV1Schema.safeParse(started.details);
-    const code = details.success && details.data.type === 'error' ? details.data.providerError?.code : undefined;
+    const code = details.success && details.data.type === 'error' && 'providerError' in details.data
+      ? details.data.providerError?.code : undefined;
     throw new Error(`Team Session launch refused: ${code ?? started.errorCode}`);
   }
   const launched = SessionSpawnNewActionResultV1Schema.parse(started.result);
@@ -198,11 +199,13 @@ it('launches the exact qualified Direct offer and presents incompatibility for a
   if (refusedResult.ok) throw new Error('Incompatible Direct offer launched a Session');
   const failure = SessionSpawnNewActionResultV1Schema.parse(refusedResult.details);
   if (failure.type !== 'error') throw new Error(`Incompatible Direct offer returned ${failure.type}`);
-  const launchError = failure.launchError;
+  const launchError = 'launchError' in failure ? failure.launchError : undefined;
   const failureCause = launchError?.failureCause;
-  const providerCode = failure.providerError?.code ?? failureCause?.providerErrorCode
+  const providerCode = ('providerError' in failure ? failure.providerError?.code : undefined) ?? failureCause?.providerErrorCode
     ?? failureCause?.actionCause?.errorCode ?? launchError?.code;
-  expect(providerCode, `Launch refused as ${failure.code} / ${launchError?.code ?? 'no launch cause'} / ${failureCause?.actionCause?.nativeErrorReason ?? 'no native cause'}`)
+  const actionCause = failureCause?.actionCause;
+  const nativeReason = actionCause && 'nativeErrorReason' in actionCause ? actionCause.nativeErrorReason : undefined;
+  expect(providerCode, `Launch refused as ${failure.code} / ${launchError?.code ?? 'no launch cause'} / ${nativeReason ?? 'no native cause'}`)
     .toBe('provider_incompatible_with_agent');
   const { message, incompatibilityTitle } = presentUiProviderSpawnFailure(failure);
   expect(message).toContain(incompatibilityTitle);

@@ -137,7 +137,7 @@ it('uses an encrypted guest’s Capture choices and saved databases in a Session
     readStoredApproval: Awaited<ReturnType<typeof connectUiPersonActionClient>>['readStoredApproval'];
   }>;
   const inGuestApp = async (run: (app: GuestApp) => Promise<void>, session = fullSession,
-    action = { pluginId: PLUGIN_MANIFEST.id, localId: statusLocalId }) => {
+    action: Parameters<typeof invokeResult>[1] = { pluginId: PLUGIN_MANIFEST.id, localId: statusLocalId }) => {
     const ui = await connectUiPersonActionClient({ serverUrl: fixture.actionServerApiUrl, addressAnchorUrl: fixture.server.baseUrl,
       accountSecret: guest.auth.accountSigningSeed, withRequesterMachineNoticeRuntime: true,
       presentedMachineAction: { action, target: { serverIdentityId: fixture.serverId, machineId: machine.target.machineId } } });

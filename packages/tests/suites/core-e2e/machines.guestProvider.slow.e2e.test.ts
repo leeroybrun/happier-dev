@@ -136,10 +136,11 @@ it.each(['plain', 'encrypted'] as const)('uses a guest\'s own Provider on a comp
   const agentWithProvider = async (baseUrl: string, ...exceptInvocationIds: string[]) => {
     const address = sha256(new URL(baseUrl).href);
     const invocation = await waitForFakeClaudeInvocation(vendor.logPath, candidate => candidate.mode === 'sdk'
-      && !exceptInvocationIds.includes(candidate.invocationId) && JSON.stringify(candidate).includes(address));
+      && typeof candidate.invocationId === 'string' && !exceptInvocationIds.includes(candidate.invocationId) && JSON.stringify(candidate).includes(address));
+    if (!invocation.invocationId) throw new Error('Provider invocation has no id');
     expect(invocation.argv).toContain(MODEL_ID);
     expect(JSON.stringify(invocation).split(sha256(key))).toHaveLength(2);
-    return invocation;
+    return { ...invocation, invocationId: invocation.invocationId };
   };
   const send = async (execute: Person['executeAsPerson'], sessionId: string, message: string) =>
     expect(await settle(execute('session.message.send', { sessionId, message, reply: 'none' }), message)).toMatchObject({ status: 'accepted' });

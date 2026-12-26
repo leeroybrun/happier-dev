@@ -180,7 +180,9 @@ async function replay() {
                 size: 'full',
             });
             const added = await cli(['actions', 'invoke', addAction, '--input-json', JSON.stringify(input), '--yes', '--json']);
-            assert(added.ok, `Signed widget add refused: ${added.error?.code ?? 'unknown'}`);
+            const error = added.error;
+            const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
+            assert(added.ok, `Signed widget add refused: ${code}`);
             const saved = WidgetInstanceActionOutputSchemasV1[addAction].parse(added.data);
             assert.deepEqual(saved.instance, input.instance);
             assert.equal(saved.ref.instanceId, input.instance.id);

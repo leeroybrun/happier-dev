@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { connectUiPersonActionClient, installPersonTransientConfirmationBoundary } from '@happier-tests/ui-action-client';
+import type { ActionExecutorContext } from '@happier-dev/protocol/actions/executor/types';
 import { WORKFLOW_DEFINITION_GET_ACTION_ID_V1, WORKFLOW_RUN_GET_ACTION_ID_V1, WORKFLOW_RUN_START_ACTION_ID_V1, type ActionId } from '@happier-dev/protocol/actions/actionIds';
 import { bindExternalActionExecutionAuthorizationHttpPathV1, externalActionExecutionAuthorizationRequestSchemaForActionV1 } from '@happier-dev/protocol/actions/externalActionApi';
 import { WorkflowDefinitionCreateResultV1Schema, WorkflowDefinitionGetResultV1Schema, WorkflowRunGetResultV1Schema, WorkflowRunListResultV1Schema, WorkflowRunStartResultV1Schema } from '@happier-dev/protocol/workflows/actionsV1';
@@ -137,9 +138,11 @@ it('MACH.J5 keeps a Can-use member Session acting as its member and refuses the 
     .toMatchObject({ ok: true, result: { kind: 'removed', effectiveAccess: 'none' } });
   expect(await member.execute('machines.agents.signIn.status', signInTarget)).toMatchObject({ ok: false });
   expect(await owner.execute('machines.agents.signIn.status', signInTarget)).toMatchObject({ ok: true });
-  const nativeSends = (await readFakeClaudeLogEvents(vendor.logPath)).filter(event =>
-    event.invocationId === invocationId && event.type === 'sdk_stdin'
-    && isSignedPrompt(event.userText ?? event.userTextPreview ?? ''));
+  const nativeSends = (await readFakeClaudeLogEvents(vendor.logPath)).filter(event => {
+    const text = event.userText ?? event.userTextPreview;
+    return event.invocationId === invocationId && event.type === 'sdk_stdin'
+      && typeof text === 'string' && isSignedPrompt(text);
+  });
   expect(nativeSends).toHaveLength(1);
   console.info(JSON.stringify({ journey: 'MACH.J5', runtimeMs: Math.round(performance.now() - startedAt), testDir }));
 });

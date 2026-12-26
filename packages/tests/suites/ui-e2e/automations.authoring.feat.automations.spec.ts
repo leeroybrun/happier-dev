@@ -63,6 +63,8 @@ import type { QualifiedPluginActionId } from '@happier-dev/protocol/plugins/acti
 import { claimTestHomeOwner } from '../../src/testkit/homeOwner';
 import { isTerminalAutomationRunStateV3 } from '@happier-dev/protocol/automations/automationRunStateV3';
 import { WorkflowEventsListOutputV1Schema } from '@happier-dev/protocol/actions/specs/workflowEvents';
+import { OpenProjectResultV1Schema } from '@happier-dev/protocol/projects/openProjectV1';
+import { automationSubjectKeyV1 } from '@happier-dev/protocol/automations/automationSubjectV1';
 import { PluginEventAutomationSetupResultV1Schema } from '@happier-dev/protocol/automations/automationEventSetupResultV1';
 import { DEPLOYMENT_RECEIPT_EVENT_REFS_V1 } from '@happier-dev/protocol/deployments/deploymentReceiptEventsV1';
 
@@ -850,9 +852,10 @@ test.describe('ui e2e: automations authoring', () => {
             await expect(confirmDeploy).toBeVisible({ timeout: 30_000 });
             await confirmDeploy.click();
         }
+        const approvalServerId = serverId;
         async function openApproval(artifactId: string) {
             await gotoDomContentLoadedWithRetries(page,
-                `${context.uiBaseUrl}/inbox/approvals/${encodeURIComponent(artifactId)}?serverId=${encodeURIComponent(serverId)}&happier_hmr=0`, 180_000);
+                `${context.uiBaseUrl}/inbox/approvals/${encodeURIComponent(artifactId)}?serverId=${encodeURIComponent(approvalServerId)}&happier_hmr=0`, 180_000);
         }
         let resolveSeed: () => void = () => {};
         let seedReleased = false;
@@ -939,7 +942,7 @@ test.describe('ui e2e: automations authoring', () => {
             const ownerRefusal = await invokeP04Action(context, `f6-owner-refusal-${++invocationNumber}`,
                 DEPLOYMENT_DEPLOY_ACTION_ID_V1, { ...deployment, environmentId: randomUUID() });
             expect(ownerRefusal.ok).toBe(false);
-            expect(ownerRefusal.error?.code).not.toBe('action_failed');
+            expect(ownerRefusal).not.toMatchObject({ error: { code: 'action_failed' } });
             await failedCheck.remove();
 
             const overrideCheck = await attachCheck(7, 'ask');
@@ -1011,7 +1014,9 @@ test.describe('ui e2e: automations authoring', () => {
         const currentUi = await invokeP04Action(context, 'f2-current-ui', 'ui.current_context.read', {});
         expect(currentUi.ok).toBe(true);
         const reference = CurrentUiContextSnapshotV1Schema.parse(currentUi.data).entity?.reference;
-        if (!reference || typeof reference !== 'object' || Array.isArray(reference)) throw new Error('Expected the mounted Workflow reference');
+        if (!reference || typeof reference !== 'object' || !('scope' in reference) || !('draftId' in reference)) {
+            throw new Error('Expected the mounted Workflow reference');
+        }
         const address = WorkflowDraftAddressV1Schema.parse({ scope: reference.scope, draftId: reference.draftId });
         const mounted = async (label: string) => {
             const read = await invokeP04Action(context, label, 'workflow.authoring.draft.get', address);

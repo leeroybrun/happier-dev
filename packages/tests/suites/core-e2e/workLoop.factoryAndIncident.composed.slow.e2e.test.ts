@@ -52,8 +52,10 @@ it('leaves a claimed incident in review at PR open and completes only at the exa
   const originalUndiciFetch = undici.fetch;
   const isProvider = (input: unknown) => new URL(typeof input === 'object' && input !== null && 'url' in input
     ? String(input.url) : String(input)).hostname === 'api.github.com';
-  globalThis.fetch = (input, init) => originalFetch(input, isProvider(input)
-    ? ({ ...init, dispatcher } satisfies RequestInit & { dispatcher: typeof dispatcher }) : init);
+  globalThis.fetch = (input, init) => {
+    const nodeOptions = { ...init, dispatcher };
+    return originalFetch(input, isProvider(input) ? nodeOptions : init);
+  };
   undici.fetch = (input, init) => originalUndiciFetch(input, isProvider(input) ? { ...init, dispatcher } : init);
   let home: Awaited<ReturnType<typeof startTeamSetupFFixture>> | undefined;
   let database: Awaited<ReturnType<typeof startDatabaseWorkbenchPostgres>> | undefined;

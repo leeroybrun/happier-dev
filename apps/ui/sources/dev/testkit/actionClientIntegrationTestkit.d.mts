@@ -300,6 +300,7 @@ export function connectUiActionClient(params: Readonly<{
         Promise<Readonly<{ type: string; errorCode?: string; errorMessage?: string }>>;
     openSession(sessionId: string): Promise<Readonly<{ text(): string; close(): void; issue(): unknown; readAgain(): Promise<void>; readOlder(): Promise<void>;
         status(): Promise<Readonly<{ state: string; stop: boolean; active: boolean; presence: unknown; latestTurnStatus: unknown; followEnded: string | null }>>;
+        questions(): Promise<import('@happier-dev/session-core/pending').SessionPendingRequest[]>;
         openFile(name: string): Promise<string | null>;
         ask(method: string, input: Readonly<Record<string, unknown>>): Promise<unknown> }>>;
     createPrivateSavedSecret(input: Readonly<{ name: string; kind: 'password' | 'token'; value: string }>): Promise<
@@ -441,7 +442,11 @@ export function createFrontDoorActionExecute(): ProjectSetupActionExecute;
 export function readProjectSourcesCatalog(lifetime: ProjectSetupScopeLifetime, execute: ProjectSetupActionExecute): Readonly<{
     read(search: string, selectedId?: string): Readonly<{load(): Promise<void>; getSnapshot(): unknown}>;
 }>;
-export const projectSetupStorage: Readonly<{getState(): Readonly<{profileScope?: ProjectSetupScope | null}>}>;
+export const projectSetupStorage: Readonly<{getState(): Readonly<{
+    profileScope?: ProjectSetupScope | null;
+    applySessions: import('../../sync/store/domains/sessions.js').SessionsDomain['applySessions'];
+    applyMachines: import('../../sync/store/domains/machines.js').MachinesDomain['applyMachines'];
+}>}>;
 export const ModalProvider: import('react').ComponentType<import('react').PropsWithChildren>;
 export const ProjectSourcesScreen: import('react').ComponentType<Readonly<{setupLink?: boolean}>>;
 export const ProjectOpenScreen: import('react').ComponentType<Readonly<{routeParams?: Readonly<Record<string, string>>}>>;

@@ -48,7 +48,7 @@ async function replay() {
     const checkout = join(root, 'checkout');
     const repository = `qa-store/fixture-${randomUUID().slice(0, 8)}`;
     const profilePath = '/v1/account/profile';
-    const env = { ...process.env, HAPPIER_SERVER_URL: home, HAPPIER_WEBAPP_URL: app, HAPPIER_E2E_PROVIDER_USE_CLI_SOURCE_ENTRYPOINT: '1' };
+    const env: NodeJS.ProcessEnv = { ...process.env, HAPPIER_SERVER_URL: home, HAPPIER_WEBAPP_URL: app, HAPPIER_E2E_PROVIDER_USE_CLI_SOURCE_ENTRYPOINT: '1' };
     delete env.HAPPIER_DAEMON_LIFECYCLE_SCOPE_ID;
     const record = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
         ? value as Record<string, unknown> : {};

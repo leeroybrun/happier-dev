@@ -30,6 +30,7 @@ it('reacquires the adopted projection after two Accounts and two Machines prewar
     const sections = ['actionsById', 'familiesById.subjectKinds'] as const;
     for (const currentPluginId of pluginIds) {
       const publicManifest = createExternalTicketPlugin(currentPluginId).manifest;
+      if (!publicManifest.contributes.actions) throw new Error('Ticket fixture declares no Actions');
       const manifest = createPluginManifestV2Fixture({ id: currentPluginId, entrypoints: undefined,
         contributes: { actions: publicManifest.contributes.actions.filter(action => ['close-ticket', 'list-tickets'].includes(action.id)),
           subjectKinds: publicManifest.contributes.subjectKinds } });
@@ -79,6 +80,7 @@ it('reacquires the adopted projection after two Accounts and two Machines prewar
       ...(!definitionCreated.ok ? { errorCode: definitionCreated.errorCode } : {}) })).toBe(true);
     const ownerId = readAccountIdFromToken(actor.credentials.token);
     const readerId = readAccountIdFromToken(reader.credentials.token);
+    if (!ownerId || !readerId) throw new Error('F7 fixture tokens lack Account ids');
     for (const [account, id] of [[actor, ownerId], [reader, readerId]] as const) {
       const named = await account.executeAsPerson('account.username.set', {
         username: `f7${id.replaceAll('-', '').slice(0, 12)}`,

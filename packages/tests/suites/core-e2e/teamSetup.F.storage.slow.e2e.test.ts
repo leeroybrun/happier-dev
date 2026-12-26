@@ -109,7 +109,7 @@ describe('Team setup F: project defaults persistence', () => {
       machineId: memberMachine.target.machineId, path: memberMachine.workspaceDir,
       modelSelectionIntentV2: { v: 2, ref: model },
     });
-    expect(memberControl.metadata.modelSelectionIntentV2?.ref).not.toEqual(model);
+    expect(memberControl.metadata.modelSelectionIntentV2).not.toMatchObject({ ref: model });
     const memberWrite = await member.executeReviewed('projects.sources.update', { ...selected,
       expectedRevision: initial.source.revision,
       patch: { sessionDefaults: { expectedRevision: 'absent', defaults: null } } });
@@ -243,7 +243,7 @@ describe('Team setup F: project defaults persistence', () => {
     const inherited = await admin.readSessionMetadata(sessionId);
     expect(inherited).toMatchObject({ machineId: machine.target.machineId, path: machine.workspaceDir,
       modelSelectionIntentV2: { v: 2, ref: model } });
-    expect(control.metadata.modelSelectionIntentV2?.ref).not.toEqual(model);
+    expect(control.metadata.modelSelectionIntentV2).not.toMatchObject({ ref: model });
 
     const sent = await admin.execute('session.message.send', { sessionId, message: 'Verify the selected Project model.' });
     expect(sent).toMatchObject({ ok: true, result: { status: 'accepted' } });

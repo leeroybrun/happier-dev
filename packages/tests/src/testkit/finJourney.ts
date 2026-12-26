@@ -120,7 +120,7 @@ export async function startFinJourneyFixture(params: Readonly<{
             if (!login.ok) throw new Error(`FIN recovery pairing refused: ${JSON.stringify(login.error)}`);
             return login.data;
           },
-          observeProducerStatus: path => requestProxy?.entries().filter(entry => entry.method === 'POST' && entry.path === path).at(-1)?.statusCode,
+          observeProducerStatus: path => requestProxy?.entries().filter(entry => entry.method === 'POST' && entry.path === path).at(-1)?.statusCode ?? undefined,
         });
       })();
       const daemon = await startTestDaemon({ testDir: directory, happyHomeDir: homeDir,

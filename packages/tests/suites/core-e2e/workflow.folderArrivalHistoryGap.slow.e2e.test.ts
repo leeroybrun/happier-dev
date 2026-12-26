@@ -118,7 +118,7 @@ it.each([1, 2])('retains one dated Home History gap for %i offline files across 
       if (!value) throw new Error('The owning Account could not open its persisted checkpoint');
       const candidate = Object.entries(value.values).find(([key, entry]) => key.startsWith('folder-arrival:v1:')
         && !('deleted' in entry) && typeof entry.value === 'object' && entry.value !== null
-        && !Array.isArray(entry.value) && entry.value.directoryPath === directory);
+        && 'directoryPath' in entry.value && entry.value.directoryPath === directory);
       if (!candidate || 'deleted' in candidate[1]) return null;
       const payload = z.object({ directoryPath: z.string(), files: z.record(z.string(), z.unknown()) }).passthrough().parse(candidate[1].value);
       return { key: candidate[0], version: candidate[1].version, value: payload };

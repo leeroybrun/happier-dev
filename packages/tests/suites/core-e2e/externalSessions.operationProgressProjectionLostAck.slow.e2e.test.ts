@@ -193,7 +193,7 @@ describe('core e2e: External Sessions operation projection lost acknowledgement'
     const isOperationPresentationPatch = (request: RecordedHttpProxyRequest): boolean => {
       if (!isExactSessionMetadataPatch(request, sessionId) || !request.body?.complete) return false;
       const tuple = SessionMetadataTuplePatchV1Schema.safeParse(JSON.parse(request.body.text));
-      if (!tuple.success || !tuple.data.sharedMetadata) return false;
+      if (!tuple.success || !('sharedMetadata' in tuple.data) || !tuple.data.sharedMetadata) return false;
       const metadata = decryptLegacyBase64(tuple.data.sharedMetadata.ciphertext, secret);
       if (!metadata || typeof metadata !== 'object') return false;
       const presentation = ExternalSessionOperationSharedPresentationV1Schema.safeParse(

@@ -3,7 +3,8 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { connect, type AddressInfo, type Socket } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -44,7 +45,7 @@ test.runIf(canRun).each([
   const gateway = 'managed-cli-account-gateway-' + suffix;
   const cliHome = file('home');
   const containers = new Set<string>();
-  const tunnels = new Set<Socket>();
+  const tunnels = new Set<Duplex>();
   let connectCount = 0;
   let home: Awaited<ReturnType<typeof startServerLight>> | undefined;
   let proxy: ReturnType<typeof createServer> | undefined;

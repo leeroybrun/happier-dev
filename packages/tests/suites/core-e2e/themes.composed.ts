@@ -138,7 +138,7 @@ beforeEach(async context => {
 }, 0);
 
 afterEach(async () => {
-    try { await ui?.close(); } finally {
+    try { await closeCurrentUi(); } finally {
         ui = undefined;
         await daemon?.stop();
         daemon = undefined;
@@ -874,11 +874,15 @@ export async function runF6() {
     try {
         await runPluginThemeLifecycle();
     } finally {
-        try { await ui?.close(); } finally {
+        try { await closeCurrentUi(); } finally {
             ui = undefined;
             if (descriptor) Object.defineProperty(Platform, 'OS', descriptor);
         }
     }
+}
+
+async function closeCurrentUi() {
+    await ui?.close();
 }
 
 async function runPluginThemeLifecycle() {

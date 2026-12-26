@@ -146,9 +146,10 @@ describe('core e2e: runner-owned Agent runtime survives daemon A to B to C', () 
       port: daemonA.state.httpPort, path: '/restart', controlToken: daemonA.state.controlToken,
     });
     expect(restart).toMatchObject({ status: 202, data: { status: 'restarting' } });
-    let successor = await readDaemonState(daemonHomeDir);
+    const restartingHomeDir = daemonHomeDir;
+    let successor = await readDaemonState(restartingHomeDir);
     await waitFor(async () => {
-      successor = await readDaemonState(daemonHomeDir);
+      successor = await readDaemonState(restartingHomeDir);
       return successor !== null && successor.pid !== daemonA!.state.pid && successor.machineControlReady === true;
     }, { timeoutMs: 120_000, context: 'self-restart successor owns the daemon state and machine control' });
     if (!successor) throw new Error('Self-restart successor did not publish daemon state');

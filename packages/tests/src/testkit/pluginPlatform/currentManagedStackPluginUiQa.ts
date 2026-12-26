@@ -24,6 +24,7 @@ import {
   applyTrustedLocalPluginFixture,
   reloadTrustedLocalPluginFixture,
   uninstallTrustedLocalPluginFixture,
+  type DaemonPluginPostJson,
 } from '../externalSessionLiveLifecycleFixture';
 import {
   decideAuthenticatedPluginInstallReview,
@@ -70,14 +71,6 @@ const CURRENT_SOURCE_NATIVE_PUBLIC_FIXTURE_ROOT = join(
 const execFileAsync = promisify(execFile);
 
 type JsonRecord = Record<string, unknown>;
-
-type DaemonPluginPostJson = (params: Readonly<{
-  port: number;
-  path: string;
-  body: Readonly<Record<string, unknown>>;
-  timeoutMs: number;
-  controlToken?: string | null;
-}>) => Promise<Readonly<{ status: number; data: unknown }>>;
 
 export type CurrentManagedStackPluginUiContext = Readonly<{
   runtimeJsonPath: string;

@@ -151,6 +151,7 @@ http.server.HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_fo
   if (selectedPlacement.status !== 'ready') throw new Error('Selected Service placement unavailable');
 
   const selection = { kind: 'manifest' as const, name: 'web' };
+  if (workspace.kind === 'managed') throw new Error('Expected the machine-attached Source Workspace');
   const targetId = createProjectServiceDeclarationTargetIdV1({ serverId: workspace.serverId,
     machineId: workspace.machineId, id: workspace.workspaceId }, selection);
   const discovery = LocalServiceLauncherSnapshotV1Schema.parse(await action('localServices.launcher.snapshot', {

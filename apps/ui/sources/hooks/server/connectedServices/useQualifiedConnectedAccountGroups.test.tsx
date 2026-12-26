@@ -18,7 +18,7 @@ import { ConnectedServiceAuthGroupPolicyV2Schema } from '@happier-dev/protocol/c
 import { encodeQualifiedConnectedAccountV4StructuredQueryValue } from '@happier-dev/protocol/connect/qualifiedConnectedAccountsV4QueryCodec';
 import { QualifiedConnectedAccountServiceRefSchema, QualifiedConnectedAccountGroupRefSchema } from '@happier-dev/protocol/connect/qualifiedConnectedAccountsV4';
 import { buildQualifiedConnectedAccountGroupMutationRequestV4 } from '@happier-dev/protocol/connect/qualifiedConnectedAccountGroupRequestsV4';
-import { QualifiedConnectedAccountGroupMemberAddV4Schema, QualifiedConnectedAccountGroupMemberMutationV4Schema, type QualifiedConnectedAccountGroupV4 } from '@happier-dev/protocol/connect/qualifiedConnectedAccountsV4';
+import { QualifiedConnectedAccountGroupMemberAddV4Schema, type QualifiedConnectedAccountGroupV4 } from '@happier-dev/protocol/connect/qualifiedConnectedAccountsV4';
 import { setRuntimeFetch, resetRuntimeFetch } from '@/utils/system/runtimeFetch';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
 import type { AuthCredentials } from '@/auth/storage/tokenStorage';
@@ -332,10 +332,11 @@ describe('useQualifiedConnectedAccountGroups', () => {
             return { body: { group: created } };
         } });
         fixture.home.answer(fixture.serverId, 'POST /v4/connect/qualified/group/members', { select: input => {
-            const mutation = QualifiedConnectedAccountGroupMemberMutationV4Schema.parse(input);
+            const mutation = QualifiedConnectedAccountGroupMemberAddV4Schema.parse(input);
+            if (!('connectedAccountId' in mutation)) throw new Error('Expected to add an owned account');
             const current = fixture.groups().find(group => group.ref.groupId === mutation.group.groupId)!;
             expect(mutation.expectedGeneration).toBe(current.generation);
-            const next = { ...current, generation: current.generation + 1, members: [...current.members, {
+            const next: PoolWire = { ...current, generation: current.generation + 1, members: [...current.members, {
                 v: 1 as const, connectedAccountId: mutation.connectedAccountId, priority: mutation.priority ?? 100,
                 enabled: true, state: {}, createdAt: 0, updatedAt: 0,
             }] };
@@ -348,12 +349,12 @@ describe('useQualifiedConnectedAccountGroups', () => {
             expect(current).not.toBeNull();
             for (const accountId of ['account-a', 'account-b']) {
                 current = await draft.addMember({ group: current!, account: { service, accountId } });
-                expect(fixture.groups().find(group => group.ref.groupId === created.ref.groupId)?.members.map(member => member.connectedAccountId))
+                expect(fixture.groups().find(group => group.ref.groupId === created.ref.groupId)?.members.map(member => 'connectedAccountId' in member ? member.connectedAccountId : undefined))
                     .toContain(accountId);
                 expect(current, `acknowledged ${accountId}`).not.toBeNull();
             }
         });
-        expect(fixture.groups().find(group => group.ref.groupId === created.ref.groupId)?.members.map(member => member.connectedAccountId))
+        expect(fixture.groups().find(group => group.ref.groupId === created.ref.groupId)?.members.map(member => 'connectedAccountId' in member ? member.connectedAccountId : undefined))
             .toEqual(['account-a', 'account-b']);
         expect(hook.getCurrent().groups.find(group => group.ref.groupId === created.ref.groupId)?.revision.generation).toBe(3);
         await hook.unmount();

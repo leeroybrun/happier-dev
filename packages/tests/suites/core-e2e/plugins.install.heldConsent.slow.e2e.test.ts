@@ -112,7 +112,7 @@ it('answers real held plugin installs through the Action and runs Allow in the r
   });
   expect(grant, JSON.stringify(grant)).toMatchObject({ ok: true, result: { kind: 'saved' } });
   const { metadata } = await home.assertKnownGoodSessionControl(installer, machine);
-  if (!metadata.path) throw new Error('The created Session has no Project directory');
+  if (typeof metadata.path !== 'string' || !metadata.path) throw new Error('The created Session has no Project directory');
   const project = { machineId, directory: metadata.path };
   const projectTarget = { kind: 'machine', machineId, project } as const;
 
@@ -173,14 +173,14 @@ it('answers real held plugin installs through the Action and runs Allow in the r
     });
     expect(result, JSON.stringify(result)).toMatchObject({ ok: true, result: { ok: true } });
     const receipt = await readApproval(artifactId);
-    expect(receipt.automaticChecks?.consents).toEqual([expect.objectContaining({ ...check, decision })]);
+    expect(receipt).toMatchObject({ automaticChecks: { consents: [expect.objectContaining({ ...check, decision })] } });
     return receipt;
   };
 
   const skipped = await decide(await invoke('install-skip', actionTarget), 'skip');
-  expect(skipped.automaticChecks).toMatchObject({ phase: 'passed', runs: [],
+  expect(skipped).toMatchObject({ automaticChecks: { phase: 'passed', runs: [],
     notices: [expect.objectContaining({ ...check, code: 'action_automation_skipped', reason: 'consentSkipped' })],
-  });
+  } });
 
   const approvedId = await invoke('install-allow', projectTarget);
   await decide(approvedId, 'allow');
@@ -212,7 +212,7 @@ it('answers real held plugin installs through the Action and runs Allow in the r
   expect(WorkflowRunGetResultV1Schema.parse(detail.result).acceptedContext).toMatchObject({
     machineId, workspaceTarget: { project },
   });
-  expect((await readApproval(approvedId)).automaticChecks).toMatchObject({
-    runs: [expect.objectContaining({ runId: runs[0]!.id })],
+  expect(await readApproval(approvedId)).toMatchObject({
+    automaticChecks: { runs: [expect.objectContaining({ runId: runs[0]!.id })] },
   });
 });

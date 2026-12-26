@@ -35,7 +35,7 @@ export async function connectEncryptedClaudeAccount(baseUrl: string, person: Per
   const material = resolveCliAccountScopedCryptoMaterial(person.credentials);
   if (!material) throw new Error('An encrypted Account seals its accounts');
   const content = sealQualifiedConnectedAccountContentEnvelope({ kind: 'credential', accountMode: 'e2ee', material,
-    writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At }), randomBytes,
+    writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: accountScopedWriteV2At ?? null }), randomBytes,
     payload: projectQualifiedConnectedAccountCredentialPlaintextV1({ ref, authenticationModeId: 'api-key',
       payload: { v: 1, values: { token: key } }, metadata, now: Date.now() }) });
   const saved = await fetchJson<unknown>(`${baseUrl}/v4/connect/qualified/credential`, { method: 'POST',
