@@ -286,19 +286,17 @@ function isComposerPendingProjection(message: PendingMessage): boolean {
     return message.source === 'local_outbound' && !message.pendingOutboxScope && !message.pendingLaunch;
 }
 
-function takeComposerPendingProjectionId(
+function findComposerPendingProjection(
     sessionId: string,
     localId: string,
     recipient: PendingMessage['recipient'],
-    occupiedProjectionIds: Set<string>,
-): string | undefined {
-    const composer = storage.getState().sessionPending[sessionId]?.messages.find((message) =>
+    outboxScope: ServerAccountScope,
+): PendingMessage | undefined {
+    return storage.getState().sessionPending[sessionId]?.messages.find((message) =>
         isComposerPendingProjection(message)
         && (message.localId ?? message.id) === localId
-        && isPendingMessageForRecipient(message, recipient));
-    if (composer) occupiedProjectionIds.delete(composer.id);
-    // Upsert replaces the composer row in the same store write.
-    return composer?.id;
+        && isPendingMessageForRecipient(message, recipient)
+        && (!message.accountActor || areServerAccountScopesEqual(message.accountActor, outboxScope)));
 }
 
 function findCanonicalPendingProjection(
@@ -2825,9 +2823,15 @@ async function enqueuePendingMessageV2Owned(params: {
         ? findPendingOutboxProjection(sessionId, localId, outboxScope)
         : null;
     let createdLocalProjection = false;
-    if (isActiveScope() && !authoritativeServerProjection && !existingScopedOutboxProjection) {
+    const composerProjection = !authoritativeServerProjection && !existingScopedOutboxProjection
+        ? findComposerPendingProjection(sessionId, localId, recipient, outboxScope)
+        : undefined;
+    // A visitor has a Session composer without an active Home profile. The attributed
+    // composer row is replaced by the outbox row so only the enqueue receipt can accept it.
+    if (!authoritativeServerProjection && !existingScopedOutboxProjection && (composerProjection?.accountActor || isActiveScope())) {
+        const preferredProjectionId = composerProjection?.id;
         const occupiedProjectionIds = collectOccupiedPendingCollectionIds(sessionId);
-        const preferredProjectionId = takeComposerPendingProjectionId(sessionId, localId, recipient, occupiedProjectionIds);
+        if (preferredProjectionId) occupiedProjectionIds.delete(preferredProjectionId);
         const projection: PendingMessage | null = existingOutboxRow
             ? buildPendingOutboxProjection(existingOutboxRow, outboxScope, occupiedProjectionIds, preferredProjectionId)
             : rawRecord
@@ -3116,7 +3120,8 @@ export async function replayPersistedPendingOutboxForSession(
         }
         const projectionKey = pendingOutboxProjectionIdentityKey({ sessionId, localId: row.localId, outboxScope });
         if (existingProjectionKeys.has(projectionKey)) continue;
-        const preferredProjectionId = takeComposerPendingProjectionId(sessionId, row.localId, row.request.recipient, occupiedProjectionIds);
+        const preferredProjectionId = findComposerPendingProjection(sessionId, row.localId, row.request.recipient, outboxScope)?.id;
+        if (preferredProjectionId) occupiedProjectionIds.delete(preferredProjectionId);
         const projection = buildPendingOutboxProjection(row, outboxScope, occupiedProjectionIds, preferredProjectionId);
         storage.getState().upsertPendingMessage(sessionId, projection);
         occupiedProjectionIds.add(projection.id);

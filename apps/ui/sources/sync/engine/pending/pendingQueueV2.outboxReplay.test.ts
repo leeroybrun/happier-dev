@@ -24,7 +24,7 @@ import { parseDecryptedSessionMetadata } from '@/sync/domains/session/parsePlain
 import { normalizeSessionAccessProjection } from '@/sync/engine/sessions/normalizeSessionAccessProjection';
 import { readSessionLayout1OwnerMetadata } from '@/sync/engine/sessions/readSessionLayout1OwnerProjection';
 import { AccountDisplayProfileV1Schema } from '@happier-dev/protocol/account/accountDisplayProfileV1';
-import { buildLocalOutboundAccountActor } from '@/sync/domains/messages/outgoingUserMessage';
+import { buildLocalOutboundAccountActor, projectLocalOutboundUserMessage } from '@/sync/domains/messages/outgoingUserMessage';
 
 import { storage } from '@/sync/domains/state/storage';
 import { getPersistenceStorage } from '@/sync/domains/state/persistenceStorage';
@@ -92,6 +92,33 @@ describe('pendingQueueV2 requested-action replay', () => {
     expect(readVisualState()).toMatchObject({ kind: 'queued' });
     expect(readVisualState()).not.toHaveProperty('statusLabelKey');
     expect(await loadPendingOutboxForSession(sessionId, outboxScope)).toEqual([]);
+  });
+
+  it('keeps an unanswered visitor send visible as unconfirmed without a mounted Home profile', async () => {
+    await resetPendingQueueState();
+    const sessionId = 'pending-visitor-without-home-profile';
+    const localId = 'visitor-message';
+    const text = 'visitor input';
+    const session = buildSession({ sessionId, overrides: { serverId: outboxScope.serverId, encryptionMode: 'plain' } });
+    projectLocalOutboundUserMessage({
+      sessionId, localId, text, authorScope: outboxScope,
+      rawRecord: { role: 'user', content: { type: 'text', text } },
+    });
+
+    await expect(enqueuePendingMessageV2({
+      session, sessionId, localId, text, encryption: null, outboxScope, serverWireMode: 'pending_input_v1',
+      request: async () => Response.json({}),
+    })).resolves.toMatchObject({ accepted: false });
+
+    const rows = storage.getState().sessionPending[sessionId]?.messages ?? [];
+    expect(rows).toHaveLength(1);
+    expect(getPendingMessageVisualState(rows[0]!)).toMatchObject({
+      kind: 'send_unconfirmed',
+      statusLabelKey: 'session.pendingMessages.deliveryBlockedReasons.deliveryOutcomeUncertain',
+    });
+    expect(await loadPendingOutboxForSession(sessionId, outboxScope)).toEqual([
+      expect.objectContaining({ localId, operation: 'enqueue' }),
+    ]);
   });
 
   it.each(['external_handoff', 'blocked', 'discarded'] as const)(
