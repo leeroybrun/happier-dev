@@ -508,11 +508,11 @@ test('reload executor replaces a healthy daemon with the prepared source generat
   assert.deepEqual(launches[0].sourceRuntimeLaunchUpdate, sourceGeneration('gen-1'));
 });
 
-test('a watched source daemon replacement reclaims the previous bundle after the launch completes',
+test('a watched source daemon replacement keeps one predecessor and reclaims older bundles after the launch completes',
   { skip: process.platform !== 'linux' }, async (t) => {
     const fixture = await createTempFixture(t);
     const stackBaseDir = fixture.path('stacks/dev');
-    const [obsolete, successor] = await Promise.all(['old', 'new'].map(async (name, index) => {
+    const [obsolete, predecessor, successor] = await Promise.all(['older', 'old', 'new'].map(async (name, index) => {
       const cliDir = fixture.path('stacks/source-bundles', `runtime-${name}`);
       const entrypoint = join(cliDir, 'entry.mjs');
       const completion = join(cliDir, 'source-bundle.json');
@@ -533,13 +533,14 @@ test('a watched source daemon replacement reclaims the previous bundle after the
       prepareDevDaemonSourceRuntimeImpl: async () => ({ launch: successor, identity: 'new' }),
       pingDaemonImpl: async () => ({ ok: true }),
       startLocalDaemonWithAuthImpl: async () => {
-        assert.ok(existsSync(obsolete.entrypoint), 'the previous closure is available throughout launch');
+        assert.ok(existsSync(obsolete.entrypoint), 'the older closure is available throughout launch');
       },
       logger: quietLogger,
     });
     await executor.build();
     assert.deepEqual(await executor.restart(), { restarted: true, mode: 'overlap' });
     assert.ok(existsSync(successor.entrypoint));
+    assert.ok(existsSync(predecessor.entrypoint), 'one predecessor stays as the fallback');
     assert.equal(existsSync(obsolete.entrypoint), false);
   });
 

@@ -3,7 +3,7 @@ import { resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { collectTestFiles } from './collect_test_files.mjs';
-import { isUnitTestFile, resolveStackTestDirs } from './test_paths.mjs';
+import { isIntegrationTestFile, isUnitTestFile, resolveStackTestDirs } from './test_paths.mjs';
 
 export const STACK_UNIT_INCLUDE_SUFFIXES = ['.test.mjs'];
 export const STACK_UNIT_EXCLUDE_SUFFIXES = ['.integration.test.mjs', '.real.integration.test.mjs'];
@@ -57,40 +57,32 @@ function selectStackTestShard(testFiles, shard) {
   return shard ? testFiles.filter((_, index) => index % shard.total === shard.part - 1) : testFiles;
 }
 
-export async function collectStackUnitTestFiles(importMetaUrl, { collect = collectTestFiles, args = [], cwd = process.cwd() } = {}) {
+async function collectStackTestFiles({ importMetaUrl, args, cwd, collect, kind, isKind, collectAll }) {
   const { packageRoot, scriptsDir, testsDir } = resolveStackTestDirs(importMetaUrl);
-  const { files: selection, shard } = parseStackTestArgs(args);
+  const { files, shard } = parseStackTestArgs(args);
   let testFiles;
-  if (selection.length > 0) {
+  if (files.length > 0) {
     testFiles = [];
-    for (const file of selection) {
+    for (const file of files) {
       const path = resolve(cwd, file);
-      if (!isUnitTestFile(path) || ![scriptsDir, testsDir].some(dir => path.startsWith(`${resolve(dir)}${sep}`))
+      if (!isKind(path) || ![scriptsDir, testsDir].some(dir => path.startsWith(`${resolve(dir)}${sep}`))
         || !(await stat(path)).isFile()) {
-        throw new Error(`Not a Stack unit test file: ${file}`);
+        throw new Error(`Not a Stack ${kind} test file: ${file}`);
       }
       if (!testFiles.includes(path)) testFiles.push(path);
     }
   } else {
-    testFiles = await collectStackUnitTestFilesFromDirs({ scriptsDir, testsDir, collect });
+    testFiles = await collectAll({ scriptsDir, testsDir, collect });
   }
-  return {
-    packageRoot,
-    scriptsDir,
-    testsDir,
-    testFiles: selectStackTestShard(testFiles, shard),
-  };
+  return { packageRoot, scriptsDir, testsDir, testFiles: selectStackTestShard(testFiles, shard) };
 }
 
-export async function collectStackIntegrationTestFiles(importMetaUrl, { collect = collectTestFiles, args = [] } = {}) {
-  const { packageRoot, scriptsDir, testsDir } = resolveStackTestDirs(importMetaUrl);
-  const { files, shard } = parseStackTestArgs(args);
-  if (files.length > 0) throw new Error('Stack integration tests accept --shard=PART/TOTAL without file paths');
-  const testFiles = await collectStackIntegrationTestFilesFromDirs({ scriptsDir, testsDir, collect });
-  return {
-    packageRoot,
-    scriptsDir,
-    testsDir,
-    testFiles: selectStackTestShard(testFiles, shard),
-  };
+export function collectStackUnitTestFiles(importMetaUrl, { collect = collectTestFiles, args = [], cwd = process.cwd() } = {}) {
+  return collectStackTestFiles({ importMetaUrl, args, cwd, collect,
+    kind: 'unit', isKind: isUnitTestFile, collectAll: collectStackUnitTestFilesFromDirs });
+}
+
+export function collectStackIntegrationTestFiles(importMetaUrl, { collect = collectTestFiles, args = [], cwd = process.cwd() } = {}) {
+  return collectStackTestFiles({ importMetaUrl, args, cwd, collect,
+    kind: 'integration', isKind: isIntegrationTestFile, collectAll: collectStackIntegrationTestFilesFromDirs });
 }

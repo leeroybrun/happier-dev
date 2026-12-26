@@ -11,7 +11,7 @@ import {
   collectStackUnitTestFiles,
 } from './test_collection.mjs';
 
-test('explicit unit files select only existing unit files and never fall back to discovery', async (t) => {
+test('explicit files select only existing files of their kind and never fall back to discovery', async (t) => {
   const fixture = await createTempFixture(t);
   await mkdir(fixture.path('scripts'));
   await mkdir(fixture.path('tests'));
@@ -27,6 +27,9 @@ test('explicit unit files select only existing unit files and never fall back to
   for (const file of ['tests/missing.test.mjs', 'tests/flow.integration.test.mjs', 'outside.test.mjs', 'tests', '--unknown']) {
     await assert.rejects(collectStackUnitTestFiles(entry, { args: [file], cwd: fixture.root }), undefined, file);
   }
+  const named = await collectStackIntegrationTestFiles(entry, { args: ['tests/flow.integration.test.mjs'], cwd: fixture.root });
+  assert.deepEqual(named.testFiles, [fixture.path('tests/flow.integration.test.mjs')]);
+  await assert.rejects(collectStackIntegrationTestFiles(entry, { args: ['tests/second.test.mjs'], cwd: fixture.root }), /integration test file/);
   const full = await collectStackUnitTestFiles(entry);
   assert.deepEqual(full.testFiles, [fixture.path('scripts/first.test.mjs'), fixture.path('tests/second.test.mjs'), fixture.path('tests/unselected.test.mjs')]);
 });
