@@ -253,6 +253,8 @@ export async function registerTerminalEnrollmentMachine(
         ...(initialAdminAccess === undefined ? {} : { [MachineAdminAccessFieldV1.field]: initialAdminAccess }),
       },
       caller: 'auth.wait',
+      // Other computers send this one nothing until its key is confirmed, and its daemon starts only later.
+      publishInstallationKeySelfBinding: true,
       ...(managedEnrollment ? { managedEnrollment } : {}),
       ...(approvedRePairInstallation ? { approvedRePairInstallation } : {}),
     });

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readSessionHostHomeFeatures } from '@/features/sessionHostHomeFeatures';
 import { sealMachineInstallationKeySelfBindingV1, verifyMachineInstallationKeySelfBindingV1 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
-import { fetchAccountProfile } from './accountProfile';
 import { AccountRecipientKeyUnavailableError, requireAccountSealCurrentnessProofV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
 import { PairingContentRelinkRequiredError } from '@happier-dev/protocol/crypto/pairingProvisioning';
 import { computeContentPublicKeyFingerprint } from '@happier-dev/protocol/machines/identity/contentPublicKeyFingerprint';
@@ -2102,11 +2101,6 @@ export class ApiClient {
     const homeId = await this.readRegistrationHomeId(input.serverId, input.serverUrl, credential.token);
     if (!homeId) warnUnpublished('Home identity', 'machine_installation_key_binding_home_identity_unavailable');
     if (!homeId || !matchesServer()) return undefined;
-    const profile = await fetchAccountProfile({ token: credential.token, projection: 'self' }).catch(() => {
-      warnUnpublished('Account profile', 'machine_installation_key_binding_profile_unavailable');
-      return null;
-    });
-    if (profile?.id !== accountId || !matchesServer()) return undefined;
     const target = {
       homeId, accountId, machineId: input.machineId, installationId: input.registrationIdentity.installationId,
       installationPublicKey: decodeBase64(input.registrationIdentity.installationPublicKey, 'base64url'),

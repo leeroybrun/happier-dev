@@ -45,6 +45,7 @@ import { readRecipientMachineExecutorKeyPin } from './externalActionExecutionAut
 import { readPublishedMachineRow } from './machine/readPublishedMachineRow';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import { createEnvKeyScope } from '@/testkit/env/envScope';
+import { registerTerminalEnrollmentMachine } from '@/auth/persistTerminalEnrollmentCredential';
 import { ensureMachineRegistered } from '@/api/machine/ensureMachineRegistered';
 import { initializeBackendApiContext } from '@/agent/runtime/initializeBackendApiContext';
 import { projectSafeAuthError } from '@/cli/commands/auth/errorDiagnostic';
@@ -94,7 +95,9 @@ async function fixture(initialMode: 'plain' | 'e2ee' = 'e2ee') {
     modeReads++;
     return revoked ? reply.code(401).send({ error: 'unauthorized' }) : { mode, updatedAt: 1 };
   });
-  app.get('/v1/account/profile', async () => ({ id: accountId }));
+  let profileRefused = false;
+  app.get('/v1/account/profile', async (_request, reply) =>
+    profileRefused ? reply.code(403).send({ error: 'credential_scope_denied' }) : { id: accountId });
   app.get('/v1/machines/machine', async (_request, reply) => {
     afterMachine();
     return registered ? { machine: row } : reply.code(404).send({ error: 'not-found' });
@@ -167,6 +170,7 @@ async function fixture(initialMode: 'plain' | 'e2ee' = 'e2ee') {
     afterMachine(action: () => void) { afterMachine = action; },
     replacement(value: unknown) { machineReplacement = value; },
     markUnregistered() { registered = false; },
+    refuseProfile() { profileRefused = true; },
     registration: () => registrationBody,
     publish(value: Record<string, unknown>) { Object.assign(row, value); },
     answerFeatures(status: number, capabilities: Record<string, unknown> = {}) {
@@ -230,6 +234,21 @@ it.each([
   expect(verifyMachineInstallationKeySelfBindingV1({ binding, expected: differentRecipient, contentRoot })).toBe(false);
 });
 
+it('names a new computer\'s key when it signs in, before its daemon starts', async () => {
+  const f = await fixture();
+  await f.useHomeProfile();
+  // The sign-in of a computer that is being set up can register it and read little else.
+  f.refuseProfile();
+  f.markUnregistered();
+  const machineId = await registerTerminalEnrollmentMachine({ token: f.token, encryption: { type: 'legacy', secret: f.secret } }, f.serverBaseUrl,
+    undefined, undefined, { pairingMachineId: 'machine' });
+  const { installationId, installationPublicKey, installationXWingPublicKey, installationKeySelfBindingV1 } = f.registration() as Record<string, string>;
+  expect(verifyMachineInstallationKeySelfBindingV1({ binding: installationKeySelfBindingV1, contentRoot: deriveAccountContentRootV2(f.secret),
+    expected: { homeId: f.homeId, accountId: f.accountId, machineId, installationId: installationId!,
+      installationPublicKey: Buffer.from(installationPublicKey!, 'base64url'),
+      installationXWingPublicKey: Buffer.from(installationXWingPublicKey!, 'base64url') } })).toBe(true);
+});
+
 it('uses the admitted local root and its raw pin for fresh Full Machine registration before the Home switch', async () => {
   const f = await fixture();
   await f.useHomeProfile();
@@ -259,7 +278,7 @@ async function startAndReadPin(f: Awaited<ReturnType<typeof fixture>>, daemon: S
     ...(installationKeySelfBindingV1 ? { installationKeySelfBindingV1 } : {}) });
   const pin = await readRecipientMachineExecutorKeyPin({ credentials: sender, machineId: 'machine', serverHttpBaseUrl: f.serverBaseUrl,
     readRow: () => f.run(() => readPublishedMachineRow('machine', sender)), readHomeId: () => f.homeId });
-  return { pin, published: { machineId: 'machine', installationKeyFingerprint: computeMachineInstallationKeyFingerprintV1(publicKey) }, installationKeySelfBindingV1 };
+  return { pin, published: { machineId: 'machine', installationKeyFingerprint: computeMachineInstallationKeyFingerprintV1(publicKey), installationXWingPublicKey }, installationKeySelfBindingV1 };
 }
 
 it('accepts a 0.2 computer for sign-in hand-over once the person\'s own device gave it the Account key and it started again', async () => {
