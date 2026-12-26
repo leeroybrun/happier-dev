@@ -296,6 +296,7 @@ export async function openSession(
   text: string | null,
   stored?: Metadata,
   authorizeNewTurn?: Parameters<typeof createNativeAgentRuntimeSessionPlanFixture>[0]['authorizeNewTurn'],
+  homeSession?: CloudHomeSession,
 ): Promise<EngineConversation & {
   readMetadata(): Metadata | null;
   readRefusals(): readonly string[];
@@ -311,7 +312,7 @@ export async function openSession(
   const resume = stored ? readProviderSessionIdSessionState(stored).value : null;
   // After a change of Agent there is no conversation with the new vendor yet; the hand-over is stored instead.
   if (stored && !resume && !readReplaySeedV1FromMetadata(stored)) throw new Error('The vendor conversation was not stored with the Session');
-  const credentials = { token: `header.${Buffer.from(JSON.stringify({ sub: 'engine-account' })).toString('base64url')}.signature`, encryption: null };
+  const credentials = homeSession?.credentials ?? { token: `header.${Buffer.from(JSON.stringify({ sub: 'engine-account' })).toString('base64url')}.signature`, encryption: null };
   const rpc = new ServerBoundPermissionRpcHandlerManager('engine-session');
   const written: unknown[] = [];
   let receive: ((message: UserMessage) => void) | undefined;
@@ -339,7 +340,7 @@ export async function openSession(
     turnOpen = false;
     outcomes.push({ status, reason: status === 'failed' ? lastMessage : '' });
   };
-  const session = createMutableApiSessionClientFixture({ sessionId: 'engine-session',
+  const session = homeSession?.client ?? createMutableApiSessionClientFixture({ sessionId: 'engine-session',
     metadata: stored ?? applySessionConfigOptionOverridesToMetadata(createTestMetadata({ permissionMode: 'default', permissionModeUpdatedAt: 0,
       ...(engine.providerBinding ? { machineId: ENGINE_MACHINE_ID, [SESSION_PROVIDER_BINDING_METADATA_KEY_V1]: engine.providerBinding } : {}) }), options(engine)), overrides: { ownAccountId: readAccountIdFromToken(credentials.token), rpcHandlerManager: rpc as never,
       enqueueAgentMessageCommitted: writeAgentRow as never, enqueueUserTextMessageCommitted: write, enqueueSessionEventCommitted: write, enqueueSessionTurnMutation: writeTurn,
@@ -348,7 +349,7 @@ export async function openSession(
   const permissionHandler = createProviderEnforcedPermissionHandler({ session, logPrefix: '[engine test]',
     // This Session has no Role that could forbid writing.
     getWorkspaceWrites: () => undefined, getMcpToolContext: () => MCP_TOOLS, onAbortRequested: () => stopTurn?.() });
-  const readState = () => session.getAgentStateSnapshot() as AgentState;
+  const readState = () => session.getAgentStateSnapshot() ?? {};
   // Happier's own instructions have their own owner and tests; without them the vendor gets just the person's text.
   const resolveFreshSessionSystemPrompt = (async () => '') as unknown as SessionPromptPlanResolver;
   const configured = await readConfigured(engine);
@@ -369,7 +370,7 @@ export async function openSession(
     }),
   });
   const opened = await plan.config.createSessionRuntime({
-    directory: engine.cwd, metadata: {}, machineId: 'machine', session, transcriptSession: createCurrentSessionTranscriptPort(() => session as never), messageBuffer: {}, mcpServers: {},
+    directory: engine.cwd, metadata: {}, machineId: homeSession?.machineId ?? 'machine', session, transcriptSession: createCurrentSessionTranscriptPort(() => session as never), messageBuffer: {}, mcpServers: {},
     permissionHandler, getPermissionMode: () => 'default', setThinking: () => undefined, readCredentials: async () => credentials, memoryRecallGuidanceEnabled: false, resolveFreshSessionSystemPrompt,
   } as never);
   const operations = opened.operations as typeof opened.operations & HostSessionRuntimeHookRuntime;
@@ -387,7 +388,7 @@ export async function openSession(
   const stopIdentityEvents = operations.subscribeRuntimeEvents(identity.observeRuntimeEvent);
   const refused = new Map<string, string>();
   // Home's boundary: this Session keeps no waiting messages of its own, so an accepted one has only its effects to settle.
-  const accepted = createSessionProviderInputOutcomeBinding({ getTarget: () => ({ sessionId: session.sessionId,
+  const accepted = createSessionProviderInputOutcomeBinding({ getTarget: () => homeSession?.client ?? ({ sessionId: session.sessionId,
     hasPendingProviderInput: () => false, observeProviderInputSettlement: () => undefined }) });
   const queue = createPermissionModeQueueState({ session, agentTargetKey: agent.id, initialPermissionMode: 'default', inFlightSteer: {
     isTurnInFlight, supportsInFlightSteer: () => operations.supportsInFlightSteer?.() === true,
@@ -409,7 +410,7 @@ export async function openSession(
     accepted.observeProviderInputOutcome(outcome);
     if (outcome.type === 'input-custody-unknown') outcomes.push({ status: 'failed', reason: 'It is unknown whether the message arrived' });
   });
-  const restoreHttp = installEmptyProjectAccountRowsHttpBoundary();
+  const restoreHttp = homeSession ? () => undefined : installEmptyProjectAccountRowsHttpBoundary();
   const registry = await pluginReloadController.acquireRuntimeRegistry({
     resolveRuntimeRegistry: async () => resolveExecutablePluginRuntimeRegistry({ contributes: getResolvedContributionRegistry(), pluginIds: [] }),
   });

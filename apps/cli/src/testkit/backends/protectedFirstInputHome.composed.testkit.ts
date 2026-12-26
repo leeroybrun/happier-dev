@@ -542,6 +542,10 @@ export async function createProtectedFirstInputHomeHarness() {
                     await setRequestedAction(inputId, 'steer_now');
                     await publishPendingChanged();
                 },
+                async stopAndSendOwnerInput(inputId: string) {
+                    await setRequestedAction(inputId, 'send_now');
+                    await publishPendingChanged();
+                },
                 async enqueueOwnerAutomationInput(inputText: string) {
                     const inputId = randomUUID();
                     await enqueue(inputId, inputText, { automation: true });
