@@ -271,12 +271,12 @@ describe('existing deployment restart', () => {
   it('binds exact volume deletion confirmation to the teardown operand while preserving keep by omission', () => {
     const input = { serverId: 'home', environmentId: 'environment', reason: 'manual' };
     const schema = DeploymentActionInputSchemasV1['deployments.teardown'];
-    expect(schema.safeParse({ ...input, volumes: [{ name: 'app_data', disposition: 'delete', confirmation: 'app_data' },
-      { name: 'app_logs', disposition: 'keep' }] }).success).toBe(true);
-    expect(schema.safeParse({ ...input, volumes: [{ name: 'app_data', disposition: 'delete', confirmation: 'app' }] }).success).toBe(false);
-    expect(schema.safeParse({ ...input, volumes: [{ name: 'app_data', disposition: 'delete' }] }).success).toBe(false);
-    expect(schema.safeParse({ ...input, volumes: [{ name: 'app_data', disposition: 'keep' },
-      { name: 'app_data', disposition: 'delete', confirmation: 'app_data' }] }).success).toBe(false);
+    expect(schema.safeParse({ ...input, volumes: [{ machineId: 'machine-a', name: 'app_data', disposition: 'delete', confirmation: 'app_data' },
+      { machineId: 'machine-a', name: 'app_logs', disposition: 'keep' }] }).success).toBe(true);
+    expect(schema.safeParse({ ...input, volumes: [{ machineId: 'machine-a', name: 'app_data', disposition: 'delete', confirmation: 'app' }] }).success).toBe(false);
+    expect(schema.safeParse({ ...input, volumes: [{ machineId: 'machine-a', name: 'app_data', disposition: 'delete' }] }).success).toBe(false);
+    expect(schema.safeParse({ ...input, volumes: [{ machineId: 'machine-a', name: 'app_data', disposition: 'keep' },
+      { machineId: 'machine-a', name: 'app_data', disposition: 'delete', confirmation: 'app_data' }] }).success).toBe(false);
     expect(schema.safeParse(input).success).toBe(true);
     expect(schema.safeParse({ ...input, mode: 'preview' }).success).toBe(true);
   });

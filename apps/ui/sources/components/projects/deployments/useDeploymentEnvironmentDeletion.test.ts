@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { projectActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { computeCanonicalDomainSeparatedDigest } from '@happier-dev/protocol/crypto/canonicalDigest';
 import { createEmptyActionAutomationPortV1 } from '../../../../../../packages/protocol/src/actions/executor/actionAutomationAdmission.testkit';
 import { ACTION_OPERATION_RPC_METHODS_V2, type ActionOperationSnapshotV1 } from '@happier-dev/protocol/actions/operations/v1';
@@ -170,6 +171,7 @@ describe('Environment deletion client over the Action owner', () => {
         const f = await setup();
         const { ModalProvider } = await import('@/modal');
         const { showDeploymentDispositionSheet } = await import('./DeploymentDispositionSheet');
+        const targetLinkId = f.detail.targetLinks[0]!.targetLink.id;
         const reads: Array<string | undefined> = [];
         const controller = createDeploymentReadControllerV1({ scope: { ...f.lifetime.scope,
             projectSourceId: f.detail.environment.projectSourceId }, transport: {
@@ -181,7 +183,7 @@ describe('Environment deletion client over the Action owner', () => {
                 reads.push(query.cursor);
                 const hostname = query.cursor ? 'second.example.test' : 'tools.example.test';
                 return { ok: true, value: { items: [{ domain: { v: 1, id: hostname, environmentId: f.detail.environment.id,
-                    targetLinkId: 'target-a', revision: 1, state: 'active', contentArtifactId: `content-${hostname}`,
+                    targetLinkId, revision: 1, state: 'active', contentArtifactId: `content-${hostname}`,
                     contentHeaderVersion: 1, contentBodyVersion: 1, createdByAccountId: 'owner', createdAtMs: 1, updatedAtMs: 1 },
                     title: hostname, content: { hostname, target: { service: 'web', containerPort: 3000 },
                         healthCheck: { path: '/', expectStatus: 200 } } }], nextCursor: query.cursor ? null : 'second' } };
@@ -201,9 +203,9 @@ describe('Environment deletion client over the Action owner', () => {
         const screen = await renderScreen(React.createElement(ModalProvider));
         expect(reads).toEqual([]);
         await act(async () => { showDeploymentDispositionSheet({ subject: subject === 'environment'
-                ? { kind: 'environment' } : { kind: 'target', targetLinkId: 'target-a' }, name: 'IT Tools',
+                ? { kind: 'environment' } : { kind: 'target', targetLinkId }, name: 'IT Tools',
             machine: 'Server', running: true, canRemove: true, domains: { controller, environmentId: f.detail.environment.id },
-            run: () => hook.getCurrent().stopAndRemove(subject === 'target' ? 'target-a' : null),
+            run: () => hook.getCurrent().stopAndRemove(subject === 'target' ? targetLinkId : null),
             onApproval: () => { throw new Error('Already confirmed'); }, onDone: done }); });
         expect(reads).toEqual([]);
         await screen.pressByTestIdAsync('project-deployments.disposition.choice:remove');
@@ -617,7 +619,7 @@ describe('Environment deletion client over the Action owner', () => {
             : [ACTION_OPERATION_RPC_METHODS_V2.list, ACTION_OPERATION_RPC_METHODS_V2.get]);
     });
 
-    it.each([false, true])('consumes final Environment removal from the one root teardown (whole Environment %s)', async wholeEnvironment => {
+    it.each([false, true])('keeps a normal own-server Environment when Stop and remove unlinks its target (whole Environment %s)', async wholeEnvironment => {
         const f = await setup();
         const link = f.detail.targetLinks[0]!.targetLink;
         let input: unknown;
@@ -627,36 +629,53 @@ describe('Environment deletion client over the Action owner', () => {
                 input = raw;
                 return { ok: true, environmentId: f.detail.environment.id,
                     revision: f.detail.environment.revision + 3, deploymentId: 'teardown-1', deploymentRevision: 1,
-                    state: 'succeeded', environmentRemoved: true };
+                    state: 'succeeded', ...(raw.removeEnvironment === true ? { environmentRemoved: true as const } : {}) };
             } });
+        homes.answer(f.serverId, `POST /v1/deployments/environments/${f.detail.environment.id}/targets/${link.id}/unlink`, {
+            select: body => {
+                expect(DeploymentTargetUnlinkInputV1Schema.parse(body)).toMatchObject({
+                    expectedRevision: f.detail.environment.revision + 3, expectedTargetLinkRevision: link.revision + 1,
+                    teardownDeploymentId: 'teardown-1',
+                });
+                return { body: { ok: true, environmentId: f.detail.environment.id, revision: f.detail.environment.revision + 4,
+                    targetLinkId: link.id, targetLinkRevision: link.revision + 2, detached: false } };
+            },
+        });
         const hook = await renderHook(() => useDeploymentEnvironmentDeletion({ environmentId: f.detail.environment.id,
             lifetime: f.lifetime, snapshot: { status: 'ready', value: f.detail, failure: null }, actions: f.actions,
             controller: null, demand: shown }));
         await act(async () => {
             expect(await hook.getCurrent().stopAndRemove(wholeEnvironment ? null : link.id))
-                .toEqual({ kind: 'deleted', detached: false });
+                .toEqual(wholeEnvironment ? { kind: 'deleted', detached: false }
+                    : { kind: 'unlinked', targetLinkId: link.id, detached: false });
         });
-        expect(input).toMatchObject({ environmentId: f.detail.environment.id, targetLinkId: link.id,
-            reason: 'manual', removeEnvironment: true });
+        expect(input).toMatchObject({ environmentId: f.detail.environment.id, targetLinkId: link.id, reason: 'manual' });
+        if (wholeEnvironment) expect(input).toHaveProperty('removeEnvironment', true);
+        else expect(input).not.toHaveProperty('removeEnvironment');
         expect(homes.requestsFor('/v1/actions/deployments.teardown')).toHaveLength(1);
         expect(homes.requestsFor(`/v1/deployments/environments/${f.detail.environment.id}/delete`)).toHaveLength(0);
-        expect(homes.requestsFor(`/v1/deployments/environments/${f.detail.environment.id}/targets/${link.id}/unlink`)).toHaveLength(0);
+        expect(homes.requestsFor(`/v1/deployments/environments/${f.detail.environment.id}/targets/${link.id}/unlink`)).toHaveLength(wholeEnvironment ? 0 : 1);
     });
 
     it.each([
         { wholeEnvironment: false, running: true }, { wholeEnvironment: true, running: true },
         { wholeEnvironment: false, running: false }, { wholeEnvironment: true, running: false },
-    ])('keeps explicit Detach on the existing record disposition and retains remote resources (Environment=$wholeEnvironment, running=$running)', async ({ wholeEnvironment, running }) => {
+        { wholeEnvironment: false, running: false, imported: true }, { wholeEnvironment: true, running: false, imported: true },
+    ])('keeps explicit Detach on the existing record disposition (Environment=$wholeEnvironment, running=$running, imported=$imported)', async ({ wholeEnvironment, running, imported }) => {
         const f = await setup();
         const link = f.detail.targetLinks[0]!.targetLink;
         if (!running) {
             delete link.activeDeploymentId;
+            const refusal = imported ? { errorCode: 'unsupported_action', error: 'unsupported_action',
+                effectAttempted: false, details: { reason: 'imported_workload', remedy: 'Detach to leave it running.' },
+                failureCause: projectActionFailureCauseV1(new Error('unsupported_action'), 'deployment.teardown.admission') }
+                : { errorCode: 'deployment_content_unavailable', error: 'deployment_content_unavailable' };
             await answerExternalActionAccountForHome(homes, f.serverId, { actionId: 'deployments.teardown',
                 machineId: f.detail.environment.controllerMachineId!, installationId: 'installation-controller', tokenEpoch: 0,
                 requesterInvocation: 'required', execute: raw => {
                     expect(DeploymentTeardownActionInputV1Schema.parse(raw)).toMatchObject({ mode: 'preview' });
-                    return { ok: false, error: 'deployment_content_unavailable' };
-                }, failure: () => ({ errorCode: 'deployment_content_unavailable', error: 'deployment_content_unavailable' }) });
+                    return { ok: false, ...refusal };
+                }, failure: () => refusal });
         }
         homes.answer(f.serverId, `POST /v1/deployments/environments/${f.detail.environment.id}/delete`, { select: body => {
             const input = DeploymentEnvironmentDeleteInputV1Schema.parse(body);
@@ -685,8 +704,11 @@ describe('Environment deletion client over the Action owner', () => {
             name: 'Platform app', machine: 'Platform target', running, hasRetainedAssociations: true, canRemove: true,
             ...(!running ? { reviewVolumes: async () => {
                 const result = await f.actions.teardown({ environmentId: f.detail.environment.id, reason: 'manual', mode: 'preview' });
-                if (!result.ok) throw new HappyError(result.error, true, { code: result.error, details: result });
-                if ('kind' in result && result.kind === 'preview') return result.volumes;
+                if (!result.ok) {
+                    if ('errorCode' in result) throw result;
+                    throw new HappyError(result.error, true, { code: result.error, details: result });
+                }
+                if ('kind' in result && result.kind === 'preview') return result;
                 throw new Error('Expected volume inventory');
             } } : {}),
             run: (choice) => {
@@ -700,8 +722,10 @@ describe('Environment deletion client over the Action owner', () => {
         }); });
         if (!running) {
             await waitForHomeGovernance(() => {
-                expect(screen.findByTestId('project-deployments.disposition.volumes.error')).not.toBeNull();
+                expect(screen.findByTestId(imported ? 'project-deployments.disposition.adoptedBeforeDeploy'
+                    : 'project-deployments.disposition.volumes.error')).not.toBeNull();
             });
+            if (imported) expect(screen.findByTestId('project-deployments.disposition.volumes.error')).toBeNull();
             expect(screen.findByTestId('project-deployments.disposition.volumes.empty')).toBeNull();
             expect(screen.findByTestId('project-deployments.disposition.confirm')?.props.disabled).toBe(true);
         }
@@ -711,10 +735,37 @@ describe('Environment deletion client over the Action owner', () => {
         }
         expect(screen.findByTestId('project-deployments.disposition.confirm')?.props.disabled).toBe(false);
         await screen.pressByTestIdAsync('project-deployments.disposition.confirm');
-        expect(hook.getCurrent().outcome).toEqual(wholeEnvironment ? { kind: 'deleted', detached: true }
-            : { kind: 'unlinked', targetLinkId: link.id, detached: true });
+        await waitForHomeGovernance(() => {
+            expect(hook.getCurrent().outcome).toEqual(wholeEnvironment ? { kind: 'deleted', detached: true }
+                : { kind: 'unlinked', targetLinkId: link.id, detached: true });
+        });
         expect(Modal.alertAsync).not.toHaveBeenCalled();
         expect(homes.requestsFor('/v1/actions/deployments.teardown')).toHaveLength(running ? 0 : 1);
+    });
+
+    it('can delete a same-named Fleet volume on one Machine and keep it on the other', async () => {
+        const { ModalProvider } = await import('@/modal');
+        const { showDeploymentDispositionSheet } = await import('./DeploymentDispositionSheet');
+        const run = vi.fn<import('./DeploymentDispositionSheet').DeploymentDispositionSheetInput['run']>()
+            .mockResolvedValue({ kind: 'deleted', detached: false });
+        const screen = await renderScreen(React.createElement(ModalProvider));
+        await act(async () => { showDeploymentDispositionSheet({
+            subject: { kind: 'environment' }, name: 'Fleet app', machine: 'Fleet', running: true,
+            hasRetainedAssociations: true, canRemove: true,
+            reviewVolumes: async () => ({ volumes: [{ machineId: 'machine-a', name: 'data' }, { machineId: 'machine-b', name: 'data' }] }),
+            run, onApproval: () => { throw new Error('Already confirmed'); }, onDone: () => {},
+        }); });
+        await screen.pressByTestIdAsync('project-deployments.disposition.choice:remove');
+        const first = 'project-deployments.disposition.volume.machine-a.data';
+        await screen.pressByTestIdAsync(`${first}:delete`);
+        await act(async () => { screen.findByTestId(`${first}.confirmation`)?.props.onChangeText('data'); });
+        expect(screen.findByTestId('project-deployments.disposition.volume.machine-b.data.confirmation')).toBeNull();
+        await screen.pressByTestIdAsync('project-deployments.disposition.confirm');
+        const { DeploymentTeardownVolumesV1Schema } = await import('@happier-dev/protocol/deployments/deploymentActionsV1');
+        expect(run).toHaveBeenCalledWith('remove', DeploymentTeardownVolumesV1Schema.parse([
+            { machineId: 'machine-a', name: 'data', disposition: 'delete', confirmation: 'data' },
+            { machineId: 'machine-b', name: 'data', disposition: 'keep' },
+        ]));
     });
 
     it.each(['target', 'environment'] as const)('carries the chosen provider deletion for a %s subject', async subject => {

@@ -50,6 +50,10 @@ function projectNativeCleanupWarnings(proofs: readonly DeploymentTeardownStepPro
     return nativeCleanupWarnings.length ? { nativeCleanupWarnings } : {};
 }
 
+export function isDeploymentTeardownSettled(state: DeploymentReceiptDetailV1['deployment']['state']): boolean {
+    return state === 'succeeded' || state === 'cancelled';
+}
+
 /** A known failed step may retry under the same admitted receipt. Unknown
  * effects retain their state until the resource owner proves completion. */
 export async function resumeDeploymentTeardownReceiptForHost(input: Readonly<{
@@ -58,7 +62,7 @@ export async function resumeDeploymentTeardownReceiptForHost(input: Readonly<{
     writeTransition: OwnServerDeploymentTargetHostInput['writeTransition'];
 }>): Promise<Result | null> {
     const { request, receipt } = input;
-    if (receipt.deployment.state === 'succeeded' || receipt.deployment.state === 'cancelled') return null;
+    if (isDeploymentTeardownSettled(receipt.deployment.state)) return null;
     if (request.context.operationAcceptance?.operationId !== receipt.deployment.actionOperationId) return failure('deployment_conflict');
     if (receipt.deployment.cancelRequestedAtMs !== undefined || request.context.signal?.aborted) return failure('cancelled');
     if (receipt.deployment.state !== 'failed') return null;
@@ -124,7 +128,7 @@ export function createDeploymentTeardownExecutor(host: Pick<OwnServerDeploymentT
             revision: environment.environment.revision, deploymentId: receipt.deployment.id,
             deploymentRevision: receipt.deployment.revision, state: receipt.deployment.state,
             ...projectNativeCleanupWarnings(intent.proofs) });
-        if (receipt.deployment.state === 'succeeded' || receipt.deployment.state === 'cancelled') return result();
+        if (isDeploymentTeardownSettled(receipt.deployment.state)) return result();
         if (!admittedReceipt) {
             const resumed = await resumeDeploymentTeardownReceiptForHost({ request, receipt, writeTransition: host.writeTransition });
             if (resumed) {

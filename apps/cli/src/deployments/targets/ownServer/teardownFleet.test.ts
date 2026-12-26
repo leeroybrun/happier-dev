@@ -47,7 +47,7 @@ it.each([undefined, ['machine-b']])('prepares exactly the selected fleet members
     expect(await teardown.admit(environment, link.id, missingMember, prepared.input, {})).toMatchObject({ ok: false });
 });
 
-it('scans build history once and inspects fleet member volumes concurrently in deterministic order', async () => {
+it('prepares a different disposition for each Machine with the same volume name', async () => {
     const environment = createDeploymentEnvironmentDetailV1();
     const link = environment.targetLinks[0].targetLink;
     link.activeDeploymentId = 'deploy-1';
@@ -93,7 +93,7 @@ it('scans build history once and inspects fleet member volumes concurrently in d
             return {
                 ok: true,
                 kind: 'preview',
-                volumes: [{ name: `vol-${job.machineId}`, machineId: job.machineId }],
+                volumes: [{ name: 'fleet-data', machineId: job.machineId }],
             };
         },
         async createCandidate(_environment, content) {
@@ -108,8 +108,8 @@ it('scans build history once and inspects fleet member volumes concurrently in d
             targetLinkId: link.id, reason: 'manual', requestKey: 'fleet-volumes',
             machines: ['machine-b', 'machine-c'],
             volumes: [
-                { name: 'vol-machine-b', disposition: 'keep' },
-                { name: 'vol-machine-c', disposition: 'delete', confirmation: 'vol-machine-c' },
+                { name: 'fleet-data', machineId: 'machine-b', disposition: 'keep' },
+                { name: 'fleet-data', machineId: 'machine-c', disposition: 'delete', confirmation: 'fleet-data' },
             ],
         },
         context: {},
@@ -118,7 +118,9 @@ it('scans build history once and inspects fleet member volumes concurrently in d
     expect(historyReads).toBe(1);
     expect(maxInFlight).toBe(2);
     expect(candidate?.teardown?.resources.filter(r => r.kind === 'data')).toEqual([
-        { id: 'vol-machine-b', kind: 'data', machineId: 'machine-b', ownership: 'owned', disposition: 'retain' },
-        { id: 'vol-machine-c', kind: 'data', machineId: 'machine-c', ownership: 'owned', disposition: 'remove' },
+        { id: 'fleet-data', kind: 'data', machineId: 'machine-b', ownership: 'owned', disposition: 'retain' },
+        { id: 'fleet-data', kind: 'data', machineId: 'machine-c', ownership: 'owned', disposition: 'remove' },
     ]);
+    if (!('input' in prepared) || 'nothingDeployed' in prepared.input || !candidate) throw new Error('Expected native teardown receipt');
+    expect(await teardown.admit(environment, link.id, candidate, prepared.input, {})).toBeNull();
 });

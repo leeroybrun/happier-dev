@@ -981,13 +981,15 @@ export const DeploymentEnvironmentDetail = React.memo(
       const subject = targetLinkId ? links.find((link) => link.id === targetLinkId) ?? null : null;
       const running = subject ? subject.activeDeploymentId !== null : links.some((link) => link.activeDeploymentId !== null);
       const machines = subject ? subject.machines : machineIds;
-      const neverDeployed = !running && hasNoDeploymentHistory(targetLinkId);
+      const dispositionRow = detail.targetLinks.find(row => row.targetLink.id === (targetLinkId ?? detail.environment.runtimeTargetLinkId));
+      // An adoption can have native resources before its first Happier receipt. Ask the teardown owner to review it.
+      const imported = dispositionRow?.content?.nativeOrigin !== undefined;
+      const neverDeployed = !imported && !running && hasNoDeploymentHistory(targetLinkId);
       const subjectLinks = targetLinkId
         ? detail.targetLinks.filter(row => row.targetLink.id === targetLinkId).map(row => row.targetLink)
         : detail.targetLinks.map(row => row.targetLink);
-      const requiresTeardown = subjectLinks.some(link => deploymentTargetLinkRequiresTeardownV1(link, historyScope));
+      const requiresTeardown = imported || subjectLinks.some(link => deploymentTargetLinkRequiresTeardownV1(link, historyScope));
       const { onDeleted } = props;
-      const dispositionRow = detail.targetLinks.find(row => row.targetLink.id === (targetLinkId ?? detail.environment.runtimeTargetLinkId));
       const dispositionLink = dispositionRow?.targetLink;
       const dispositionPlatformRef = dispositionLink?.source.kind === 'plugin' ? dispositionLink.source.contribution : null;
       const dispositionPlatform = platforms.state.status === 'ready' && dispositionPlatformRef
@@ -1015,7 +1017,7 @@ export const DeploymentEnvironmentDetail = React.memo(
           provider,
           running,
           teardownRequired: requiresTeardown,
-          services: services.map((service) => service.name),
+          services: dispositionRow?.content?.nativeOrigin ? undefined : services.map((service) => service.name),
           // An Environment never deployed left nothing on a Machine to detach (R14-D9); a linked target and a provider
           // resource (which exists whether or not anything deployed) keep their choice.
           hasRetainedAssociations: targetLinkId ? subject !== null : links.length > 0 && (provider !== null || !neverDeployed),
@@ -1025,16 +1027,17 @@ export const DeploymentEnvironmentDetail = React.memo(
             name: readPlatformResourceName(dispositionRow?.content, provider) ?? environmentContent.name,
             consequence: dispositionPlatform?.teardownConsequence ?? null, defaultChoice: removal.defaultChoice } } : {}),
           ...(dispositionLink?.source.kind === 'host'
-            ? { reviewVolumes: async (signal: AbortSignal) => {
-                if (!requiresTeardown) return [];
+            ? { ...(machines.length > 1 ? { volumeMachineName: machineName } : {}), reviewVolumes: async (signal: AbortSignal) => {
+                if (!requiresTeardown) return { volumes: [] };
                 const result = await props.disposition!.teardown({ environmentId: detail.environment.id,
                   ...(targetLinkId ? { targetLinkId } : {}), reason: 'manual', mode: 'preview' }, { signal });
-                if (!result.ok) throw new HappyError(result.error, true, { code: result.error,
-                  details: 'details' in result ? result.details : result,
-                  ...('failureCause' in result ? { failureCause: result.failureCause } : {}) });
+                if (!result.ok) {
+                  if ('errorCode' in result) throw result;
+                  throw new HappyError(result.error, true, { code: result.error, details: result });
+                }
                 if (!('kind' in result) || result.kind !== 'preview') throw new HappyError('invalid_action_output', false,
                   { code: 'invalid_action_output' });
-                return result.volumes;
+                return result;
               } } : {}),
           ...(!targetLinkId || requiresTeardown ? { domains: { controller: props.controller, environmentId: detail.environment.id } } : {}),
           // This review is the person's confirmation of the exact Actions, so the front door does not ask again.

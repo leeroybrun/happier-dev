@@ -21787,6 +21787,7 @@ settingsSession: {
         factDataValue: "除非选择删除并确认确切名称，否则将保留卷。",
         volumeConfirmation: ({ name }: { name: string }) => `输入 ${name} 以删除此卷`,
         unnamedVolume: ({ id }: { id: string }) => `未命名卷 ${id}（来自镜像）`,
+        adoptedBeforeDeploy: "Happier 尚未部署此应用。你可以分离它并让它继续运行，也可以用自己的 Compose 命令停止它。",
         volumeReviewError: "无法加载命名卷。请关闭此确认页面后重试。",
         noDataToKeep: "没有需要保留的数据。",
         factKeeps: "保留",

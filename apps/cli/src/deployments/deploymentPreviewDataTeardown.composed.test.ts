@@ -317,7 +317,7 @@ describe('ordinary preview data teardown composition', () => {
                 const teardownInput: Record<string, JsonValue> = { serverId: 'home', environmentId: 'environment-A',
                     targetLinkId: 'data-link', ...(projectDeletion ? {} : { expectedRevision: 1, expectedTargetLinkRevision: 2 }),
                     requestKey: 'preview-close', reason: 'previewClosed',
-                    ...(scenario === 'native volume operand' ? { volumes: [{ name: 'app_data', disposition: 'delete', confirmation: 'app_data' }] } : {}),
+                    ...(scenario === 'native volume operand' ? { volumes: [{ machineId: 'host', name: 'app_data', disposition: 'delete', confirmation: 'app_data' }] } : {}),
                     ...(projectDeletion ? scenario === 'project delete linked' ? { providerRemoval: 'delete' } : {} : { dataCreation: { ...created.reference,
                         invocationId: scenario === 'wrong invocation' ? 'unrelated-invocation'
                             : scenario === 'wrong result' ? 'preview-environment-create' : created.reference.invocationId } }) };

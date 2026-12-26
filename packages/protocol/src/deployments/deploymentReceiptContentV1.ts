@@ -153,6 +153,15 @@ export const OwnServerDeploymentDetailsV1Schema = z.strictObject({
     })).check(z.refine(values => new Set(values.map(value => value.service)).size === values.length))),
 });
 export type OwnServerDeploymentDetailsV1 = z.infer<typeof OwnServerDeploymentDetailsV1Schema>;
+const AdoptedComposeActivationV1Schema = z.strictObject({
+    projectName: id,
+    containers: z.array(z.strictObject({ id: z.string().check(z.regex(/^[a-f0-9]{64}$/u)), service: id })).check(z.minLength(1)),
+    networkIds: z.array(id),
+    namedVolumes: z.array(id),
+    externalVolumes: z.array(id),
+});
+export type AdoptedComposeActivationV1 = z.infer<typeof AdoptedComposeActivationV1Schema>;
+
 export const DeploymentMachineResultV1Schema = z.strictObject({
     machineId: id, installationId: id, steps: z.array(DeploymentStepV1Schema),
     telemetryMachineId: z.optional(id), telemetryTokenHash: z.optional(DeploymentTelemetryTokenHashV1Schema),
@@ -168,6 +177,8 @@ export const DeploymentMachineResultV1Schema = z.strictObject({
     /** Native stop/start observations for the serving generation, retained across cancellation. */
     incumbentStopped: z.optional(z.boolean()),
     restoration: z.optional(z.enum(['succeeded', 'failed', 'unreachable', 'outcome_unknown'])),
+    /** Exact private native generation for a project whose Compose name was imported. */
+    adoptedComposeActivation: z.optional(AdoptedComposeActivationV1Schema),
     /** P41 post-image-resolution storage durability proof (Compose mounts + image VOLUMEs). */
     durableData: z.optional(z.enum(['present', 'absent'])),
 });

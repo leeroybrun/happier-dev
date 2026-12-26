@@ -1,10 +1,39 @@
 import { disconnectNativeCaddyNetworks } from '@happier-dev/cli-common/machineSetup';
 
+type NetworkRunner = (args: readonly string[]) => Promise<Readonly<{ exitCode: number | null; stdout: string; stderr?: string }>>;
+const readNetworkHolders = (run: NetworkRunner, id: string) =>
+    run(['ps', '--all', '--no-trunc', '--filter', `network=${id}`, '--format', '{{.ID}}']);
+
+/** Imported projects can share a network with native services outside the witnessed activation. */
+export async function settleAdoptedComposeNetworks(input: Readonly<{
+    project: string; ids: readonly string[]; mode: 'observe' | 'remove'; run: NetworkRunner;
+}>): Promise<'proved' | 'needed' | 'network_observation_unavailable' | 'network_removal_failed' | 'network_removal_unproved'> {
+    if (!input.ids.length) return 'proved';
+    const listed = await input.run(['network', 'ls', '--no-trunc', '--filter',
+        `label=com.docker.compose.project=${input.project}`, '--format', '{{.ID}}']);
+    if (listed.exitCode !== 0) return 'network_observation_unavailable';
+    const present = new Set(listed.stdout.trim().split(/\r?\n/u));
+    for (const id of input.ids) {
+        if (!present.has(id)) continue;
+        const holders = await readNetworkHolders(input.run, id);
+        if (holders.exitCode !== 0) return 'network_observation_unavailable';
+        if (holders.stdout.trim()) continue;
+        if (input.mode === 'observe') return 'needed';
+        const removal = await input.run(['network', 'rm', id]);
+        if (removal.exitCode !== 0) {
+            const attached = await readNetworkHolders(input.run, id);
+            if (attached.exitCode === 0 && attached.stdout.trim()) continue;
+            return removal.exitCode === null ? 'network_removal_unproved' : 'network_removal_failed';
+        }
+    }
+    return 'proved';
+}
+
 /** Release project-owned networks without disturbing another running or stopped workload. */
 export async function removeUnusedNativeComposeNetworks(input: Readonly<{
     projects: readonly string[];
     retainedNetworkNames?: ReadonlySet<string>;
-    run(args: readonly string[]): Promise<Readonly<{ exitCode: number | null; stdout: string; stderr?: string }>>;
+    run: NetworkRunner;
 }>): Promise<Readonly<{ warning: string | null; heldProjects: ReadonlySet<string> }>> {
     const networksById = new Map<string, string>();
     const heldProjects = new Set<string>();
@@ -38,7 +67,7 @@ export async function removeUnusedNativeComposeNetworks(input: Readonly<{
     const removals = await Promise.all([...networksById].map(async ([id, project]) => {
         // Network inspect omits stopped containers. Docker's all-state listing
         // is the holder authority, including another retained generation.
-        const holders = await input.run(['ps', '--all', '--no-trunc', '--filter', `network=${id}`, '--format', '{{.ID}}']);
+        const holders = await readNetworkHolders(input.run, id);
         if (holders.exitCode !== 0) return 'network_observation_unavailable';
         if (holders.stdout.trim()) {
             heldProjects.add(project);

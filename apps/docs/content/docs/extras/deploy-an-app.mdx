@@ -396,6 +396,21 @@ the app, **Overview** and **History** show its deployment result. When adding a
 Machine to an already serving Fleet, Happier can keep the current deployment
 active while the new member is installed.
 
+### Remove an adopted Compose app
+
+In 0.3 development, after Happier deploys an adopted Compose app, open the
+Environment's menu and choose **Delete**, then **Stop and remove**. Happier stops
+the containers it started for this Environment. External networks and volumes
+stay, as do networks still used by other containers. Review the volumes
+before confirming. Happier keeps each volume unless you select it for deletion.
+For a Fleet, choose volumes for each Machine.
+If your deployment predates this removal review, deploy it again to enable
+**Stop and remove**.
+
+Before the first Happier deployment, choose **Detach, leave as is** to remove
+the Environment from Happier and leave the app running. To stop the app at that
+point, use your own Compose command.
+
 ### Return to an earlier version
 
 If the reviewed rollout uses **Restore Backup & Roll Back Code**, a failure

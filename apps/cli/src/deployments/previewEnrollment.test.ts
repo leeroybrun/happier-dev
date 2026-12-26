@@ -828,7 +828,7 @@ it('removes the database a later push started, although the first Run never star
     const approvedInputBasis = { v: 1, environmentId: 'genuine', environmentRevision: 1, targetLinkId: 'genuine-runtime', targetLinkRevision: 1,
         sourceIntent: content.sourceIntent, manifestFingerprint: 'fingerprint', configInputDigests: [], physicalProjectName: 'preview', toolVersion: '2.0.0',
         services: ['database'], profiles: [], members: [{ machineId: 'machine-a', installationId: 'installation-a' }], bindings: [], images: [] };
-    const volumes = (name: string) => [{ name, disposition: 'delete' as const, confirmation: name }];
+    const volumes = (name: string) => [{ machineId: 'machine-a', name, disposition: 'delete' as const, confirmation: name }];
     for (const [id, requestKey, name] of [['app', 'preview-2', 'not-from-the-database'], ['database', 'preview-2-provision-repository', 'preview_pg_data'],
         ['earlier', 'preview-1-provision-repository', 'earlier_pg_data']] as const) {
         const contentArtifactId = `${id}-receipt`;

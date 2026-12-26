@@ -19,7 +19,7 @@ it.each(['immediate', 'reclaimed'] as const)('retains immutable %s native deploy
         targetLinkId: 'preview-runtime', expectedRevision: 1, expectedTargetLinkRevision: 1,
         requestKey: 'preview-provision', contentArtifactId: 'candidate', contentHeaderVersion: 1, contentBodyVersion: 1,
         services: ['postgres'] });
-    const previewCleanup = { machines: ['machine-a'], volumes: [{ name: 'preview_pg_data', disposition: 'delete', confirmation: 'preview_pg_data' }] };
+    const previewCleanup = { machines: ['machine-a'], volumes: [{ machineId: 'machine-a', name: 'preview_pg_data', disposition: 'delete', confirmation: 'preview_pg_data' }] };
     const result = { ok: true, environmentId: input.environmentId, revision: 2,
         deploymentId: 'provision-receipt', deploymentRevision: 1, state: 'succeeded', previewCleanup } as const;
     let effects = 0;

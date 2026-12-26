@@ -47,7 +47,7 @@ import { restoreOwnServerDeploymentServices } from './restoreOwnServerDeployment
 import { machineNativeEffectAdmission, MachineNativeEffectAdmissionError, type MachineNativeEffectContext } from '@/daemon/local/services/launch/machineNativeEffectAdmission';
 import { isProjectNativeProcessUncertain } from '@/plugins/runtime/lifecycle/contributions/targetProjectNativeAdapters';
 import { createDeploymentSourceMaterializationPort, matchesDeploymentSourceIntentForHost, readDeploymentSourceCommitSubjectForHost } from './exactCommitRelease';
-import { resolveOwnServerDeploymentIdentityForHost } from './paths';
+import { readOwnServerAdoptedComposeIdentity, resolveOwnServerDeploymentIdentityForHost } from './paths';
 import { createOwnServerNativeImageAcquisition, reviewOwnServerReceivingImageStagingDisk } from './nativeImageAcquisition';
 import { assertIrohServicePublications } from './privateServicePublication';
 import { admitOwnServerDeploymentSource, admitOwnServerDeploymentTargetLink, admitOwnServerDeploymentTargetSource,
@@ -522,8 +522,7 @@ export function createOwnServerDeploymentExecutor(host: OwnServerDeploymentTarge
                         }
                     },
                     files: [compose.path], profiles: compose.profiles, services: content.services ?? compose.services, sourceKind: sourceIntent.kind,
-                    ...(nativeOrigin && (!nativeOrigin.capture || nativeOrigin.capture.installationId === runtime.source.installationId)
-                        ? { physicalProjectName: nativeOrigin.projectName, expectedEngineId: nativeOrigin.dockerEndpoint } : {}),
+                    ...readOwnServerAdoptedComposeIdentity(nativeOrigin, runtime.source.installationId),
                     // Review a new deployment's current policy. Execution and
                     // restoration consume only their exact captured receipt;
                     // an old absent policy never borrows today's template.
@@ -887,8 +886,8 @@ export function createOwnServerDeploymentExecutor(host: OwnServerDeploymentTarge
                     || !snapshot.link.members.some(member => member.machineId === host.machineId && member.installationId === runtime.source.installationId)) refuse('target_mismatch');
                 const repoDir = runtime.backupRepositoryDirectory;
                 if (!repoDir) return undefined;
-                const projectName = nativeOrigin && (!nativeOrigin.capture || nativeOrigin.capture.installationId === runtime.source.installationId)
-                    ? nativeOrigin.projectName : expectedIdentity.projectName;
+                const projectName = readOwnServerAdoptedComposeIdentity(nativeOrigin, runtime.source.installationId)?.physicalProjectName
+                    ?? expectedIdentity.projectName;
                 return await withNativeBackupRepositoryForHost({
                     cwd: repoDir,
                     directory: repoDir,
@@ -1535,12 +1534,14 @@ export function createOwnServerDeploymentExecutor(host: OwnServerDeploymentTarge
                 return stageMember(request, row, prepared.stageOutput, failureFact, readDeploymentSourceCommitSubjectForHost(prepared.source),
                     prepared.referenceAddresses, phaseWritesClean ? receipt : undefined);
             };
-            const row = (health: DeploymentMachineResultV1['health'], durableData?: DeploymentMachineResultV1['durableData']): DeploymentMachineResultV1 => {
+            const row = (health: DeploymentMachineResultV1['health'], durableData?: DeploymentMachineResultV1['durableData'],
+                adoptedComposeActivation?: DeploymentMachineResultV1['adoptedComposeActivation']): DeploymentMachineResultV1 => {
                 const result: DeploymentMachineResultV1 = {
                 ...previous, machineId: host.machineId, installationId: input.installationId, steps: previous?.steps ?? [],
                 actionOperationId: receipt.deployment.actionOperationId, activation: restored ? previous?.activation ?? 'pending' : 'succeeded',
                 currentDeploymentId: restored ? selected.deployment.id : receipt.deployment.id, health,
                 incumbentStopped: undefined,
+                ...(adoptedComposeActivation ? { adoptedComposeActivation } : {}),
                 ...(input.phase === 'restore' ? { restoration: 'succeeded' as const } : { restoration: undefined }),
                 };
                 if (!restored) {
@@ -2038,7 +2039,9 @@ export function createOwnServerDeploymentExecutor(host: OwnServerDeploymentTarge
                                 deployment: selected.deployment, nativeContext: context, signal: snapshot.signal });
                         }
                         await prepared.source.commit(); abortSourceOnExit = false;
-                        const staged = await stage(row(project.health, project.durableData));
+                        const adopted = snapshot.environment.targetLinks.some(target => target.targetLink.id === snapshot.link.id
+                            && target.content?.nativeOrigin);
+                        const staged = await stage(row(project.health, project.durableData, adopted ? project.removalInventory() : undefined));
                         if (!staged.ok) return staged;
                         observeServices({ environment: snapshot.environment, receipt, deploymentId: selected.deployment.id, runtime: prepared.runtime,
                             homeServerIdentityId: prepared.homeServerIdentityId, handles, installationId: input.installationId });

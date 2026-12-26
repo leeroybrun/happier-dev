@@ -29,7 +29,7 @@ describe('native teardown volume disposition', () => {
                 throw new Error(`Unexpected native command ${args.join(' ')}`);
             } });
         if (!malformed) expect(await operation).toEqual({ machines: ['machine-a'], volumes: ['observed-data', 'replaced-data']
-            .map(name => ({ name, disposition: 'delete', confirmation: name })) });
+            .map(name => ({ machineId: 'machine-a', name, disposition: 'delete', confirmation: name })) });
         else {
             let caught: unknown;
             try { await operation; } catch (error) { caught = error; }

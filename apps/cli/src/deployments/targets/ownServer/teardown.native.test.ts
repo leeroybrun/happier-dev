@@ -22,6 +22,7 @@ import type { OwnServerDeploymentTargetHostInput } from './ownServerDeploymentTa
 import type { DomainNativeSetupForHost } from './ownServerDomainNative';
 import { createOwnServerDockerBoundary } from './ownServerDeployment.testkit';
 import { createOwnServerTeardownForHost } from './teardown';
+import type { DeploymentReceiptDispatchV1 } from '../../createCliDeploymentActionDeps';
 import { acquirePrivateServiceContainerBridge, type PrivateServiceContainerBridge } from './privateServiceContainerBridge';
 import { createServiceReferenceForwardCustody } from './serviceReferenceForwardCustody';
 import { readDeploymentReceiptHistoryHeadersForHost, type DeploymentLiveReferencesForHost } from '../../readReceiptForHost';
@@ -253,9 +254,16 @@ it('prepares the existing receiptless removal when a PR closes before its first 
 });
 
 // The canonical executable Docker fixture uses a POSIX shebang.
-it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'local-remove-with-promotion', 'local-image-in-use', 'local-native', 'local-telemetry-relay', 'remote-already-absent', 'remote-fleet-absent', 'remote-native', 'remote-retry', 'remote-reconcile', 'remote-unknown', 'remote-caddy', 'remote-caddy-primary', 'remote-caddy-primary-reconcile', 'remote-caddy-after-tunnel-retirement', 'remote-caddy-other-endpoint', 'remote-observation-denied', 'never-deployed', 'other-link', 'missing-tool', 'engine-unreachable', 'observation-denied', 'removal-denied'] as const
+it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'local-remove-with-promotion', 'local-image-in-use', 'local-native', 'adopted-managed', 'adopted-managed-after-partial-rollout', 'adopted-target-replay', 'adopted-before-first-deploy', 'adopted-wrong-engine', 'local-telemetry-relay', 'remote-already-absent', 'remote-fleet-absent', 'remote-native', 'remote-retry', 'remote-reconcile', 'remote-unknown', 'remote-caddy', 'remote-caddy-primary', 'remote-caddy-primary-reconcile', 'remote-caddy-after-tunnel-retirement', 'remote-caddy-other-endpoint', 'remote-observation-denied', 'never-deployed', 'other-link', 'missing-tool', 'engine-unreachable', 'observation-denied', 'removal-denied'] as const
 ).filter(scenario => scenario !== 'local-telemetry-relay' || process.platform === 'linux'))(
     'settles native teardown truthfully: %s', async scenario => {
+        const adopted = scenario.startsWith('adopted-');
+        const adoptedPartialRollout = scenario === 'adopted-managed-after-partial-rollout';
+        const adoptedManaged = scenario === 'adopted-managed' || adoptedPartialRollout;
+        const adoptedTargetReplay = scenario === 'adopted-target-replay';
+        const adoptedBeforeDeploy = scenario === 'adopted-before-first-deploy';
+        const adoptedWrongEngine = scenario === 'adopted-wrong-engine';
+        const reviewsVolumes = scenario === 'remote-native' || adoptedManaged || adoptedTargetReplay;
         const telemetryRelay = scenario === 'local-telemetry-relay';
         const root = await mkdtemp(join(tmpdir(), 'happier-teardown-cause-'));
         const originalHome = configuration.happyHomeDir;
@@ -272,7 +280,7 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
         const imageInUse = scenario === 'local-image-in-use';
         // FLEET-REPLAY-1123 cut 52: a reviewed Delete left four holder archives (115 MB) behind.
         const holdsArchives = scenario === 'local-remove-environment' || scenario === 'local-remove-with-promotion';
-        const removesEnvironment = holdsArchives || imageInUse || caddyPrimary || telemetryRelay;
+        const removesEnvironment = holdsArchives || imageInUse || caddyPrimary || telemetryRelay || adoptedManaged;
         const auditsImages = holdsArchives || imageInUse || scenario === 'local-native';
         if (remote) environment.environment.controllerMachineId = 'controller-machine';
         link.machines = ['machine-a'];
@@ -286,12 +294,37 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
             ...structuredClone(link), id: 'retained-target-link',
         } });
         const prior = createDeploymentReceiptDetailV1();
+        if (adopted) {
+            environment.targetLinks[0].content = { nativeOrigin: {
+                projectName: 'preexisting-compose-project', dockerEndpoint: 's0-docker-engine',
+                workingDirectory: root, capture: { installationId: 'installation-a' },
+            } };
+            if (!adoptedBeforeDeploy) {
+                prior.deployment = { ...prior.deployment, id: 'adopted-serving-release', targetLinkId: link.id,
+                    environmentId: environment.environment.id };
+                link.activeDeploymentId = prior.deployment.id;
+                prior.content.machineResults = [{ machineId: 'machine-a', installationId: 'installation-a', steps: [],
+                    activation: 'succeeded', health: 'healthy', currentDeploymentId: prior.deployment.id,
+                    adoptedComposeActivation: { projectName: 'preexisting-compose-project',
+                        containers: [{ id: '9'.repeat(64), service: 'app' }],
+                        networkIds: adoptedManaged ? ['owned-network', 'held-network'] : ['owned-network'],
+                        namedVolumes: ['app_data', 'app_logs'], externalVolumes: ['external_data'] } }];
+            }
+        }
+        const partial = adoptedPartialRollout ? structuredClone(prior) : undefined;
+        if (partial) {
+            partial.deployment = { ...partial.deployment, id: 'adopted-newer-release', state: 'failed' };
+            const older = prior.content.machineResults[0]!;
+            const newer = partial.content.machineResults[0]!;
+            newer.currentDeploymentId = partial.deployment.id;
+            older.adoptedComposeActivation!.containers = [{ id: '8'.repeat(64), service: 'app' }];
+        }
         if (holdsArchives) prior.deployment = { ...prior.deployment, id: 'abandoned-release' };
-        if (scenario === 'remote-native') {
+        if (reviewsVolumes) {
             prior.content.ownServer = {
                 approvedInputBasis: { v: 1, environmentId: environment.environment.id, environmentRevision: environment.environment.revision,
                     targetLinkId: link.id, targetLinkRevision: link.revision, sourceIntent: prior.content.sourceIntent,
-                    manifestFingerprint: 'manifest', configInputDigests: [], physicalProjectName: 'app', toolVersion: '2',
+                    manifestFingerprint: 'manifest', configInputDigests: [], physicalProjectName: adopted ? 'preexisting-compose-project' : 'app', toolVersion: '2',
                     services: ['web', 'database'], profiles: [], members: link.members, bindings: [], images: [] },
                 sources: [{ machineId: 'machine-a', installationId: 'installation-a', role: 'runtime',
                     deploymentId: prior.deployment.id, manifestFingerprint: 'manifest', manifestEntries: [], rootFingerprint: 'root',
@@ -302,7 +335,7 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
         const receipt = createDeploymentReceiptDetailV1();
         receipt.deployment = { ...receipt.deployment, operation: 'teardown', state: 'queued', revision: 1,
             environmentId: environment.environment.id, targetLinkId: link.id };
-        receipt.content = DeploymentOwnServerContentV1Schema.parse({ ...receipt.content, teardown: {
+        receipt.content = DeploymentOwnServerContentV1Schema.parse({ ...receipt.content, machineResults: [], teardown: {
             reason: 'manual', targetLinkRevision: link.revision,
             machines: link.members.map(({ machineId, installationId }) => ({ machineId, installationId })),
             resources: link.machines.map(machineId => ({ id: environment.environment.id, kind: 'workload', machineId, ownership: 'owned', disposition: 'remove' })), proofs: [],
@@ -357,7 +390,7 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
             const processFailure = scenario.endsWith('denied') || scenario === 'engine-unreachable';
             const caddy = scenario.startsWith('remote-caddy');
             const caddyId = 'c'.repeat(64);
-            const docker = auditsImages || telemetryRelay || scenario === 'remote-already-absent' || scenario === 'remote-fleet-absent'
+            const docker = adopted || auditsImages || telemetryRelay || scenario === 'remote-already-absent' || scenario === 'remote-fleet-absent'
                 || scenario === 'remote-native' || scenario === 'remote-retry' || scenario === 'remote-reconcile' || scenario === 'remote-unknown' || caddy ? await createOwnServerDockerBoundary(tools, caddy ? {
                 nativeCaddy: { Id: caddyId, Name: '/happier-caddy',
                     Config: { Image: nativeCaddyImage, Cmd: ['caddy', 'run', '--resume', '--config', '/etc/caddy/happier.json'],
@@ -365,7 +398,7 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
                     HostConfig: { RestartPolicy: { Name: 'unless-stopped' }, Mounts: [], ...(caddyPrimary ? { NetworkMode: 'app' } : {}) },
                     State: { Running: true, Status: 'running' },
                     NetworkSettings: { Networks: { app: { NetworkID: 'owned-network' }, sibling: { NetworkID: 'foreign-network' } } } },
-            } : undefined) : undefined;
+            } : adoptedWrongEngine ? { engineId: 'another-docker-engine' } : undefined) : undefined;
             if (processFailure) await createOwnServerDockerBoundary(tools);
             vi.stubEnv('PATH', processFailure || docker ? `${tools}${delimiter}${process.env.PATH ?? ''}` : tools);
             const nativeRuntime = createOwnServerDeploymentRuntimeForHost({ credentials, serverId: 'home',
@@ -400,7 +433,8 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
             const headers = {
                 readHistoryHeaders({ environmentId, targetLinkId, liveReferences }: Readonly<{ environmentId: string; targetLinkId?: string;
                     liveReferences?: DeploymentLiveReferencesForHost }>) {
-                    const retained = scenario !== 'never-deployed' && scenario !== 'other-link' ? [prior.deployment] : [];
+                    const retained = scenario !== 'never-deployed' && scenario !== 'other-link'
+                        ? [...(partial ? [partial.deployment] : []), prior.deployment] : [];
                     const promoted = scenario === 'local-remove-with-promotion';
                     return readDeploymentReceiptHistoryHeadersForHost({ environmentId, ...(liveReferences ? { liveReferences } : {}),
                         lineage: targetLinkId === undefined ? undefined : new Set([targetLinkId]),
@@ -418,11 +452,14 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
                     environmentReads++;
                     return structuredClone(environment);
                 },
-                async readReceipt() { return structuredClone(receipt); },
+                async readReceipt({ deploymentId }) {
+                    return structuredClone(adopted && deploymentId === prior.deployment.id ? prior : receipt);
+                },
                 async *readBuildHistory() {
                     privateHistoryOpens++;
                     yield structuredClone(receipt);
-                    if (scenario !== 'never-deployed' && scenario !== 'other-link') {
+                    if (partial) yield structuredClone(partial);
+                    if (scenario !== 'never-deployed' && scenario !== 'other-link' && !adoptedBeforeDeploy) {
                         privateHistoryOpens++;
                         yield structuredClone(prior);
                     }
@@ -512,22 +549,31 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
                         retainedImages.activationRef, foreignEnvironmentTag, 'nginx:alpine'], repoDigests: [] });
                     if (imageInUse) await docker.setImageContainerReference(imageId, 'running', 'unrelated-project');
                 }
+                const projectName = environment.targetLinks[0].content?.nativeOrigin?.projectName ?? identity.projectName;
+                if (adopted) await docker.setImageContainerReference(`sha256:${'1'.repeat(64)}`, 'running', 'preexisting-compose-project-other');
                 if (scenario !== 'remote-already-absent' && scenario !== 'remote-fleet-absent' && !reconcile && !afterTunnelRetirement) {
                     // Image VOLUME data (for example Postgres) that Docker created anonymously.
-                    await docker.seedComposeGeneration(identity.projectName, undefined,
-                        scenario === 'remote-native' ? ['a'.repeat(64)] : []);
+                    await docker.seedComposeGeneration(projectName, undefined,
+                        reviewsVolumes ? ['a'.repeat(64)] : []);
+                }
+                if (adoptedManaged) {
+                    // The original Compose file can start a service omitted from Happier's activated definition.
+                    await docker.setImageContainerReference(`sha256:${'2'.repeat(64)}`, 'running', projectName, 'held-network', undefined, 'omitted-service');
+                    await docker.seedNetwork('held-network', projectName);
+                    await docker.seedNetwork('external-network', projectName);
+                    await docker.seedVolume('external_data', projectName);
                 }
                 if (scenario === 'local-native') {
                     await docker.seedNetwork('prior-lineage-network', resolveNativeComposeCandidateProjectName(identity.projectName, prior.deployment.id));
                     await docker.seedNetwork('other-lineage-network', resolveNativeComposeCandidateProjectName(identity.projectName, otherLineage.id));
                     await docker.seedNetwork('other-environment-network', resolveNativeComposeCandidateProjectName(identity.projectName, otherEnvironment.id));
                 }
-                if (scenario === 'remote-native') {
-                    await docker.seedVolume('app_data', identity.projectName);
-                    await docker.seedVolume('app_logs', identity.projectName);
-                    await docker.seedVolume('foreign_data', 'unrelated-project');
+                if (reviewsVolumes || adopted) {
+                    await docker.seedVolume('app_data', projectName);
+                    await docker.seedVolume('app_logs', projectName);
+                    await docker.seedVolume('foreign_data', adopted ? 'preexisting-compose-project-other' : 'unrelated-project');
                 }
-                if (scenario !== 'remote-already-absent' && scenario !== 'remote-fleet-absent' && (caddyPrimary || !reconcile)) await docker.seedNetwork('owned-network', identity.projectName,
+                if (scenario !== 'remote-already-absent' && scenario !== 'remote-fleet-absent' && (caddyPrimary || !reconcile)) await docker.seedNetwork('owned-network', projectName,
                     caddy ? [caddyId, ...(scenario === 'remote-caddy-other-endpoint' ? ['unrelated-endpoint'] : [])] : [],
                     telemetryRelay ? { subnet: '172.21.0.0/16', gateway: '172.21.0.1' } : undefined);
                 await docker.seedNetwork('foreign-network', 'unrelated-project', caddy ? [caddyId] : []);
@@ -609,29 +655,59 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
                         return targetTeardown.executeNative(parsed, childContext);
                     } } : {}), async findReceipt() { return null; },
                 async createCandidate(_environment, content) {
-                    if (scenario !== 'remote-native') throw new Error('Receipt supplied at storage boundary');
+                    if (!reviewsVolumes) throw new Error('Receipt supplied at storage boundary');
                     receipt.content = DeploymentOwnServerContentV1Schema.parse(content);
                     return { contentArtifactId: receipt.deployment.contentArtifactId, contentHeaderVersion: 1, contentBodyVersion: 1 };
                 } });
-            if (scenario === 'remote-native') {
+            if (adoptedBeforeDeploy || adoptedWrongEngine) {
+                const input = { serverId: 'home', environmentId: environment.environment.id, targetLinkId: link.id, reason: 'manual' as const };
+                const preview = await teardown.preview({ ...input, mode: 'preview' }, {});
+                if (adoptedBeforeDeploy) {
+                    expect(preview).toMatchObject({ ok: false, errorCode: 'unsupported_action', details: { reason: 'imported_workload' } });
+                    expect(await teardown.prepare({ input: { ...input, expectedRevision: environment.environment.revision,
+                        expectedTargetLinkRevision: link.revision, requestKey: receipt.deployment.requestKey, removeEnvironment: true },
+                        context: {}, readWorkflowInvocation: async () => { throw new Error('Unexpected Workflow'); } }))
+                        .toMatchObject({ ok: false, details: { reason: 'imported_workload' } });
+                } else {
+                    expect(preview).toMatchObject({ ok: false, errorCode: 'native_origin_changed' });
+                    await expect(teardown.execute({ actionId: 'deployments.teardown', input: { ...input,
+                        expectedRevision: environment.environment.revision, expectedTargetLinkRevision: link.revision,
+                        requestKey: receipt.deployment.requestKey, contentArtifactId: receipt.deployment.contentArtifactId,
+                        contentHeaderVersion: 1, contentBodyVersion: 1, removeEnvironment: true },
+                        receipt: { ok: true, environmentId: environment.environment.id, revision: environment.environment.revision,
+                            deploymentId: receipt.deployment.id, deploymentRevision: receipt.deployment.revision, state: receipt.deployment.state },
+                        context: { operationAcceptance: { operationId: receipt.deployment.actionOperationId, accept() {} } } }))
+                        .rejects.toMatchObject({ errorCode: 'native_origin_changed' });
+                }
+                expect(await docker!.readContainerIds('preexisting-compose-project')).toHaveLength(1);
+                expect(await docker!.readNetworkIds()).toEqual(['owned-network', 'foreign-network']);
+                expect(await docker!.readVolumeNames()).toEqual(['app_data', 'app_logs', 'foreign_data']);
+                return;
+            }
+            if (reviewsVolumes) {
                 expect(await teardown.preview({ serverId: 'home', environmentId: environment.environment.id,
                     targetLinkId: link.id, reason: 'manual', mode: 'preview' }, {})).toEqual({ ok: true, kind: 'preview',
+                    ...(adopted ? { services: ['app'] } : {}),
                     volumes: [{ name: 'app_data', machineId: 'machine-a' }, { name: 'app_logs', machineId: 'machine-a' },
                         { name: 'a'.repeat(64), machineId: 'machine-a', anonymous: true }] });
                 expect(privateHistoryOpens).toBeGreaterThan(0);
-                expect(await docker!.readVolumeNames()).toEqual(['app_data', 'app_logs', 'foreign_data']);
+                expect(await docker!.readVolumeNames()).toEqual(['app_data', 'app_logs', ...(adoptedManaged ? ['external_data'] : []), 'foreign_data']);
                 expect(await docker!.readAnonymousVolumeNames()).toEqual(['a'.repeat(64)]);
-                expect(await docker!.readNetworkIds()).toEqual(['owned-network', 'foreign-network']);
+                expect(await docker!.readNetworkIds()).toEqual([...(adoptedManaged ? ['held-network', 'external-network'] : []),
+                    'owned-network', 'foreign-network']);
                 const prepared = await teardown.prepare({ readWorkflowInvocation: async () => { throw new Error('This teardown must not read a Workflow invocation'); }, input: { serverId: 'home', environmentId: environment.environment.id,
                     targetLinkId: link.id, reason: 'manual', requestKey: receipt.deployment.requestKey,
-                    volumes: [{ name: 'app_data', disposition: 'delete', confirmation: 'app_data' },
-                        { name: 'app_logs', disposition: 'keep' }, { name: 'a'.repeat(64), disposition: 'delete', confirmation: 'a'.repeat(64) }] }, context: {} });
-                expect(prepared).toMatchObject({ preview: { removal: { volumes: [
+                    ...(adoptedManaged ? { expectedRevision: environment.environment.revision, expectedTargetLinkRevision: link.revision, removeEnvironment: true } : {}),
+                    volumes: [{ machineId: 'machine-a', name: 'app_data', disposition: 'delete', confirmation: 'app_data' },
+                        ...(!adopted ? [{ machineId: 'machine-a', name: 'app_logs', disposition: 'keep' as const }] : []),
+                        { machineId: 'machine-a', name: 'a'.repeat(64), disposition: 'delete', confirmation: 'a'.repeat(64) }] }, context: {} });
+                expect(prepared).toMatchObject({ preview: { removal: {
+                    ...(adopted ? { placements: [{ machineId: 'machine-a', services: ['app'] }] } : {}), volumes: [
                     { name: 'postgres-data', machineId: 'machine-a', removed: true },
                     { name: 'logs', machineId: 'machine-a', removed: false },
                     { name: 'a'.repeat(64), machineId: 'machine-a', removed: true, anonymous: true },
                 ] } } });
-                expect(mounted!.registry.projectManagedServices.listProjectServices()).toHaveLength(3);
+                if (!adopted) expect(mounted!.registry.projectManagedServices.listProjectServices()).toHaveLength(3);
                 if (!('input' in prepared) || 'nothingDeployed' in prepared.input) throw new Error('Expected native volume preparation');
                 expect(await teardown.admit(environment, link.id, receipt.content, prepared.input, {})).toBeNull();
                 const forged = structuredClone(receipt.content);
@@ -640,24 +716,25 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
             }
             const privateHistoryOpensBeforeEffect = privateHistoryOpens;
             const environmentReadsBeforeEffect = environmentReads;
-            const result = await teardown.execute({ actionId: 'deployments.teardown', input: {
+            const request: DeploymentReceiptDispatchV1 = { actionId: 'deployments.teardown', input: {
                 serverId: 'home', environmentId: environment.environment.id, targetLinkId: link.id,
                 expectedRevision: environment.environment.revision, expectedTargetLinkRevision: link.revision,
                 requestKey: receipt.deployment.requestKey, reason: 'manual', contentArtifactId: receipt.deployment.contentArtifactId,
                 contentHeaderVersion: 1, contentBodyVersion: 1,
                 ...(removesEnvironment ? { removeEnvironment: true as const } : {}),
-                ...(scenario === 'remote-native' ? { volumes: [{ name: 'app_data', disposition: 'delete' as const, confirmation: 'app_data' },
-                    { name: 'app_logs', disposition: 'keep' as const },
-                    { name: 'a'.repeat(64), disposition: 'delete' as const, confirmation: 'a'.repeat(64) }] } : {}) }, receipt: { ok: true,
+                ...(reviewsVolumes ? { volumes: [{ machineId: 'machine-a', name: 'app_data', disposition: 'delete' as const, confirmation: 'app_data' },
+                    ...(!adopted ? [{ machineId: 'machine-a', name: 'app_logs', disposition: 'keep' as const }] : []),
+                    { machineId: 'machine-a', name: 'a'.repeat(64), disposition: 'delete' as const, confirmation: 'a'.repeat(64) }] } : {}) }, receipt: { ok: true,
                 environmentId: environment.environment.id, revision: environment.environment.revision,
                 deploymentId: receipt.deployment.id, deploymentRevision: receipt.deployment.revision, state: receipt.deployment.state },
-                context: { operationAcceptance: { operationId: receipt.deployment.actionOperationId, accept() {} } } });
-            expect.soft(privateHistoryOpens - privateHistoryOpensBeforeEffect).toBe(0);
+                context: { operationAcceptance: { operationId: receipt.deployment.actionOperationId, accept() {} } } };
+            const result = await teardown.execute(request);
+            if (!adopted) expect.soft(privateHistoryOpens - privateHistoryOpensBeforeEffect).toBe(0);
             if (!remote) {
                 expect.soft(environmentReads - environmentReadsBeforeEffect,
                     'Native teardown opens its Environment once per invocation').toBe(1);
             }
-            if (auditsImages || telemetryRelay || caddyPrimary || scenario === 'remote-already-absent' || scenario === 'remote-fleet-absent' || scenario === 'never-deployed' || scenario === 'remote-native' || scenario === 'remote-retry' || scenario === 'remote-unknown' || reconcile || scenario === 'remote-caddy') {
+            if (adoptedManaged || adoptedTargetReplay || auditsImages || telemetryRelay || caddyPrimary || scenario === 'remote-already-absent' || scenario === 'remote-fleet-absent' || scenario === 'never-deployed' || scenario === 'remote-native' || scenario === 'remote-retry' || scenario === 'remote-unknown' || reconcile || scenario === 'remote-caddy') {
                 expect(result, JSON.stringify(result)).toMatchObject({ ok: true, state: 'succeeded' });
                 if (scenario === 'remote-fleet-absent') expect(receipt.content.teardown?.proofs.filter(proof => proof.step === 'removeTarget'))
                     .toMatchObject(link.members.map(({ machineId, installationId }) => ({ machineId, installationId, state: 'succeeded',
@@ -667,7 +744,7 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
                     .toMatchObject({ state: 'succeeded', ...(imageInUse ? { reason: 'image_removal_failed' }
                         : scenario === 'remote-already-absent' ? { reason: 'firewall_permit_removal_failed' } : {}),
                         resources: [{ resourceId: environment.environment.id, disposition: 'absent' },
-                        ...(scenario === 'remote-native' ? [{ resourceId: 'app_data', disposition: 'absent' },
+                        ...(reviewsVolumes ? [{ resourceId: 'app_data', disposition: 'absent' },
                             { resourceId: 'app_logs', disposition: 'retained' }, { resourceId: 'a'.repeat(64), disposition: 'absent' }] : [])] });
                 if (telemetryRelay) expect(receipt.content.teardown?.proofs.find(proof => proof.step === 'verify')).toMatchObject({
                     state: 'succeeded', resources: [{ resourceId: environment.environment.id, disposition: 'absent' }],
@@ -721,19 +798,25 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
                     expect(await docker.readPruneReference(foreignEnvironmentTag)).toMatch(/^sha256:/);
                     expect(await docker.readPruneReference('nginx:alpine')).toMatch(/^sha256:/);
                 }
-                if (scenario === 'remote-native') {
+                if (reviewsVolumes) {
                     // The person selected the unnamed image data, so it is deleted with app_data; app_logs stays.
-                    expect(await docker.readVolumeNames()).toEqual(['app_logs', 'foreign_data']);
+                    if (adoptedManaged || adoptedTargetReplay) {
+                        expect(await docker.readContainerIds('preexisting-compose-project'),
+                            'a service omitted from Happier’s activation must keep running').toHaveLength(adoptedManaged ? 1 : 0);
+                        expect(await docker.readContainerIds('preexisting-compose-project-other')).toHaveLength(1);
+                    }
+                    expect(await docker.readVolumeNames()).toEqual(['app_logs', ...(adoptedManaged ? ['external_data'] : []), 'foreign_data']);
                     expect(await docker.readAnonymousVolumeNames()).toEqual([]);
                 }
                 if (afterTunnelRetirement) expect(await docker.readVolumeNames()).toEqual([]);
-                expect(remoteJobs).toEqual(auditsImages || telemetryRelay ? [] : scenario === 'remote-already-absent' || reconcile || afterTunnelRetirement
+                expect(remoteJobs).toEqual(!remote ? [] : scenario === 'remote-already-absent' || reconcile || afterTunnelRetirement
                     ? ['removeTarget:observe', 'verify:observe'] : scenario === 'remote-fleet-absent'
                         ? ['removeTarget:observe', 'verify:observe', 'removeTarget:observe', 'verify:observe'] : scenario === 'remote-caddy-other-endpoint'
                         ? ['removeTarget:observe', 'removeTarget:execute'] : ['removeTarget:observe', 'removeTarget:execute', 'verify:observe']);
                 expect(await docker.readNetworkIds()).toEqual(caddyPrimary || scenario === 'remote-caddy-other-endpoint'
                     ? ['owned-network', 'foreign-network'] : scenario === 'local-native'
-                        ? ['other-lineage-network', 'other-environment-network', 'foreign-network'] : ['foreign-network']);
+                        ? ['other-lineage-network', 'other-environment-network', 'foreign-network']
+                        : [...(adoptedManaged ? ['held-network', 'external-network'] : []), 'foreign-network']);
                 if (relay) await expect(docker.readPrivateRelaySocketPath(relay.host)).rejects.toThrow('fixture_private_relay_missing');
                 if (caddy) {
                     expect(await docker.readNativeCaddyAttachments()).toEqual({ containerId: caddyId, networkIds: caddyPrimary ? ['owned-network', 'foreign-network'] : ['foreign-network'] });
@@ -743,6 +826,14 @@ it.skipIf(process.platform === 'win32').each((['local-remove-environment', 'loca
                         expect(await docker.readNetworkEndpoints('owned-network')).toEqual(['unrelated-endpoint']);
                     }
                 }
+            }
+            if (adoptedTargetReplay) {
+                // Home clears the active deployment only after it accepts the signed removal proof.
+                delete link.activeDeploymentId;
+                link.revision++;
+                await docker!.setPruneEngineId('another-docker-engine');
+                expect(await teardown.execute(request, environment, receipt)).toMatchObject({ ok: true, state: 'succeeded' });
+                expect(await docker!.readContainerIds('preexisting-compose-project-other')).toHaveLength(1);
             }
             expect(JSON.stringify({ result, receipt })).not.toContain('PRIVATE_SENTINEL');
             expect(JSON.stringify({ result, receipt })).not.toContain('private-command-output');

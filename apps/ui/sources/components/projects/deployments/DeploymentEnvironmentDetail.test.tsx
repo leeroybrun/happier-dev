@@ -2460,8 +2460,8 @@ describe('Project deployments page', () => {
       }
       if (neverDeployed) return { ok: false, error: 'target_unavailable' };
       if (removed && !neverDeployed && !inventoryFailure) expect(input).toMatchObject({ volumes: [
-        { name: 'app_data', disposition: 'delete', confirmation: 'app_data' },
-        { name: 'app_logs', disposition: 'keep' },
+        { machineId, name: 'app_data', disposition: 'delete', confirmation: 'app_data' },
+        { machineId, name: 'app_logs', disposition: 'keep' },
       ] });
       return removed ? { ok: true, environmentId: detail.environment.id,
         revision: detail.environment.revision + 2, deploymentId: 'teardown-removed', deploymentRevision: 2, state: 'succeeded', environmentRemoved: true }
@@ -2501,15 +2501,15 @@ describe('Project deployments page', () => {
         }
       }
       if (removed && !neverDeployed && !inventoryFailure) {
-        await waitForHomeGovernance(() => expect(screen.findByTestId('project-deployments.disposition.volume.app_data:delete')).not.toBeNull());
-        await screen.pressByTestIdAsync('project-deployments.disposition.volume.app_data:delete');
+        await waitForHomeGovernance(() => expect(screen.findByTestId(`project-deployments.disposition.volume.${machineId}.app_data:delete`)).not.toBeNull());
+        await screen.pressByTestIdAsync(`project-deployments.disposition.volume.${machineId}.app_data:delete`);
         expect(screen.findByTestId('project-deployments.disposition.confirm')?.props.disabled).toBe(true);
         await act(async () => {
-          screen.findByTestId('project-deployments.disposition.volume.app_data.confirmation')?.props.onChangeText('app');
+          screen.findByTestId(`project-deployments.disposition.volume.${machineId}.app_data.confirmation`)?.props.onChangeText('app');
         });
         expect(screen.findByTestId('project-deployments.disposition.confirm')?.props.disabled).toBe(true);
         await act(async () => {
-          screen.findByTestId('project-deployments.disposition.volume.app_data.confirmation')?.props.onChangeText('app_data');
+          screen.findByTestId(`project-deployments.disposition.volume.${machineId}.app_data.confirmation`)?.props.onChangeText('app_data');
         });
         // The irreversible fact is said with the others before the confirm: which volume goes, with its data.
         expect(screen.findByTestId('project-deployments.disposition.fact.deletes')).not.toBeNull();

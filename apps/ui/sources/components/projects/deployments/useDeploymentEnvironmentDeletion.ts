@@ -115,16 +115,19 @@ export function useDeploymentEnvironmentDeletion(options: DeploymentEnvironmentD
                 : readDeploymentActionResult(result, 'refused');
         }, operation);
     }
+    async function unlinkTarget(actions: Actions, input: Parameters<Actions['unlink']>[0], operation: UiActionOperation): Promise<DeploymentEnvironmentDeletionOutcome> {
+        const result = await actions.unlink(input, operation);
+        return result.ok ? { kind: 'unlinked', targetLinkId: result.targetLinkId, detached: result.detached,
+            ...pendingGrantCloses(result) } : readDeploymentActionResult(result, 'refused');
+    }
     function unlink(targetLinkId: string, choice: DeploymentTargetUnlinkChoice, operation?: UiActionOperation) {
         return run(async (actions, value, invoked) => {
             const link = value.targetLinks.find(item => item.targetLink.id === targetLinkId)?.targetLink;
             if (!link) return { kind: 'refused', reason: 'other', code: 'deployment_unavailable' };
-            const result = await actions.unlink({ environmentId: value.environment.id, expectedRevision: value.environment.revision,
+            return unlinkTarget(actions, { environmentId: value.environment.id, expectedRevision: value.environment.revision,
                 targetLinkId: link.id, expectedTargetLinkRevision: link.revision, requestKey: operation?.actionRequestId ?? randomUUID(),
                 ...(choice.kind === 'detachKeepRunning' ? { detachKeepRunning: true }
                     : choice.deploymentId ? { teardownDeploymentId: choice.deploymentId } : {}) }, invoked);
-            return result.ok ? { kind: 'unlinked', targetLinkId: result.targetLinkId, detached: result.detached,
-                ...pendingGrantCloses(result) } : readDeploymentActionResult(result, 'refused');
         }, operation);
     }
     /** Link or replace Happier's own server arm; the Action owner authors its content. */
@@ -168,23 +171,31 @@ export function useDeploymentEnvironmentDeletion(options: DeploymentEnvironmentD
         }, operation, 'manageTargets');
     }
     /**
-     * Stop and remove is one admitted teardown; its owner also removes the Environment unless only a provider target's
-     * resource goes. `providerRemoval` carries the person's reviewed choice to the provider teardown owner.
+     * Delete settles at the teardown owner. A native Unlink uses the target-only teardown receipt to dispose of the link.
      */
     function stopAndRemove(targetLinkId: string | null, operation?: UiActionOperation, volumes?: DeploymentTeardownVolumesV1,
         options?: Readonly<{ providerRemoval?: 'unlink' | 'delete'; removeEnvironment?: false }>) {
         return run(async (actions, value, invoked) => {
             const link = targetLinkId ?? value.environment.runtimeTargetLinkId ?? null;
+            const nativeUnlink = targetLinkId !== null && options?.providerRemoval === undefined;
+            const target = nativeUnlink ? value.targetLinks.find(item => item.targetLink.id === targetLinkId)?.targetLink : undefined;
+            if (nativeUnlink && !target) return { kind: 'refused', reason: 'other', code: 'deployment_unavailable' };
             const torn = await actions.teardown({ environmentId: value.environment.id, reason: 'manual',
                 ...(link ? { targetLinkId: link } : {}), ...(volumes ? { volumes } : {}), requestKey: randomUUID(),
                 ...(options?.providerRemoval ? { providerRemoval: options.providerRemoval } : {}),
-                ...(options?.removeEnvironment === false ? {} : { removeEnvironment: true as const }) },
+                ...(nativeUnlink || options?.removeEnvironment === false ? {} : { removeEnvironment: true as const }) },
             { ...invoked, confirmed: true });
             if (torn.ok && 'environmentRemoved' in torn && torn.environmentRemoved === true) {
                 return { kind: 'deleted', detached: false,
                     ...('nativeCleanupWarnings' in torn && torn.nativeCleanupWarnings?.length
                         ? { nativeCleanupWarnings: torn.nativeCleanupWarnings } : {}),
                     ...('pendingBrokerGrantCloses' in torn ? pendingGrantCloses(torn) : {}) };
+            }
+            if (target && torn.ok && 'state' in torn && torn.state === 'succeeded' && torn.deploymentId) {
+                return unlinkTarget(actions, { environmentId: value.environment.id, expectedRevision: torn.revision,
+                    targetLinkId: target.id, expectedTargetLinkRevision: target.revision + 1,
+                    requestKey: operation?.actionRequestId ?? randomUUID(), teardownDeploymentId: torn.deploymentId },
+                { ...invoked, confirmed: true });
             }
             // A provider unlink settles at once, as `teardown` below reads the same result.
             if (torn.ok && 'detached' in torn) return { kind: 'unlinked', targetLinkId: torn.targetLinkId, detached: torn.detached,

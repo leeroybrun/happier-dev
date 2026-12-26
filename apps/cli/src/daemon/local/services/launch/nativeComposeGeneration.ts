@@ -84,7 +84,8 @@ export function createNativeComposeGenerationProof(input: Readonly<{
             for (const row of rows) {
                 const labels = record(row.Config) && record(row.Config.Labels) ? row.Config.Labels : {};
                 const service = labels['com.docker.compose.service'];
-                if (typeof service === 'string') {
+                // `docker compose run` adds containers of its own to a service; they are not the deployed app.
+                if (typeof service === 'string' && labels['com.docker.compose.oneoff'] !== 'True') {
                     const group = byService.get(service) ?? [];
                     group.push(row);
                     byService.set(service, group);
@@ -127,6 +128,15 @@ export function createNativeComposeGenerationProof(input: Readonly<{
                 serviceContainerImages.set(service, Object.freeze(containerImages));
                 serviceNativeIds.set(service, Object.freeze(containers.map(row => row.Id)));
             }
+            const ownedNetworkIds = (names: ReadonlySet<string>) => [...new Set(current.services.flatMap(service =>
+                byService.get(service)!.flatMap(row => {
+                    const networks = record(row.NetworkSettings) ? row.NetworkSettings.Networks : undefined;
+                    return record(networks) ? Object.entries(networks).flatMap(([name, network]) =>
+                        names.has(name) && record(network) && typeof network.NetworkID === 'string' ? [network.NetworkID] : []) : [];
+                })))];
+            const mountedVolumeNames = () => new Set(current.services.flatMap(service =>
+                byService.get(service)!.flatMap(row => (Array.isArray(row.Mounts) ? row.Mounts : []).flatMap(mount =>
+                    record(mount) && mount.Type === 'volume' && typeof mount.Name === 'string' ? [mount.Name] : []))));
             const routingServices = (): NativeComposeRoutingGeneration['services'] => current.services.map(service => {
                 const containers = byService.get(service)!;
                 const definition = record(current.model.services) ? current.model.services[service] : undefined;
@@ -141,7 +151,7 @@ export function createNativeComposeGenerationProof(input: Readonly<{
                         return { id: row.Id, name: nativeComposeContainerDnsName(row.Id, row.Name.slice(1)), networks: Object.keys(row.NetworkSettings.Networks) };
                     }) };
             });
-            return { serviceNativeIds, serviceContainerImages, health, routingServices };
+            return { serviceNativeIds, serviceContainerImages, health, routingServices, ownedNetworkIds, mountedVolumeNames };
         },
     };
 }

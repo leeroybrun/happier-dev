@@ -42,6 +42,7 @@ import { inspectNativeComposeStorage, type NativeComposeStorageReview } from './
 import { buildNativeComposeRestoreVolumeCreateArgs, readNativeComposeProjectVolumeNames, readNativeComposeReplacedVolumes,
     removeNativeComposeReplacedVolume, selectNativeComposePreviewVolumeNames, settleNativeComposeVolumeRemoval } from './nativeComposeVolumes';
 import { removeUnusedNativeComposeNetworks } from './nativeComposeNetworks';
+import type { AdoptedComposeActivationV1 } from '@happier-dev/protocol/deployments/deploymentReceiptContentV1';
 import { assertNativeComposeSharedDataPaths, createNativeComposeIncumbentBindReader, projectNativeComposeSharedData, seedNativeComposeSharedData,
     type NativeComposeSharedDataInput, type NativeComposeSharedDataPlan } from './nativeComposeSharedData';
 import { isDeploymentSourceUnchangedManifestInput, readDeploymentSourceNativeOriginForHost } from '@/deployments/targets/ownServer/exactCommitRelease';
@@ -121,6 +122,7 @@ export type NativeComposeActivatedProject = Readonly<{
     services: readonly string[];
     health: 'healthy' | 'unverified';
     durableData?: 'present' | 'absent';
+    removalInventory(): AdoptedComposeActivationV1;
     routingGeneration(): NativeComposeRoutingGeneration;
     retire(input: Readonly<{ context: MachineNativeEffectContext; signal?: AbortSignal }>): Promise<void>;
     /** Run after ingress has accepted the replacement, while native project custody is still held. */
@@ -1208,6 +1210,22 @@ function createEnvironmentProject(input: Omit<NativeComposeEnvironmentProjectInp
         generation.inspect({ services: current.services, healthServices: current.healthServices,
             model: renderedCaptures.get(current)?.model ?? nativeRefusal('deployment_generation_unavailable'),
             proveImage: (reference, image) => identity.prove(reference, image), signal, ...observation });
+    const readRemovalInventory = (current: Pick<NativeComposeProjectRender, 'projectName' | 'services'>,
+        model: RenderCapture['model'], proof: Awaited<ReturnType<typeof inspectGeneration>>): AdoptedComposeActivationV1 => {
+        const namedResources = (resources: unknown, external: boolean) => Object.values(record(resources) ? resources : {})
+            .flatMap(definition => record(definition) && typeof definition.name === 'string'
+                && (definition.external === true) === external ? [definition.name] : []);
+        const externalNetworks = new Set(namedResources(model.networks, true));
+        const externalVolumes = namedResources(model.volumes, true);
+        const mounted = proof.mountedVolumeNames();
+        return {
+            projectName: current.projectName,
+            containers: current.services.flatMap(service => (proof.serviceNativeIds.get(service) ?? []).map(id => ({ id, service }))),
+            networkIds: proof.ownedNetworkIds(new Set(namedResources(model.networks, false).filter(name => !externalNetworks.has(name)))),
+            namedVolumes: namedResources(model.volumes, false).filter(name => mounted.has(name) && !externalVolumes.includes(name)),
+            externalVolumes,
+        };
+    };
     const retainActivation = (current: NativeComposeProjectRender, capture: RenderCapture,
         proof: Awaited<ReturnType<typeof inspectGeneration>>, launch: HostAuthorizedPluginExecLaunch,
         prefix: readonly string[], stopLending?: () => void, durableData?: 'present' | 'absent') => {
@@ -1215,6 +1233,7 @@ function createEnvironmentProject(input: Omit<NativeComposeEnvironmentProjectInp
             command: launch.command, args: [...prefix, ...args], cwd: launch.cwd!, env: launch.env, ...(signal ? { signal } : {}) });
         return createNativeComposeActivatedProject({
             current, composeArgs: capture.composeArgs, generation: proof, launch, prefix,
+            removalInventory: () => readRemovalInventory(current, capture.model, proof),
             ...(durableData ? { durableData } : {}),
             async release() {
                 stopLending?.();
@@ -1806,8 +1825,9 @@ function createEnvironmentProject(input: Omit<NativeComposeEnvironmentProjectInp
                     if (proof.health !== 'healthy') return candidateRefusal('native_mysql_restore_target_unavailable');
                     const review = projectNativeComposeReview(model, input.source.rootPath, launch.secretRedactionLease!.redact);
                     launch = launch.detachDeploymentEnvironmentForObservation();
+                    const target = { ...current, projectName: targetName, services: [sourceService], review };
                     const activated = createNativeComposeActivatedProject({
-                        current: { ...current, projectName: targetName, services: [sourceService], review },
+                        current: target, removalInventory: () => readRemovalInventory(target, model, proof),
                         composeArgs, launch, prefix: tuple.prefix, generation: proof, release: async () => { await launch.release(); },
                         async retire() { return candidateRefusal('native_mysql_restore_target_retained'); },
                         async releaseObsoleteNetworks() {},

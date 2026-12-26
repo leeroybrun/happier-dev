@@ -21975,6 +21975,7 @@ settingsSession: {
         factDataValue: "Woluminy zostają, chyba że wybierzesz Usuń i potwierdzisz ich dokładną nazwę.",
         volumeConfirmation: ({ name }: { name: string }) => `Wpisz ${name}, aby usunąć ten wolumin`,
         unnamedVolume: ({ id }: { id: string }) => `Wolumin bez nazwy ${id} (z obrazu)`,
+        adoptedBeforeDeploy: "Happier nie wdrożył jeszcze tej aplikacji. Możesz ją odłączyć i pozostawić uruchomioną albo zatrzymać własnym poleceniem Compose.",
         volumeReviewError: "Nie udało się wczytać woluminów. Zamknij ten przegląd i spróbuj ponownie.",
         noDataToKeep: "Brak danych do zachowania.",
         factKeeps: "Zachowuje",

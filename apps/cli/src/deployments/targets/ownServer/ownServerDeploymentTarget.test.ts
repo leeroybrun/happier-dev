@@ -2392,7 +2392,7 @@ describe('own-server target at the Action host boundary', () => {
                 }
                 expect(provision, JSON.stringify({ provision, failure: receipt.content.failure })).toMatchObject({ ok: true });
                 expect(receipt.content.ownServer?.previewCleanup).toEqual({ machines: ['machine-a'], volumes: [
-                    { name: dataVolume, disposition: 'delete', confirmation: dataVolume },
+                    { machineId: 'machine-a', name: dataVolume, disposition: 'delete', confirmation: dataVolume },
                 ] });
                 expect(await docker.readVolumeNames()).toEqual([dataVolume, 'template-postgres-data'].sort());
                 return;

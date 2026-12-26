@@ -27,7 +27,7 @@ it('keeps nothing-deployed teardown empty-only when its schema is materialized',
   expect(DeploymentTeardownNothingDeployedInputV1Schema.safeParse(input).success).toBe(true);
   expect(DeploymentTeardownNothingDeployedInputV1Schema.safeParse({ ...input, volumes: [] }).success).toBe(true);
   expect(DeploymentTeardownNothingDeployedInputV1Schema.safeParse({ ...input,
-    volumes: [{ name: 'preview_pg_data', disposition: 'keep' }] }).success).toBe(false);
+    volumes: [{ machineId: 'machine-a', name: 'preview_pg_data', disposition: 'keep' }] }).success).toBe(false);
 });
 
 it.each(['machine_unavailable', 'RPC_FORBIDDEN', 'invalid_input'] as const)(
@@ -57,7 +57,7 @@ it.each(['machine_unavailable', 'RPC_FORBIDDEN', 'invalid_input'] as const)(
       prepareWorkspace: async () => ({ ok: true, workspaceTarget: { project: { machineId, directory: '/repo', checkoutRootPath: '/repo' } } }),
     });
     const input = DeploymentTeardownRequestInputV1Schema.parse({ serverId: 'home', environmentId: 'preview',
-      reason: 'previewClosed', machines: [machineId], volumes: [{ name: 'preview_pg_data', disposition: 'delete', confirmation: 'preview_pg_data' }] });
+      reason: 'previewClosed', machines: [machineId], volumes: [{ machineId, name: 'preview_pg_data', disposition: 'delete', confirmation: 'preview_pg_data' }] });
     const definition = { version: 1, inputs: [], defaults: {}, blocks: [{ kind: 'action', id: 'close', actionId: 'deployments.teardown',
       input: Object.fromEntries(Object.entries(input).map(([key, value]) => [key, { kind: 'literal', value }])) }] };
     const context = { surface: 'cli' as const, authority: 'present_user' as const, callerPermissionMode: 'default' as const,

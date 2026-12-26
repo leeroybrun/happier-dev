@@ -1,3 +1,4 @@
+import type { DeploymentNativeComposeOriginV1 } from '@happier-dev/protocol/deployments/deploymentTargetLinkContentV1';
 import { createActionExecuteFailureError } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { basename, isAbsolute, join, relative, resolve, sep, posix, win32 } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -77,6 +78,12 @@ export function readDeploymentEnvironmentIdFromSourcePathForHost(sourcePath: str
         if (basename(deploymentRoot) === 'deployments' && instanceId && /^[0-9a-f]{64}--./u.test(instanceId)) return instanceId.slice(66);
     }
     return null;
+}
+
+/** The installation that adopted a Compose project keeps its original Docker identity. */
+export function readOwnServerAdoptedComposeIdentity(origin: DeploymentNativeComposeOriginV1 | undefined, installationId: string) {
+    if (!origin || (origin.capture && origin.capture.installationId !== installationId)) return undefined;
+    return { physicalProjectName: origin.projectName, expectedEngineId: origin.dockerEndpoint };
 }
 
 /** Launch and cold reads consume the same native identity, without retained state. */

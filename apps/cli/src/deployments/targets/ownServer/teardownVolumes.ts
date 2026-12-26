@@ -25,12 +25,16 @@ export type OwnServerTeardownVolume = DeploymentTeardownResourceV1 & { anonymous
 export async function readOwnServerTeardownVolumes(input: Readonly<{
     projects: Iterable<string>; machineId: string; run: TeardownNativeRun;
     activatedVolumes?: readonly string[];
+    adopted?: Readonly<{ containerIds: readonly string[]; namedVolumes: readonly string[]; externalVolumes: readonly string[] }>;
 }>): Promise<OwnServerTeardownVolume[]> {
     const projects = new Set(input.projects);
     const [names, anonymous] = await Promise.all([readNativeComposeProjectVolumeNames({ ...input, projects }),
-        readNativeComposeProjectAnonymousVolumeNames({ projects, run: input.run })]);
+        readNativeComposeProjectAnonymousVolumeNames({ projects, run: input.run, containerIds: input.adopted?.containerIds })]);
+    const ownedNames = input.adopted?.namedVolumes;
+    const named = ownedNames ? names.filter(name => ownedNames.includes(name)) : names;
     const volume = (id: string) => ({ id, kind: 'data' as const, machineId: input.machineId, ownership: 'owned' as const, disposition: 'retain' as const });
-    return [...names.map(volume), ...anonymous.filter(id => !names.includes(id)).map(id => ({ ...volume(id), anonymous: true as const }))];
+    return [...named.map(volume), ...anonymous.filter(id => !names.includes(id) && !input.adopted?.externalVolumes.includes(id))
+        .map(id => ({ ...volume(id), anonymous: true as const }))];
 }
 
 /** Capture only mounted named PostgreSQL data from this preview's admitted provision. */
@@ -69,7 +73,7 @@ export async function readOwnServerPreviewCleanup(input: Readonly<{
     const replaced = mounted.length ? await readNativeComposeReplacedVolumes({ project: input.render.projectName, run: input.run }) : {};
     const names = [...new Set(mounted.flatMap(name => [name, ...readEarlierRestoreCopiesV1(name, replaced).flatMap(copy => copy.external ? [] : [copy.name])]))];
     return DeploymentPreviewCleanupV1Schema.parse({ machines: [input.machineId], volumes: names
-        .map(name => ({ name, disposition: 'delete', confirmation: name })) });
+        .map(name => ({ machineId: input.machineId, name, disposition: 'delete', confirmation: name })) });
 }
 
 export async function observeOwnServerTeardownVolumes(input: Readonly<{

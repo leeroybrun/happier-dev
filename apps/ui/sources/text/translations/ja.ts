@@ -22076,6 +22076,7 @@ settingsSession: {
         factDataValue: "「削除」を選び、正確な名前を確認しない限り、ボリュームは保持されます。",
         volumeConfirmation: ({ name }: { name: string }) => `このボリュームを削除するには ${name} と入力してください`,
         unnamedVolume: ({ id }: { id: string }) => `名前のないボリューム ${id}（イメージ由来）`,
+        adoptedBeforeDeploy: "Happier はまだこのアプリをデプロイしていません。切り離して実行したままにするか、ご自身の Compose コマンドで停止できます。",
         volumeReviewError: "ボリュームを読み込めませんでした。この確認画面を閉じて再試行してください。",
         noDataToKeep: "保持するデータはありません。",
         factKeeps: "保持するもの",

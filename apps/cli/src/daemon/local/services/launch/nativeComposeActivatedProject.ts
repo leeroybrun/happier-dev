@@ -13,6 +13,7 @@ export function createNativeComposeActivatedProject(input: Readonly<{
     current: NativeComposeProjectRender; composeArgs: readonly string[];
     generation: Generation; launch: HostAuthorizedPluginExecLaunch; prefix: readonly string[];
     durableData?: 'present' | 'absent';
+    removalInventory: NativeComposeActivatedProject['removalInventory'];
     release(): Promise<void>;
     retire: NativeComposeActivatedProject['retire'];
     releaseObsoleteNetworks: NativeComposeActivatedProject['releaseObsoleteNetworks'];
@@ -33,6 +34,7 @@ export function createNativeComposeActivatedProject(input: Readonly<{
     return {
         composeArgs: input.composeArgs, services: current.services, health: generation.health,
         ...(input.durableData ? { durableData: input.durableData } : {}),
+        removalInventory: input.removalInventory,
         routingGeneration() {
             return { environmentInstanceId: current.environmentInstanceId, engineId: current.engineId,
                 projectName: current.projectName, admissionProjectName: current.admissionProjectName, services: generation.routingServices() };

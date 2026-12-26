@@ -767,7 +767,7 @@ describe('deployment teardown through the canonical Action front door', () => {
                     expect(sourceRemoved, JSON.stringify(sourceRemoved)).toMatchObject({ ok: true, result: { ok: true } });
                     const retainedDelete = await fixture.invoke('deployments.teardown', { serverId: home.serverId,
                         environmentId: detail.environment.id, targetLinkId: link.id, reason: 'manual',
-                        volumes: [{ name: deletedVolume, disposition: 'delete', confirmation: deletedVolume }],
+                        volumes: [{ machineId: home.machineId, name: deletedVolume, disposition: 'delete', confirmation: deletedVolume }],
                         requestKey: randomUUID() });
                     expect(retainedDelete, JSON.stringify(retainedDelete)).toMatchObject({ ok: true,
                         result: { ok: true, state: 'succeeded' } });
@@ -814,11 +814,11 @@ describe('deployment teardown through the canonical Action front door', () => {
                             ...(retainedDomain || caller === 'detached' ? { removeEnvironment: true as const } : {}),
                             ...(caller === 'detached' ? { targetLinkId: link.id } : {}),
                             ...(retainedRetry || caller === 'detached' ? { volumes: [
-                                { name: deletedVolume, disposition: 'delete', confirmation: deletedVolume },
-                                { name: keptVolume, disposition: 'keep' },
+                                { machineId: home.machineId, name: deletedVolume, disposition: 'delete', confirmation: deletedVolume },
+                                { machineId: home.machineId, name: keptVolume, disposition: 'keep' },
                             ] } : {}),
                             ...(imageDataForDeletion ? { volumes: [{
-                                name: imageDataForDeletion, disposition: 'delete', confirmation: imageDataForDeletion,
+                                machineId: home.machineId, name: imageDataForDeletion, disposition: 'delete', confirmation: imageDataForDeletion,
                             }] } : {}) }
                     : input;
                 if (caller !== 'workflow') {

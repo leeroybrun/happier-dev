@@ -91,14 +91,15 @@ export async function removeNativeComposeReplacedVolume(input: Readonly<{ name: 
  */
 export async function readNativeComposeProjectAnonymousVolumeNames(input: Readonly<{
     projects: ReadonlySet<string>; run: NativeVolumeRun;
+    containerIds?: readonly string[];
 }>): Promise<string[]> {
-    const [containers, anonymous] = await Promise.all([
-        readNativeComposeProjectContainers(input),
+    const [ids, anonymous] = await Promise.all([
+        input.containerIds ?? readNativeComposeProjectContainers(input).then(containers =>
+            containers ? [...new Set([...containers.values()].flat())] : null),
         input.run(['volume', 'ls', '--filter', 'label=com.docker.volume.anonymous', '--format', '{{.Name}}']),
     ]);
-    if (!containers || anonymous.exitCode !== 0) return unavailable(anonymous.exitCode !== 0 ? anonymous.stderr : undefined);
+    if (!ids || anonymous.exitCode !== 0) return unavailable(anonymous.exitCode !== 0 ? anonymous.stderr : undefined);
     const anonymousNames = new Set(anonymous.stdout.trim().split(/\r?\n/u).filter(Boolean));
-    const ids = [...new Set([...containers.values()].flat())];
     if (!ids.length || !anonymousNames.size) return [];
     const inspected = await input.run(['inspect', '--type', 'container', ...ids]);
     if (inspected.exitCode !== 0) return unavailable(inspected.stderr);

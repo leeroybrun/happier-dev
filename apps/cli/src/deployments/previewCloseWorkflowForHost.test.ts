@@ -23,7 +23,7 @@ it.each([false, true])('closes the main preview before removing its catalog comp
     const index = { id: 'companion-provision', runId: 'shared-creation-run', sequence: '0', parentRecordId: null,
         memberOrdinal: '0', attempt: '0', contentRevision: '0', lifecycle: 'completed',
         createdAt: '2026-11-10T00:00:00.000Z', updatedAt: '2026-11-10T00:00:01.000Z' };
-    const cleanup = { machines: ['machine-a'], volumes: [{ name: 'companion_pg_data', disposition: 'delete', confirmation: 'companion_pg_data' }] };
+    const cleanup = { machines: ['machine-a'], volumes: [{ machineId: 'machine-a', name: 'companion_pg_data', disposition: 'delete', confirmation: 'companion_pg_data' }] };
     const page = WorkflowInvocationListResultV1Schema.parse({ invocations: [index], parentRevision: 1,
         invocationDetails: [{ index, parentRevision: 1, progress: { kind: 'happier.workflow-progress.v1', blockKind: 'action',
             invocationPath: { blockId: index.id, scope: [] }, attempt: '0', logicalInvocationRecordId: index.id,
@@ -59,7 +59,7 @@ it.each(['reviewed', 'omitted', 'approval-pending', 'approval-completed', 'pre-e
     link.members = [{ machineId: 'machine-a', installationId: 'installation-a', state: 'active' }];
     const selectedName = selection === 'foreign' ? 'template_pg_data' : 'preview_pg_data';
     child.content.previewCreationRunId = 'native-creation-run';
-    const cleanup = { machines: ['machine-a'], volumes: [{ name: selectedName, disposition: 'delete', confirmation: selectedName }] };
+    const cleanup = { machines: ['machine-a'], volumes: [{ machineId: 'machine-a', name: selectedName, disposition: 'delete', confirmation: selectedName }] };
     const index = { id: 'native-provision', runId: 'native-creation-run', sequence: '0', parentRecordId: null,
         memberOrdinal: '0', attempt: '0', contentRevision: '0', lifecycle: selection === 'approval-pending' ? 'waiting_for_approval'
             : selection === 'pre-effect-refusal' ? 'failed' : 'completed',
@@ -68,7 +68,7 @@ it.each(['reviewed', 'omitted', 'approval-pending', 'approval-completed', 'pre-e
         invocationDetails: [{ index, parentRevision: 1, progress: { kind: 'happier.workflow-progress.v1', blockKind: 'action',
             invocationPath: { blockId: 'native-provision', scope: [] }, attempt: '0', logicalInvocationRecordId: index.id,
             // A reviewed result is deliberately different: cleanup must consume the immutable effect output.
-            result: { previewCleanup: { ...cleanup, volumes: [{ name: 'template_pg_data', disposition: 'delete', confirmation: 'template_pg_data' }] } },
+            result: { previewCleanup: { ...cleanup, volumes: [{ machineId: 'machine-a', name: 'template_pg_data', disposition: 'delete', confirmation: 'template_pg_data' }] } },
             execution: { kind: 'action', actionId: 'deployments.deploy', actionRequestId: 'request', localInputId: 'local',
                 input: { serverId: child.environment.serverId, environmentId: selection === 'other-child' ? 'another-child' : child.environment.id,
                     targetLinkId: selection === 'other-target' ? 'another-runtime' : link.id, services: ['postgres'] },
@@ -90,7 +90,7 @@ it.each(['reviewed', 'omitted', 'approval-pending', 'approval-completed', 'pre-e
     const retained = selection === 'omitted' || selection === 'approval-pending' || selection === 'approval-completed' || selection === 'pre-effect-refusal'
         || selection === 'other-child' || selection === 'other-target';
     expect(request.volumes).toEqual(retained ? undefined
-        : [{ name: selectedName, disposition: 'delete', confirmation: selectedName }]);
+        : [{ machineId: 'machine-a', name: selectedName, disposition: 'delete', confirmation: selectedName }]);
     expect(request.machines).toEqual(retained ? undefined : ['machine-a']);
     let candidate: ReturnType<typeof DeploymentOwnServerContentV1Schema.parse> | undefined;
     // Home records/Artifacts and the remote Machine transport are genuine IO boundaries.
@@ -440,7 +440,7 @@ it('shares one paginated creation-run invocation traversal across a preview and 
                         deploymentRevision: 2,
                         state: 'succeeded',
                         previewCleanup: {
-                            volumes: [{ name: 'preview_app_vol', disposition: 'delete', confirmation: 'preview_app_vol' }],
+                            volumes: [{ machineId: 'machine-a', name: 'preview_app_vol', disposition: 'delete', confirmation: 'preview_app_vol' }],
                             machines: ['machine-a'],
                         },
                     },
@@ -506,7 +506,7 @@ it('shares one paginated creation-run invocation traversal across a preview and 
     // Both targets preserved their exact proofs from pages 1 and 2.
     expect(actions[0]!.input.volumes).toEqual({
         kind: 'literal',
-        value: [{ name: 'preview_app_vol', disposition: 'delete', confirmation: 'preview_app_vol' }],
+        value: [{ machineId: 'machine-a', name: 'preview_app_vol', disposition: 'delete', confirmation: 'preview_app_vol' }],
     });
     expect(actions[2]!.input.dataCreation).toEqual({
         kind: 'literal',

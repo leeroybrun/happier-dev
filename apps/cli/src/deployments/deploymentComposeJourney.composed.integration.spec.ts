@@ -3769,8 +3769,8 @@ fs.writeFileSync(value('--plan-out'), JSON.stringify(plan));
             const namedBeforeTeardown = await s0Docker.readVolumeNames();
             const teardown = await invoke('deployments.teardown', { ...personalAddress, requestKey: randomUUID(), reason: 'manual',
                 volumes: observedVolumes.volumes.map(volume => volume.anonymous
-                    ? { name: volume.name, disposition: 'delete', confirmation: volume.name }
-                    : { name: volume.name, disposition: 'keep' }) });
+                    ? { machineId: volume.machineId, name: volume.name, disposition: 'delete', confirmation: volume.name }
+                    : { machineId: volume.machineId, name: volume.name, disposition: 'keep' }) });
             if (!teardown.ok) throw new Error(`Teardown apply failed: ${teardown.errorCode}`);
             const teardownReceipt = DeploymentReceiptResultV1Schema.parse(teardown.result);
             expect(teardownReceipt).toMatchObject({ ok: true, state: 'succeeded' });

@@ -28,7 +28,7 @@ import { useDeploymentEnvironmentDomains, useReceiptRead } from './useDeployment
 import { useDeploymentCancellation } from './useDeploymentCancellation';
 import type { DeploymentReviewHandle } from './DeploymentEnvironmentDetail';
 import type { createDeploymentActions } from './deploymentActions';
-import { DeploymentActionFailureV1Schema } from '@happier-dev/protocol/deployments/deploymentActionsV1';
+import { deploymentTeardownVolumeKey, DeploymentActionFailureV1Schema, DeploymentTeardownRefusalDetailsV1Schema } from '@happier-dev/protocol/deployments/deploymentActionsV1';
 import { DeploymentTabState } from './DeploymentTabState';
 import { offerPendingBrokerGrantCloses } from './DeploymentBrokerGrantWithdrawal';
 import { deploymentVolumeConfirmationText as volumeConfirmationText, deploymentVolumeLabel as volumeLabel } from './deploymentPresentation';
@@ -86,7 +86,9 @@ export type DeploymentDispositionSheetInput = Readonly<{
   /** Nothing was ever deployed: deleting stops nothing and keeps no history, so there is nothing to choose (R14-D9). */
   neverDeployed?: boolean;
   /** Runs the plan-defined disposition through the page's DTEAR hook. */
-  reviewVolumes?: (signal: AbortSignal) => Promise<DeploymentTeardownPreviewV1['volumes']>;
+  /** Given when the app runs on several computers: each volume then names its own. */
+  volumeMachineName?: (machineId: string) => string;
+  reviewVolumes?: (signal: AbortSignal) => Promise<Pick<DeploymentTeardownPreviewV1, 'volumes' | 'services'>>;
   run: (choice: Choice, volumes?: DeploymentTeardownVolumesV1) => Promise<DeploymentEnvironmentDeletionOutcome>;
   /** A held approval continues on the page's one approval handle. */
   onApproval: (artifactId: string) => void;
@@ -121,7 +123,13 @@ function DeploymentDispositionSheet(
   const resourceConfirmed = !resource || choice !== 'remove' || typedResource === resource.name;
   const resourceConfirmation = resource ? t('projects.deployments.platformLink.typeToDelete', { resource: resource.name }) : null;
   const [busy, setBusy] = React.useState(false);
-  const [volumeReview, setVolumeReview] = React.useState<DeploymentTeardownPreviewV1['volumes'] | null>(null);
+  const [nativeReview, setNativeReview] = React.useState<Pick<DeploymentTeardownPreviewV1, 'volumes' | 'services'> | null>(null);
+  const volumeReview = nativeReview?.volumes ?? null;
+  const services = nativeReview?.services ?? props.services;
+  const volumeTitle = (volume: DeploymentTeardownPreviewV1['volumes'][number]) => props.volumeMachineName
+    ? joinHappierFacts(volumeLabel(volume), props.volumeMachineName(volume.machineId))
+    : volumeLabel(volume);
+  const volumeKey = (volume: DeploymentTeardownPreviewV1['volumes'][number]) => deploymentTeardownVolumeKey(volume.machineId, volume.name);
   const [volumeError, setVolumeError] = React.useState<ActionExecuteFailure | null>(null);
   const [volumeChoices, setVolumeChoices] = React.useState<Record<string, 'keep' | 'delete'>>({});
   const [confirmations, setConfirmations] = React.useState<Record<string, string>>({});
@@ -129,7 +137,7 @@ function DeploymentDispositionSheet(
     if (choice !== 'remove' || !props.reviewVolumes || volumeReview !== null || volumeError) return;
     const controller = new AbortController();
     void props.reviewVolumes(controller.signal).then(volumes => {
-      if (!controller.signal.aborted) setVolumeReview(volumes);
+      if (!controller.signal.aborted) setNativeReview(volumes);
     }, error => {
       if (!controller.signal.aborted) setVolumeError({ ok: false,
         ...normalizeActionExecutorThrownError(error, 'deployment.teardown.preview') });
@@ -137,8 +145,8 @@ function DeploymentDispositionSheet(
     return () => controller.abort();
   }, [choice, props.reviewVolumes, volumeReview, volumeError]);
   const volumesReady = !props.reviewVolumes || volumeReview !== null;
-  const volumesConfirmed = volumeReview?.every(volume => volumeChoices[volume.name] !== 'delete'
-    || confirmations[volume.name] === volumeConfirmationText(volume)) ?? true;
+  const volumesConfirmed = volumeReview?.every(volume => volumeChoices[volumeKey(volume)] !== 'delete'
+    || confirmations[volumeKey(volume)] === volumeConfirmationText(volume)) ?? true;
   const [refused, setRefused] = React.useState<Extract<DeploymentEnvironmentDeletionOutcome, { kind: 'refused' }> | null>(null);
   const blocked = DeploymentActionFailureV1Schema.safeParse(refused?.failure?.details);
   const blockedId = blocked.success && blocked.data.error === 'deployment_in_progress' ? blocked.data.deploymentId : null;
@@ -163,7 +171,10 @@ function DeploymentDispositionSheet(
     ? props.provider ? t('projects.deployments.refusedNothingChanged', { place: keepNamesWhole(props.provider) })
       : t('projects.deployments.nothingChanged')
     : failure?.reason ?? t('common.requestFailed');
-  const volumeFailure = volumeError ? presentActionFailureOutcome(volumeError, 'deployment') : null;
+  const volumeRefusal = DeploymentTeardownRefusalDetailsV1Schema.safeParse(volumeError?.details);
+  const adoptedBeforeDeploy = volumeError?.errorCode === 'unsupported_action'
+    && volumeRefusal.success && volumeRefusal.data.reason === 'imported_workload';
+  const volumeFailure = volumeError && !adoptedBeforeDeploy ? presentActionFailureOutcome(volumeError, 'deployment') : null;
   const platform = props.provider ? keepNamesWhole(props.provider) : null;
   const resourceName = resource ? keepNamesWhole(resource.name) : null;
   const confirmTitle = resource && platform && resourceName
@@ -185,20 +196,20 @@ function DeploymentDispositionSheet(
           : t('projects.deployments.deleteConfirm', { name: props.name });
   // The volumes this removal deletes, by the names the person typed; said as a fact before and as the outcome after.
   const deletedVolumes = choice === 'remove' && volumeReview
-    ? volumeReview.filter(volume => volumeChoices[volume.name] === 'delete').map(volumeLabel) : [];
+    ? volumeReview.filter(volume => volumeChoices[volumeKey(volume)] === 'delete').map(volumeTitle) : [];
   const keptVolumes = choice === 'remove' && volumeReview
-    ? volumeReview.filter(volume => volumeChoices[volume.name] !== 'delete').map(volumeLabel) : [];
+    ? volumeReview.filter(volume => volumeChoices[volumeKey(volume)] !== 'delete').map(volumeTitle) : [];
   const { onClose, onApproval, onDone, run } = props;
   const confirm = async () => {
     if (busy || (choice === 'remove' && (!props.canRemove || !domainsReady || !volumesReady || !volumesConfirmed || !resourceConfirmed))) return;
     setBusy(true);
     setRefused(null);
     const outcome = await run(choice, choice === 'remove' && volumeReview ? volumeReview.map(volume =>
-      volumeChoices[volume.name] === 'delete'
+      volumeChoices[volumeKey(volume)] === 'delete'
         // The person types the volume's own name (R15-D9: never Compose's 70-character project prefix); having typed
         // it, the request carries the exact volume it confirmed.
-        ? { name: volume.name, disposition: 'delete', confirmation: volume.name }
-        : { name: volume.name, disposition: 'keep' }) : undefined).catch(readDeploymentActionError);
+        ? { machineId: volume.machineId, name: volume.name, disposition: 'delete', confirmation: volume.name }
+        : { machineId: volume.machineId, name: volume.name, disposition: 'keep' }) : undefined).catch(readDeploymentActionError);
     setBusy(false);
     if (outcome.kind === 'deleted' || outcome.kind === 'unlinked') {
       onClose();
@@ -210,7 +221,7 @@ function DeploymentDispositionSheet(
         ].join('\n\n'));
       } else if (choice === 'remove' && outcome.kind === 'deleted') {
         // The Environment and its receipts leave with it, so what went is said once here, before its page closes.
-        const stopped = props.running && props.services?.length ? props.services.join(', ') : null;
+        const stopped = props.running && services?.length ? services.join(', ') : null;
         if (stopped || deletedVolumes.length || keptVolumes.length) {
           await Modal.alertAsync(t('projects.deployments.removedOutcomeTitle', { name: props.name }), [
             stopped ? t('projects.deployments.removedOutcomeStopped', { services: stopped }) : null,
@@ -266,7 +277,7 @@ function DeploymentDispositionSheet(
   // A removal says what stops in one line: its services, then the addresses that go with them.
   const domainNames = domains.result.items.flatMap(item => item.content.hostname ? [item.content.hostname] : []);
   const stopsValue = joinHappierFacts(
-    props.services?.length ? props.services.join(', ') : null,
+    services?.length ? services.join(', ') : null,
     domainNames.length > 0 ? t('projects.deployments.factStopsDomains', { domains: domainNames.join(', ') }) : null,
   );
   const telemetryFact = !target && props.telemetryCollector
@@ -453,8 +464,11 @@ function DeploymentDispositionSheet(
             value={typedResource} editable={!busy} autoCapitalize="none" autoComplete="off"
             onChangeText={setTypedResource} />} />
       </ItemGroup> : null}
+      {choice === 'remove' && adoptedBeforeDeploy ? <SurfaceStateCard size="line" kind="unavailable"
+        testID="project-deployments.disposition.adoptedBeforeDeploy"
+        title={t('projects.deployments.adoptedBeforeDeploy')} /> : null}
       {/* No named volumes: Keeps below already says what stays, so no separate empty Data card (PAGE-ACCEPT-176 R10-D13). */}
-      {choice === 'remove' && props.reviewVolumes && volumeReview?.length !== 0 ? <ItemGroup title={t('projects.deployments.factData')}
+      {choice === 'remove' && props.reviewVolumes && volumeReview?.length !== 0 && !adoptedBeforeDeploy ? <ItemGroup title={t('projects.deployments.factData')}
         {...(volumeReview?.length ? { description: t('projects.deployments.factDataValue') } : {})}>
         {volumeReview === null ? <SurfaceStateCard size="line" kind={volumeError ? 'error' : 'loading'}
           testID={volumeError ? 'project-deployments.disposition.volumes.error' : undefined}
@@ -464,20 +478,24 @@ function DeploymentDispositionSheet(
           diagnosticDetail={volumeFailure?.technicalDetails.map(line => `${line.label}: ${line.value}`).join('\n')}
           action={volumeError ? { label: t('common.retry'), onPress: () => setVolumeError(null),
             testID: 'project-deployments.disposition.volumes.retry' } : undefined} /> : null}
-        {volumeReview?.map(volume => <React.Fragment key={volume.name}>
-          <SegmentedChoiceItem title={volumeLabel(volume)} disabled={busy}
-            testIDPrefix={`project-deployments.disposition.volume.${volume.name}`}
-            value={volumeChoices[volume.name] ?? 'keep'}
-            options={[{ id: 'keep', label: t('common.keep') }, { id: 'delete', label: t('common.delete') }]}
-            onChange={next => setVolumeChoices(previous => ({ ...previous, [volume.name]: next }))} />
-          {volumeChoices[volume.name] === 'delete' ? <Item title={t('projects.deployments.volumeConfirmation', { name: volumeConfirmationText(volume) })}
-            accessoryLayout="adaptive" showChevron={false} rightElement={<FieldTextInput
-              testID={`project-deployments.disposition.volume.${volume.name}.confirmation`}
-              accessibilityLabel={t('projects.deployments.volumeConfirmation', { name: volumeConfirmationText(volume) })}
-              placeholder={volumeConfirmationText(volume)} placeholderIsValue
-              value={confirmations[volume.name] ?? ''} editable={!busy} autoCapitalize="none" autoComplete="off"
-              onChangeText={text => setConfirmations(previous => ({ ...previous, [volume.name]: text }))} />} /> : null}
-        </React.Fragment>)}
+        {volumeReview?.map(volume => {
+          const key = volumeKey(volume);
+          const testId = `project-deployments.disposition.volume.${volume.machineId}.${volume.name}`;
+          return <React.Fragment key={key}>
+            <SegmentedChoiceItem title={volumeTitle(volume)} disabled={busy}
+              testIDPrefix={testId}
+              value={volumeChoices[key] ?? 'keep'}
+              options={[{ id: 'keep', label: t('common.keep') }, { id: 'delete', label: t('common.delete') }]}
+              onChange={next => setVolumeChoices(previous => ({ ...previous, [key]: next }))} />
+            {volumeChoices[key] === 'delete' ? <Item title={t('projects.deployments.volumeConfirmation', { name: volumeConfirmationText(volume) })}
+              accessoryLayout="adaptive" showChevron={false} rightElement={<FieldTextInput
+                testID={`${testId}.confirmation`}
+                accessibilityLabel={t('projects.deployments.volumeConfirmation', { name: volumeConfirmationText(volume) })}
+                placeholder={volumeConfirmationText(volume)} placeholderIsValue
+                value={confirmations[key] ?? ''} editable={!busy} autoCapitalize="none" autoComplete="off"
+                onChangeText={text => setConfirmations(previous => ({ ...previous, [key]: text }))} />} /> : null}
+          </React.Fragment>;
+        })}
       </ItemGroup> : null}
         {facts.length === 0 || keepsOnly ? null : <ItemGroup
           testID="project-deployments.disposition.facts"

@@ -22162,6 +22162,7 @@ settingsSession: {
         factDataValue: "I volumi vengono conservati se non scegli Elimina e ne confermi il nome esatto.",
         volumeConfirmation: ({ name }: { name: string }) => `Digita ${name} per eliminare questo volume`,
         unnamedVolume: ({ id }: { id: string }) => `Volume senza nome ${id} (dall’immagine)`,
+        adoptedBeforeDeploy: "Happier non ha ancora distribuito questa app. Puoi scollegarla e lasciarla in esecuzione oppure arrestarla con il tuo comando Compose.",
         volumeReviewError: "Impossibile caricare i volumi. Chiudi questa verifica e riprova.",
         noDataToKeep: "Nessun dato da conservare.",
         factKeeps: "Mantiene",

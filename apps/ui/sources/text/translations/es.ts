@@ -22157,6 +22157,7 @@ settingsSession: {
         factDataValue: "Los volúmenes se conservan salvo que elijas Eliminar y confirmes su nombre exacto.",
         volumeConfirmation: ({ name }: { name: string }) => `Escribe ${name} para eliminar este volumen`,
         unnamedVolume: ({ id }: { id: string }) => `Volumen sin nombre ${id} (de la imagen)`,
+        adoptedBeforeDeploy: "Happier aún no ha desplegado esta aplicación. Puedes desvincularla para dejarla en ejecución o detenerla con tu propio comando de Compose.",
         volumeReviewError: "No se pudieron cargar los volúmenes. Cierra esta revisión y vuelve a intentarlo.",
         noDataToKeep: "No hay datos que conservar.",
         factKeeps: "Conserva",
