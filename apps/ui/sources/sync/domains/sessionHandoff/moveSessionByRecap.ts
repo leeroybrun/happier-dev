@@ -15,7 +15,6 @@ import { readSessionOwnerMetadataView, SESSION_OWNER_METADATA_PROJECTION } from 
 import { getSessionStorageKind } from '@/sync/domains/session/sessionStorageKind';
 import type { Settings } from '@/sync/domains/settings/settings';
 
-type MoveFailure = Readonly<{ ok: false; errorCode: string; errorMessage: string }>;
 type AuthoredStart = ReturnType<typeof import('@/components/sessions/authoring/draft/sessionAuthoringDraftAdapters').buildSessionSpawnNewInputV2FromAuthoringDraft>;
 type MovableSession = Omit<Session, 'presence'> & { presence?: 'online' | number };
 /** A start as its first one was made, with what limits the Agent wherever it runs. The computer's own sandbox rule applies there. */
@@ -79,14 +78,14 @@ export async function moveSessionByRecap(input: Readonly<{
     readSession(): Promise<Readonly<{ session: MovableSession }>>;
     readDataKey(): Promise<Uint8Array | null>;
     /** Whether that computer answers and has the folder. */
-    checkFolder(machineId: string, directory: SessionSpawnNewInputV2['directory']): Promise<MoveFailure | null>;
-    stop(): Promise<MoveFailure | null>;
+    checkFolder(machineId: string, directory: SessionSpawnNewInputV2['directory']): Promise<ActionExecuteFailure | null>;
+    stop(): Promise<ActionExecuteFailure | null>;
     /** The destination start’s roster, or null when the destination received no secrets. */
     updateMetadata(update: (metadata: Metadata) => Metadata, sentSecrets?: SessionSentSecretsV1 | null): Promise<void>;
     /** Starts the Session there, and answers once it runs or was refused. */
-    startThere(started: MovedStart, from: Readonly<{ movesSession: MovedSessionStart }> | Readonly<{ copiesSession: CopiedSessionStart }>): Promise<Readonly<{ ok: true; sessionId?: string }> | MoveFailure>;
-    resumeHere(session: MovableSession, target: Readonly<{ machineId: string; basePath: string }>): Promise<MoveFailure | null>;
-}>): Promise<Readonly<{ ok: true; result: SessionHandoffActionResultV1; copySessionId?: string }> | MoveFailure | null> {
+    startThere(started: MovedStart, from: Readonly<{ movesSession: MovedSessionStart }> | Readonly<{ copiesSession: CopiedSessionStart }>): Promise<Readonly<{ ok: true; sessionId?: string }> | ActionExecuteFailure>;
+    resumeHere(session: MovableSession, target: Readonly<{ machineId: string; basePath: string }>): Promise<ActionExecuteFailure | null>;
+}>): Promise<Readonly<{ ok: true; result: SessionHandoffActionResultV1; copySessionId?: string }> | ActionExecuteFailure | null> {
     const { targetMachineId, serverId, requestId, copy } = input;
     let { session } = input.opened;
     const sourceMachineId = input.opened.machineId ?? readSessionOwnerMetadataView(session)?.machineId;
@@ -148,7 +147,7 @@ export async function moveSessionByRecap(input: Readonly<{
         let sentSecrets: SessionSentSecretsV1 | undefined;
         const started = await input.startThere(moved, { movesSession: { sessionId: session.id, dataKey, recap, onSecretsSent: secrets => { sentSecrets = secrets; }, leave: async () => {
             const refused = await stop();
-            if (refused) return { ok: false, errorCode: refused.errorCode, error: refused.errorMessage };
+            if (refused) return refused;
             // Its own computer still has the Agent's conversation up to here, and goes on from it when the Session comes back.
             if (!foreignSource) await input.updateMetadata(current => ({ ...current,
                 moveRecapV1: { v: 1, machineId: sourceMachineId, path: current.path, seenSeq: session.seq } }));
@@ -172,6 +171,6 @@ export async function moveSessionByRecap(input: Readonly<{
     return done;
 }
 
-function failure(errorCode: string, errorMessage = errorCode): MoveFailure {
-    return { ok: false, errorCode, errorMessage };
+function failure(errorCode: string, error = errorCode): ActionExecuteFailure {
+    return { ok: false, errorCode, error };
 }

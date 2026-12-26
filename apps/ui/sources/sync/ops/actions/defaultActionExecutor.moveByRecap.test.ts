@@ -11,6 +11,7 @@ import { digestScopedSessionKey } from '@happier-dev/protocol/crypto/scopedSessi
 import { createXWingDraft11Recipient, loadXWingDraft11 } from '@happier-dev/protocol/crypto/xWingDraft11';
 import { signMachineInstallationBindingV1 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
 import { openManagedControllerActionCodecV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
+import type { SessionSpawnNewResultV1 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
 import type { SessionForkPoint } from '@happier-dev/protocol/sessions/forkPoint';
 import { openSessionOwnerMetadataEnvelopeV1 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataEnvelopesV1';
 import { PROJECT_ACCOUNT_ROWS_ROUTE_V1 } from '@happier-dev/protocol/projects/projectAccountRowsV1';
@@ -33,6 +34,8 @@ import { loadSyncSingletonForTests } from '@/dev/testkit/harness/syncSingletonLo
 import { decodeBase64, encodeBase64 } from '@/encryption/base64';
 import { Modal } from '@/modal';
 import { getRandomBytes } from '@/platform/cryptoRandom';
+import { executeSessionHandoffAction } from '@/sync/domains/sessionHandoff/executeSessionHandoffAction';
+import { presentWorkspaceSyncFailure } from '@/sync/domains/sessionHandoff/workspaceSyncPresentation';
 import { Encryption } from '@/sync/encryption/encryption';
 import { AES256Encryption } from '@/sync/encryption/encryptor';
 
@@ -93,7 +96,8 @@ describe("an encrypted Session moves to another person's computer", () => {
     vi.restoreAllMocks();
   });
 
-  async function world(options: Readonly<{ onBens?: boolean; withoutFolder?: boolean; folderThere?: boolean; cancels?: boolean; readRefused?: boolean }> = {}) {
+  async function world(options: Readonly<{ onBens?: boolean; withoutFolder?: boolean; folderThere?: boolean; cancels?: boolean; readRefused?: boolean;
+    launchRefusal?: Extract<SessionSpawnNewResultV1, { type: 'error' }> }> = {}) {
     // Only the native dialog is replaced: it asks once before the first use of somebody else's computer.
     vi.spyOn(Modal, 'alertAsync').mockImplementation(async (_title, _message, buttons) => {
       steps.push('question');
@@ -198,14 +202,16 @@ describe("an encrypted Session moves to another person's computer", () => {
       homes.answer(serverId, `POST /v1/sessions/${sessionId}/machine-secret-grants`, { body: { ok: true, grants: [] } });
       return { body: prepareExternalActionResponseV2({ request: start.envelope, binding: root(start.envelope.requestId), executedMachineId: BENS,
         material: start.box.material, randomBytes: getRandomBytes, execution: { ok: true,
-          result: { type: 'pending', outcome: 'accepted', retryWithSameCreationKey: true, sessionId } } }).response };
+          result: options.launchRefusal ?? { type: 'pending', outcome: 'accepted', retryWithSameCreationKey: true, sessionId } } }).response };
     } });
-    const fork = (forkPoint: SessionForkPoint, strategy: 'replay' | 'native' = 'replay') => createDefaultActionExecutor({ openSession: vi.fn(), presentUserActionConfirmation: async () => true })
+    const executor = createDefaultActionExecutor({ openSession: vi.fn(), presentUserActionConfirmation: async () => true });
+    const fork = (forkPoint: SessionForkPoint, strategy: 'replay' | 'native' = 'replay') => executor
       .execute('session.fork', { sessionId: SESSION, serverId, forkPoint, strategy, requestId: 'fork-1' }, { surface: 'ui', authority: 'present_user', serverId });
     const openOwnerMetadata = (envelope: unknown) => openSessionOwnerMetadataEnvelopeV1({ accountMode: 'e2ee', material: { type: 'legacy', secret, contentRoot: deriveAccountContentRootV2(secret) }, envelope });
-    return { dataKey, started, fork, openOwnerMetadata, move: () => createDefaultActionExecutor({ openSession: vi.fn(), presentUserActionConfirmation: async () => true })
-      .execute('session.handoff', { sessionId: SESSION, targetMachineId: BENS, ...(options.withoutFolder ? {} : { targetPath: '/home/ben/app' }) },
-        { surface: 'ui', authority: 'present_user', serverId }) };
+    const context = { surface: 'ui', authority: 'present_user', serverId } as const;
+    return { dataKey, started, fork, openOwnerMetadata, executor, context,
+      move: () => executor.execute('session.handoff', { sessionId: SESSION, targetMachineId: BENS,
+        ...(options.withoutFolder ? {} : { targetPath: '/home/ben/app' }) }, context) };
   }
 
   it.each([['in a folder', false], ['without a folder', true]] as const)('and is accepted there with its own id and key (%s)', async (_name, withoutFolder) => {
@@ -223,6 +229,25 @@ describe("an encrypted Session moves to another person's computer", () => {
     const { move } = await world({ folderThere: false });
     expect(await move()).toMatchObject({ ok: false, errorCode: 'invalid_directory' });
     expect(steps).toEqual(['folder']);
+  });
+
+  it('reports the launch refusal from the receiving computer', async () => {
+    const launchError = { kind: 'launch_error', code: 'agent_cli_not_found', message: 'The Agent is unavailable on the destination computer.' } as const;
+    const launchRefusal = { type: 'error', code: 'spawn_failed', retryable: false, launchError } as const;
+    const { executor, context } = await world({ launchRefusal });
+    const result = await executeSessionHandoffAction({
+      sessionId: SESSION, targetMachineId: BENS, targetPath: '/home/ben/app', context,
+      execute: async (...args) => {
+        const action = await executor.execute(...args);
+        expect(action).toMatchObject({ ok: false, details: launchRefusal });
+        return action;
+      },
+    });
+    expect(result).toMatchObject({ ok: false, errorCode: 'spawn_failed', error: launchError.message,
+      failureCause: { phase: 'session.launch', errorCode: launchError.code } });
+    expect(presentWorkspaceSyncFailure(result)?.technicalDetails).toContainEqual(
+      expect.objectContaining({ key: 'causeCode', value: launchError.code }),
+    );
   });
 
   it("and keeps running where it is, with the Home's own reason, when the Home does not show it", async () => {

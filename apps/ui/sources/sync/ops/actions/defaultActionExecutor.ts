@@ -1848,13 +1848,13 @@ function deferActionPort<T>(create: () => T): () => T {
           : projectSessionCreationTargetPreparationFailureV1({ ok: false, code: 'invalid_directory' });
         const { code } = refusal;
         const launchError = 'launchError' in refusal ? refusal.launchError : undefined;
-        return { ok: false, errorCode: launchError?.code ?? code, errorMessage: launchError?.message ?? code };
+        return { ok: false, errorCode: launchError?.code ?? code, error: launchError?.message ?? code };
       },
       stop: async () => {
         const stopped = await sessionStopWithServerScope(sessionId, { serverId, stopIntent: 'lifecycle_control', signal, actionContext: context,
           scope: accountLifetime.scope, isCurrent: accountLifetime.isCurrent, account });
         return stopped.success || stopped.code === 'session_stop_not_found' ? null
-          : { ok: false, errorCode: stopped.errorCode ?? stopped.code ?? 'session_stop_failed', errorMessage: stopped.message ?? 'session_stop_failed' };
+          : { ok: false, errorCode: stopped.errorCode ?? stopped.code ?? 'session_stop_failed', error: stopped.message ?? 'session_stop_failed' };
       },
       updateMetadata: (update, sentSecrets) => sync.patchSessionMetadataWithRetry(sessionId, update, { serverId, accountLifetime, sentSecrets }),
       startThere: async (moved, from) => {
@@ -1866,19 +1866,19 @@ function deferActionPort<T>(create: () => T): () => T {
           sessionCreationDefaults: { context: buildManagedSessionDefaultsContext({}), authoredChoices: { executionTarget, agentTarget }, multiProviderPool: null } };
         const started = await executeSessionSpawnNewAction(moved.start, startContext, { execute: async (actionId, actionInput, actionContext) => {
           if (actionId !== 'session.spawn_new') return await executor.execute(actionId, actionInput, actionContext);
-          const result = await forwardSessionSpawnNew(projectSessionSpawnNewActionAuthoringInputV2(moved.start), startContext, undefined, from);
-          return 'ok' in result ? result : { ok: true, result };
+          return completeSpawnActionResult(await forwardSessionSpawnNew(projectSessionSpawnNewActionAuthoringInputV2(moved.start), startContext, undefined, from));
         } });
-        if (!started.ok) return { ok: false, errorCode: started.errorCode, errorMessage: started.error };
+        if (!started.ok) return started;
         const { result } = started;
-        if (result.type === 'error') return { ok: false, errorCode: result.code, errorMessage: result.code };
-        if (result.type === 'pending' && result.outcome === 'unknown') return { ok: false, errorCode: 'outcome_unknown', errorMessage: 'outcome_unknown' };
+        if (result.type === 'error') return projectSessionSpawnNewRefusalFailureV1(result);
+        if (result.type === 'pending' && result.outcome === 'unknown') return { ok: false, errorCode: 'outcome_unknown', error: 'outcome_unknown' };
         return { ok: true, ...(result.sessionId ? { sessionId: result.sessionId } : {}) };
       },
       resumeHere: async (session, machineTarget) => {
         const resumed = await resumeAccountSession({ account, session, machineTarget, signal, context });
-        if (!resumed) return { ok: false, errorCode: 'target_unavailable', errorMessage: 'target_unavailable' };
-        return resumed.type === 'error' ? { ok: false, errorCode: resumed.rpcErrorCode ?? resumed.errorCode, errorMessage: resumed.errorMessage } : null;
+        if (!resumed) return { ok: false, errorCode: 'target_unavailable', error: 'target_unavailable' };
+        return resumed.type === 'error' ? { ok: false, errorCode: resumed.rpcErrorCode ?? resumed.errorCode, error: resumed.errorMessage,
+          ...(resumed.failureCause ? { failureCause: resumed.failureCause } : {}) } : null;
       } });
   };
   /**

@@ -38,7 +38,7 @@ function sessionWorld(metadata: Record<string, unknown> = {}, facts: Partial<Ses
         updateMetadata: async update => { steps.push('write'); stored = update(stored); },
         startThere: async (...args) => {
             const refused = 'movesSession' in args[1] ? await args[1].movesSession.leave() : null;
-            if (refused) return { ok: false, errorCode: refused.errorCode, errorMessage: refused.error };
+            if (refused) return refused;
             steps.push('start'); started.push(args); return { ok: true, sessionId: 'movesSession' in args[1] ? 'session-1' : 'copy-1' };
         },
         resumeHere: async (...args) => { steps.push('resume'); resumed.push(args); return null; },
@@ -81,7 +81,7 @@ describe('moveSessionByRecap', () => {
                     if (!('movesSession' in from)) throw new Error('Expected a move');
                     await from.movesSession.leave();
                     if (accepted === true) from.movesSession.onSecretsSent?.(secrets);
-                    return accepted ? { ok: true, sessionId: 'session-1' } : { ok: false, errorCode: 'cancelled', errorMessage: 'cancelled' };
+                    return accepted ? { ok: true, sessionId: 'session-1' } : { ok: false, errorCode: 'cancelled', error: 'cancelled' };
                 } });
             expect(written).toEqual(accepted ? [undefined, accepted === true ? secrets : null] : [undefined]);
         }
@@ -109,14 +109,14 @@ describe('moveSessionByRecap', () => {
 
     it('leaves the Session on its own computer when the other one refuses it', async () => {
         const world = sessionWorld();
-        const refused = { ok: false as const, errorCode: 'context_unavailable', errorMessage: 'Try again.' };
+        const refused = { ok: false as const, errorCode: 'context_unavailable', error: 'Try again.' };
         expect(await world.move(BENS, { startThere: async (_moved, from) => { if ('movesSession' in from) await from.movesSession.leave(); return refused; } })).toEqual(refused);
         expect(world.metadata()).toMatchObject({ machineId: OWN, path: '/home/ada/app', moveRecapV1: { machineId: OWN, seenSeq: 7 } });
     });
 
     it('keeps running when the start is refused before it would leave, or the folder is missing there', async () => {
         const world = sessionWorld();
-        const refused = { ok: false as const, errorCode: 'cancelled', errorMessage: 'cancelled' };
+        const refused = { ok: false as const, errorCode: 'cancelled', error: 'cancelled' };
         expect(await world.move(BENS, { startThere: async () => refused })).toEqual(refused);
         for (const target of [BENS, 'machine-other']) {
             expect(await world.move(target, { isForeignMachine: () => true, checkFolder: async () => refused })).toEqual(refused);
@@ -126,7 +126,7 @@ describe('moveSessionByRecap', () => {
 
     it('writes and starts nothing when the Session could not be stopped, or when files should come along', async () => {
         const world = sessionWorld();
-        const busy = { ok: false as const, errorCode: 'session_stop_requested', errorMessage: 'Still stopping.' };
+        const busy = { ok: false as const, errorCode: 'session_stop_requested', error: 'Still stopping.' };
         expect(await world.move(BENS, { stop: async () => busy })).toEqual(busy);
         expect(await world.move(BENS, { workspaceAction: { kind: 'linked_workspace' } })).toMatchObject({ ok: false, errorCode: 'unsupported_action' });
         expect(world.steps).toEqual([]);
@@ -174,7 +174,7 @@ describe('moveSessionByRecap', () => {
         });
 
         it('passes the computer\u2019s refusal on, and is not the way for a Session that is not encrypted', async () => {
-            const refused = { ok: false as const, errorCode: 'context_unavailable', errorMessage: 'Try again.' };
+            const refused = { ok: false as const, errorCode: 'context_unavailable', error: 'Try again.' };
             const copy = { upToSeqInclusive: 4, firstPrompt: false };
             expect(await sessionWorld(ben).move(BENS, { copy, startThere: async () => refused })).toEqual(refused);
             expect(await sessionWorld(ben, { encryptionMode: 'plain' }).move(BENS, { copy })).toBeNull();
