@@ -4120,6 +4120,90 @@ describe('PluginSurfacePlacementHost', () => {
         } finally { await screen.unmount(); }
     });
 
+    it.each((['surface host', 'page route'] as const).flatMap(entryPoint => [
+        { entryPoint, choice: 'Auto', offline: true },
+        { entryPoint, choice: 'explicit Machine', offline: true },
+        { entryPoint, choice: 'Auto', offline: false },
+    ]))('explains why an open hosted page loses its renderer ($entryPoint, $choice, offline: $offline)', async ({ entryPoint, choice, offline }) => {
+        const { PluginSurfacePlacementHost } = await import('./PluginSurfaceHost');
+        const { PluginPageContent } = await import('../pages/PluginPageContent');
+        const { resolvePluginPages } = await import('../pages/pluginPages');
+        const { unionPluginUiProjections } = await import('@/sync/domains/plugins/ui/projectionUnion');
+        await prepareGeneratedHostedWebArtifactFrame();
+        const requiredHostMethods = ['context', 'executeAction'];
+        const model = createGeneratedHostedWebArtifactProjection({
+            requiredHostMethods, allowedMessageKinds: ['ready', 'hostApi'], declaresContributionPoints: false,
+        });
+        const { scope } = pluginSurfaceAccountLifetime.value!;
+        const { pluginId } = appPageHostedWebPlacement;
+        const machineId = 'machine_1';
+        const serverIdentityId = 'srv_server_a';
+        const materializationId = 'hosted-page-materialization';
+        const origin = mountedExecutionOrigin(pluginId, machineId, materializationId, serverIdentityId);
+        replacePluginAccountAvailabilityProjection({ scope, snapshot: {
+            availabilityCursor: 2, intentReads: [], snapshots: [], materializations: [{
+                serverIdentityId, machineId, materializationId, pluginId, version: '1.0.0', sourceClass: 'localPath',
+                portableRelease: false, uiArtifacts: [], enabled: true, trustState: 'trusted', observedAt: 1,
+            }],
+        } });
+        const placement = { ...appPageHostedWebPlacement, generatedV2: true, occurrenceId: 'browser-hosted-artifact-generation-11',
+            renderer: { ...appPageHostedWebPlacement.renderer, requiredHostMethods } };
+        const machineProjection = {
+            phase: 'current' as const, interactionEnabled: true, machineId, serverId: scope.serverId, serverIdentityId,
+            selectableExecutionOrigins: [origin], projection: { ...model,
+                surfacePlacementsById: { [placement.id]: placement },
+                installedPackagesById: { ...model.installedPackagesById, [pluginId]: {
+                    ...model.installedPackagesById[pluginId]!, executionOrigin: origin,
+                    declaredExecution: { daemonActions: true, contributionPoints: false },
+                } },
+            },
+        };
+        const administration = bindMachineAdministrationTargetPreferencesFixture(scope);
+        if (choice === 'explicit Machine') {
+            administration.replace(setPluginMachineExecutionOriginPreferenceFixture(administration.read(), pluginId, origin));
+        }
+        const projection = unionPluginUiProjections([machineProjection], new Map([[pluginId, origin]])).pluginUiProjection!;
+        const page = projection.surfacePlacementsById[placement.id]!;
+        // The Account projection retains the destination while its hosted artifact is missing.
+        const withoutArtifact: PluginUiProjectionModel = {
+            ...projection, hostedWebById: {}, surfacePlacementsById: { [page.id]: {
+                ...page, availability: { state: 'fallback', reason: 'renderer_unavailable', diagnostics: ['renderer_unavailable'] },
+            } },
+        };
+        const renderPage = (current: PluginUiProjectionModel) => {
+            const projectionValue = {
+                pluginUiProjection: current, pluginBrowserProjection: null, phase: 'current' as const, interactionEnabled: true,
+                machineId: null, serverId: scope.serverId, platform: 'web' as const, accountLifetime: pluginSurfaceAccountLifetime.value,
+                reloadConnectedAccountProjection() {}, clientExecutableActivation: { status: 'ready' as const }, reloadClientExecutables() {},
+            };
+            const pagePlacement = current.surfacePlacementsById[page.id]!;
+            const routedPage = resolvePluginPages({ target: { kind: 'app' }, placements: [pagePlacement] })[0]!;
+            return <AppShellPluginUiProjectionValueProvider value={projectionValue}>
+                {entryPoint === 'page route'
+                    ? <PluginPageContent pluginId={pluginId} localId={routedPage.localId} page={routedPage}
+                        projection={projectionValue} routePathFor={subPath => `/plugins/${pluginId}/${routedPage.localId}/${subPath}`}
+                        subPath="" appChrome />
+                    : <PluginSurfacePlacementHost placement={pagePlacement}
+                        pluginUiProjection={current} platform="web" />}
+            </AppShellPluginUiProjectionValueProvider>;
+        };
+        const screen = await renderScreen(renderPage(projection));
+        try {
+            await vi.waitFor(() => expect(screen.root.findAllByType('iframe'), surfaceFixtureDiagnostics(screen, pluginId)).toHaveLength(1));
+            if (offline) {
+                pluginSurfaceConnectivity.machineOnlineById.set(machineId, false);
+                applyPluginSurfaceConnectivity();
+            }
+            await screen.update(renderPage(withoutArtifact));
+            const fallbackId = entryPoint === 'page route' ? 'plugin-app-page-unavailable' : 'plugin-surface-unavailable';
+            expect(screen.findByTestId(`${fallbackId}-diagnostic-renderer_unavailable`)).toBeTruthy();
+            const offlineSentence = t('pluginSurfaces.state.offline.titleNothingLoaded');
+            const startingSentence = t('pluginRuntime.unavailableGeneric');
+            await vi.waitFor(() => expect(screen.getTextContent()).toContain(offline ? offlineSentence : startingSentence));
+            expect(screen.getTextContent()).not.toContain(offline ? startingSentence : offlineSentence);
+        } finally { await screen.unmount(); }
+    });
+
     it('protects a hosted plugin page through its real frame bridge and the same host dirty decision', async () => {
         const { PluginPageContent } = await import('../pages/PluginPageContent');
         const { resolvePluginPages } = await import('../pages/pluginPages');

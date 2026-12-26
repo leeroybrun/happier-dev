@@ -447,8 +447,12 @@ export function PluginPageContent(props: Readonly<{
         }); },
     } : undefined;
     const chromeTitle = resolvePluginPageView(page, props.views, props.pluginId, selectedView)?.label ?? null;
+    // A hosted page may keep its declaration after the Machine can no longer supply its renderer.
+    const hostedRendererUnavailable = page?.placement.renderer.kind === 'hostedWeb'
+        && (page.disabledReasonCode ?? page.disabledReason) === 'renderer_unavailable';
     const catalogState = usePluginPageCatalogState(
-        props.pluginId, isVisible && page === null && props.subPath !== null, props.contextualExecutionTarget,
+        props.pluginId, isVisible && (page === null || hostedRendererUnavailable) && props.subPath !== null,
+        props.contextualExecutionTarget,
     );
     const declarationPending = props.subPath !== null && page === null
         && (catalogState === 'pending' || (accountLifetime === null && props.accountScopeRestoring === true));

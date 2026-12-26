@@ -1772,12 +1772,14 @@ function renderPluginSurfaceUnavailable(
     onRetry?: () => void,
     subjectName?: string,
     diagnosticDetail?: string,
+    reason?: string,
 ): React.ReactElement {
     return (
         <PluginSurfaceFallback
             testID="plugin-surface-unavailable"
             state={state}
             reasonCode={reasonCode}
+            reason={reason}
             subjectName={subjectName}
             diagnosticDetail={diagnosticDetail}
             action={action}
@@ -3925,8 +3927,11 @@ function PluginSurfaceHostMount(props: Readonly<(
         state: Extract<PluginSurfacePresentationState, 'loading' | 'unavailable'> = 'unavailable',
         onRetry?: () => void,
         diagnosticDetail?: string,
-    ): React.ReactElement => (
-        state !== 'loading' && composerRole === 'controlCompact'
+    ): React.ReactElement => {
+        const offlineReason = reason === 'renderer_unavailable' && renderer.kind === 'hostedWeb'
+            && selectedSurfaceBinding?.kind === 'destination' && selectedSurfaceBinding.container === 'appPage'
+            && selectionOffline ? t('pluginSurfaces.state.offline.titleNothingLoaded') : undefined;
+        return state !== 'loading' && composerRole === 'controlCompact'
             ? <PluginSurfaceFallback testID="plugin-surface-unavailable" reasonCode={reason}
                 diagnosticDetail={diagnosticDetail} statePresentation="control" />
             : state !== 'loading' && embeddedFallback !== undefined
@@ -3935,8 +3940,9 @@ function PluginSurfaceHostMount(props: Readonly<(
             // (a page-shaped skeleton would sit in the thread), keeping only the hidden QA marker.
             : state === 'loading' && composerMount
                 ? <PluginSurfaceLoadingMarker reason={reason} />
-                : renderPluginSurfaceUnavailable(reason, props.unavailableAction, state, onRetry, projectedBrand?.displayName, diagnosticDetail)
-    );
+                : renderPluginSurfaceUnavailable(reason, props.unavailableAction, state, onRetry,
+                    projectedBrand?.displayName, diagnosticDetail, offlineReason);
+    };
     const renderTechnicalAdmissionRefusal = (admission: Extract<PluginUiRendererTechnicalAdmission<unknown>,
         { kind: 'unavailable' }> | null): React.ReactElement => {
         if (admission?.code === 'required_host_methods_unavailable') {
