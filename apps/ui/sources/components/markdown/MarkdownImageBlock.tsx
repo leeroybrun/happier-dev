@@ -81,7 +81,9 @@ export function MarkdownImageBlock(
         variant="meta"
         style={[styles.caption, { color: theme.colors.text.tertiary }]}
       >
-        {image.alt || t('files.viewer.imageOutsideWorkspace')}
+        {props.scope
+          ? image.alt || t('files.viewer.imageOutsideWorkspace')
+          : [t('files.kind.image'), image.alt].filter(Boolean).join(' · ')}
       </Text>
     );
   }

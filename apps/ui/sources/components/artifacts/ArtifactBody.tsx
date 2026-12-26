@@ -50,7 +50,7 @@ function ArtifactBodyFallback(props: ArtifactBodyProps) {
     const language = readArtifactCodeLanguage(artifact);
     // A code document's fence is presentation, never a selectable Doc passage; nor is a structured kind's body, or the text inside an envelope.
     if (language || text !== body || artifact.bodyVersion === undefined || typeof artifact.body !== 'string' || !isArtifactTextDocument(artifact)) {
-        return <ArtifactProseBody testID="artifact:body" markdown={artifactDocumentMarkdown(text, language)} />;
+        return <ArtifactProseBody key={artifact.id} testID="artifact:body" markdown={artifactDocumentMarkdown(text, language)} />;
     }
     return <ArtifactPassageSelection artifactId={artifact.id} markdown={body}
         revision={{ headerVersion: artifact.headerVersion, bodyVersion: artifact.bodyVersion }}

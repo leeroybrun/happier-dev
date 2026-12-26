@@ -5,7 +5,6 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { HappierArtifactRevisionList, useHappierTextPresentation, type HappierArtifactRevisionListProps } from '@happier-dev/plugin-ui/presentation';
 
 import { useRouter } from '@/components/appShell/workspace/destinationRoute';
-import { MarkdownView } from '@/components/markdown/MarkdownView';
 import { ProseDiffViewer } from '@/components/ui/code/diff/prose/ProseDiffViewer';
 import { RoundButton } from '@/components/ui/buttons/RoundButton';
 import { StatusPill } from '@/components/ui/status/StatusPill';
@@ -37,6 +36,7 @@ import { MemoryDocBodyV1StoredSchema } from '@happier-dev/protocol/prompts/libra
 import type { DecryptedArtifact } from '@/sync/domains/artifacts/artifactTypes';
 import { readArtifactAccessCapabilities } from '@/sync/domains/artifacts/artifactAccessCapabilities';
 import { ArtifactBinaryBody } from './ArtifactBinaryBody';
+import { ArtifactProseBody } from './ArtifactProseBody';
 import { presentArtifactActionFailure } from './artifactActionFailure';
 import { showActionFailureDetails } from '@/utils/errors/alertActionFailure';
 
@@ -369,7 +369,7 @@ function ArtifactHistoryContent(props: HistorySubject & Readonly<{ onClose: () =
                 {compareFrom !== undefined && !compareUnavailableReason && typeof chosen.body === 'string' && typeof currentBody === 'string'
                     ? <ProseDiffViewer mode="text" testID="artifact-history:changes" oldText={chosen.body} newText={currentBody}
                         prose={{ oldLabel: t('artifacts.browser.history.version', { n: versionNumber(chosen) }), newLabel: t('artifacts.browser.history.now') }} />
-                    : typeof chosen.body === 'string' ? <MarkdownView markdown={chosen.body} />
+                    : typeof chosen.body === 'string' ? <ArtifactProseBody key={chosen.bodyVersion} markdown={chosen.body} />
                     : chosen.body ? <ArtifactBinaryBody artifactId={props.artifactId} reference={chosen.body} name={artifact?.title || t('artifacts.untitled')} readBytes={readBinary} scope={client.scope}
                         onReadFailedForGood={() => setUnreadableBodyVersion(chosen.bodyVersion)} />
                         : <Text style={styles.caption}>{t('artifacts.noContent')}</Text>}

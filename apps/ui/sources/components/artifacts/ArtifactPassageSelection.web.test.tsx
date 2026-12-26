@@ -86,6 +86,28 @@ async function mountPassages(width: number, attach?: NonNullable<Parameters<type
   return { screen, click, onFocus, onOpen, onOpenThreadList };
 }
 
+describe('Document pictures', () => {
+  it('loads web pictures only on request for the current Document and labels unsupported pictures', async () => {
+    const url = 'https://example.test/favicon.ico';
+    const document = (artifactId: string, picture: string) => (
+      <ArtifactPassageSelection artifactId={artifactId} revision={{ headerVersion: 1, bodyVersion: 1 }}
+        markdown={`${markdown}\n\n![Happier icon](${picture})\n\n![SHELF test icon two](./second.png)`} />
+    );
+    const screen = await renderScreen(document('report', url));
+    const pictures = () => screen.findAllHostsByTestId('markdown-image-picture').map(node => node.props.source.uri);
+    expect(pictures()).toEqual([]);
+    expect(screen.findByTestId('markdown-load-remote-images')).toBeTruthy();
+    expect(screen.getTextContent()).toContain('Image · SHELF test icon two');
+    await screen.pressByTestIdAsync('markdown-load-remote-images');
+    expect(pictures()).toEqual([url]);
+    await act(async () => { screen.update(document('report', 'https://example.test/changed.png')); });
+    expect(pictures()).toEqual([]);
+    await act(async () => { screen.update(document('notes', url)); });
+    expect(pictures()).toEqual([]);
+    expect(screen.findByTestId('markdown-load-remote-images')).toBeTruthy();
+  });
+});
+
 describe('web passage click routing', () => {
   it.each([1000, 400])('opens Conversations rather than the first overlapping thread at width %s', async width => {
     const { click, onFocus, onOpen, onOpenThreadList } = await mountPassages(width);
