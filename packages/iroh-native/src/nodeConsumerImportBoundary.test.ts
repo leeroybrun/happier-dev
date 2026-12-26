@@ -20,7 +20,7 @@ const NODE_BUNDLE_CONSUMERS = [
   'apps/cli/src/ephemeralRunner/runtimeIntegrations.ts',
   'apps/cli/src/auth/terminalAuthEnrollmentRuntime.ts',
   'apps/cli/src/daemon/peer/iroh/daemonHomeIrohTransport.ts',
-  'apps/cli/src/daemon/startDaemon.ts',
+  'apps/cli/src/daemon/peer/iroh/machineCarrier.ts',
 ] as const;
 
 describe('Iroh Node/Bun bundle import boundary', () => {

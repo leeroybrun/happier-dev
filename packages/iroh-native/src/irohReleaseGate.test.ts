@@ -143,11 +143,9 @@ describe('Iroh mobile release build contract', () => {
 
   it('does not publish the Cargo target directory with the package sources', () => {
     const manifest = JSON.parse(readPackageFile('package.json')) as { files?: string[] };
-    // Development checkouts contain only the current host addon. Publish the
-    // exact native directory, never a glob (the workspace bundler deliberately
-    // accepts only exact relative paths) or the separate test-addon directory.
-    expect(manifest.files).toContain('native');
-    expect(manifest.files?.some((entry) => /[*?{}[\]]/u.test(entry))).toBe(false);
+    // Publish the declared native addons alongside the platform sources.
+    expect(manifest.files).toContain('native/*.node');
+    expect(manifest.files).not.toContain('native');
     expect(manifest.files).not.toContain('native-test');
     expect(manifest.files).not.toContain('rust');
     expect(manifest.files).toEqual(expect.arrayContaining([

@@ -673,7 +673,7 @@ test('iOS Ghostty uses UITextInput composition to preedit, commit, and cancel ma
   assert.match(surfaceBridgeSource, /ghostty_surface_preedit\(surface, pointer, UInt\(text\.utf8\.count\)\)/);
   assert.match(surfaceBridgeSource, /func imeRect\(\) -> CGRect/);
   assert.match(surfaceBridgeSource, /ghostty_surface_ime_point\(surface,/);
-  assert.match(surfaceBridgeSource, /ghostty_surface_text\(surface, pointer, UInt\(buffer\.count - 1\)\)/);
+  assert.match(surfaceBridgeSource, /ghostty_surface_text\(surface, pointer, UInt\(text\.utf8\.count\)\)/);
   const characterRangeStart = surfaceViewSource.indexOf('func characterRange(byExtending');
   const characterRangeEnd = surfaceViewSource.indexOf('func baseWritingDirection', characterRangeStart);
   assert.notEqual(characterRangeStart, -1);
@@ -703,7 +703,8 @@ test('iOS Ghostty accessibility summary reads visible viewport text when native 
   assert.match(accessibilitySource, /guard isAccepted,[\s\S]*!terminalLabel\.isEmpty/);
   assert.match(accessibilitySource, /let exposedSummary = summary\.isEmpty \? fallbackValue : summary/);
   assert.match(accessibilitySource, /surfaceView\.isAccessibilityElement = true/);
-  assert.match(accessibilitySource, /surfaceView\.accessibilityLabel = "\\\(terminalLabel\)\. \\\(exposedSummary\)"/);
+  assert.match(accessibilitySource, /let nextLabel = "\\\(terminalLabel\)\. \\\(exposedSummary\)"/);
+  assert.match(accessibilitySource, /surfaceView\.accessibilityLabel = nextLabel/);
   assert.match(accessibilitySource, /surfaceView\.accessibilityValue = exposedSummary/);
   assert.match(accessibilitySource, /summary\.isEmpty\s*\? fallbackValue/);
   assert.match(accessibilitySource, /UIAccessibilityCustomAction\([\s\S]*name: focusActionLabel/);
@@ -1291,7 +1292,7 @@ test('iOS GhosttyKit XCFramework is ignored and not package-included before proo
     const { stdout } = await execFileAsync('git', [
       'check-ignore',
       '-v',
-      join(packageRoot, 'ios/Vendor/GhosttyKit.xcframework'),
+      join(packageRoot, 'ios/Vendor/GhosttyKit.xcframework/Info.plist'),
     ]);
     assert.match(stdout, /ios\/Vendor\/GhosttyKit\.xcframework/);
   } catch (error) {
