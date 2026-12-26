@@ -11735,6 +11735,10 @@ describe('runHostSessionRuntime', () => {
       kind: 'team_credential_provider_model', teamId: 'team-1', resourceId: 'resource-1',
       expectedResourceRevision: 7, deliveryMode: 'brokered', agentTargetKey: selection.agentTargetKey, modelId: selection.modelId,
     });
+    harness.runtime.models = {
+      read: () => ({ currentModelId: selection.modelId, models: [{ id: selection.modelId, name: 'Same model' }] }),
+      subscribe: () => ({ dispose() {} }),
+    };
     // A failed receiver retains custody until the caller offers its original.
     // Exercise that real input boundary before asserting runner retirement.
     harness.queue.pushIsolate({ text: 'Original startup prompt', localId: 'startup-model-refusal' }, { permissionMode: 'default' });
@@ -11760,8 +11764,184 @@ describe('runHostSessionRuntime', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('Startup authority phase'), expect.objectContaining({
       phase: 'model_intent_reconciliation', status: 'failed',
     }));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('Startup model intent refused'), expect.objectContaining({
+      requestedModelId: selection.modelId, observedModelId: selection.modelId, status: 'restart_required', code: 'provider_binding_changed',
+    }));
     expect(harness.runtime.sendPrompt).not.toHaveBeenCalled();
     expect(harness.session.confirmUserMessageLocallyConsumed).not.toHaveBeenCalled();
+  });
+
+  it('submits the queued prompt on the selected model when Copilot reopens with the replacement pool key', async () => {
+    const harness = createHarness('copilot-pool-model-claim');
+    const startupLog = vi.spyOn((await import('@/ui/logger')).logger, 'infoFile');
+    onTestFinished(() => { startupLog.mockRestore(); });
+    const [
+      { createCopilotAgentRuntime }, { COPILOT_PLUGIN },
+      { createPublicAcpSession, createPublicAcpExecutionRunConversation }, { createAcpSessionRuntimeContextFixture },
+      { writeAcpTestAgentScript }, { createNativeAgentSessionOperations }, { createUnavailablePluginServices },
+      { OPENAI_CONNECTED_ACCOUNT_SERVICE, OPENAI_SELECTED_API_KEY_ENV }, { readAgentSessionCapabilities },
+      { withTempDir }, { parsePluginManifest },
+    ] = await Promise.all([
+      import('../../../../../../../packages/plugins/copilot/src/agent/runtime/factory'),
+      import('@happier-dev/plugins-copilot/manifest'),
+      import('@/agent/acp/runtime/publicSession/createPublicAcpSession'),
+      import('@/agent/acp/testkit/runtimeContextFixture'),
+      import('@/agent/acp/testkit/subprocessHarness'),
+      import('@/agent/runtime/registry/engineRegistry/nativeAgentSession'),
+      import('@/plugins/runtime/invocation/services/unavailable'),
+      import('@happier-dev/plugin-sdk/connected-accounts'),
+      import('@/plugins/projection/registry/agentContributionDefinition'),
+      import('@/testkit/fs/tempDir'),
+      import('@happier-dev/plugin-sdk/manifest'),
+    ]);
+    const parsed = parsePluginManifest(COPILOT_PLUGIN.manifest);
+    if (!parsed.ok) throw new Error('Invalid Copilot manifest');
+    const pluginId = parsed.manifest.id;
+    const agent = parsed.manifest.contributes.agents?.find(contribution => contribution.id === 'copilot');
+    const capabilities = agent && readAgentSessionCapabilities(agent);
+    if (!agent || !capabilities) throw new Error('Copilot Session capabilities are missing');
+    const modelId = 'qa-fixture';
+    const selection = { agentTargetKey: 'agent:happier.agent.copilot/copilot', providerConnectionId: null, modelId };
+    const nativeSessionId = 'native-session';
+    harness.opts.startedBy = 'daemon';
+    harness.opts.existingSessionId = harness.session.sessionId;
+    harness.opts.backendTarget = { kind: 'backend', backendId: 'copilot', sourceKind: 'built_in' };
+    harness.opts.resume = nativeSessionId;
+    harness.opts.modelSelection = { v: 1, updatedAt: 10, ref: selection };
+    harness.config.policyAgentId = 'copilot';
+    harness.config.flavor = 'copilot';
+    await harness.session.updateMetadata((metadata: Metadata) => ({
+      ...metadata, modelSelectionIntentV1: { v: 1, updatedAt: 10, selection },
+    }));
+    harness.queue.pushIsolate({ text: 'birch', localId: 'interrupted-birch' }, { permissionMode: 'default' });
+
+    await withTempDir('copilot-pool-model-claim-', async dir => {
+      const capture = join(dir, 'vendor.jsonl');
+      // Copilot 1.0.129 returns the same legacy models and model config option
+      // on load that it returns on create, including the native Auto option.
+      const script = writeAcpTestAgentScript({ dir, fileName: 'copilot.mjs', source: String.raw`
+        import { appendFileSync } from 'node:fs';
+        import { createInterface } from 'node:readline';
+        const model = 'qa-fixture';
+        const configOptions = [{ type: 'select', id: 'model', name: 'Model', category: 'model',
+          currentValue: model, options: [{ value: 'auto', name: 'Auto', _meta: null },
+            { value: model, name: model, _meta: { copilotUsage: '1x', copilotEnablement: 'enabled' } }] }];
+        const send = payload => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n');
+        for await (const line of createInterface({ input: process.stdin })) {
+          const { id, method, params } = JSON.parse(line);
+          if (id === undefined) continue;
+          let result;
+          if (method === 'initialize') result = { protocolVersion: 1, agentInfo: { name: 'Copilot', version: '1.0.129' },
+            agentCapabilities: { loadSession: true } };
+          if (method === 'session/load') {
+            result = { configOptions, models: { currentModelId: model,
+              availableModels: configOptions[0].options.map(option => ({ modelId: option.value, name: option.name })) } };
+          }
+          if (method === 'session/set_config_option') result = { configOptions };
+          if (method === 'session/prompt') {
+            appendFileSync(${JSON.stringify(capture)}, JSON.stringify({ model, launchModel: process.env.COPILOT_MODEL,
+              account: process.env.COPILOT_PROVIDER_BEARER_TOKEN,
+              prompt: params.prompt.map(block => block.text).join('') }) + '\n');
+            send({ method: 'session/update', params: { sessionId: params.sessionId,
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'B answered birch' } } } });
+            result = { stopReason: 'end_turn' };
+          }
+          send(result ? { id, result } : { id, error: { code: -32601, message: 'Unexpected ACP request' } });
+        }
+      ` });
+      const signal = new AbortController().signal;
+      const isCurrent = () => !signal.aborted;
+      const publications = createNativeAgentSessionPublications({ agentId: agent.id, session: null, signal, isCurrent, supportsInFlightSteer: false });
+      const unavailable = createUnavailablePluginServices();
+      const dependencies = {
+        pluginId, agentId: agent.id, signal, isCurrent,
+        systemTools: { resolve: async () => ({ toolId: 'copilot-cli', launch: { kind: 'binary' as const, executablePath: process.execPath, args: [script] } }) },
+        interactions: { async request() { throw new Error('Unexpected interaction'); } },
+        media: { async registerSourceRoot() { throw new Error('Unexpected media'); } },
+        models: publications.services.models, modes: publications.services.modes,
+      };
+      const loaded = createAcpSessionRuntimeContextFixture({
+        agent, pluginId, publications, sessionId: harness.session.sessionId, directory: dir, signal,
+        services: { ...unavailable,
+          connectedAccounts: { ...unavailable.connectedAccounts,
+            getBinding: async purpose => purpose === 'openai-api-key'
+              ? { purpose, service: OPENAI_CONNECTED_ACCOUNT_SERVICE,
+                account: { service: OPENAI_CONNECTED_ACCOUNT_SERVICE, accountId: 'oaB02' },
+                target: { kind: 'group', displayName: 'OpenAI' }, group: { groupId: 'two-keys', generation: 2 } }
+              : null,
+            materialize: async () => ({ kind: 'environment', env: { [OPENAI_SELECTED_API_KEY_ENV]: 'fixture-key-oaB02' } }),
+          },
+          exec: { ...unavailable.exec, run: async () => ({
+            termination: { observed: { kind: 'exit', exitCode: 0 }, requestedBy: { kind: 'none' } },
+            stdout: new TextEncoder().encode('--acp'), stderr: new Uint8Array(), stdoutTruncated: false, stderrTruncated: false,
+          }) },
+        },
+        protocols: { acp: {
+          open: (request, options) => createPublicAcpSession(request, options, dependencies),
+          openExecutionRunConversationV1: (request, options) => createPublicAcpExecutionRunConversation(request, options, dependencies),
+        } },
+      });
+      const copilot = createCopilotAgentRuntime({ plugin: { id: pluginId, version: parsed.manifest.version }, agent: { id: agent.id }, signal });
+      let native: AgentSessionRuntime | undefined;
+      try {
+        setSessionRuntimeFactory(harness.config, async params => {
+          expect(params.agentTargetKey).toBe(selection.agentTargetKey);
+          expect(params.startupModelSelection).toEqual(selection);
+          if (!params.startupModelSelection) throw new Error('The host did not pass a model to Copilot');
+          const configuration = { model: { value: params.startupModelSelection.modelId, updatedAtMs: 10, selectionSource: 'explicit' as const },
+            mode: { value: null, updatedAtMs: 0 }, permissionIntent: { value: 'default' as const, updatedAtMs: 0 }, options: {} };
+          const opened = await copilot.sessions.open({
+            kind: 'resume', providerSessionId: nativeSessionId, sessionId: harness.session.sessionId, cwd: dir,
+            configuration, launchEnvironment: { values: { HOME: dir }, unset: [] },
+          }, loaded.context);
+          expect(publications.modelsSource.read()).toMatchObject({ currentModelId: modelId });
+          native = opened;
+          const runtime = createNativeAgentSessionOperations(opened, harness.session.sessionId, undefined, undefined, undefined, configuration, undefined, {
+            context: loaded.context, cwd: dir, connectedAccounts: [], capabilities,
+            readAppliedTeamCredentialModel: () => null,
+            cancellation: { declared: true },
+            configuration: { declared: true, updateConfiguration: request => opened.updateConfiguration!(request) },
+            compaction: { capability: null },
+          }, publications);
+          return { operations: runtime, nativeRuntime: runtime };
+        });
+        const stop = new AbortController();
+        let done = false;
+        harness.deps.runPermissionModePromptLoopFn = async (params: Parameters<typeof runPermissionModePromptLoop>[0]) => {
+          await runPermissionModePromptLoop({
+            ...params,
+            getAbortSignal: () => stop.signal,
+            shouldExit: () => done || stop.signal.aborted,
+            onAfterLoopBoundary: async boundary => {
+              await params.onAfterLoopBoundary?.(boundary);
+              if (boundary.reason === 'turn_completed') done = true;
+            },
+          });
+        };
+        const running = runHostSessionRuntime(harness.opts, harness.config, harness.deps);
+        void running.catch(() => undefined);
+        try {
+          await Promise.race([
+            running,
+            vi.waitFor(async () => {
+              const vendor = await readFile(capture, 'utf8').catch(() => '');
+              expect(vendor, JSON.stringify(startupLog.mock.calls.slice(-16))).toContain('birch');
+            }, { timeout: 5000 }),
+          ]);
+        } catch (error) {
+          stop.abort();
+          throw error;
+        }
+        await running;
+        expect(startupLog).toHaveBeenCalledWith(expect.stringContaining('Startup authority phase'),
+          expect.objectContaining({ phase: 'model_intent_reconciliation', status: 'completed' }));
+        const requests = (await readFile(capture, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+        expect(requests).toEqual([{ model: modelId, launchModel: modelId, account: 'fixture-key-oaB02', prompt: expect.stringContaining('birch') }]);
+      } finally {
+        await native?.dispose();
+        await loaded.dispose();
+      }
+    });
   });
 
   it('retains the runtime failure cause when startup model intent reconciliation fails', async () => {

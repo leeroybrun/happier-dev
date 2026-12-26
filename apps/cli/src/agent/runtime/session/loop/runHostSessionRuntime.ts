@@ -4227,8 +4227,16 @@ async function runHostedSessionRuntime(
             // reopened. It stays armed and the first message applies it.
             if (!result.ok && !(result.status === 'restart_required' && result.reason === undefined)) {
               const { originalCode } = readSessionPreparationFailureDiagnostic({ code: result.reason });
+              const code = originalCode === 'unknown' ? 'agent_startup_model_reconciliation_failed' : originalCode;
+              logger.infoFile(`${config.uiLogPrefix} Startup model intent refused`, {
+                sessionId: claimedSession.sessionId,
+                requestedModelId: selection.modelId,
+                observedModelId: readObservedModelId(hookRuntime.models?.read()),
+                status: result.status,
+                code,
+              });
               throw Object.assign(new Error(`Startup model intent reconciliation failed: ${result.status}`), {
-                code: originalCode === 'unknown' ? 'agent_startup_model_reconciliation_failed' : originalCode,
+                code,
                 ...(result.failureCause ? { failureCause: result.failureCause } : {}),
               });
             }
