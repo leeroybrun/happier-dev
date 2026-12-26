@@ -69,6 +69,7 @@ type SessionAgentPickerDetailContentParams = Readonly<{
     accountCatalog?: boolean;
     teamModels?: NewSessionEngineOptionDetailProps['teamModels'];
     nativeSourceLabel?: NewSessionEngineOptionDetailProps['nativeSourceLabel'];
+    includeConfiguredDefaultModel?: boolean;
     onSelectionChange: (selection: SessionAgentPickerSelection) => void;
 }>;
 
@@ -141,6 +142,7 @@ function SessionAgentPickerDetailContent(params: SessionAgentPickerDetailContent
             {...(params.providerProjection ? { providerProjection: params.providerProjection } : {})}
             teamModels={params.teamModels}
             nativeSourceLabel={params.nativeSourceLabel}
+            includeConfiguredDefaultModel={params.includeConfiguredDefaultModel}
             onSelectionChange={(next) => params.onSelectionChange(next)}
         />
     );

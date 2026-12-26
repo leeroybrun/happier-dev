@@ -102,6 +102,7 @@ export function useNewSessionAgentPickerControls(params: Readonly<{
     providerProjection?: NewSessionEngineOptionDetailProps['providerProjection'];
     teamModels?: NewSessionEngineOptionDetailProps['teamModels'];
     selectedNativeSourceLabel?: string | null;
+    includeSelectedConfiguredDefaultModel?: boolean;
     selectedConnectedServices?: ConnectedServiceBindingsV2 | null;
 }>): Readonly<{
     agentPickerOptions?: ReadonlyArray<AgentInputChipPickerOption>;
@@ -281,6 +282,7 @@ export function useNewSessionAgentPickerControls(params: Readonly<{
         ...(params.providerProjection ? { providerProjection: params.providerProjection } : {}),
         teamModels: params.teamModels,
         selectedNativeSourceLabel: params.selectedNativeSourceLabel,
+        includeSelectedConfiguredDefaultModel: params.includeSelectedConfiguredDefaultModel,
         ...('selectedConnectedServices' in params ? { selectedConnectedServices: params.selectedConnectedServices } : {}),
         ...(params.getBackendEntryMachineAgent && params.selectedMachineId ? {
             getBackendEntryMachineAgent: params.getBackendEntryMachineAgent,
@@ -323,6 +325,7 @@ export function useNewSessionAgentPickerControls(params: Readonly<{
         params.providerProjection,
         params.teamModels,
         params.selectedNativeSourceLabel,
+        params.includeSelectedConfiguredDefaultModel,
         params.selectedConnectedServices,
         params.selectedRuntimeDescriptor,
         params.refreshProbe,

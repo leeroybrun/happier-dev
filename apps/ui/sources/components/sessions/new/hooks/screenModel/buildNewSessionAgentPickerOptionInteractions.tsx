@@ -33,6 +33,7 @@ type BuildNewSessionAgentPickerOptionInteractionsParams = Readonly<{
     accountCatalog?: boolean;
     teamModels?: NewSessionEngineOptionDetailProps['teamModels'];
     nativeSourceLabel?: NewSessionEngineOptionDetailProps['nativeSourceLabel'];
+    includeConfiguredDefaultModel?: boolean;
     connectedServices?: ConnectedServiceBindingsV2 | null;
     runtimeDescriptorV1?: RuntimeDescriptorV1 | null;
     onRememberAgentPickerView?: (view: NewSessionAgentPickerViewV1) => void;
@@ -97,6 +98,7 @@ export function buildNewSessionAgentPickerOptionInteractions(
                 selectedMachineId: params.selectedMachineId,
                 capabilityServerId: params.capabilityServerId,
                 cwd: params.selectedPath,
+                includeConfiguredDefaultModel: params.includeConfiguredDefaultModel,
                         refreshProbe: params.refreshProbe,
                 modelSummary: params.modelSummary,
                 selection,

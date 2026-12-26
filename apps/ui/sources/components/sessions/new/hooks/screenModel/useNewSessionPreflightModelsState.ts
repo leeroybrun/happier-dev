@@ -7,7 +7,7 @@ import { getAgentCore, isBundledAgentId } from '@/agents/catalog/catalog';
 import { resolveAgentCatalogTitle } from '@/agents/backendCatalog/agentCatalogProjection';
 import { resolveCatalogAgentIdForBackendTarget } from '@/agents/backendCatalog/getResolvedBackendCatalogEntries';
 import { resolveBackendTargetKeyV2 } from '@/agents/backendCatalog/backendTargetKeyV2';
-import { discoverMachineModels, type UnavailableConfiguredDefaultModel } from '@/sync/ops/modelDiscovery';
+import { discoverMachineModels } from '@/sync/ops/modelDiscovery';
 import {
     getModelOptionsForAgentTypeOrPreflight,
     type PreflightModelList,
@@ -22,6 +22,7 @@ import {
     readDynamicModelProbeCache,
     subscribeDynamicModelProbeCache,
     type DynamicModelProbeCacheEntry,
+    type UnavailableConfiguredDefaultModel,
 } from '@/sync/domains/models/dynamicModelProbeCache';
 import {
     buildNewSessionCapabilityProbeContextKey,
@@ -207,9 +208,6 @@ export function useNewSessionPreflightModelsState(params: Readonly<{
     }, [agentType, backendTargetKey, params.capabilityServerId, params.cwd, params.providerConnectionId, params.selectedMachineId, probeContextCacheKeySuffixParts]);
 
     React.useEffect(() => {
-        // Closing the picker ends probing. The launch still uses an observed default
-        // for this exact catalog until its identity or observation changes.
-        if (enabled) setConfiguredModel(null);
         const core = agentType ? getAgentCore(agentType) : null;
         if (!preflightModelsKey || !agentType || core?.model?.dynamicProbe === 'static-only' || core?.model?.supportsSelection === false) {
             setPreflightModels(null);
@@ -231,6 +229,11 @@ export function useNewSessionPreflightModelsState(params: Readonly<{
         let appliedEntry: DynamicModelProbeCacheEntry | null | undefined;
         const applyEntry = (entry: DynamicModelProbeCacheEntry | null) => {
             appliedEntry = entry;
+            const configured = entry?.kind === 'success' && isDynamicModelProbeCacheFresh(entry)
+                ? entry.unavailableConfiguredDefaultModel : undefined;
+            setConfiguredModel(configured && entry?.kind === 'success'
+                ? { key: preflightModelsKey, model: configured, observedAt: entry.updatedAt }
+                : null);
             if (entry?.kind === 'success') {
                 setPreflightModels(entry.value);
                 preflightModelsRef.current = entry.value;
@@ -269,10 +272,7 @@ export function useNewSessionPreflightModelsState(params: Readonly<{
         };
         if (!enabled || hostedCatalogUnlisted) return;
         return followSignal(presentation, (presented) => {
-            if (!presented) {
-                setConfiguredModel(null);
-                return;
-            }
+            if (!presented) return;
             let cancelled = false;
             const controller = new AbortController();
             let firstObserver = false;
@@ -312,10 +312,9 @@ export function useNewSessionPreflightModelsState(params: Readonly<{
                         timeoutMs: NEW_SESSION_MODEL_PROBE_TIMEOUT_MS,
                         ...probeContextCapabilityParams,
                         ...(cwd ? { cwd } : {}),
+                        ...(includeConfiguredDefaultModelRef.current && cwd ? { includeConfiguredDefaultModel: true } : {}),
                     },
-                }, includeConfiguredDefaultModelRef.current && cwd ? (model, observedAt) => {
-                    if (!cancelled) setConfiguredModel({ key: preflightModelsKey, model, observedAt });
-                } : undefined).then((entry) => {
+                }).then((entry) => {
                     if (cancelled) return;
                     applyEntry(entry);
                     setProbePhase('idle');

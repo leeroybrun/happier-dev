@@ -58,6 +58,7 @@ export type NewSessionEngineOptionDetailProps = Readonly<{
     selectedMachineId: string | null;
     capabilityServerId: string;
     cwd?: string | null;
+    includeConfiguredDefaultModel?: boolean;
     capabilityProbeContext?: NewSessionCapabilityProbeContext | null;
     /**
      * Optional additional probe surface to merge into the model section's refresh affordance.
@@ -183,6 +184,7 @@ export function NewSessionEngineOptionDetail(props: NewSessionEngineOptionDetail
         capabilityServerId: props.capabilityServerId,
         cwd: props.cwd ?? null,
         probeContext: capabilityProbeContext,
+        includeConfiguredDefaultModel: props.includeConfiguredDefaultModel,
         selectedTeamCredentialModel: props.teamModels?.selectedTeamCredentialModel,
     });
     const { configOptions, modelConfigOptionId, unavailable: configOptionsUnavailable, probe: configProbe } = useNewSessionPreflightConfigOptionsState({

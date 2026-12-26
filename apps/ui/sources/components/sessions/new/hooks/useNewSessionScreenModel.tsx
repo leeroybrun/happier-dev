@@ -2541,6 +2541,13 @@ export function useNewSessionScreenModel(input?: Readonly<{
         selectedPath, hydratedPlacement: hydratedSessionPlacement,
         machine: executionTarget?.kind === 'machine' && !managedMachineSelection ? executionTarget.target : null,
     }) ? '' : selectedPath;
+    const includeConfiguredDefaultModel = !cloudModelDescriptor && executionTarget?.kind === 'machine' && directoryKind === 'path'
+        && !checkoutCreationDraft && !managedMachineSelection && !managedPlacementPreset && !managedWake
+        && !ownIsolation.launchPreparable
+        && selectedMachine?.isShared !== true && !selectedMachine?.managedMachineRef
+        && !hostSpawnExecutor && !creationProfile && !modelIsManagedDefault && modelMode === 'default'
+        && !modelSelectionForAuthoring && !resumeSessionId.trim() && !selectedProfileId;
+
     const {
         connectedAccountSelected,
         preflightModels,
@@ -2567,12 +2574,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
         selectedMachineId: modelMachineId,
         capabilityServerId,
         cwd: agentCatalogPath,
-        includeConfiguredDefaultModel: executionTarget?.kind === 'machine' && directoryKind === 'path'
-            && !checkoutCreationDraft && !managedMachineSelection && !managedPlacementPreset && !managedWake
-            && !ownIsolation.launchPreparable
-            && selectedMachine?.isShared !== true && !selectedMachine?.managedMachineRef
-            && !hostSpawnExecutor && !creationProfile && !modelIsManagedDefault && modelMode === 'default'
-            && !modelSelectionForAuthoring && !resumeSessionId.trim() && !selectedProfileId,
+        includeConfiguredDefaultModel,
         connectedServicesBindingsPayload,
         connectedServicesModelProbeCacheIdentity,
         selectedTeamCredentialModel,
@@ -3814,6 +3816,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
         modelMachineId: managedPresetId === null ? undefined : modelMachineId,
         providerProjection: providerModelProjection,
         selectedNativeSourceLabel: connectedServicesNativeSourceLabel,
+        includeSelectedConfiguredDefaultModel: includeConfiguredDefaultModel,
         teamModels,
         selectedConnectedServices: cloudModelDescriptor ? connectedServicesBindingsPayload : modelCatalogConnectedServices,
         selectedRuntimeDescriptor: cloudModelDescriptor,

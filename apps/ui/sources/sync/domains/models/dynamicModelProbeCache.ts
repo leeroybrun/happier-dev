@@ -1,12 +1,14 @@
 import { isSameDynamicModelCatalog } from '@/sync/domains/models/dynamicModelProbeCacheKey';
 import { normalizeAcpConfigOptionsArray, type AcpConfigOption } from '@/sync/domains/sessionControl/configOptionsControl';
 import { createUnavailablePreflightModelList, type PreflightModelList } from '@/sync/domains/models/modelOptions';
-import { AgentModelsProbeObservationSchema, AgentProbeModelSchema } from '@happier-dev/protocol/capabilities';
+import { AgentModelsProbeObservationSchema, AgentProbeModelSchema, type AgentModelsProbeObservation } from '@happier-dev/protocol/capabilities';
 import { createStoredReadSchema } from '@happier-dev/protocol/json/storedReadSchema';
 import type { ProbedResourceSnapshot } from '@happier-dev/protocol/common/probedResourceCache';
 import type { SpawnFailureV1 } from '@happier-dev/protocol/machines/processes/spawnFailureV1';
 
 import { createPersistentProbedResourceCache, ProbedResourceError, type ProbedResourceFailure } from '@/sync/runtime/probedResources/createPersistentProbedResourceCache';
+
+export type UnavailableConfiguredDefaultModel = NonNullable<AgentModelsProbeObservation['configuredDefaultModel']>;
 
 export type DynamicModelProbeCacheEntry = ProbedResourceFailure & (
     | Readonly<{
@@ -15,6 +17,7 @@ export type DynamicModelProbeCacheEntry = ProbedResourceFailure & (
         expiresAt: number;
         value: PreflightModelList;
         cacheable?: boolean;
+        unavailableConfiguredDefaultModel?: UnavailableConfiguredDefaultModel;
         staticFallback?: boolean;
         /** Failed refreshes recorded on this fallback list; the cache owns the fast-retry budget. */
         staticFallbackFailures?: number;
@@ -99,8 +102,10 @@ const transientSuccessByKey = new Map<string, Readonly<{
     expiresAt: number;
     retainUntil: number;
     value: PreflightModelList;
+    cacheable: boolean;
     staticFallback: boolean;
     staticFallbackFailures: number;
+    unavailableConfiguredDefaultModel?: UnavailableConfiguredDefaultModel;
     errorUpdatedAt?: number;
 }>>();
 
@@ -177,8 +182,9 @@ function readTransientSuccess(key: string, nowMs = Date.now(), successMaxAgeMs =
         updatedAt: entry.updatedAt,
         expiresAt: entry.staticFallback ? entry.expiresAt : Math.min(entry.expiresAt, entry.updatedAt + successMaxAgeMs),
         value: entry.value,
-        cacheable: false,
+        cacheable: entry.cacheable,
         staticFallback: entry.staticFallback,
+        ...(entry.unavailableConfiguredDefaultModel ? { unavailableConfiguredDefaultModel: entry.unavailableConfiguredDefaultModel } : {}),
         ...(entry.staticFallback ? { staticFallbackFailures: entry.staticFallbackFailures } : {}),
         ...(entry.errorUpdatedAt !== undefined ? { errorUpdatedAt: entry.errorUpdatedAt } : {}),
     };
@@ -236,11 +242,43 @@ export function readDynamicModelProbeCache(
     return null;
 }
 
-export function writeDynamicModelProbeCacheSuccess(key: string, value: PreflightModelList, nowMs = Date.now()): void {
+export function writeDynamicModelProbeCacheSuccess(
+    key: string,
+    value: PreflightModelList,
+    nowMs = Date.now(),
+    unavailableConfiguredDefaultModel?: UnavailableConfiguredDefaultModel,
+): void {
     transientSuccessByKey.delete(key);
     transientUnavailableByKey.delete(key);
     persistedCache.writeSuccess(key, value, nowMs);
+    if (unavailableConfiguredDefaultModel) {
+        // Keep this folder's settings evidence with the observation in memory only.
+        retainTransientSuccess(key, value, nowMs, { cacheable: true, unavailableConfiguredDefaultModel });
+    }
     notifyDynamicModelProbeCache(key);
+}
+
+function retainTransientSuccess(
+    key: string,
+    value: PreflightModelList,
+    nowMs: number,
+    options: Readonly<{
+        cacheable: boolean;
+        staticFallback?: boolean;
+        unavailableConfiguredDefaultModel?: UnavailableConfiguredDefaultModel;
+    }>,
+): void {
+    const { cacheable, staticFallback = false, unavailableConfiguredDefaultModel } = options;
+    transientSuccessByKey.set(key, {
+        updatedAt: nowMs,
+        expiresAt: nowMs + (staticFallback ? DYNAMIC_MODEL_PROBE_STATIC_FALLBACK_RETRY_MS : DYNAMIC_MODEL_PROBE_SUCCESS_TTL_MS),
+        retainUntil: Date.now() + (staticFallback ? DYNAMIC_MODEL_PROBE_TRANSIENT_SUCCESS_MAX_AGE_MS : DYNAMIC_MODEL_PROBE_SUCCESS_TTL_MS),
+        cacheable,
+        staticFallback,
+        staticFallbackFailures: 0,
+        unavailableConfiguredDefaultModel,
+        value,
+    });
 }
 
 export function writeDynamicModelProbeCacheTransientSuccess(
@@ -248,16 +286,10 @@ export function writeDynamicModelProbeCacheTransientSuccess(
     value: PreflightModelList,
     nowMs = Date.now(),
     staticFallback = false,
+    unavailableConfiguredDefaultModel?: UnavailableConfiguredDefaultModel,
 ): void {
     transientUnavailableByKey.delete(key);
-    transientSuccessByKey.set(key, {
-        updatedAt: nowMs,
-        expiresAt: nowMs + (staticFallback ? DYNAMIC_MODEL_PROBE_STATIC_FALLBACK_RETRY_MS : DYNAMIC_MODEL_PROBE_SUCCESS_TTL_MS),
-        retainUntil: Date.now() + (staticFallback ? DYNAMIC_MODEL_PROBE_TRANSIENT_SUCCESS_MAX_AGE_MS : DYNAMIC_MODEL_PROBE_SUCCESS_TTL_MS),
-        staticFallback,
-        staticFallbackFailures: 0,
-        value,
-    });
+    retainTransientSuccess(key, value, nowMs, { cacheable: false, staticFallback, unavailableConfiguredDefaultModel });
     notifyDynamicModelProbeCache(key);
 }
 

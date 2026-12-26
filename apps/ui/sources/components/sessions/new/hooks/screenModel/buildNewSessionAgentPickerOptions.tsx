@@ -81,6 +81,7 @@ type BuildNewSessionAgentPickerOptionsParams = Readonly<{
     teamModels?: NewSessionEngineOptionDetailProps['teamModels'];
     /** Known only for the selected Agent: the hook that resolves it follows the selection. */
     selectedNativeSourceLabel?: string | null;
+    includeSelectedConfiguredDefaultModel?: boolean;
     selectedConnectedServices?: ConnectedServiceBindingsV2 | null;
     /** The agent on the composer's machine, from the one inventory owner (null: nothing known yet). */
     getBackendEntryMachineAgent?: (entry: ResolvedBackendCatalogEntry) => MachineAgent | null;
@@ -304,6 +305,9 @@ export function buildNewSessionAgentPickerOptions(
                     ? { providerProjection: params.providerProjection } : {}),
                 teamModels: params.teamModels,
                 nativeSourceLabel: entry.backendTargetKey === params.selectedBackendTargetKey ? params.selectedNativeSourceLabel : null,
+                // The detail can start the shared catalog read before the composer demands it.
+                includeConfiguredDefaultModel: entry.backendTargetKey === params.selectedBackendTargetKey
+                    && params.includeSelectedConfiguredDefaultModel,
                 runtimeDescriptorV1: entry.backendTargetKey === params.selectedBackendTargetKey ? params.selectedRuntimeDescriptor : null,
                 ...(entry.backendTargetKey === params.selectedBackendTargetKey && 'selectedConnectedServices' in params
                     ? { connectedServices: params.selectedConnectedServices } : {}),

@@ -5,7 +5,7 @@ import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 import { DaemonProviderModelProjectionRequestV1Schema } from '@happier-dev/protocol/rpc';
 import { AgentConfigOptionsProbeObservationSchema, AgentModelsProbeObservationSchema } from '@happier-dev/protocol/capabilities';
 import type { ResolvedBackendCatalogEntry } from '@/agents/backendCatalog/getResolvedBackendCatalogEntries';
-import { renderScreen, standardCleanup } from '@/dev/testkit';
+import { createDeferred, renderScreen, standardCleanup } from '@/dev/testkit';
 import { createResolvedAgentCatalogEntryFixture } from '@/dev/testkit/fixtures/agentCatalogFixtures';
 import { createMachineFixture } from '@/dev/testkit/fixtures/machineFixtures';
 import { createProviderSettingsAccountHarness, createProviderSettingsHarness, createProviderModelProjectionFixture,
@@ -28,6 +28,7 @@ const { buildNewSessionAgentPickerOptionInteractions } = await import('./buildNe
 const { buildNewSessionAgentPickerOptions } = await import('./buildNewSessionAgentPickerOptions');
 const { useNewSessionAgentPickerControls } = await import('./useNewSessionAgentPickerControls');
 const { useNewSessionAgentPickerEngineSelectionState } = await import('./useNewSessionAgentPickerEngineSelectionState');
+const { useNewSessionScreenPreflightState } = await import('./useNewSessionScreenPreflightState');
 const { useProviderModelProjection } = await import('@/providers/hooks/useProviderModelProjection');
 await loadSyncSingletonForTests();
 const machineId = '828e5af1-7b26-4ab6-b3ba-f0e4f8bdac1b';
@@ -52,19 +53,23 @@ function detail(entry: ResolvedBackendCatalogEntry, providerProjection?: ReturnT
         selectBackendTarget: ignore, selectEngineSelection: ignore });
     return interaction.renderDetailContent?.({ onRequestClose: ignore });
 }
-function ControlsDetail({ hosted = false }: { hosted?: boolean }) {
-    const params = { selectedBackendEntry: carrier, selectedBackendTargetKey: carrier.backendTargetKey,
-        modelMode: 'default' as const, modelSelectionIsExplicit: true, acpSessionModeId: null,
+function ControlsDetail({ hosted = false, entry = carrier, includeSelectedConfiguredDefaultModel = false }: {
+    hosted?: boolean;
+    entry?: ResolvedBackendCatalogEntry;
+    includeSelectedConfiguredDefaultModel?: boolean;
+}) {
+    const params = { selectedBackendEntry: entry, selectedBackendTargetKey: entry.backendTargetKey,
+        modelMode: 'default' as const, modelSelectionIsExplicit: !includeSelectedConfiguredDefaultModel, acpSessionModeId: null,
         sessionConfigOptionOverrides: null, setBackendTarget: ignore, setModelMode: ignore,
         setAcpSessionModeId: ignore, setSessionConfigOptionOverrides: ignore };
     const engineSelectionState = useNewSessionAgentPickerEngineSelectionState(params);
     const controls = useNewSessionAgentPickerControls({ ...params, engineSelectionState,
-        projectionCurrent: true, selectedProfileId: null, profileMap: new Map(),
-        resolvedBackendEntries: [carrier], getCompatibleProfileBackendEntries: () => [],
+        includeSelectedConfiguredDefaultModel, projectionCurrent: true, selectedProfileId: null, profileMap: new Map(),
+        resolvedBackendEntries: entry === carrier ? [entry] : [entry, carrier], getCompatibleProfileBackendEntries: () => [],
         isBackendEntrySelectable: () => true, selectedMachineId: machineId,
         capabilityServerId: serverId, selectedPath: '/repo', selectedConnectedServices: null,
-        ...(hosted ? { selectedRuntimeDescriptor: { v: 1, agentId: carrier.agentId, agent: { source: 'cloud' } } } : {}) });
-    const option = controls.agentPickerOptions?.find(candidate => candidate.id === carrier.backendTargetKey);
+        ...(hosted ? { selectedRuntimeDescriptor: { v: 1, agentId: entry.agentId, agent: { source: 'cloud' } } } : {}) });
+    const option = controls.agentPickerOptions?.find(candidate => candidate.id === entry.backendTargetKey);
     if (!option?.renderDetailContent) throw new Error('Carrier Agent detail missing');
     return option.renderDetailContent({ onRequestClose: ignore });
 }
@@ -126,14 +131,18 @@ async function restoreAccount(hosted = false) {
     })).serverId;
 }
 
-async function renderHostedPicker(detail: React.ReactElement) {
+async function pickerAuth() {
     const [{ InjectedAuthProvider }, { TokenStorage }, { getServerProfileById }] = await Promise.all([
         import('@/auth/context/AuthContext'), import('@/auth/storage/tokenStorage'), import('@/sync/domains/server/serverProfiles'),
     ]);
     const home = getServerProfileById(serverId);
     const credentials = home && await TokenStorage.getCredentialsForServerUrl(home.serverUrl);
     if (!credentials) throw new Error('Hosted model picker fixture requires the restored Account');
-    return renderScreen(<InjectedAuthProvider credentials={credentials}>{detail}</InjectedAuthProvider>);
+    return (detail: React.ReactElement) => <InjectedAuthProvider credentials={credentials}>{detail}</InjectedAuthProvider>;
+}
+
+async function renderHostedPicker(detail: React.ReactElement) {
+    return renderScreen((await pickerAuth())(detail));
 }
 
 it('probes an installed Agent under its operational identity and renders the native result', async () => {
@@ -161,6 +170,67 @@ it('probes the plugin Agent rather than its backend carrier through mounted pick
     expect(nativeRequests()).not.toContainEqual(expect.objectContaining({
         payload: expect.objectContaining({ id: 'cli.antigravity-localharness' }),
     }));
+});
+
+it.each([
+    { order: 'in flight', configuredModelId: 'retired-model' },
+    { order: 'already settled', configuredModelId: 'retired-model' },
+    { order: 'already settled', configuredModelId: 'native-review' },
+])('uses the $order picker catalog for the implicit Codex model $configuredModelId', async ({ order, configuredModelId }) => {
+    await restoreAccount();
+    const codex = getResolvedBackendCatalogEntries({ enabledAgentIds: ['codex'] }).find(entry => entry.catalogAgentId === 'codex');
+    if (!codex) throw new Error('Codex is required for this model picker journey');
+    const pending = createDeferred<void>();
+    rpc.intercept(RPC_METHODS.CAPABILITIES_INVOKE, async request => {
+        const payload = request.payload as { method: string; params?: { includeConfiguredDefaultModel?: boolean } };
+        if (payload.method !== 'probeModels') return { ok: false, error: { code: 'unsupported', message: 'Not a model probe' } };
+        await pending.promise;
+        return { ok: true, result: AgentModelsProbeObservationSchema.parse({
+            agentId: codex.agentId, source: 'dynamic', supportsFreeform: false,
+            availableModels: [{ id: 'native-review', name: 'Native probe model' }],
+            ...(payload.params?.includeConfiguredDefaultModel ? {
+                configuredDefaultModel: { cwd: '/repo', modelId: configuredModelId },
+            } : {}),
+        }) };
+    });
+    function Draft({ demanded, implicit = true }: { demanded: boolean; implicit?: boolean }) {
+        const preflight = useNewSessionScreenPreflightState({
+            backendTarget: codex.backendTarget, runtimeCarrierAgentId: codex.agentId, modelId: 'default',
+            selectedMachineId: machineId, capabilityServerId: serverId, cwd: '/repo',
+            includeConfiguredDefaultModel: implicit, machineProbesEnabled: demanded, connectedServicesBindingsPayload: null,
+        });
+        return <><ControlsDetail entry={codex} includeSelectedConfiguredDefaultModel={implicit} />
+            {preflight.unavailableConfiguredDefaultModel ? <span>Unavailable: {preflight.unavailableConfiguredDefaultModel.modelId}</span> : null}
+            {preflight.modelOptionsProbeState.phase === 'loading' ? <span>Screen catalog pending</span> : null}
+            {preflight.preflightModels ? <span>Screen catalog settled</span> : null}</>;
+    }
+    const modelRequests = () => nativeRequests().filter(request => (request.payload as { method: string }).method === 'probeModels');
+    const withAuth = await pickerAuth();
+    const screen = await renderScreen(withAuth(<Draft demanded={false} />));
+    try {
+        await waitForHomeGovernance(() => expect(modelRequests()).toHaveLength(1));
+        if (order === 'already settled') {
+            pending.resolve();
+            await waitForHomeGovernance(() => expect(screen.getTextContent()).toContain('Native probe model'));
+            await screen.update(withAuth(<Draft demanded />));
+        } else {
+            await screen.update(withAuth(<Draft demanded />));
+            await waitForHomeGovernance(() => expect(screen.getTextContent()).toContain('Screen catalog pending'));
+            expect(screen.getTextContent()).not.toContain('Unavailable:');
+            pending.resolve();
+        }
+        await waitForHomeGovernance(() => expect(screen.getTextContent()).toContain('Screen catalog settled'));
+        expect(modelRequests()).toHaveLength(1);
+        expect(modelRequests()[0]?.payload).toMatchObject({ params: { includeConfiguredDefaultModel: true } });
+        if (configuredModelId === 'native-review') {
+            expect(screen.getTextContent()).not.toContain('Unavailable:');
+        } else {
+            expect(screen.getTextContent()).toContain('Unavailable: retired-model');
+            await screen.update(withAuth(<Draft demanded implicit={false} />));
+            expect(screen.getTextContent()).not.toContain('Unavailable:');
+            expect(modelRequests()).toHaveLength(1);
+        }
+    } finally { pending.resolve(); }
 });
 
 it('does not present native choices when opening the selected API-native Cloud Agent', async () => {
