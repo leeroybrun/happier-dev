@@ -17758,7 +17758,7 @@ const zhHant: typeof en = {
     botActionTitles: { open: '開啟已儲存的機器人草稿', delete: '刪除機器人草稿', directorySet: '設定機器人草稿的資料夾', modelSet: '設定機器人草稿的模型' },
     conflict: {
         title: '檢查衝突的變更',
-        description: '為每個欄位選擇要保留的版本。取代前可以先複製本裝置的版本。',
+        description: '選擇要保留的版本。你可以先複製自己的版本。',
         mine: '此裝置',
         synced: '已同步版本',
         useSynced: '使用已同步版本',

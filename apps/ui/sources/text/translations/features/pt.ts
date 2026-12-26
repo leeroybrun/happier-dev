@@ -17843,7 +17843,7 @@ const pt: typeof en = {
     botActionTitles: { open: 'Abrir um rascunho de bot guardado', delete: 'Eliminar rascunho do bot', directorySet: 'Definir a pasta do rascunho do bot', modelSet: 'Definir o modelo do rascunho do bot' },
     conflict: {
         title: 'Rever alterações em conflito',
-        description: 'Escolha que versão manter em cada campo. Pode copiar a versão do seu dispositivo antes de a substituir.',
+        description: 'Escolha qual versão manter. Você pode copiar a sua antes.',
         mine: 'Este dispositivo',
         synced: 'Versão sincronizada',
         useSynced: 'Usar a sincronizada',

@@ -59,7 +59,7 @@ export const en = {
     botActionTitles: { open: 'Open a saved bot draft', delete: 'Delete bot draft', directorySet: 'Set bot draft folder', modelSet: 'Set bot draft model' },
     conflict: {
         title: 'Review conflicting changes',
-        description: 'Choose which version to keep for each field. You can copy your device version before replacing it.',
+        description: 'Choose which version to keep. You can copy yours first.',
         mine: 'This device',
         synced: 'Synced version',
         useSynced: 'Use synced',

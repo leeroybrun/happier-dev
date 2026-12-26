@@ -17738,7 +17738,7 @@ const zhHans: typeof en = {
     botActionTitles: { open: '打开已保存的机器人草稿', delete: '删除机器人草稿', directorySet: '设置机器人草稿的文件夹', modelSet: '设置机器人草稿的模型' },
     conflict: {
         title: '检查冲突的更改',
-        description: '为每个字段选择要保留的版本。替换前可以先复制本设备的版本。',
+        description: '选择要保留的版本。你可以先复制自己的版本。',
         mine: '此设备',
         synced: '已同步版本',
         useSynced: '使用已同步版本',

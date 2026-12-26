@@ -17798,7 +17798,7 @@ const ja: typeof en = {
     botActionTitles: { open: '保存したボットの下書きを開く', delete: 'ボットの下書きを削除', directorySet: 'ボットの下書きのフォルダを設定', modelSet: 'ボットの下書きのモデルを設定' },
     conflict: {
         title: '競合する変更を確認',
-        description: '各項目で残す版を選んでください。置き換える前に、この端末の値をコピーできます。',
+        description: '残すバージョンを選んでください。先に自分のバージョンをコピーできます。',
         mine: 'この端末',
         synced: '同期された版',
         useSynced: '同期された版を使う',

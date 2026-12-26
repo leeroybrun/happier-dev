@@ -17849,7 +17849,7 @@ const ca: typeof en = {
     botActionTitles: { open: 'Obre un esborrany de bot desat', delete: "Suprimeix l'esborrany del bot", directorySet: "Defineix la carpeta de l'esborrany del bot", modelSet: "Defineix el model de l'esborrany del bot" },
     conflict: {
         title: 'Reviseu els canvis en conflicte',
-        description: 'Trieu quina versió voleu conservar per a cada camp. Podeu copiar la versió del dispositiu abans de substituir-la.',
+        description: 'Trieu quina versió voleu conservar. Abans podeu copiar la vostra.',
         mine: 'Aquest dispositiu',
         synced: 'Versió sincronitzada',
         useSynced: 'Usa la sincronitzada',

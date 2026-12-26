@@ -17885,7 +17885,7 @@ const fr: typeof en = {
     botActionTitles: { open: 'Ouvrir un brouillon de bot enregistré', delete: 'Supprimer le brouillon du bot', directorySet: 'Définir le dossier du brouillon du bot', modelSet: 'Définir le modèle du brouillon du bot' },
     conflict: {
         title: 'Examiner les modifications en conflit',
-        description: 'Choisis la version à conserver pour chaque champ. Tu peux copier la version de ton appareil avant de la remplacer.',
+        description: 'Choisis la version à conserver. Tu peux d’abord copier la tienne.',
         mine: 'Cet appareil',
         synced: 'Version synchronisée',
         useSynced: 'Utiliser la synchronisée',

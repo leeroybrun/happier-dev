@@ -17850,7 +17850,7 @@ const de: typeof en = {
     botActionTitles: { open: 'Gespeicherten Bot-Entwurf öffnen', delete: 'Bot-Entwurf löschen', directorySet: 'Ordner des Bot-Entwurfs festlegen', modelSet: 'Modell des Bot-Entwurfs festlegen' },
     conflict: {
         title: 'Widersprüchliche Änderungen prüfen',
-        description: 'Wähle für jedes Feld die Version, die bleiben soll. Du kannst deine Geräteversion kopieren, bevor du sie ersetzt.',
+        description: 'Wähle die Version, die du behalten möchtest. Du kannst deine vorher kopieren.',
         mine: 'Dieses Gerät',
         synced: 'Synchronisierte Version',
         useSynced: 'Synchronisierte verwenden',

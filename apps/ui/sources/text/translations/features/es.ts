@@ -17748,7 +17748,7 @@ const es: typeof en = {
     botActionTitles: { open: 'Abrir un borrador de bot guardado', delete: 'Eliminar borrador del bot', directorySet: 'Definir la carpeta del borrador del bot', modelSet: 'Definir el modelo del borrador del bot' },
     conflict: {
         title: 'Revisa los cambios en conflicto',
-        description: 'Elige qué versión conservar en cada campo. Puedes copiar la versión de tu dispositivo antes de reemplazarla.',
+        description: 'Elige qué versión conservar. Puedes copiar la tuya antes.',
         mine: 'Este dispositivo',
         synced: 'Versión sincronizada',
         useSynced: 'Usar la sincronizada',

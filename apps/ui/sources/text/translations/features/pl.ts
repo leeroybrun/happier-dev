@@ -17880,7 +17880,7 @@ const pl: typeof en = {
     botActionTitles: { open: 'Otwórz zapisany szkic bota', delete: 'Usuń szkic bota', directorySet: 'Ustaw folder szkicu bota', modelSet: 'Ustaw model szkicu bota' },
     conflict: {
         title: 'Przejrzyj sprzeczne zmiany',
-        description: 'Wybierz, którą wersję zachować dla każdego pola. Przed zastąpieniem możesz skopiować wersję z tego urządzenia.',
+        description: 'Wybierz, którą wersję zachować. Możesz najpierw skopiować swoją.',
         mine: 'To urządzenie',
         synced: 'Wersja zsynchronizowana',
         useSynced: 'Użyj zsynchronizowanej',
