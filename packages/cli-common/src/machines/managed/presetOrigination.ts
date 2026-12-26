@@ -5,7 +5,7 @@ import { MachinePoolErrorV1Schema, MachinePoolResolveResultV1Schema, type Machin
 import { sameStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue';
 
 import { ExternalActionWorkflowPreparationV1Schema, isExternalActionRequestVersionAllowedForAccountModeV1,
-    type ExternalActionSignedAuthenticationV1 } from '@happier-dev/protocol/actions/externalActionApi';
+    type ExternalActionSignedAuthenticationV1, type ExternalActionWorkflowPreparationV1 } from '@happier-dev/protocol/actions/externalActionApi';
 import { openExternalActionRequestV2, type ExternalActionEncryptionMaterialV2 } from '@happier-dev/protocol/actions/externalActionEncryption';
 import type { WorkflowRunStartRequestV1 } from '@happier-dev/protocol/workflows/actionsV1';
 import type { WorkflowProjectTargetV1 } from '@happier-dev/protocol/workflows/workflowWorkspaceV1';
@@ -62,6 +62,12 @@ export async function bindManagedPresetAcquireOriginV1(params: Readonly<{
         controllerAccess: resolved.data.controllerAccess };
 }
 
+export type ManagedWorkflowPlacementV1 = Readonly<{
+    kind: 'bound'; input: ManagedAcquireInputV1; controllerAccess?: ManagedControllerAccessV1;
+    workflowPreparation: ExternalActionWorkflowPreparationV1;
+    retainedRoot: ManagedMachineActionOutputV1<'machines.managed.get'>['retainedWorkflowRoot'];
+}> | Extract<ManagedPresetAcquireOriginV1, { kind: 'refused' }>;
+
 /** Rejoin an existing creation before consulting mutable saved placement. */
 export async function prepareManagedWorkflowPlacementV1(params: Readonly<{
     start: WorkflowRunStartRequestV1;
@@ -72,7 +78,7 @@ export async function prepareManagedWorkflowPlacementV1(params: Readonly<{
     material?: ExternalActionEncryptionMaterialV2;
     readRetained: (input: { homeId: string; creationRequestId: string }) => Promise<ManagedMachineActionOutputV1<'machines.managed.get'> | null>;
     bindPreset: (input: { homeId: string; id: string }, requestId: string) => Promise<ManagedPresetAcquireOriginV1 | null>;
-}>) {
+}>): Promise<ManagedWorkflowPlacementV1 | null> {
     const placement = params.project.sessionPlacement;
     if (placement?.kind !== 'preset') return null;
     const project = captureManagedWorkflowProjectFilesSourceV1(params.project);
