@@ -30,13 +30,7 @@ export const SessionOrganizationBatchOpV1Schema = lazyZodSchema(() => z.discrimi
 export type SessionOrganizationBatchOpV1 = z.infer<typeof SessionOrganizationBatchOpV1Schema>;
 export type SessionOrganizationBatchOpKindV1 = SessionOrganizationBatchOpV1['kind'];
 
-/** The Action whose grant admits each op; scoped credentials are checked per op, never by route. */
-export const SESSION_ORGANIZATION_BATCH_OP_ACTION_IDS_V1 = {
-  pin: 'session.organization.pin.set',
-  attentionStanding: 'session.attention.set',
-  tags: 'session.tags.set',
-  folder: 'session.folder.set',
-} as const satisfies Record<SessionOrganizationBatchOpKindV1, string>;
+export { SESSION_ORGANIZATION_BATCH_OP_ACTION_IDS_V1 } from './batchActionIdsV1.js';
 
 /**
  * `sessionIds` are Workflow ids for a `folder` op with `entityKind: 'workflow'`.

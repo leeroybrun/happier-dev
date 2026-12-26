@@ -16,7 +16,7 @@ import { SOCKET_RPC_EVENTS, WorkspaceSyncSourceRoutingV1Schema, WorkspaceSyncSou
   type WorkspaceSyncSourceRoutingV1, type WorkspaceSyncSourceWriterTargetRoutingV1, type WorkspaceSyncSeedRoutingV1 } from '../rpc/socket.js';
 import { SESSION_PENDING_ENQUEUE_BY_MACHINE_EVENT_V1 } from '../sessions/messages/sessionPendingMachineAdmissionV1.js';
 import { SESSION_PENDING_EXECUTION_RUN_ENQUEUE_BY_MACHINE_EVENT_V2 } from '../sessions/messages/sessionPendingExecutionRunMachineAdmissionV2.js';
-import { SESSION_ORGANIZATION_BATCH_OP_ACTION_IDS_V1 } from '../sessions/organization/batch.js';
+import { SESSION_ORGANIZATION_BATCH_OP_ACTION_IDS_V1 } from '../sessions/organization/batchActionIdsV1.js';
 import { RPC_METHODS } from '../rpc/methods.js';
 import { SessionRequesterInstallationSealedBootstrapV1Schema } from '../sessions/creation/sessionRequesterBootstrapSchemasV1.js';
 import { DeploymentChildRoutingV1Schema, type DeploymentChildRoutingV1 } from '../deployments/deploymentChildRoutingV1.js';
