@@ -6,9 +6,10 @@ import type { AgentMessage } from '@/agent/core/AgentMessage';
 
 
 import { withCodexEngine } from './codex';
+import childApprovalRecording from './recordings/codex-child-approval.json';
 import recording from './recordings/codex.json';
 import { describeEngine } from './engineContract';
-import { openSession, startRun } from './host';
+import { createRunParentSession, openSession, startRun } from './host';
 import { projectRuntimeIssueForServer, readNativeFailureReason } from '@/api/session/client/transport/mutations/projectRuntimeIssueForServer';
 import { splitDurableSessionToolOutput } from '@/api/session/client/transport/outboundSessionMessagePayload';
 import { readRetainedExecutionRunRecord } from '@/daemon/executionRunRegistry';
@@ -211,6 +212,29 @@ describe.each(['Session', 'Run'] as const)('Codex children in a %s', surface => 
         await conversation.dispose();
       }
     });
+  });
+});
+
+it('finishes a Session-attached Codex Run when durable child publication is unavailable', async () => {
+  await withCodexEngine(async engine => {
+    const run = await startRun(engine, 'Start one child and wait for it', { attached: createRunParentSession(engine) });
+    try {
+      await vi.waitFor(() => expect(engine.vendor.prompts).toHaveLength(1));
+      await engine.vendor.replay!(childApprovalRecording.beforeAnswer);
+      const failedTurn = await vi.waitFor(() => {
+        const last = run.readRun()?.inputTurns?.last;
+        if (last?.state === 'failed') return last;
+        expect(run.openAsks).toBe(1);
+        return null;
+      }, { timeout: 5_000 });
+      expect(failedTurn).toBeNull();
+      await run.answer('approved');
+      await engine.vendor.replay!(childApprovalRecording.afterAnswer);
+      expect(await run.outcome()).toEqual({ status: 'completed', reason: '' });
+      expect(run.shown()).toContain('FINISHED');
+    } finally {
+      await run.dispose();
+    }
   });
 });
 

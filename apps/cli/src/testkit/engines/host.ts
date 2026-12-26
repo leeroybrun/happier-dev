@@ -7,6 +7,7 @@ import { createRequesterEncryptionResolver, requesterActionContext,
   type RequesterAccountActionTransportContext } from '@/daemon/sessionEncryption/requesterAccountActionContext';
 
 import { AgentStateRequestStore } from '@/agent/permissions/agentStateRequestStore';
+import type { PermissionRespondRpcResult } from '@/agent/permissions/BasePermissionHandler';
 import { ServerBoundPermissionRpcHandlerManager } from '@/agent/permissions/testkit/serverBoundPermissionRpcHandlerManager';
 import { createProviderEnforcedPermissionHandler } from '@/agent/permissions/providerEnforced/createHandler';
 import { readAgentCatalogSnapshot } from '@/agent/catalog/snapshot';
@@ -249,14 +250,17 @@ function normalizeEngineTranscriptRow(row: unknown, index: number): NormalizedMe
 
 export function createRunParentSession(engine: SimulatedEngine, flush?: () => Promise<void>) {
   let store: AgentStateRequestStore | null = null;
+  const sessionId = 'engine-run-parent';
+  const rpc = new ServerBoundPermissionRpcHandlerManager(sessionId);
   const session = createMutableApiSessionClientFixture({
-    sessionId: 'engine-run-parent',
+    sessionId,
     metadata: createTestMetadata({ path: engine.cwd, machineId: ENGINE_MACHINE_ID, permissionMode: 'default' }),
     overrides: { bindAgentStateRequestStore: value => { store = value; }, getAgentStateRequestStore: () => store,
+      rpcHandlerManager: rpc as never,
       ...(flush ? { flush } : {}) },
   });
   const permissionHandler = new ProviderEnforcedPermissionHandler(session, { logPrefix: '[engine Run test]', getWorkspaceWrites: () => undefined });
-  return { session, permissionHandler, getStore: () => store };
+  return { session, permissionHandler, rpc, getStore: () => store };
 }
 
 function createAskStore() {
@@ -726,10 +730,13 @@ export async function startRun(
         if (answer === 'approved_for_session' && !nativeChoice) {
           throw new Error('The background Run does not offer a session approval choice');
         }
-        const result = await host.completePermissionRequest(runId, nativeChoice
-          ? { requestId, nativeChoice: { ...nativeChoice, ...(feedback === undefined ? {} : { feedback }) } }
-          : { requestId, approved: answer === 'approved' });
-        if (!result.ok) throw new Error(`The answer was refused: ${result.errorCode}`);
+        const response = nativeChoice
+          ? { nativeChoice: { ...nativeChoice, ...(feedback === undefined ? {} : { feedback }) } }
+          : { approved: answer === 'approved' };
+        const result = runOptions?.attached
+          ? await runOptions.attached.rpc.handlers.get('session.permission.respond')!({ id: requestId, ...response }) as PermissionRespondRpcResult
+          : await host.completePermissionRequest(runId, { requestId, ...response });
+        if (result?.ok === false) throw new Error(`The answer was refused: ${result.errorCode}`);
         answered++;
       },
       get working() { return host.getPublic(runId)?.turnInFlight === true; },

@@ -82,11 +82,11 @@ export function createCodexNativeChildObserver(params: Readonly<{
         detail: { parentProviderSessionId: child.parentThreadId, providerTurnId: child.turnId, ...(error ? { error } : {}) },
       });
     } catch (error) {
+      // Durable observation is independent of the live child turn on this connection.
       params.logger.warn('Codex native child lifecycle publication failed', {
         threadId: child.threadId, turnId: child.turnId, status,
         errorName: error instanceof Error ? error.name : typeof error,
       });
-      throw error;
     }
   };
   const registerProvenance = (method: string, notificationParams: unknown): void => {
