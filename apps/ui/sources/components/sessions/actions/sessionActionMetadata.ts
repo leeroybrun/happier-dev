@@ -1,5 +1,6 @@
 import { t, type TranslationKeyNoParams } from '@/text';
 import { getSessionName } from '@/utils/sessions/sessionUtils';
+import type { SessionAutoFollowPreferencesV1 } from '@happier-dev/protocol/sessions/follow/accountFollow';
 import { readSessionFollowHeaderPreset, sessionFollowPresetLabel } from '@/components/sessions/follow/sessionFollowHeaderPreset';
 import { SESSION_ACTION_FOLLOW_ID } from './sessionActionIds';
 import type { SessionActionTarget } from './sessionActionTypes';
@@ -45,10 +46,11 @@ export function getSessionActionMetadata(actionId: string): SessionActionMetadat
     return METADATA_BY_ACTION_ID[actionId] ?? null;
 }
 
-export function resolveSessionActionTitle(metadata: SessionActionMetadata, target?: SessionActionTarget): string {
+export function resolveSessionActionTitle(metadata: SessionActionMetadata, target?: SessionActionTarget,
+    followDefaults?: SessionAutoFollowPreferencesV1): string {
     if (metadata === METADATA_BY_ACTION_ID[SESSION_ACTION_FOLLOW_ID] && target) {
         // Whoever already follows it changes how; nobody is asked to follow a second time.
-        const preset = readSessionFollowHeaderPreset(target.session);
+        const preset = readSessionFollowHeaderPreset(target.session, followDefaults);
         if (preset && preset !== 'none') return `${t('session.follow.following')} · ${sessionFollowPresetLabel(preset)}`;
     }
     return metadata.titleKey === 'bots.talk'

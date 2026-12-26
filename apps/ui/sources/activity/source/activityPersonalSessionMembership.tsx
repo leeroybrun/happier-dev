@@ -51,6 +51,8 @@ const EMPTY_ACTIVITY_PERSONAL_SESSION_MEMBERSHIP: ActivityPersonalSessionMembers
 const ActivityPersonalSessionMembershipContext = React.createContext<ActivityPersonalSessionMembership>(
     EMPTY_ACTIVITY_PERSONAL_SESSION_MEMBERSHIP,
 );
+/** The acquired Follow rules and defaults alone: they keep their identity while membership refreshes. */
+const ActivityFollowRulesContext = React.createContext<ActivityPersonalSessionMembership['followRulesByServerId']>(undefined);
 const EMPTY_ACQUIRED_FOLLOW_RULES: Readonly<Record<string, SessionFollowRulesReadResult>> = Object.freeze({});
 const EMPTY_ACCOUNT_DELIVERY_MUTES: NonNullable<ActivityPersonalSessionMembership['accountDeliveryMutesByServerId']> = Object.freeze({});
 
@@ -381,7 +383,9 @@ export function ActivityPersonalSessionMembershipProvider(props: React.PropsWith
     return (
         <ActivityFollowCandidatesDemandContext.Provider value={demandCandidates}>
             <ActivityPersonalSessionMembershipContext.Provider value={value}>
-                {props.children}
+                <ActivityFollowRulesContext.Provider value={personalInputs.rules}>
+                    {props.children}
+                </ActivityFollowRulesContext.Provider>
             </ActivityPersonalSessionMembershipContext.Provider>
         </ActivityFollowCandidatesDemandContext.Provider>
     );
@@ -396,6 +400,10 @@ export function useActivityFollowCandidatesDemand(enabled = true): void {
     React.useLayoutEffect(() => {
         if (enabled && demand) return followSignal(presentation, presented => presented ? demand() : undefined);
     }, [demand, enabled, presentation]);
+}
+
+export function useActivityFollowRulesByServerId(): ActivityPersonalSessionMembership['followRulesByServerId'] {
+    return React.useContext(ActivityFollowRulesContext);
 }
 
 export function useActivityPersonalSessionMembership(): ActivityPersonalSessionMembership {

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import type { SessionAutoFollowPreferencesV1 } from '@happier-dev/protocol/sessions/follow/accountFollow';
 import { readSessionDirectoryKind } from '@happier-dev/protocol/sessions/metadata/directory';
 import type { TranscriptToolCalls } from '@happier-dev/protocol/sessions/metadata/transcriptToolCalls';
 
@@ -53,6 +54,7 @@ export function createSessionActionDropdownItem(params: Readonly<{
     iconSize?: number;
     target?: SessionActionTarget;
     accountToolCalls?: TranscriptToolCalls;
+    followDefaults?: SessionAutoFollowPreferencesV1;
     archivePending?: boolean;
 }>): DropdownMenuItem | null {
     const metadata = getSessionActionMetadata(params.actionId);
@@ -60,7 +62,7 @@ export function createSessionActionDropdownItem(params: Readonly<{
     const item: DropdownMenuItem = {
         id: params.actionId,
         ...(isArchiveMutationPending(params.actionId, params.archivePending) ? { disabled: true } : {}),
-        title: resolveSessionActionTitle(metadata, params.target),
+        title: resolveSessionActionTitle(metadata, params.target, params.followDefaults),
         // Menus stay one line per row except where the row's consequence is the point of the choice.
         ...(metadata.subtitleKey && MENU_SUBTITLE_ACTION_IDS.has(params.actionId) ? { subtitle: t(metadata.subtitleKey) } : {}),
         icon: <Icon name={metadata.icon} size={params.iconSize ?? 16} color={params.iconColor} />,

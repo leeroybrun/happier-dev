@@ -13,6 +13,7 @@ import {
   readSessionFollowHeaderPreset,
   sessionFollowPresetLabel,
 } from './sessionFollowHeaderPreset';
+import { useSessionFollowDefaultPreferences } from './useSessionFollowDefaultPreferences';
 
 /**
  * The session header's Follow chip (lab P2-A): how much you hear about this session, opening the one
@@ -30,10 +31,11 @@ export function SessionFollowHeaderChip(
   }>,
 ) {
   const { theme } = useUnistyles();
+  const defaultPreferences = useSessionFollowDefaultPreferences(props.serverId);
   const preset = useSessionSelector(
     props.sessionId,
     props.serverId,
-    (session) => (session ? readSessionFollowHeaderPreset(session) : null),
+    (session) => (session ? readSessionFollowHeaderPreset(session, defaultPreferences) : null),
   );
   if (preset === null) return null;
   const label = sessionFollowPresetLabel(preset);

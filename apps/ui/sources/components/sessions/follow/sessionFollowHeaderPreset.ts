@@ -1,4 +1,8 @@
-import { resolveEffectiveAccountFollowPolicyV1 } from '@happier-dev/protocol/sessions/follow/accountFollow';
+import {
+  projectSessionFollowDefaultPolicyV1,
+  resolveEffectiveAccountFollowPolicyV1,
+  type SessionAutoFollowPreferencesV1,
+} from '@happier-dev/protocol/sessions/follow/accountFollow';
 import type { FollowPolicyV1 } from '@happier-dev/protocol/sessions/follow/sessionFollowPolicyV1';
 import { isSessionPersonallyTrackedForViewerV1 } from '@happier-dev/protocol/sessions/personal/tracking';
 
@@ -23,10 +27,12 @@ export function sessionFollowPresetLabel(preset: SessionFollowHeaderPreset): str
 /**
  * The personal Follow level the header chip shows, from the synced viewer facts through the Home's own
  * owners: owner-or-active-Follow tracking, then the effective policy (an owner without a stored
- * choice is Important). A malformed current projection is unknown (null), never a claimed level.
+ * choice is Important), then the Account's built-in Follow for assigned or shared work, which the
+ * Home delivers without a stored choice. A malformed current projection is unknown (null), never a claimed level.
  */
 export function readSessionFollowHeaderPreset(
-  session: Parameters<typeof normalizeSessionViewerCompatibility>[0],
+  session: Parameters<typeof normalizeSessionViewerCompatibility>[0] & Readonly<{ archivedAt?: number | null }>,
+  defaultPreferences?: SessionAutoFollowPreferencesV1,
 ): SessionFollowHeaderPreset | null {
   const normalized = normalizeSessionViewerCompatibility(session);
   if (normalized.kind === 'legacy_owner') return 'important';
@@ -43,6 +49,12 @@ export function readSessionFollowHeaderPreset(
       followFacts: facts,
     })
   )
-    return 'none';
+    return (defaultPreferences && session.archivedAt == null
+      ? projectSessionFollowDefaultPolicyV1({
+          preferences: defaultPreferences,
+          relationships: facts.defaultRelationships ?? {},
+          hasPersistentFollow: facts.notificationLevel !== null,
+        })?.preset
+      : undefined) ?? 'none';
   return resolveEffectiveAccountFollowPolicyV1({ facts, isSessionOwner })?.preset ?? 'none';
 }

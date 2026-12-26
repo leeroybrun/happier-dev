@@ -20,6 +20,14 @@ describe('Session header Follow chip summary', () => {
         expect(readSessionFollowHeaderPreset({ access: recipient, viewer: createSessionViewerFixture({
             follow: { follows: true, notificationLevel: 'important', policy: { preset: 'quiet' } },
         }) })).toBe('quiet');
+        // Assigned work is followed by the Account's own default, without a stored choice.
+        const assigned = { access: recipient, viewer: createSessionViewerFixture({
+            follow: { follows: false, notificationLevel: null, defaultRelationships: { assigned: true, direct: false, team: true, group: false } },
+        }) };
+        const defaults = { assigned: true, direct: false, team: false, group: false };
+        expect(readSessionFollowHeaderPreset(assigned, defaults)).toBe('important');
+        expect(readSessionFollowHeaderPreset(assigned, { ...defaults, assigned: false })).toBe('none');
+        expect(readSessionFollowHeaderPreset({ ...assigned, archivedAt: 1 }, defaults)).toBe('none');
         // A malformed current projection is unknown, never a claimed level.
         expect(readSessionFollowHeaderPreset({ access: owner, viewer: { follow: 'broken' } })).toBeNull();
     });
