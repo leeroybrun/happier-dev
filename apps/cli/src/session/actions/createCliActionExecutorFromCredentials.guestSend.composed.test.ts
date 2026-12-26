@@ -331,7 +331,10 @@ it.each(['account', 'terminal'] as const)(
         }
         if (pathname === `/v2/sessions/${sessionId}/pending`) {
           keptAtHome.push(body);
-          return { status: 200, data: { didWrite: true, terminal: false } };
+          return { status: 200, data: { didWrite: true, terminal: false,
+            ...(refusal?.errorCode === 'RPC_METHOD_NOT_AVAILABLE' ? {
+              pendingActivationAuthorization: { status: 'waiting', requestId: Reflect.get(Object(body), 'localId'), requestedAt: 2 },
+            } : {}) } };
         }
         throw Object.assign(new AxiosError(`POST ${pathname}`), { response: { status: 404, data: { error: 'not found' } } });
       });
@@ -418,6 +421,20 @@ it.each(['account', 'terminal'] as const)(
       expect.soft(keptAtHome).toEqual([]);
       mintRefusal = undefined;
       computerOff = false; custodian = 'owner';
+      // The Home has the message before the computer finishes registering its start endpoint.
+      Object.assign(session, { active: false, metadata: JSON.stringify({ ...metadata, sessionExplicitStopV1: hold.stop }) });
+      refusal = { ok: false, errorCode: 'RPC_METHOD_NOT_AVAILABLE', error: 'RPC method not available' };
+      asked.length = 0;
+      keptAtHome.length = 0;
+      const reconnectSend = await executor.execute('session.message.send', {
+        sessionId, message: 'Send during reconnect', reply: 'none', localId: 'reconnect-input',
+      }, person);
+      expect.soft(reconnectSend).toMatchObject({ ok: true, result: { status: 'accepted', localId: 'reconnect-input' } });
+      expect.soft(reconnectSend.ok && reconnectSend.result).not.toHaveProperty('startFailure');
+      expect.soft(keptAtHome).toEqual([expect.objectContaining({ localId: 'reconnect-input',
+        requestedAction: { v: 1, kind: 'send_now' } })]);
+      expect.soft(asked).toEqual(['/v1/actions/session.open/execution-authorization', `/v2/sessions/${sessionId}/pending`, '/v1/actions/session.open']);
+      refusal = undefined;
       // Their Agent can't lift this person's own Stop there: nothing is asked of the Home or of that computer.
       Object.assign(session, { active: false, metadata: JSON.stringify({ ...metadata, sessionExplicitStopV1: hold.stop }) });
       asked.length = 0; routed.length = 0;

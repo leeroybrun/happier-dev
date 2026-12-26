@@ -35,7 +35,7 @@ import { SessionAccessErrorCodeV1Schema } from '@happier-dev/protocol/sessions/a
 import { SessionMessageContentSchema, type SessionMessageContent } from '../types';
 import { readKnownPendingQueueState, type KnownPendingQueueState } from './pendingQueueState';
 import { readNonBlankOpaqueIdentifier } from '@happier-dev/protocol/strings/opaqueIdentifier';
-import { PendingMessageWithdrawOutcomeV1Schema } from '@happier-dev/protocol/sessions/pending/pendingActivationAuthorizationV1';
+import { PendingActivationAuthorizationV1Schema, PendingMessageWithdrawOutcomeV1Schema } from '@happier-dev/protocol/sessions/pending/pendingActivationAuthorizationV1';
 import { PENDING_RESET_START_RECEIVERS_PATH_V1, PENDING_RESET_STARTS_READ_BATCH_PATH, PendingResetStartReceiversV1Schema, PendingResetStartsReadBatchInputV1Schema, PendingResetStartsReadInputV1Schema, PendingResetStartsReadResultV1Schema, type PendingResetStartsReadInputV1, type PendingResetStartsReadResultV1 } from '@happier-dev/protocol/sessions/pending/pendingRequestedActionV1';
 
 export type PendingMaterializationDeliveryTiming = 'after_foreground_ready' | 'after_runtime_idle';
@@ -1337,6 +1337,7 @@ type PendingQueueEnqueueHttpResult = Readonly<{
     suppressed: boolean;
     acceptedLocalId?: string;
     managedActivationLocalId?: string;
+    pendingActivationLocalId?: string;
 }>;
 
 export async function enqueuePendingQueueV2MessageViaHttp(params: {
@@ -1416,6 +1417,9 @@ async function postPendingQueueMessageViaHttp(params: {
         ? readPendingLocalId(data.message.localId) : null;
     const managedActivationLocalId = data && typeof data === 'object' && 'managedActivationLocalId' in data
         ? readPendingLocalId(data.managedActivationLocalId) : null;
+    const pendingActivation = PendingActivationAuthorizationV1Schema.safeParse(
+        data && typeof data === 'object' && 'pendingActivationAuthorization' in data ? data.pendingActivationAuthorization : undefined,
+    );
     const terminal = data !== null && typeof data === 'object' && 'terminal' in data && data.terminal === true;
     const suppressed = data !== null && typeof data === 'object' && 'suppressed' in data && data.suppressed === true;
     return {
@@ -1426,6 +1430,8 @@ async function postPendingQueueMessageViaHttp(params: {
         suppressed,
         ...(acceptedLocalId ? { acceptedLocalId } : {}),
         ...(!terminal && !suppressed && managedActivationLocalId === params.body.localId ? { managedActivationLocalId } : {}),
+        ...(!terminal && !suppressed && pendingActivation.success && pendingActivation.data.status === 'waiting'
+            && pendingActivation.data.requestId === params.body.localId ? { pendingActivationLocalId: pendingActivation.data.requestId } : {}),
     };
 }
 

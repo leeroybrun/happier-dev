@@ -1,4 +1,5 @@
 import { isActionRefusedWithoutRequesterSignInV1 } from '@happier-dev/protocol/auth/restrictedMachineCredentialScope';
+import { RPC_ERROR_CODES } from '@happier-dev/protocol/rpcErrors';
 import type { SpawnSessionErrorDetail } from '@happier-dev/protocol/spawnSession';
 import { isPendingDeliveryProviderEffectPossibleV1, projectPendingDeliveryFailureCauseV1 } from '@happier-dev/protocol/sessions/messages/pendingDeliveryStatusV1';
 import { ActionFailureCauseV1Schema, createActionExecuteFailureError, parseActionExecuteFailure, projectActionFailureCauseV1,
@@ -2611,7 +2612,10 @@ export async function sendSessionMessage(
           : {}),
         ...(params.spawnSession ? { spawnSession: params.spawnSession } : {}),
       });
-    if (!resumeResult.ok) {
+    // When the computer has yet to register, the Home's accepted wake can deliver this same message.
+    const waitsForPendingActivation = resumeOnRequesterMachine !== null && !resumeResult.ok
+      && resumeResult.code === RPC_ERROR_CODES.METHOD_NOT_AVAILABLE && enqueueResult.pendingActivationLocalId === localId;
+    if (!resumeResult.ok && !waitsForPendingActivation) {
       // A person Send without reply observation reports its durable admission.
       // The issued wake can finish independently of its lost acknowledgement.
       if (crossesStopHold && !params.wait && !params.replyIntent && resumeResult.code === 'timeout'
