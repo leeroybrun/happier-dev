@@ -8636,7 +8636,7 @@ class Sync {
         request: (path: string, init: RequestInit) => Promise<Response>;
         source: Extract<SessionListQueryPageRequest['source'], { kind: 'query' }>;
         limit: number;
-        takenBy: 'ordinary' | 'query';
+        takenBy?: 'ordinary' | 'query';
         includeActive: boolean;
     }>) {
         // The ordinary first page is the cold Sync snapshot's `GET /v2/sessions` page one.
@@ -9869,6 +9869,17 @@ class Sync {
               });
               // Bootstrap readiness has its own signal. A baseline only establishes the feed position.
               if (cursor !== null && isCurrent() && this.changesCursor === null) this.changesCursor = cursor;
+              if (embedScope || !isCurrent() || getRouteAnchorSessionAddress()
+                  || this.hasFetchedSessionsSnapshotForActiveServer
+                  || this.sessionListPageOne.hasOrdinaryReader(this.readSessionListPageOneScope(target))) return;
+              const features = getCachedServerFeaturesSnapshot({ serverId: target.serverId });
+              if (features?.status !== 'ready' || !supportsSessionListOrdinaryPageV1(features.features)) return;
+              // Start the raw page once. Its readers still apply it after Settings.
+              this.startSessionListPageOneRead({
+                  target, credentials, request, limit: SESSION_LIST_PAGE_DEFAULT_LIMIT,
+                  includeActive: supportsSessionListOrdinaryActiveRows(features.features),
+                  source: { kind: 'query', body: HOME_PERSONAL_SESSION_LIST_QUERY, allowV1Fallback: false },
+              });
           })();
           if (embedScope) {
               const foregroundReady = { route: initialBaseReady, base: initialBaseReady };

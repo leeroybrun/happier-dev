@@ -28,6 +28,7 @@ import { createPlainAccountEncryptionCurrentnessFixture } from '@/dev/testkit/fi
 import { createDeferred } from '@/dev/testkit/hooks/createDeferred';
 import { initializeRealAppRuntimeForTests } from '@/dev/testkit/harness/realAppRuntimeHarness';
 import { configureConnectedServerSocketBoundary, installDisconnectedServerSocketBoundary, restoreServerAccountForTest } from '@/dev/testkit/harness/serverAccountConnectionHarness';
+import { getServerFeaturesSnapshot } from '@/sync/api/capabilities/serverFeaturesClient';
 import { storage } from '@/sync/domains/state/storageStore';
 import { sync } from '@/sync/sync';
 import {
@@ -104,6 +105,10 @@ let changesCursorReads = 0;
 const listReads: string[] = [];
 let heldBoot: Readonly<{
     cursor: ReturnType<typeof createDeferred<void>>;
+    settings: Readonly<{
+        started: ReturnType<typeof createDeferred<void>>;
+        response: ReturnType<typeof createDeferred<void>>;
+    }> | null;
     firstPage: ReturnType<typeof createDeferred<void>>;
     replacement: ReturnType<typeof createDeferred<void>>;
 }> | null = null;
@@ -132,9 +137,15 @@ async function respond(url: Parameters<typeof fetch>[0], init?: RequestInit) {
     if (target.pathname === '/v1/account/profile') return Response.json({ id: accountId });
     if (target.pathname === '/v1/account/encryption') return Response.json({ mode: 'plain', updatedAt: 1 });
     if (target.pathname === '/v1/account/encryption/currentness') return Response.json(createPlainAccountEncryptionCurrentnessFixture());
-    if (target.pathname === '/v2/account/settings') return Response.json(AccountSettingsV2GetResponseSchema.parse({
-        content: { t: 'plain', v: savedSpaceSettings ?? {} }, version: 1,
-    }));
+    if (target.pathname === '/v2/account/settings') {
+        if (heldBoot?.settings) {
+            heldBoot.settings.started.resolve();
+            await heldBoot.settings.response.promise;
+        }
+        return Response.json(AccountSettingsV2GetResponseSchema.parse({
+            content: { t: 'plain', v: savedSpaceSettings ?? {} }, version: 1,
+        }));
+    }
     if (target.pathname === '/v2/cursor') {
         changesCursorReads++;
         await heldBoot?.cursor.promise;
@@ -198,9 +209,12 @@ type ColdLoadResult = Readonly<{
 let dispose: (() => Promise<void>) | null = null;
 
 /** The app's cold load on one Home: Sync's restore plus the personal list a mounted Activity surface reads. */
-async function coldLoad(advertise: boolean | 'active', holdResponses = false, withSavedSpace = false): Promise<ColdLoadResult> {
-    const boot = holdResponses ? { cursor: createDeferred<void>(), firstPage: createDeferred<void>(),
-        replacement: createDeferred<void>() } : null;
+async function coldLoad(advertise: boolean | 'active', holdResponses: boolean | 'settings' = false, withSavedSpace = false): Promise<ColdLoadResult> {
+    const boot = holdResponses ? {
+        cursor: createDeferred<void>(),
+        settings: holdResponses === 'settings' ? { started: createDeferred<void>(), response: createDeferred<void>() } : null,
+        firstPage: createDeferred<void>(), replacement: createDeferred<void>(),
+    } : null;
     heldBoot = boot;
     advertiseOrdinaryPage = advertise;
     homeUrl = `https://cold-page-one-${++coldLoads}.test`;
@@ -277,6 +291,7 @@ async function coldLoad(advertise: boolean | 'active', holdResponses = false, wi
         await act(async () => {
             root.unmount();
             boot?.cursor.resolve();
+            boot?.settings?.response.resolve();
             boot?.firstPage.resolve();
             boot?.replacement.resolve();
             spacePage?.resolve();
@@ -295,6 +310,10 @@ async function coldLoad(advertise: boolean | 'active', holdResponses = false, wi
         vi.restoreAllMocks();
         dispose = null;
     };
+    if (boot?.settings) {
+        const snapshot = await getServerFeaturesSnapshot({ serverId, force: true });
+        expect(snapshot.status).toBe('ready');
+    }
     await act(async () => root.render(
         <React.Profiler id="cold-session-list" onRender={onCommit}>
             <ActivityPersonalSessionMembershipProvider enabled><Observer /></ActivityPersonalSessionMembershipProvider>
@@ -309,8 +328,20 @@ async function coldLoad(advertise: boolean | 'active', holdResponses = false, wi
             expect(listReads).toHaveLength(0);
         });
         await act(async () => boot.cursor.resolve());
-        await vi.waitFor(() => expect(listReads[0]).toBe('POST /v2/sessions/query+ordinary'));
+        if (boot.settings) {
+            await boot.settings.started.promise;
+            await vi.waitFor(() => expect(listReads).toEqual(['POST /v2/sessions/query+ordinary']));
+        } else {
+            await vi.waitFor(() => expect(listReads[0]).toBe('POST /v2/sessions/query+ordinary'));
+        }
         await act(async () => boot.firstPage.resolve());
+        if (boot.settings) {
+            expect(container.querySelector('ul li')).toBeNull();
+            expect(storage.getState().ordinarySessionListMembershipByServerId[serverId]).toBeUndefined();
+            expect(storage.getState().sessionListRowsByServerId[serverId] ?? {}).toEqual({});
+            const settings = boot.settings;
+            await act(async () => settings.response.resolve());
+        }
     }
     await vi.waitFor(async () => {
         await act(async () => {});
@@ -499,8 +530,9 @@ describe('cold Session-list page one', () => {
         expect(current.rows).toEqual(previous.rows);
     });
 
-    it('shows the first page without a replacement when cold cursor capture overlaps query admission', async () => {
-        const observed = await coldLoad(true, true);
+    it('starts one shared page before Settings and publishes both parts after Settings', async () => {
+        const observed = await coldLoad(true, 'settings');
+        expect(observed.ordinaryMembership).toContain(OWNED[47]);
         expect.soft(observed.changesCursorReads).toBe(1);
         expect({
             reads: observed.listReads,

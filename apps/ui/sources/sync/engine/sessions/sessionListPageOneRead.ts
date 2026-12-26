@@ -45,7 +45,7 @@ export class SessionListPageOneRead {
         ordinaryScope: string;
         queryKey: string;
         queryFreshness: string;
-        takenBy: 'ordinary' | 'query';
+        takenBy?: 'ordinary' | 'query';
     }>): Promise<SessionListPageCompat> {
         // Each taker attaches its own handlers; an untaken part must not report an unhandled rejection.
         input.read.catch(() => {});
