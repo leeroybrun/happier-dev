@@ -733,6 +733,18 @@ describe('SessionView (control switch timeout)', () => {
     expect(screen.findByTestId('session-cliVersion-notice')).toBeNull();
     expect(findStatusBadge('cli-version-outdated')).toBeTruthy();
 
+    // A daemon update reports new Machine metadata while the Session still records its old runner.
+    const machine = readMachine();
+    await act(async () => {
+      shellStorage.getState().applyMachines([{
+        ...machine,
+        metadata: { ...machine.metadata!, happyCliVersion: '0.3.0-preview.1' },
+        metadataVersion: machine.metadataVersion + 1,
+      }], true, { sourceServerId: sessionState.session.serverId });
+    });
+    await flushHookEffects({ cycles: 1, turns: 1 });
+    expect(findStatusBadge('cli-version-outdated')).toBeUndefined();
+
     await screen.unmount();
   });
 

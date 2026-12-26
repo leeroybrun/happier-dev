@@ -24,6 +24,23 @@ const reachability = await import('@/sync/domains/machines/reachability/machineR
 const { readMachineOnlineGraceMsFromEnv } = await import('@/utils/sessions/machineUtils');
 const { sessionListRuntimeClock } = await import('@/hooks/session/sessionListRuntimeClock');
 
+it('clears the update notice when the computer reports a 0.3 preview', async () => {
+    const machine = createMachineFixture({ id: 'legacy-computer' });
+    let group: ActiveSelectionMachineGroup = {
+        serverId: 'home', serverName: 'Home', status: 'idle',
+        accountScope: { serverId: 'home', accountId: 'owner' },
+        machines: [{ ...machine, metadata: { ...machine.metadata!, happyCliVersion: '0.2.28' } }],
+    };
+    const hook = await renderHook(() => useMachineCollection({ groups: [group], groupedByHome: false }));
+    const currentRow = () => hook.getCurrent().sections[0]!.rows[0]!;
+    try {
+        expect(currentRow().reason).toBe(t('sessionPages.info.cliNoticeTitle', { machine: currentRow().title }));
+        group = { ...group, machines: [{ ...machine, metadata: { ...machine.metadata!, happyCliVersion: '0.3.0-preview.1' } }] };
+        await hook.rerender();
+        expect(currentRow().reason).toBeNull();
+    } finally { await hook.unmount(); }
+});
+
 it('renews retained native presence words when the ready locale changes with the same inventory', async () => {
     const previousLanguage = getPreferredLanguage();
     await preloadTranslationsForSettings('en');

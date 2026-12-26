@@ -186,10 +186,6 @@ vi.mock('@/hooks/server/useAutomationsSupport', () => ({
   useAutomationsSupport: () => ({ enabled: false }),
 }));
 
-vi.mock('@/utils/system/versionUtils', () => ({
-  isVersionSupported: () => true,
-  MINIMUM_CLI_VERSION: '0.0.0',
-}));
 
 vi.mock('@/utils/sessions/sessionUtils', async (importOriginal) => {
   const actual = await importOriginal<any>();

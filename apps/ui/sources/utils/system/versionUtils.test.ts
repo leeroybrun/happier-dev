@@ -48,11 +48,16 @@ describe('versionUtils', () => {
             expect(isVersionSupported('1.0.0', '0.10.0')).toBe(true);
         });
 
-        it('should use default minimum version', () => {
-            // Default minimum version should allow the current dev CLI baseline (0.1.0).
-            expect(isVersionSupported('0.1.0')).toBe(true);
-            expect(isVersionSupported('0.0.9')).toBe(false);
+        it.each(['0.2.28', '0.2.29', '0.2.29-dev.0', '0.2.29-alpha.1'])('requires an update for CLI %s', (version) => {
+            expect(getVersionSupportState(version)).toBe('unsupported');
         });
+
+        it.each(['0.3.0', '0.3.0-dev.1', '0.3.0-preview.1', '0.3.0-alpha.1'])(
+            'does not require an update for CLI %s',
+            (version) => {
+                expect(getVersionSupportState(version)).toBe('supported');
+            },
+        );
 
         it('returns false for missing or invalid version input', () => {
             expect(isVersionSupported(undefined, '0.10.0')).toBe(false);
@@ -68,10 +73,11 @@ describe('versionUtils', () => {
 
     describe('getVersionSupportState', () => {
         it('distinguishes an opaque version from a proven unsupported version', () => {
+            expect(getVersionSupportState('0.0.0-test')).toBe('unknown');
             expect(getVersionSupportState('custom-build', MINIMUM_CLI_VERSION)).toBe('unknown');
             expect(getVersionSupportState(undefined, MINIMUM_CLI_VERSION)).toBe('unknown');
             expect(getVersionSupportState('0.0.9', MINIMUM_CLI_VERSION)).toBe('unsupported');
-            expect(getVersionSupportState('0.1.0', MINIMUM_CLI_VERSION)).toBe('supported');
+            expect(getVersionSupportState('0.3.0', MINIMUM_CLI_VERSION)).toBe('supported');
         });
     });
 

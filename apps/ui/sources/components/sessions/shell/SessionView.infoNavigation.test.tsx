@@ -259,10 +259,6 @@ vi.mock('@/sync/ops/actions/defaultActionExecutor', async (importOriginal) => {
         return actual.createDefaultActionExecutor(...args);
     } };
 });
-vi.mock('@/utils/system/versionUtils', () => ({
-    isVersionSupported: () => true,
-    MINIMUM_CLI_VERSION: '0.0.0',
-}));
 vi.mock('@/hooks/server/useFeatureEnabled', () => ({
     useFeatureEnabled: () => false,
 }));

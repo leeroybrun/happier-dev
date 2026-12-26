@@ -1,3 +1,4 @@
+import { resolveSessionCliVersionNotice } from '@/components/sessions/sessionRunner/sessionCliVersionNotice';
 import type { ActiveSelectionMachineGroup } from '../hooks/useActiveSelectionMachineGroups';
 import { describeMachineRuntimePresence, projectMachineManagedPresence, type MachineManagedPresence } from '@/utils/sessions/machinePresenceLine';
 import { resolveMachineFleetPresence, partitionMachineFleetPresence, type MachineFleetPresence } from '@/sync/domains/machines/reachability/machineReachability';
@@ -87,7 +88,7 @@ type MachineCollectionRowPresentation = Readonly<{
     presenceWord?: string;
     /** Live last-seen timestamp when the roster presents its offline group. */
     lastSeenAt?: number;
-    /** Why this device cannot read the machine, when it is locked. */
+    /** A machine issue the person needs to see in the row. */
     reason: string | null;
     enrollmentRecovery?: MachineEnrollmentRecovery;
     ownership: string | null;
@@ -357,7 +358,10 @@ export function buildMachineCollection(input: Omit<MachinePresetCollectionInput,
                     online: presence.online,
                     status: presence.status,
                     presence: presence.label,
-                    reason: describeMachineLockedReason(machine),
+                    reason: describeMachineLockedReason(machine) ?? resolveSessionCliVersionNotice({
+                        machineVersion: machine.metadata?.happyCliVersion,
+                        machineLabel: title,
+                    })?.title ?? null,
                     enrollmentRecovery: readMachineEnrollmentRecovery(machine.operationProtocolCapabilities) ?? undefined,
                     ownership: describeMachineSharedOwnership(machine),
                     ownerName: machine.isShared ? machine.access?.custodian?.displayName ?? null : null,

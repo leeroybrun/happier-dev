@@ -2460,27 +2460,23 @@ export function useSessionComposerController({
         offeredStaleSessionRunnerPresentation,
         t,
     ]);
-    // A CLI below the minimum is said once (owner 11-16 F3/F4): a status-row chip whose notice, closed by default
-    // through the one composer banner owner, carries Session Info's words and its command to copy. The stale-runner
-    // notice, which carries Restart runner, speaks for a runner that is only older than the Machine's CLI.
-    const cliVersionNotice = React.useMemo(() => (staleSessionRunnerPresentation === null
-        ? resolveSessionCliVersionNotice({
-            version: ownerMetadata?.version,
-            machineLabel: sessionMachineRecord ? getMachineSentenceName(sessionMachineRecord) : ownerMetadata?.host,
-        })
-        : null), [ownerMetadata?.host, ownerMetadata?.version, sessionMachineRecord, staleSessionRunnerPresentation]);
+    const machineCliVersion = sessionMachineRecord?.metadata?.happyCliVersion;
+    const cliVersionNotice = React.useMemo(() => resolveSessionCliVersionNotice({
+        version: staleSessionRunnerPresentation === null ? ownerMetadata?.version : undefined,
+        machineVersion: machineCliVersion,
+        machineLabel: sessionMachineRecord ? getMachineSentenceName(sessionMachineRecord) : ownerMetadata?.host,
+    }), [machineCliVersion, ownerMetadata?.host, ownerMetadata?.version, sessionMachineRecord, staleSessionRunnerPresentation]);
     const cliVersionBanner = useComposerBannerCollapse('cliVersionOutdated');
     const writeCliUpdateCommand = useClipboardWrite(sessionRouteServerId || null, { enabled: cliVersionNotice !== null && !cliVersionBanner.collapsed });
     const cliVersionBadges = React.useMemo<ReadonlyArray<AgentInputStatusBadge>>(() => (cliVersionNotice ? [{
         key: 'cli-version-outdated',
         testID: 'session-cliVersion-status-badge',
-        label: t('sessionInfo.cliVersionOutdated'),
-        accessibilityLabel: cliVersionNotice.title,
+        label: cliVersionNotice.title,
         accessibilityState: { expanded: !cliVersionBanner.collapsed },
         tone: 'warning',
         icon: (tint) => <Icon name="arrow-clockwise" size={14} color={tint} />,
         onPress: cliVersionBanner.toggle,
-    }] : []), [cliVersionBanner.collapsed, cliVersionBanner.toggle, cliVersionNotice, t]);
+    }] : []), [cliVersionBanner.collapsed, cliVersionBanner.toggle, cliVersionNotice]);
     const usageLimitRecoveryBadges = React.useMemo<ReadonlyArray<AgentInputStatusBadge>>(() => {
         if (!usageLimitRecoveryPresentation) return [];
         const badge = buildCollapsedComposerBannerBadge({

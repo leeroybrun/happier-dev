@@ -455,10 +455,6 @@ vi.mock('@/components/sessions/agentInput/hooks/useSessionConnectedServicesAuthS
     return result;
   } };
 });
-vi.mock('@/utils/system/versionUtils', () => ({
-  isVersionSupported: () => true,
-  MINIMUM_CLI_VERSION: '0.0.0',
-}));
 
 installSessionShellCommonModuleMocks({
   reactNative: async () => {

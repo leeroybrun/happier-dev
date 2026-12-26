@@ -148,10 +148,7 @@ import {
   useSessionResumeRequestAvailable,
 } from '@/components/sessions/model/sessionResumeRequests';
 import { useClipboardWrite } from '@/hooks/ui/useClipboardWrite';
-import {
-  isSessionCliVersionBelowMinimum,
-  resolveSessionCliVersionNotice,
-} from '@/components/sessions/sessionRunner/sessionCliVersionNotice';
+import { resolveSessionCliVersionNotice } from '@/components/sessions/sessionRunner/sessionCliVersionNotice';
 import { SessionAgentCatalogIdentityIcon } from '@/components/sessions/presentation/SessionAgentCatalogIdentityIcon';
 import { readSessionModelsState } from '@/sync/domains/sessionControl/readSessionControlMetadata';
 
@@ -329,8 +326,6 @@ function SessionInfoContent({
     focusTarget: 'access',
   });
   const showAutomations = useAutomationsSupport({ scopeKind: 'spawn', serverId: sessionServerId }).enabled;
-  // Check if CLI version is outdated
-  const isCliOutdated = isSessionCliVersionBelowMinimum(metadata?.version);
   // A session whose Agent the presentation reader cannot name has no brand to
   // show. Substituting the product default would present it as Claude's.
   const agentId = readSessionPresentationAgentId(session);
@@ -977,7 +972,12 @@ function SessionInfoContent({
   const identityMachineLabel =
     currentExecutionMachineLabel ?? metadata?.host ?? null;
   // The one presentation of a CLI below the minimum, shared with the composer's notice (owner 11-16 F3).
-  const cliVersionNotice = resolveSessionCliVersionNotice({ version: metadata?.version, machineLabel: identityMachineLabel });
+  const cliVersionNotice = resolveSessionCliVersionNotice({
+    version: metadata?.version,
+    machineVersion: currentExecutionMachine?.metadata?.happyCliVersion,
+    machineLabel: identityMachineLabel,
+  });
+  const isCliOutdated = cliVersionNotice !== null;
   const identityPath =
     metadata?.path && readSessionDirectoryKind(metadata) !== 'managed'
       ? formatSessionPath(metadata.path, metadata.homeDir)
