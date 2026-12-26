@@ -660,7 +660,7 @@ describe('buildDoctorRepairReport — local relay', async () => {
     expect(f?.autoApplyWithoutPrompt).toBe(false);
   });
 
-  it('case #9 — dev relay on older version, CLI at latest, latest-known relay newer → version_stale', async () => {
+  it('offers to update the running system Relay while leaving the stopped user Relay alone', async () => {
     const relay: LocalRelayEntry = {
       releaseChannel: 'dev',
       ringId: 'publicdev',
@@ -677,7 +677,10 @@ describe('buildDoctorRepairReport — local relay', async () => {
       currentCli: makeCurrentCli({ version: '0.12.3' }),
       automaticStartup: [makeAutomaticStartupEntry()],
       currentlyRunning: [],
-      localRelays: [relay],
+      localRelays: [
+        { ...relay, serviceActive: false },
+        { ...relay, mode: 'system', relayUrl: 'http://localhost:41873' },
+      ],
       plan: makePlan(),
       currentServerId: 'default',
       preferredMode: 'user',
@@ -688,8 +691,9 @@ describe('buildDoctorRepairReport — local relay', async () => {
     platform: "darwin" as NodeJS.Platform,
     uid: null,
     });
-    const kinds = report.findings.map((f) => f.kind);
-    expect(kinds).toContain('local_relay_version_stale');
+    expect(report.findings.filter((f) => f.kind === 'local_relay_version_stale')).toMatchObject([
+      { entry: { mode: 'system', relayUrl: 'http://localhost:41873' }, autoApplyWithoutPrompt: false },
+    ]);
   });
 
   it('does NOT flag version_stale when latest-known relay equals installed', async () => {

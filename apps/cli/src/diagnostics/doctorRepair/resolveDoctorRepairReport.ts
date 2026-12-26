@@ -407,7 +407,7 @@ function buildLocalRelayEntries(snapshot: DoctorSnapshot | null): readonly Local
     out.push({
       releaseChannel: channel,
       ringId,
-      mode: 'user',
+      mode: r.id === `${channel}:system` ? 'system' : 'user',
       version: r.version ?? null,
       serviceActive: typeof r.running === 'boolean' ? r.running : null,
       serviceEnabled: typeof r.serviceEnabled === 'boolean' ? r.serviceEnabled : null,

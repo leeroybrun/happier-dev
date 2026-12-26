@@ -8564,12 +8564,11 @@ staging directory without the cancelled install signal; unreachable cleanup pres
 failure. Promotion and self-download retain their remote shell cleanup traps.
 
 In current development source, admitted post-update service repair runs through the activated
-managed CLI. It also runs when the canonical doctor inventory finds an installed local relay,
-even if services need no repair. Repair displays relay versions and asks before updating a stale
-relay on the current channel. The action and printed retry command preserve the installed
-user/system scope and active relay profile. The diagnostic snapshot carries optional relay
-`scope` from inventory through the repair report; snapshots without it retain their user-scope
-default. A successful update ends the invoking guided repair walk, discarding its remaining
+managed CLI. It also runs when the doctor inventory finds an installed local relay on the updated
+channel, even if the daemon needs no repair. Repair displays relay versions and asks before
+updating a running stale relay. The diagnostic inventory identifies each relay by channel and scope
+in its relay ID. The action and printed retry command use that channel and scope and preserve the
+active server selection. A successful update ends the invoking guided repair walk, discarding its remaining
 stale findings and pending plan and directing the user to rerun repair against the updated CLI. The service row
 displays the same inventory version used by the report's findings; it does not override that value
 with the independently gathered daemon snapshot.

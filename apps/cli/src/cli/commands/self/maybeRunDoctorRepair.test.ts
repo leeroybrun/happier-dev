@@ -25,9 +25,51 @@ describe('post-update repair', () => {
     await withConfiguredDaemonTestHome({ prefix: 'post-update-no-repair-', env: {
       HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux', HAPPIER_DAEMON_SERVICE_CHANNEL: 'stable',
       HAPPIER_PUBLIC_RELEASE_CHANNEL: 'stable', HAPPIER_DAEMON_SERVICE_NODE_PATH: process.execPath,
-    } }, async () => {
-      expect(await maybeRunDoctorRepair({ migrationRan: false, channel: 'stable' })).toBe(false);
-      expect(spawnSyncMock).not.toHaveBeenCalled();
+    } }, async ({ homeDir }) => {
+      vi.stubEnv('HOME', homeDir);
+      vi.stubEnv('USERPROFILE', homeDir);
+      spawnSyncMock.mockReturnValue({ status: 0, stdout: 'LoadState=not-found\n' });
+      try {
+        expect(await maybeRunDoctorRepair({ migrationRan: false, channel: 'stable' })).toBe(false);
+        expect(spawnSyncMock.mock.calls.some(([, args]) => args?.[0] === 'service' && args[1] === 'repair')).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
+
+  it.each([true, false])('runs the activated repair command only for a managed Relay when the daemon needs no repair (managed: %s)', async (managed) => {
+    await withConfiguredDaemonTestHome({ prefix: 'post-update-relay-repair-', env: {
+      HAPPIER_DAEMON_SERVICE_PLATFORM: 'linux', HAPPIER_DAEMON_SERVICE_CHANNEL: 'stable',
+      HAPPIER_PUBLIC_RELEASE_CHANNEL: 'stable', HAPPIER_DAEMON_SERVICE_NODE_PATH: process.execPath,
+    } }, async ({ homeDir }) => {
+      vi.stubEnv('HOME', homeDir);
+      vi.stubEnv('USERPROFILE', homeDir);
+      const oldRelayState = join(homeDir, '.happier', 'self-host', 'self-host-state.json');
+      if (managed) {
+        mkdirSync(dirname(oldRelayState), { recursive: true });
+        writeFileSync(oldRelayState, JSON.stringify({ version: '0.2.17' }));
+      }
+      spawnSyncMock.mockImplementation((command, args = []) => {
+        if (command === 'systemctl') {
+          return args.includes('happier-server.service') && args.includes('--user')
+            ? { status: 0, stdout: 'UnitFileState=enabled\nActiveState=active\nLoadState=loaded\n', stderr: '' }
+            : { status: 0, stdout: 'LoadState=not-found\n', stderr: '' };
+        }
+        return { status: 0, stdout: '', stderr: '' };
+      });
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+      try {
+        const updated = resolveInstalledFirstPartyComponentPaths({
+          componentId: 'happier-cli', channel: 'stable', processEnv: process.env,
+        }).binaryPath;
+        expect(await maybeRunDoctorRepair({ migrationRan: false, channel: 'stable' })).toBe(managed);
+        const repair = spawnSyncMock.mock.calls.find(([binary]) => binary === updated);
+        expect(repair?.[1]).toEqual(managed ? ['service', 'repair'] : undefined);
+      } finally {
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+      }
     });
   });
 

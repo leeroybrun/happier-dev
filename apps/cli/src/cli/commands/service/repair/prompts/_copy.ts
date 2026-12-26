@@ -613,7 +613,7 @@ export function copyLocalRelayVersionStale(
     body: [
       `Running ${version} — latest published is ${finding.latestVersion}.`,
     ],
-    question: `Update the ${finding.entry.releaseChannel} relay to ${finding.latestVersion} now?`,
+    question: `Update the ${finding.entry.releaseChannel} relay (${finding.entry.mode} scope) to ${finding.latestVersion} now?`,
     default: 'no',
   };
 }

@@ -115,6 +115,31 @@ describe('runGuidedRepair', () => {
             : ['daemon', 'start', '--server', 'scoped-server']);
     });
 
+    it.each([false, true])('updates the installed system Relay only after confirmation (confirmed: %s)', async (confirmed) => {
+        promptConfirmYesNoMock.mockResolvedValue(confirmed);
+        spawnSyncMock.mockReturnValue({ status: 0 });
+        await runGuidedRepair({
+            findings: [{
+                kind: 'local_relay_version_stale', severity: 'info', autoApplyWithoutPrompt: false,
+                latestVersion: '0.12.3',
+                entry: {
+                    releaseChannel: 'preview', ringId: 'preview', mode: 'system', version: '0.12.1',
+                    serviceActive: true, serviceEnabled: true, healthy: true,
+                    relayUrl: 'http://127.0.0.1:41873', port: 41873, installRoot: null,
+                },
+            }],
+            currentCli: { releaseChannel: 'preview', version: '0.12.3', invoker: 'hprev' },
+        });
+
+        if (confirmed) {
+            expect(spawnSyncMock.mock.calls[0]?.[1]).toEqual(
+                expect.arrayContaining(['relay', 'host', 'install', '--channel', 'preview', '--mode', 'system', '--preserve-active-server', '--yes']),
+            );
+        } else {
+            expect(spawnSyncMock).not.toHaveBeenCalled();
+        }
+    });
+
     it('targets the old channel service when replacing a switched stack', async () => {
         spawnSyncMock.mockReturnValue({
             pid: 1234,

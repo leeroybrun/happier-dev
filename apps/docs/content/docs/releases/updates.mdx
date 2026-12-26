@@ -194,6 +194,10 @@ PowerShell task action before restarting its service, using the native hidden la
 the service's existing startup preference and Desktop ownership. Custom command prefixes that
 cannot be preserved are kept with a repair warning.
 
+In current development source, self-update also checks managed local Relays on the updated channel.
+If a running Relay is behind, the terminal asks before updating it in its existing user or system
+scope. Noninteractive updates report the available Relay repair for you to run later.
+
 Rerunning the installer is also a valid update path:
 
 ```bash

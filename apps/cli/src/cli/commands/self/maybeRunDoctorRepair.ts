@@ -5,6 +5,7 @@ import { getReleaseRingPublicLabel, type PublicReleaseRingId } from '@happier-de
 import { configuration } from '@/configuration';
 import { resolveBackgroundServiceRepairPlanForCurrentRuntime } from '@/diagnostics/backgroundServiceRepair/resolveBackgroundServiceRepairPlanForCurrentRuntime';
 import { resolveDaemonServiceCliRuntimeFromEnv } from '@/daemon/service/cli';
+import { readDoctorRelays } from '@/doctor/inv/relays';
 
 export async function maybeRunDoctorRepair(params: Readonly<{
   migrationRan: boolean;
@@ -24,7 +25,12 @@ export async function maybeRunDoctorRepair(params: Readonly<{
     systemUser: '',
   });
   if (repairState.plan.actions.length === 0 && repairState.plan.manualWarnings.length === 0) {
-    return false;
+    // The activated CLI owns the release comparison and guided Relay repair.
+    const inventory = await readDoctorRelays().catch(() => null);
+    const channel = getReleaseRingPublicLabel(params.channel);
+    if (!inventory?.relays.some((relay) => relay.installed && relay.releaseChannel === channel)) {
+      return false;
+    }
   }
 
   // Activation changes the installed CLI, not the code/version already loaded

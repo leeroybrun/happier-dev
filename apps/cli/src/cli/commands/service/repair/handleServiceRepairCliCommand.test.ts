@@ -144,7 +144,7 @@ const {
     localRelays: {
       relays: [
         {
-          id: 'dev:user',
+          id: 'dev:system',
           releaseChannel: 'dev',
           installed: true,
           version: '0.2.5-dev.7.1',
@@ -518,7 +518,7 @@ describe('handleServiceRepairCliCommand', () => {
       expect(output.text()).toContain('https://relay.example.test');
       expect(output.text()).toContain('pid 4321');
       expect(output.text()).toContain('Local relays');
-      expect(output.text()).toContain('http://127.0.0.1:4400');
+      expect(output.text()).toMatch(/http:\/\/127\.0\.0\.1:4400[^\n]*system scope/);
     } finally {
       output.restore();
     }
