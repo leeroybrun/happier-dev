@@ -3319,6 +3319,7 @@ export async function createNativeAgentRuntimeSessionPlan(params: Readonly<{
                             replay: request.replay,
                             runtimeOwnsLiveToolEvents: request.runtimeOwnsLiveToolEvents,
                             signal,
+                            waitForHome: signal,
                         });
                         if (result.status === 'unavailable') {
                             throw new HostTerminalTranscriptFollowAdmissionError(result.code, 'bind', result.retryable);

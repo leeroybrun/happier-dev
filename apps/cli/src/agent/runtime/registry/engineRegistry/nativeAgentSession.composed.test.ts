@@ -17115,6 +17115,53 @@ describe('native Agent terminal transcript follow admission (ES-PEP-03/ES-PEP-05
         };
     }
 
+    it('publishes the first native reply when a Session source follow starts while Home is away', async () => {
+        const home = await createInterruptibleHome();
+        let context: AgentSessionRuntimeContext | undefined;
+        const committed: unknown[] = [];
+        const harness = await createTerminalFollowHarness({
+            agentId: 'claude-source-follow',
+            openSession(_request, nativeContext) {
+                context = nativeContext;
+                return {
+                    send: async () => ({ status: 'admitted' }),
+                    prepareTerminalPresentation: async () => ({ kind: 'terminal_launch', plan: { argv: ['--terminal'] } }),
+                    watch: () => ({ dispose() {} }),
+                    dispose() {},
+                };
+            },
+            launch: async () => ({ type: 'process_exited', exitCode: 0 }),
+            loadCommittedBaseline: home.load,
+            providerSessionFollow: async request => {
+                await request.listener({
+                    kind: 'data', phase: 'initial_replay', fromCursor: null, nextCursor: 'first',
+                    items: [{ id: 'native-reply', timestampMs: 1, kind: 'agent',
+                        data: { role: 'agent', content: { type: 'message', message: 'First native reply' } } }],
+                });
+                return { status: 'following', startingCursor: 'first', subscription: { dispose: async () => {} } };
+            },
+            enqueueAgentMessageCommitted: async (_provider, body) => {
+                committed.push(body);
+                return { persisted: true, delivered: true };
+            },
+        });
+        onTestFinished(() => harness.runtime.resetOrDisposeRuntime('session_closed'));
+        const transcripts = context?.session.services.transcripts;
+        if (!transcripts?.followSource) throw new Error('expected the native Session transcript service');
+        const following = transcripts.followSource({ providerSessionId: 'native-first', replay: 'fresh' });
+        void following.catch(() => undefined);
+        await vi.waitFor(() => expect(home.reads()).toBe(1));
+        expect(committed).toEqual([]);
+        home.answer(200);
+        home.connect('online', 2);
+        const binding = await following;
+        try {
+            expect(committed).toEqual([expect.objectContaining({ message: 'First native reply' })]);
+        } finally {
+            await binding.dispose();
+        }
+    });
+
     it('keeps a fresh Claude terminal open while Home is away and follows it once Home is back', async () => {
         const home = await createInterruptibleHome();
         let stoppedWhileAway: boolean | undefined;
