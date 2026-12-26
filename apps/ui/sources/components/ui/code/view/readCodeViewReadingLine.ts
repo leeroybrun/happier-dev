@@ -1,3 +1,4 @@
+import { asWebHTMLElement } from '@happier-dev/plugin-ui/presentation/webFocusableElements';
 import { readDiffLineFromDomNode } from '../diff/diffTextSelection';
 
 /** Where a reader is in the code view: the line the caret should land on and the row at the top of the view. */
@@ -69,10 +70,10 @@ export function findVerticalScroller(element: HTMLElement): HTMLElement | null {
  * Edit opens on the same top line, with the caret on the selection (P4-R10). Web only; elsewhere `null`.
  */
 export function readCodeViewReadingLine(
-  root: unknown,
+  host: unknown,
 ): CodeViewReadingLine | null {
-  if (typeof HTMLElement === 'undefined' || !(root instanceof HTMLElement))
-    return null;
+  const root = asWebHTMLElement(host);
+  if (!root) return null;
   const rows = Array.from(
     root.querySelectorAll<HTMLElement>('[data-code-line-new]'),
   );

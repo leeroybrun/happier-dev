@@ -1,3 +1,10 @@
+/** React Native also defines HTMLElement for its host views. */
+export function asWebHTMLElement(value: unknown): HTMLElement | null {
+  return typeof document !== 'undefined' && typeof HTMLElement !== 'undefined' && value instanceof HTMLElement
+    ? value
+    : null;
+}
+
 type WebFocusableElement = HTMLElement | SVGElement;
 type CheckVisibilityElement = Element & {
   checkVisibility?: (options?: { checkVisibilityCSS?: boolean }) => boolean;

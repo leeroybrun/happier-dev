@@ -1,3 +1,4 @@
+import { asWebHTMLElement } from '@happier-dev/plugin-ui/presentation/webFocusableElements';
 import { findVerticalScroller } from './readCodeViewReadingLine';
 
 /** A third of the way down what the reader sees, and never inside a band covered at the top (an open Find bar). */
@@ -44,8 +45,9 @@ export function scrollCodeLineIntoView(
  * that gives the room back. Web only; elsewhere, and outside a scroller, it reserves nothing.
  */
 export function reserveScrollerBottomRoom(anchor: unknown, coveredBottom: number): () => void {
-    if (coveredBottom <= 0 || typeof HTMLElement === 'undefined' || !(anchor instanceof HTMLElement)) return () => {};
-    const scroller = findVerticalScroller(anchor);
+    const element = asWebHTMLElement(anchor);
+    if (coveredBottom <= 0 || !element) return () => {};
+    const scroller = findVerticalScroller(element);
     if (!scroller) return () => {};
     const previous = scroller.style.paddingBottom;
     scroller.style.paddingBottom = previous ? `calc(${previous} + ${coveredBottom}px)` : `${coveredBottom}px`;

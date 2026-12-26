@@ -1,4 +1,5 @@
 import React from 'react';
+import { asWebHTMLElement } from '@happier-dev/plugin-ui/presentation/webFocusableElements';
 import type { CodeLine } from '../model/codeLineTypes';
 import { mapCodeReadingAnchor } from '../model/mapCodeReadingAnchor';
 import { findFirstVisibleDomRow, findVerticalScroller, readCodeViewReadingLine } from './readCodeViewReadingLine';
@@ -45,9 +46,9 @@ export class CodeLinesReadingAnchor extends React.Component<Props, object, Snaps
         if (previous.lines === this.props.lines || previous.scrollToLineId !== this.props.scrollToLineId) return null;
         if (previous.lines.length === this.props.lines.length
             && previous.lines.every((line, index) => line.renderCodeText === this.props.lines[index]?.renderCodeText)) return null;
-        const root = this.props.getRoot();
+        const root = asWebHTMLElement(this.props.getRoot());
         let anchor: ReadingSnapshot = this.props.getNativeAnchor?.(previous.lines) ?? this.props.nativeAnchor?.current ?? null;
-        if (typeof HTMLElement !== 'undefined' && root instanceof HTMLElement) {
+        if (root) {
             if (!this.props.viewId) return null;
             const scroller = findVerticalScroller(root);
             if (!scroller || scroller.clientHeight === 0) return null;
