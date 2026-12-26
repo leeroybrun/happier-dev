@@ -1341,31 +1341,37 @@ export async function runPermissionModePromptLoop(opts: {
       await opts.sendReady();
       continue;
     }
-    if (special.type === 'clear') {
+    if (special.type === 'clear' && !refusedPreparation) {
       opts.session.markPendingProviderInputDispatched(normalizePermissionModeQueuedPromptLocalIds(message.message));
       opts.messageBuffer.addMessage(`Resetting ${opts.providerName} session…`, 'status');
       await opts.onBeforeReset?.({ reason: 'clear' });
       resetAssistantTextSnapshotTurnScope(opts.session, 'clear');
       await opts.permissionHandler.reset();
-      await replaceRuntimeForPrompt({ kind: 'create' });
-      lastDeliveredSessionSystemPrompt = null;
-      pendingSessionSystemPromptDelivery = null;
-      wasStarted = false;
-      nextSessionIsFresh = true;
-      runtimePermissionModeApplied = null;
-      pendingFreshSessionSystemPrompt = false;
-      await opts.onAfterReset?.({ reason: 'clear' });
-      opts.setThinking(false);
-      opts.keepAlive();
-      opts.messageBuffer.addMessage('Session reset.', 'status');
-      await opts.onAfterLoopBoundary?.({ reason: 'clear_reset' });
-      observeLocalSpecialCommandSettlement({
-        session: opts.session,
-        message: message.message,
-      });
-      confirmLocallyConsumedPrompt(opts.session, message.message);
-      await opts.sendReady();
-      continue;
+      try {
+        await replaceRuntimeForPrompt({ kind: 'create' });
+      } catch (error) {
+        refusedPreparation = { error };
+      }
+      if (!refusedPreparation) {
+        lastDeliveredSessionSystemPrompt = null;
+        pendingSessionSystemPromptDelivery = null;
+        wasStarted = false;
+        nextSessionIsFresh = true;
+        runtimePermissionModeApplied = null;
+        pendingFreshSessionSystemPrompt = false;
+        await opts.onAfterReset?.({ reason: 'clear' });
+        opts.setThinking(false);
+        opts.keepAlive();
+        opts.messageBuffer.addMessage('Session reset.', 'status');
+        await opts.onAfterLoopBoundary?.({ reason: 'clear_reset' });
+        observeLocalSpecialCommandSettlement({
+          session: opts.session,
+          message: message.message,
+        });
+        confirmLocallyConsumedPrompt(opts.session, message.message);
+        await opts.sendReady();
+        continue;
+      }
     }
 
     let shouldSendReady = true;

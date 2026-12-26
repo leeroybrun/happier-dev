@@ -141,7 +141,7 @@ export const withCodexEngine = (async (run: (engine: CodexEngine) => Promise<voi
         requestCommandApproval(params) {
           return requestApproval('item/commandExecution/requestApproval', params);
         },
-        refuseStart(reason) { refusal = reason; },
+        refuseStart(reason) { refusal = reason || null; },
         loseNextAnswer(activityBeforeRefusal) {
           if (activityBeforeRefusal) activityBeforeRefusalAt = readTurnStarts().length + 1;
           else answerLost = true;

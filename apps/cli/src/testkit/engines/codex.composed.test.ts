@@ -118,6 +118,34 @@ describe('Codex provider failure previews', () => {
     }));
 });
 
+it('shows a refused /clear and answers the next message after startup recovers', async () => {
+  await withCodexEngine(async engine => {
+    const { vendor } = engine;
+    const conversation = await openSession(engine, 'First message');
+    try {
+      await vi.waitFor(() => expect(vendor.prompts).toHaveLength(1));
+      await vendor.say('The first reply');
+      await vendor.finishTurn();
+      expect(await conversation.outcome()).toMatchObject({ status: 'completed' });
+
+      vendor.refuseStart('Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.');
+      await conversation.send('/clear');
+      await vi.waitFor(() => expect(conversation.shown()).toContain('sign in again'));
+      expect(vendor.prompts).toHaveLength(1);
+
+      vendor.refuseStart('');
+      await conversation.send('Message after signing back in');
+      await vi.waitFor(() => expect(vendor.prompts.at(-1)?.text).toContain('Message after signing back in'));
+      await vendor.say('The recovered reply');
+      await vendor.finishTurn();
+      expect(await conversation.outcome()).toMatchObject({ status: 'completed' });
+      expect(conversation.shown()).toContain('The recovered reply');
+    } finally {
+      await conversation.dispose();
+    }
+  });
+});
+
 describe.each(['Session', 'Run'] as const)('Codex children in a %s', surface => {
   const parent = { threadId: '$conversation', turnId: '$turn' };
 
