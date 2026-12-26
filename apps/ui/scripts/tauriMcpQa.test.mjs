@@ -9,6 +9,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const execFileAsync = promisify(execFile);
 
+async function isolatedStackEnv(t) {
+    const root = await mkdtemp(join(tmpdir(), 'tauri-mcp-qa-stack-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    return { HAPPIER_STACK_ENV_FILE: join(root, 'stack.env') };
+}
+
 test('tauri MCP QA plan includes wizard QA as the default run mode', async () => {
     const scriptsDir = dirname(fileURLToPath(import.meta.url));
     const scriptPath = join(scriptsDir, 'tauriMcpQa.mjs');
@@ -314,14 +320,15 @@ test('tauri MCP QA passes the exact loaded Personal Home OS home to the evidence
     assert.equal(qaEnv.USERPROFILE, disposableHome);
 });
 
-test('tauri MCP QA desktop-sidebar-chrome scenario defaults to the canonical stack-owned desktop QA target when no stack env is provided', async () => {
+test('tauri MCP QA desktop-sidebar-chrome defaults to its QA target when no stack name is provided', async (t) => {
     const scriptsDir = dirname(fileURLToPath(import.meta.url));
     const scriptPath = join(scriptsDir, 'tauriMcpQa.mjs');
     const module = await import(pathToFileURL(scriptPath).href);
 
     const plan = await module.resolveTauriMcpQaPlan({
         argv: ['--desktop-sidebar-chrome'],
-        env: { ...process.env },
+        env: await isolatedStackEnv(t),
+        runtimeStateOverride: {},
     });
 
     assert.equal(plan.requestedScenario, 'desktop-sidebar-chrome');
@@ -333,14 +340,15 @@ test('tauri MCP QA desktop-sidebar-chrome scenario defaults to the canonical sta
     assert.equal(plan.tauriConfig.identifier, 'com.happier.stack.desktop-sidebar-chrome-qa');
   });
 
-test('tauri MCP QA activity-surfaces scenario defaults to the canonical stack-owned desktop QA target when no stack env is provided', async () => {
+test('tauri MCP QA activity-surfaces defaults to its QA target when no stack name is provided', async (t) => {
     const scriptsDir = dirname(fileURLToPath(import.meta.url));
     const scriptPath = join(scriptsDir, 'tauriMcpQa.mjs');
     const module = await import(pathToFileURL(scriptPath).href);
 
     const plan = await module.resolveTauriMcpQaPlan({
         argv: ['--activity-surfaces'],
-        env: { ...process.env },
+        env: await isolatedStackEnv(t),
+        runtimeStateOverride: {},
     });
 
     assert.equal(plan.requestedScenario, 'activity-surfaces');
@@ -352,14 +360,14 @@ test('tauri MCP QA activity-surfaces scenario defaults to the canonical stack-ow
     assert.equal(plan.tauriConfig.identifier, 'com.happier.stack.activity-surfaces-qa');
 });
 
-test('tauri MCP QA activity-surfaces scenario injects the stack runtime server URL from runtime state when stack env overrides are synthesized', async () => {
+test('tauri MCP QA activity-surfaces scenario injects the stack runtime server URL from runtime state when stack env overrides are synthesized', async (t) => {
     const scriptsDir = dirname(fileURLToPath(import.meta.url));
     const scriptPath = join(scriptsDir, 'tauriMcpQa.mjs');
     const module = await import(pathToFileURL(scriptPath).href);
 
     const plan = await module.resolveTauriMcpQaPlan({
         argv: ['--activity-surfaces'],
-        env: { ...process.env },
+        env: await isolatedStackEnv(t),
         runtimeStateOverride: {
             ports: {
                 server: 3009,
@@ -377,17 +385,19 @@ test('tauri MCP QA activity-surfaces scenario injects the stack runtime server U
   assert.equal(plan.qaScenario?.envOverrides?.HAPPIER_STACK_TAURI_WAIT_FOR_EXPO, '0');
 });
 
-test('tauri MCP QA activity-surfaces scenario merges stack env file values into the Tauri launcher env', async () => {
+test('tauri MCP QA activity-surfaces scenario merges stack env file values into the Tauri launcher env', async (t) => {
     const scriptsDir = dirname(fileURLToPath(import.meta.url));
     const scriptPath = join(scriptsDir, 'tauriMcpQa.mjs');
     const module = await import(pathToFileURL(scriptPath).href);
 
     const fixtureDir = await mkdtemp(join(tmpdir(), 'tauri-mcp-qa-stack-env-'));
+    t.after(() => rm(fixtureDir, { recursive: true, force: true }));
+    const cliHome = join(fixtureDir, 'cli');
     const stackEnvPath = join(fixtureDir, 'activity-surfaces.env');
     await writeFile(
         stackEnvPath,
         [
-            'HAPPIER_STACK_CLI_HOME_DIR=/tmp/happier-stack/cli',
+            `HAPPIER_STACK_CLI_HOME_DIR=${cliHome}`,
             'HAPPIER_STACK_SERVER_PORT=3009',
             'HAPPIER_STACK_RUNTIME_MODE=require',
         ].join('\n') + '\n',
@@ -397,7 +407,6 @@ test('tauri MCP QA activity-surfaces scenario merges stack env file values into 
     const plan = await module.resolveTauriMcpQaPlan({
         argv: ['--activity-surfaces'],
         env: {
-            ...process.env,
             HAPPIER_STACK_STACK: 'activity-surfaces-qa',
             HAPPIER_STACK_ENV_FILE: stackEnvPath,
         },
@@ -413,8 +422,8 @@ test('tauri MCP QA activity-surfaces scenario merges stack env file values into 
     });
 
     assert.equal(plan.tauriDev.env?.HAPPIER_STACK_ENV_FILE, stackEnvPath);
-    assert.equal(plan.tauriDev.env?.HAPPIER_STACK_CLI_HOME_DIR, '/tmp/happier-stack/cli');
-    assert.equal(plan.tauriDev.env?.HAPPIER_HOME_DIR, '/tmp/happier-stack/cli');
+    assert.equal(plan.tauriDev.env?.HAPPIER_STACK_CLI_HOME_DIR, cliHome);
+    assert.equal(plan.tauriDev.env?.HAPPIER_HOME_DIR, cliHome);
     assert.equal(plan.tauriDev.env?.HAPPIER_STACK_SERVER_PORT, '3009');
 });
 
@@ -425,7 +434,6 @@ test('tauri MCP QA prefers the stack runtime server over a stale loopback HAPPIE
 
     const plan = await module.resolveTauriMcpQaPlan({
       env: {
-        ...process.env,
         HAPPIER_SERVER_URL: 'http://127.0.0.1:53288',
         HAPPIER_STACK_SERVER_PORT: '24610',
       },
@@ -442,7 +450,6 @@ test('tauri MCP QA bootstraps the web app with the stack server query parameter'
 
     const plan = await module.resolveTauriMcpQaPlan({
       env: {
-        ...process.env,
         HAPPIER_STACK_SERVER_PORT: '24610',
       },
     });
@@ -457,7 +464,6 @@ test('tauri MCP QA injects the stack server runtime URL into the Tauri launcher 
 
     const plan = await module.resolveTauriMcpQaPlan({
         env: {
-            ...process.env,
             HAPPIER_STACK_SERVER_PORT: '24610',
         },
     });
@@ -467,17 +473,18 @@ test('tauri MCP QA injects the stack server runtime URL into the Tauri launcher 
     assert.equal(plan.tauriDev.env?.HAPPIER_SERVER_URL, 'http://127.0.0.1:24610');
 });
 
-test('tauri MCP QA derives a stack-scoped Tauri identifier and product name from the stack name when explicit overrides are absent', async () => {
+test('tauri MCP QA derives a stack-scoped Tauri identifier and product name from the stack name when explicit overrides are absent', async (t) => {
     const scriptsDir = dirname(fileURLToPath(import.meta.url));
     const scriptPath = join(scriptsDir, 'tauriMcpQa.mjs');
     const module = await import(pathToFileURL(scriptPath).href);
 
     const plan = await module.resolveTauriMcpQaPlan({
         env: {
-            ...process.env,
+            ...await isolatedStackEnv(t),
             HAPPIER_STACK_STACK: 'activity-surfaces-qa',
             HAPPIER_STACK_SERVER_PORT: '24610',
         },
+        runtimeStateOverride: {},
     });
 
     assert.equal(plan.tauriConfig.identifier, 'com.happier.stack.activity-surfaces-qa');

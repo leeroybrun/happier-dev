@@ -27,7 +27,6 @@ const exclude = [
   'apps/ui/scripts/ensureWorkspacePackagesBuilt.test.mjs',
   'apps/ui/scripts/nativeModulesPackageContract.test.mjs',
   'apps/ui/scripts/runVitestShards.test.mjs',
-  'apps/ui/scripts/tauriMcpQa.test.mjs',
   'apps/ui/scripts/tauri_mcp_bridge.test.mjs',
   'apps/ui/scripts/tauri_package_scripts.test.mjs',
   'apps/ui/tools/plugins/expoWidgetsDeploymentTarget.test.mjs',
