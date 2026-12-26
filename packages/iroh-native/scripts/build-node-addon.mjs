@@ -290,11 +290,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const musl = argv.includes("--musl");
     const offline = argv.includes("--offline");
     const holderOnly = argv.includes("--holder-only");
+    // The holder alone can also be built for another architecture whose Rust target is installed.
+    const arch = holderOnly && argv.includes("--arch") ? argv[argv.indexOf("--arch") + 1] : process.arch;
     const artifact = holderOnly
-      ? await buildSessionHolder({ profile, musl, offline })
+      ? await buildSessionHolder({ arch, profile, musl, offline })
       : await buildNodeAddon({ profile, musl, offline,
         testRelayFixture: argv.includes("--test-relay-fixture"), addonOnly: argv.includes("--addon-only") });
-    process.stdout.write(`${artifact} (rust target ${resolveRustTarget(process.platform, process.arch, { musl })}, ${profile})\n`);
+    process.stdout.write(`${artifact} (rust target ${resolveRustTarget(process.platform, arch, { musl })}, ${profile})\n`);
     if (holderOnly && argv.includes("--with-target-holders")) {
       for (const target of await buildSessionTargetHolders({ profile, offline })) process.stdout.write(`${target}\n`);
     }
