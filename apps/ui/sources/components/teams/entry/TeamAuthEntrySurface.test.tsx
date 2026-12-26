@@ -1395,7 +1395,6 @@ describe('TeamAuthEntrySurface', () => {
         );
         await waitForTestId(screen, 'team-auth-entry-ready');
         await screen.pressByTestIdAsync('team-auth-entry-join');
-        expect(screen.findByTestId(`team-auth-entry-admission-${answer.outcome}`)).toBeTruthy();
         expect(screen.findByTestId('team-auth-entry-join')).toBeNull();
         expect(screen.getTextContent()).toContain(t('teams.billing.requestedTitle'));
     });

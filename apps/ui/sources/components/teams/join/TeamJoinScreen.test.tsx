@@ -67,6 +67,8 @@ import { createWorkspaceNavigationAdapter } from '@/components/appShell/workspac
 import { createWorkspaceState, reduceWorkspaceState } from '@/components/appShell/workspace/workspaceState';
 import { WorkspaceNavigationProvider, type WorkspaceNavigationContextValue } from '@/components/appShell/workspace/WorkspaceNavigationContext';
 import { WorkspaceProvider } from '@/components/appShell/workspace/WorkspaceProvider';
+import { TEAMS_ACCOUNT_CHANGE_ENTITY_ID_V1 } from '@happier-dev/protocol/changes';
+import { publishHomeAccountChange, publishHomeAccountChangeWake } from '@/sync/runtime/orchestration/homeAccountChange';
 import { storage } from '@/sync/domains/state/storage';
 import { resolveServerProfileScopeIdForIdentifier } from '@/sync/domains/server/serverProfiles';
 
@@ -575,6 +577,88 @@ describe('TeamJoinScreen', () => {
         ));
         expect(runtimeFetchMock.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/v1/team-invitations/accept'))
             .toHaveLength(1);
+    });
+
+    it.each([
+        ['seat_pending', 'teams.billing.requestedTitle', 'teams.seats.joinPending'],
+        ['seat_declined', 'teams.billing.declinedTitle', 'teams.join.askForNew'],
+    ] as const)('recovers %s on a fresh opening of a used invitation', async (reason, title, lead) => {
+        const home = await addCapableHome('Acme', 'https://acme-home.example');
+        await setServerProfileIdentityForUrl('https://acme-home.example', 'srv_acme_home');
+        await setActiveServerId(home, { scope: 'device' });
+        runtimeFetchMock.mockImplementation(async (input: string) => {
+            const path = new URL(input).pathname;
+            if (path === '/v1/team-invitations/preview') return Response.json({ outcome: 'unavailable', reason: 'used' });
+            if (path === '/v1/auth/entry') return Response.json({
+                v: 1, state: 'unavailable', scope: { kind: 'invitation' }, reason, autoRedirect: null,
+            });
+            throw new Error(`Unexpected Team join request: ${path}`);
+        });
+
+        const rendered = await renderScreen(<TeamJoinScreen token={TOKEN} homeTarget="srv_acme_home" />);
+        await waitForHomeGovernance(() => expect(rendered.getTextContent()).toContain(t(title)));
+        expect(rendered.getTextContent()).toContain(t(lead));
+        expect(rendered.getTextContent()).not.toContain(t('teams.join.usedTitle'));
+        expect(rendered.findByTestId('team-auth-entry-unavailable-action')).toBeNull();
+        await rendered.pressByTestIdAsync('team-auth-entry-unavailable-secondary-action');
+        expect(routerReplaceSpy).toHaveBeenCalledWith('/');
+    });
+
+    it.each([
+        ['already_member', 'socket'],
+        ['seat_declined', 'socket'],
+        ['seat_declined', 'primary reconnect'],
+        ['seat_declined', 'secondary reconnect'],
+    ] as const)('updates an open seat wait to %s on %s', async (outcome, wake) => {
+        const home = await addCapableHome('Acme', 'https://acme-home.example');
+        await setServerProfileIdentityForUrl('https://acme-home.example', 'srv_acme_home');
+        const activeHome = wake === 'secondary reconnect'
+            ? await addCapableHome('Other Home', 'https://other-home.example')
+            : home;
+        await setActiveServerId(activeHome, { scope: 'device' });
+        let resolved = false;
+        let entryReads = 0;
+        runtimeFetchMock.mockImplementation(async (input: string) => {
+            const path = new URL(input).pathname;
+            if (path === '/v1/team-invitations/preview') return Response.json({ outcome: 'unavailable', reason: 'used' });
+            if (path === '/v1/auth/entry') {
+                entryReads += 1;
+                const base = { v: 1, scope: { kind: 'invitation' }, autoRedirect: null };
+                return Response.json(resolved && outcome === 'already_member' ? {
+                    ...base, state: 'already_member',
+                    home: { serverId: 'srv_acme_home', displayName: 'Acme', storageMode: null },
+                    account: { firstName: 'Ada', lastName: null, username: 'ada', avatarUrl: null },
+                    team: { teamId: 'team-1', name: 'Acme Team', logo: null },
+                    actions: [{ kind: 'continue' }],
+                } : { ...base, state: 'unavailable', reason: resolved ? 'seat_declined' : 'seat_pending' });
+            }
+            throw new Error(`Unexpected Team join request: ${path}`);
+        });
+        const rendered = await renderScreen(<TeamJoinScreen token={TOKEN} homeTarget="srv_acme_home" />);
+        await waitForHomeGovernance(() => expect(rendered.getTextContent()).toContain(t('teams.billing.requestedTitle')));
+        const readsWhileWaiting = entryReads;
+        resolved = true;
+        await act(async () => {
+            publishHomeAccountChange('different-home', undefined, { source: 'connected' });
+        });
+        expect(entryReads).toBe(readsWhileWaiting);
+        await act(async () => {
+            if (wake === 'socket') {
+                publishHomeAccountChangeWake('srv_acme_home', {
+                    t: 'account-change', changeKinds: ['account'], entityIds: [TEAMS_ACCOUNT_CHANGE_ENTITY_ID_V1],
+                }, 'socket');
+            } else {
+                publishHomeAccountChange('srv_acme_home', undefined, {
+                    source: 'connected', changesCatchUp: wake === 'primary reconnect',
+                });
+            }
+        });
+        if (outcome === 'already_member') {
+            await waitForTestId(rendered, 'team-auth-entry-continue');
+        } else {
+            await waitForHomeGovernance(() => expect(rendered.getTextContent()).toContain(t('teams.billing.declinedTitle')));
+        }
+        expect(rendered.getTextContent()).not.toContain(t('teams.billing.requestedTitle'));
     });
 
     it('opens an already-admitted Team directly without consuming the invitation', async () => {

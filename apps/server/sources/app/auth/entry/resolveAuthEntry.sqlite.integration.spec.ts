@@ -942,6 +942,51 @@ describe('resolveAuthEntry', () => {
         expect(await read(suspended.id)).toMatchObject({ state: 'unavailable', reason: 'membership_suspended' });
     });
 
+    it('recovers the paid seat request through only its Account and exact spent invitation', async () => {
+        const team = await activeInvitation();
+        const [requester, stranger] = await Promise.all([0, 1].map(() => db.account.create({
+            data: { publicKey: crypto.randomUUID(), encryptionMode: 'plain' },
+        })));
+        const invitation = await db.teamInvitation.findFirstOrThrow({ where: { teamId: team.id } });
+        const otherToken = 'b'.repeat(43);
+        await inTx((tx) => createTeamInvitationInTx(tx, {
+            teamId: team.id, role: 'member', historyAccess: 'from_membership', createdByAccountId: null,
+            recipientEmailNormalized: null, tokenHash: digestTeamInvitationToken(otherToken), now: new Date(),
+        }));
+        await db.teamInvitation.updateMany({ where: { teamId: team.id }, data: { acceptedAt: new Date() } });
+        const seatRequest = await db.teamSeatRequest.create({ data: {
+            teamId: team.id, accountId: requester.id, invitationId: invitation.id,
+            requestedRole: 'member', historyAccess: 'from_membership',
+        } });
+        const requesterBearer = await auth.createToken(requester.id, undefined, { signIn: { none: 'readiness' }, kind: 'account', authority: 'present_user' });
+        const strangerBearer = await auth.createToken(stranger.id, undefined, { signIn: { none: 'readiness' }, kind: 'account', authority: 'present_user' });
+        const app = routeApp();
+        try {
+            const read = async (bearer?: string, token = INVITATION_TOKEN) => {
+                const response = await app.inject({
+                    method: 'POST', url: '/v1/auth/entry',
+                    ...(bearer ? { headers: { authorization: `Bearer ${bearer}` } } : {}),
+                    payload: { v: 1, scope: { kind: 'invitation', token } },
+                });
+                expect(response.statusCode, response.body).toBe(200);
+                return response.json();
+            };
+            const unavailable = { v: 1, state: 'unavailable', scope: { kind: 'invitation' },
+                reason: 'invitation_unavailable', autoRedirect: null };
+            expect(await read()).toEqual(unavailable);
+            expect(await read(strangerBearer)).toEqual(unavailable);
+            expect(await read(requesterBearer, otherToken)).toEqual(unavailable);
+            expect(await read(requesterBearer)).toEqual({ ...unavailable, reason: 'seat_pending' });
+            await db.teamSeatRequest.update({ where: { id: seatRequest.id }, data: { status: 'pending_confirmation' } });
+            expect(await read(requesterBearer)).toEqual({ ...unavailable, reason: 'seat_pending' });
+            await db.teamSeatRequest.update({ where: { id: seatRequest.id }, data: { status: 'cancelled' } });
+            expect(await read(requesterBearer)).toEqual({ ...unavailable, reason: 'seat_declined' });
+            expect(await read(strangerBearer)).toEqual(unavailable);
+        } finally {
+            await app.close();
+        }
+    });
+
     it('tells a suspended member so on a working invitation and on the Team sign-in page', async () => {
         const team = await activeInvitation();
         const suspended = await member(team.id, { status: 'suspended' });

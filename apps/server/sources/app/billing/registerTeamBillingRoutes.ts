@@ -28,6 +28,7 @@ import { acquireAccountChangePublicationLocksInTx } from "@/app/changes/markAcco
 import { selectHostedTeamSeatPrice } from "@/app/plans/teamSeatPrice";
 import { hasActiveTeamPlan, hasPaidTeamSeats, readHostedTeamOffer } from "@/app/teams/memberships/teamGrowth";
 import { createTeamRouteApp } from "@/app/teams/teamRouteApp";
+import { publishTeamReadersChangedInTx } from "@/app/teams/teamChanges";
 import { inReadSnapshot, inTx, type Tx } from "@/storage/inTx";
 import { readTransactionDatabaseTime } from "@/storage/transactionDatabaseTime";
 
@@ -170,15 +171,28 @@ export function registerTeamBillingRoutes(
             });
             if (!qualified.ok) return qualified;
             const seatRequest = await tx.teamSeatRequest.findUnique({
-                where: { id: requestId }, select: { teamId: true, status: true },
+                where: { id: requestId }, select: { teamId: true, accountId: true, status: true },
             });
             if (!seatRequest || seatRequest.teamId !== teamId || seatRequest.status === "cancelled") {
                 return { ok: false, error: "team_not_found" } as const;
             }
             if (decision === "reject") {
                 if (seatRequest.status === "confirmed") return { ok: false, error: "team_seat_request_conflict" } as const;
-                await tx.teamSeatRequest.update({ where: { id: requestId }, data: { status: "cancelled" } });
+                // Take the requester's Account lock before writing the request, in confirmation order.
+                await acquireAccountChangePublicationLocksInTx(tx, [seatRequest.accountId], {
+                    includeSingleAccount: true, intent: "exclusive",
+                });
+                const declined = await tx.teamSeatRequest.updateMany({
+                    where: { id: requestId, status: { in: ["pending_approval", "pending_confirmation"] } },
+                    data: { status: "cancelled" },
+                });
+                if (declined.count === 0) {
+                    const now = await tx.teamSeatRequest.findUnique({ where: { id: requestId }, select: { status: true } });
+                    if (now?.status === "confirmed") return { ok: false, error: "team_seat_request_conflict" } as const;
+                    return { ok: false, error: "team_not_found" } as const;
+                }
                 if (seatRequest.status === "pending_confirmation") await scheduleReleasedTeamSeatInTx(tx, teamId);
+                await publishTeamReadersChangedInTx(tx, { teamId, accountIds: [seatRequest.accountId] });
                 return { ok: true, status: "cancelled" } as const;
             }
             if (seatRequest.status === "confirmed") return { ok: true, status: "confirmed" } as const;

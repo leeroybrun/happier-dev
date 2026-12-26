@@ -27,7 +27,6 @@ import { ConnectFamilyHead } from '@/components/connectFamily/ConnectFamilyHead'
 import { parseToken } from '@/utils/auth/parseToken';
 import { HomeCredentialUnreadableCard } from '@/components/sessions/access/UnboundSessionHomeScopeCard';
 import { TeamJoinedContent } from './TeamJoinedContent';
-import { resolveTeamJoinPresentation } from './teamJoinOutcome';
 import { safeRouterBack } from '@/utils/navigation/safeRouterBack';
 import { openAddHome } from '@/components/homes/add/openAddHome';
 import { createHomeCertificateRepairAction } from '@/components/homes/add/homeCertificateRepairAction';
@@ -126,7 +125,6 @@ export const TeamJoinScreen = React.memo(function TeamJoinScreen(props: Readonly
         /** The Account the authentication produced; `null` when its token does not name one. */
         accountId: string | null;
     }> | null>(null);
-    const [seatPending, setSeatPending] = React.useState(false);
     const useCurrentAccount = React.useCallback(() => {
         setSelection(null);
         setRecoveringIdentity(false);
@@ -312,20 +310,6 @@ export const TeamJoinScreen = React.memo(function TeamJoinScreen(props: Readonly
             );
     }
 
-    if (seatPending) {
-        const waiting = resolveTeamJoinPresentation({ outcome: 'seat_pending' });
-        return (
-            <TeamJoinStateStep
-                stepId="seat-pending"
-                testID="team-join-seat-pending"
-                title={waiting.title}
-                subtitle={waiting.body ?? ''}
-                onBack={exit}
-                primary={{ testID: 'team-join-return', label: t('teams.entry.returnToHappier'), onPress: () => router.replace('/') }}
-            />
-        );
-    }
-
     if (completedAdmission) {
         return (
             <TeamJoinStateShell stepId="admission-complete" onBack={exit}>
@@ -395,13 +379,9 @@ export const TeamJoinScreen = React.memo(function TeamJoinScreen(props: Readonly
                     nativeAdmission={{ kind: 'team_invitation', token: tokenParse.data }}
                     invitationEmailVerificationRequired={selection.invitationEmailVerificationRequired === true}
                     onAuthenticated={(authenticatedHome) => {
-                        if (authenticatedHome.teamId === null) {
-                            setSeatPending(true);
-                            return;
-                        }
-                        // Authentication is not admission for an existing Account.
-                        // Retain the mounted bearer and let credential-scope
-                        // resolution return to this same explicit Join surface.
+                        // A completed membership can go straight to the Team. A
+                        // paid-seat request or a sign-in returns to this bearer's
+                        // entry once the exact Home's saved credential resolves.
                         if (selected.execution.kind !== 'mtls'
                             && authenticatedHome.teamId === selection.teamId) {
                             const admission = {

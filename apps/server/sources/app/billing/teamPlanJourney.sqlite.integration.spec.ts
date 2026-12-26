@@ -10,6 +10,7 @@ import { registerTeamInvitationRoutes } from "@/app/teams/invitations/registerTe
 import { registerTeamMemberRoutes } from "@/app/teams/memberships/registerTeamMemberRoutes";
 import { registerTeamRoutes } from "@/app/teams/registerTeamRoutes";
 import { db } from "@/storage/db";
+import type { Tx } from "@/storage/inTx";
 import { createDatabaseIntegrationHarness } from "@/testkit/databaseIntegrationHarness";
 import { logger } from "@/utils/logging/log";
 
@@ -903,6 +904,9 @@ describe("A Team's plan from purchase to repurchase (database integration)", () 
             .toMatchObject([{ id: secondId, status: "pending_approval" }]), { timeout: 10_000 });
         polar.state.cardRefused = false;
         await post("/v1/teams/seats/requests/decide", owner, { v: 1, teamId, requestId: secondId, decision: "reject" });
+        expect(await db.accountChange.findUnique({
+            where: { accountId_kind_entityId: { accountId: second, kind: "account", entityId: TEAMS_ACCOUNT_CHANGE_ENTITY_ID_V1 } },
+        })).not.toBeNull();
         await post("/v1/teams/billing/cancel", owner, { v: 1, teamId });
         const third = await createAccount();
         const thirdId = await requestSeat(teamId, admin, third);
@@ -915,6 +919,56 @@ describe("A Team's plan from purchase to repurchase (database integration)", () 
         await setAutomatic(owner, false);
         await requestSeat(teamId, admin, await createAccount());
         expect((await readSeats(teamId, owner)).pendingRequests).toMatchObject([{ status: "pending_approval" }, { status: "pending_approval" }]);
+    });
+
+    it.each([
+        ["confirmed", 409, "team_seat_request_conflict"],
+        ["cancelled", 404, "team_not_found"],
+    ] as const)("preserves a %s seat decision made before decline writes", async (status, code, error) => {
+        const [owner, admin, joining] = [await createAccount(), await createAccount(), await createAccount()];
+        const teamId = await createTeam("Contended seat", owner, []);
+        await db.teamMembership.create({ data: { teamId, accountId: admin, role: "admin" } });
+        await buy(teamId, owner);
+        const requestId = await requestSeat(teamId, admin, joining);
+        await db.teamSeatRequest.update({ where: { id: requestId }, data: { status: "pending_confirmation" } });
+        const changeWhere = { accountId_kind_entityId: { accountId: joining, kind: "account", entityId: TEAMS_ACCOUNT_CHANGE_ENTITY_ID_V1 } };
+        const before = await db.accountChange.findUnique({ where: changeWhere });
+        const transaction = db.$transaction;
+        let interleaved = false;
+
+        // Inject the competing write at the database boundary. SQLite serializes
+        // writers, so use the same transaction to reproduce the stale-read outcome.
+        db.$transaction = ((run: (tx: Tx) => Promise<unknown>, options?: Parameters<typeof transaction>[1]) => transaction(async tx => {
+            const delegate = tx.teamSeatRequest;
+            const seatRequests = new Proxy(delegate, {
+                get(target, prop) {
+                    const method = Reflect.get(target, prop);
+                    if (prop !== "update" && prop !== "updateMany") return method;
+                    return async (args: Parameters<typeof delegate.updateMany>[0]) => {
+                        if (!interleaved && args.where?.id === requestId && args.data.status === "cancelled") {
+                            interleaved = true;
+                            await delegate.update({ where: { id: requestId }, data: { status } });
+                        }
+                        return Reflect.apply(method, target, [args]);
+                    };
+                },
+            });
+            return run(new Proxy(tx, {
+                get(target, prop) {
+                    return prop === "teamSeatRequest" ? seatRequests : Reflect.get(target, prop);
+                },
+            }));
+        }, options)) as typeof transaction;
+        let response;
+        try {
+            response = await post("/v1/teams/seats/requests/decide", owner, { v: 1, teamId, requestId, decision: "reject" });
+        } finally {
+            db.$transaction = transaction;
+        }
+        expect(interleaved).toBe(true);
+        expect({ status: response.statusCode, body: response.json() }).toEqual({ status: code, body: { error } });
+        expect(await db.teamSeatRequest.findUniqueOrThrow({ where: { id: requestId }, select: { status: true } })).toEqual({ status });
+        expect(await db.accountChange.findUnique({ where: changeWhere })).toEqual(before);
     });
 
     it("quotes what one more seat costs today", async () => {

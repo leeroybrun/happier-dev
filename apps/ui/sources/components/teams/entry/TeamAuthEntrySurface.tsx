@@ -13,6 +13,7 @@ import { StyleSheet } from 'react-native-unistyles';
 
 import type { HomeTargetInput } from '@happier-dev/cli-common/homeTarget';
 import { isActionApprovalDeclinedErrorCode } from '@happier-dev/protocol/actions/actionExecutionResult';
+import { TEAMS_ACCOUNT_CHANGE_ENTITY_ID_V1 } from '@happier-dev/protocol/changes';
 import type {
     AuthEntryActionV1,
     AuthEntryProjectionV1,
@@ -69,6 +70,7 @@ import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/ser
 import { formatAccountDisplayName } from '@/sync/domains/account/formatAccountDisplayName';
 import type { HomeDomainFailure } from '@/sync/ops/teams/teamActionClient';
 import { isTeamActionApprovalPendingError } from '@/sync/ops/teams/teamActionClient';
+import { subscribeHomeAccountChange } from '@/sync/runtime/orchestration/homeAccountChange';
 import {
     acceptTeamInvitation,
 } from '@/sync/ops/teams/teamInvitationOperations';
@@ -177,6 +179,10 @@ function isMatchingReadyState(
     requestKey: symbol,
 ): state is Extract<LoadState, { kind: 'ready' }> {
     return state.kind === 'ready' && state.requestKey === requestKey;
+}
+
+function isMatchingSeatWait(state: LoadState, requestKey: symbol): boolean {
+    return state.requestKey === requestKey && state.kind === 'unavailable' && state.reason === 'seat_pending';
 }
 
 function isInvitationAdmissionProjection(
@@ -337,12 +343,24 @@ export const TeamAuthEntrySurface = React.memo(function TeamAuthEntrySurface(pro
     );
     const [retryRevision, setRetryRevision] = React.useState(0);
     const [loadState, setLoadState] = React.useState<LoadState>({ kind: 'loading', requestKey });
+    const waitingForSeat = isMatchingSeatWait(loadState, requestKey);
+    const waitingHomeId = waitingForSeat && invitationToken ? accountScope?.serverId : undefined;
+    React.useEffect(() => {
+        if (!waitingHomeId) return;
+        return subscribeHomeAccountChange((event) => {
+            if (!event.entityIds || event.entityIds.includes(TEAMS_ACCOUNT_CHANGE_ENTITY_ID_V1)) {
+                setRetryRevision((revision) => revision + 1);
+            }
+        }, { serverIds: [waitingHomeId], reconnect: 'refresh' });
+    }, [waitingHomeId]);
+
     // Diagnose a refusal only; a successful contextual projection remains the
     // sole owner of choices/admission and needs no competing capability probe.
     const teamsDecision = useFeatureDecision('teams', {
         scopeKind: 'spawn',
         serverId: loadState.requestKey === requestKey
-            && (loadState.kind === 'unavailable' || loadState.kind === 'incompatible' || loadState.kind === 'offline')
+            && ((loadState.kind === 'unavailable' && loadState.reason !== 'seat_pending' && loadState.reason !== 'seat_declined')
+                || loadState.kind === 'incompatible' || loadState.kind === 'offline')
             ? resolvedTarget?.serverId
             : null,
     });
@@ -408,7 +426,7 @@ export const TeamAuthEntrySurface = React.memo(function TeamAuthEntrySurface(pro
         const controller = new AbortController();
         setLoadState((current) => isMatchingReadyState(current, requestKey)
             ? { ...current, refreshing: true }
-            : { kind: 'loading', requestKey });
+            : isMatchingSeatWait(current, requestKey) ? current : { kind: 'loading', requestKey });
 
         const readEntry = async () => {
             // An invitation link opened from another app mounts this before the app is active, when a certificate can't be used yet.
@@ -493,7 +511,7 @@ export const TeamAuthEntrySurface = React.memo(function TeamAuthEntrySurface(pro
                 : 'incompatible';
             setLoadState((current) => isMatchingReadyState(current, requestKey)
                 ? { ...current, refreshing: false }
-                : { kind: terminalKind, requestKey });
+                : isMatchingSeatWait(current, requestKey) ? current : { kind: terminalKind, requestKey });
         })();
 
         return () => controller.abort();
@@ -550,7 +568,7 @@ export const TeamAuthEntrySurface = React.memo(function TeamAuthEntrySurface(pro
      * active offer rather than letting somebody accept an unread consequence.
      */
     const publicPreviewState = useTeamInvitationPreview({
-        target: invitationToken ? props.target : undefined,
+        target: invitationToken && !waitingForSeat ? props.target : undefined,
         token: invitationToken,
         revision: retryRevision,
     });
@@ -600,6 +618,11 @@ export const TeamAuthEntrySurface = React.memo(function TeamAuthEntrySurface(pro
                 if (requiresHomeArrival) {
                     void destination.continueToHome(accountScope.serverId);
                 }
+                return;
+            }
+            if (value.outcome === 'seat_pending' && invitationToken) {
+                setAdmissionState({ kind: 'idle' });
+                setLoadState({ kind: 'unavailable', requestKey: requestedKey, reason: 'seat_pending' });
                 return;
             }
             setAdmissionState({ kind: 'terminal', outcome: value.outcome });

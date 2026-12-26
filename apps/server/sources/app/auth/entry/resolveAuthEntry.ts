@@ -775,6 +775,16 @@ async function resolveInvitationAuthEntry(
             ? spent
             : null;
         const entry = invitation ?? memberEntry;
+        if (!entry && spent && principal) {
+            const seatRequest = await tx.teamSeatRequest.findUnique({
+                where: { invitationId: spent.invitationId, accountId: principal.accountId },
+                select: { status: true },
+            });
+            if (seatRequest?.status === 'pending_approval' || seatRequest?.status === 'pending_confirmation') {
+                return unavailableInvitationProjection('seat_pending');
+            }
+            if (seatRequest?.status === 'cancelled') return unavailableInvitationProjection('seat_declined');
+        }
         // The bearer is the proof of visibility here: naming a spent, revoked or
         // unknown invitation tells a holder what to do next and names no Team.
         return entry

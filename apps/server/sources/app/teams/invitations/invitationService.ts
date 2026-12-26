@@ -661,13 +661,13 @@ export async function resolveTeamInvitationAuthEntryContextInTx(
 }
 
 /**
- * The Team behind a link that can no longer be used. Accept answers `already_member` for its members, so a
- * member who opens the link again is shown their Team; the caller must prove that membership before using this.
+ * The Team and exact invitation behind a link that can no longer be used. The caller must
+ * prove membership or ownership of this invitation's seat request before projecting an answer.
  */
 export async function resolveSpentTeamInvitationAuthEntryContextInTx(
     tx: Tx,
     input: Readonly<{ token: unknown }>,
-): Promise<TeamInvitationAuthEntryContext | null> {
+): Promise<(TeamInvitationAuthEntryContext & { invitationId: string }) | null> {
     const tokenHash = tryDigestTeamInvitationToken(input.token);
     const record = tokenHash === null ? null : await readTeamInvitationByTokenHashInTx(tx, tokenHash);
     if (record === null) return null;
@@ -675,7 +675,9 @@ export async function resolveSpentTeamInvitationAuthEntryContextInTx(
         where: { id: record.teamId },
         select: { id: true, name: true, logo: true, authenticationPolicy: true, archivedAt: true },
     });
-    return team && team.archivedAt === null ? projectTeamInvitationAuthEntryContext(record, team) : null;
+    return team && team.archivedAt === null
+        ? { ...projectTeamInvitationAuthEntryContext(record, team), invitationId: record.id }
+        : null;
 }
 
 /**

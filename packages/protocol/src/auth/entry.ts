@@ -260,6 +260,9 @@ const TeamEntryUnavailableReasonV1Schema = z.enum([
   'directory_delayed',
   /** The invitation itself is expired, revoked or already used. */
   'invitation_unavailable',
+  /** The signed-in Account owns a waiting or declined seat request for this invitation. */
+  'seat_pending',
+  'seat_declined',
   /** The signed-in person is a member whose access an admin has paused. */
   'membership_suspended',
 ]);

@@ -1,5 +1,6 @@
 import type { TeamEntryUnavailableReasonV1 } from '@happier-dev/protocol/auth/entry';
 
+import { resolveTeamJoinPresentation } from '@/components/teams/join/teamJoinOutcome';
 import type { IconName } from '@/components/ui/icons/Icon';
 import { t } from '@/text';
 
@@ -128,6 +129,17 @@ export function presentTeamEntryUnavailableReason(
                 title: t('teams.entry.directoryDelayedTitle'),
                 body: t('teams.entry.directoryDelayedBody'),
                 glyph: 'clock',
+            };
+        case 'seat_pending': {
+            const waiting = resolveTeamJoinPresentation({ outcome: 'seat_pending' });
+            return { kind: 'warning', title: waiting.title, body: waiting.body ?? '', glyph: waiting.glyph };
+        }
+        case 'seat_declined':
+            return {
+                kind: 'unavailable',
+                title: t('teams.billing.declinedTitle'),
+                body: t('teams.join.askForNew'),
+                glyph: 'x-circle',
             };
         case 'invitation_unavailable':
             return {
