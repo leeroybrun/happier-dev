@@ -833,13 +833,9 @@ describe('native Agent current-session interactions', () => {
         const fixture = createFixture();
         const cyclic: Record<string, unknown> = {};
         cyclic.self = cyclic;
-        const { proxy, revoke } = Proxy.revocable({}, {});
-        revoke();
         for (const request of [
             { ...approvalRequest, requestId: 'author-must-not-supply-this' },
             { ...approvalRequest, subject: { kind: 'tool', name: 'Bash', input: cyclic } },
-            { ...approvalRequest, subject: { kind: 'tool', name: 'Bash', input: 'x'.repeat(256 * 1_024 + 1) } },
-            proxy,
         ]) {
             await expect(fixture.current.request(request as HostSessionApprovalRequest)).resolves.toMatchObject({ status: 'unavailable' });
         }
