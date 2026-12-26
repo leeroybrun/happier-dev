@@ -806,6 +806,11 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             expect(rearm).toMatchObject({ changed: true, summary: { sizedAt: opened.summary.sizedAt } });
             expect(requests).toHaveLength(3);
 
+            sessionChanged(); // a later Session arrived after the foreground walk settled
+            const later = await watch({ storageOpen: true, sinceRevision: opened.summary.revision - 1 });
+            expect(later).toMatchObject({ changed: true, summary: { sizedAt: opened.summary.sizedAt } });
+            expect(requests).toHaveLength(3);
+
             held = Promise.withResolvers<ReturnType<typeof childProcess.spawn>>();
             holdNativeInput = true;
             closing = watch({ storageOpen: true }, controller.signal).catch(error => error);

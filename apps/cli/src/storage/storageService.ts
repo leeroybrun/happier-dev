@@ -158,9 +158,11 @@ export function createStorageService(deps: StorageServiceDeps) {
         });
     };
     const unsubscribe = deps.subscribeChanges?.(() => {
-        // Session and other ambient changes during a walk wait for the next Storage entry.
-        if (pending) dirtyOnOpen = true;
-        else invalidate();
+        // Ambient changes wait for the next Storage entry once sizing is underway or cached.
+        if (pending || cached) {
+            dirtyOnOpen = true;
+            if (!pending) { revision += 1; notify(); }
+        } else invalidate();
         reconcileScans();
     });
     // Policy edges change availability, protection and retention verdicts.

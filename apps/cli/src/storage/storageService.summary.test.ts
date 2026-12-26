@@ -141,11 +141,12 @@ it('returns prior figures while dirty sizing is held, shares one measurement and
     const published = deferred();
     const off = service.subscribe(() => { publications++; published.resolve(); });
     let reads: Promise<unknown>[] = [];
+    const sizing = service.waitForWatchMeasurement(true, true);
     try {
         const completed: unknown[] = [];
         const start = measurements();
-        reads = Array.from({ length: 3 }, () => service.summary().then(value => { completed.push(value); return value; }));
         await hold.entered.promise;
+        reads = Array.from({ length: 3 }, () => service.summary().then(value => { completed.push(value); return value; }));
         await nextTurn();
         expect(completed, 'all reads settle before the held filesystem measurement').toHaveLength(3);
         for (const summary of completed) expect(HappierStorageSummaryV1Schema.parse(summary)).toMatchObject({
@@ -162,7 +163,7 @@ it('returns prior figures while dirty sizing is held, shares one measurement and
         expect(measurements() - start).toBe(1);
         expect(publications).toBe(1);
     } finally {
-        hold.release.resolve(); await Promise.allSettled(reads);
+        hold.release.resolve(); await Promise.allSettled([sizing, ...reads]);
         hold.restore(); off(); service.dispose();
     }
 });
@@ -174,9 +175,11 @@ it.each([false, true])('settles failed background work without read retries (pri
     const hold = await holdDirectory(cache, () => failing);
     const published = deferred(); let publications = 0;
     const off = service.subscribe(() => { publications++; published.resolve(); });
+    const sizing = service.waitForWatchMeasurement(hasMeasured, true);
     try {
+        await hold.entered.promise;
         expect((await service.summary()).measurement).toEqual({ status: 'measuring', hasMeasured });
-        await hold.entered.promise; hold.release.resolve(); await published.promise;
+        hold.release.resolve(); await published.promise; await sizing;
         for (let index = 0; index < 3; index++) {
             const failure = (await service.summary()).measurement;
             expect(failure).toEqual({ status: 'failed', hasMeasured, error: expect.any(String) });
@@ -184,48 +187,43 @@ it.each([false, true])('settles failed background work without read retries (pri
         }
         expect(publications).toBe(1);
         failing = false;
-        if (hasMeasured) {
-            expect((await service.categoryList('caches')).items[0]?.size.allocatedBytes).toBeGreaterThan(0);
-            expect((await service.summary()).measurement).toEqual({ status: 'ready' });
-        } else expect((await service.refresh()).measurement).toEqual({ status: 'ready' });
+        expect((await service.refresh()).measurement).toEqual({ status: 'ready' });
         expect(publications).toBe(2);
-    } finally { hold.release.resolve(); hold.restore(); off(); service.dispose(); }
+    } finally { hold.release.resolve(); await sizing; hold.restore(); off(); service.dispose(); }
 });
 
-it('lets a standalone summary finish warming when no watch takes over', async () => {
+it('retains a cold watch when a concurrent reader cancels', async () => {
     const { service, cache } = await fixture('reader-lifetime');
     const hold = await holdDirectory(cache); const controller = new AbortController();
     const published = deferred(); const off = service.subscribe(published.resolve);
-    let refresh: Promise<unknown> | undefined;
+    const watch = service.waitForWatchMeasurement(false, true);
+    let anotherWatch: Promise<unknown> | undefined;
     try {
-        expect((await service.summary()).measurement).toEqual({ status: 'measuring', hasMeasured: false });
         await hold.entered.promise;
-        refresh = service.refresh({ signal: controller.signal }).catch(error => error);
+        expect((await service.summary()).measurement).toEqual({ status: 'measuring', hasMeasured: false });
+        anotherWatch = service.waitForWatchMeasurement(false, true, controller.signal).catch(error => error);
         controller.abort(); hold.release.resolve();
-        expect(await refresh).toMatchObject({ name: 'AbortError' });
+        expect(await anotherWatch).toMatchObject({ name: 'AbortError' });
         await published.promise;
         expect((await service.summary()).measurement).toEqual({ status: 'ready' });
-    } finally { hold.release.resolve(); await refresh; hold.restore(); off(); service.dispose(); }
+    } finally { hold.release.resolve(); await watch; await anotherWatch; hold.restore(); off(); service.dispose(); }
 });
 
 it('returns typed first-measurement progress without publishing a measured zero', async () => {
     const { service, cache } = await fixture('cold');
     const hold = await holdDirectory(cache); const settled = deferred();
     const off = service.subscribe(settled.resolve);
-    let read: Promise<unknown> | undefined;
+    const sizing = service.waitForWatchMeasurement(false, true);
     try {
-        const completed: unknown[] = [];
-        read = service.summary().then(value => { completed.push(value); return value; });
-        await hold.entered.promise; await nextTurn();
-        expect(completed).toHaveLength(1);
-        expect(HappierStorageSummaryV1Schema.parse(completed[0])).toMatchObject({
+        await hold.entered.promise;
+        expect(HappierStorageSummaryV1Schema.parse(await service.summary())).toMatchObject({
             measurement: { status: 'measuring', hasMeasured: false }, categories: [], suggestionsTop: [],
         });
         hold.release.resolve(); await settled.promise; await nextTurn();
         expect(HappierStorageSummaryV1Schema.parse(await service.summary())).toMatchObject({
             measurement: { status: 'ready' }, volumes: [{ happierBytes: expect.any(Number) }],
         });
-    } finally { hold.release.resolve(); await read; hold.restore(); off(); service.dispose(); }
+    } finally { hold.release.resolve(); await sizing; hold.restore(); off(); service.dispose(); }
 });
 
 it('retains the measured snapshot cursor when sizing settles during actor disclosure', async () => {
@@ -234,8 +232,10 @@ it('retains the measured snapshot cursor when sizing settles during actor disclo
     const hold = await holdDirectory(cache); const published = deferred();
     const entered = deferred(); const release = deferred();
     const off = service.subscribe(published.resolve);
+    const sizing = service.waitForWatchMeasurement(true, true);
     let read: ReturnType<typeof service.summary> | undefined;
     try {
+        await hold.entered.promise;
         read = service.summary({ actor: { accountId: 'owner', custodianAccountId: 'owner', kind: 'person',
             assertCurrent: async () => { entered.resolve(); await release.promise; }, assertCurrentAuthority: async () => {} } });
         await Promise.all([hold.entered.promise, entered.promise]);
@@ -244,5 +244,5 @@ it('retains the measured snapshot cursor when sizing settles during actor disclo
         expect(disclosed.measurement).toEqual({ status: 'measuring', hasMeasured: true });
         expect(disclosed.revision, 'a watch on this cursor must still see the sizing completion').toBeLessThan(service.revision());
         expect((await service.summary()).measurement).toEqual({ status: 'ready' });
-    } finally { release.resolve(); hold.release.resolve(); await read; hold.restore(); off(); service.dispose(); }
+    } finally { release.resolve(); hold.release.resolve(); await sizing; await read; hold.restore(); off(); service.dispose(); }
 });
