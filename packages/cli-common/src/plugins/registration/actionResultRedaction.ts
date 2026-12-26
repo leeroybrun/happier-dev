@@ -1,5 +1,5 @@
 import type { JsonValue } from '@happier-dev/protocol/json/strictJsonValue';
-import { projectTargetActionDiagnosticIssue, type TargetActionDiagnosticConfidentiality } from './actionDiagnosticRedaction.js';
+import { projectTargetActionDiagnosticIssue, type TargetActionDiagnosticConfidentiality } from './actionDiagnosticIssue.js';
 
 const isJsonArray = (candidate: JsonValue): candidate is readonly JsonValue[] => Array.isArray(candidate);
 

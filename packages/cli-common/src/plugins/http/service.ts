@@ -1,6 +1,6 @@
 import type { PluginRequestInterceptorContributionV1 } from '@happier-dev/protocol';
 import type { RequestAuthFactsV1 } from '@happier-dev/protocol/connect/connected-account-request-auth';
-import { sameStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue';
+import { sameStrictJsonValue } from '@happier-dev/protocol/json/sameStrictJsonValue';
 import type {
     HttpMethod,
     PluginFetchCredentialBinding,
