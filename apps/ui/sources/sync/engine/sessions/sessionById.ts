@@ -385,6 +385,7 @@ async function applyLockedSessionShell(params: Readonly<{
   publication: SessionPublicationSlot;
   includeMetadataTupleMutationSnapshot: boolean;
   ownerMetadataView?: Session['ownerMetadataView'];
+  ownerMetadataProjection?: Session[typeof SESSION_OWNER_METADATA_PROJECTION];
   // The owner's metadata could not be opened: install the same locked shell the
   // list path installs (one executor for this outcome, see cp-c2).
   ownerMetadataUnavailableReason?: SessionLayout1OwnerMetadataUnavailable['reason'];
@@ -418,6 +419,7 @@ async function applyLockedSessionShell(params: Readonly<{
     thinkingAt: 0,
     metadata: null,
     ownerMetadataView: params.ownerMetadataView ?? null,
+    [SESSION_OWNER_METADATA_PROJECTION]: params.ownerMetadataProjection ?? null,
     composerOptionsInput: null,
     agentState: null,
     agentStateVersion: params.row.agentStateVersion ?? 0,
@@ -958,9 +960,8 @@ async function fetchAndApplySessionByIdWithHistory(
           ?? params.ownerMetadataProjectionBaseline,
       })
     : null;
-  const lockedOwnerVisibility = projectSessionLayout1LockedOwnerVisibility(
-    ownerMetadataRead,
-  );
+  const lockedOwnerProjection = ownerMetadataRead?.kind === 'owner' ? ownerMetadataRead : null;
+  const lockedOwnerVisibility = projectSessionLayout1LockedOwnerVisibility(lockedOwnerProjection);
 
   const sessionEncryption = encryptionMode === 'plain' ? null : params.encryption.getSessionEncryption(sessionId);
   await ensureAccountCurrentness();
@@ -993,6 +994,7 @@ async function fetchAndApplySessionByIdWithHistory(
       publication,
       includeMetadataTupleMutationSnapshot: params.includeMetadataTupleMutationSnapshot === true,
       ownerMetadataView: lockedOwnerVisibility,
+      ownerMetadataProjection: lockedOwnerProjection,
       documentAdmission: responseDocumentAdmission,
     });
   }
@@ -1102,6 +1104,7 @@ async function fetchAndApplySessionByIdWithHistory(
       publication,
       includeMetadataTupleMutationSnapshot: params.includeMetadataTupleMutationSnapshot === true,
       ownerMetadataView: lockedOwnerVisibility,
+      ownerMetadataProjection: lockedOwnerProjection,
       documentAdmission: responseDocumentAdmission,
     });
   }

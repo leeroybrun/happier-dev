@@ -30,6 +30,7 @@ import { createCompactSessionListFetchBoundary } from '@/dev/testkit/harness/ses
 import { hasAuthoritativeSessionRouteData } from '@/sync/domains/session/hasAuthoritativeSessionRouteData';
 import { resolveAccountScopedCryptoMaterialFromCredentials } from '@/sync/domains/connectedServices/resolveAccountScopedCryptoMaterialFromCredentials';
 import { isUserFacingSession } from '@/sync/domains/session/listing/isUserFacingSession';
+import { SESSION_OWNER_METADATA_PROJECTION } from '@/sync/domains/session/readSessionOwnerMetadataView';
 import { sessionDisplayTitle } from '@/utils/sessions/sessionDisplayTitle';
 import { buildSessionListRenderableFromSession, type SessionListRenderableSession } from '@/sync/domains/session/listing/sessionListRenderable';
 import { buildSessionListCacheEntryFromRenderable } from '@/sync/domains/state/warmCacheAdapters';
@@ -458,6 +459,9 @@ describe('fetchAndApplySessionById locked continuity', () => {
             name: 'Account-owned locked title', path: '', host: '', systemSessionV1: { v: 1, key, hidden },
         });
         expect(result.session?.metadata).toBeNull();
+        expect(result.session?.[SESSION_OWNER_METADATA_PROJECTION]?.ownerMetadata.workspace).toMatchObject({
+            name: 'Account-owned locked title', path: '/private/worktree', host: 'private-host',
+        });
         // Owner fallback installs a reader; the deliberately invalid metadata fails authentication.
         expect(result.sessionDataKeyHydration?.states.get('s_locked')).toBe('legacy_fallback_ready');
         expect(result.session?.encryptedContentAvailability).toBe('encrypted_content_unavailable');
