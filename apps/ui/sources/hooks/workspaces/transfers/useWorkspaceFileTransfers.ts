@@ -509,7 +509,7 @@ export function useWorkspaceFileTransfers(params: Readonly<{
         const controller = new AbortController();
         uploadAbortRef.current = controller;
         uploadAbortReasonRef.current = null;
-        let uploadFailure: WorkspaceUploadFailure | null = null;
+        const uploadOutcome: { failure: WorkspaceUploadFailure | null } = { failure: null };
         const isCurrentUpload = (): boolean => (
             mountedRef.current && uploadAbortRef.current === controller
         );
@@ -573,10 +573,11 @@ export function useWorkspaceFileTransfers(params: Readonly<{
             // its own (or the person cancelled): those are consequences of the first outcome, never another failure.
             const recordFailure = (error: string, reason: TransferFailureReason, details?: FilesystemEffectFailureDetailsV1) => {
                 if (controller.signal.aborted) return;
-                uploadFailure = { error, reason, ...(details ? { details } : {}) };
+                const failure = { error, reason, ...(details ? { details } : {}) };
+                uploadOutcome.failure = failure;
                 uploadAbortReasonRef.current = 'error';
                 cancelOnce();
-                setCurrentUploadState({ status: 'error', ...uploadFailure });
+                setCurrentUploadState({ status: 'error', ...failure });
             };
 
             const workers = Array.from({ length: Math.min(resolvedMaxConcurrentUploads, tasks.length) }, () => (async () => {
@@ -684,7 +685,7 @@ export function useWorkspaceFileTransfers(params: Readonly<{
             }
 
             if (uploadAbortReasonRef.current === 'error') {
-                const failure = uploadFailure ?? { error: 'Upload failed', reason: 'other' as const };
+                const failure: WorkspaceUploadFailure = uploadOutcome.failure ?? { error: 'Upload failed', reason: 'other' };
                 // Keep the selected file on this notice so a manual retry can run normal conflict checks again.
                 // A batch may have committed sibling files before this failure.
                 const retry = failure.reason === 'carrierInterrupted' && input.entries.length === 1
