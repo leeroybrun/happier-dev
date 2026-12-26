@@ -7,14 +7,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { installBundledPluginUiDeclarationsForTests, installPersonFirstUseAnswerBoundary, installPersonTransientConfirmationBoundary } from '@happier-tests/ui-action-client';
 import type { ActionId } from '@happier-dev/protocol/actions/actionIds';
-import { formatSharedSavedSecretRefV1 } from '@happier-dev/protocol/account/settings/savedSecretReferenceV1';
+import { formatSharedSavedSecretRefV1, parseSavedSecretRefV1 } from '@happier-dev/protocol/account/settings/savedSecretReferenceV1';
 import { buildBackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
-import { ExecutionRunStartResponseSchema } from '@happier-dev/protocol/execution/runs/responseSchemas';
+import { ExecutionRunGetResponseSchema, ExecutionRunStartResponseSchema } from '@happier-dev/protocol/execution/runs/responseSchemas';
 import { HomeGovernancePolicyProjectionV1Schema, HomeGovernanceProjectionV1Schema } from '@happier-dev/protocol/home/governance/projection';
 import { LaunchProfileV2Schema, SESSION_PRESET_BODY_VERSION } from '@happier-dev/protocol/profiles/v2/schema';
 import { SessionSpawnNewActionResultV1Schema } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
 import { TeamSummaryV1Schema } from '@happier-dev/protocol/teams/projections';
 import { WorkflowInvocationListResultV1Schema, WorkflowRunStartResultV1Schema, WorkflowRunWaitResultV1Schema } from '@happier-dev/protocol/workflows/actionsV1';
+import { PERSONAL_SAVED_SECRET_ACTION_OUTPUT_SCHEMAS_V1 } from '@happier-dev/protocol/account/settings/personalSavedSecretActionsV1';
 import { readAccountIdFromToken } from '../../../../apps/cli/src/cloud/decodeJwtPayload';
 import { prepareSavedSecretResourceCreateForOperation } from '../../../../apps/cli/src/settings/secrets/hydrateSavedSecretCatalog';
 import { startProjectDaemonFixture, type ProjectDaemonFixture } from '../../src/testkit/daemon/projectDaemon';
@@ -24,6 +25,11 @@ import { joinSessionStart } from '../../src/testkit/joinSessionStart';
 import { selectOwnAgentKey, SYNTHETIC_CREDENTIAL_MARKER } from '../../src/testkit/ownAgentKey';
 import { createRunDirs } from '../../src/testkit/runDir';
 import { waitFor } from '../../src/testkit/timing';
+import { bindSessionMcpAgent } from '../../src/testkit/sessionMcpAgent';
+import { createUserScopedSocketCollector } from '../../src/testkit/socketClient';
+import { createEncryptedRpcClient, createLegacyRpcClient } from '../../src/testkit/syntheticAgent/rpcClient';
+import { decryptDataKeyBase64, encryptDataKeyBase64 } from '../../src/testkit/rpcCrypto';
+import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
 
 const FEATURES = { HAPPIER_FEATURE_WORKFLOWS__ENABLED: '1', HAPPIER_FEATURE_AUTOMATIONS__ENABLED: '1' };
 const agentTarget = { kind: 'agent', identity: { pluginId: 'happier.agent.claude', localId: 'claude' } } as const;
@@ -78,7 +84,8 @@ async function startComputer(fixture: ProjectDaemonFixture, testDir: string, mod
     return { person, key, selectedKey: await selectOwnAgentKey(person, key) };
   };
   const agent = await createIsolatedFakeClaudeControlShim({ testDir: join(testDir, `agent-${mode}`),
-    captureEnvironmentKeys: OWNER_EXPORTS, logFullStdin: true, scenario: 'echo-user-text' });
+    captureEnvironmentKeys: OWNER_EXPORTS, logFullStdin: true,
+    scenario: mode === 'encrypted' ? 'echo-user-text-with-session-mcp' : 'echo-user-text' });
   const exported = Object.fromEntries(OWNER_EXPORTS.map(name => [name, `${SYNTHETIC_CREDENTIAL_MARKER}computer-${randomUUID()}`]));
   // The sign-ins of whoever runs this test must not reach the fake Agent.
   const runnerSignIns = Object.fromEntries(Object.keys(process.env).filter(name => /^(?:ANTHROPIC|CLAUDE)/u.test(name)).map(name => [name, undefined]));
@@ -202,7 +209,7 @@ describe('one message from the person who asks to the Agent and back', () => {
             const openSession = async () => {
               const started = SessionSpawnNewActionResultV1Schema.parse(await joinSessionStart({ executeAsPerson: execute }, machine.target.serverId,
                 await execute('session.spawn_new', { ...(encryptedGuest ? selectedKey : {}), executionTarget: machine.target,
-                  directory: { kind: 'path', path: machine.workspaceDir }, agentTarget, permissionMode: 'read-only',
+                  directory: { kind: 'path', path: machine.workspaceDir }, agentTarget, permissionMode: encryptedGuest ? 'default' : 'read-only',
                   approvalProfileId: null, connectedServices: { v: 2, bindingsByServiceId: {} }, terminal: { mode: 'plain' } }))
                 .then(settled => settled.ok ? settled.result : Promise.reject(new Error(`Session start refused: ${JSON.stringify(settled)}`))));
               if (started.type !== 'success') throw new Error(`Session start: ${JSON.stringify(started)}`);
@@ -302,7 +309,14 @@ describe('one message from the person who asks to the Agent and back', () => {
 
   async function verifySelectedKey(read: Call, person: Person, instructions: string, key: string) {
     const { machine, agent } = computers.encrypted;
-    const received = await waitForFakeClaudeUserText(agent.logPath, text => text.includes(instructions));
+    const received = await waitForFakeClaudeUserText(agent.logPath, text => text.includes(instructions)).catch(async cause => {
+      const current = await person.executeAsPerson(...read);
+      const record = current.ok ? ExecutionRunGetResponseSchema.safeParse(current.result) : null;
+      const run = record?.success ? record.data.run : undefined;
+      const diagnostic = current.ok ? { status: run?.status, errorCode: run?.error?.code, lifecycle: run?.lifecycle }
+        : { errorCode: current.errorCode };
+      throw new Error(`The Agent never got the message (${JSON.stringify(diagnostic)})`, { cause });
+    });
     const answer = fakeClaudeEchoResponseText(received);
     await waitFor(async () => {
       const record = JSON.stringify(await accept(person, ...read));
@@ -340,36 +354,107 @@ describe('one message from the person who asks to the Agent and back', () => {
     return { presetId: profile.id };
   }
 
-  it.each(['picked Saved Secret', 'Preset binding'] as const)("uses the guest's %s for an attached Run", async selection => {
-    const { askers, machine } = computers.encrypted;
-    const { person } = askers['another person'];
-    const sessionId = sessions.get(person);
-    expect(sessionId).toBeDefined();
-    const key = `${SYNTHETIC_CREDENTIAL_MARKER}${randomUUID()}`;
-    const selectedKey = selection === 'picked Saved Secret' ? await selectOwnAgentKey(person, key) : await saveBoundPreset(person, key, 'Attached Agent Preset');
-    const instructions = `path-message-${randomUUID()}`;
-    const { runId } = ExecutionRunStartResponseSchema.parse(await accept(person, 'execution.run.start', {
-      ...selectedKey, sessionId, intent: 'agent', backendTarget: agentTarget, instructions,
-      modelSelection: null, permissionMode: 'read_only', retentionPolicy: 'resumable', runClass: 'bounded', ioMode: 'request_response',
-    }));
-    const read: Call = ['execution.run.get', { sessionId, runId, includeStructured: true }];
-    await verifySelectedKey(read, person, instructions, key);
-    const transcript = await accept(person, 'session.transcript.get', { sessionId });
-    expect(JSON.stringify(transcript).includes(key), 'Session transcript').toBe(false);
-    const files = await readdir(machine.homeDir, { recursive: true, withFileTypes: true });
-    expect(files.filter(entry => entry.isFile() && entry.parentPath.split(/[\\/]/u).includes('review-keys'))).toEqual([]);
-    if (selection === 'picked Saved Secret') {
-      expect(await accept(person, 'execution.run.wait', { sessionId, runId, timeoutSeconds: 60 }))
+  it.each(['attached with a picked Saved Secret', 'attached with a Preset binding', 'attached without a selection', 'detached with a picked Saved Secret'] as const)(
+    'resumes the guest Run %s', async variant => {
+      const { askers, machine } = computers.encrypted;
+      const { person, key: sessionKey } = askers['another person'];
+      const attached = !variant.startsWith('detached');
+      const sessionId = attached ? sessions.get(person) : null;
+      expect(sessionId).toBeDefined();
+      const { machineId } = machine.target;
+      const target = attached ? undefined : { executionRunTargetMachineId: machineId,
+        externalActionTarget: { kind: 'machine', machineId, project: { machineId, directory: machine.workspaceDir } } } as const;
+      const inherits = variant === 'attached without a selection';
+      const key = inherits ? sessionKey : `${SYNTHETIC_CREDENTIAL_MARKER}${randomUUID()}`;
+      const selectedKey = inherits ? {} : variant === 'attached with a Preset binding'
+        ? await saveBoundPreset(person, key, 'Attached Agent Preset') : await selectOwnAgentKey(person, key);
+      const instructions = `path-message-${randomUUID()}`;
+      const { runId } = ExecutionRunStartResponseSchema.parse(await accept(person, 'execution.run.start', {
+        ...selectedKey, sessionId, ...(!attached ? { cwd: machine.workspaceDir } : {}),
+        intent: 'agent', backendTarget: agentTarget, instructions, ...(!inherits ? { modelSelection: null } : {}),
+        permissionMode: 'read_only', retentionPolicy: 'resumable', runClass: 'bounded', ioMode: 'request_response',
+      }, target));
+      const read: Call = ['execution.run.get', { sessionId, runId, includeStructured: true }, target];
+      await verifySelectedKey(read, person, instructions, key);
+      if (attached) {
+        const transcript = await accept(person, 'session.transcript.get', { sessionId });
+        expect(JSON.stringify(transcript).includes(key), 'Session transcript').toBe(false);
+      }
+      const files = await readdir(machine.homeDir, { recursive: true, withFileTypes: true });
+      expect(files.filter(entry => entry.isFile() && entry.parentPath.split(/[\\/]/u).includes('review-keys'))).toEqual([]);
+      expect(await accept(person, 'execution.run.wait', { sessionId, runId, timeoutSeconds: 60 }, target))
         .toMatchObject({ ok: true, status: 'succeeded' });
+      await waitFor(async () => {
+        const { run } = ExecutionRunGetResponseSchema.parse(await accept(person, ...read));
+        expect({ lifecycle: run.lifecycle?.state, retention: run.retentionPolicy, handle: run.resumeHandle?.kind })
+          .toEqual({ lifecycle: 'recoverable_with_input', retention: 'resumable', handle: 'provider_session.v1' });
+        return true;
+      }, { timeoutMs: 20_000, context: 'the finished Run becomes ready for Resume' });
+      if (variant === 'attached with a picked Saved Secret' && sessionId) {
+        const { selectedSecret, selectedUsesDataKeyVariant } = await person.readSessionCrypto(sessionId);
+        if (!selectedSecret) throw new Error('The guest cannot open their Session');
+        const socket = createUserScopedSocketCollector(fixture.server.baseUrl, person.auth.token);
+        socket.connect();
+        try {
+          await waitFor(() => socket.isConnected(), { timeoutMs: 20_000 });
+          const rpc = selectedUsesDataKeyVariant ? createEncryptedRpcClient(socket, {
+            encryptRaw: async value => encryptDataKeyBase64(value, selectedSecret),
+            decryptRaw: async value => decryptDataKeyBase64(value, selectedSecret),
+          }, 'session') : createLegacyRpcClient(socket, selectedSecret, 'session');
+          const refusal = await rpc.call(`${sessionId}:${SESSION_RPC_METHODS.EXECUTION_RUN_SEND}`, {
+            sessionId, runId, message: 'Continue from an older page', delivery: 'prompt', resume: true, localInputId: randomUUID(),
+          });
+          expect(refusal).toMatchObject({ ok: true, result: { ok: false, errorCode: 'saved_secret_unavailable',
+            error: "The saved secret for 'ANTHROPIC_API_KEY' is unavailable." } });
+        } finally {
+          socket.disconnect();
+        }
+        await person.withPersonActionClient(async (execute, compose) => {
+          const agent = await bindSessionMcpAgent({ sessionId, executeAsPerson: execute,
+            logPath: computers.encrypted.agent.logPath, alreadyWarmed: true });
+          const refusal = await agent.execute('execution.run.send', {
+            sessionId, runId, message: 'Continue from an Agent', delivery: 'prompt', resume: true, localInputId: randomUUID(),
+          }, async message => {
+            await compose(sessionId, message);
+          });
+          expect(refusal).toMatchObject({ ok: false, errorCode: 'saved_secret_unavailable',
+            error: "The saved secret for 'ANTHROPIC_API_KEY' is unavailable." });
+        });
+      }
+      let resumeKey = key;
+      let rotatedSecret: { secretId: string; updatedAt: number } | undefined;
+      if ('secretReferenceOverlay' in selectedKey && selectedKey.secretReferenceOverlay) {
+        const binding = selectedKey.secretReferenceOverlay.bindings.ANTHROPIC_API_KEY;
+        if (!binding) throw new Error('Picked Saved Secret is absent');
+        const parsed = parseSavedSecretRefV1(binding.ref);
+        if (parsed.kind !== 'shared_resource') throw new Error('Picked Saved Secret has no resource');
+        resumeKey = `${SYNTHETIC_CREDENTIAL_MARKER}${randomUUID()}`;
+        rotatedSecret = PERSONAL_SAVED_SECRET_ACTION_OUTPUT_SCHEMAS_V1['secrets.update'].parse(await accept(person, 'secrets.update', {
+          secretId: parsed.resourceId, expectedUpdatedAt: binding.revision, value: resumeKey, storage: 'encrypted',
+        }));
+      }
       const second = `path-message-${randomUUID()}`;
-      // Resuming still needs the guest's admitted Run settings.
-      expect(await person.executeAsPerson('execution.run.send', { sessionId, runId, message: second,
-        delivery: 'prompt', resume: true, localInputId: randomUUID() }))
-        .toMatchObject({ ok: false, errorCode: 'requester_admitted_facts_unavailable' });
-      expect((await readFakeClaudeLogEvents(computers.encrypted.agent.logPath)).some(event =>
-        event.type === 'sdk_stdin' && String(event.userText).includes(second))).toBe(false);
-    }
-  });
+      await accept(person, 'execution.run.send', { sessionId, runId, message: second,
+        delivery: 'prompt', resume: true, localInputId: randomUUID() }, target);
+      await verifySelectedKey(read, person, second, resumeKey);
+      if (attached) {
+        const transcript = JSON.stringify(await accept(person, 'session.transcript.get', { sessionId }));
+        expect(transcript.includes(resumeKey), 'Session transcript').toBe(false);
+      }
+      if (attached && rotatedSecret) {
+        expect(await accept(person, 'execution.run.wait', { sessionId, runId, timeoutSeconds: 60 }))
+          .toMatchObject({ ok: true, status: 'succeeded' });
+        await accept(person, 'secrets.delete', { secretId: rotatedSecret.secretId, expectedUpdatedAt: rotatedSecret.updatedAt });
+        const refusal = await person.executeAsPerson('execution.run.send', {
+          sessionId, runId, message: 'Continue after deletion', delivery: 'prompt', resume: true, localInputId: randomUUID(),
+        });
+        expect(refusal).toMatchObject({ ok: false, errorCode: 'saved_secret_unavailable',
+          error: "The saved secret for 'ANTHROPIC_API_KEY' is unavailable." });
+      }
+      const remaining = await readdir(machine.homeDir, { recursive: true, withFileTypes: true });
+      expect(remaining.filter(entry => entry.isFile() && entry.parentPath.split(/[\\/]/u).includes('review-keys'))).toEqual([]);
+    },
+  );
 
   it("uses the guest's selected Saved Secret for a Workflow Role's Run", async () => {
     const { askers, machine } = computers.encrypted;

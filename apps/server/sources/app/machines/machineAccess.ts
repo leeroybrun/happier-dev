@@ -1399,7 +1399,10 @@ async function machineAdmissionFromFactsWithRoleInTx(tx: Tx, row: MachineAdmissi
     const declaredAdmission = operationAction?.success === true
         ? getActionSpec(operationAction.data).originalExecution?.machineAdmission : undefined;
     if (declaredAdmission === 'custodian_only' && !access.owned) return { kind: 'denied', code: 'custodian_only' };
-    const requesterActionIngress = declaredAdmission === 'requester_own_work'
+    const start = input.requesterStart;
+    const backgroundRun = start?.kind === 'background_run' && input.actionId !== undefined
+        && isBackgroundRunRequestV1(input.actionId) && method === undefined && input.operationRpcMethod === undefined;
+    const requesterActionIngress = declaredAdmission === 'requester_own_work' || backgroundRun
         || !method && (declaredAdmission === 'requester_use' || declaredAdmission === 'requester_manage'
             || input.externalSessionCloud === true || input.notificationChannelOptions === true);
     if (!method && declaredAdmission === 'requester_manage') requiredRole = 'manage';
@@ -1443,7 +1446,6 @@ async function machineAdmissionFromFactsWithRoleInTx(tx: Tx, row: MachineAdmissi
         || [operationActionId, custodyMethodActionId].some(actionId => actionId !== undefined
             && readsAccountContentOnMachineV1(actionId))
         || custodyMethod !== undefined && isRequesterCustodyMachineRpcMethodV1(custodyMethod);
-    const start = input.requesterStart;
     const directSessionStart = start?.kind === 'session' && isScopedSessionStartActionIdV1(input.actionId) && custodyMethod === undefined;
     const ownRestrictedStart = access.owned && row.accessClass === 'restricted' && directSessionStart;
     const madeForOneRun = ownRestrictedStart && (await readMachineIdsMadeForOneRunInTx(tx, [row.id])).has(row.id);
@@ -1459,11 +1461,10 @@ async function machineAdmissionFromFactsWithRoleInTx(tx: Tx, row: MachineAdmissi
     const startsWithoutSignIn = start?.kind === 'session' && (start.signIn === 'api_token' || start.startsWithoutSignIn === true);
     const accountSessionStart = start?.kind === 'session' && start.signIn === 'account' || startsWithoutSignIn;
     if ((!access.owned || ownRestrictedStart && accountSessionStart)
-        && !signedStart && (requesterCustody || accountSessionStart)) {
+        && !signedStart && (requesterCustody || accountSessionStart || backgroundRun)) {
         const placedSessionStart = accountSessionStart && directSessionStart;
         const reviewedWorkflow = start?.kind === 'workflow_review' && start.custodianAccountId === row.accountId
             && input.actionId === WORKFLOW_RUN_START_ACTION_ID_V1;
-        const backgroundRun = start?.kind === 'background_run' && input.actionId !== undefined && isBackgroundRunRequestV1(input.actionId) && custodyMethod === undefined;
         if (placedSessionStart || reviewedWorkflow || backgroundRun) {
             const effectiveAccessClass = await resolveEffectiveMachineAccessClassInTx(tx, {
                 machineId: row.id, actorAccountId: input.actorAccountId,

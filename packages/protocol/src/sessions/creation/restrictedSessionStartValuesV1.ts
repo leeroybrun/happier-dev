@@ -129,7 +129,8 @@ function readPresetStartLiterals(literals: readonly ProfileEnvironmentVariable[]
 /** A remote Run opens the same explicit and Preset choices as a Session before sending the sealed start. */
 export async function prepareRestrictedRunStartEnvironmentV1(input: StartEnvironmentInput,
   profile: PreparedLaunchProfile | undefined,
-  read: (binding: SavedSecretReferenceV1) => Promise<{ value: string } | { reason: StartSecretRefusal }>) {
+  read: (binding: SavedSecretReferenceV1) => Promise<{ value: string } | { reason: StartSecretRefusal }>,
+  expectedSources?: Readonly<Record<string, string | null>>) {
   const selected = selectExplicitStartSecrets(input);
   if (!selected.ok) return selected;
   const { bindings } = selected;
@@ -140,6 +141,17 @@ export async function prepareRestrictedRunStartEnvironmentV1(input: StartEnviron
   });
   if (refusal) return refusal;
   const values = new Map(Object.entries(readPresetStartLiterals(profile?.literals ?? [], input, name => bindings.has(name))));
+  const sources = Object.fromEntries<string | null>([
+    ...[...values.keys()].map(name => [name, null] as const),
+    ...[...bindings].map(([name, { ref }]) => [name, ref] as const),
+  ]);
+  if (expectedSources) {
+    for (const name of new Set([...Object.keys(expectedSources), ...Object.keys(sources)])) {
+      if (!Object.hasOwn(sources, name) || !Object.hasOwn(expectedSources, name) || sources[name] !== expectedSources[name]) {
+        return refuseSavedSecret(name, 'unavailable');
+      }
+    }
+  }
   const opened = new Map<string, Awaited<ReturnType<typeof read>>>();
   for (const [name, binding] of bindings) {
     const key = JSON.stringify([binding.ref, binding.revision]);
@@ -148,7 +160,7 @@ export async function prepareRestrictedRunStartEnvironmentV1(input: StartEnviron
     if ('reason' in secret) return refuseSavedSecret(name, secret.reason);
     values.set(name, secret.value);
   }
-  return { ok: true as const, environment: Object.fromEntries(values) };
+  return { ok: true as const, environment: Object.fromEntries(values), sources };
 }
 
 /**
@@ -224,7 +236,7 @@ function refuse(errorCode: string, error: string, details: Readonly<Record<strin
   return { ok: false, errorCode, error, effectAttempted: false, details };
 }
 
-function refuseSavedSecret(name: string, reason: 'not_shareable' | 'belongs_to_somebody_else' | 'unavailable' | 'linked_to_vault' | 'conflict' | 'missing'): ActionExecuteFailure {
+export function refuseSavedSecret(name: string, reason: 'not_shareable' | 'belongs_to_somebody_else' | 'unavailable' | 'linked_to_vault' | 'conflict' | 'missing'): ActionExecuteFailure {
   const errors = {
     not_shareable: `The saved secret for '${name}' can't be sent to that Machine. Save it again in Saved Secrets, then select it.`,
     belongs_to_somebody_else: `The saved secret for '${name}' belongs to somebody else and can't be sent to another person's computer. Use one of your own.`,

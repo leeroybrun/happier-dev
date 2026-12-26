@@ -1,7 +1,8 @@
 import { isReviewRunStartActionIdV1, REVIEW_NEW_ROUND_ACTION_ID_V1, SIDE_QUESTION_PROMOTE_ACTION_ID } from '@happier-dev/protocol/actions/actionIds';
 import { bringsPersonSignInToFullMachineV1 } from '@happier-dev/protocol/actions/actionSpecs';
+import { isPresentUserHostInvocation } from '@happier-dev/protocol/actions/invocationAuthority';
 import { describeExecutionRunTransportNextStep, startsSessionRunOnPersonsAccountV1 } from '@happier-dev/protocol/execution/runs/runPrimitives';
-import { ExecutionRunGetRequestSchema, withExecutionRunStartFailureDetails } from '@happier-dev/protocol/execution/runs/responseSchemas';
+import { ExecutionRunGetRequestSchema, ExecutionRunGetResponseSchema, withExecutionRunStartFailureDetails, type ExecutionRunGetResponse } from '@happier-dev/protocol/execution/runs/responseSchemas';
 import { ActionExecuteFailureSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { normalizeActionExecutorThrownError } from '@happier-dev/protocol/actions/executor/resultProjection';
 import type { ActionExecutorDeps } from '@happier-dev/protocol/actions/executor/types';
@@ -152,16 +153,18 @@ export function createUiExecutionRunActionDeps(
         ...(account ? { account, scope: account.accountLifetime.scope, context: { ...opts,
             serverId: opts.serverId ?? undefined, callerPermissionMode: opts.effectiveCallerPermissionMode } } : {}),
     });
-    const requesterAction = account ? createUiAccountActionTransport({ account, resolveFallbackMachineId: () => null,
+    const createRequesterAction = (runResumeReceipt?: ExecutionRunGetResponse['startEnvironmentReceipt']) =>
+        account ? createUiAccountActionTransport({ account, resolveFallbackMachineId: () => null,
         transport: async request => await executeOriginalAccountMachineAction({ account, actionId: request.actionId,
             machineId: request.machineId, machineTarget: request.target, input: request.payload,
             requestId: request.requestId, authority: request.invocation.authority, invocation: request.invocation,
             ...(request.reviewDiscussionId ? { reviewDiscussionId: request.reviewDiscussionId } : {}),
+            ...(runResumeReceipt ? { runResumeReceipt } : {}),
             ...(request.onTransportIssued ? { onTransportIssued: request.onTransportIssued } : {}),
             ...(request.signal ? { signal: request.signal } : {}) }),
     }) : null;
     /** Only this road can carry the Discussion's key to somebody else's computer, whose Session holds no Account key. */
-    const bringsReviewKey = async (sessionId: string, opts: NonNullable<ExecutionRunOptions>) => {
+    const bringsReviewKey = async (sessionId: string | null, opts: NonNullable<ExecutionRunOptions>) => {
         const machineId = account && resolveExactExecutionRunMachineId(sessionId, opts);
         return Boolean(account && machineId && isUiAccountActionForeignMachine(account, machineId)
             && await account.resolveAccountMode(opts.signal) === 'e2ee');
@@ -180,7 +183,9 @@ export function createUiExecutionRunActionDeps(
         actionId: 'execution.run.start' | 'execution.run.send' | 'execution.run.ensure' | 'execution.run.stop' | 'execution.run.action',
         input: unknown,
         opts: NonNullable<ExecutionRunOptions>,
+        runResumeReceipt?: ExecutionRunGetResponse['startEnvironmentReceipt'],
     ) => {
+        const requesterAction = createRequesterAction(runResumeReceipt);
         const refuse = (code: string) => actionId === 'execution.run.start'
             ? { ...executionRunFailure(code), details: withExecutionRunStartFailureDetails(undefined, 'noRunCreated') }
             : executionRunFailure(code);
@@ -269,9 +274,20 @@ export function createUiExecutionRunActionDeps(
         executionRunGet: (sessionId, request, options) => withRunRequestSignal(options, async opts => sessionId === null
             ? await callDetachedExecutionRunRpc(SESSION_RPC_METHODS.EXECUTION_RUN_GET, request, opts)
             : await sessionExecutionRunGet(sessionId, request, readOptions(opts))),
-        detachedExecutionRunSend: (sessionId, request, options) => withRunRequestSignal(options, async opts => sessionId === null
-            ? await requesterRunAction('execution.run.send', { ...request, sessionId }, opts)
-            : await sessionExecutionRunSend(sessionId, request, { serverId: opts.serverId, scope, signal: opts.signal })),
+        detachedExecutionRunSend: (sessionId, request, options) => withRunRequestSignal(options, async opts => {
+            if (request.resume === true && opts.workDepth === undefined && isPresentUserHostInvocation(opts)
+                && await bringsReviewKey(sessionId, opts)) {
+                const read = { runId: request.runId, includeLatestToolResult: false };
+                const result = sessionId === null
+                    ? await callDetachedExecutionRunRpc(SESSION_RPC_METHODS.EXECUTION_RUN_GET, read, opts)
+                    : await sessionExecutionRunGet(sessionId, read, readOptions(opts));
+                const receipt = ExecutionRunGetResponseSchema.safeParse(result).data?.startEnvironmentReceipt;
+                if (receipt) return await requesterRunAction('execution.run.send', { ...request, sessionId }, opts, receipt);
+            }
+            return sessionId === null
+                ? await requesterRunAction('execution.run.send', { ...request, sessionId }, opts)
+                : await sessionExecutionRunSend(sessionId, request, { serverId: opts.serverId, scope, signal: opts.signal });
+        }),
         executionRunStop: (sessionId, request, options) => withRunRequestSignal(options, async opts => request.sideQuestion === true
             ? await requesterRunAction('execution.run.stop', { ...request, sessionId }, opts)
             : sessionId === null

@@ -163,9 +163,10 @@ export const REVIEW_SETTLE_ROUND_ACTION_ID_V1 = 'review.settle_round' as const;
 export function isReviewNewRoundRunActionV1(actionId: string, runActionId: unknown): boolean {
   return actionId === 'execution.run.action' && runActionId === REVIEW_NEW_ROUND_ACTION_ID_V1;
 }
-/** The requests that start a background Run's work: the Run itself, or a new round of its Review. */
+/** These requests can start or continue work in a background Run. */
 export function isBackgroundRunRequestV1(actionId: string): boolean {
-  return actionId === EXECUTION_RUN_START_ACTION_ID_V1 || actionId === REVIEW_NEW_ROUND_ACTION_ID_V1;
+  return actionId === EXECUTION_RUN_START_ACTION_ID_V1 || actionId === REVIEW_NEW_ROUND_ACTION_ID_V1
+    || actionId === EXECUTION_RUN_SEND_ACTION_ID_V1;
 }
 /** Generic Run triage moves named Review comments through the hosting Account's comment port. */
 export function isReviewTriageRunActionV1(actionId: string, runActionId: unknown): boolean {

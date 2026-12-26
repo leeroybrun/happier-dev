@@ -498,6 +498,7 @@ export const ExecutionRunQuestionOfferSchema = lazyZodSchema(() => z.strictObjec
 
 export const ExecutionRunGetResponseSchema: z.ZodMiniObject<{
     run: typeof ExecutionRunPublicStateSchema;
+    startEnvironmentReceipt: z.ZodMiniOptional<ReturnType<typeof z.base64>>;
     latestToolResult: z.ZodMiniOptional<z.ZodMiniUnknown>;
     structuredMeta: z.ZodMiniOptional<z.ZodMiniObject<{
         kind: z.ZodMiniString<string>;
@@ -508,6 +509,7 @@ export const ExecutionRunGetResponseSchema: z.ZodMiniObject<{
     usage: z.ZodMiniOptional<typeof ExecutionRunUsageV1Schema>;
 }, z.core.$loose> = lazyZodSchema(() => z.looseObject({
   run: ExecutionRunPublicStateSchema,
+  startEnvironmentReceipt: z.optional(z.base64()),
   latestToolResult: z.optional(z.unknown()),
   structuredMeta: z.optional(z.looseObject({ kind: z.string(), payload: z.unknown() })),
   reviewFindings: z.optional(ReviewFindingsV2Schema),

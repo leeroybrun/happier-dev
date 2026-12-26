@@ -60,6 +60,7 @@ import { buildQualifiedPluginContributionKey } from '@happier-dev/protocol/plugi
 import { sameQualifiedConnectedAccountRef } from '@happier-dev/protocol/connect/qualified-connected-account-persistence';
 import { readActionCompletionRunObservationV1, isActionCompletionRunObservationPendingV1 } from '@happier-dev/protocol/actions/actionCompletion';
 import { listSecretReferenceOverlayV1BindingNames } from '@happier-dev/protocol/profiles/secretReferenceOverlayV1';
+import { refuseSavedSecret } from '@happier-dev/protocol/sessions/creation/restrictedSessionStartValuesV1';
 import { selectRunStartEnvironmentV1, type RunStartEnvironmentV1 } from '@happier-dev/protocol/workflows/workflowRunSignInsV1';
 import { EXECUTION_RUN_START_ACTION_ID_V1, REVIEW_NEW_ROUND_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { readWorkflowRunLaunchProfileV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
@@ -546,6 +547,7 @@ type ExecutionRunTurnInput = Readonly<{
   permissionRequestStore?: ExecutionRunPermissionRequestStore;
   workflowObservationSink?: ExecutionRunWorkflowObservationSink;
   admittedRun?: ExecutionRunState;
+  startEnvironment?: RunStartEnvironmentV1;
   projectLaunchContext?: ExecutionRunRuntimeCreateOptions['projectLaunchContext'];
   /** Session Pending custody, installed before the recovered bounded turn can emit output. */
   pendingInput?: Readonly<{
@@ -1763,7 +1765,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
     const resolved = await resolver(backendTarget, runnerAgentTarget
       ?? (run ? resolveExecutionRunResumeBackendOptions({ run }).runnerAgentTarget : undefined),
       nativeRequester === undefined ? run?.nativeRequester : nativeRequester,
-      pickedSecrets ? listSecretReferenceOverlayV1BindingNames(pickedSecrets) : undefined);
+      pickedSecrets ? listSecretReferenceOverlayV1BindingNames(pickedSecrets) : run?.launch?.startEnvironment?.names);
     if (!isExecutionRunProfileCatalogResolution(resolved)) {
       throw executionRunContributionSnapshotUnavailable();
     }
@@ -2484,6 +2486,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
     providerLaunch?: ExecutionRunProviderLaunchServices;
     projectLaunchContext?: ExecutionRunRuntimeCreateOptions['projectLaunchContext'];
     resolveAccountSettingsSnapshot?: ExecutionRunRuntimeCreateOptions['resolveAccountSettingsSnapshot'];
+    startEnvironment?: RunStartEnvironmentV1;
     runId?: string;
     controllerOccurrenceId?: string;
     backendId: string;
@@ -2501,6 +2504,13 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
   }>): ExecutionRunHostRuntime {
     const run = opts.runId ? this.runs.get(opts.runId) ?? null : null;
     const resumeOptions = resolveExecutionRunResumeBackendOptions({ run });
+    const environment = opts.startEnvironment;
+    const requiredName = run?.launch?.startEnvironment?.names.find(name =>
+      !environment || !Object.hasOwn(environment.values, name));
+    if (requiredName) {
+      const failure = refuseSavedSecret(requiredName, 'unavailable');
+      throw Object.assign(createExecutionRunCodedError(failure.errorCode, failure.error), { details: failure.details });
+    }
     const observeProjectPlacement = <T extends ExecutionRunProjectLaunchContext>(captured: T): T => {
       const prepareNativeOperation = captured.prepareNativeOperation;
       return prepareNativeOperation && run ? {
@@ -2568,6 +2578,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
       ...(resumeOptions.connectedServices !== undefined
         ? { connectedServices: resumeOptions.connectedServices }
         : {}),
+      ...(environment ? { secretReferenceEnvironment: environment.values, broughtPreset: environment.launchProfile } : {}),
       start: { ...resumeOptions.start, ...opts.start },
     });
     const launch = opts.projectLaunchContext;
@@ -3897,6 +3908,9 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
         },
         params: preparedParams,
         broughtPreset,
+        ...(!workflow && broughtEnvironment && Object.keys(broughtEnvironment.values).length > 0
+          ? { startEnvironment: { ...(broughtEnvironment.receipt ? { receipt: broughtEnvironment.receipt } : {}),
+              names: Object.keys(broughtEnvironment.values) } } : {}),
         resolveSideQuestionNativeFork: (current, parent, callbacks) => {
           if (parent?.status !== 'applied' || !current.sessionId) return;
           const metadata = this.sessionInteractionHost?.session.getMetadataSnapshot();
@@ -4292,6 +4306,9 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
       // With none, the Agent could ask nobody and its first question would stop the turn.
       params = { ...params, causalPermissionAuthority: readExecutionRunWorkAuthority(run, undefined) };
     }
+    const receipt = run.launch?.startEnvironment?.receipt;
+    const startEnvironment = params.resume === true && receipt && params.startEnvironment?.receipt === receipt
+      ? params.startEnvironment : undefined;
     const incumbent = this.controllers.get(runId);
     if (incumbent?.kind === 'backend' && incumbent.delegatedTurn) {
       return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
@@ -4328,6 +4345,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
           inputFollowsResume: true,
           boundedTurnFollows: true,
           admittedRun: run,
+          ...(startEnvironment ? { startEnvironment } : {}),
           resolveAccountSettingsSnapshot: accountSnapshotResolver,
           ...(params.projectLaunchContext ? { projectLaunchContext: params.projectLaunchContext } : {}),
           ...(params.causalPermissionAuthority
@@ -4457,6 +4475,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
         resolution,
         (opts) => this.createResumeExecutionRunRuntime({ ...opts,
           resolveAccountSettingsSnapshot: accountSnapshotResolver,
+          ...(startEnvironment ? { startEnvironment } : {}),
           ...(params.projectLaunchContext ? { projectLaunchContext: params.projectLaunchContext } : {}) }),
       );
       try {
@@ -4652,6 +4671,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
       inputFollowsResume?: boolean;
       /** The resumed one-shot Run's own loop connects the Session's queue. */
       boundedTurnFollows?: true;
+      startEnvironment?: RunStartEnvironmentV1;
       /** The waiting message whose refusal opens this Run again. */
       reopenedForInput?: string;
       admittedRun?: ExecutionRunState;
@@ -4687,6 +4707,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
       resolution,
       (opts) => this.createResumeExecutionRunRuntime({ ...opts,
         resolveAccountSettingsSnapshot: accountSnapshotResolver,
+        ...(params.startEnvironment ? { startEnvironment: params.startEnvironment } : {}),
         ...(params.projectLaunchContext ? { projectLaunchContext: params.projectLaunchContext } : {}) }),
     );
     try {

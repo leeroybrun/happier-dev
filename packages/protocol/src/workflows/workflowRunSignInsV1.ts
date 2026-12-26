@@ -44,7 +44,7 @@ export const RunProviderKeyV1Schema = lazyZodSchema(() => z.strictObject({
 }));
 export type RunProviderKeyV1 = z.infer<typeof RunProviderKeyV1Schema>;
 
-const RunStartEnvironmentSelectorV1Schema = lazyZodSchema(() => z.strictObject({
+export const RunStartEnvironmentSelectorV1Schema = lazyZodSchema(() => z.strictObject({
   profileId: z.optional(z.string()),
   secretReferenceOverlay: z.optional(SecretReferenceOverlayV1Schema),
   environmentVariableNames: z.optional(z.array(z.string())),
@@ -53,6 +53,8 @@ const RunStartEnvironmentSelectorV1Schema = lazyZodSchema(() => z.strictObject({
 export const RunStartEnvironmentV1Schema = lazyZodSchema(() => z.strictObject({
   selection: RunStartEnvironmentSelectorV1Schema,
   values: z.record(z.string(), z.string()),
+  /** The Account's receipt for this Run's own start environment. */
+  receipt: z.optional(z.base64()),
   /** A person’s Run needs the Preset body too. Workflow steps already have it in their birth. */
   launchProfile: z.optional(RestrictedStartLaunchProfileV1Schema),
 }));

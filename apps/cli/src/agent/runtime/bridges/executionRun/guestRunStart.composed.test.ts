@@ -119,7 +119,8 @@ it('starts the guest\'s Review and other Runs on somebody else\'s computer, and 
   } });
 });
 
-it('reopens the guest’s kept Run in their own Session after restarting the daemon', async () => {
+it.each(['own Preset', 'older brought environment'] as const)(
+  'reopens the guest’s kept Run in their own Session after restarting the daemon (%s)', async launch => {
   await runRequesterAttributionCase('protected child', true, {
     computerOwnerAccountId,
     agentNativeHome: true,
@@ -137,6 +138,7 @@ it('reopens the guest’s kept Run in their own Session after restarting the dae
       const native = createNativeSessionBoundary();
       fixture.nativeOpen.mockImplementation(native.open);
       // The registry holds only the durable admission and the Agent's checkpoint.
+      const previousSelection = { profileId: 'guest-preset' };
       await retainExecutionRunState({
         runId, callId: 'guest-kept-call', sidechainId: 'guest-kept-sidechain', sessionId: fixture.session.sessionId,
         depth: 0, intent: 'delegate', backendId: agentId, backendTarget, instructions: 'Continue the work.',
@@ -145,7 +147,8 @@ it('reopens the guest’s kept Run in their own Session after restarting the dae
         admittedAccountId: guest.accountId,
         nativeRequester: { kind: 'isolated', separationRequired: true, requester: guest },
         launch: { cwd: join(fixture.directory, 'child-workspace'), connectedServicesSelection: null,
-          capabilitySelection: SessionCapabilitySelectionV1Schema.parse({ skills: { forceIncludeSkillIds: ['skill-child'] } }) },
+          capabilitySelection: SessionCapabilitySelectionV1Schema.parse({ skills: { forceIncludeSkillIds: ['skill-child'] } }),
+          ...(launch === 'older brought environment' ? { startEnvironment: { names: ['PRESET_CHOICE'], selection: previousSelection } } : {}) },
         resumeHandle: { kind: 'provider_session.v1', backendTarget: readBackendTargetRefV2(backendTarget),
           providerSessionId: 'registry-native-session' },
       });
@@ -154,6 +157,12 @@ it('reopens the guest’s kept Run in their own Session after restarting the dae
       const invoke = (rpcMethod: string, extra = {}) => fixture.rpc.invokeLocal(
         rpcMethod, { runId, ...extra }, { verifiedPeerAuthority: 'present_user' });
       const resumed = await invoke(SESSION_RPC_METHODS.EXECUTION_RUN_ENSURE, { resume: true });
+      if (launch === 'older brought environment') {
+        expect(resumed).toMatchObject({ ok: false, errorCode: 'saved_secret_unavailable',
+          error: "The saved secret for 'PRESET_CHOICE' is unavailable." });
+        expect(native.opens).toHaveLength(0);
+        return;
+      }
       expect(resumed, JSON.stringify(resumed)).toMatchObject({ ok: true });
       await native.waitForOpens(1);
       expect(native.opens[0]).toMatchObject({ kind: 'resume', providerSessionId: 'registry-native-session' });

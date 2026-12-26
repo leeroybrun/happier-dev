@@ -816,7 +816,7 @@ export async function getExecutionRun(
 }
 
 export async function sendExecutionRunMessage(
-    params: ExecutionRunTurnRpcContext & Readonly<{ request: unknown }>,
+    params: ExecutionRunStartRpcContext & Readonly<{ request: unknown }>,
 ): Promise<ExecutionRunServiceResult<unknown>> {
     if (params.request && typeof params.request === 'object'
         && 'sessionId' in params.request && params.request.sessionId === params.sessionId

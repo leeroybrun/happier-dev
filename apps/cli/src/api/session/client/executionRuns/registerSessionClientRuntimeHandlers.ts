@@ -130,7 +130,7 @@ import { isProtectedSessionContributorRun } from '@/agent/runtime/bridges/execut
 import type { ApiSessionClient } from '@/api/session/sessionClient';
 import type { ExecutionRunHostBridgeContract, ExecutionRunHostDisposeReason } from '@/agent/runtime/bridges/executionRun/executionRunBridgeContract';
 import { readAccountIdFromToken } from '@/cloud/decodeJwtPayload';
-import { readAdmittedActionRequesterAccountId, RequesterWorkAttributionV1Schema, withoutSessionOwnerReceipt } from '@/daemon/lifecycle/requesterWorkAttribution';
+import { carriesNonLocalRequesterAuthority, readAdmittedActionRequesterAccountId, RequesterWorkAttributionV1Schema, withoutSessionOwnerReceipt } from '@/daemon/lifecycle/requesterWorkAttribution';
 import { readRequesterAccountActionContext } from '@/daemon/sessionEncryption/requesterAccountActionContext';
 import { projectProtectedSessionRunSettings } from '@/agent/runtime/lifecycle/sessionHostRequesterSettings';
 import { findSessionMarkerTrackingKey, hashProcessCommand, readSessionMarker } from '@/daemon/sessionRegistry';
@@ -502,7 +502,12 @@ export function registerSessionClientRuntimeHandlers(
     const readProtectedRunSettings: ExecutionRunRpcHandlerContext['readProtectedRunSettings'] =
         protectedRequesterLaunch ? async (context) => {
             const signal = context?.signal;
-            const requesterAccountId = readAdmittedActionRequesterAccountId(withoutSessionOwnerReceipt(params.sessionId, context));
+            const caller = withoutSessionOwnerReceipt(params.sessionId, context);
+            const requesterAccountId = readAdmittedActionRequesterAccountId(caller)
+                ?? (caller !== context && context?.authority === 'present_user' && !context.agentAuthoredContent
+                    && !context.actionRequestAttributionV1 && !carriesNonLocalRequesterAuthority(caller)
+                    && (!context.actionCaller || context.actionCaller.kind === 'host')
+                    ? protectedRequesterLaunch.projection.accountId : undefined);
             if (isProtectedSessionContributor(requesterAccountId)) {
                 const authorization = context?.externalActionExecutionAuthorization ?? context?.callerInputAuthorization;
                 const requester = readRequesterAccountActionContext(authorization);

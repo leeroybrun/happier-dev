@@ -283,10 +283,15 @@ function isAdmittedAutomationPermissionLocalContext(
     && (callerKind === 'workflowRun' || callerKind === 'automationRun');
 }
 
-/** A new round of a Review starts its reviewer again. */
-function isAdmittedRunStart(method: string, request: unknown, localActionContext: LocalSessionRpcActionContext | undefined): boolean {
-  return Boolean(localActionContext) && (method === SESSION_RPC_METHODS.EXECUTION_RUN_START
-    || method === SESSION_RPC_METHODS.EXECUTION_RUN_ACTION && isReviewNewRoundRunActionV1('execution.run.action', readRecord(request).actionId));
+/** These requests can launch the Run's Agent inside the guest's own Session. */
+function isAdmittedRunLaunch(method: string, request: unknown, localActionContext: LocalSessionRpcActionContext | undefined): boolean {
+  return localActionContext !== undefined && (method === SESSION_RPC_METHODS.EXECUTION_RUN_START
+    || method === SESSION_RPC_METHODS.EXECUTION_RUN_ACTION && isReviewNewRoundRunActionV1('execution.run.action', readRecord(request).actionId)
+    || method === SESSION_RPC_METHODS.EXECUTION_RUN_SEND && readRecord(request).resume === true
+      && localActionContext.bypassApprovals === true && localActionContext.surface === 'ui'
+      && localActionContext.authority === 'present_user' && localActionContext.actionRequestId !== undefined
+      && !localActionContext.actionRequestAttributionV1
+      && (!localActionContext.actionCaller || localActionContext.actionCaller.kind === 'host'));
 }
 
 /** Admit one local packet into the exact shape the server forwards to a Session for its own Account. */
@@ -307,7 +312,7 @@ function admitLocalPacket(current: Ingress, body: unknown): Readonly<{ registere
   const sessionId = separator > 0 ? method.slice(0, separator) : '';
   const registered = current.targets.get(sessionId);
   const unscopedMethod = method.slice(separator + 1);
-  if (!registered || !registered.rpcCalls && !(registered.admittedStarts && isAdmittedRunStart(unscopedMethod, fields.params, localActionContext))) {
+  if (!registered || !registered.rpcCalls && !(registered.admittedStarts && isAdmittedRunLaunch(unscopedMethod, fields.params, localActionContext))) {
     return { status: 404, error: 'Session is not hosted on this local channel', errorCode: 'local_session_unavailable' };
   }
   const authorization = isAdmittedAutomationPermissionLocalContext(unscopedMethod, localActionContext)
@@ -916,7 +921,7 @@ export function resolveLocalSessionRpcRoute(input: Readonly<{
   const credentialKind = readCredentialKind(input.token);
   if (!credentialKind || !LOCAL_ROUTE_CREDENTIAL_KINDS.has(credentialKind)) return null;
   const descriptor = readDescriptor(input.sessionId);
-  if (!descriptor || descriptor.rpcCalls === false && !(descriptor.admittedStarts && isAdmittedRunStart(input.method, input.request, input.localActionContext))
+  if (!descriptor || descriptor.rpcCalls === false && !(descriptor.admittedStarts && isAdmittedRunLaunch(input.method, input.request, input.localActionContext))
     || descriptor.accountId !== readAccountIdFromToken(input.token)) return null;
   if (input.localActionContext && (descriptor.admittedStartContextVersion !== 1
     || (input.method !== SESSION_RPC_METHODS.EXECUTION_RUN_START && !admittedAutomationPermission

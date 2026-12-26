@@ -98,16 +98,19 @@ export async function bindSessionMcpAgent(params: Readonly<{
   sessionId: string;
   executeAsPerson: (actionId: ActionId, input: unknown) => Promise<ActionExecuteResult>;
   logPath: string;
+  alreadyWarmed?: true;
 }>) {
   const { sessionId } = params;
   // A completed ordinary turn lets the native runtime confirm its applied
   // model before a tool spends that Session's Agent-start authority.
-  const warmed = await params.executeAsPerson('session.message.send', {
-    sessionId, message: 'Confirm this Session is ready.', reply: 'wait',
-  });
-  if (!warmed.ok) {
-    await params.executeAsPerson('session.stop', { sessionId });
-    throw new Error(`Agent warm-up turn refused (${warmed.errorCode})`);
+  if (!params.alreadyWarmed) {
+    const warmed = await params.executeAsPerson('session.message.send', {
+      sessionId, message: 'Confirm this Session is ready.', reply: 'wait',
+    });
+    if (!warmed.ok) {
+      await params.executeAsPerson('session.stop', { sessionId });
+      throw new Error(`Agent warm-up turn refused (${warmed.errorCode})`);
+    }
   }
   return {
     sessionId,

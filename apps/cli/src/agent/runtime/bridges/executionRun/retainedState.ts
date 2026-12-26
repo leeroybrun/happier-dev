@@ -73,6 +73,10 @@ const RetainedRunStateSchema = z.strictObject({
     sessionConfigOptionOverrides: z.optional(AcpConfigOptionOverridesV1Schema),
     connectedServicesSelection: z.optional(z.nullable(ConnectedServiceBindingsV2Schema)),
     secretReferenceOverlay: z.optional(RunSecretReferenceOverlayV1Schema),
+    startEnvironment: z.optional(z.object({
+      receipt: z.optional(z.base64()),
+      names: z.array(z.string()).check(z.minLength(1)),
+    })),
   })),
   status: ExecutionRunStatusSchema, startedAtMs: z.number().check(z.int(), z.nonnegative()), finishedAtMs: z.optional(z.number().check(z.int(), z.nonnegative())),
   reviewWorkPreparedCwd: z.optional(z.string().check(z.minLength(1))),

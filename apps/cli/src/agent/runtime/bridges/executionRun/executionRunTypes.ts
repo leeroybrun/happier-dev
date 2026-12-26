@@ -350,6 +350,11 @@ export type ExecutionRunState = Readonly<{
     connectedServicesSelectionAgent?: import('@happier-dev/protocol').PluginContributionIdentityV1;
     connectedServicesRegistration?: ExecutionRunConnectedServicesLaunchV1;
     secretReferenceOverlay?: SecretReferenceOverlayV1;
+    /** The Account's receipt and the names of the variables this Run needs again. */
+    startEnvironment?: Readonly<{
+      receipt?: string;
+      names: readonly string[];
+    }>;
   }>;
   status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'timeout';
   /** Private checkpoint binding recorded by the finite Review Run owner after preparation. */

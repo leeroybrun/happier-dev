@@ -5,7 +5,14 @@ import { EXECUTION_RUN_START_ACTION_ID_V1 } from '../../actions/actionIds.js';
 import type { AgentExecutionTargetV1 } from '../../agents/executionTargetV1.js';
 import { parseBackendTargetKeyV2, readBackendTargetKeyV2 } from '../../backends/targets/backendTargetRefV2.js';
 import { readRecord } from '../../inputs/inputRecords.js';
+import { computeSha256HexDigest } from '../../crypto/canonicalDigest.js';
 import { ExternalActionRequesterInvocationBaseV1Schema as ExternalActionRequesterInvocationV1Schema } from '../../sessions/creation/externalActionRequesterInvocationBaseV1.js';
+
+export function deriveExecutionRunIdFromActionRequestId(actionRequestId: string, fanoutIndex?: number): string {
+  const requestId = actionRequestId.trim();
+  const place = fanoutIndex ? `${requestId}:${fanoutIndex}` : requestId;
+  return `run_request_${computeSha256HexDigest(place)}`;
+}
 
 /** What a Run or Workflow step reported using. A missing member was not reported. */
 export const ExecutionRunUsageV1Schema = lazyZodSchema(() => z.strictObject({

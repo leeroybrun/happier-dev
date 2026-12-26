@@ -175,6 +175,14 @@ export function deriveWorkflowRunQuestionKeyV1(contentRoot: Uint8Array, run: Rea
   }
 }
 
+export function deriveRunStartChoicesReceiptKeyV1(contentRoot: Uint8Array, scope: Readonly<{
+  serverIdentityId: string; accountId: string; installationId: string; runId: string;
+}>): Uint8Array {
+  return deriveContentRootChild(contentRoot, `happier:run_start_choices_receipt:v1:${JSON.stringify([
+    scope.serverIdentityId, scope.accountId, scope.installationId, scope.runId,
+  ])}`);
+}
+
 /** The key of one question of that Run and of its answer. */
 export function deriveWorkflowQuestionDataKeyV1(runQuestionKey: Uint8Array, questionId: string): Uint8Array {
   requireKeyBytes(runQuestionKey);

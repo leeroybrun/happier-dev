@@ -25,7 +25,7 @@ import { DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1, PROVIDER_CONNECTIONS_ROWS_ROUT
 import { projectDeploymentReadAdmissionV1 } from '@happier-dev/protocol/deployments/deploymentReadAdmissionV1';
 import { PluginUiSelectedActionInputCarrierV1Schema } from '@happier-dev/protocol/plugins/ui/selectedActionInput';
 import { DATABASE_CAPTURE_QUERIES_LIST_ACTION_ID_V1, DATABASE_INSIGHTS_BRIEF_BUILD_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIdsDatabaseV1';
-import { APPROVAL_REQUEST_DECIDE_ACTION_ID_V1, EXECUTION_RUN_START_ACTION_ID_V1, REVIEW_START_ACTION_ID_V1, SESSION_MESSAGE_SEND_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { APPROVAL_REQUEST_DECIDE_ACTION_ID_V1, EXECUTION_RUN_SEND_ACTION_ID_V1, EXECUTION_RUN_START_ACTION_ID_V1, REVIEW_START_ACTION_ID_V1, SESSION_MESSAGE_SEND_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { MACHINE_PROVISIONERS_LIST_ACTION_ID_V1 } from '@happier-dev/protocol/machines/managed/actionIdsV1';
 import { TokenStorage } from '@/auth/storage/tokenStorage';
 import { formatQualifiedPluginActionId, parseQualifiedPluginActionId } from '@happier-dev/protocol/plugins/actions/qualifiedActionId';
@@ -2809,6 +2809,145 @@ describe('captured Account Action response decoding', () => {
         // Whoever may read the Run finds the value in nothing the Home was given.
         expect(JSON.stringify(received.mock.calls).includes(questionKey!)).toBe(false);
         expect([secret, contentRoot].some(key => carried.includes(encodeBase64(key)) || carried.includes(encodeBase64(key, 'base64url')))).toBe(false);
+    });
+
+    it('starts a Run with an older Account key and a secret Preset', async () => {
+        const { admitAccountWritePolicy, deriveAccountMachineKeyFromRecoverySecret, sealAccountScopedBlobCiphertext } = await import('@happier-dev/protocol/crypto/accountScopedCipher');
+        const { sealProfileTransferContentV1 } = await import('@happier-dev/protocol/profiles/profileTransferV1');
+        const secret = new Uint8Array(32).fill(70);
+        const machineKey = deriveAccountMachineKeyFromRecoverySecret(secret);
+        const captured = await captureEncryptedActionHome(secret, null, undefined, machineKey);
+        homes.answer(serverId, '/v1/account/encryption/currentness', { body: {
+            ...createAccountEncryptionCurrentnessFixtureForCredentials(captured.credentials),
+            accountScopedWriteV2At: null, pqEnrollmentAvailable: true,
+        } });
+        const sealing = { mode: 'e2ee' as const, randomBytes: getRandomBytes,
+            writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }),
+            material: { type: 'dataKey' as const, machineKey } };
+        const profileId = 'guest-preset';
+        const value = 'fixture-start-token';
+        const profile = ProfileRecordV1Schema.parse({ v: 1, id: profileId, enabled: true, promptStack: [], secretBindings: {},
+            definition: { kind: 'inline', profile: { v: SESSION_PRESET_BODY_VERSION, id: profileId, name: 'Guest Preset',
+                createdAt: 1, updatedAt: 2, preferredAgentTargetKey: 'agent:happier.agent.codex/codex',
+                extraEnvironmentVariables: [{ name: 'API_KEY', value, isSecret: true }],
+            } },
+        });
+        homes.answer(serverId, 'GET /v2/account/settings', { body: { version: 7, content: {
+            t: 'encrypted', c: sealAccountScopedBlobCiphertext({ ...sealing, kind: 'account_settings', payload: {} }),
+        } } });
+        homes.answer(serverId, `POST ${PROFILE_RECORD_READ_ROUTE_V1}`, { body: {
+            row: { status: 'present', revision: 1, content: { t: 'encrypted', c: sealAccountScopedBlobCiphertext({
+                ...sealing, kind: 'account_profile_record', payload: profile,
+            }) } },
+            transferControl: { status: 'present', revision: 1, content: sealProfileTransferContentV1({ ...sealing,
+                record: { v: 1, phase: 'active', sourceSettingsVersion: 4, migratedLogicalRevision: 4, inventory: [] } }) },
+        } });
+        homes.answer(serverId, `POST ${PROJECT_ACCOUNT_ROWS_ROUTE_V1}/list`, { body: { status: 'listed', rows: [], coverage: 'complete' } });
+        homes.answer(serverId, `${PROJECT_TRUST_ROUTE_V1}/list`, { body: { rows: [] } });
+        const machineId = 'machine-1';
+        const installationId = 'guest-run-installation';
+        const custodian = { accountId: 'custodian' };
+        const installation = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(22));
+        const actionId = EXECUTION_RUN_START_ACTION_ID_V1;
+        const root = { ...binding, actionId, requestId: 'guest-older-key-run' };
+        homes.answer(serverId, bindExternalActionExecutionAuthorizationHttpPathV1(actionId), { select: body => {
+            const { envelope } = ExternalActionExecutionAuthorizationRequestV1Schema.parse(body);
+            return { body: { v: 1, token: 'home-run-proof', binding: { ...root, machineId, installationId, admittedMachineRole: 'use',
+                accountEncryptionMode: 'e2ee', custodianAccountId: custodian.accountId, fullRequesterStart: true,
+                requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1(envelope),
+                ...(envelope.v === 2 && envelope.machineRuntimeDemand ? { machineRuntimeDemand: envelope.machineRuntimeDemand } : {}) },
+            installationRecipient: { ...installationRecipientAnswerFixture(installation, installationId), accessClass: 'full' } } };
+        } });
+        const received = vi.fn();
+        homes.answer(serverId, `/v1/actions/${actionId}`, { select: body => {
+            received(ExternalActionExecutionAuthorizationRequestV1Schema.parse(body).executionAuthorization);
+            return { body: {} };
+        } });
+        const dispatched = await executeOriginalAccountActionTransport({ account: captured, accountMode: 'e2ee',
+            binding: root, authority: 'present_user',
+            input: { machineId, launchProfileId: profileId, intent: 'agent', instructions: 'Check this',
+                connectedServices: { v: 2, bindingsByServiceId: {} },
+                backendTarget: { kind: 'builtInAgent', agentId: 'codex' }, permissionMode: 'read_only',
+                retentionPolicy: 'resumable', runClass: 'bounded', ioMode: 'request_response' },
+            machineCustody: { accountMode: 'e2ee', installationId, installationPublicKey: installation.publicKey, custodian },
+        });
+
+        expect(received, JSON.stringify(dispatched)).toHaveBeenCalledOnce();
+        const opened = openExternalActionRequesterAccountContextV1({ authorization: received.mock.calls[0]![0], machineId, installationId,
+            serverIdentityId: root.serverIdentityId, installationXWing: installationXWingFixture(installation.secretKey),
+            purpose: { kind: 'external_action' }, includeInvocation: true });
+        const environments = opened?.runSignIns?.startEnvironments;
+        const start = Array.isArray(environments) ? environments[0] : undefined;
+        expect(start).toMatchObject({ selection: { profileId }, values: { API_KEY: value } });
+        expect(start).not.toHaveProperty('receipt');
+    });
+
+    it.each(['readable selection', 'another installation', 'another Run', 'this Run'] as const)(
+        'opens a Resume choice for this Run (%s)', async variant => {
+        const { admitAccountWritePolicy, sealAccountScopedBlobCiphertext } = await import('@happier-dev/protocol/crypto/accountScopedCipher');
+        const { deriveAccountContentRootV2 } = await import('@happier-dev/protocol/crypto/keyDerivation');
+        const secret = new Uint8Array(32).fill(71);
+        const captured = await captureEncryptedActionHome(secret, 1);
+        await homes.setActionPolicy(serverId, EXECUTION_RUN_SEND_ACTION_ID_V1, 'ui', 'allowed');
+        homes.answer(serverId, '/v2/account/settings', { body: { version: 7, content: { t: 'encrypted',
+            c: sealAccountScopedBlobCiphertext({ kind: 'account_settings', randomBytes: getRandomBytes,
+                writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: 1 }),
+                material: { type: 'contentRoot', contentRoot: deriveAccountContentRootV2(secret) }, payload: {} }) } } });
+        if (!captured) throw new Error('Expected captured encrypted Account');
+        const machineId = 'machine-1';
+        const installationId = 'guest-run-installation';
+        const custodian = { accountId: 'custodian' };
+        const installation = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(23));
+        const actionId = EXECUTION_RUN_SEND_ACTION_ID_V1;
+        const root = { ...binding, actionId, requestId: 'guest-encrypted-resume' };
+        const runId = 'guest-run';
+        const ref = formatSharedSavedSecretRefV1('another-saved-secret');
+        homes.answer(serverId, 'GET /v1/account/saved-secrets/resources/materials', { body: { resources: [{
+            resourceId: 'another-saved-secret', encryptionMode: 'plain', recipientEnvelope: null,
+            storedContent: { t: 'plain', v: { v: 1, name: 'Another Saved Secret', kind: 'token', value: 'another-value' } },
+            entry: { ref, source: 'shared_resource', relationship: 'owner', ownerAccountId: captured.accountId,
+                name: 'Another Saved Secret', kind: 'token', revision: 2, materialStatus: 'ready',
+                capabilities: { use: true, rename: true, rotate: true, manageAccess: true, delete: true } },
+        }] } });
+        homes.answer(serverId, `POST ${PROJECT_ACCOUNT_ROWS_ROUTE_V1}/list`, { body: { status: 'listed', rows: [], coverage: 'complete' } });
+        homes.answer(serverId, bindExternalActionExecutionAuthorizationHttpPathV1(actionId), { select: body => {
+            const { envelope } = ExternalActionExecutionAuthorizationRequestV1Schema.parse(body);
+            return { body: { v: 1, token: 'home-run-proof', binding: { ...root, machineId, installationId, admittedMachineRole: 'use',
+                accountEncryptionMode: 'e2ee', custodianAccountId: custodian.accountId, fullRequesterStart: true,
+                requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1(envelope),
+                ...(envelope.v === 2 && envelope.machineRuntimeDemand ? { machineRuntimeDemand: envelope.machineRuntimeDemand } : {}) },
+            installationRecipient: { ...installationRecipientAnswerFixture(installation, installationId), accessClass: 'full' } } };
+        } });
+        const received = vi.fn();
+        homes.answer(serverId, `/v1/actions/${actionId}`, { select: body => {
+            received(ExternalActionExecutionAuthorizationRequestV1Schema.parse(body).executionAuthorization);
+            return { body: {} };
+        } });
+
+        const selector = { secretReferenceOverlay: { v: 1 as const, bindings: { API_KEY: { ref, revision: 1 } } } };
+        const { sealRunStartChoicesReceiptV1 } = await import('@happier-dev/protocol/execution/runs/runStartChoicesReceiptV1');
+        const receipt = sealRunStartChoicesReceiptV1(deriveAccountContentRootV2(secret), {
+            ...root, installationId: variant === 'another installation' ? 'other-installation' : installationId,
+            runId: variant === 'another Run' ? 'other-run' : runId,
+        }, [{ selector, sources: { API_KEY: ref } }], getRandomBytes);
+        const machineAnswer = variant === 'readable selection' ? { runResumeSelection: selector } : { runResumeReceipt: receipt };
+        const dispatched = await executeOriginalAccountActionTransport({ account: captured, accountMode: 'e2ee',
+            binding: root, input: { machineId, runId, message: 'Continue', delivery: 'prompt', resume: true }, authority: 'present_user',
+            machineCustody: { accountMode: 'e2ee', installationId, installationPublicKey: installation.publicKey, custodian },
+            ...machineAnswer,
+        });
+
+        expect(received, JSON.stringify(dispatched)).toHaveBeenCalledOnce();
+        const opened = openExternalActionRequesterAccountContextV1({ authorization: received.mock.calls[0]![0], machineId, installationId,
+            serverIdentityId: root.serverIdentityId, installationXWing: installationXWingFixture(installation.secretKey),
+            purpose: { kind: 'external_action' }, includeInvocation: true });
+        expect(opened).not.toBeNull();
+        if (variant === 'this Run') {
+            expect(opened?.runSignIns?.startEnvironments).toEqual([{ selection: selector, receipt, values: { API_KEY: 'another-value' } }]);
+        } else {
+            expect(opened?.runSignIns?.startEnvironments).toBeUndefined();
+            expect(homes.requestsFor('/v1/account/saved-secrets/resources/materials')).toHaveLength(0);
+        }
     });
 
     it.each(['named account', 'saved default', 'named Pool', 'deleted Pool', 'own Agent', "own Agent with somebody else's secret", "own Agent with that computer owner's secret"] as const)(

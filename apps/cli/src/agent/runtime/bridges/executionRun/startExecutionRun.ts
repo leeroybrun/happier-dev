@@ -8,7 +8,7 @@ import { readRequesterRoleOverridesV1 } from '@happier-dev/protocol/prompts/role
 import { createExecutionRunHeldChildJobs } from '@/agent/executionRuns/controllers/heldChildJobs';
 import type { NotifyExecutionRunPublicStateUpdate } from './publicState';
 import { isSessionModelRefSourceBound, type PersonalSessionModelRef } from '@happier-dev/protocol/providers/selection/v2';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { materializeActionRequestAttributionV1 } from '@happier-dev/protocol/actions/actionRequestAttributionV1';
 import { toVoiceAgentStartError } from '@/agent/voice/agent/voiceAgentStartError';
 import type { ExternalActionExecutionAuthorizationV1 } from '@happier-dev/protocol/actions/externalActionApi';
@@ -95,7 +95,7 @@ import { evaluateOrganizationPolicyLaunchCeiling } from '@happier-dev/protocol/o
 import { configuration } from '@/configuration';
 import { describeInvalidOrganizationPolicy } from '@/configuration/organizationPolicy';
 import { readBackendTargetRefV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
-import { formatExecutionRunTranscriptCallId } from '@happier-dev/protocol/execution/runs/runPrimitives';
+import { deriveExecutionRunIdFromActionRequestId, formatExecutionRunTranscriptCallId } from '@happier-dev/protocol/execution/runs/runPrimitives';
 import { resolveExecutionRunImplicitRoleIdV1 } from '@happier-dev/protocol/prompts/roles/builtInRolesV1';
 import type { ExecutionRunPermissionRequestStoreProvider } from './executionRunPermissionResponseTarget';
 import { resolveExecutionRunRuntimeSettings } from './runtimeSettings';
@@ -191,10 +191,7 @@ function admitExecutionRunMachinePolicy(params: StartExecutionRunArgs['params'])
     : `Machine policy refused this Run at ${decision.path}.`), { code: decision.code, policyPath: decision.path }), 'noRunCreated');
 }
 
-export function deriveExecutionRunIdFromActionRequestId(actionRequestId: string, fanoutIndex?: number): string {
-  const place = fanoutIndex ? `${actionRequestId}:${fanoutIndex}` : actionRequestId;
-  return `run_request_${createHash('sha256').update(place, 'utf8').digest('hex')}`;
-}
+export { deriveExecutionRunIdFromActionRequestId };
 
 export function projectExistingExecutionRunStartResult(run: ExecutionRunState): ExecutionRunStartResult {
   const requestedConfiguration = projectExecutionRunRequestedConfiguration({
@@ -311,6 +308,7 @@ async function retireProvisionedRuntimeWithoutDispatch(params: Readonly<{
 type StartExecutionRunArgs = Readonly<{
   params: ExecutionRunManagerStartParams;
   broughtPreset?: RunStartEnvironmentV1['launchProfile'];
+  startEnvironment?: NonNullable<ExecutionRunState['launch']>['startEnvironment'];
   /** Account of this Run host's captured Session or Machine settings reader. */
   runtimeAccountId?: string;
   /** The Account's owner asked for this start themselves, so they picked its Agent; an Agent's or token's start never sets it. */
@@ -899,9 +897,10 @@ async function startAdmittedExecutionRunInWorkspace(
     ...(args.params.connectedServices !== undefined
       ? { connectedServicesSelection: args.params.connectedServices }
       : {}),
-    ...(args.params.secretReferenceOverlay
+    ...(!args.startEnvironment && args.params.secretReferenceOverlay
       ? { secretReferenceOverlay: args.params.secretReferenceOverlay }
       : {}),
+    ...(args.startEnvironment ? { startEnvironment: args.startEnvironment } : {}),
   };
   try {
     await args.admitStart?.();

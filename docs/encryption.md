@@ -620,11 +620,17 @@ before; the default, or another account, is refused with `connected_account_not_
 
 For a Run in their own Session, a guest with Full access can choose a Saved Secret or
 a Preset with a Saved Secret binding. The App seals the selected start environment for
-that Machine in `runSignIns`. The daemon puts only the matching environment in the
-same private handover it uses for a Review key. The Session consumes it for that one
-request from the person. The Run registers the selected values for transcript
-redaction before launching the Agent. Agent-initiated starts cannot consume this
-handover.
+that Machine in `runSignIns`. The daemon puts only
+the matching environment in the same private handover it uses for a Review key. The
+Session consumes it for that one request from the person. The Run registers the
+selected values for transcript redaction before launching the Agent. Attached and
+detached Runs retain the variable names and, if the Account can seal it, a receipt
+scoped to the Home, Account, installation and Run.
+When the person sends a new message with Resume from the App, the App opens the
+receipt, reads the current values for that choice and seals them for the new request.
+The receiving Run matches the returned receipt against the one it kept at start.
+An Agent's own message cannot bring the values. If the receipt or a required value
+is unavailable, Resume reports which variable is missing.
 
 Used directly, this sign-in can't approve a device, create or revoke an API token,
 end another sign-in, change Machine access, erase the Account, link or disconnect an

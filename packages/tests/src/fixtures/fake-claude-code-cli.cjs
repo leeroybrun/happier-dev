@@ -97,7 +97,8 @@ function captureEnvironmentAttestation() {
 }
 
 const scenario = process.env.HAPPIER_E2E_FAKE_CLAUDE_SCENARIO || process.env.HAPPY_E2E_FAKE_CLAUDE_SCENARIO || '';
-const drivesSessionMcp = scenario === 'session-mcp-tool';
+const echoesAndDrivesSessionMcp = scenario === 'echo-user-text-with-session-mcp';
+const drivesSessionMcp = scenario === 'session-mcp-tool' || echoesAndDrivesSessionMcp;
 const hostedAskTool = scenario === 'permission-prompt-mcp' ? process.env.HAPPIER_E2E_FAKE_CLAUDE_ASK_TOOL : undefined;
 const mcpConfigs = parseMcpConfigs(argv, drivesSessionMcp || Boolean(hostedAskTool));
 const mergedMcpServers = mergeMcpServers(mcpConfigs);
@@ -682,7 +683,8 @@ async function runSdkStreamUntilEof() {
     const sessionActionMarker = 'SESSION_MCP_ACTION_JSON:';
     const sessionActionIndex = promptText.indexOf(sessionActionMarker);
     // The real CLI finishes SessionStart before it takes the first message.
-    if (scenario === 'auth-refused-while-stale-token' || scenario === 'usage-limit-once') await sessionStartReported;
+    if (scenario === 'auth-refused-while-stale-token' || scenario === 'usage-limit-once'
+        || echoesAndDrivesSessionMcp) await sessionStartReported;
     let promptBlocked = false;
     for (const callbackId of userPromptSubmitCallbackIds) {
       const hookRequestId = `fake-claude-hook-${randomUUID()}`;
@@ -716,7 +718,7 @@ async function runSdkStreamUntilEof() {
 
     if (replayUserMessages && submittedUuid) {
       emitSdk({ type: 'user', message: msg.message, parent_tool_use_id: null, session_id: sessionId, uuid: submittedUuid,
-        timestamp: new Date().toISOString(), isReplay: true });
+        timestamp: new Date().toISOString(), cwd: process.cwd(), isReplay: true });
     } else {
       // The real CLI persists every accepted prompt as a transcript user row, replayed or not.
       safeAppendTranscriptJsonl({ type: 'user', message: msg.message, parent_tool_use_id: null, session_id: sessionId,
@@ -1737,7 +1739,7 @@ async function runSdkStreamUntilEof() {
       continue;
     }
 
-    if (scenario === 'echo-user-text') {
+    if (scenario === 'echo-user-text' || echoesAndDrivesSessionMcp) {
       // An Agent that says what it was started with, for tests that this never reaches a transcript.
       const said = /say environment (\w+)/u.exec(promptText);
       emitSdk(createAssistantMessage([{ type: 'text', text: said ? `said ${process.env[said[1]]}` : fakeClaudeEchoResponseText(promptText) }]));
