@@ -7777,7 +7777,7 @@ describe('startDaemonSessionControlRuntime', () => {
                         },
                     },
                 },
-            })).resolves.toEqual({ status: 'stale_context' });
+            })).resolves.toEqual({ status: 'current_unchanged', accountExhausted: true });
             expect(qualifiedRequestAuthSwitchAfterClassifiedFailureMock)
                 .toHaveBeenCalledTimes(2);
             for (const callIndex of [1, 2] as const) {
