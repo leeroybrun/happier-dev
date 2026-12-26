@@ -1726,6 +1726,8 @@ export type WorkspaceSyncSeedAdmission = Readonly<{
 }>;
 
 export type VerifiedExternalActionExecutionRequest = Readonly<{
+    /** The verifier matched this Action's own deterministic approval Artifact. */
+    approvalArtifactAuthorized?: true;
     /** Home-private revocation selector verified with the scoped worker proof. */
     requesterSignInId?: string;
     /** This exact installed seed was admitted at Home ingress. */
@@ -6708,6 +6710,7 @@ export async function verifyExternalActionDomainExecutionRequest(
     let setupMachineReadId: string | undefined;
     let managedBoundSessionPurpose: boolean | null;
     let deploymentChildArtifactRead: VerifiedExternalActionExecutionRequest['deploymentChildArtifactRead'];
+    let approvalArtifactAuthorized: true | undefined;
     let registryAppUpdateRead: VerifiedExternalActionExecutionRequest['registryAppUpdateRead'];
     let backupHttpPurpose: DeploymentBackupHttpPurpose | undefined;
     const native = verified.binding.deploymentNativeAdmission;
@@ -6796,17 +6799,16 @@ export async function verifyExternalActionDomainExecutionRequest(
     } else if (verified.restrictedMachineSpawn === true && proof.restrictedMachineSessionRoute) {
         // The signed proof carries the root. HTTP route admission binds its installed Session operand.
     } else if (isExternalActionApprovalArtifactPurpose({ binding: verified.binding, effectActionId: verified.effectActionId,
-        method: proof.method, path: proof.path, body: proof.body })
-        || (isAccountEncryptionCurrentnessHttpRead(proof) && !proof.reviewedChild
+        method: proof.method, path: proof.path, body: proof.body })) {
+        approvalArtifactAuthorized = true;
+    } else if (isAccountEncryptionCurrentnessHttpRead(proof) && !proof.reviewedChild
             && !('authentication' in verified.binding)
             && (isApiTokenGrantRestrictedV1(verified.binding.grant)
                 || verified.binding.actionId === ACTION_OPERATION_CANCEL_ACTION_ID_V1
                     && proof.path === ACCOUNT_ENCRYPTION_SEAL_CURRENTNESS_PATH_V1)
             && verified.binding.accountEncryptionMode === 'e2ee' && verified.effectActionId === verified.binding.actionId
-            && isRequesterOwnMachineRequest(verified))) {
-        // The Action's deterministic Ask is its own output. Its E2EE writer
-        // first reads the admitted requester's current public seal recipient.
-        // The currentness and Artifact routes retain recipient and ownership policy.
+            && isRequesterOwnMachineRequest(verified)) {
+        // The Action's E2EE Ask writer reads the admitted requester's public seal recipient.
     } else if (isApiTokenOwnContentAccessHttpPurpose(verified, proof)) {
         // The token handlers resolve only the verified root's own content access.
     } else if (isDeploymentApprovalMetadataPreparationActionIdV1(verified.binding.actionId)
@@ -7524,7 +7526,8 @@ export async function verifyExternalActionDomainExecutionRequest(
         ...(ownedPrivateCredentialPromotionAdmitted ? { ownedPrivateCredentialPromotionAdmitted: true as const } : {}),
         ...(deploymentChildMachineRead ? { deploymentChildMachineRead } : {}),
         ...(registryAppUpdateRead ? { registryAppUpdateRead } : {}),
-        ...(deploymentChildArtifactRead ? { deploymentChildArtifactRead } : {}), ...backupHttpPurpose };
+        ...(deploymentChildArtifactRead ? { deploymentChildArtifactRead } : {}),
+        ...(approvalArtifactAuthorized ? { approvalArtifactAuthorized } : {}), ...backupHttpPurpose };
     return snapshotBatch ? { ...result, sessionSnapshotBatchAdmitted: true,
         ...(managedGuestActivity ? { managedGuestActivity } : {}) }
         : managedGuestActivity ? { ...result, managedGuestActivity } : result;

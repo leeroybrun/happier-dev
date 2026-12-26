@@ -480,6 +480,7 @@ export function enableAuthentication(app: Fastify) {
             request.externalActionDeploymentChildAdmission = verified.deploymentChildAdmission;
             request.externalActionDeploymentTargetRetentionAdmission = verified.deploymentTargetRetentionAdmission;
             request.externalActionDeploymentChildArtifactRead = verified.deploymentChildArtifactRead;
+            request.externalActionApprovalArtifactAuthorized = verified.approvalArtifactAuthorized;
             request.externalActionAcceptedDeploymentRead = verified.acceptedDeploymentReceipt?.read;
             request.externalActionPlatformMaterialAdmission = verified.acceptedDeploymentReceipt?.platformMaterial;
             request.externalActionActionMaterialAdmission = verified.actionMaterialAdmission;

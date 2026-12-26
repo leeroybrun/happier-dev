@@ -24,6 +24,7 @@ import { createFilesystemEffectAdmission } from '../../../../../../cli/src/rpc/h
 import { createAdmittedPluginRuntimeFixture } from '../../../../../../cli/src/plugins/testkit/admittedRuntime';
 import { pluginReloadController } from '../../../../../../cli/src/plugins/runtime/reload/singleton';
 import { addServerProfile, adoptServerProfileHomeConnectionDescriptor } from '../../../../../../cli/src/server/serverProfiles';
+import { createCliActionExecutorHarness } from '../../../../../../cli/src/session/actions/createCliActionExecutorHarness';
 import { createCliActionDeps } from '../../../../../../cli/src/session/actions/createCliActionDeps';
 import { registerAccountEncryptionRoutes } from '../account/registerAccountEncryptionRoutes';
 import { registerAutomationActionIndexRoutes } from '../automations/registerAutomationActionIndexRoutes';
@@ -53,7 +54,7 @@ import {
   MACHINE_PLAIN_DATA_KEY_MARKER,
   encodePlainMachineStoredContent,
 } from '@happier-dev/protocol/machines/machineStoredContent';
-import { ApiTokenGrantV1Schema } from '@happier-dev/protocol/auth/apiTokenGrant';
+import { ApiTokenGrantV1Schema, type ApiTokenGrantV1 } from '@happier-dev/protocol/auth/apiTokenGrant';
 import { projectExternalActionMachineRuntimeDemandV1 } from '@happier-dev/protocol/actions/actionSpecs';
 import { openExternalActionRequestV2, openExternalActionResponseV2, sealExternalActionRequestV2 } from '@happier-dev/protocol/actions/externalActionEncryption';
 import {
@@ -99,6 +100,8 @@ import { createDeploymentEnvironmentV1, createDeploymentReceiptDetailV1, createD
 import { createDeploymentReceiptArtifactHeaderV1 } from '@happier-dev/deployments';
 import { DEPLOYMENT_RECEIPT_ARTIFACT_STORED_KIND_V1 } from '@happier-dev/protocol';
 import { registerExternalActionRoutes } from './registerExternalActionRoutes';
+import { registerRemoteMcpRoutes } from '../mcp/registerRemoteMcpRoutes';
+import { remoteMcpTestRequest } from '../mcp/remoteMcpTestWire';
 
 beforeEach(() => { vi.spyOn(installationStore, 'readOrCreateInstallationXWingSeed').mockImplementation(readMachineSecretGrantTestSeedForIdentity); });
 
@@ -334,7 +337,7 @@ describe('Deploy from CI with an Environment-scoped API token (integration)', ()
     };
   }
 
-  async function exerciseCiActivate(mode: 'plain' | 'e2ee', source: 'registry' | 'build', refuseLocalActivate = false) {
+  async function exerciseCiActivate(mode: 'plain' | 'e2ee', source: 'registry' | 'build', refuseLocalActivate = false, remoteMcp = false) {
     const f = await fixture(mode);
     const foreign = await fixture(mode);
     const sibling = await db.deploymentEnvironment.create({ data: {
@@ -378,6 +381,13 @@ describe('Deploy from CI with an Environment-scoped API token (integration)', ()
       enableSchemaValidation(app);
       const typed = app.withTypeProvider<ZodTypeProvider>() as unknown as AppFastify;
       enableAuthentication(typed);
+      const artifactRefusals: Array<{ method: string; route?: string; approvalState?: unknown; status: number }> = [];
+      if (remoteMcp) typed.addHook('onResponse', async (request, reply) => {
+        if (request.url.startsWith('/v1/artifacts') && reply.statusCode >= 400) {
+          artifactRefusals.push({ method: request.method, route: request.routeOptions.url,
+            approvalState: (request.body as { approvalState?: unknown } | undefined)?.approvalState, status: reply.statusCode });
+        }
+      });
       registerDeploymentRoutes(typed);
       artifactsRoutes(typed);
       registerAccountEncryptionRoutes(typed);
@@ -407,7 +417,10 @@ describe('Deploy from CI with an Environment-scoped API token (integration)', ()
       projectSourceRoutes(typed);
       registerProjectAccountRowRoutes(typed);
       registerAccountApiTokenManagementRoutes(typed);
-      registerExternalActionRoutes(typed, { dispatch: createExternalActionDaemonDispatcher({ io, forwardRpc: forwarded }) });
+      const dispatch = createExternalActionDaemonDispatcher({ io, forwardRpc: forwarded });
+      registerExternalActionRoutes(typed, { dispatch });
+      const homeUrl = 'https://home.happier.example';
+      if (remoteMcp) registerRemoteMcpRoutes(typed, { dispatch, oauth: { resolvePublicBaseUrl: () => homeUrl } });
       io.attach(typed.server);
       const origin = await typed.listen({ host: '127.0.0.1', port: 0 });
       await withConfiguredDaemonTestHome({ prefix: 'ci-activate-controller-', env: {
@@ -467,8 +480,13 @@ describe('Deploy from CI with an Environment-scoped API token (integration)', ()
                 const accountArtifacts = readRequesterDeploymentArtifactStore(context?.externalActionExecutionAuthorization);
                 if (!accountArtifacts) throw new Error('Expected scoped CI artifact custody');
                 const deps = createDaemonDeploymentActionDeps({ ...host, accountArtifacts, runtime: native });
-                const executor = createActionExecutor({ ...createUnavailableActionTransportDeps(), ...deps,
-                  actionAutomations, runActionOperation: operations.runActionOperation });
+                const overrides = { ...createUnavailableActionTransportDeps(), ...deps,
+                  actionAutomations, runActionOperation: operations.runActionOperation };
+                const executor = remoteMcp ? createCliActionExecutorHarness({
+                  token: credentials.token, credentials, installedCredentials: credentials, sessionId: 'cli-global', mode: 'plain', ctx: null,
+                  serverId: f.serverId, serverIdentityId: f.serverId, serverHttpBaseUrl: origin,
+                  externalActionMachineRequestPrivateKey: f.installationPrivateKey, externalActionMachineInstallationId: installationId,
+                }, overrides).executor : createActionExecutor(overrides);
                 return executor.execute(actionId, input, context);
               } },
             }));
@@ -535,6 +553,44 @@ describe('Deploy from CI with an Environment-scoped API token (integration)', ()
             .toEqual([{ kind: 'member', phase: 'activate', status: 200 }]);
           const dockerCalls = await docker.readInvocations();
           expect(dockerCalls.some(call => call.args.includes('up'))).toBe(true);
+          if (remoteMcp) {
+            const oauth = { resource: homeUrl + '/mcp', scope: 'mcp:tools' } as const;
+            const connect = async (accountId: string, grant: Omit<ApiTokenGrantV1, 'oauth'>) =>
+              auth.createApiToken({
+                accountId, tokenId: crypto.randomUUID(), label: await preparePlainAccountApiTokenLabel(accountId, 'Remote deployment'),
+                grant: { ...grant, oauth },
+              });
+            const call = async (token: string, actionId: string = DEPLOYMENT_DEPLOY_ACTION_ID_V1, args: object = { sha }) => {
+              const response = await typed.inject(remoteMcpTestRequest({
+                method: 'POST', url: '/mcp', headers: { authorization: `Bearer ${token}` },
+                payload: { jsonrpc: '2.0', id: 1, method: 'tools/call',
+                  params: { name: 'action_execute', arguments: {
+                    actionId, machineId: f.controller.id,
+                    input: { serverId: f.serverId, environmentId: f.environmentId, requestKey: crypto.randomUUID(), ...args },
+                  } } },
+              }));
+              expect(response.statusCode).toBe(200);
+              const { result } = response.json<{ result: { content: [{ text: string }] } }>();
+              return JSON.parse(result.content[0].text) as { errorCode?: string; details?: { artifactId?: string }; state?: string };
+            };
+            const connected = await connect(f.account.id, API_TOKEN_FULL_GRANT_V1);
+            const withoutDeploy = await connect(f.account.id, { ...API_TOKEN_FULL_GRANT_V1,
+              actions: { families: [], ids: [DEPLOYMENT_ROLLBACK_ACTION_ID_V1] } });
+            const otherAccount = await connect(foreign.account.id, API_TOKEN_FULL_GRANT_V1);
+            const restricted = await connect(f.account.id, ciDeploymentGrant(sibling.id));
+            expect(await call(withoutDeploy.token)).toMatchObject({ errorCode: 'credential_scope_denied' });
+            expect(await call(otherAccount.token)).toMatchObject({ errorCode: 'target_not_local' });
+            expect(await call(restricted.token)).toMatchObject({ errorCode: 'credential_scope_denied' });
+            artifactRefusals.length = 0;
+            const requested = await call(connected.token);
+            expect(requested, JSON.stringify(artifactRefusals)).toMatchObject({ errorCode: 'approval_required', details: { status: 'open' } });
+            const approvalId = requested.details?.artifactId;
+            if (!approvalId) throw new Error('Expected the MCP approval Artifact');
+            expect(await db.artifact.findUnique({ where: { id: approvalId } }))
+              .toMatchObject({ accountId: f.account.id, approvalState: 'open' });
+
+            return;
+          }
           if (source === 'build') {
             expect(childReads.filter(read => read.kind === 'build')).toEqual([{ kind: 'build', status: 200 }]);
             expect(dockerCalls.some(call => call.args[0] === 'buildx' && call.args[1] === 'bake'
@@ -604,6 +660,9 @@ describe('Deploy from CI with an Environment-scoped API token (integration)', ()
   it.each([['plain', 'registry'], ['plain', 'build']] as const)(
     'activates a %s exact-SHA scoped CI Deploy from a %s image on the admitted installation',
     (mode, source) => exerciseCiActivate(mode, source), 120_000);
+
+  it('opens Deploy approval on the admitted runtime Machine for an OAuth-connected MCP client',
+    () => exerciseCiActivate('plain', 'registry', false, true), 120_000);
 
   it('settles a failed receipt without native effects when Home refuses the local Activate child',
     () => exerciseCiActivate('plain', 'registry', true), 120_000);
