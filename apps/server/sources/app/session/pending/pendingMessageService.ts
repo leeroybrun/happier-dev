@@ -101,6 +101,7 @@ import { type SessionMessageRole } from '@happier-dev/protocol/sessions/messages
 import { type SessionAccessErrorCodeV1 } from '@happier-dev/protocol/sessions/access/sessionAccessOperationsV1';
 import {
     readStoredSessionMessageDeliveryResolutionV1,
+    SESSION_MESSAGE_MOVED_TO_NEW_SESSION_REASON_V1,
     SessionMessageAcceptedDeliveryContentV1Schema,
     SessionMessageAcceptedTurnV1Schema,
     type SessionMessageAcceptedDeliveryContentV1,
@@ -4297,7 +4298,8 @@ async function deletePendingMessageInTx(tx: Tx, { sessionId, localId, targetExec
     withdrawReason?: SessionPendingWithdrawReasonV1;
 }>): Promise<PendingPublicationFields<DeletePendingMessageResult>> {
     const alreadyDelivered = withdraw
-        ? await tx.sessionMessage.findUnique({ where: { sessionId_localId: { sessionId, localId } }, select: { id: true, deliveryResolution: true } })
+        ? await tx.sessionMessage.findUnique({ where: { sessionId_localId: { sessionId, localId } },
+            select: { deliveryResolution: true, replyProgress: true } })
         : null;
     const existing = await tx.sessionPendingMessage.findUnique({
         where: { sessionId_localId: { sessionId, localId }, targetExecutionRunId },
@@ -4305,10 +4307,15 @@ async function deletePendingMessageInTx(tx: Tx, { sessionId, localId, targetExec
     });
     if (isPendingDeliveryRetainedResolutionV1(existing)) return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)),
         ...(withdraw ? { outcome: 'already_delivered' as const } : {}) } as const;
+    // Continue can take the input once the original failed wait is preserved in the transcript.
+    const movingRefusedWait = withdrawReason === SESSION_MESSAGE_MOVED_TO_NEW_SESSION_REASON_V1
+        && alreadyDelivered !== null && existing?.status === 'discarded' && existing.discardedReason === 'resume_failed'
+        && readEndedPersonalWait(existing.replyProgress) === 'failed'
+        && isDeepStrictEqual(alreadyDelivered.replyProgress, existing.replyProgress);
     // Host admission writes the user transcript before provider acceptance.
     // Pending custody, or its terminal delivery resolution, decides withdrawal. A discarded row that
     // Re-queue would send again was not delivered.
-    if (alreadyDelivered && (!existing && !alreadyDelivered.deliveryResolution?.notDelivered || existing && existing.status !== 'queued' && (existing.replyProgress !== null
+    if (alreadyDelivered && (!existing && !alreadyDelivered.deliveryResolution?.notDelivered || existing && existing.status !== 'queued' && (existing.replyProgress !== null && !movingRefusedWait
             || isPendingDeliveryArchivedUncertaintyReasonV1(existing.discardedReason))
         || readStoredSessionMessageDeliveryResolutionV1(alreadyDelivered.deliveryResolution) !== null)) {
         return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), outcome: 'already_delivered' } as const;
@@ -4337,7 +4344,7 @@ async function deletePendingMessageInTx(tx: Tx, { sessionId, localId, targetExec
         if (withdraw) return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), outcome: 'delivery_unknown' } as const;
         return { ok: false, error: "delivery-settlement-conflict" } as const;
     }
-    if (existing.replyProgress !== null) {
+    if (existing.replyProgress !== null && !movingRefusedWait) {
         const progress = SessionMessageReplyProgressV1Schema.safeParse(existing.replyProgress);
         if (!progress.success) return { ok: false, error: 'delivery-settlement-conflict' } as const;
         if (progress.data.acceptedTurnId) return withdraw
@@ -4371,7 +4378,7 @@ async function deletePendingMessageInTx(tx: Tx, { sessionId, localId, targetExec
     } else {
         await tx.sessionPendingMessage.delete({ where: { sessionId_localId: { sessionId, localId } } });
     }
-    if (existing.replyProgress === null) {
+    if (existing.replyProgress === null || movingRefusedWait) {
         // The transcript has it since its first hand-over. Without its Pending row it would stand there as sent.
         const status = normalizePendingDeliveryStatusV1(existing);
         await markWithdrawnTranscriptInputInTx(tx, { sessionId, localId }, { notDelivered: withdrawReason ? { reason: withdrawReason } : {

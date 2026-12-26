@@ -305,6 +305,35 @@ describe("pendingMessageService (shared sessions)", () => {
             .toMatchObject({ outcome: { kind: 'failed' } });
     });
 
+    it('takes a refused Resume input into a new Session even while its failed reply is retained', async () => {
+        const owner = await createAccount('resume-refused-with-reply');
+        const session = await createSession(owner.id);
+        const localId = 'resume-refused-with-reply';
+        expect(await enqueuePendingMessage({ actorUserId: owner.id, sessionId: session.id, localId,
+            ciphertext: 'retained-input', reply: { mode: 'wait' } })).toMatchObject({ ok: true });
+        await createCommittedTranscriptMessage({ sessionId: session.id, localId, seq: 1,
+            ciphertext: 'retained-input', messageRole: 'user' });
+        await withAuthenticatedTestApp(sessionPendingRoutes, async app => {
+            const url = `/v2/sessions/${session.id}/pending/${localId}`;
+            const headers = { 'x-test-user-id': owner.id };
+            const failure = await app.inject({ method: 'POST', url: `${url}/discard`, headers, payload: {
+                reason: 'resume_failed', errorDetail: { kind: 'launch_error', code: 'codex_continuation_unreachable' },
+            } });
+            expect(failure.statusCode).toBe(200);
+            const withdraw = () => app.inject({ method: 'POST', url: `${url}/withdraw`, headers,
+                payload: { reason: 'moved_to_new_session' } });
+            const moved = await withdraw();
+            expect(moved.statusCode).toBe(200);
+            expect(moved.json()).toMatchObject({ ok: true, outcome: 'removed' });
+            const pending = await app.inject({ method: 'GET', url: `/v2/sessions/${session.id}/pending?includeDiscarded=true`, headers });
+            expect(pending.json().pending).toEqual([]);
+            expect((await withdraw()).json()).toMatchObject({ ok: true, outcome: 'removed' });
+        });
+        expect(await db.sessionMessage.findUniqueOrThrow({ where: { sessionId_localId: { sessionId: session.id, localId } } }))
+            .toMatchObject({ deliveryResolution: { notDelivered: { reason: 'moved_to_new_session' } },
+                replyProgress: { outcome: { kind: 'failed' } } });
+    });
+
     it('does not settle a refused resume over an input already claimed by a runner', async () => {
         const owner = await createAccount('resume-refused-claimed');
         const session = await createSession(owner.id);
