@@ -72,7 +72,8 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   { id: 'audio-stream-native', ciSeconds: 1, args: ['--filter', '@happier-dev/audio-stream-native', '--silent', 'run', 'test'] },
   { id: 'desktop', ciSeconds: 4, args: ['--filter', '@happier-dev/desktop', '--silent', 'run', 'test'] },
   { id: 'desktop-native', ciSeconds: 1, args: ['--filter', '@happier-dev/desktop-native', '--silent', 'run', 'test'] },
-  { id: 'iroh-native', ciSeconds: 38, args: ['--filter', '@happier-dev/iroh-native', '--silent', 'run', 'test'] },
+  { id: 'iroh-native:build', ciGroup: 'iroh-native', args: ['--filter', '@happier-dev/iroh-native', '--silent', 'run', 'build'] },
+  { id: 'iroh-native:test', ciGroup: 'iroh-native', ciSeconds: 38, args: ['--filter', '@happier-dev/iroh-native', '--silent', 'run', 'test'] },
   { id: 'docs:test', ciSeconds: 19, args: ['--filter', 'docs', '--silent', 'run', 'test'] },
   { id: 'docs:content', ciSeconds: 35, args: ['--filter', 'docs', '--silent', 'run', 'check:content'] },
   {
@@ -121,6 +122,7 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   },
   {
     id: 'test-tooling:source',
+    ciGroup: PUBLIC_SDK_CI_GROUP,
     ciSeconds: 186,
     // The full UI parity and compiler partition tests need the broader UI validation lane.
     // The library Action parity suite already imports the keyboard reachability suite.

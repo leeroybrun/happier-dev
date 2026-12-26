@@ -76,8 +76,12 @@ test('each CI part runs one distinct Protocol shard and collectively covers ever
       assert.ok(executed.includes('peer-mediation'), 'transfers uses the peer-mediation build');
       assert.ok(executed.indexOf('peer-mediation') < executed.indexOf('transfers'));
     }
+    if (executed.includes('iroh-native:test')) {
+      assert.ok(executed.includes('iroh-native:build'), 'Iroh publication consumes built Node exports');
+    }
     const sdkDependents = [
       'bootstrap', 'channels-protocol:build', 'email-transports-protocol:build', 'triage-protocol', 'plugin-ui:browser',
+      'test-tooling:source',
     ];
     for (const id of sdkDependents) {
       assert.equal(executed.includes(id), part === 1, `${id} needs the public SDK build in part 1`);
