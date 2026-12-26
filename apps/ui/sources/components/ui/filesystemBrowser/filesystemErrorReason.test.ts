@@ -18,6 +18,10 @@ describe('resolveFilesystemErrorReason', () => {
     expect(isFilesystemErrorRetryable('unsupported_action')).toBe(true);
   });
 
+  it('asks the Machine owner to update Happier when managed listing requires an upgrade', () => {
+    expect(resolveFilesystemErrorReason('daemon_upgrade_required')).toBe(t('machine.lockedReason.upgradeRequired'));
+  });
+
   it('says that the server of a folder is out of reach', () => {
     expect(resolveFilesystemErrorReason('workspace_target_unavailable')).toBe(t('files.pane.workspaceUnavailableReason'));
   });

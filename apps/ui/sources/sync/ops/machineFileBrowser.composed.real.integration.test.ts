@@ -11,6 +11,7 @@ import { decodeBase64, encodeBase64 } from '@happier-dev/protocol/crypto/base64'
 import { encodePlainMachineStoredContent, MACHINE_PLAIN_DATA_KEY_MARKER } from '@happier-dev/protocol/machines/machineStoredContent';
 import { signAccountContentKeyBindingV1 } from '@happier-dev/protocol/crypto/accountContentKeyBindingV1';
 import { signMachineInstallationProof } from '@happier-dev/protocol/machines/identity/installationIdentity';
+import { installationRecipientAnswerFixture, installationXWingSeedFixture } from '../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { DaemonFilesystemListDirectoryResponseSchema } from '@happier-dev/protocol/machines/fileBrowser';
 import { SOCKET_RPC_EVENTS, type SocketRpcRequestPayload } from '@happier-dev/protocol/socketRpc';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
@@ -112,6 +113,7 @@ describe('recipient directory through real Home, socket and daemon filesystem ow
     it.each([
         ['full', 'e2ee', 'reads'],
         ['restricted', 'e2ee', 'reads'],
+        ['full', 'e2ee', 'reads from an installation without a recipient'],
         ['full', 'e2ee', 'transfers'],
         ['restricted', 'e2ee', 'transfers'],
         ['full', 'plain', 'transfers'],
@@ -142,6 +144,14 @@ describe('recipient directory through real Home, socket and daemon filesystem ow
         const installationKeys = tweetnacl.sign.keyPair();
         const installationId = crypto.randomUUID();
         const installationPrivateKey = encodeBase64(installationKeys.secretKey, 'base64url');
+        const lacksRecipient = scenario === 'reads from an installation without a recipient';
+        const installation = installationRecipientAnswerFixture(installationKeys, installationId);
+        if (!installation.installationXWingKeySignature) throw new Error('Unsigned installation recipient fixture');
+        const readInstallationSeed = vi.spyOn(installationStore, 'readOrCreateInstallationXWingSeed').mockImplementation(async identity => {
+            expect(identity).toMatchObject({ installationId, publicKey: installation.installationPublicKey });
+            return installationXWingSeedFixture(installationKeys.publicKey);
+        });
+        onTestFinished(() => { readInstallationSeed.mockRestore(); });
         const machineKey = new Uint8Array(randomBytes(32));
         const ownerEnvelope = ownerEncryption
             ? await ownerEncryption.encryptEncryptionKey(machineKey, { suite: 'legacy', purpose: 'machine' })
@@ -157,6 +167,10 @@ describe('recipient directory through real Home, socket and daemon filesystem ow
             ...(scenario === 'attachments' ? { sessionInputAdmission: { protocolVersions: [1, 2] } } : {}) };
         const machine = await db.machine.create({ data: { id: crypto.randomUUID(), accountId: owner.id, signInId: installed.id, active: true,
             installationId, installationPublicKey: new Uint8Array(installationKeys.publicKey),
+            ...(!lacksRecipient ? {
+                installationXWingPublicKey: Uint8Array.from(decodeBase64(installation.installationXWingPublicKey, 'base64url')),
+                installationXWingKeySignature: Uint8Array.from(decodeBase64(installation.installationXWingKeySignature, 'base64url')),
+            } : {}),
             operationProtocolCapabilitiesRevision: 1,
             operationProtocolCapabilities: capabilities,
             dataEncryptionKey: new Uint8Array(ownerEnvelope), metadata: mode === 'e2ee'
@@ -505,6 +519,11 @@ describe('recipient directory through real Home, socket and daemon filesystem ow
         const result = await machineFilesystemListDirectory(machine.id, { path: root, includeFiles: false }, {
             serverId: profile.id, accountId: requester.id,
         });
+        if (lacksRecipient) {
+            expect(result).toMatchObject({ ok: false, errorCode: 'daemon_upgrade_required' });
+            expect(daemonReceipts).toBe(0);
+            return;
+        }
         expect(result, JSON.stringify({ result, daemonReceipts })).toMatchObject({ ok: true, path: root,
             entries: [expect.objectContaining({ name: 'src', type: 'directory' })] });
         expect(DaemonFilesystemListDirectoryResponseSchema.parse(result)).toEqual(result);

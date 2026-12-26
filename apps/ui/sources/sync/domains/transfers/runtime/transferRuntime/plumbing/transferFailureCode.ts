@@ -63,7 +63,7 @@ export function classifyTransferFailure(failure: Readonly<{ errorCode?: string |
     if ((isActionApprovalDeclinedErrorCode(code) || code === 'approval_stale')) return 'declined';
     if (ACCESS_REFUSED_CODES.has(code)) return 'accessRefused';
     if (code === RPC_ERROR_CODES.TEAM_AUTHENTICATION_REQUIRED) return 'teamSignIn';
-    if (code === RPC_ERROR_CODES.UPDATE_REQUIRED) return 'updateRequired';
+    if (code === RPC_ERROR_CODES.UPDATE_REQUIRED || code === 'daemon_upgrade_required') return 'updateRequired';
     if (code === 'agent_isolation_unavailable') return 'executionUnavailable';
     if (PERMISSION_CODES.has(code)) return 'permission';
     if (UNCONFIRMED_CODES.has(code)) return 'unconfirmed';

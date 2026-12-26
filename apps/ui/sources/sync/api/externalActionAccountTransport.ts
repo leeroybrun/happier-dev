@@ -1662,6 +1662,9 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
             || foreignGuest && (isManagedControllerCodecActionV1(root) || isDelegatedPresetStartV1(root));
         if (managedControllerCodec !== Boolean(controllerCodecMaterial)) return failure('admission_unavailable');
         if (managedControllerCodec && controllerCodecMaterial) {
+            if (!wake && !startRecipient && !installationRecipient) {
+                return { ...failure('daemon_upgrade_required'), effectAttempted: false };
+            }
             const recipient = await readRecipient();
             if (!recipient || wake) return failure('admission_unavailable');
             if (isDelegatedPresetStartV1(root) || restrictedDeploymentCarrier && binding.actionId === ACTION_INVOKE_ACTION_ID_V1) {

@@ -26,6 +26,7 @@ describe('classifyTransferFailure', () => {
         ['a Session receiver without requester execution custody', { errorCode: 'agent_isolation_unavailable' }, 'executionUnavailable'],
         ['a Team that wants a fresh sign-in', { errorCode: RPC_ERROR_CODES.TEAM_AUTHENTICATION_REQUIRED }, 'teamSignIn'],
         ['a Machine too old for the request', { errorCode: RPC_ERROR_CODES.UPDATE_REQUIRED }, 'updateRequired'],
+        ['a Machine without a registered installation recipient', { errorCode: 'daemon_upgrade_required' }, 'updateRequired'],
         ['an operating-system permission', { errorCode: 'EACCES' }, 'permission'],
         ['a request over the size the Machine takes', { errorCode: 'request_too_large' }, 'tooLarge'],
         ['an acknowledgement that never arrived', { errorCode: 'outcome_uncertain' }, 'unconfirmed'],
