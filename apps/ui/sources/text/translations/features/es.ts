@@ -13822,7 +13822,7 @@ const machineDetailPageTranslations = { es: translated({
                     something: "esto",
                 },
                 because: {
-                    idle_sessions: "Despierta con tu siguiente mensaje",
+                    idle_sessions: "Se detuvo por inactividad. Despierta con tu siguiente mensaje.",
                     left_behind: "Su sesión había terminado",
                     ceiling: "Detenida de modo que puede reanudarse",
                     ceiling_near: "Sigue en marcha",

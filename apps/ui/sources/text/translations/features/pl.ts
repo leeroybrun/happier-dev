@@ -13962,7 +13962,7 @@ const machineDetailPageTranslations = { pl: translated({
                     something: "to",
                 },
                 because: {
-                    idle_sessions: "Budzi się po Twojej następnej wiadomości",
+                    idle_sessions: "Zatrzymano z powodu bezczynności. Budzi się po Twojej następnej wiadomości.",
                     left_behind: "Jego sesja się zakończyła",
                     ceiling: "Zatrzymana tak, by można ją wznowić",
                     ceiling_near: "Nadal działa",

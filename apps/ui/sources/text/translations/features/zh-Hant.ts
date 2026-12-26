@@ -13842,7 +13842,7 @@ const machineDetailPageTranslations = { 'zh-Hant': translated({
                     something: "此項",
                 },
                 because: {
-                    idle_sessions: "你下次傳訊息時會喚醒",
+                    idle_sessions: "因閒置而停止。你下次傳訊息時會喚醒。",
                     left_behind: "它的工作階段已結束",
                     ceiling: "以可恢復的方式停止",
                     ceiling_near: "仍在執行",

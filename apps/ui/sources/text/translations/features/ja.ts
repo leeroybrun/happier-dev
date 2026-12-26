@@ -13882,7 +13882,7 @@ const machineDetailPageTranslations = { ja: translated({
                     something: "これ",
                 },
                 because: {
-                    idle_sessions: "次のメッセージで再び起動します",
+                    idle_sessions: "操作がなかったため停止しました。次のメッセージで再び起動します。",
                     left_behind: "そのセッションは終了していました",
                     ceiling: "再開できる状態で停止しました",
                     ceiling_near: "実行中のままです",

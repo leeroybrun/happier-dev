@@ -13921,7 +13921,7 @@ const machineDetailPageTranslations = { pt: translated({
                     something: "isto",
                 },
                 because: {
-                    idle_sessions: "Ela acorda com a sua próxima mensagem",
+                    idle_sessions: "A sessão foi parada por inatividade. Ela acorda com a sua próxima mensagem.",
                     left_behind: "A sessão que o iniciou tinha terminado",
                     ceiling: "Parada de modo que possa ser retomada",
                     ceiling_near: "Continua em execução",

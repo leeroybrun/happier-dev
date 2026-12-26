@@ -13936,7 +13936,7 @@ const machineDetailPageTranslations = { de: translated({
                     something: "dies",
                 },
                 because: {
-                    idle_sessions: "Sie wacht bei deiner nächsten Nachricht auf",
+                    idle_sessions: "Wegen Inaktivität beendet. Sie wacht bei deiner nächsten Nachricht auf.",
                     left_behind: "Ihre Session war beendet",
                     ceiling: "Beendet, sodass sie fortgesetzt werden kann",
                     ceiling_near: "Läuft weiter",

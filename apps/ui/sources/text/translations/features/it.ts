@@ -13935,7 +13935,7 @@ const machineDetailPageTranslations = { it: translated({
                     something: "questo",
                 },
                 because: {
-                    idle_sessions: "Si risveglia al tuo prossimo messaggio",
+                    idle_sessions: "Fermata per inattività. Si risveglia al tuo prossimo messaggio.",
                     left_behind: "La sua sessione era finita",
                     ceiling: "Fermata in modo da poter riprendere",
                     ceiling_near: "È ancora in esecuzione",

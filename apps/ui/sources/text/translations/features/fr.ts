@@ -13960,7 +13960,7 @@ const machineDetailPageTranslations = { fr: translated({
                     something: "ceci",
                 },
                 because: {
-                    idle_sessions: "Elle se réveille à ton prochain message",
+                    idle_sessions: "Arrêtée pour inactivité. Elle se réveille à ton prochain message.",
                     left_behind: "Sa session était terminée",
                     ceiling: "Arrêtée de façon à pouvoir reprendre",
                     ceiling_near: "Toujours en cours",

@@ -13971,7 +13971,7 @@ const machineDetailPageTranslations = { ru: translated({
                     something: "это",
                 },
                 because: {
-                    idle_sessions: "Просыпается при вашем следующем сообщении",
+                    idle_sessions: "Сеанс остановлен из-за бездействия. Просыпается при вашем следующем сообщении.",
                     left_behind: "Его сессия завершилась",
                     ceiling: "Остановлена так, чтобы её можно было продолжить",
                     ceiling_near: "Продолжает работать",

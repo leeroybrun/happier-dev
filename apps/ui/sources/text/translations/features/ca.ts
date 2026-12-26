@@ -13927,7 +13927,7 @@ const machineDetailPageTranslations = { ca: translated({
                     something: "això",
                 },
                 because: {
-                    idle_sessions: "Es desperta amb el teu pròxim missatge",
+                    idle_sessions: "S’ha aturat per inactivitat. Es desperta amb el teu pròxim missatge.",
                     left_behind: "La seva sessió havia acabat",
                     ceiling: "Aturada de manera que es pot reprendre",
                     ceiling_near: "Encara en marxa",

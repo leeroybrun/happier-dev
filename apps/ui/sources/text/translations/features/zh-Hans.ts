@@ -13822,7 +13822,7 @@ const machineDetailPageTranslations = { 'zh-Hans': translated({
                     something: "此项",
                 },
                 because: {
-                    idle_sessions: "你下次发消息时会唤醒",
+                    idle_sessions: "因闲置而停止。你下次发消息时会唤醒。",
                     left_behind: "它的会话已结束",
                     ceiling: "以可恢复的方式停止",
                     ceiling_near: "仍在运行",

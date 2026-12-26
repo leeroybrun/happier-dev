@@ -2215,7 +2215,7 @@ export const english = {
                 something: 'this',
             },
             because: {
-                idle_sessions: 'It wakes on your next message',
+                idle_sessions: 'Stopped after being idle. It wakes on your next message.',
                 left_behind: 'Its session had ended',
                 ceiling: 'Stopped where it can resume',
                 ceiling_near: 'Still running',
