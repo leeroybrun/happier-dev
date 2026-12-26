@@ -23,7 +23,6 @@ export function useTranscriptTargetWindowContinuationOwner(params: Readonly<{
     activeWindowState: TranscriptTargetWindowContinuationState | null;
     isReadyForLoad: () => boolean;
     isWarmKeepAliveInstance: boolean;
-    sessionActive: boolean;
     sessionId: string;
     targetWindowEdgeLoadInFlightRef: MutableRef<Direction | null>;
 }>): Readonly<{
@@ -108,7 +107,6 @@ export function useTranscriptTargetWindowContinuationOwner(params: Readonly<{
             !mountedRef.current ||
             !state ||
             !params.sessionId ||
-            !params.sessionActive ||
             params.isWarmKeepAliveInstance ||
             observedWindowIdRef.current !== state.windowId ||
             !params.isReadyForLoad() ||
@@ -205,7 +203,6 @@ export function useTranscriptTargetWindowContinuationOwner(params: Readonly<{
         params.activeWindowState,
         params.isReadyForLoad,
         params.isWarmKeepAliveInstance,
-        params.sessionActive,
         params.sessionId,
         params.targetWindowEdgeLoadInFlightRef,
         clearRetryTimeout,

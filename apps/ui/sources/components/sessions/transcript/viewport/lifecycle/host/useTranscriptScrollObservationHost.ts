@@ -1197,7 +1197,6 @@ export function useTranscriptScrollObservationHost(
         activeWindowState: deps.targetWindowHostFacts.activeWindowState,
         isReadyForLoad: deps.olderPagination.isReadyForLoad,
         isWarmKeepAliveInstance: deps.isWarmKeepAliveInstance,
-        sessionActive: deps.sessionActive,
         sessionId: deps.sessionId,
         targetWindowEdgeLoadInFlightRef: deps.targetWindowEdgeLoadInFlightRef,
     });

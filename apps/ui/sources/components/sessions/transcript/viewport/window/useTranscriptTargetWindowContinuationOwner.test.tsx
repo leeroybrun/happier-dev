@@ -62,7 +62,6 @@ function params(overrides: Partial<OwnerParams> = {}): OwnerParams {
         activeWindowState: state(),
         isReadyForLoad: () => true,
         isWarmKeepAliveInstance: false,
-        sessionActive: true,
         sessionId: 'session-1',
         targetWindowEdgeLoadInFlightRef: { current: null },
         ...overrides,

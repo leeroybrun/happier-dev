@@ -7,7 +7,8 @@ import {
     chatListHarnessState, renderChatList, requireCapturedLegendListProps, resetChatListHarness,
     triggerLegendChatListInitialFill, triggerLegendChatListScroll,
 } from '@/dev/testkit/harness/chatListHarness';
-import { standardCleanup } from '@/dev/testkit';
+import { flushHookEffects, renderHook, standardCleanup } from '@/dev/testkit';
+import { createMachineFixture, createPlainMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
 import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
 import { createPlainProjectAccountRowListFixture } from '@/dev/testkit/fixtures/projectAccountRows';
@@ -40,12 +41,20 @@ await initializeRealAppRuntimeForTests();
 const { sync } = await import('@/sync/sync');
 const { getStorage } = await import('@/sync/domains/state/storageStore');
 const { ChatList } = await import('./ChatList');
+const { AppSessionTranscriptSourceProvider } = await import('./source/appSessionTranscriptSource');
+const { useTranscriptTargetWindowContinuationOwner } = await import('./viewport/window/useTranscriptTargetWindowContinuationOwner');
+
+function AppSource({ children }: React.PropsWithChildren) {
+    return <AppSessionTranscriptSourceProvider sessionId={sessionId} serverId={serverId}>{children}</AppSessionTranscriptSourceProvider>;
+}
 
 const sessionId = 'session-target-window';
 const serverId = 'srv_target_window';
 const newestSeq = 60;
 let home: Awaited<ReturnType<typeof serveAccountHomes>> | null = null;
 const messageRequests: URL[] = [];
+const homeUrl = 'https://target-window.test';
+const accountId = 'viewer-account';
 
 function plainMessage(seq: number) {
     return {
@@ -55,18 +64,28 @@ function plainMessage(seq: number) {
     };
 }
 
-beforeEach(async () => {
+beforeEach(() => {
     messageRequests.length = 0;
     resetChatListHarness({ platformOs: 'ios' });
-    const session = createSessionFixture({ id: sessionId, serverId, active: true, seq: newestSeq });
+});
+
+async function openTargetWindow({
+    active = true,
+    otherHome = false,
+    computerOffline = false,
+    pagedNewer = false,
+} = {}) {
+    const session = createSessionFixture({ id: sessionId, serverId, active, seq: newestSeq });
+    const machine = createMachineFixture({ active: !computerOffline, activeAt: computerOffline ? 1 : Date.now() });
+    const machineRow = createPlainMachineRowFixture({ id: machine.id, accountId, machine });
     const sessions = createSessionMetadataHttpBoundary(() => ({ [sessionId]: session }));
     home = await serveAccountHomes({
-        homes: [{ key: 'home', serverUrl: 'https://target-window.test', serverIdentityId: serverId,
-            accountId: 'viewer-account', settings: {
-                transcriptGroupingMode: 'linear', transcriptMotionPreset: 'off', transcriptScrollPinOffsetThresholdPx: 72,
-            } }],
+        homes: [{ key: 'home', serverUrl: homeUrl, serverIdentityId: serverId, accountId, settings: {
+            transcriptGroupingMode: 'linear', transcriptMotionPreset: 'off', transcriptScrollPinOffsetThresholdPx: 72,
+        } }, ...(otherHome ? [{ key: 'focused', serverUrl: 'https://focused-window.test',
+            serverIdentityId: 'srv_focused_window', accountId: 'focused-account' }] : [])],
         route: createSessionReadBatchHttpBoundary(({ path, url }) => {
-            if (path === `/v1/sessions/${sessionId}/messages`) {
+            if (url.origin === homeUrl && path === `/v1/sessions/${sessionId}/messages`) {
                 messageRequests.push(url);
                 if (url.searchParams.get('beforeSeq') === '21') return Response.json({
                     messages: [plainMessage(20), plainMessage(19)], hasMore: true, nextBeforeSeq: 19,
@@ -75,25 +94,31 @@ beforeEach(async () => {
                     messages: [plainMessage(18)], hasMore: false, nextBeforeSeq: 18,
                 });
                 const newerMessages = Array.from({ length: newestSeq - 20 }, (_, index) => plainMessage(21 + index));
-                if (url.searchParams.has('afterSeq')) return Response.json({
-                    messages: newerMessages.filter(message => message.seq > Number(url.searchParams.get('afterSeq'))),
-                    hasMore: false, nextAfterSeq: newestSeq,
-                });
+                if (url.searchParams.has('afterSeq')) {
+                    const afterSeq = Number(url.searchParams.get('afterSeq'));
+                    const remaining = newerMessages.filter(message => message.seq > afterSeq);
+                    const page = pagedNewer && afterSeq === 20 ? remaining.slice(0, -1) : remaining;
+                    return Response.json({
+                        messages: page, hasMore: page.length < remaining.length,
+                        nextAfterSeq: page.at(-1)?.seq ?? null,
+                    });
+                }
                 return Response.json({ messages: [...newerMessages.reverse(), plainMessage(20), plainMessage(19)],
                     hasMore: true, nextBeforeSeq: 19 });
             }
             if (path === '/v1/features') return Response.json(createRootLayoutFeaturesResponse());
             if (path === '/v2/cursor') return Response.json({ cursor: 0, changesFloor: 0 });
             if (path === '/v1/account/project-rows/list') return Response.json(createPlainProjectAccountRowListFixture());
-            if (path === '/v1/artifacts' || path === '/v1/machines') return Response.json([]);
-            return sessions.handle(url) ?? undefined;
+            if (path === '/v1/artifacts') return Response.json([]);
+            if (path === '/v1/machines') return Response.json(url.origin === homeUrl ? [machineRow] : []);
+            return url.origin === homeUrl ? sessions.handle(url) ?? undefined : undefined;
         }).handle,
     });
     expect(await sync.ensureSessionVisibleForMessageRoute(sessionId, {
         serverId, forceRefresh: true, awaitMessageHydration: true,
     })).toMatchObject({ kind: 'available' });
     expect(await sync.loadTargetWindowMessages(sessionId, { kind: 'seq', seq: 20 })).toMatchObject({
-        status: 'loaded', targetPresent: true, olderCursor: 19, hasMoreOlder: true, hasMoreNewer: false,
+        status: 'loaded', targetPresent: true, olderCursor: 19, hasMoreOlder: true, hasMoreNewer: pagedNewer,
     });
     chatListHarnessState.sessionState = getStorage().getState().sessions[sessionId];
     vi.useFakeTimers();
@@ -101,7 +126,7 @@ beforeEach(async () => {
         vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0));
         vi.stubGlobal('cancelAnimationFrame', (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle));
     }
-});
+}
 
 afterEach(async () => {
     standardCleanup();
@@ -147,7 +172,52 @@ async function renderAtBottom() {
 }
 
 describe('ChatList target-window active live-tail gating', () => {
-    it('pages the active target window at the older (top) edge', async () => {
+    it.each([
+        { label: 'a stopped Session', active: false },
+        { label: 'a stopped Session of another Home', active: false, otherHome: true },
+        { label: 'a stopped Session on an offline computer', active: false, computerOffline: true },
+        { label: 'an active Session', active: true },
+    ])('pages both edges of the target window for $label', async (scenario) => {
+        await openTargetWindow({ ...scenario, pagedNewer: true });
+        expect(chatListHarnessState.sessionState.active).toBe(scenario.active);
+        const hook = await renderHook(() => useTranscriptTargetWindowContinuationOwner({
+            activeTargetWindowTargetRef: React.useRef(null),
+            activeWindowState: sync.getSessionTargetWindowState(sessionId),
+            isReadyForLoad: () => true,
+            isWarmKeepAliveInstance: false,
+            sessionId,
+            targetWindowEdgeLoadInFlightRef: React.useRef(null),
+        }), { wrapper: AppSource });
+
+        messageRequests.length = 0;
+        hook.getCurrent().observeReachedEdge('older');
+        await flushHookEffects({ advanceTimersMs: 0, cycles: 10 });
+
+        expect(messageRequests.map(url => ({ origin: url.origin, path: url.pathname, beforeSeq: url.searchParams.get('beforeSeq') }))).toEqual([
+            { origin: homeUrl, path: `/v1/sessions/${sessionId}/messages`, beforeSeq: '19' },
+        ]);
+        expect(sync.getSessionTargetWindowState(sessionId)).toMatchObject({
+            isWindowMode: true, targetSeq: 20, olderCursor: 18, hasMoreOlder: false,
+        });
+        expect(Object.values(getStorage().getState().sessionMessages[sessionId]!.messagesById)
+            .some(message => message.seq === 18)).toBe(true);
+
+        messageRequests.length = 0;
+        hook.getCurrent().observeReachedEdge('newer');
+        await flushHookEffects({ advanceTimersMs: 0, cycles: 10 });
+
+        expect(messageRequests.map(url => ({ origin: url.origin, path: url.pathname, afterSeq: url.searchParams.get('afterSeq') }))).toEqual([
+            { origin: homeUrl, path: `/v1/sessions/${sessionId}/messages`, afterSeq: String(newestSeq - 1) },
+        ]);
+        expect(sync.getSessionTargetWindowState(sessionId)).toMatchObject({
+            isWindowMode: true, targetSeq: 20, newerCursor: newestSeq, hasMoreNewer: false,
+        });
+        expect(Object.values(getStorage().getState().sessionMessages[sessionId]!.messagesById)
+            .some(message => message.seq === newestSeq)).toBe(true);
+    });
+
+    it('pages an active target window on the older list edge', async () => {
+        await openTargetWindow();
         const screen = await renderAtBottom();
         chatListHarnessState.legendListState = { ...chatListHarnessState.legendListState,
             scroll: 0, start: 0, end: 9, startBuffered: 0, endBuffered: 11 };
@@ -165,6 +235,7 @@ describe('ChatList target-window active live-tail gating', () => {
     });
 
     it('exits target-window mode through live-tail intent at the newest edge when no newer pages remain', async () => {
+        await openTargetWindow();
         const screen = await renderAtBottom();
         await act(async () => { await requireCapturedLegendListProps().onEndReached?.(); });
         await screen.settle({ advanceTimersMs: 0, cycles: 10 });
