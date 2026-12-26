@@ -262,7 +262,7 @@ it('keeps Address editing on the Check page when the saved source needs recovery
   }
 });
 
-async function restoreSavedHttpCheck(onDelete?: () => void, runs = false, second?: Readonly<{ checkId: string; config: object }>) {
+async function restoreSavedHttpCheck(onDelete?: () => void, runs = false, second?: Readonly<{ checkId: string; config: HealthCheckSourceConfigV1['checks'][number]['config'] }>) {
   const id = 'service-observer-offline';
   const checkId = 'readiness';
   const triggerId = AutomationTriggerIdSchema.parse('33333333-3333-4333-8333-333333333332');
