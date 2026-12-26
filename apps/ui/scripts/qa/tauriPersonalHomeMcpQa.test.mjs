@@ -229,7 +229,7 @@ test('personal-home loaded QA settings selectors name real production Personal H
 test('personal-home loaded QA retry and profile-removal selectors name real production boundaries', async () => {
     const plan = buildTauriPersonalHomeQaPlan({ env: {} });
     const sources = await Promise.all([
-        readFile(new URL('../../sources/components/personalHome/setup/PersonalHomeSetupFailure.tsx', import.meta.url), 'utf8'),
+        readFile(new URL('../../sources/components/personalHome/setup/PersonalHomeSetupSurface.tsx', import.meta.url), 'utf8'),
         readFile(new URL('../../sources/components/personalHome/bootstrap/PersonalHomeRecoveryStrip.tsx', import.meta.url), 'utf8'),
         readFile(new URL('../../sources/components/settings/server/localControl/PersonalHomeRuntimeControlSection.tsx', import.meta.url), 'utf8'),
         readFile(new URL('../../sources/modal/components/WebAlertModal.tsx', import.meta.url), 'utf8'),
@@ -244,7 +244,7 @@ test('personal-home loaded QA retry and profile-removal selectors name real prod
         const testId = /^\[data-testid="([^"]+)"\]$/u.exec(selector)?.[1];
         assert.ok(testId, `${selector} must be a stable data-testid selector`);
         assert.equal(
-            combined.includes(`testID="${testId}"`),
+            combined.includes(`testID="${testId}"`) || combined.includes(`testID: '${testId}'`),
             true,
             `${testId} is not rendered by a canonical Personal Home production surface`,
         );

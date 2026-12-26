@@ -34,17 +34,13 @@ const exclude = [
   'apps/ui/tools/password/buildPasswordKdfWorker.test.mjs',
   'apps/ui/tools/shiki/buildShikiWorker.test.mjs',
   // Build-input, native package, QA and worker-shard fixtures disagree with current source or host tools.
-  'apps/ui/scripts/activitySurfacesValidationContract.test.mjs',
-  'apps/ui/scripts/buildInputRecordAttestation.test.mjs',
   'apps/ui/scripts/ensureWorkspacePackagesBuilt.test.mjs',
   'apps/ui/scripts/nativeModulesPackageContract.test.mjs',
   'apps/ui/scripts/qa/tauriDriverSession.test.mjs',
-  'apps/ui/scripts/qa/tauriPersonalHomeMcpQa.test.mjs',
   'apps/ui/scripts/runVitestShards.test.mjs',
   'apps/ui/scripts/tauriMcpQa.test.mjs',
   'apps/ui/scripts/tauri_mcp_bridge.test.mjs',
   'apps/ui/scripts/tauri_package_scripts.test.mjs',
-  'apps/ui/scripts/validateExpoWidgetsNativeSync.test.mjs',
   'apps/ui/tools/plugins/expoWidgetsDeploymentTarget.test.mjs',
   // These postinstall fixtures need the expected installed dependency files.
   'apps/ui/tools/postinstall/reactNativeUnistylesWebCss.test.mjs',

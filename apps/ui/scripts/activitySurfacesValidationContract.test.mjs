@@ -9,14 +9,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 test('native hidden overlay state uses the same state event as visible updates', async () => {
   // The native WebView event boundary cannot run in the Node harness. Verify its
   // actual Hide producer wiring; the real bridge/hook suite exercises delivery.
-  const source = await readFile(new URL('../src-tauri/src/activity_overlay.rs', import.meta.url), 'utf-8');
-  const applyState = source.slice(source.indexOf('fn apply_overlay_state<'));
+  const source = await readFile(new URL('../src-tauri/src/activity_overlay/window_lifecycle.rs', import.meta.url), 'utf-8');
+  const applyState = source.slice(source.indexOf('fn apply_overlay_state_inner<'));
   const hideBranch = applyState.slice(
-    applyState.indexOf('if action == OverlayWindowVisibilityAction::Hide'),
-    applyState.indexOf('let window = ensure_overlay_window'),
+    applyState.indexOf('if !should_materialize(&payload, present)'),
+    applyState.indexOf('let Some(window) = ensure_overlay_window'),
   );
-  assert.match(hideBranch, /window\.emit\(OVERLAY_STATE_EVENT,\s*window_state/);
-  assert.match(hideBranch, /last_window_state\s*=\s*Some\(window_state\.clone\(\)\)/);
+  assert.match(hideBranch, /return publish_overlay_state\(app, state\)/);
+  assert.match(source, /fn publish_overlay_state[\s\S]*?publish_projection\(app, state, frame, diagnostics\)/);
+  assert.match(applyState, /publish_projection\(app, state, Some\(frame\), Some\(diagnostics\)\)/);
+  assert.match(source, /app\.emit_to\(OVERLAY_WINDOW_LABEL, OVERLAY_STATE_EVENT, window_state\)/);
+  assert.match(source, /last_window_state\s*=\s*Some\(result\.clone\(\)\)/);
 });
 
 test('apps/ui exposes a rollout-local activity-surfaces typecheck and certification contract', async () => {

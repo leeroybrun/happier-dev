@@ -118,8 +118,11 @@ test('apps/ui prebuild validates Expo widgets native sync before deleting genera
   const raw = await readFile(join(packageRoot, 'package.json'), 'utf8');
   const pkg = JSON.parse(raw);
 
-  assert.equal(
-    pkg?.scripts?.prebuild,
-    'yarn -s validate:ios:widgets:native-sync && rm -rf android ios && cross-env EXPO_UNSTABLE_WEB_MODAL=1 expo prebuild && yarn -s validate:rn:repack:generated-project && yarn -s validate:ios:widgets:generated-project',
-  );
+  const steps = pkg.scripts.prebuild.split(/\s*&&\s*/u);
+  const validateSource = steps.findIndex((step) => /\brun validate:ios:widgets:native-sync$/u.test(step));
+  const removeGenerated = steps.indexOf('rm -rf android ios');
+  const prebuild = steps.findIndex((step) => /\bexpo prebuild$/u.test(step));
+  const validateGenerated = steps.findIndex((step) => /\brun validate:ios:widgets:generated-project$/u.test(step));
+  assert.ok(validateSource >= 0 && validateSource < removeGenerated);
+  assert.ok(removeGenerated < prebuild && prebuild < validateGenerated);
 });

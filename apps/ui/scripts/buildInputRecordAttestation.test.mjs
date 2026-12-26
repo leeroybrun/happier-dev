@@ -1,8 +1,10 @@
 // @happier-test-preparation source
+import '../../../packages/cli-common/registerSourceRuntime.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { digestBuildInputRecordManifest } from '../../../packages/cli-common/packageBuildOutputTargets.mjs';
-import { attestBuildInputRecordManifest } from './prepareSourcePluginUiArtifacts.mjs';
+
+const { attestBuildInputRecordManifest } = await import('./prepareSourcePluginUiArtifacts.mjs');
 
 const manifest = { schemaVersion: 2, id: 'acme.account-relay', version: '1.0.0', displayName: 'Relay', runtime: { apiVersion: 1 },
   contributes: { resources: [{ id: 'target-options', source: 'dynamic', kind: 'config', scope: 'global',
