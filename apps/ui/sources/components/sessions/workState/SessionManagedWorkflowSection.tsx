@@ -47,15 +47,13 @@ const styles = StyleSheet.create((theme) => ({
     },
 }));
 
-export function SessionManagedWorkflowSection(props: Readonly<{
+type SectionProps = Readonly<{
     state: SessionManagedWorkflowRunsState;
     onOpenRun: (runId: string, invocationId?: string) => void;
     testIDPrefix?: string;
-}>): React.ReactElement | null {
-    const { theme } = useUnistyles();
-    const waitTheme = usePluginUiTheme(theme);
-    const testIDPrefix = props.testIDPrefix ?? 'session-managed-workflows';
-    const waitsByRunId = React.useMemo(() => projectWorkflowWaitsByRun(props.state.activeWaits), [props.state.activeWaits]);
+}>;
+
+export function renderSessionManagedWorkflowSection(props: SectionProps): React.ReactElement | null {
     // A read that failed is reported whether or not it had rows: a stale list
     // is still the entry point to a Run that may be waiting on the person, so
     // the failure is stated beside the rows rather than replacing them.
@@ -63,10 +61,18 @@ export function SessionManagedWorkflowSection(props: Readonly<{
     // Nothing to show is not a state worth a heading: an ordinary Session that
     // never started a workflow keeps its work-state surface unchanged.
     if (!readFailed && props.state.runs.length === 0) return null;
+    return <ManagedWorkflowRows {...props} readFailed={readFailed} />;
+}
+
+function ManagedWorkflowRows(props: SectionProps & Readonly<{ readFailed: boolean }>): React.ReactElement {
+    const { theme } = useUnistyles();
+    const waitTheme = usePluginUiTheme(theme);
+    const testIDPrefix = props.testIDPrefix ?? 'session-managed-workflows';
+    const waitsByRunId = React.useMemo(() => projectWorkflowWaitsByRun(props.state.activeWaits), [props.state.activeWaits]);
 
     return (
         <ItemGroup testID={testIDPrefix} title={t('workflows.title')}>
-            {readFailed ? (
+            {props.readFailed ? (
                 <Item
                     testID={`${testIDPrefix}-error`}
                     rowRole="menu"

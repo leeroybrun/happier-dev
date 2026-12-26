@@ -1,4 +1,3 @@
-import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderScreen, standardCleanup } from '@/dev/testkit';
@@ -22,11 +21,11 @@ afterEach(async () => {
     await standardCleanup();
 });
 
-type SectionProps = React.ComponentProps<typeof import('./SessionManagedWorkflowSection').SessionManagedWorkflowSection>;
+type SectionProps = Parameters<typeof import('./SessionManagedWorkflowSection').renderSessionManagedWorkflowSection>[0];
 
 async function renderSection(overrides: Omit<Partial<SectionProps>, 'state'> & { state?: Partial<SectionProps['state']> } = {}) {
-    const { SessionManagedWorkflowSection } = await import('./SessionManagedWorkflowSection');
-    return renderScreen(React.createElement(SessionManagedWorkflowSection, {
+    const { renderSessionManagedWorkflowSection } = await import('./SessionManagedWorkflowSection');
+    const section = renderSessionManagedWorkflowSection({
         onOpenRun: () => {},
         ...overrides,
         state: {
@@ -37,13 +36,14 @@ async function renderSection(overrides: Omit<Partial<SectionProps>, 'state'> & {
             retry: () => {},
             ...overrides.state,
         },
-    }));
+    });
+    return renderScreen(<>{section}</>);
 }
 
 describe('session managed workflow section', () => {
     it('stays absent for a Session that has started no managed workflow', async () => {
         const screen = await renderSection();
-        expect(screen.findByTestId('session-managed-workflows')).toBeNull();
+        expect(screen.tree.toJSON()).toBeNull();
     });
 
     it('opens the exact run rather than a latest-run lookup', async () => {

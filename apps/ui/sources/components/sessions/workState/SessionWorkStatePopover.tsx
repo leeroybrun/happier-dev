@@ -25,8 +25,8 @@ import type { SessionAddress } from '@/sync/domains/session/sessionAddress';
 import type { SessionWorkStateSnapshot } from '@/sync/domains/session/workState/sessionWorkStateTypes';
 import { t } from '@/text';
 
-import { SessionManagedWorkflowSection } from './SessionManagedWorkflowSection';
-import { SessionWorkflowActivitySection } from './SessionWorkflowActivitySection';
+import { renderSessionManagedWorkflowSection } from './SessionManagedWorkflowSection';
+import { renderSessionWorkflowActivitySection } from './SessionWorkflowActivitySection';
 import type { SessionManagedWorkflowRunsState } from '@/components/workflows/run/useContextManagedWorkflowRuns';
 import type { GoalActionCapabilities } from './goalActionVisibility';
 import type { SessionWorkflowActivityState } from './useSessionWorkflowActivity';
@@ -88,18 +88,17 @@ export function SessionWorkStatePopover(props: Readonly<{
 }>) {
     const managedWorkflowSection = props.managedWorkflowRuns !== undefined
         && props.onOpenManagedWorkflowRun !== undefined
-        ? (
-            <SessionManagedWorkflowSection
-                state={props.managedWorkflowRuns}
-                onOpenRun={props.onOpenManagedWorkflowRun}
-            />
-        )
+        ? renderSessionManagedWorkflowSection({
+            state: props.managedWorkflowRuns,
+            onOpenRun: props.onOpenManagedWorkflowRun,
+        })
         : null;
-    const workflowSection = props.workflowActivity || managedWorkflowSection ? (
+    const observedWorkflowSection = props.workflowActivity
+        ? renderSessionWorkflowActivitySection(props.workflowActivity)
+        : null;
+    const workflowSection = observedWorkflowSection || managedWorkflowSection ? (
         <>
-            {props.workflowActivity
-                ? <SessionWorkflowActivitySection activity={props.workflowActivity} />
-                : null}
+            {observedWorkflowSection}
             {managedWorkflowSection}
         </>
     ) : null;

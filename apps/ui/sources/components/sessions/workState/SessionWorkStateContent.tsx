@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { SessionWorkflowActivitySection } from './SessionWorkflowActivitySection';
+import { renderSessionWorkflowActivitySection } from './SessionWorkflowActivitySection';
 import type { GoalActionCapabilities } from './goalActionVisibility';
 import type { SessionGoalContinuationContext } from './sessionGoalContinuation';
 import type { SessionWorkflowActivityState } from './useSessionWorkflowActivity';
@@ -48,7 +48,7 @@ export function SessionWorkStateContent(props: Readonly<{
     onDirtyChange?: (dirty: boolean) => void;
 }>) {
     const workflowSection = props.workflowActivity
-        ? <SessionWorkflowActivitySection activity={props.workflowActivity} />
+        ? renderSessionWorkflowActivitySection(props.workflowActivity)
         : null;
     const { content, dirty } = useSessionWorkStateGoalController({
         open: props.open ?? true,

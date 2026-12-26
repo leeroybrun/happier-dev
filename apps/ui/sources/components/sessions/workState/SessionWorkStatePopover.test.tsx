@@ -555,6 +555,48 @@ describe('SessionWorkStatePopover', () => {
         act(() => tree?.unmount());
     });
 
+    it('separates the goal from workflows only when the workflow section has content', async () => {
+        const props = {
+            open: true,
+            anchorRef: { current: null },
+            snapshot: {
+                v: 1,
+                backendId: 'claude',
+                updatedAt: 10,
+                primaryItemId: 'goal:1',
+                items: [{ id: 'goal:1', kind: 'goal', origin: 'vendor', status: 'active', title: 'Review the work', updatedAt: 10 }],
+            },
+            editableGoal: true,
+            onSetGoal: async () => ({ ok: true }),
+            workflowActivity: { headline: null, activeRuns: [], runDetailById: new Map(), loadedRunsById: new Map() },
+            managedWorkflowRuns: {
+                phase: 'loaded',
+                runs: [],
+                attentionRunIds: new Set<string>(),
+                refreshFailed: false,
+                retry: () => {},
+            },
+            onOpenManagedWorkflowRun: () => {},
+            onRequestClose: () => {},
+        } satisfies React.ComponentProps<typeof SessionWorkStatePopover>;
+
+        let tree!: renderer.ReactTestRenderer;
+        await act(async () => { tree = renderer.create(<SessionWorkStatePopover {...props} />); });
+        try {
+            expect(collectText(tree.toJSON())).toContain('Review the work');
+            expect(tree.root.findAllByProps({ testID: 'session-work-state-divider-workflow' })).toHaveLength(0);
+
+            await act(async () => {
+                tree.update(<SessionWorkStatePopover {...props}
+                    managedWorkflowRuns={{ ...props.managedWorkflowRuns, refreshFailed: true }} />);
+            });
+            expect(tree.root.findAllByProps({ testID: 'session-work-state-divider-workflow' }).length).toBeGreaterThan(0);
+            expect(tree.root.findAllByProps({ testID: 'session-managed-workflows-error' }).length).toBeGreaterThan(0);
+        } finally {
+            await act(async () => tree.unmount());
+        }
+    });
+
     it('never renders the empty set-goal form in the work-state popover, even with only non-goal items (U-17)', async () => {
         const anchorRef = { current: null } as React.RefObject<any>;
         let tree: renderer.ReactTestRenderer | undefined;

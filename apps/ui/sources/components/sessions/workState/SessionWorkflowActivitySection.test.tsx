@@ -1,4 +1,3 @@
-import React from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
 import renderer from 'react-test-renderer';
 
@@ -72,7 +71,7 @@ function activityState(over: Partial<SessionWorkflowActivityState>): SessionWork
 }
 
 describe('SessionWorkflowActivitySection', () => {
-    let SessionWorkflowActivitySection!: React.ComponentType<{ activity: SessionWorkflowActivityState }>;
+    let renderSessionWorkflowActivitySection!: typeof import('./SessionWorkflowActivitySection').renderSessionWorkflowActivitySection;
     let areSessionWorkflowRunPanelPropsEqual: undefined | ((
         prev: {
             runHeadline: SessionWorkflowRunHeadlineV1;
@@ -90,12 +89,12 @@ describe('SessionWorkflowActivitySection', () => {
 
     beforeAll(async () => {
         const module = await import('./SessionWorkflowActivitySection');
-        ({ SessionWorkflowActivitySection } = module);
+        ({ renderSessionWorkflowActivitySection } = module);
         areSessionWorkflowRunPanelPropsEqual = Reflect.get(module, 'areSessionWorkflowRunPanelPropsEqual') as typeof areSessionWorkflowRunPanelPropsEqual;
     }, 60_000);
 
     async function render(activity: SessionWorkflowActivityState): Promise<renderer.ReactTestRenderer> {
-        return (await renderScreen(React.createElement(SessionWorkflowActivitySection, { activity }))).tree;
+        return (await renderScreen(<>{renderSessionWorkflowActivitySection(activity)}</>)).tree;
     }
 
     it('renders nothing when there are no active runs', async () => {

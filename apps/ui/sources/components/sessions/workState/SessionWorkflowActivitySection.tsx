@@ -224,10 +224,8 @@ const SessionWorkflowRunPanel = React.memo<SessionWorkflowRunPanelProps>((props)
 }, areSessionWorkflowRunPanelPropsEqual);
 SessionWorkflowRunPanel.displayName = 'SessionWorkflowRunPanel';
 
-export function SessionWorkflowActivitySection(props: Readonly<{
-    activity: SessionWorkflowActivityState;
-}>): React.ReactElement | null {
-    const { headline, activeRuns, runDetailById, loadedRunsById } = props.activity;
+export function renderSessionWorkflowActivitySection(activity: SessionWorkflowActivityState): React.ReactElement | null {
+    const { headline, activeRuns, runDetailById, loadedRunsById } = activity;
     if (activeRuns.length === 0) return null;
     const primaryRunId = headline?.primaryRunId ?? activeRuns[0]?.runId ?? null;
 
