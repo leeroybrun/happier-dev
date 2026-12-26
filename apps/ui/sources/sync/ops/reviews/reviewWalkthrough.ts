@@ -109,7 +109,10 @@ async function resolveComparisonId(params: Readonly<{
         serverId: params.serverId,
         input: { cwd: params.cwd, source: scmComparisonSourceOf(params.comparison, params.sessionId ?? '') },
     });
-    if (!captured.success) return { ok: false, error: captured.error, ...(captured.errorCode ? { errorCode: captured.errorCode } : {}) };
+    if (!captured.success) {
+        const { success: _success, ...failure } = captured;
+        return { ...failure, ok: false };
+    }
     return { ok: true, comparisonId: captured.comparison.id };
 }
 

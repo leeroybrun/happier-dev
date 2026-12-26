@@ -402,7 +402,7 @@ export async function readRequesterSessionPlacement(sessionId: string, accountId
   const marker = await readLatestSessionMarker(sessionId);
   const stopped = marker ? null : await readStoppedScopedSessionFile(stoppedSessionRecordPath(sessionId));
   const record = marker ?? stopped;
-  const requester = marker?.requesterWorkAttributionV1 ?? stopped?.scopedSessionRequester.attribution;
+  const requester = marker?.requesterWorkAttributionV1 ?? marker?.scopedSessionRequester?.attribution ?? stopped?.scopedSessionRequester.attribution;
   if (!record || requester?.accountId !== accountId) return marker ? null : undefined;
   const requiresManagedTarget = !record.respawn || record.respawn.managedTargetPlacement !== undefined;
   const ownSessionRunsAsMember = !requiresManagedTarget && memberRequester

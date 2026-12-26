@@ -638,7 +638,10 @@ export const SessionInteractiveExecutionRunDraftView = React.memo((props: Readon
                 ? await comparisonReview.submit({ start: startAction, input, instructions: submission.text, operationId: identity.correlationId })
                 : null;
             if (comparisonStart && !comparisonStart.actionResult) {
-                throw new Error(comparisonStart.comparison.ok ? t('common.requestFailed') : comparisonStart.comparison.error);
+                const { comparison } = comparisonStart;
+                const failure = readActionFailureEnvelope(comparison);
+                if (failure) throw createActionExecuteFailureError(failure);
+                throw new Error(comparison.ok ? t('common.requestFailed') : comparison.error);
             }
             const result = comparisonStart?.actionResult ?? await startAction(options.actionId, input, identity.correlationId);
             const members = readExecutionRunFanoutMembers(result);

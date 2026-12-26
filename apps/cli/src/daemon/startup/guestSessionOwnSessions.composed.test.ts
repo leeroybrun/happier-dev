@@ -65,6 +65,7 @@ import { createSessionDaemonAuthorityFixture } from '@/mcp/runtime/sessionDaemon
 import { stampTurnFacts } from '@/agent/runtime/session/turn/stampTurnFacts';
 import { registerDiscussionAgentPublisher } from '@/discussions/discussionAgentPublisher';
 import { callSessionRpc } from '@/session/transport/rpc/sessionRpc';
+import { callExactMachineRpc } from '@/session/transport/rpc/machineRpc';
 import { projectAgentRuntimeDaemonServiceTurnWitnessV1, type AgentRuntimeDaemonServiceTurnWitnessV1 } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceTurnWitness';
 import { createSessionSocketTransport } from '@/api/session/connection/createSessionSocketTransport';
 import { authorizeMachineRpcRequest, verifyMachineRpcAdmissionCurrent } from '@/api/machine/machineRpcAuthorization';
@@ -1254,7 +1255,8 @@ it("starts a Review in an encrypted guest's Session from their own device, with 
   // The Session's own process notes what it is asked to start; the Agent itself isn't started here.
   const started: Record<string, unknown>[] = [];
   let sessionCalls: RpcHandlerManager | undefined;
-  const { fixture, guest, sessionId, createExecutor, bootstrap } = await openGuestJourney('e2ee', undefined, 'admin', { key: randomBytes(32), serve: calls => {
+  const key = randomBytes(32);
+  const { fixture, guest, sessionId, createExecutor, bootstrap } = await openGuestJourney('e2ee', undefined, 'admin', { key, serve: calls => {
     sessionCalls = calls;
     const receives = (method: string, answer: (runId: string) => object) => calls.registerHandler(method, async (request: object, context) => {
       const env = createEnvKeyScope([REQUESTER_SESSION_CREDENTIAL_FILE_ENV, REQUESTER_SESSION_ID_ENV]);
@@ -1280,18 +1282,27 @@ it("starts a Review in an encrypted guest's Session from their own device, with 
         credentials: bootstrap!.credentials, serverHttpBaseUrl: home.baseUrl, machineId: home.machineId, currentMachineHost: '', currentMachineHomeDir: '' }) });
     registerScmHandlers(rpc, home.baseDir, { machineId: home.machineId, registry: createTestGitScmBackendRegistry(),
       selectWorkspaceSource: filesystem.selectWorkspaceSource, admitWorkspaceSource: filesystem.rpc, resolveRequester: filesystem.resolveRpcRequester });
-    return [RPC_METHODS.SCM_STATUS_SNAPSHOT, RPC_METHODS.SCM_DIFF_SUMMARY_CAPTURE, RPC_METHODS.SCM_BACKEND_DESCRIBE];
+    return [RPC_METHODS.SCM_STATUS_SNAPSHOT, RPC_METHODS.SCM_DIFF_SUMMARY_CAPTURE, RPC_METHODS.SCM_BACKEND_DESCRIBE,
+      RPC_METHODS.SCM_DIFF_FILE, RPC_METHODS.SCM_CHANGE_INCLUDE, RPC_METHODS.SCM_COMMIT_CREATE];
   });
-  await ensureLocalMachineId({ accountId: home.accountId, initialMachineId: home.machineId });
-  await writeSessionMarker({ trackingKey: legacyPidSessionTrackingKey(12_371), pid: 12_371, processStartTimeMs: 1, happySessionId: sessionId,
-    respawn: { version: 1, directory: home.baseDir }, requesterWorkAttributionV1: { serverId, accountId: guest.accountId, machineId: home.machineId, installationId: home.installationId } });
-  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: home.baseDir });
+  await startSessionHere(fixture, guest, true, 12_371, { sessionId, key });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: home.baseDir, encoding: 'utf8' });
   git('init', '-q');
+  git('config', 'user.name', 'Guest test');
+  git('config', 'user.email', 'guest@example.test');
   await writeFile(join(home.baseDir, 'changed.txt'), 'one\n');
   git('add', 'changed.txt');
   git('commit', '-qm', 'first');
   await writeFile(join(home.baseDir, 'changed.txt'), 'two\n');
   await device.saveActions({});
+  const scm = (method: string, input: object = {}) => callExactMachineRpc({ credentials: device.credentials,
+    serverUrl: home.baseUrl, machineId: home.machineId, method, authorization: { kind: 'session.write', sessionId },
+    request: { cwd: home.baseDir, ...input } });
+  expect(await scm(RPC_METHODS.SCM_DIFF_SUMMARY_CAPTURE, { sessionId, source: { kind: 'workingTree' }, projection: { kind: 'index' } }))
+    .toMatchObject({ success: true, comparison: { repository: { rootPath: home.baseDir } } });
+  expect(await scm(RPC_METHODS.SCM_STATUS_SNAPSHOT)).toMatchObject({ success: true, snapshot: { repo: { rootPath: home.baseDir } } });
+  expect(await scm(RPC_METHODS.SCM_DIFF_FILE, { path: 'changed.txt' })).toMatchObject({ success: true, diff: expect.stringContaining('+two') });
+  fixture.signatures.length = 0;
   const engineId = 'agent:happier.agent.claude/claude';
   const act = async (actionId: 'review.start' | 'review.new_round', input: object, named: { machineId?: string } = {}) => await runWithServerHttpBaseUrl(home.baseUrl, () =>
     createCliActionExecutorFromCredentials({ ...named, credentials: device.credentials, externalActionClient: true, serverId, serverApiUrl: home.baseUrl,
@@ -1340,6 +1351,12 @@ it("starts a Review in an encrypted guest's Session from their own device, with 
   expect(output.json(), JSON.stringify(output.json())).toMatchObject({ ok: true });
   expect(started).toHaveLength(4);
   expect(fixture.signatures.map(path => path.split('/').at(-2))).toEqual(['review.engines.list', 'execution.run.start', 'review.engines.list', 'execution.run.start']);
+
+  expect(await scm(RPC_METHODS.SCM_CHANGE_INCLUDE, { paths: ['changed.txt'] })).toMatchObject({ success: true });
+  expect(git('diff', '--cached', '--name-only').trim()).toBe('changed.txt');
+  const committed = await scm(RPC_METHODS.SCM_COMMIT_CREATE, { message: 'guest change' });
+  expect(committed, JSON.stringify(committed)).toMatchObject({ success: true });
+  expect(git('log', '-1', '--format=%s').trim()).toBe('guest change');
 
   // The Session has stopped: both say what the person can do, and start nothing.
   await endOwnProcess();

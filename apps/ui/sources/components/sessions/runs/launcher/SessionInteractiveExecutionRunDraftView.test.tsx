@@ -38,6 +38,7 @@ import { SessionMessageSendResultV1Schema } from '@happier-dev/protocol/sessions
 import { SessionMessagesPageV1Schema } from '@happier-dev/protocol/sessions/messages/sessionMessagesPageV1';
 import { buildSessionTurnsProjectionV1 } from '@happier-dev/protocol/sessions/turns/sessionTurnV1';
 import { buildQualifiedPluginContributionKey } from '@happier-dev/protocol/plugins/contribution-identity';
+import { restorePluginErrorFromWire } from '@happier-dev/protocol/plugins/errors';
 import { ComposerSnapshotV1Schema } from '@happier-dev/protocol/plugins/ui/composer';
 import type { RoleOverrideRecordV1 } from '@happier-dev/protocol/prompts/roles/roleOverrideRecordV1';
 import type { NativeComposerInputHandle } from '@/components/ui/forms/nativeComposerInput';
@@ -3284,6 +3285,28 @@ describe('SessionInteractiveExecutionRunDraftView — real composer and Action p
         expect(input().props.value).toBe('');
         expect(screen.findByTestId('execution-run-conversation-error')).toBeNull();
     });
+    it('shows the workspace refusal and keeps the Review draft when comparison capture is refused', async () => {
+        await mount({ intent: 'review', comparisonReview: {
+            cwd: '/repo', comparison: { kind: 'workingTree' }, scopeLabel: 'Pending changes', defaultWalkthrough: false,
+        } });
+        await reviewers(['claude']);
+        const baseTransport = transport.call.getMockImplementation()!;
+        transport.call.mockImplementation(async request => {
+            if (request.method === RPC_METHODS.SCM_DIFF_SUMMARY_CAPTURE) {
+                throw restorePluginErrorFromWire({ name: 'PluginError', code: 'workspace_target_unavailable',
+                    message: 'The managed workspace is unavailable.', retryable: false, failureCause: { phase: 'rpc.handler' } });
+            }
+            return baseTransport(request);
+        });
+
+        await send('Keep my Review instructions');
+
+        expect(relayedReviewStarts).toEqual([]);
+        expect(input().props.value).toBe('Keep my Review instructions');
+        const failure = screen.root.findByType(SurfaceStateCard);
+        expect(failure.props).toMatchObject({ diagnosticCode: 'workspace_target_unavailable', reason: t('files.pane.workspaceUnavailableReason') });
+    });
+
     it('accepts a captured comparison person-only Review without requiring an agent Run', async () => {
         await mount({ intent: 'review' });
         const { startReviewOfComparison } = await import('@/sync/ops/reviews/reviewWalkthrough');
