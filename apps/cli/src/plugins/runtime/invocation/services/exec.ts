@@ -1433,8 +1433,11 @@ export async function authorizeResolvedProjectExecLaunchForHost(input: Readonly<
     try {
         assertCurrent();
         validateExecLaunchInput(input.launch);
+        // Attach borrows an already running Agent. The requester and native client
+        // still need admission, but Project setup belongs to the Agent's launch.
         const admitted = await admitAndPrepareAgentProjectForHost({ ...input, cwd: input.launch.cwd, env: input.launch.env,
-            prepareAgentNativeLaunch: projectLaunch ? undefined : input.prepareAgentNativeLaunch, assertCurrent });
+            prepareAgentNativeLaunch: projectLaunch || input.agentLaunchKind === 'attach'
+                ? undefined : input.prepareAgentNativeLaunch, assertCurrent });
         requesterAdmission = admitted.requesterAdmission;
         if (admitted.prepared) ({ projectLaunch, nativeExecutableOwner, gitIdentity } = admitted.prepared);
     } catch (error) {

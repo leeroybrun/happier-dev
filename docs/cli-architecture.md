@@ -10651,6 +10651,11 @@ headless and routes supported interactive runners into the selected host.
 and webhook completion for zellij and Herdr. Agent runtime factories supply the
 runtime and its local-control capabilities; `engineRegistry/nativeAgentSession.ts`
 binds their terminal or provider-attach surface into the existing mode loop.
+For a running Agent, the foreground client uses the Session’s admitted endpoint
+and native session identity. Project preparation belongs to the Agent launch. The
+foreground attach still admits the requester and checks access to the endpoint.
+If the client cannot open, the terminal follows the Session and shows the reason
+and how to retry with `happier resume`.
 
 Agent Manager is an explicit terminal-host preference. Its adapter creates a terminal
 row, uses the one-shot private launch handoff, and records the row id, its tmux

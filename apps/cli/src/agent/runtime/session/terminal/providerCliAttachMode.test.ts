@@ -46,7 +46,7 @@ let launcher: Awaited<ReturnType<typeof createBundledTerminalLauncher>> | undefi
 beforeAll(async () => { launcher = await createBundledTerminalLauncher(); });
 afterAll(async () => { await launcher?.dispose(); });
 
-it.skipIf(process.platform === 'win32').for([false, true, 'client', 'command', 'concurrent', 'concurrent-detach', 'unbound'] as const)('keeps one private native presentation owner through real Session attach and Detach (restored preparation: %s)', async (restoredPreparation, { task }) => {
+it.skipIf(process.platform === 'win32').for([false, true, 'client', 'command', 'concurrent', 'concurrent-detach', 'unbound', 'project-outage', 'attach-refused'] as const)('keeps one private native presentation owner through real Session attach and Detach (restored preparation: %s)', async (restoredPreparation, { task }) => {
   await withHerdrApi(async api => {
     const root = await mkdtemp(join(tmpdir(), 'native-attach-mode-'));
     const previousHome = configuration.happyHomeDir;
@@ -138,7 +138,9 @@ it.skipIf(process.platform === 'win32').for([false, true, 'client', 'command', '
             prepareTerminalPresentation: async () => ({ kind: 'provider_attach', metadata: { path: root } }),
         };
         const attach = createProviderCliAttachSurface({
-            agentId: 'opencode', resolveTarget: () => ({ ok: true, value: { nativeId: 'native-one' } }),
+            agentId: 'opencode', resolveTarget: () => restoredPreparation === 'attach-refused'
+                ? { ok: false, reason: 'The provider session could not be found.' }
+                : { ok: true, value: { nativeId: 'native-one' } },
             createArgs: target => [target.nativeId],
             spawnProcess: (command, args, options) => spawn(command, [launcher!.path, ...args.slice(1)], options),
             resolveLaunchSpec: () => ({ source: 'managed', resolvedPath: process.execPath, command: process.execPath,
@@ -147,7 +149,12 @@ it.skipIf(process.platform === 'win32').for([false, true, 'client', 'command', '
         // The Session's own admitted Exec service supplies attach authority for the Machine's person.
         const exec = createStablePluginExecService({ signal: externalAbort.signal, isOccurrenceCurrent: () => true,
             resolveExecutable: async () => { throw new Error('Attach launches its resolved native client'); },
-            resolvePath: async () => root, prepareAgentNativeLaunch: async () => undefined,
+            resolvePath: async () => root, prepareAgentNativeLaunch: async () => {
+                if (restoredPreparation === 'project-outage') {
+                    throw Object.assign(new Error('Project rows are unavailable'), { code: 'project_account_rows_unavailable' });
+                }
+                return undefined;
+            },
             requesterIdentity: { kind: 'isolated', separationRequired: false, requester: {
                 serverId: 'home', accountId: 'owner', machineId: 'machine-local', installationId: 'installation' } },
         });
@@ -327,11 +334,20 @@ it.skipIf(process.platform === 'win32').for([false, true, 'client', 'command', '
             }
             await expect(Promise.race([observed, externalAttach.then(() => false)])).resolves.toBe(true);
         } else terminal = binding.terminalRemoteModeLoop.runTerminal({ entry: 'initial' });
+        if (restoredPreparation === 'attach-refused') {
+            await expect(terminal).resolves.toMatchObject({
+                type: 'switch',
+                followerNotice: expect.stringMatching(/provider session could not be found.*happier resume/i),
+            });
+            expect(session.getAgentStateSnapshot()?.localControl?.attached).toBe(false);
+            return;
+        }
         let child!: { pid: number; args: string[] };
-        await vi.waitFor(async () => {
+        const observeAttach = vi.waitFor(async () => {
             child = JSON.parse(await readFile(marker, 'utf8'));
             expect(session!.getAgentStateSnapshot()?.localControl).toMatchObject({ attached: true, canDetach: true, remoteWritable: true });
-        }, { timeout: task.timeout });
+        }, { timeout: task.timeout }).then(() => 'attached');
+        await expect(Promise.race([observeAttach, terminal])).resolves.toBe('attached');
         expect(child.args).toEqual(['native-one']);
         if (hasExternalClient) {
             expect(externalNativePid).toBe(child.pid);

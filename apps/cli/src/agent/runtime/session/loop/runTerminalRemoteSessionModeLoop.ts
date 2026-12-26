@@ -2,7 +2,7 @@ export type TerminalRemoteSessionMode = 'terminal' | 'remote';
 export type TerminalRemoteSessionTerminalEntry = 'initial' | 'switch';
 
 export type TerminalRemoteSessionTerminalResult =
-  | Readonly<{ type: 'switch' }>
+  | Readonly<{ type: 'switch'; followerNotice?: string }>
   | Readonly<{ type: 'exit'; code: number }>;
 
 export type TerminalRemoteSessionRemoteResult = 'switch' | 'exit';

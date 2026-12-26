@@ -26,7 +26,7 @@ import {
 import { reportSessionToDaemonIfRunning } from '@/agent/runtime/startupSideEffects';
 import { publishNativeAgentTerminalHostBinding } from './terminalHostBinding';
 import { closeAgentTerminalPresentation, findAgentTerminalPresentation } from '@/terminal/pty/agentTerminals';
-import { projectNativeStartupFailureMessage } from '@/agent/runtime/session/errors/nativeStartupFailureDetail';
+import { projectNativeStartupFailureMessage, readNativeStartupFailureDetail } from '@/agent/runtime/session/errors/nativeStartupFailureDetail';
 import { redactTranscriptSecrets } from '@/api/session/client/transport/transcriptSecretRedaction';
 
 export function waitForNativeAgentTerminalRemoteDisposition(params: Readonly<{
@@ -453,7 +453,11 @@ export function createNativeAgentProviderAttachModeBinding<TRuntime extends Runt
                 activeAttach = Promise.resolve(attaching);
                 const result = await attaching;
                 if (!result.ok) {
-                    throw new Error(result.message);
+                    return followAfterAttachFailure({
+                        sessionId: params.session.sessionId,
+                        code: result.code,
+                        message: result.message,
+                    });
                 }
                 if (!attached && !signal.aborted) {
                     throw new Error('Managed provider attach ended before native startup');
@@ -464,13 +468,12 @@ export function createNativeAgentProviderAttachModeBinding<TRuntime extends Runt
             } catch (error) {
                 if (lifecycleSignal.aborted) return { type: 'exit' as const, code: 0 };
                 if (localAbortController.signal.aborted) return { type: 'switch' as const };
-                // The Session runtime is already admitted. A missing optional client
-                // must leave the same remote Session usable, including initial presentation.
-                logger.infoFile('[native-agent] Managed terminal restoration failed; retaining remote Session', {
-                    error: 'managed_provider_attach_startup_failed', sessionId: params.session.sessionId,
-                    reason: projectNativeStartupFailureMessage(redactTranscriptSecrets(error instanceof Error ? error.message : '')),
+                const detail = readNativeStartupFailureDetail(error);
+                return followAfterAttachFailure({
+                    sessionId: params.session.sessionId,
+                    code: detail.providerErrorCode,
+                    message: detail.providerErrorMessage,
                 });
-                return { type: 'switch' as const };
             } finally {
                 activeAttach = null;
                 completeLocalRestore(false);
@@ -519,4 +522,28 @@ export function createNativeAgentProviderAttachModeBinding<TRuntime extends Runt
         },
     });
     return Object.freeze({ runtime, terminalRemoteModeLoop: modeLoop });
+}
+
+function followAfterAttachFailure({ sessionId, code, message }: Readonly<{
+    sessionId: string;
+    code?: string | number;
+    message?: string;
+}>) {
+    const reason = message && projectNativeStartupFailureMessage(redactTranscriptSecrets(message));
+    logger.infoFile('[native-agent] Managed terminal restoration failed; retaining remote Session', {
+        error: 'managed_provider_attach_startup_failed', sessionId, reason, causeCode: code,
+    });
+    const publicReason = code === 'project_account_rows_unavailable'
+        ? 'The Session’s Project is temporarily unavailable from Home'
+        : code === 'project_requester_home_unavailable'
+            ? 'The Session’s Home is temporarily unavailable'
+            : code === 'agent_isolation_unavailable'
+                ? 'The terminal cannot attach with the Session’s execution protection'
+                : reason && !/^Runner PluginServices operation failed\b|^[\w.:-]+$/u.test(reason)
+                    ? reason.replace(/[.!?]$/u, '')
+                    : 'The Agent’s terminal client could not be opened';
+    return {
+        type: 'switch' as const,
+        followerNotice: `${publicReason}. Run happier resume again to retry the native terminal.`,
+    };
 }

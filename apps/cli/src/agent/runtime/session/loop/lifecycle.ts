@@ -1857,6 +1857,12 @@ export async function runSessionLoopLifecycle(params: SessionLoopLifecycleParams
               agentId: params.policyAgentId,
               exitCode: result.code,
             });
+          } else if (result.followerNotice && hasTTY && !shouldExit) {
+            if (remoteControlSurface === 'static') {
+              process.stdout.write(`${result.followerNotice}\n`);
+            } else if (remoteControlSurface === 'ink') {
+              params.messageBuffer.addMessage(result.followerNotice, 'system');
+            }
           }
           return result;
         },
