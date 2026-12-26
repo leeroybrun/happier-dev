@@ -180,8 +180,10 @@ describe('Claude pool launch settings', () => {
             env: { CLAUDE_CONFIG_DIR: active, HAPPIER_CLAUDE_NATIVE_CONFIG_DIR: native } })).toBe(join(root, 'private.json'));
         const long = join(root, 'a'.repeat(100), 'b'.repeat(100)); mkdirSync(long, { recursive: true });
         expect(launch(long)).toEqual({});
-        writeFileSync(join(active, 'settings.json'), JSON.stringify({ autoMemoryDirectory: '~/notes' }));
-        expect(launch(repo)).toEqual({});
+        for (const settings of ['{"autoMemoryDirectory":"~/notes"}', '{"autoMemory\\u0044irectory":"~/notes"}', '{']) {
+            writeFileSync(join(active, 'settings.json'), settings);
+            expect(launch(repo)).toEqual({});
+        }
     });
 
     const chosen = (env: Record<string, string>) => ({ ...env, HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON: JSON.stringify(Object.keys(env)) });

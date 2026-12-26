@@ -97,7 +97,7 @@ describe('Claude pre-session native catalogs', () => {
         ? [args[index + 1]]
         : arg.startsWith('--settings=') ? [arg.slice('--settings='.length)] : []);
       expect(settingsArgs).toHaveLength(1);
-      expect(JSON.parse(settingsArgs[0]!)).toMatchObject({ cleanupPeriodDays: 365 });
+      expect(JSON.parse(settingsArgs[0]!)).toEqual({ cleanupPeriodDays: 365 });
     });
   });
 

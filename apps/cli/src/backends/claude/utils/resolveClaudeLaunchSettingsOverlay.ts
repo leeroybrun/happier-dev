@@ -42,14 +42,14 @@ function resolveSharedNativeProjects(env: NodeJS.ProcessEnv): Readonly<{ nativeH
     }
 }
 
-function selectsMemoryDirectory(settingsPath: string): boolean {
-    let raw: string;
+/** A settings file that exists but cannot be read may select a folder, so it counts as a choice. */
+function maySelectMemoryDirectory(settingsPath: string): boolean {
     try {
-        raw = readFileSync(settingsPath, 'utf8');
+        const settings: unknown = JSON.parse(readFileSync(settingsPath, 'utf8'));
+        return !settings || typeof settings !== 'object' || 'autoMemoryDirectory' in settings;
     } catch (error) {
         return (error as NodeJS.ErrnoException).code !== 'ENOENT';
     }
-    return raw.includes('"autoMemoryDirectory"');
 }
 
 /**
@@ -65,7 +65,7 @@ function resolveSharedNativeMemoryDirectory(env: NodeJS.ProcessEnv, cwd: string 
         join(cwd, '.claude', 'settings.json'),
         join(cwd, '.claude', 'settings.local.json'),
     ];
-    if (settingsPaths.some(selectsMemoryDirectory)) return undefined;
+    if (settingsPaths.some(maySelectMemoryDirectory)) return undefined;
     try {
         const projectId = resolveClaudeMemoryProjectId(cwd);
         if (projectId) return join(shared.projectsPath, projectId, 'memory');
