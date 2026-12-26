@@ -84,7 +84,8 @@ import {
     type HostAuthorizedPluginExecLaunch,
 } from '@/plugins/runtime/invocation/services/exec';
 import { assertHostRequesterExecutionAdmissionForHost, resolveHostRequesterExecutionIdentityForLaunch,
-    type HostAgentIsolationLaunchContext, type HostAgentIsolationLaunchKind } from '@/daemon/agentIsolation/agentIsolationLaunchPolicy';
+    isHostAgentIsolationPolicyUnread, type HostAgentIsolationLaunchContext, type HostAgentIsolationLaunchKind } from '@/daemon/agentIsolation/agentIsolationLaunchPolicy';
+import { readSettledMachineIsolationPolicy } from '@/daemon/agentIsolation/sessionPreparation';
 import type {
     AgentInvocationTurnAdmissionWitness,
 } from '@/plugins/runtime/invocation/services/types';
@@ -981,11 +982,18 @@ export function createRunnerDaemonPluginServicesHost(input: Readonly<{
             }
         };
         await assertCurrent();
-        const identity = await resolveHostRequesterExecutionIdentityForLaunch({ context: invocation.agentIsolation, signal });
-        await invocation.agentIsolation?.qualifyNativeReadiness?.({ requesterIdentity: identity, signal });
+        const isolation = invocation.agentIsolation;
+        const admissionSignal = signal ? AbortSignal.any([invocation.controller.signal, signal]) : invocation.controller.signal;
+        const identity = await resolveHostRequesterExecutionIdentityForLaunch({ context: isolation, signal: admissionSignal });
+        if (identity && identity.kind !== 'unknown' && isolation?.awaitReadable) {
+            await readSettledMachineIsolationPolicy({ read: isolation.read, isUnread: isHostAgentIsolationPolicyUnread,
+                awaitReadable: isolation.awaitReadable, signal: admissionSignal });
+            admissionSignal.throwIfAborted();
+        }
+        await isolation?.qualifyNativeReadiness?.({ requesterIdentity: identity, signal: admissionSignal });
         await assertCurrent();
         assertHostRequesterExecutionAdmissionForHost({ identity: identity ?? { kind: 'unknown', reason: 'requester_authority_unavailable' },
-            snapshot: invocation.agentIsolation?.read(), agentLaunchKind: kind });
+            snapshot: isolation?.read(), agentLaunchKind: kind });
     };
 
     const dispatchOperation = async (

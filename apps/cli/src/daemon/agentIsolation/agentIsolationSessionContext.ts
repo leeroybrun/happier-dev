@@ -82,6 +82,7 @@ export function createAgentIsolationSessionContext(input: Readonly<{
     },
     ...(input.resolveRequesterIdentity ? { resolveRequesterIdentity: input.resolveRequesterIdentity } : {}),
     requesterIdentity,
+    ...(input.machine?.awaitReadable ? { awaitReadable: input.machine.awaitReadable } : {}),
     // A Session with its prepared member lease is already proved and needs no check of the shared user.
     ...(qualify ? { qualifyNativeReadiness: async request => {
       if (context.read()?.status.kind !== 'effective') await qualify(request);

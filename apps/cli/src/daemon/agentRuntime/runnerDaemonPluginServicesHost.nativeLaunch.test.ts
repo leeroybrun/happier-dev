@@ -18,6 +18,9 @@ import { authorizeResolvedAgentNativeExecLaunchForHost, createStablePluginExecSe
     installPreauthorizedPluginExecSpawnForHost, issueAgentNativeLaunchQualifierForHost,
     type HostAgentNativeLaunchPreparation } from '@/plugins/runtime/invocation/services/exec';
 import { readAgentLaunchFrame } from '@/daemon/agentIsolation/agentLaunchFrame';
+import { createAgentIsolationSessionContext } from '@/daemon/agentIsolation/agentIsolationSessionContext';
+import { isHostAgentIsolationPolicyUnread, type HostAgentIsolationLaunchSnapshot } from '@/daemon/agentIsolation/agentIsolationLaunchPolicy';
+import { createMachineIsolationReadinessSignal } from '@/daemon/agentIsolation/sessionPreparation';
 import { deriveAgentIsolationMemberIdentity } from '@/daemon/agentIsolation/provisioning';
 import { createPublicAcpSession } from '@/agent/acp/runtime/publicSession/createPublicAcpSession';
 import { writeAcpTestAgentScript } from '@/agent/acp/testkit/subprocessHarness';
@@ -61,6 +64,66 @@ vi.mock('node:child_process', async importOriginal => {
 });
 
 describe('runner native launch authority', () => {
+    it.each(['policy becomes readable', 'registration closes'] as const)(
+        'settles a guest managed Agent admission when %s', async outcome => {
+            let snapshot: HostAgentIsolationLaunchSnapshot = { enabled: true, workspaceRoots: [],
+                status: { kind: 'unavailable', code: 'metadata_unavailable' } };
+            const read = () => snapshot;
+            const readiness = createMachineIsolationReadinessSignal({ read, isUnread: isHostAgentIsolationPolicyUnread });
+            let enterWait!: () => void;
+            const waiting = new Promise<void>(resolve => { enterWait = resolve; });
+            const agentIsolation = createAgentIsolationSessionContext({
+                machine: { read, awaitReadable() {
+                    const pending = readiness.awaitReadable();
+                    enterWait();
+                    return pending;
+                } },
+                managedHappierBinaryPath: undefined,
+                requesterIdentity: { kind: 'isolated', separationRequired: true,
+                    requester: { serverId: 'home', accountId: 'guest', machineId: 'machine', installationId: 'installation' } },
+                readMaterial: () => undefined,
+            });
+            const services = createUnavailablePluginServices();
+            const host = createRunnerDaemonPluginServicesHost({ createInvocation: async () => ({
+                services, agentIsolation, resourceDescriptors: {},
+                subscriptionCapabilities: { settingsWatch: false, eventSubscriptions: [], resourceWatches: [], notificationPreferencesWatch: false },
+                dispose() {}, authorizeOperation: () => true, executeCurrentGlobalAction: async () => null,
+                currentGlobalMcp: services.mcp, currentGlobalExternalSessions: services.sessions.external,
+            }) });
+            const invocationId = 'guest-run';
+            const authority = {
+                sessionId: 'guest-session',
+                runner: { pid: 123, processStartTimeMs: 1, processCommandHash: '4'.repeat(64), snapshotIdentity: 'snapshot-1' },
+                retainedAgent: createAgentSessionRunnerFactoryBinding({
+                    v: 1, pluginId: 'fixture.plugin', pluginVersion: '1.0.0', agentId: 'fixture.agent', localAgentId: 'agent',
+                    sourceCustody: { kind: 'managed', immutableGenerationId: 'generation-1', installSource: 'localPath' },
+                    locator: { module: './agent.js', export: 'createRuntime', runtimeApiVersion: 1 },
+                    normalizedModulePath: '/plugins/fixture/agent.js', loadMode: 'immutable-js',
+                }),
+            };
+            try {
+                await host.dispatch({ ...authority, operation: { kind: 'plugin_services.prepare_v1', requestId: 'prepare', invocationId } });
+                const admission = host.dispatch({ ...authority, operation: { kind: 'plugin_exec.resolved_agent_launch.authorize_v1',
+                    requestId: 'admit', invocationId, phase: 'admit', agentLaunchKind: 'managedService' } });
+                // A premature refusal must fail the test instead of leaving it waiting for the Machine.
+                const early = admission.then(() => 'admitted', error => error);
+                expect(await Promise.race([early, waiting.then(() => 'waiting for policy')])).toBe('waiting for policy');
+                if (outcome === 'registration closes') {
+                    readiness.close();
+                    await expect(admission).rejects.toMatchObject({ code: 'agent_isolation_unavailable',
+                        details: { reason: 'metadata_unavailable' } });
+                } else {
+                    snapshot = { enabled: false, workspaceRoots: [], status: { kind: 'disabled' } };
+                    readiness.notifyChanged();
+                    await expect(admission).resolves.toMatchObject({ kind: 'plugin_services.result_v1', requestId: 'admit' });
+                }
+            } finally {
+                readiness.close();
+                await host.dispose();
+            }
+        },
+    );
+
     it.skipIf(process.platform !== 'linux').each(['ordinary', 'custom ACP', 'OpenCode managed service', 'Pi'] as const)(
         'keeps the private payload cwd out of the physical RunAs spawn through %s authorization', async variant => {
         await withTempDir('runner-private-cwd-', async root => {
