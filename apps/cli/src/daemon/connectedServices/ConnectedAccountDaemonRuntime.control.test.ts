@@ -1123,7 +1123,7 @@ describe('ConnectedAccountDaemonRuntime control facade', () => {
       operation: 'replaceConfiguration',
       target: { kind: 'service', service, modeId: 'oauth' },
       expectedRevision: 'configuration-1',
-      values: { endpoint: 'not-an-origin' },
+      values: { endpoint: 'https://new.example.test/path' },
       secretValues: {},
     })).resolves.toEqual({
       status: 'unavailable',
@@ -1139,7 +1139,7 @@ describe('ConnectedAccountDaemonRuntime control facade', () => {
       operation: 'replaceConfiguration',
       target: { kind: 'service', service, modeId: 'oauth' },
       expectedRevision: 'configuration-1',
-      values: { endpoint: 'https://new.example.test' },
+      values: { endpoint: 'new.example.test' },
       secretValues: { clientSecret: 'replacement' },
     });
     let replacementSettled = false;
