@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -40,7 +40,6 @@ describe('readCliUpdateFacts (K5)', () => {
       currentVersion: '0.3.13-preview.1',
       execPath,
       invokedPath: execPath,
-      platform: 'linux',
       npmPackageName: '@happier-dev/cli',
     });
 
@@ -55,11 +54,56 @@ describe('readCliUpdateFacts (K5)', () => {
     });
   });
 
-  it('does not offer a remote update on Windows', () => {
+  it('offers a managed Windows payload a remote update', () => {
     const execPath = installManaged('cli', '0.3.13');
     expect(readCliUpdateFacts({
-      homeDir, publicReleaseRing: 'stable', currentVersion: '0.3.13', execPath, invokedPath: execPath, platform: 'win32', npmPackageName: '@happier-dev/cli',
-    })).toMatchObject({ installSource: 'managed', canUpdateRemotely: false, updateCommand: 'happier self update' });
+      homeDir, publicReleaseRing: 'stable', currentVersion: '0.3.13', execPath, invokedPath: execPath, npmPackageName: '@happier-dev/cli',
+    })).toMatchObject({ installSource: 'managed', canUpdateRemotely: true, updateCommand: 'happier self update' });
+  });
+
+  it.each([
+    ['hardlink', linkSync],
+    ['copy', copyFileSync],
+  ])('offers a remote update through an installer-owned Windows %s', (_kind, createShim) => {
+    const installed = installManaged('cli', '0.3.13') + '.exe';
+    writeFileSync(installed, 'binary');
+    const bin = join(homeDir, 'bin');
+    mkdirSync(bin);
+    const shim = join(bin, 'happier.exe');
+    createShim(installed, shim);
+
+    expect(readCliUpdateFacts({
+      homeDir, publicReleaseRing: 'stable', currentVersion: '0.3.13', execPath: shim,
+      invokedPath: shim, npmPackageName: '@happier-dev/cli',
+    })).toMatchObject({ installSource: 'managed', canUpdateRemotely: true, updateCommand: 'happier self update' });
+  });
+
+  it('keeps a stale copy of the default Windows shim managed for its recorded ring', () => {
+    const currentVersion = '0.3.13-preview.1';
+    const targetVersion = '0.3.14-preview.1';
+    const previous = installManaged('cli-preview', currentVersion) + '.exe';
+    const target = installManaged('cli-preview', targetVersion) + '.exe';
+    writeFileSync(previous, 'previous binary');
+    writeFileSync(target, 'current binary');
+    writeFileSync(join(homeDir, 'default-cli-release-channel.json'), JSON.stringify({ releaseChannel: 'preview' }));
+    writeFileSync(join(homeDir, 'cli-preview', 'last-update.json'), JSON.stringify({
+      targetVersion, outcome: 'succeeded', at: 5, message: null,
+    }));
+    installManaged('cli', '0.3.15');
+    const bin = join(homeDir, 'bin');
+    mkdirSync(bin);
+    const shim = join(bin, 'happier.exe');
+    copyFileSync(previous, shim);
+
+    const read = (publicReleaseRing: 'preview' | 'stable') => readCliUpdateFacts({
+      homeDir, publicReleaseRing, currentVersion, execPath: shim,
+      invokedPath: shim, npmPackageName: '@happier-dev/cli',
+    });
+    expect(read('preview')).toMatchObject({
+      currentVersion, installSource: 'managed', canUpdateRemotely: true,
+      updateCommand: 'hprev self update', restartRequiredVersion: targetVersion,
+    });
+    expect(read('stable')).toMatchObject({ installSource: 'other', canUpdateRemotely: false });
   });
 
   it('reports the installed update awaiting restart from the shared installation', () => {
@@ -73,7 +117,7 @@ describe('readCliUpdateFacts (K5)', () => {
     const writeUpdateRecord = (record: unknown) => writeFileSync(join(installHome, 'cli', 'last-update.json'), JSON.stringify(record));
     const read = (currentVersion: string, execPath: string) => CliUpdateFactsSchema.parse(readCliUpdateFacts({
       homeDir: join(homeDir, 'private'), publicReleaseRing: 'stable', currentVersion,
-      execPath, invokedPath: execPath, platform: 'linux', npmPackageName: '@happier-dev/cli',
+      execPath, invokedPath: execPath, npmPackageName: '@happier-dev/cli',
     }));
 
     writeUpdateRecord(updateRecord);
@@ -102,7 +146,6 @@ describe('readCliUpdateFacts (K5)', () => {
       currentVersion: '0.3.12',
       execPath: '/usr/bin/node',
       invokedPath: join(packageRoot, 'bin', 'happier.mjs'),
-      platform: 'linux',
       npmPackageName: '@happier-dev/cli',
     })).toMatchObject({
       installSource: 'npm',
@@ -130,7 +173,7 @@ describe('readCliUpdateFacts (K5)', () => {
     writeFileSync(checkout, '');
 
     const read = (invokedPath: string) => readCliUpdateFacts({
-      homeDir, publicReleaseRing: 'stable', currentVersion: '1.0.0', execPath: nodeKeg, invokedPath, platform: 'darwin', npmPackageName: '@happier-dev/cli',
+      homeDir, publicReleaseRing: 'stable', currentVersion: '1.0.0', execPath: nodeKeg, invokedPath, npmPackageName: '@happier-dev/cli',
     });
     expect(read(join(packageRoot, 'bin', 'happier.mjs'))).toMatchObject({
       installSource: 'npm',
@@ -145,7 +188,7 @@ describe('readCliUpdateFacts (K5)', () => {
     writeFileSync(stray, 'binary');
     installManaged('cli', '0.3.13');
     expect(readCliUpdateFacts({
-      homeDir, publicReleaseRing: 'stable', currentVersion: '0.3.13', execPath: stray, invokedPath: stray, platform: 'linux', npmPackageName: '@happier-dev/cli',
+      homeDir, publicReleaseRing: 'stable', currentVersion: '0.3.13', execPath: stray, invokedPath: stray, npmPackageName: '@happier-dev/cli',
     })).toMatchObject({ installSource: 'other', updateCommand: null, canUpdateRemotely: false });
   });
 });

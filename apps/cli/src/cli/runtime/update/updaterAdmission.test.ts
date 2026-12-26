@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 
 import { describe, expect, it } from 'vitest';
 
-import { readUpdaterAdmission, reportUpdaterAdmission, UPDATER_ADMISSION_FD_ENV } from './updaterAdmission';
+import { readUpdaterAdmission, reportUpdaterAdmission, UPDATER_ADMISSION_FD_ENV, UPDATER_ADMISSION_PATH_ENV } from './updaterAdmission';
 
 describe('updater admission report', () => {
   it('writes exactly one line to the named descriptor, then never again', () => {
@@ -17,6 +17,20 @@ describe('updater admission report', () => {
       reportUpdaterAdmission({ admitted: true }, env);
       expect(readFileSync(path, 'utf8')).toBe('{"admitted":false,"code":"cli_update_in_progress","message":"busy"}\n');
       expect(env[UPDATER_ADMISSION_FD_ENV]).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes one report to the scheduled task file and preserves its typed refusal', () => {
+    const dir = mkdtempSync(join(tmpdir(), "happier O'Neil admission "));
+    try {
+      const path = join(dir, 'cli-update.log.admission.json');
+      const env: NodeJS.ProcessEnv = { [UPDATER_ADMISSION_PATH_ENV]: path };
+      reportUpdaterAdmission({ admitted: false, code: 'cli_update_in_progress', message: 'busy' }, env);
+      reportUpdaterAdmission({ admitted: true }, env);
+      expect(readFileSync(path, 'utf8')).toBe('{"admitted":false,"code":"cli_update_in_progress","message":"busy"}\n');
+      expect(env[UPDATER_ADMISSION_PATH_ENV]).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

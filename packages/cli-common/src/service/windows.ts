@@ -372,10 +372,12 @@ export function renderWindowsScheduledTaskWrapperPs1(params: Readonly<{
     .join('\n');
 
   const cmd = args.length ? `& ${args.map(psQuoted).join(' ')}` : '';
-  const redirect = [
-    out ? `1>> ${psQuoted(out)}` : '',
-    err ? `2>> ${psQuoted(err)}` : '',
-  ].filter(Boolean).join(' ');
+  const redirect = out && out === err
+    ? `*>> ${psQuoted(out)}`
+    : [
+        out ? `1>> ${psQuoted(out)}` : '',
+        err ? `2>> ${psQuoted(err)}` : '',
+      ].filter(Boolean).join(' ');
   const body = [
     wd ? `Set-Location -LiteralPath ${psQuoted(wd)}` : '',
     envLines,

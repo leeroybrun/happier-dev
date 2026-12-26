@@ -8724,7 +8724,7 @@ warning. Remote completion follows the changed outcome and running target versio
 from release freshness. After a successful install, `readCliUpdateFacts` publishes
 `restartRequiredVersion` if the ring's active install marker matches that attempt and the daemon
 still runs a different version. The remote Updates row shows that installed version and asks for
-a restart on the machine. A daemon started on the target version omits the optional fact. There is no new release lookup, cache writer or Windows remote updater.
+a restart on the machine. A daemon started on the target version omits the optional fact. Remote updates also use these facts for managed Windows CLI installs.
 
 An explicit Updates check stays busy until the app check and every requested machine fact refresh settle. Helper update runs keep their running state through the canonical post-update capability refresh; Agent update settlement awaits the install-job owner’s existing inventory refresh. The local desktop CLI already holds its shared rereading state until status is published. Remote CLI admission remains distinct from completion: its row stays reconnecting until daemon-owned metadata reports the result and running version.
 
@@ -8768,12 +8768,16 @@ cancellation, reconnect recovery or cross-daemon-restart persistence.
 `canUpdateRemotely` (presence = capability; older daemons never list it). The kind starts
 `self update` detached from the daemon's own binary (output to `logs/cli-update-<ms>.log`) and answers
 `{ started: true, currentVersion, channel, logPath }` only once the updater reported its admission on
-its admission pipe (`updaterAdmission.ts`: fd 3, one JSON line); a refused updater
-(`cli_update_in_progress`) or one ending before it reports (`cli_update_start_failed`) fails the task
-instead. The updater outlives the service
-restart because systemd uses `KillMode=process` and launchd `AbandonProcessGroup` (derived from the
-unit templates, not executed). npm/Homebrew installs are refused with their exact update command
-(`cli_not_managed`); Windows reports `canUpdateRemotely: false` (`cli_remote_update_unsupported`).
+its admission channel (`updaterAdmission.ts`, one JSON line). A refusal such as
+`cli_update_in_progress` fails the task. The updater outlives the daemon restart. On Linux and
+macOS it reports on fd 3 and survives through systemd's `KillMode=process` or launchd's
+`AbandonProcessGroup`. On Windows the installer owns launcher hardlinks and copies by install
+home and release ring. An older copy still reports its running version. Managed Windows
+updates use the separate `Happier\happier-cli-remote-update` scheduled task with the same
+`InteractiveToken` and `LeastPrivilege` principal as the daemon task. The updater writes admission
+to a file and runs the existing `self update` ancestry, Session and service checks. If Windows cannot start the
+task, for example when the service user is signed out, the App receives `cli_update_start_failed`
+with the local update command. npm and Homebrew installs keep their package manager commands.
 
 ### Explicit-Home scope (desktop setup and "this computer")
 

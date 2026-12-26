@@ -1,4 +1,4 @@
-import { closeSync, writeSync } from 'node:fs';
+import { closeSync, writeFileSync, writeSync } from 'node:fs';
 
 /**
  * The one report a detached CLI updater sends back to the daemon that started it (plan R13,
@@ -7,10 +7,10 @@ import { closeSync, writeSync } from 'node:fs';
  * `last-update.json`; `cli_not_managed`; any other failure before admission). The daemon answers the
  * remote task only after this report, so a refused attempt is never reported as started.
  *
- * The channel is an extra pipe (fd 3) named by `UPDATER_ADMISSION_FD_ENV`; exactly one JSON line is
- * written, then the pipe is closed, so the updater never writes to it after the daemon restarts.
+ * The report is one JSON line on the inherited pipe or in the Windows scheduled task's file.
  */
 export const UPDATER_ADMISSION_FD_ENV = 'HAPPIER_CLI_UPDATE_ADMISSION_FD';
+export const UPDATER_ADMISSION_PATH_ENV = 'HAPPIER_CLI_UPDATE_ADMISSION_PATH';
 
 export type UpdaterAdmission =
   | Readonly<{ admitted: true }>
@@ -18,11 +18,22 @@ export type UpdaterAdmission =
 
 /** Send the report once (later calls, and runs not started by a daemon, do nothing). */
 export function reportUpdaterAdmission(admission: UpdaterAdmission, env: NodeJS.ProcessEnv = process.env): void {
+  const line = `${JSON.stringify(admission)}\n`;
+  const path = env[UPDATER_ADMISSION_PATH_ENV];
+  if (path) {
+    delete env[UPDATER_ADMISSION_PATH_ENV];
+    try {
+      writeFileSync(path, line, 'utf8');
+    } catch {
+      // The daemon that asked may be gone. A report failure must not stop the update.
+    }
+    return;
+  }
   const fd = Number(env[UPDATER_ADMISSION_FD_ENV]);
   if (!Number.isInteger(fd) || fd < 3) return;
   delete env[UPDATER_ADMISSION_FD_ENV];
   try {
-    writeSync(fd, `${JSON.stringify(admission)}\n`);
+    writeSync(fd, line);
   } catch {
     // The daemon that asked is gone; nobody is waiting for the report.
   } finally {

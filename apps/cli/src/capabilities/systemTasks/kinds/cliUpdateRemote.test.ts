@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { describe, expect, it } from 'vitest';
@@ -33,6 +36,7 @@ describe('cli.update.v1 hosted by the daemon (remote CLI update)', () => {
       script: '/home/u/.happier/cli-preview/versions/0.3.13-preview.1/happier',
       cwd: '/home/u/.happier/cli-preview/versions/0.3.13-preview.1',
       logsDir: '/home/u/.happier/logs',
+      platform: 'linux',
       spawnDetached: (spawnParams) => {
         spawns.push(spawnParams);
         const admission = new PassThrough();
@@ -62,6 +66,7 @@ describe('cli.update.v1 hosted by the daemon (remote CLI update)', () => {
       script: '/x/happier',
       cwd: '/x',
       logsDir: '/x/logs',
+      platform: 'linux',
       spawnDetached: () => {
         const admission = new PassThrough();
         admission.end('{"admitted":false,"code":"cli_update_in_progress","message":"Another Happier process is installing or updating it."}\n');
@@ -78,9 +83,56 @@ describe('cli.update.v1 hosted by the daemon (remote CLI update)', () => {
       script: '/x/happier',
       cwd: '/x',
       logsDir: '/x/logs',
+      platform: 'linux',
       spawnDetached: () => ({ started: false, admission: null }),
     });
     await expect(run(kind, {})).rejects.toMatchObject({ code: 'cli_update_start_failed' });
+  });
+
+  it('reads the Windows scheduled updater’s admission from its file', async () => {
+    const logsDir = mkdtempSync(join(tmpdir(), "happier O'Neil update "));
+    const logPath = join(logsDir, 'cli-update-123.log');
+    try {
+      const kind = createCliUpdateRemoteTaskKind({
+        readFacts: () => facts(),
+        publicReleaseRing: 'preview',
+        platform: 'win32',
+        script: join(logsDir, 'happier.exe'),
+        cwd: logsDir,
+        logsDir,
+        nowMs: () => 123,
+        runWindowsRegistration: () => {
+          setImmediate(() => writeFileSync(`${logPath}.admission.json`, '{"admitted":true}\n'));
+          return { pid: 1, status: 0, signal: null, output: [null, '', ''], stdout: '', stderr: '' };
+        },
+      });
+      await expect(run(kind, {})).resolves.toMatchObject({ started: true, logPath });
+    } finally {
+      rmSync(logsDir, { recursive: true, force: true });
+    }
+  });
+
+  it('returns the local command when Windows has no runnable scheduled task instance', async () => {
+    const logsDir = mkdtempSync(join(tmpdir(), 'happier-windows-update-'));
+    try {
+      const kind = createCliUpdateRemoteTaskKind({
+        readFacts: () => facts(),
+        publicReleaseRing: 'preview',
+        platform: 'win32',
+        script: join(logsDir, 'happier.exe'),
+        cwd: logsDir,
+        logsDir,
+        runWindowsRegistration: () => ({
+          pid: 1, status: 1, signal: null, output: [null, '', ''], stdout: '', stderr: '',
+        }),
+      });
+      await expect(run(kind, {})).rejects.toMatchObject({
+        code: 'cli_update_start_failed',
+        message: expect.stringMatching(/Sign in to Windows.*hprev self update/),
+      });
+    } finally {
+      rmSync(logsDir, { recursive: true, force: true });
+    }
   });
 
   it('refuses a CLI Happier does not manage, naming the command that updates it', async () => {
@@ -97,7 +149,7 @@ describe('cli.update.v1 hosted by the daemon (remote CLI update)', () => {
     expect(error).toMatchObject({ code: 'cli_not_managed', message: expect.stringContaining('npm install -g @happier-dev/cli@latest') });
   });
 
-  it('refuses where the updater cannot outlive the service restart (Windows)', async () => {
+  it('refuses where the reported capability disallows remote update', async () => {
     const kind = createCliUpdateRemoteTaskKind({
       readFacts: () => facts({ canUpdateRemotely: false }),
       publicReleaseRing: 'preview',

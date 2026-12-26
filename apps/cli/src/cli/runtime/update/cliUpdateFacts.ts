@@ -1,8 +1,7 @@
-import { realpathSync } from 'node:fs';
-
 import type { CliInstallSource, CliUpdateFacts } from '@happier-dev/protocol';
 import {
   describeHappierCliOrigin,
+  doesCliLauncherUseInstallation,
   type HappierCliOrigin,
   readInstalledVersionMarkersSync,
   readLastCliUpdateResult,
@@ -16,28 +15,15 @@ import { configuration } from '@/configuration';
 
 import packageJson from '../../../../package.json' with { type: 'json' };
 
-function comparablePath(path: string, platform: NodeJS.Platform): string {
-  let resolved = path;
-  try {
-    resolved = realpathSync(path);
-  } catch {
-    // A path that does not resolve is compared as given.
-  }
-  const normalized = resolved.replace(/\\/g, '/').replace(/\/+$/, '');
-  return platform === 'win32' ? normalized.toLowerCase() : normalized;
-}
-
 /**
- * Where the running CLI came from. `managed` only when this process runs a version the managed
- * install of its own ring recorded (`current.version` present and the executable inside that
- * install's `versions/`) — the install the one update transaction can replace and restore.
+ * A managed CLI comes from the recorded installation of its own ring. The launcher owner
+ * recognizes installed aliases by home and ring, even if a copied alias runs an older version.
  */
 function resolveRunningCliInstallSource(params: Readonly<{
   homeDir: string;
   publicReleaseRing: PublicReleaseRingId;
   execPath: string;
   invokedPath: string;
-  platform: NodeJS.Platform;
   npmPackageName: string;
 }>): Readonly<
   | { installSource: 'managed'; installedVersion: string }
@@ -49,8 +35,10 @@ function resolveRunningCliInstallSource(params: Readonly<{
     processEnv: { ...process.env, HAPPIER_HOME_DIR: params.homeDir },
   });
   const { currentVersionId } = readInstalledVersionMarkersSync(layout);
-  const versionsDir = `${comparablePath(layout.versionsDir, params.platform)}/`;
-  if (currentVersionId && comparablePath(params.execPath, params.platform).startsWith(versionsDir)) {
+  if (currentVersionId && doesCliLauncherUseInstallation({
+    launcher: [params.execPath],
+    installationRoots: [layout.versionsDir],
+  })) {
     return { installSource: 'managed', installedVersion: currentVersionId };
   }
   const origin = resolveRunningCliPackageManagerOrigin(params);
@@ -94,11 +82,8 @@ export function resolveRunningCliPackageManagerOrigin(params: Readonly<{
  * version, the ring-filtered cached daily check, the install source with the exact command that
  * updates it, whether its daemon can run the update itself, and the last update outcome.
  *
- * `canUpdateRemotely` is false on Windows: the daemon-started updater must outlive the service
- * restart, which systemd (`KillMode=process`) and launchd (`AbandonProcessGroup`) allow for a
- * detached child, but the Windows update path stops the payload's processes with `taskkill /T`
- * (which ends the updater, a descendant of the daemon) and Task Scheduler's handling of a detached
- * descendant across `/End` is unverified.
+ * Windows starts the remote updater in a separate scheduled task so the existing update
+ * transaction can check the updater's ancestry and safely restart the daemon service.
  */
 export function readCliUpdateFacts(params: Readonly<{
   homeDir: string;
@@ -106,7 +91,6 @@ export function readCliUpdateFacts(params: Readonly<{
   currentVersion: string;
   execPath: string;
   invokedPath: string;
-  platform: NodeJS.Platform;
   /** The npm package this CLI is published as (an npm origin of any other package is not this CLI). */
   npmPackageName: string;
 }>): CliUpdateFacts {
@@ -130,7 +114,7 @@ export function readCliUpdateFacts(params: Readonly<{
     channel: params.publicReleaseRing === 'publicdev' ? 'dev' : params.publicReleaseRing,
     installSource: installation.installSource,
     updateCommand: managed ? `${resolveManagedCliToolNameForRing(params.publicReleaseRing)} self update` : installation.packageManagerCommand,
-    canUpdateRemotely: managed && params.platform !== 'win32',
+    canUpdateRemotely: managed,
     lastUpdate,
     ...(restartRequired ? { restartRequiredVersion: installation.installedVersion } : {}),
   };
@@ -155,7 +139,6 @@ export function readCliUpdateFactsForThisCli(): CliUpdateFacts | undefined {
     currentVersion: configuration.currentCliVersion,
     execPath: process.execPath,
     invokedPath: process.argv[1] ?? process.execPath,
-    platform: process.platform,
     npmPackageName: resolveThisCliNpmPackageName(),
   });
 }
