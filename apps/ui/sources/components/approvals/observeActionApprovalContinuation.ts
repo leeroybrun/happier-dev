@@ -53,7 +53,7 @@ export async function waitForDeferredActionResult(input: Readonly<{
     onObservedSettlement?(): void;
     fetchArtifact(artifactId: string, signal: AbortSignal): Promise<DecryptedArtifact | null>;
 }> & DeferredActionApprovalBinding & (
-    | { requestId: string; pluginId?: never }
+    | { requestId?: string; pluginId?: never }
     | { targetAction: NonNullable<DeferredActionApprovalBinding['targetAction']>; requestId?: string; pluginId?: never }
     | { pluginId: string; requestId?: never }
 )): Promise<ActionExecuteResult> {

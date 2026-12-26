@@ -72,6 +72,8 @@ export async function callWorkflowAction<TResult>(params: Readonly<{
     execute?: WorkflowActionExecute;
     /** A designed confirmation approved this exact input. */
     confirmed?: true;
+    /** Present and settle a deferred approval for this native invocation before parsing its output. */
+    reviewDeferredApproval?: true;
     /** Used only for the fallback message when the owner returned none. */
     fallbackMessage?: string;
 }> & WorkflowActionOperation): Promise<TResult> {
@@ -93,7 +95,7 @@ export async function callWorkflowAction<TResult>(params: Readonly<{
     // identity across executors whose failure envelope does not include it.
     const actionRequestId = params.context && 'surface' in params.context ? randomUUID()
         : resolvesOptions ? context.actionRequestId ?? randomUUID() : context.actionRequestId;
-    const result = await execute(params.actionId, params.input, {
+    const dispatched = await execute(params.actionId, params.input, {
         ...context,
         ...(activeLifetime ? {
             serverId: activeLifetime.scope.serverId,
@@ -107,6 +109,11 @@ export async function callWorkflowAction<TResult>(params: Readonly<{
         ...(params.signal === undefined ? {} : { signal: params.signal }),
         ...(params.operationProgress === undefined ? {} : { operationProgress: params.operationProgress }),
     });
+    const result = params.reviewDeferredApproval && surface === 'ui' && activeLifetime && dispatched.ok
+        ? await (await import('@/components/approvals/executeWithInPlaceApprovalReview')).reviewDeferredActionInPlace({
+            result: dispatched, actionId: params.actionId, lifetime: activeLifetime, signal: params.signal,
+        })
+        : dispatched;
     if (activeLifetime && !activeLifetime.isCurrent()) {
         throw new WorkflowActionError({ message: 'action_account_scope_changed', rawCode: 'action_account_scope_changed' });
     }

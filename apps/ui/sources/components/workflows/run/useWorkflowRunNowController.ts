@@ -438,6 +438,7 @@ async function startWorkflowRun(
             actionId: 'workflow.run.start',
             input: request.input,
             parseResult: parseWorkflowRunStartResult,
+            reviewDeferredApproval: true,
             fallbackMessage: 'Workflow run request failed',
             accountLifetime,
             ...(request.confirmed === true ? { confirmed: true } : {}),

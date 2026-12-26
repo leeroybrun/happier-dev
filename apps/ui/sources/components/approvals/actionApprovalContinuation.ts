@@ -116,7 +116,7 @@ export async function resumeActionExecutionResult(input: Readonly<{
     onObservedSettlement?(): void;
 }> & DeferredActionApprovalBinding & (
     | { actionInput: unknown; requestId?: string; pluginId?: never }
-    | { requestId: string; actionInput?: never; pluginId?: never }
+    | { requestId?: string; actionInput?: never; pluginId?: never }
     | { targetAction: NonNullable<DeferredActionApprovalBinding['targetAction']>; requestId?: string; actionInput?: never; pluginId?: never }
     | { pluginId: string; requestId?: never; actionInput?: never }
 )): Promise<ActionExecuteResult> {

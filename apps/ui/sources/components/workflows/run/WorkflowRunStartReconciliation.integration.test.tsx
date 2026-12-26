@@ -64,7 +64,7 @@ afterEach(async () => {
     vi.unstubAllGlobals();
 });
 
-async function harness(outcome: 'admitted' | 'not-sent' | 'unknown' | 'delayed' | 'refused' | 'admission-unavailable' | 'not-admitted' | 'stop-before-issue' | 'stop-after-issue' | 'stop-unreachable', holdFirstMissingRead = false, anotherRound = false, inlineRound = false, newSession = false, inlineReplay = false) {
+async function harness(outcome: 'approval' | 'admitted' | 'not-sent' | 'unknown' | 'delayed' | 'refused' | 'admission-unavailable' | 'not-admitted' | 'stop-before-issue' | 'stop-after-issue' | 'stop-unreachable', holdFirstMissingRead = false, anotherRound = false, inlineRound = false, newSession = false, inlineReplay = false) {
     vi.stubGlobal('React', React);
     installShippedNativeFrameScheduler();
     await loadSyncSingletonForTests();
@@ -205,6 +205,9 @@ async function harness(outcome: 'admitted' | 'not-sent' | 'unknown' | 'delayed' 
             await releaseOriginal.promise;
             return owner.execute({ actionId: 'workflow.run.start', input: actual, context });
         }
+        if (currentOutcome === 'approval') {
+            return { kind: 'approval_request_created', artifactId: 'repository-start-approval', actionId: 'workflow.run.start' };
+        }
         if (currentOutcome === 'refused') return { ok: false, errorCode: 'content_unavailable', error: 'content_unavailable',
             details: { reason: 'account_role_overrides_unavailable' } };
         if (currentOutcome === 'not-sent') return { ok: false, errorCode: 'target_unavailable', error: 'offline before dispatch' };
@@ -289,6 +292,20 @@ async function harness(outcome: 'admitted' | 'not-sent' | 'unknown' | 'delayed' 
             await picker.pressByTestIdAsync('workflow-choice:builtin:plan-with-a-panel');
         } };
 }
+
+it('opens the returned approval without treating it as a Run admission', async () => {
+    const h = await harness('approval');
+    await h.screen.pressByTestIdAsync('workflow-run-inputs-run');
+    await vi.waitFor(() => {
+        expect(h.readModals()).toContainEqual(expect.objectContaining({
+            chrome: expect.objectContaining({ testID: 'approvals.in-place.modal' }),
+            props: expect.objectContaining({ artifactId: 'repository-start-approval' }),
+        }));
+    });
+    expect(h.readState()).toBe('submitting');
+    expect(h.opened).not.toHaveBeenCalled();
+    expect(h.counts()).toMatchObject({ dispatches: 1, admissions: 0 });
+});
 
 describe('Stop while Run now waits for admission', () => {
     const stopTestId = (id: string) => `workflow-runs:now:starting-computer:${id}:stop`;
