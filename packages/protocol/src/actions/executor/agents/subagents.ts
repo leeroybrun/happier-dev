@@ -165,6 +165,7 @@ export async function dispatchAgentsSubagents1(inv: Pick<CoreInvocation, 'action
             approvalProfileId: _approvalProfileId,
             ...runIntentInput
           } = data;
+          const display = actionId === 'subagents.delegate.start' ? data.display : undefined;
           const results = await fanoutStarts({
             keys: startKeys,
             recordActionOutputDiagnostic: deps.recordActionOutputDiagnostic,
@@ -185,6 +186,7 @@ export async function dispatchAgentsSubagents1(inv: Pick<CoreInvocation, 'action
                   ...(data.roleId && data.backendTarget ? { backendTarget: data.backendTarget }
                     : backendTargetKey === undefined ? {} : { backendTarget: normalizeExecutionBackendTargetValue(backendTargetKey) }),
                   instructions,
+                  ...(display !== undefined ? { display } : {}),
                   ...(data.childSelection !== undefined ? { childSelection: data.childSelection } : {}),
                   ...(data.modelSelection !== undefined ? { modelSelection: data.modelSelection } : {}),
                   ...(intent === 'voice_agent' && typeof data.chatModelId === 'string' ? { chatModelId: data.chatModelId } : {}),

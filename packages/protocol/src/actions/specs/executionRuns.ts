@@ -106,6 +106,7 @@ export const PlanStartInputSchema = lazyZodSchema(() => (<T extends z.ZodMiniObj
 }), z.overwrite(joinProviderToModelSelection), z.superRefine(refuseUnjoinedProvider)));
 
 export const DelegateStartInputSchema = lazyZodSchema(() => (<T extends z.ZodMiniObject>(schema: T) => z.core.clone(schema, { ...schema._zod.def, catchall: z.unknown() }) as z.ZodMiniObject<T['shape'], z.core.$loose>)(z.extend(IntentStartCommonSchema, {
+  display: ExecutionRunStartRequestBaseSchema.shape.display,
   crewRowId: z.optional(CrewRowV1Schema.shape.rowId),
   backendTargetKeys: z.optional(IntentStartCommonSchema.shape.backendTargetKeys),
   permissionMode: z.optional(ExecutionRunActionPermissionModeSchema),

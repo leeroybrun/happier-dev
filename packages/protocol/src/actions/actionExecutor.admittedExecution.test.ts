@@ -82,6 +82,15 @@ function createProfiledRunStartFixture(surface: 'agent' | 'mcp', overrides: Part
   return { executor, parent, profileId, requests, deployment, inputFor, deploymentEffects: () => deploymentEffects };
 }
 
+it('preserves the submitted title on the Run launched by the delegation Action', async () => {
+  const actionId = 'subagents.delegate.start';
+  const fixture = createProfiledRunStartFixture('mcp');
+  expect(await fixture.executor.execute(actionId, {
+    ...fixture.inputFor(actionId), display: { title: 'Birch Helper' },
+  }, fixture.parent)).toMatchObject({ ok: true });
+  expect(fixture.requests).toMatchObject([{ display: { title: 'Birch Helper' } }]);
+});
+
 it.each(profileStartCases.flatMap(start => ['builtin:full-trust', null].map(approvalProfileId => ({ ...start, approvalProfileId }))))(
   'requires review when $surface changes a child profile to $approvalProfileId through $actionId despite its start waiver',
   async ({ actionId, surface, approvalProfileId }) => {
