@@ -1,6 +1,6 @@
 import type { ActionOperationListV2Request, ActionOperationSnapshotV1 } from '@happier-dev/protocol/actions/operations/v1';
 import { MACHINE_RPC_UNREACHABLE_ERROR_CODE, RPC_ERROR_CODES, readRpcErrorCode } from '@happier-dev/protocol/rpc/errors';
-import { getActionOperation, listActionOperations } from '@/sync/ops/actionOperations';
+import { getActionOperation, listActionOperations, listRequesterActionOperations } from '@/sync/ops/actionOperations';
 import { isMachineRequestReachabilityFailure } from '@/sync/domains/machines/reachability/machineReachability';
 import { isMachineStoppedAnsweringError } from '@/sync/runtime/orchestration/serverScopedRpc/machineRpcTimeoutError';
 import { subscribeMachineRpcRecovery } from '@/sync/runtime/orchestration/serverScopedRpc/subscribeMachineRpcRecovery';
@@ -21,6 +21,8 @@ type OperationObservation = Readonly<{
 type RequestIdentity = NonNullable<ActionOperationListV2Request['requestIdentity']>;
 type RequestObservation = Readonly<{
     requestIdentity: RequestIdentity;
+    /** A scoped Action carrier can place the request on a Machine the requester cannot access directly. */
+    requesterScopedLookup?: true;
     /** Keep following an issued request after its exact lookup returns no operation. */
     waitForPublication?: boolean;
     operationId?: never;
@@ -73,12 +75,14 @@ export function observeActionOperation(input: OperationObservation & (
             reading = true;
             try {
                 if (!retained && input.requestIdentity) {
-                    const page = await listActionOperations({ ...input, signal: readController.signal,
-                        request: { requestIdentity: input.requestIdentity } });
+                    const page = await (input.requesterScopedLookup
+                        ? listRequesterActionOperations({ ...input, requestIdentity: input.requestIdentity, signal: readController.signal })
+                        : listActionOperations({ ...input, signal: readController.signal, request: { requestIdentity: input.requestIdentity } }));
                     if (finished) return;
                     // A push may have located this request while the list was in flight.
                     retained ??= page.items.find(matches) ?? null;
                     if (retained) input.onUpdate?.(retained);
+                    if (finished) return;
                     // A missing operation leaves the outcome unknown. Discovery-only callers can present recovery now.
                     if (!retained && (page.items.length > 0 || input.waitForPublication === false)) {
                         finish(null);

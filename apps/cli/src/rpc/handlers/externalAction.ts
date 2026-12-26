@@ -237,6 +237,7 @@ export function registerExternalActionRpcHandler(
       externalActionMachineRequestPrivateKey: options.externalActionMachineRequestPrivateKey,
       transportRequestId: context?.transportRequestId,
       ...(context?.machineAdmission ? { machineAdmission: context.machineAdmission } : {}),
+      ...(context?.ownerShareUnlisted ? { ownerShareUnlisted: true } : {}),
       ...(signal ? { signal } : {}),
     });
     trace('rpc.completed');

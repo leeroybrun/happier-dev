@@ -13,6 +13,7 @@ import { DATABASE_DESCRIBE_ACTION_ID_V1, DATABASE_EDITS_APPLY_ACTION_ID_V1, DATA
 import { databaseActionLocalIdV1 } from '@happier-dev/database-protocol';
 import { AutomationEventActionHttpPathsV1 } from '@happier-dev/protocol/automations/event';
 import type { ActionId } from '@happier-dev/protocol/actions/actionIds';
+import { ActionOperationListV1ResponseSchema, type ActionOperationSnapshotV1 } from '@happier-dev/protocol/actions/operations/v1';
 import { MACHINE_DOCTOR_SNAPSHOT_ACTION_ID } from '@happier-dev/protocol/actions/specs/machineConnectionActionIdsV1';
 import { DATABASE_CONNECTION_RESOURCE_ID_V1 } from '@happier-dev/protocol/databases/databaseResourceIdentityV1';
 import { connectUiActionClient, pressUiEnvironmentDatabaseAction, readUiMachineProjection, readUiTargetedPluginProjection } from '@happier-tests/ui-action-client';
@@ -38,6 +39,8 @@ import { createCredentialedAccountArtifactStore } from '../../../../apps/cli/src
 import { readItemShareAdmissionsIfReadable } from '../../../../apps/cli/src/api/client/readShareRecord';
 import { runWithServerHttpBaseUrl } from '../../../../apps/cli/src/api/client/serverHttpBaseUrl';
 import { readAccountIdFromToken } from '../../../../apps/cli/src/cloud/decodeJwtPayload';
+import { requestActionOperationStop } from '../../../../apps/ui/sources/components/inbox/actionOperations/requestActionOperationStop';
+import { listRequesterActionOperations } from '../../../../apps/ui/sources/sync/ops/actionOperations';
 import { bindEnvironmentDatabaseSurfaceResource } from '../../../../apps/ui/sources/components/plugins/surfaces/environmentDatabaseSurfaceCarrier';
 import { createPluginContextualResourceWatchClient } from '../../../../apps/ui/sources/components/plugins/surfaces/pluginSurfaceResourceWatch';
 import { DATABASE_FINDING_EVENT_REF, DATABASE_FINDING_SETUP_LOCAL_ID } from '../../../plugins/database-workbench/src/insights/events';
@@ -370,11 +373,11 @@ it('P4 F9: an owner Workflow describes the selected native database', async () =
       try { return await use(ui); }
       finally { await ui.close(); }
     }
-    const executeConsole = (ui: Awaited<ReturnType<typeof connectUiActionClient>>, input: unknown, selected: typeof target) =>
+    const executeConsole = (ui: Awaited<ReturnType<typeof connectUiActionClient>>, input: unknown, selected: typeof target, actionRequestId?: string) =>
       pressUiEnvironmentDatabaseAction({ action: consoleAction, input,
         execute: (actionId, payload, context) => ui.executePresented(actionId, payload, {
           ...context, surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' },
-          serverId: ui.serverId, serverIdentityId: fixture.serverId, actionRequestId: context?.actionRequestId ?? randomUUID(),
+          serverId: ui.serverId, serverIdentityId: fixture.serverId, actionRequestId: actionRequestId ?? context?.actionRequestId ?? randomUUID(),
         }),
         target: { kind: 'deploymentEnvironment', ...selected.environment, controllerMachineId: machine.target.machineId },
       });
@@ -433,9 +436,53 @@ it('P4 F9: an owner Workflow describes the selected native database', async () =
           if (!observed.ok) throw new Error(`Guest Console read with the mounted connection refused (${observed.errorCode})`);
           expect(DatabaseOperationResultV1Schema.parse(observed.result)).toMatchObject({ ok: true, operation: 'statement.run',
             results: [{ rows: [{ cells: [{ type: 'text', value: 'before' }] }] }] });
+          await stopOnlyOwnRunningSelect(ui, watch.subscriptionId);
         }
       } finally { watch.dispose(); }
     });
+    // The guest is named for this Link, not for the computer that runs both statements.
+    async function stopOnlyOwnRunningSelect(ui: Awaited<ReturnType<typeof connectUiActionClient>>, subscriptionId: string) {
+      const sleeping = { ...readConsole, statement: { sql: 'SELECT pg_sleep(600)', parameters: [] } };
+      const ownersRequestId = randomUUID(), guestsRequestId = randomUUID();
+      const readOwners = async () => {
+        const listed = await owner.execute('action.operations.list', machine.target);
+        if (!listed.ok) throw new Error(`F9 owner operation list refused (${listed.errorCode})`);
+        return ActionOperationListV1ResponseSchema.parse(listed.result).items.find(operation => operation.requestId === ownersRequestId);
+      };
+      const find = async (requestId: string, actionId: string) => (await listRequesterActionOperations({ serverId: ui.serverId,
+        accountId: guestId!, machineId, requestIdentity: { actionId, requestId }, signal: AbortSignal.timeout(60_000) })).items;
+      const stop = (operationId: string, snapshot: ActionOperationSnapshotV1) => requestActionOperationStop({ serverId: ui.serverId,
+        snapshot: { ...snapshot, operationId, scope: { accountId: guestId!, machineId } } }, { confirmed: true });
+
+      const whenRunning = async (whose: string, read: () => Promise<ActionOperationSnapshotV1 | undefined>) => {
+        await waitFor(async () => (await read())?.state === 'running', { context: `F9 ${whose} finds their running SELECT` });
+        const operation = await read();
+        if (!operation) throw new Error(`F9 ${whose} SELECT ended by itself`);
+        return operation;
+      };
+
+      const owners = owner.executeReviewed('action.invoke', { action: consoleAction, input: sleeping },
+        { ...onMachine('action.invoke'), actionRequestId: ownersRequestId });
+      const guests = executeConsole(ui, { ...sleeping, subscriptionId }, target, guestsRequestId);
+      try {
+        const { actionId, operationId } = await whenRunning('owner', readOwners);
+        const guestsOperation = await whenRunning('guest', async () => (await find(guestsRequestId, actionId))[0]);
+
+        expect(await find(ownersRequestId, actionId)).toEqual([]);
+        await expect(stop(operationId, guestsOperation)).rejects.toMatchObject({ code: 'machine_owner_share_required' });
+        expect(await stop(guestsOperation.operationId, guestsOperation)).toEqual({ kind: 'requested' });
+        // The driver says this only for a stopped operation, never for a timeout or a finished query.
+        expect(await guests).toMatchObject({ ok: true, result: { ok: false, status: 'cancelled', code: 'database_cancelled' } });
+        expect((await readOwners())?.state).toBe('running');
+        // Ended, it is closed to them again: their own past work needs the owner's share.
+        expect(await find(guestsRequestId, actionId)).toEqual([]);
+        await expect(stop(guestsOperation.operationId, guestsOperation)).rejects.toMatchObject({ code: 'machine_owner_share_required' });
+      } finally {
+        const ownersOperation = await readOwners().catch(() => undefined);
+        if (ownersOperation) await owner.executeReviewed('action.operations.cancel', { ...machine.target, operationId: ownersOperation.operationId });
+        await Promise.allSettled([owners, guests]);
+      }
+    }
     // Home knows this grant, but the owner's sealed record doesn't name the Guest yet.
     await expect(openGuestConnection(target)).rejects.toThrow();
     await reviewed('artifact.access.grants.set', share);

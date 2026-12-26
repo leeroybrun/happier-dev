@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { LOCAL_SERVICE_LAUNCHER_START_ACTION_ID_V1 } from '@happier-dev/protocol/local/services/actionIdsV1';
 import { isProjectCheckoutRemovalActionIdV1, SESSION_HANDOFF_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { DEFAULT_SESSION_WEBHOOK_TIMEOUT_MS } from '@happier-dev/protocol/sessions/creation/sessionSpawnBudget';
+import type { ExternalActionExecutionAuthorizationV1 } from '@happier-dev/protocol/actions/externalActionApi';
 import { createPendingSessionBirth } from './pendingSessionBirth';
 import { MACHINE_REACHABILITY_ACTION_IDS_V1, MACHINE_REACHABILITY_CONFIGURE_ACTION_ID_V1 } from '@happier-dev/protocol/machines/reachability/actionIdsV1';
 import { MACHINE_PRESET_PREPARE_ACTION_ID_V1 } from '@happier-dev/protocol/machines/managed/machinePresetActionIdsV1';
@@ -72,6 +73,8 @@ type ActiveInvocation = Readonly<{
   actionId: string;
   input: unknown;
   scope: ActionOperationScope;
+  /** The signed root this invocation was started with. */
+  authorization?: ExternalActionExecutionAuthorizationV1;
   controller: AbortController;
   cancellation: 'unsupported' | 'supported';
   result: Promise<ActionExecuteResult>;
@@ -734,7 +737,9 @@ export function createActionOperationRunner(deps: Readonly<{
       });
       // Retain both observations on one invocation. Each spawn caller opts in
       // independently; the receipt never changes the native/input lifecycle.
-      active.set(operationId, { actionId: action.actionId, input: request.input, scope: request.scope, controller, get cancellation() { return cancellation; }, result, acceptance,
+      active.set(operationId, { actionId: action.actionId, input: request.input, scope: request.scope,
+        ...(request.requesterOperationAuthorization ? { authorization: request.requesterOperationAuthorization } : {}),
+        controller, get cancellation() { return cancellation; }, result, acceptance,
         ...(action.actionId === 'projects.service.relocate' ? { serviceMoveStart: { claimed: false } } : {}),
         resumeSetupReview: retainedReview.resume,
         refreshSetupReview: retainedReview.refresh,
@@ -823,6 +828,15 @@ export function createActionOperationRunner(deps: Readonly<{
     request.onOperation?.(created);
     if (!isFiniteProjectCommand(action.actionId)) deps.store.markRunning(operationId);
     return await invoke(operationId, cancellation);
+  };
+
+  /** The person's own running Environment read on this installation, as its start was signed. */
+  const isOwnRunningEnvironmentRead = (scope: ActionOperationQueryScope, operationId: string, installationId: string): boolean => {
+    const started = active.get(operationId)?.authorization?.binding;
+    const read = started?.deploymentReadAdmission;
+    return !!started && !!read && !('access' in read && read.access !== 'read')
+      && started.accountId === scope.accountId && started.machineId === scope.machineId
+      && started.installationId === installationId && deps.store.get(scope, operationId) !== null;
   };
 
   const cancellationTarget = (scope: ActionOperationQueryScope, operationId: string):
@@ -919,6 +933,7 @@ export function createActionOperationRunner(deps: Readonly<{
       return deps.store.get(scope, operationId);
     },
     requestCancellation,
+    isOwnRunningEnvironmentRead,
     claimServiceMoveStart(scope: ActionOperationQueryScope, requestId: string, input: ProjectServiceRelocateInputV1): ProjectServiceMoveStartClaimResultV1 {
       const snapshot = deps.store.findByRequestIdentity(scope, 'projects.service.relocate', requestId);
       const invocation = snapshot ? active.get(snapshot.operationId) : undefined;

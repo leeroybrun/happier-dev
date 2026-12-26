@@ -639,7 +639,7 @@ export function createCliMachineActionTransport(
         callerAuthority: input.authority ?? host.authority,
         callerInputAuthorization: host?.callerInputAuthorization
           ?? (retainedLocalRequester ? retainedRequester?.authorization : undefined)
-          ?? (admittedLocalDiscovery || admittedMoveStatusRead || admittedRequesterOperation && input.effectActionId === ACTION_OPERATION_CANCEL_ACTION_ID_V1
+          ?? (admittedLocalDiscovery || admittedMoveStatusRead || admittedRequesterOperation && input.effectActionId !== ACTION_OPERATION_GET_ACTION_ID_V1
             ? host.externalActionExecutionAuthorization : undefined),
         callerInputConstraints: host.callerInputConstraints,
         sessionActionOrigin: host.sessionActionOrigin,

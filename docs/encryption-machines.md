@@ -42,7 +42,9 @@ database list, database pages, queries and edits, data size, changes to
 telemetry (clearing it, for example), and a deployment comparison that starts on
 that computer. Until then it is refused with `machine_owner_share_required`.
 Reading or stopping one's own operation needs Use in the record; the operation's
-owner then answers only the person who started it.
+owner then answers only the person who started it. Somebody the record doesn't
+name can still find, by its exact request, and stop their own running
+Environment read.
 
 A paired owner device can write with the Account content root. After recovery-key
 replacement, the existing Account history opens earlier records and edits use

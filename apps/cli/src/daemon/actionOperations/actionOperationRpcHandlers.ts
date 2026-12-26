@@ -14,6 +14,8 @@ import { isDeploymentTokenWorkActionId, readDeploymentTokenOperationOrigin } fro
 import { readReviewedActionOperationCancelAddress } from '@/api/externalActionExecutionAuthorization';
 import { readRetainedVerifiedExternalActionRequester } from '@/daemon/agentIsolation/verifiedExternalActionRequester';
 import { ACTION_OPERATION_CANCEL_ACTION_ID_V1 } from '@happier-dev/protocol/actions/operations/actionIdsV1';
+import { MACHINE_OWNER_SHARE_REQUIRED } from '@happier-dev/protocol/machines/machineAccessV1';
+import { MACHINE_OWNER_SHARE_UNLISTED_MESSAGE } from '@/api/machine/machineOwnerShareMaterial';
 
 export type ActionOperationRpcContext = Readonly<Partial<Pick<RpcHandlerContext,
   'signal' | 'machineAdmission' | 'verifyMachineAdmissionCurrent' | 'requesterSessionBootstrap'
@@ -42,7 +44,7 @@ export async function resolveActionOperationScope(
 
 export function createActionOperationRpcHandlers(deps: Readonly<{
   store: ActionOperationStore;
-  runner: Pick<ActionOperationRunner, 'requestCancellation'> & Partial<Pick<ActionOperationRunner, 'waitForTerminal' | 'refreshSetupReview' | 'claimServiceMoveStart' | 'reconcileSessionBirth'>>;
+  runner: Pick<ActionOperationRunner, 'requestCancellation'> & Partial<Pick<ActionOperationRunner, 'waitForTerminal' | 'refreshSetupReview' | 'claimServiceMoveStart' | 'reconcileSessionBirth' | 'isOwnRunningEnvironmentRead'>>;
   owner?: () => ActionOperationDomainOwner | null;
   /** Domain-owned durable intent can remain after this host's runner reloads. */
   onMissingCancellation?: (scope: ActionOperationScope, operationId: string, context: ActionOperationCancellationContext)
@@ -66,6 +68,11 @@ export function createActionOperationRpcHandlers(deps: Readonly<{
     assertReadActive(context);
     return scope;
   };
+
+  // Somebody the computer owner's record doesn't name reaches only their own running Environment read.
+  const isClosedToRequester = (requester: ReturnType<typeof readRetainedVerifiedExternalActionRequester>,
+    scope: ActionOperationScope, operationId: string): boolean => requester?.ownerShareUnlisted === true
+      && !deps.runner.isOwnRunningEnvironmentRead?.(scope, operationId, requester.authorization.binding.installationId);
 
   const resolveOwnerForOperation = (scope: ActionOperationScope, operationId: string) => {
     const owner = deps.owner?.();
@@ -96,6 +103,8 @@ export function createActionOperationRpcHandlers(deps: Readonly<{
       const request: ActionOperationListV2Request = (version === 2 ? ActionOperationListV2RequestSchema : ActionOperationListV1RequestSchema).parse(raw);
       const requestIdentity = request.requestIdentity;
       const scope = await resolveReadScope(context, request.sessionId);
+      const requester = readRetainedVerifiedExternalActionRequester(context?.callerInputAuthorization);
+      if (requester?.ownerShareUnlisted && !requestIdentity) return { items: [], nextCursor: null };
       const managedId = managedReadScope(context, scope, 'action.operations.list');
       // A retained host request identity does not demand a durable-domain census.
       const owner = requestIdentity || managedId ? null : deps.owner?.();
@@ -116,7 +125,8 @@ export function createActionOperationRpcHandlers(deps: Readonly<{
         ...(request.createdAtFromMs !== undefined ? { createdAtFromMs: request.createdAtFromMs } : {}),
         ...(request.createdAtToMs !== undefined ? { createdAtToMs: request.createdAtToMs } : {}),
       });
-      const items = managedId ? response.items.filter(snapshot => matchesManagedRead(snapshot, managedId)) : response.items;
+      const items = response.items.filter(snapshot => (!managedId || matchesManagedRead(snapshot, managedId))
+        && !isClosedToRequester(requester, scope, snapshot.operationId));
       return ActionOperationListV1ResponseSchema.parse({ ...response,
         items: version === 1 ? items.map(projectActionOperationSnapshotForV1Reader) : items });
   };
@@ -218,6 +228,9 @@ export function createActionOperationRpcHandlers(deps: Readonly<{
       const scope = admittedRequester && openedAddress
         ? { accountId: admittedRequester.authorization.binding.accountId, machineId: deps.machineId }
         : await resolveScope(context);
+      if (isClosedToRequester(admittedRequester, scope, request.operationId)) {
+        throw new RpcError(MACHINE_OWNER_SHARE_UNLISTED_MESSAGE, MACHINE_OWNER_SHARE_REQUIRED);
+      }
       const cancellationContext: ActionOperationCancellationContext = {
         signal: context?.signal,
         machineAdmission: context?.machineAdmission,

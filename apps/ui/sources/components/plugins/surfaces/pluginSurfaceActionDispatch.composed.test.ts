@@ -10137,16 +10137,18 @@ describe('plugin-surface action branch selection', () => {
             expect(effects).toHaveLength(2);
         } finally { binding.dispose(); retireSource(); api.dispose?.(); }
     });
-    it.each(['worktree', 'Environment'] as const)('stops the exact running daemon Action from a mounted %s control', async mount => {
+    it.each(['worktree', 'Environment', 'Environment shared with a guest'] as const)('stops the exact running daemon Action from a mounted %s control', async mount => {
         const { ACTION_OPERATION_RPC_METHODS_V1, ACTION_OPERATION_RPC_METHODS_V2 } = await import('@happier-dev/protocol/actions/operations/v1');
         const { actionOperationStore } = await import('@/sync/domains/actionOperations/actionOperationStore');
         const { createPluginSurfaceActionControls } = await import('./pluginSurfaceActionControls');
         const { DATABASE_STATEMENT_RUN_ACTION_ID_V1 } = await import('@happier-dev/protocol/actions/actionIdsDatabaseV1');
         const { databaseActionMetadata } = await import('@happier-dev/protocol/actions/databaseActionMetadata');
         const { DatabaseReadStatementInputV1Schema } = await import('@happier-dev/plugin-sdk/database');
-        const account = clientAccountLifetime(resolveServerProfileScopeIdForIdentifier(rpcHomes.get('server-client-action')!.id));
+        const home = rpcHomes.get('server-client-action')!;
+        const account = clientAccountLifetime(resolveServerProfileScopeIdForIdentifier(home.id));
+        const guest = mount === 'Environment shared with a guest';
         const scope = { accountId: account.scope.accountId, machineId: 'machine-1' };
-        const environment = mount === 'Environment' ? { serverId: account.scope.serverId, projectSourceId: 'harbor',
+        const environment = mount !== 'worktree' ? { serverId: account.scope.serverId, projectSourceId: 'harbor',
             environmentId: 'review' } : undefined;
         const identity = environment
             ? { pluginId: DATABASE_PLUGIN_ID_V1, localId: databaseActionLocalIdV1(DATABASE_STATEMENT_RUN_ACTION_ID_V1) }
@@ -10165,17 +10167,22 @@ describe('plugin-surface action branch selection', () => {
         const stop = new AbortController();
         const fixtureLifetime = new AbortController();
         const onSettled = vi.fn();
+        const custodian = { accountId: 'environment-owner', displayName: 'Environment owner' };
+        const ownerScope = { ...scope, accountId: custodian.accountId };
+        const executeQuery = async ({ signal }: { signal: AbortSignal }) => {
+            await new Promise<void>(resolve => {
+                signal.addEventListener('abort', () => resolve(), { once: true });
+                fixtureLifetime.signal.addEventListener('abort', () => resolve(), { once: true });
+            });
+            return signal.aborted
+                ? { ok: false as const, errorCode: 'cancelled', error: 'cancelled' }
+                : { ok: true as const, result: null };
+        };
         const execute: NonNullable<DispatchPluginSurfaceActionInput['hostAction']>['execute'] = async (_id, input, context) => {
             expect(context?.externalActionTarget).toEqual({ kind: 'machine', machineId: scope.machineId });
             const dispatchSignal = context?.signal;
             const operation = runner.observe({ actionId, requestId: context?.actionRequestId, input, scope, cancellation: 'supported',
-                execute: async ({ signal }) => {
-                    await new Promise<void>(resolve => {
-                        signal.addEventListener('abort', () => resolve(), { once: true });
-                        fixtureLifetime.signal.addEventListener('abort', () => resolve(), { once: true });
-                    });
-                    return signal.aborted ? { ok: false, errorCode: 'cancelled', error: 'cancelled' } : { ok: true, result: null };
-                } });
+                execute: executeQuery });
             // The request transport drops its response on abort while an already
             // admitted operation continues at its owner.
             if (!dispatchSignal) return operation;
@@ -10189,7 +10196,39 @@ describe('plugin-surface action branch selection', () => {
             try { return await Promise.race([operation, disconnected]); }
             finally { detachAbort(); }
         };
+        if (guest) {
+            const { createExternalActionAccountHttpBoundary } = await import('@/dev/testkit/harness/externalActionAccountHttpBoundary');
+            const { ACTION_OPERATION_LIST_ACTION_ID_V1, ACTION_OPERATION_CANCEL_ACTION_ID_V1 } =
+                await import('@happier-dev/protocol/actions/operations/actionIdsV1');
+            const { ActionOperationListActionInputV1Schema } = await import('@happier-dev/protocol/actions/specs/actionOperations');
+            const { ActionOperationAddressV1Schema } = await import('@happier-dev/protocol/actions/operations/addressV1');
+            const homeBinding = { serverUrl: home.serverUrl, serverIdentityId: 'srv_client_action', accountId: scope.accountId,
+                custodian, machineId: scope.machineId, tokenEpoch: 0, requesterInvocation: 'optional' as const };
+            const list = await createExternalActionAccountHttpBoundary({ ...homeBinding, actionId: ACTION_OPERATION_LIST_ACTION_ID_V1,
+                execute: (input, { authorization }) => {
+                    expect(authorization?.binding.requesterOperationRead).toBe(true);
+                    const { requestIdentity } = ActionOperationListActionInputV1Schema.parse(input);
+                    return store.list({ ...scope, accountId: authorization!.binding.accountId, requestIdentity });
+                },
+            });
+            const cancel = await createExternalActionAccountHttpBoundary({ ...homeBinding, actionId: ACTION_OPERATION_CANCEL_ACTION_ID_V1,
+                execute: (input, { authorization }) => {
+                    expect(authorization?.binding.requesterOperationRead).toBe(true);
+                    const { operationId } = ActionOperationAddressV1Schema.parse(input);
+                    return runner.cancel({ ...scope, accountId: authorization!.binding.accountId }, operationId);
+                },
+            });
+            network.setHttpResponder(async (url, init) => {
+                const route = new URL(String(url));
+                return await list.handle(route, init) ?? await cancel.handle(route, init)
+                    ?? createEmptyAccountBootstrapHttpResponse(route.pathname, init);
+            });
+        }
         network.setRpcResponder(async request => {
+            if (guest && (request.method === ACTION_OPERATION_RPC_METHODS_V2.list
+                || request.method === ACTION_OPERATION_RPC_METHODS_V1.cancel)) {
+                return { error: 'Machine access denied', errorCode: 'forbidden' };
+            }
             if (request.method === ACTION_OPERATION_RPC_METHODS_V2.list) {
                 const { requestIdentity } = request.payload as { requestIdentity: { actionId: string; requestId: string } };
                 return store.list({ ...scope, requestIdentity });
@@ -10210,21 +10249,29 @@ describe('plugin-surface action branch selection', () => {
         const host = createPluginSurfaceHostApi({ surfaceContext: requestSurface, handlers: { actionControl: controls.handleRequest } });
         const carrier = await physicalHostApiCarrier('react-native', host, account.isCurrent, 'plain', requestSurface);
         let pressed: Promise<void> | undefined;
+        let ownerQuery: ReturnType<typeof runner.observe> | undefined;
         try {
             await carrier.api.actionControl({ action: identity, presentation: { title: 'Run' } },
                 { prepare: () => ({ input: PluginUiJsonValueV1Schema.parse(statement) }), onSettled }, { signal: stop.signal });
             pressed = controls.press(controls.getSnapshot()[0]!.id);
             await vi.waitFor(() => expect(store.list(scope).items[0]?.state,
                 'The mounted Run must reach the operation owner before Stop').toBe('running'), { timeout: 2_000 });
+            if (guest) {
+                ownerQuery = runner.observe({ actionId, requestId: store.list(scope).items[0]!.requestId, input: statement,
+                    scope: ownerScope, cancellation: 'supported', execute: executeQuery });
+                await vi.waitFor(() => expect(store.list(ownerScope).items[0]?.state).toBe('running'));
+            }
             stop.abort();
             await vi.waitFor(() => expect(store.list(scope).items[0]?.state,
                 `Machine requests: ${network.requests.map(request => request.method).join(', ')}`).toBe('cancelled'), { timeout: 2_000 });
             await pressed;
+            if (guest) expect(store.list(ownerScope).items[0]?.state).toBe('running');
             expect(onSettled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: false, errorCode: 'cancelled' }));
         } finally {
             fixtureLifetime.abort();
             controls.dispose(); host.dispose?.();
             await pressed;
+            await ownerQuery;
             await carrier.dispose(); account.retire(); actionOperationStore.reset();
         }
     });

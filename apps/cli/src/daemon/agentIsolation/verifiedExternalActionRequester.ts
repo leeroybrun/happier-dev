@@ -12,6 +12,8 @@ export type VerifiedExternalActionRequester = Readonly<{
     openedCiDeploymentRoot?: unknown;
     /** Exact Stop address opened and bound to this installation at ingress. */
     openedOperationCancelAddress?: ReturnType<typeof ActionOperationAddressV1Schema.parse>;
+    /** The owner's share record doesn't name this person. It only narrows what the operation owner answers. */
+    ownerShareUnlisted?: true;
 }>;
 
 const verifiedOriginalRequester = Symbol('verifiedOriginalActionRequester');

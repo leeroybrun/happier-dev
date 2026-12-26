@@ -1,3 +1,5 @@
+import { ACTION_OPERATION_CANCEL_ACTION_ID_V1, ACTION_OPERATION_LIST_ACTION_ID_V1 } from '@happier-dev/protocol/actions/operations/actionIdsV1';
+import { MACHINE_OWNER_SHARE_UNLISTED_MESSAGE } from './machineOwnerShareMaterial';
 import { machineOwnerShareRoleV1, openMachineOwnerShareStatementV1, type MachineOwnerShareMaterialV1 } from '@happier-dev/protocol/machines/machineOwnerShareStatementV1';
 import { admitOwnMachineAccount } from '@/daemon/sessionEncryption/ownMachineAccountKeys';
 import { matchesInstalledRestrictedActionScope } from '@/auth/restrictedMachineCredentialScope';
@@ -1577,7 +1579,7 @@ function ownerShareRefusal(reason: 'pending' | 'unlisted' | 'role_changed'): Rpc
   const errorCode = reason === 'pending' ? MACHINE_SHARE_SYNC_PENDING : MACHINE_OWNER_SHARE_REQUIRED;
   const error = {
     pending: 'This computer is still receiving its share. Try again in a moment.',
-    unlisted: 'The owner has to share this computer with you first.',
+    unlisted: MACHINE_OWNER_SHARE_UNLISTED_MESSAGE,
     role_changed: 'The owner has to share this computer again.',
   }[reason];
   return { ok: false, errorCode, error, admissionPredicate: 'machine_admission',
@@ -1641,6 +1643,11 @@ export async function authorizeMachineRpcRequest(
       if (!lower) {
         const pending = storage.metadataVersion !== undefined && physical.metadataVersion !== undefined
           && storage.metadataVersion < physical.metadataVersion;
+        // Finding and stopping one's own operation reaches its owner with just this fact, which there admits
+        // only the person's own running Environment read. The exact request is sealed until then.
+        if (!pending && source === 'authenticated_home_socket' && method === EXTERNAL_ACTION_DAEMON_RPC_METHOD_V1
+          && root?.requesterOperationRead && (root.actionId === ACTION_OPERATION_LIST_ACTION_ID_V1
+            || root.actionId === ACTION_OPERATION_CANCEL_ACTION_ID_V1)) return { ok: true, ownerShareUnlisted: true };
         return ownerShareRefusal(pending ? 'pending' : 'unlisted');
       }
       // The signed role is consumed by downstream Action handlers. Refuse an

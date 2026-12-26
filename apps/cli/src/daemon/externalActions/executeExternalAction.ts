@@ -298,6 +298,8 @@ type ExecuteExternalActionInput = Readonly<{
   transportRequestId?: string;
   /** Home-produced Machine facts from the closed receiving transport, never Action input. */
   machineAdmission?: RpcActionExecutorContext['machineAdmission'];
+  /** The receiving Machine's owner-share check found no entry for this person. */
+  ownerShareUnlisted?: true;
   /** Exact installed Resource dispatcher; only the verified original logs invocation reaches it. */
   sendHostResourceWatchFrame?: RpcHandlerContext['sendHostResourceWatchFrame'];
   invokeResource?: (method: string, params: unknown, context: RpcHandlerContext) => Promise<unknown>;
@@ -1411,6 +1413,7 @@ async function executeAdmittedExternalAction(input: ExecuteExternalActionInput, 
   }
   if (admittedAuthorization && originalRootCurrentness) admittedAuthorization = retainVerifiedExternalActionRequester({
     authorization: admittedAuthorization, isCurrent: originalRootCurrentness,
+    ...(input.ownerShareUnlisted ? { ownerShareUnlisted: true } : {}),
     ...(tokenStopAddress?.success ? { openedOperationCancelAddress: tokenStopAddress.data } : {}),
     ...('credentialId' in admittedAuthorization.binding
       && (admittedAuthorization.binding.actionId === DEPLOYMENT_DEPLOY_ACTION_ID_V1

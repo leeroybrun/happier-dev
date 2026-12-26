@@ -282,7 +282,8 @@ export function rebindRequesterAccountActionContext(
   // descriptor, a different token or a changed signed binding cannot confer it.
   const bound = verifiedRequester && authorization.token === previous.token
     && sameStrictJsonValue(authorization.binding, previous.binding)
-    ? retainVerifiedExternalActionRequester({ authorization: carrier, isCurrent: verifiedRequester.isCurrent })
+    ? retainVerifiedExternalActionRequester({ authorization: carrier, isCurrent: verifiedRequester.isCurrent,
+      ...(verifiedRequester.ownerShareUnlisted ? { ownerShareUnlisted: true } : {}) })
     : carrier;
   Object.defineProperty(projection, requesterActionContext, {
     value: Object.freeze({ ...context, authorization: bound }), enumerable: false,

@@ -7,10 +7,13 @@ import {
     type ActionOperationListV2Request,
     type ActionOperationListV1Response,
 } from '@happier-dev/protocol/actions/operations/v1';
+import { ACTION_OPERATION_LIST_ACTION_ID_V1 } from '@happier-dev/protocol/actions/operations/actionIdsV1';
+import { createActionExecuteFailureError } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { isRpcMethodNotAvailableError, isRpcMethodNotFoundError } from '@happier-dev/protocol/rpcErrors';
 
 import { machineRpcWithServerScope } from '@/sync/runtime/orchestration/serverScopedRpc/serverScopedMachineRpc';
 import { createRpcCallError } from '@/sync/runtime/rpcErrors';
+import { createLazyDefaultActionExecutor } from '@/sync/ops/actions/lazyDefaultActionExecutor';
 
 export type ActionOperationRpc = <Response, Request>(params: Readonly<{
     machineId: string;
@@ -87,6 +90,22 @@ async function readActionOperationObservation<Response, Request>(
         if (requiresCurrent()) throw error;
         return response;
     }
+}
+
+/** Look up an exact request on its controller with the requester's Account authority. */
+export async function listRequesterActionOperations(params: Readonly<{
+    serverId: string;
+    accountId: string;
+    machineId: string;
+    requestIdentity: NonNullable<ActionOperationListV2Request['requestIdentity']>;
+    signal: AbortSignal;
+}>): Promise<ActionOperationListV1Response> {
+    const { serverId, accountId, machineId, requestIdentity, signal } = params;
+    const result = await createLazyDefaultActionExecutor().execute(ACTION_OPERATION_LIST_ACTION_ID_V1,
+        { serverId, machineId, requestIdentity },
+        { serverId, expectedAccountId: accountId, signal, surface: 'ui', authority: 'present_user' });
+    if (!result.ok) throw createActionExecuteFailureError(result);
+    return ActionOperationListV1ResponseSchema.parse(result.result);
 }
 
 /** Connection/reconnection reconciliation; live notifications inspect the same owner with get. */

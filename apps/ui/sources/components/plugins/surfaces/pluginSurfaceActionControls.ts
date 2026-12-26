@@ -357,10 +357,11 @@ export function createPluginSurfaceActionControls(input: Readonly<{
                 void observeActionOperationByRequestId({
                     serverId: cancellationTarget.serverId, accountId: cancellationTarget.accountId,
                     machineId: cancellationTarget.machineId, signal: stopObservation.signal,
+                    ...(carrierTarget ? { requesterScopedLookup: true } : {}),
                     requestIdentity: { actionId: cancellationTarget.actionId, requestId: operationRequestId },
                     onUpdate: operation => {
-                        if (isActionOperationTerminal(operation.state)) return;
                         stopObservation.abort();
+                        if (isActionOperationTerminal(operation.state)) return;
                         void import('@/components/inbox/actionOperations/requestActionOperationStop').then(({ requestActionOperationStop }) =>
                             requestActionOperationStop({ serverId: cancellationTarget.serverId, snapshot: operation }, { confirmed: true }),
                         ).catch(error => {

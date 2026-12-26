@@ -61,6 +61,10 @@ it('preserves verified person disclosure through same-root Account custody enric
     expect(readRequesterAccountActionContext(rebound)?.authorization).toBe(rebound);
     expect(canReadIncompleteSecretMaskingForHost({ ...person, externalActionExecutionAuthorization: rebound })).toBe(true);
     expect(readRetainedVerifiedExternalActionRequester(rebound)?.authorization).toBe(rebound);
+    // A person the computer owner's record doesn't name stays unnamed; a named one doesn't become so.
+    expect(readRetainedVerifiedExternalActionRequester(rebound)?.ownerShareUnlisted).toBeUndefined();
+    const unlisted = retainVerifiedExternalActionRequester({ authorization: admitted, isCurrent: async () => true, ownerShareUnlisted: true });
+    expect(readRetainedVerifiedExternalActionRequester(rebindRequesterAccountActionContext(unlisted, unlisted, custody))?.ownerShareUnlisted).toBe(true);
     for (const candidate of [
       { ...admitted },
       Object.defineProperties({ ...admitted }, Object.getOwnPropertyDescriptors(admitted)),

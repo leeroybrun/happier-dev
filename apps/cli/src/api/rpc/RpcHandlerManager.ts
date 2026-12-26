@@ -1155,6 +1155,7 @@ export class RpcHandlerManager {
             });
             let workspaceSyncPrivateExecution: RpcHandlerContext['workspaceSyncPrivateExecution'];
             let directWorkspaceRequester: RpcHandlerContext['directWorkspaceRequester'];
+            let ownerShareUnlisted: RpcHandlerContext['ownerShareUnlisted'];
             if (this.authorizeRequest) {
                 nextPhase('authorize_request');
                 diagnostic.callerClass = 'unadmitted';
@@ -1186,6 +1187,7 @@ export class RpcHandlerManager {
                 if (authorization.machineAdmission) machineAdmission = { success: true, data: authorization.machineAdmission };
                 workspaceSyncPrivateExecution = authorization.workspaceSyncPrivateExecution;
                 directWorkspaceRequester = authorization.directWorkspaceRequester;
+                ownerShareUnlisted = authorization.ownerShareUnlisted;
             }
             nextPhase('input_binding');
             // Session handlers validate the relay's actor themselves and need
@@ -1530,6 +1532,7 @@ export class RpcHandlerManager {
                 ...(retainedCheckoutTeardown ? { retainedCheckoutTeardown } : {}),
                 ...(workspaceSyncPrivateExecution ? { workspaceSyncPrivateExecution } : {}),
                 ...(directWorkspaceRequester ? { directWorkspaceRequester } : {}),
+                ...(ownerShareUnlisted ? { ownerShareUnlisted } : {}),
                 // The same codec choice as encodeResponse for this call, fixed at admission.
                 contentMode: this.isServerOriginRequest(request) || this.isContentFreeRequest(request)
                     ? 'plain' : source === 'local_session_channel' ? admittedContent.mode : rpcContent.mode,

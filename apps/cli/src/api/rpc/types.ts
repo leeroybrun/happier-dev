@@ -100,6 +100,8 @@ export type RpcHandlerContext = Readonly<{
     /** Requester selected by receiving admission. SCM member placement uses that requester's child. */
     directWorkspaceRequester?: Exclude<import('@/daemon/agentIsolation/agentIsolationLaunchPolicy').HostRequesterExecutionIdentity, { kind: 'unknown' }>
         & Readonly<{ scmPlacement?: 'member' }>;
+    /** The owner's share record doesn't name this person: only the owner of the asked operation may answer them. Never a role. */
+    ownerShareUnlisted?: true;
     /** Exact host capture returned by Machine admission; never parsed from a request. */
     workspaceSyncPrivateExecution?: import('@/workspaces/sync/workspaceSyncHandoffAdapter').RetainedWorkspaceSyncPrivateExecution;
     /** Content codec admitted for this exact call (its reply uses it); absent when no material was admitted. */
@@ -232,6 +234,7 @@ export type RpcAuthorizationResult =
     | Readonly<{ ok: true; workspaceSyncPrivateExecution?: RpcHandlerContext['workspaceSyncPrivateExecution']; admittedHostWorkflowRequester?: ActionExecutorContext['admittedHostWorkflowRequester'];
         machineAdmission?: RpcHandlerContext['machineAdmission'];
         directWorkspaceRequester?: RpcHandlerContext['directWorkspaceRequester'];
+        ownerShareUnlisted?: true;
         localSessionAuthorization?: Extract<SocketRpcAuthorizationContext, { kind: 'session.write' }> }>
     | Readonly<{ ok: false; error: string; errorCode?: string; admissionPredicate?: RpcAdmissionPredicate;
         failureCause?: import('@happier-dev/protocol/actions/actionExecutionResult').ActionFailureCauseV1 }>;

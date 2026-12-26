@@ -629,8 +629,10 @@ export function createHostActionOperationRuntime(deps: Readonly<{
     const attribution = acceptedAttribution(scope, request.rpcContext);
     const operationContext = request.actionContext ?? buildActionExecutorContextForRpc({ ...request.rpcContext, actionId: 'action.invoke' });
     const originRunId = readActionWorkflowOriginRunIdV1(operationContext);
+    const authorization = operationContext.externalActionExecutionAuthorization;
     return await runner.observe({
       actionId: request.actionId,
+      ...(authorization ? { requesterOperationAuthorization: authorization } : {}),
       ...(request.response ? { response: request.response } : {}),
       cancellation: request.operation.cancellation,
       action: {
