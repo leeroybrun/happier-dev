@@ -24,6 +24,7 @@ export const OlderLoadRetryOverlay = React.memo(function OlderLoadRetryOverlay(p
         <TranscriptTopBannerSlot inList testID="transcript-older-load-retry-overlay">
             <WarningActionBanner
                 testID="transcript.olderLoad.failed"
+                actionsPlacement="below"
                 floating
                 title={t('session.transcript.olderLoadFailedTitle')}
                 body={t('session.transcript.olderLoadFailedBody')}

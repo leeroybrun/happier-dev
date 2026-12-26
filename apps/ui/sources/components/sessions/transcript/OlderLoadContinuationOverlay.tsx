@@ -17,6 +17,7 @@ export const OlderLoadContinuationBanner = React.memo(function OlderLoadContinua
         <WarningActionBanner
             tone="neutral"
             testID="transcript.olderLoad.continue"
+            actionsPlacement={props.floating ? 'below' : undefined}
             floating={props.floating}
             title={t('session.transcript.olderLoadContinueTitle')}
             body={t('session.transcript.olderLoadContinueBody')}

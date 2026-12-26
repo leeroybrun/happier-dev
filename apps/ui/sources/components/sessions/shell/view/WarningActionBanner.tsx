@@ -37,8 +37,8 @@ export type WarningActionBannerProps = Readonly<{
     body?: string;
     /** Structured details rendered with the banner's copy while this owner retains surface semantics. */
     content?: React.ReactNode;
-    /** On wide composers, align actions with the title instead of centering them beside all copy. */
-    actionsPlacement?: 'body' | 'title';
+    /** A slot known to be narrow can place actions below the copy even before its first measurement. */
+    actionsPlacement?: 'body' | 'title' | 'below';
     /** Primary action. Omitted for notice-style banners that carry no action. */
     actionAccessibilityLabel?: string;
     actionLabel?: string;
@@ -138,7 +138,7 @@ export function WarningActionBanner(props: WarningActionBannerProps): React.Reac
         && typeof props.actionLabel === 'string'
         && typeof props.actionTestID === 'string';
     const secondaryActions = props.secondaryActions ?? [];
-    const inlineActions = availableWidth >= INLINE_ACTIONS_MIN_WIDTH;
+    const inlineActions = props.actionsPlacement !== 'below' && availableWidth >= INLINE_ACTIONS_MIN_WIDTH;
     const actionsInTitle = props.actionsPlacement === 'title' && inlineActions && Boolean(props.title);
 
     const actionsNode = hasPrimaryAction || secondaryActions.length > 0 ? (
@@ -213,7 +213,7 @@ export function WarningActionBanner(props: WarningActionBannerProps): React.Reac
     const banner = (
         <HappierBanner
             testID={props.testID}
-            onLayout={handleLayout}
+            onLayout={props.actionsPlacement === 'below' ? undefined : handleLayout}
             title={props.title ?? props.body ?? ''}
             description={props.body}
             tone={tone === 'warning' ? 'warning' : 'neutral'}

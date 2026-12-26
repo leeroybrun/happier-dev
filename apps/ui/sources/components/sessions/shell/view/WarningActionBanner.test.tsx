@@ -388,6 +388,19 @@ describe('WarningActionBanner', () => {
         expect(flattenStyle(screen.findByTestId('warning-remember')?.props.style({ pressed: false })).maxWidth).toBe('100%');
     });
 
+    it('keeps the transcript retry action mounted when its narrow header measures in a wide window', async () => {
+        const { OlderLoadRetryOverlay } = await import('../../transcript/OlderLoadRetryOverlay');
+        const screen = await renderScreen(<OlderLoadRetryOverlay onRetry={vi.fn()} />);
+        const retry = screen.findByTestId('transcript.olderLoad.failed.retry');
+        expect(retry).not.toBeNull();
+        await act(async () => {
+            screen.findByTestId('transcript.olderLoad.failed')!.props.onLayout?.({
+                nativeEvent: { layout: { width: 560 } },
+            });
+        });
+        expect(screen.findByTestId('transcript.olderLoad.failed.retry') === retry).toBe(true);
+    });
+
     it('uses the measured banner width when a constrained pane is narrower than the window', async () => {
         windowDimensionsState.width = 1200;
         const { WarningActionBanner } = await import('./WarningActionBanner');
