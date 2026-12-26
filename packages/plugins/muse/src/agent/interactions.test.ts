@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createAgentSessionRuntimeHarness } from '@happier-dev/plugin-sdk/testing';
 import type { JsonValue } from '@happier-dev/plugin-sdk';
 import { SOCKET_RPC_AUTHORIZATION_CONTEXT_KINDS } from '@happier-dev/protocol/socketRpc';
+import { formatPermissionRequestHeadline, summarizeToolInputForNotification } from '@happier-dev/protocol/activity/agentRequestSummary';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 import { createActionExecutor, normalizeActionsSettingsV1 } from '@happier-dev/protocol/actions';
 import { buildSessionPermissionRespondRpcParamsV1 } from '@happier-dev/protocol/sessions/permissions/respondRpcParamsV1';
@@ -789,12 +790,20 @@ it.each(['shell stages', 'shell then network', 'three shell stages'] as const)(
             const { requestId, nativeChoices } = offer;
             expect(seenIds).not.toContain(requestId);
             seenIds.push(requestId);
-            expect(offer.arguments).toMatchObject({ description: expect.stringContaining(description) });
+            if (!network || sourceIndex === 0) {
+                expect(offer.arguments).toMatchObject({ description: expect.stringContaining(description) });
+            }
             const once = nativeChoices!.choices.find(choice => choice.id === 'allow_once');
             expect(once?.label).toContain(network ? (sourceIndex === 0 ? 'Allow once' : 'network') : description);
-            if (network && sourceIndex === 1) expect(nativeChoices!.choices).toEqual(expect.arrayContaining([
-                expect.objectContaining({ id: 'allow_session', label: 'Allow for this session', scope: 'session', rulePreview: destination }),
-            ]));
+            if (network && sourceIndex === 1) {
+                expect(offer.tool).toBe('network');
+                const headline = formatPermissionRequestHeadline({ toolName: offer.tool, toolInput: offer.arguments });
+                expect(headline).toBe(`Network access to ${destination}`);
+                expect(summarizeToolInputForNotification(offer.tool, offer.arguments)?.split('\n')[0]).toBe(headline);
+                expect(nativeChoices!.choices).toEqual(expect.arrayContaining([
+                    expect.objectContaining({ id: 'allow_session', label: 'Allow for this session', scope: 'session', rulePreview: destination }),
+                ]));
+            }
             if (sourceIndex === 1) {
                 // A transport retry of the completed answer never reaches Muse.
                 await invokeHomeRpc(fixture, permissionActionId, {

@@ -1,5 +1,9 @@
 import type { AgentSessionRuntimeContext } from '@happier-dev/plugin-sdk/agents/runtime';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  formatPermissionRequestHeadline,
+  summarizeToolInputForNotification,
+} from '@happier-dev/protocol/activity/agentRequestSummary';
 
 import type { DisposableCodexAppServerClient } from './client.js';
 import { createCodexNativeEventFixture } from './client.test-support.js';
@@ -215,6 +219,27 @@ describe('Codex app-server canonical interaction bridge', () => {
     expect(request?.allowSessionPersistence ?? false).toBe(false);
     expect(reply).toEqual(method === 'item/permissions/requestApproval'
       ? { permissions: { fileSystem: { write: ['/tmp/export'] } }, scope: 'turn' } : { decision: 'accept' });
+  });
+
+  // Codex rust-v0.125.0, app-server-protocol/src/protocol/v2.rs: a network request can omit command.
+  it('names the network destination in the approval while keeping its Bash policy identity', async () => {
+    const fixture = createFixture();
+    const requestApproval = vi.fn<PluginInteractions['requestApproval']>(async () => approvalResult('approved', 'once'));
+    registerCodexAppServerInteractionHandlers({
+      client: fixture.client, ui: createUi({ requestApproval }), getThreadId: () => 'thread-1',
+    });
+    await expect(fixture.invoke('item/commandExecution/requestApproval', {
+      threadId: 'thread-1', turnId: 'turn-1', itemId: 'network-request',
+      networkApprovalContext: { host: 'example.com', protocol: 'https' },
+      availableDecisions: ['accept', 'decline'],
+    })).resolves.toEqual({ decision: 'accept' });
+    const [request] = requestApproval.mock.calls[0]!;
+    if (request.subject.kind !== 'tool') throw new Error('Expected a tool approval subject');
+    const { name: toolName, input: toolInput } = request.subject;
+    expect(toolName).toBe('Bash');
+    const headline = formatPermissionRequestHeadline({ toolName, toolInput });
+    expect(headline).toContain('example.com (https)');
+    expect(summarizeToolInputForNotification(toolName, toolInput)).toBe(headline);
   });
 
   it('returns the selected native exec-policy amendment without reducing it to allow-once', async () => {

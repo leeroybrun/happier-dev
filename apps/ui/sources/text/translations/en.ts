@@ -13428,6 +13428,7 @@ const enTools = {
       required: ({ tool }: { tool: string }) => `Permission required: ${tool}`,
       requiredWithoutDetails: ({ tool }: { tool: string }) => `Permission required: ${tool} (details unavailable)`,
       commandUnstated: 'The Agent didn’t say what it wants to run',
+      network: ({ destination }: { destination: string }) => `Network access to ${destination}`,
       agentSays: ({ words }: { words: string }) => `The Agent says: ${words}`,
       run: ({ command }: { command: string }) => `Run: ${command}`,
       read: ({ path }: { path: string }) => `Read: ${path}`,

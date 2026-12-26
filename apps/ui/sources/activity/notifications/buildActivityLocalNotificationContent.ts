@@ -37,6 +37,7 @@ function summarizeAgentRequestBody(requestKind: AgentRequestKind, toolName: stri
     const details = includeMessageText ? summarizeToolInputForNotification(toolName, toolArgs, {
         command: t('notifications.activity.requestLabels.command'),
         commandUnstated: t('tools.common.permissionSummary.commandUnstated'),
+        network: destination => t('tools.common.permissionSummary.network', { destination }),
         agentSays: words => t('tools.common.permissionSummary.agentSays', { words }),
         file: t('notifications.activity.requestLabels.file'),
         selectOne: t('notifications.activity.requestLabels.selectOne'),

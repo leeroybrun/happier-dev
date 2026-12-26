@@ -428,6 +428,10 @@ export function registerCodexAppServerInteractionHandlers(params: Readonly<{
       const reason = readString(raw.reason);
       const command = readString(raw.command);
       const cwd = readString(raw.cwd);
+      const network = readRecord(raw.networkApprovalContext);
+      const host = readString(network?.host);
+      const protocol = readString(network?.protocol);
+      const networkDestination = host && protocol ? `${host} (${protocol})` : host;
       const result = await requestApproval(params.ui, {
         title: 'Allow Codex command execution?',
         nativeChoices,
@@ -438,6 +442,7 @@ export function registerCodexAppServerInteractionHandlers(params: Readonly<{
           ...(command ? { command } : {}),
           ...(cwd ? { cwd } : {}),
           ...(reason ? { reason } : {}),
+          ...(networkDestination ? { networkDestination } : {}),
         },
       }, signal);
       const selected = result.nativeChoice

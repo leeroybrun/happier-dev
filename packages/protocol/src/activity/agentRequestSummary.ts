@@ -86,6 +86,7 @@ export type AgentRequestSemanticSummary = Readonly<{
   /** What the Agent says about a call it sent no details of. Its account, never the operation itself. */
   agentWords: string | null;
   permissionAction: 'run_command' | 'change_files' | 'access_file' | 'use_tool';
+  networkDestination: string | null;
   shellCommand: string | null;
   /** A shell tool was asked for without its command. Withheld or absent details say nothing about that. */
   shellCommandMissing: boolean;
@@ -101,6 +102,7 @@ export type PermissionRequestSummaryLabels = Readonly<{
   requiredWithoutDetails: (tool: string) => string;
   /** A command the Agent asked to run without naming it. */
   commandUnstated: () => string;
+  network: (destination: string) => string;
   run: (command: string) => string;
   read: (path: string) => string;
   write: (path: string) => string;
@@ -111,6 +113,7 @@ const defaultPermissionSummaryLabels: PermissionRequestSummaryLabels = {
   required: tool => `Permission required: ${tool}`,
   requiredWithoutDetails: tool => `Permission required: ${tool} (details unavailable)`,
   commandUnstated: () => 'The Agent didn’t say what it wants to run',
+  network: destination => `Network access to ${destination}`,
   run: command => `Run: ${command}`,
   read: path => `Read: ${path}`,
   write: path => `Write: ${path}`,
@@ -320,12 +323,18 @@ export function buildAgentRequestSemanticSummary(params: Readonly<{
   const shellCommand = mutation === null || mutation === 'opaque_executor' || mutation === 'container'
     ? extractShellCommand(params.toolInput) : null;
   const filePath = extractFilePathLike(params.toolInput);
-  const permissionAction = mutation === 'opaque_executor' || isShellToolNameAlias(params.toolName.trim()) || shellCommand ? 'run_command'
-    : mutation === 'patch' || mutation === 'single_path' || mutation === 'path_pair' ? 'change_files'
-      : filePath ? 'access_file' : 'use_tool';
+  const isShell = isShellToolNameAlias(params.toolName.trim());
+  // A network tool asks for an address, whatever command it belongs to; a shell tool only when it names no command.
+  // Any other tool's argument of that name is just one of its arguments.
+  const networkDestination = params.toolName.trim().toLowerCase() === 'network' || (isShell && !shellCommand)
+    ? firstString(obj?.networkDestination) : null;
+  const permissionAction = networkDestination ? 'use_tool'
+    : mutation === 'opaque_executor' || isShell || shellCommand ? 'run_command'
+      : mutation === 'patch' || mutation === 'single_path' || mutation === 'path_pair' ? 'change_files'
+        : filePath ? 'access_file' : 'use_tool';
 
   const normalizedToolLabel = normalizeToolLabel(params.toolName);
-  const shellCommandMissing = obj !== null && isShellToolNameAlias(params.toolName.trim()) && !shellCommand;
+  const shellCommandMissing = obj !== null && isShell && !shellCommand && !networkDestination;
   const agentWords = extractAgentWords(obj, shellCommandMissing);
   return {
     kind: params.kind,
@@ -335,6 +344,7 @@ export function buildAgentRequestSemanticSummary(params: Readonly<{
     permissionTitle: agentWords ? null : firstString(permission?.title) ?? firstString(obj?.title) ?? null,
     agentWords,
     permissionAction,
+    networkDestination,
     shellCommand,
     shellCommandMissing,
     filePath,
@@ -345,17 +355,18 @@ export function buildAgentRequestSemanticSummary(params: Readonly<{
 }
 
 /**
- * The operation a short line names: the command, else the file, else the title the request carries. A title beside a
+ * The operation a short line names: the network address, command, file, or title the request carries. A title beside a
  * command is the Agent's account of it, so the command always wins; null when a command was asked for but not named.
  */
 export function describeAgentRequestSubject(summary: AgentRequestSemanticSummary): string | null {
   if (summary.shellCommandMissing) return null;
-  return summary.shellCommand ?? summary.filePath ?? summary.permissionTitle;
+  return summary.networkDestination ?? summary.shellCommand ?? summary.filePath ?? summary.permissionTitle;
 }
 
 /** The short question shown before opening a pending request's full details. */
 export function formatAgentRequestAskHeadline(summary: AgentRequestSemanticSummary): string | null {
   if (summary.kind === 'user_action') return summary.firstQuestionText;
+  if (summary.networkDestination) return `Allow network access to ${summary.networkDestination}?`;
   if (summary.shellCommand) return `Allow running ${summary.shellCommand}?`;
   if (summary.shellCommandMissing) return 'Allow a command the Agent didn’t name?';
   if (summary.filePath) return `Allow access to ${summary.filePath}?`;
@@ -408,6 +419,7 @@ export function formatPermissionRequestHeadline(params: FormatPermissionRequestS
   // An MCP tool is named by its server and tool; what its arguments call themselves names nothing.
   if (lower.startsWith('mcp__')) return null;
 
+  if (summary.networkDestination) return labels.network(summary.networkDestination);
   if (summary.shellCommandMissing) return labels.commandUnstated();
   if (summary.shellCommand) {
     // Another tool may take a `command` of its own; it is then named by the tool, never by a title beside the command.
@@ -447,6 +459,7 @@ export function extractFirstUserActionQuestion(toolName: string, toolInput: unkn
 export type RequestNotificationLabels = Readonly<{
   command: string;
   commandUnstated: string;
+  network: (destination: string) => string;
   agentSays: (words: string) => string;
   file: string;
   selectOne: string;
@@ -459,6 +472,7 @@ export type RequestNotificationLabels = Readonly<{
 
 const defaultLabels: RequestNotificationLabels = {
   command: 'Command', commandUnstated: 'The Agent didn’t say what it wants to run',
+  network: defaultPermissionSummaryLabels.network,
   agentSays: words => `The Agent says: ${words}`, file: 'File', selectOne: 'Select one',
   selectMultiple: 'Select multiple', customAnswer: 'Custom answer allowed',
   localMessages: 'Local messages', remoteMessages: 'Remote messages',
@@ -509,6 +523,7 @@ export function summarizeToolInputForNotification(toolName: string, toolInput: u
   const command = summary.shellCommand ?? extractShellCommand({ command: record?.script });
   const details = [
     ...actionDetails,
+    summary.networkDestination ? display.network(summary.networkDestination) : null,
     command ? `${display.command}: ${command}` : summary.shellCommandMissing ? display.commandUnstated : null,
     summary.filePath ? `${display.file}: ${summary.filePath}` : null,
     summary.permissionTitle,

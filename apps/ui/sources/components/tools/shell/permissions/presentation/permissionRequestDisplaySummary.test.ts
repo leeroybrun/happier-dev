@@ -23,6 +23,15 @@ describe('pending request tool name', () => {
             .toBe(t('tools.common.permissionSummary.run', { command: 'ls' }));
     });
 
+    it('formats the network destination shown on a Codex approval with no command', () => {
+        const destination = 'example.com (https)';
+        const request = { toolName: 'Bash', toolInput: { networkDestination: destination } };
+        const label = t('tools.common.permissionSummary.network', { destination });
+        expect(label).toContain(destination);
+        expect(formatPermissionRequestDisplaySummary(request)).toBe(label);
+        expect(formatPermissionRequestDisplayHeadline({ ...request, metadata: null })).toBe(label);
+    });
+
     it('titles a request by what it asks, its path read from the Session folder, and leaves generic asks to the tool title', () => {
         const metadata = { path: '/work/harbor-ledger' } as Parameters<typeof formatPermissionRequestDisplayHeadline>[0]['metadata'];
         expect(formatPermissionRequestDisplayHeadline({ toolName: 'Edit', metadata,

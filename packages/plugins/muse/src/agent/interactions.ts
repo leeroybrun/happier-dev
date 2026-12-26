@@ -38,7 +38,7 @@ function approvalPresentation(params: NativeRecord) {
         const destination = typeof localRule?.rulePreview === 'string' ? localRule.rulePreview.trim() : '';
         return {
             label: 'Allow network once',
-            description: destination ? `Allow network access to ${destination}` : 'Allow network access for this command',
+            ...(destination ? { networkDestination: destination } : { description: 'Allow network access for this command' }),
         };
     }
     if (subject.kind !== 'shell' || !Array.isArray(subject.stages)) return undefined;
@@ -75,7 +75,7 @@ function approvalChoices(params: NativeRecord, presentation: ReturnType<typeof a
         const nativeLabel = requiredString(choice, 'label');
         const oncePresentation = id === 'allow_once' ? presentation : undefined;
         const label = oncePresentation?.label ?? (id === 'allow_local_mcp_tool' ? 'Always allow in Muse' : plainToolLabel(nativeLabel));
-        const rulePreview = oncePresentation?.description ?? (typeof choice.rulePreview === 'string' ? plainToolLabel(choice.rulePreview) : undefined);
+        const rulePreview = oncePresentation?.networkDestination ?? oncePresentation?.description ?? (typeof choice.rulePreview === 'string' ? plainToolLabel(choice.rulePreview) : undefined);
         return { id, label, decision, scope,
             ...(rulePreview !== undefined && rulePreview !== redundantToolPreview ? { rulePreview } : {}),
             ...(choice.acceptsFeedback === true ? { allowsFeedback: true } : {}),
@@ -152,7 +152,8 @@ export function createMuseInteractions(options: Readonly<{
             source: kind === 'approval' ? NATIVE_TOOL_APPROVAL_ONCE_REQUEST_SOURCE : QUESTION_SOURCE,
             input: kind === 'approval' ? {
                 ...toolInput(merged),
-                ...(presentation ? { description: presentation.description } : {}),
+                ...(presentation?.description ? { description: presentation.description } : {}),
+                ...(presentation?.networkDestination ? { networkDestination: presentation.networkDestination } : {}),
             } : questionInput(merged),
             ...(nativeChoices ? { nativeChoices } : {}),
         }, { signal,

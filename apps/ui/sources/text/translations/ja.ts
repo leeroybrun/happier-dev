@@ -12823,6 +12823,7 @@ localTailscale: {
         required: ({ tool }: { tool: string }) => `許可が必要です: ${tool}`,
         requiredWithoutDetails: ({ tool }: { tool: string }) => `許可が必要です: ${tool}（詳細を取得できません）`,
         commandUnstated: 'Agent は何を実行したいのかを示していません',
+        network: ({ destination }: { destination: string }) => `${destination} へのネットワークアクセス`,
         agentSays: ({ words }: { words: string }) => `Agent の説明: ${words}`,
         run: ({ command }: { command: string }) => `実行: ${command}`,
         read: ({ path }: { path: string }) => `読み取り: ${path}`,

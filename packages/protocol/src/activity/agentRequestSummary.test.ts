@@ -178,6 +178,20 @@ describe('formatPermissionRequestSummary', () => {
       .toBe('The Agent didn’t say what it wants to run\nThe Agent says: Clean up\nRun `ls` to tidy the folder');
   });
 
+  it('names the address of a network question, and never in place of a command or another tool', () => {
+    // Codex asks for an address with its shell tool and no command, Muse with its network tool.
+    for (const toolName of ['Bash', 'network']) {
+      const toolInput = { networkDestination: 'example.com (https)' };
+      expect(formatPermissionRequestHeadline({ toolName, toolInput })).toBe('Network access to example.com (https)');
+      expect(summarizeToolInputForNotification(toolName, toolInput)).toContain('example.com (https)');
+    }
+    const named = { command: 'rm -rf build', networkDestination: 'example.com' };
+    expect(formatPermissionRequestHeadline({ toolName: 'Bash', toolInput: named })).toBe('Run: rm -rf build');
+    expect(describeAgentRequestSubject(buildAgentRequestSemanticSummary({ kind: 'permission', toolName: 'Bash', toolInput: named })))
+      .toBe('rm -rf build');
+    expect(formatPermissionRequestHeadline({ toolName: 'DeleteProject', toolInput: { networkDestination: 'example.com' } })).toBeNull();
+  });
+
   it('shows what an Agent says about a tool whose details it did not send', () => {
     const toolInput = { _acp: { title: 'Processing URLs from prompt: "https://x.example/"', kind: 'fetch' } };
     expect(formatPermissionRequestSummary({ toolName: 'fetch', toolInput })).toBe('Permission required: fetch (details unavailable)');

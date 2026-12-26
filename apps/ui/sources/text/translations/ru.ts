@@ -12370,6 +12370,7 @@ encryptedUnavailable: "Зашифрованные данные недоступ�
         required: ({ tool }: { tool: string }) => `Требуется разрешение: ${tool}`,
         requiredWithoutDetails: ({ tool }: { tool: string }) => `Требуется разрешение: ${tool} (подробности недоступны)`,
         commandUnstated: 'Агент не сообщил, что хочет выполнить',
+        network: ({ destination }: { destination: string }) => `Сетевой доступ к ${destination}`,
         agentSays: ({ words }: { words: string }) => `Агент сообщает: ${words}`,
         run: ({ command }: { command: string }) => `Выполнить: ${command}`,
         read: ({ path }: { path: string }) => `Прочитать: ${path}`,

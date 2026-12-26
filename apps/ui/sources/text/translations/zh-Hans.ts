@@ -12179,6 +12179,7 @@ export const zhHans: TranslationStructure = {
         required: ({ tool }: { tool: string }) => `需要权限：${tool}`,
         requiredWithoutDetails: ({ tool }: { tool: string }) => `需要权限：${tool}（详情不可用）`,
         commandUnstated: 'Agent 没有说明它想运行什么',
+        network: ({ destination }: { destination: string }) => `访问网络地址 ${destination}`,
         agentSays: ({ words }: { words: string }) => `Agent 的说明：${words}`,
         run: ({ command }: { command: string }) => `运行：${command}`,
         read: ({ path }: { path: string }) => `读取：${path}`,
