@@ -40,7 +40,7 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   { id: 'terminal-native', args: ['--filter', '@happier-dev/terminal-native', '--silent', 'run', 'test'] },
   { id: 'sherpa-native', ciSeconds: 10, args: ['--filter', '@happier-dev/sherpa-native', '--silent', 'run', 'test'] },
   { id: 'agents', ciSeconds: 41, args: ['--filter', '@happier-dev/agents', '--silent', 'run', 'test'] },
-  { id: 'cli-common', ciSeconds: 1010, args: ['--filter', '@happier-dev/cli-common', '--silent', 'run', 'test'] },
+  { id: 'cli-common', ciGroup: PUBLIC_SDK_CI_GROUP, ciSeconds: 1010, args: ['--filter', '@happier-dev/cli-common', '--silent', 'run', 'test'] },
   { id: 'release-runtime', ciSeconds: 2, args: ['--filter', '@happier-dev/release-runtime', '--silent', 'run', 'test'] },
   { id: 'analytics', ciSeconds: 2, args: ['--filter', '@happier-dev/analytics', '--silent', 'run', 'test'] },
   { id: 'brand', ciSeconds: 2, args: ['--filter', '@happier-dev/brand', '--silent', 'run', 'test'] },
@@ -72,7 +72,7 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   { id: 'audio-stream-native', ciSeconds: 1, args: ['--filter', '@happier-dev/audio-stream-native', '--silent', 'run', 'test'] },
   { id: 'desktop', ciSeconds: 4, args: ['--filter', '@happier-dev/desktop', '--silent', 'run', 'test'] },
   { id: 'desktop-native', ciSeconds: 1, args: ['--filter', '@happier-dev/desktop-native', '--silent', 'run', 'test'] },
-  { id: 'iroh-native:build', ciGroup: 'iroh-native', args: ['--filter', '@happier-dev/iroh-native', '--silent', 'run', 'build'] },
+  { id: 'iroh-native:build', ciGroup: 'iroh-native', ciSeconds: 32, args: ['--filter', '@happier-dev/iroh-native', '--silent', 'run', 'build'] },
   { id: 'iroh-native:test', ciGroup: 'iroh-native', ciSeconds: 38, args: ['--filter', '@happier-dev/iroh-native', '--silent', 'run', 'test'] },
   { id: 'docs:test', ciSeconds: 19, args: ['--filter', 'docs', '--silent', 'run', 'test'] },
   { id: 'docs:content', ciSeconds: 35, args: ['--filter', 'docs', '--silent', 'run', 'check:content'] },
@@ -100,6 +100,7 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   },
   {
     id: 'repository-tooling',
+    ciGroup: PUBLIC_SDK_CI_GROUP,
     ciSeconds: 66,
     args: [
       'exec', 'node', '--test', '--test-concurrency=2',
@@ -158,8 +159,8 @@ export function selectSharedPackageTestCommands(
   if (!part) return commands;
 
   // Part 1 also runs the Public SDK and Plugin Platform steps. Carry forward
-  // the measured SDK preparation (185s) and Platform startup (8s).
-  const secondsByGroup = new Map<string, number>([[PUBLIC_SDK_CI_GROUP, 193]]);
+  // the latest worker timings for the SDK step (606s) and Platform startup (8s).
+  const secondsByGroup = new Map<string, number>([[PUBLIC_SDK_CI_GROUP, 614]]);
   for (const command of commands) {
     if (command.id === 'protocol') continue;
     const group = command.ciGroup ?? command.id;

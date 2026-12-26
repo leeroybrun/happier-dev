@@ -81,7 +81,7 @@ test('each CI part runs one distinct Protocol shard and collectively covers ever
     }
     const sdkDependents = [
       'bootstrap', 'channels-protocol:build', 'email-transports-protocol:build', 'triage-protocol', 'plugin-ui:browser',
-      'test-tooling:source',
+      'cli-common', 'repository-tooling', 'test-tooling:source',
     ];
     for (const id of sdkDependents) {
       assert.equal(executed.includes(id), part === 1, `${id} needs the public SDK build in part 1`);
