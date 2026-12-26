@@ -3,8 +3,7 @@ import test from "node:test";
 import Module from "node:module";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 
 import { checkGeneratedPages, writeGeneratedPages } from "./generateReference.mjs";
 import { renderPluginActionReferenceMarkdown } from "./generatePluginActionReference.mjs";
@@ -74,7 +73,7 @@ test("W76 RED->GREEN: generatePluginActionReference.mjs uses non-blocking async 
 });
 
 test("W76 RED->GREEN: generateServerConfigReference.mjs renders asynchronously with shared in-flight child", async () => {
-  const src = await readFile(resolve(process.cwd(), "apps/docs/scripts/generateServerConfigReference.mjs"), "utf8");
+  const src = await readFile(new URL("./generateServerConfigReference.mjs", import.meta.url), "utf8");
   assert.equal(
     /renderEnvReferenceMarkdown[\s\S]*?loadServerConfigRegistry\(\)/.test(src),
     false,
@@ -97,7 +96,7 @@ test("W76 RED->GREEN: exportMdxSources.mjs relocates files concurrently", async 
         await writeFile(join(staging, sub, `p${i}.mdx`), `# ${sub}/${i}\n`);
       }
     }
-    const src = await readFile(resolve(process.cwd(), "apps/docs/scripts/exportMdxSources.mjs"), "utf8");
+    const src = await readFile(new URL("./exportMdxSources.mjs", import.meta.url), "utf8");
     assert.ok(src.includes("Promise.all"), "exportMdxSources.mjs must parallelize walk/mkdir/rename via Promise.all");
     const { relocateMdxSources } = await import("./exportMdxSources.mjs");
     const count = await relocateMdxSources({ outDir: dir });
@@ -119,7 +118,7 @@ test("W76 RED->GREEN: publicationProvenance.mjs eliminates eager semver module g
   });
   let mod;
   try {
-    mod = await import(pathToFileURL(resolve(process.cwd(), "scripts/api-governance/publicationProvenance.mjs")).href);
+    mod = await import("../../../scripts/api-governance/publicationProvenance.mjs");
   } finally {
     hook.deregister();
   }
@@ -165,7 +164,7 @@ test("W76 RED->GREEN: publicationProvenance.mjs eliminates eager semver module g
 });
 
 test("W76 RED->GREEN: node-archive.mjs does not eagerly import tar at module load", async () => {
-  const src = await readFile(resolve(process.cwd(), "scripts/pipeline/release/node-archive.mjs"), "utf8");
+  const src = await readFile(new URL("../../../scripts/pipeline/release/node-archive.mjs", import.meta.url), "utf8");
   assert.equal(
     /^\s*import\s+[^;]*from\s+[\x27"]tar[\x27"]/m.test(src),
     false,
@@ -174,7 +173,7 @@ test("W76 RED->GREEN: node-archive.mjs does not eagerly import tar at module loa
 });
 
 test("W76 RED->GREEN: ui-web-bundle.mjs and deriveTypecheckProjects.mjs parallelize FS loops", async () => {
-  const uiWeb = await readFile(resolve(process.cwd(), "scripts/pipeline/release/lib/ui-web-bundle.mjs"), "utf8");
+  const uiWeb = await readFile(new URL("../../../scripts/pipeline/release/lib/ui-web-bundle.mjs", import.meta.url), "utf8");
   const copyIdx = uiWeb.indexOf("async function copyDirContents");
   const copyEnd = uiWeb.indexOf("async function assertUiWebDistValid", copyIdx);
   const copyBody = uiWeb.slice(copyIdx, copyEnd);
@@ -185,7 +184,7 @@ test("W76 RED->GREEN: ui-web-bundle.mjs and deriveTypecheckProjects.mjs parallel
     "ui-web-bundle.mjs copyDirContents must call mkdir once per directory, not per file",
   );
 
-  const derive = await readFile(resolve(process.cwd(), "scripts/workspaces/deriveTypecheckProjects.mjs"), "utf8");
+  const derive = await readFile(new URL("../../../scripts/workspaces/deriveTypecheckProjects.mjs", import.meta.url), "utf8");
   const writeIdx = derive.indexOf("if (writeAuthored && !check)");
   const writeEnd = derive.indexOf("if (check && changed.length)", writeIdx);
   const writeBody = derive.slice(writeIdx, writeEnd);
