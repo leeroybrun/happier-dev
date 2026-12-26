@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getConfig } from '@expo/config';
+import { pnpmPatchAppliesToVersion, readPnpmPatches } from '../tools/postinstall/pnpmPatches.mjs';
 import { resolveEasBuildProfileEnv } from '../../../scripts/pipeline/expo/resolve-eas-build-profile-env.mjs';
 import { collectWorkspacePackageJsonPaths } from '../../stack/scripts/utils/proc/workspace_package_manifests.mjs';
 
@@ -100,8 +101,10 @@ async function findUiFirstPartyNativeExpoModules() {
 }
 
 async function searchAutolinkedModules(platform) {
-    const binaryPath = join(appRoot, 'node_modules', '.bin', 'expo-modules-autolinking');
-    const { stdout } = await execFile(binaryPath, ['search', '--platform', platform, '--json'], {
+    const packagePath = nodeRequire.resolve('expo-modules-autolinking/package.json');
+    const pkg = await readJson(packagePath);
+    const binaryPath = join(dirname(packagePath), pkg.bin['expo-modules-autolinking']);
+    const { stdout } = await execFile(process.execPath, [binaryPath, 'search', '--platform', platform, '--json'], {
         cwd: appRoot,
     });
 
@@ -151,8 +154,10 @@ test('composer input is autolinked on both native platforms with a new binary ru
         readText(join(moduleRoot, 'ios', 'HappierComposerInputModule.swift')),
         readText(join(moduleRoot, 'android', 'src', 'main', 'java', 'dev', 'happier', 'composerinput', 'HappierComposerInputModule.kt')),
     ]);
-    const expectedEvents = ['onChange', 'onSelection', 'onKeyPress', 'onSubmitEditing', 'onFocus', 'onBlur',
-        'onContentHeightChange', 'onScroll', 'onReferencePress', 'onDecorationPress', 'onAttachmentDrop'].sort();
+    const jsProps = await readText(join(appRoot, 'sources/components/ui/forms/nativeComposerInput.ts'));
+    const expectedEvents = [...jsProps.matchAll(/^\s+(onComposer\w+)\??:/gm)].map((match) => match[1]).sort();
+    assert.ok(expectedEvents.includes('onComposerHistoryDiscard'));
+    assert.ok(expectedEvents.includes('onComposerPaste'));
     for (const source of nativeModuleSources) {
         assert.deepEqual(extractQuotedEventNames(source), expectedEvents);
         for (const name of ['focus', 'blur', 'setTextAndSelection', 'setSelection', 'offsetAtPoint', 'setDropCaret']) {
@@ -192,11 +197,6 @@ test('React Native carries the upstream Xcode 26 fmt fix and a version-matched H
     const installedReactNativePackageJson = await readJson(installedReactNativePackageJsonPath);
     const reactNativeVersion = appPackageJson.dependencies?.['react-native'];
 
-    assert.equal(
-        reactNativeVersion,
-        '0.83.5',
-        'React Native 0.83.5 is the first 0.83 patch carrying fmt 12.1.0 for Xcode 26.4+',
-    );
     assert.equal(installedReactNativePackageJson.version, reactNativeVersion);
 
     const fmtPodspec = await readText(
@@ -209,32 +209,21 @@ test('React Native carries the upstream Xcode 26 fmt fix and a version-matched H
     assert.match(fmtPodspec, /spec\.version = "12\.1\.0"/);
     assert.match(fmtPodspec, /:tag => "12\.1\.0"/);
     assert.match(follyPodspec, /spec\.dependency "fmt", "12\.1\.0"/);
-    assert.equal(
-        await pathExists(join(appRoot, 'patches', `react-native+${reactNativeVersion}.patch`)),
-        true,
-        'the Happier React Native patch must track the installed package version',
+    const patch = readPnpmPatches(repoRoot).find(
+        candidate => candidate.packageName === 'react-native' && pnpmPatchAppliesToVersion(candidate, reactNativeVersion),
     );
+    assert.ok(patch && await pathExists(patch.patchFile), 'the Happier React Native patch must track the installed package version');
 });
 
-test('React Native Gradle plugin uses the Gradle-9-compatible Foojay resolver patch', async () => {
+test('React Native Gradle plugin uses the Gradle-9-compatible Foojay resolver', async () => {
     const appPackageJson = await readJson(join(appRoot, 'package.json'));
     const reactNativeVersion = appPackageJson.dependencies?.['react-native'];
     const gradlePluginPackageJsonPath = nodeRequire.resolve('@react-native/gradle-plugin/package.json');
     const gradlePluginPackageJson = await readJson(gradlePluginPackageJsonPath);
-    const patchPath = join(appRoot, 'patches', `@react-native+gradle-plugin+${reactNativeVersion}.patch`);
 
     assert.equal(gradlePluginPackageJson.version, reactNativeVersion);
-    assert.equal(await pathExists(patchPath), true);
-
-    const patch = await readText(patchPath);
-    assert.match(
-        patch,
-        /^-plugins \{ id\("org\.gradle\.toolchains\.foojay-resolver-convention"\)\.version\("0\.5\.0"\) \}$/m,
-    );
-    assert.match(
-        patch,
-        /^\+plugins \{ id\("org\.gradle\.toolchains\.foojay-resolver-convention"\)\.version\("1\.0\.0"\) \}$/m,
-    );
+    const settings = await readText(join(dirname(gradlePluginPackageJsonPath), 'settings.gradle.kts'));
+    assert.match(settings, /id\("org\.gradle\.toolchains\.foojay-resolver-convention"\)\.version\("1\.0\.0"\)/);
 });
 
 test('sherpa-native declares Expo module metadata consistent with sibling native modules', async () => {
@@ -1288,7 +1277,6 @@ test('EAS native installs include build tooling and skip the server-only Redis b
             '1',
             `Expected EAS profile ${profileId} to avoid installing the server-only Redis test binary`,
         );
-        assert.equal(env.YARN_PRODUCTION, 'false', `Expected EAS profile ${profileId} to install workspace build tooling`);
         assert.equal(env.npm_config_production, 'false', `Expected EAS profile ${profileId} to install workspace build tooling`);
     }
 });
@@ -1332,23 +1320,27 @@ test('Expo autolinking discovers iroh-native on iOS and Android', async () => {
     }
 });
 
-test('activity notifications compiles against the SDK 55 expo-notifications publication', async () => {
+test('activity notifications uses the installed Expo notifications publication on the app compile classpath', async () => {
+    const packagePath = nodeRequire.resolve('expo-notifications/package.json');
+    const { version } = await readJson(packagePath);
     const notificationsConfig = await readJson(
-        join(appRoot, 'node_modules', 'expo-notifications', 'expo-module.config.json'),
+        join(dirname(packagePath), 'expo-module.config.json'),
     );
     const publication = notificationsConfig?.android?.publication;
     assert.deepEqual(publication, {
         groupId: 'host.exp.exponent',
         artifactId: 'expo.modules.notifications',
-        version: '55.0.16',
         repository: 'local-maven-repo',
     });
 
     const gradle = await readText(
         join(appRoot, 'modules', 'happier-activity-notifications', 'android', 'build.gradle'),
     );
-    const coordinate = `${publication.groupId}:${publication.artifactId}:${publication.version}`;
-    assert.match(gradle, new RegExp(`compileOnly ['\"]${coordinate.replaceAll('.', '\\.')}['\"]`));
+    const pom = join(dirname(packagePath), publication.repository, ...publication.groupId.split('.'),
+        publication.artifactId, version, `${publication.artifactId}-${version}.pom`);
+    assert.ok(await pathExists(pom), 'the installed Expo module must ship the declared Maven artifact');
+    const coordinate = `${publication.groupId}:${publication.artifactId}:${version}`;
+    assert.match(gradle, new RegExp(`api ['\"]${coordinate.replaceAll('.', '\\.')}['\"]`));
     assert.doesNotMatch(gradle, /project\(['\"]:expo-notifications['\"]\)/);
 });
 
@@ -1430,6 +1422,8 @@ test('every EAS profile classifies terminal-native crash-injection QA with an ex
         'production-preview': false,
         'production-apk': false,
         'production-preview-apk': false,
+        alpha: false,
+        'alpha-apk': false,
         development: true,
         'development-store': true,
         canary: true,
@@ -1563,11 +1557,11 @@ test('sherpa-native iOS module delegates TTS and ASR lifecycle to static native 
     assert.doesNotMatch(offlineHeader, /instancetype\)initWithAssetsDir:/);
     assert.doesNotMatch(onlineHeader, /instancetype\)initWithAssetsDir:/);
     assert.match(offlineHeader, /\+\s*\(BOOL\)prepareAssetsDir:\(NSString \*\)assetsDir/);
-    assert.match(offlineHeader, /NS_SWIFT_NAME\(prepare\(assetsDir:\)\)/);
-    assert.match(offlineHeader, /NS_SWIFT_NAME\(synthesizeToWavFile\(atPath:assetsDir:text:sid:speed:jobId:sampleRate:\)\)/);
+    assert.match(offlineHeader, /NS_SWIFT_NAME\(prepare\(assetsDir:frontend:\)\)/);
+    assert.match(offlineHeader, /NS_SWIFT_NAME\(synthesizeToWavFile\(atPath:assetsDir:frontend:text:sid:speed:jobId:sampleRate:\)\)/);
     assert.match(onlineHeader, /\+\s*\(BOOL\)createStreamForJob:\(NSString \*\)jobId/);
     assert.match(onlineHeader, /\+\s*\(NSDictionary \*\)pushPcm16Data:\(NSData \*\)pcm16le/);
-    assert.match(moduleSource, /try HappierSherpaOfflineTtsEngine\.prepare\(assetsDir: assetsDir\)/);
+    assert.match(moduleSource, /try HappierSherpaOfflineTtsEngine\.prepare\(assetsDir: assetsDir, frontend: frontend\)/);
     assert.match(moduleSource, /try HappierSherpaOfflineTtsEngine\.synthesizeToWavFile\(/);
     assert.match(moduleSource, /try HappierSherpaOnlineAsrEngine\.createStream\(forJob: jobId, assetsDir: assetsDir\)/);
     assert.match(moduleSource, /HappierSherpaOnlineAsrEngine\.pushPcm16Data\(/);
@@ -1596,15 +1590,15 @@ test('happier-composer-input iOS suppresses redundant selection echoes and guard
 
     const applyControlledProps = viewSource.slice(
         viewSource.indexOf('func applyControlledProps()'),
-        viewSource.indexOf('private func withCaret('),
+        viewSource.indexOf('private func applyCaret('),
     );
     assert.match(applyControlledProps, /let documentMutated\s*=/);
-    assert.match(applyControlledProps, /if documentMutated\s*\{[\s\S]*onComposerSelection\(withCaret\(/);
+    assert.match(applyControlledProps, /if documentMutated\s*\{[^}]*applyCaret\(to: &payload\)\s*onComposerSelection\(payload\)/);
     assert.doesNotMatch(applyControlledProps, /if value != nil \|\| references != nil \{ onComposerSelection/);
 
     assert.match(textViewSource, /func setTheme\(_ value: \[String: String\]\)\s*\{\s*guard theme != value else \{ return \}/);
-    assert.match(textViewSource, /func setTypography\(_ value: \[String: Any\]\)\s*\{\s*guard !NSDictionary\(dictionary: typography\)\.isEqual\(to: value\) else \{ return \}/);
-    assert.match(textViewSource, /func setDecorations\(_ value: \[\[String: Any\]\]\)\s*\{\s*guard !NSArray\(array: decorations\)\.isEqual\(to: value\) else \{ return \}/);
+    assert.match(textViewSource, /func setTypography\(_ value: \[String: Any\]\)\s*\{\s*if typography\.isEmpty && value\.isEmpty \{ return \}\s*guard !NSDictionary\(dictionary: typography\)\.isEqual\(to: value\) else \{ return \}/);
+    assert.match(textViewSource, /func setDecorations\(_ value: \[\[String: Any\]\]\)\s*\{\s*if decorations\.isEmpty && value\.isEmpty \{ return \}\s*guard !NSArray\(array: decorations\)\.isEqual\(to: value\) else \{ return \}/);
     assert.match(textViewSource, /private var placeholderAttributesDirty = true/);
     assert.match(textViewSource, /private var contentMetricsDirty = true/);
     assert.match(textViewSource, /private var accessibilityDirty = true/);
