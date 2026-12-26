@@ -1,7 +1,12 @@
+import {
+  refuseActionOnSessionWithoutRequesterSignInV1,
+  SESSION_WITHOUT_REQUESTER_SIGN_IN_MESSAGE_V1,
+  SESSION_WITHOUT_REQUESTER_SIGN_IN_REASON_V1,
+} from '@happier-dev/protocol/auth/restrictedMachineCredentialScope';
 import { SESSION_OPEN_REQUEST_V1 } from '@happier-dev/protocol/sessions/pending/sessionOpenRequestV1';
 
 import { isRetryableHomeOperationError } from '@/api/client/retryHomeOperation';
-import { enqueuePendingQueueV2MessageViaHttp, readPendingQueueV2DeliveryStatusByLocalIdFromServer } from '@/api/session/pendingQueueV2Transport';
+import { enqueuePendingQueueV2MessageViaHttp, readPendingQueueV2DeliveryEntryByLocalIdFromServer } from '@/api/session/pendingQueueV2Transport';
 import type { InactiveSessionResumeResult } from '@/session/services/requestInactiveSessionResume';
 import { sealSessionStoredContent, type SessionStoredContentCryptoContext } from '@/session/transport/encryption/sessionStoredContentCodec';
 import { fetchSessionById } from '@/session/transport/http/sessionsHttp';
@@ -42,7 +47,7 @@ export async function waitForRequestedSessionStart(params: Readonly<{
       params.signal?.throwIfAborted();
       const revision = events.currentRevision();
       const read = await (async () => {
-        const request = await readPendingQueueV2DeliveryStatusByLocalIdFromServer(params);
+        const request = await readPendingQueueV2DeliveryEntryByLocalIdFromServer(params);
         return { request, session: await fetchSessionById({ ...params, reason: 'session-action' }) };
       })().catch((error: unknown) => {
         params.signal?.throwIfAborted();
@@ -63,6 +68,11 @@ export async function waitForRequestedSessionStart(params: Readonly<{
         if (request === null || request.status === 'discarded') {
           return session.active === true ? { ok: true }
             : { ok: false, code: 'cancelled', message: 'The start of this Session was cancelled' };
+        }
+        if (request.status === 'queued' && request.activationHoldReason === SESSION_WITHOUT_REQUESTER_SIGN_IN_REASON_V1) {
+          const refusal = refuseActionOnSessionWithoutRequesterSignInV1();
+          return { ok: false, code: refusal.errorCode, message: SESSION_WITHOUT_REQUESTER_SIGN_IN_MESSAGE_V1,
+            failureCause: refusal.failureCause };
         }
         const offline = await params.describeOffline();
         params.signal?.throwIfAborted();

@@ -146,7 +146,9 @@ that a person stopped. On somebody else's computer the
 person's own sign-in starts the Session there, as opening it does. Where that
 computer runs their Sessions without their sign-in, the start waits at the Home.
 It ends when that computer starts the Session or refuses, or when the person
-stops waiting. When the Home reports the computer offline, whosever it is, the start
+stops waiting. If the Home reports that the Session needs the guest's Account
+sign-in, the CLI returns that reason and the request stays queued. Send the
+Session a message to continue. When the Home reports the computer offline, whosever it is, the start
 is refused at once with `machine_offline` and the computer's name, and nothing
 starts later; only a message waits for it.
 

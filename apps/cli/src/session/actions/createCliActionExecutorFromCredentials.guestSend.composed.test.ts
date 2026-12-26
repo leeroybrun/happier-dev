@@ -8,6 +8,7 @@ import { normalizeActionsSettingsV1 } from '@happier-dev/protocol/actions/action
 import { convertContentPublicKeyFingerprintToAccountEncryptionMigrateKeyFingerprintV1 } from '@happier-dev/protocol/account/encryptionKeyFingerprintV1';
 import { admitAccountWritePolicy, createAccountScopedCryptoMaterialSnapshotV1 } from '@happier-dev/protocol/crypto/accountScopedCipher';
 import { encodePlainMachineStoredContent, MACHINE_PLAIN_DATA_KEY_MARKER } from '@happier-dev/protocol/machines/machineStoredContent';
+import { SESSION_WITHOUT_REQUESTER_SIGN_IN_REASON_V1 } from '@happier-dev/protocol/auth/restrictedMachineCredentialScope';
 import { buildSessionStopHoldV1 } from '@happier-dev/protocol/sessions/metadata/sessionExplicitStopV1';
 import { createResourceDataKey } from '@/api/encryption/resourceDataKey';
 import { configuration } from '@/configuration';
@@ -62,15 +63,17 @@ it.each(['plain', 'e2ee'] as const)(
       const waiting: unknown[] = [];
       const signedActions: string[] = [];
       // What the owner's computer does with a start that waits at the Home, and the Session calls that reach it.
-      let ownerComputer: 'away' | 'starts' | 'startsDuringCut' | 'refuses' = 'away';
+      let ownerComputer: 'away' | 'starts' | 'startsDuringCut' | 'refuses' | 'waitingForSignIn' = 'away';
       let homeCut = false;
       let machineOff = false, startsWithoutSignIn = true;
       let queued: string[] = [];
+      let heldForSignIn: string | undefined;
       const sockets = new Set<ReturnType<typeof createApiSessionSocketStub>>();
       const routed: Array<{ method: unknown; hostUp: boolean }> = [];
       const answerStart = (requestId: string) => {
         homeCut = ownerComputer === 'startsDuringCut';
-        if (ownerComputer !== 'refuses') { queued = []; session.active = true; } else Object.assign(session, {
+        if (ownerComputer === 'waitingForSignIn') heldForSignIn = requestId;
+        else if (ownerComputer !== 'refuses') { queued = []; session.active = true; } else Object.assign(session, {
           pendingActivationAuthorization: { status: 'failed', requestId, requestedAt: 1, failureCode: 'runtime_start_failed' },
           pendingActivationFailureDetails: { reason: 'session-directory-missing' } });
         for (const socket of sockets) socket.trigger('update', { id: 'pending-update', seq: 1, createdAt: 1, body: { t: 'pending-changed',
@@ -105,7 +108,8 @@ it.each(['plain', 'e2ee'] as const)(
               transcriptAnchors: { startSeqInclusive: 1, endSeqInclusive: 2, finalAssistantMessageSeq: 2 } } } } };
         }
         if (pathname === `${inputPath}/reply`) return { status: 200, data: { v: 1, status: 'available', progress: progress() } };
-        if (pathname === `/v2/sessions/${sessionId}/pending`) return { status: 200, data: { pending: queued.map(id => ({ localId: id, status: 'queued' })) } };
+        if (pathname === `/v2/sessions/${sessionId}/pending`) return { status: 200, data: { pending: queued.map(id => ({ localId: id, status: 'queued',
+          ...(heldForSignIn === id ? { activationHoldReason: SESSION_WITHOUT_REQUESTER_SIGN_IN_REASON_V1 } : {}) })) } };
         if (pathname === `/v1/sessions/${sessionId}/messages`) return { status: 200, data: { hasMore: false, messages: [
           row(answerId, 2, { role: 'agent', content: { type: 'text', text: 'The answer' } })] } };
         if (pathname === '/v2/sessions' || pathname === '/v2/sessions/archived') return { status: 200, data: { sessions: [], nextCursor: null, hasNext: false } };
@@ -226,7 +230,7 @@ it.each(['plain', 'e2ee'] as const)(
       const stopSession = (computer: typeof ownerComputer) => {
         Object.assign(session, { active: false, rollbackEligibleTurnStarts: [1], pendingActivationAuthorization: undefined, pendingActivationFailureDetails: undefined });
         ownerComputer = computer;
-        queued = []; waiting.length = 0; routed.length = 0;
+        queued = []; heldForSignIn = undefined; waiting.length = 0; routed.length = 0;
       };
       for (const [name, actionId, input, context] of work) {
         stopSession('starts');
@@ -262,6 +266,23 @@ it.each(['plain', 'e2ee'] as const)(
       const refused = await executor.execute(...resumeRun, person);
       expect.soft(refused, JSON.stringify(refused)).toMatchObject({ ok: false, errorCode: 'resume_failed' });
       expect.soft(routed).toEqual([]);
+      if (mode === 'e2ee') {
+        // Home keeps the accepted request queued while telling the person what their next step is.
+        stopSession('waitingForSignIn');
+        const releasing = new AbortController();
+        const held = executor.execute(...resumeRun, { ...person, signal: releasing.signal }).then(value => value, (error: unknown) => error);
+        try {
+          await vi.waitFor(() => expect(heldForSignIn).toBeDefined());
+          expect(await Promise.race([held, new Promise(resolve => setTimeout(resolve, 300, 'still waiting'))]))
+            .toMatchObject({ ok: false, errorCode: 'requester_account_material_unavailable',
+              failureCause: { nativeErrorReason: SESSION_WITHOUT_REQUESTER_SIGN_IN_REASON_V1 } });
+          expect(queued).toEqual([heldForSignIn]);
+          expect(routed).toEqual([]);
+        } finally {
+          releasing.abort();
+          await held;
+        }
+      }
       // While the owner's computer is away the wait has no end of its own; the person ends it.
       stopSession('away');
       const stopping = new AbortController();

@@ -35,7 +35,7 @@ import { SessionAccessErrorCodeV1Schema } from '@happier-dev/protocol/sessions/a
 import { SessionMessageContentSchema, type SessionMessageContent } from '../types';
 import { readKnownPendingQueueState, type KnownPendingQueueState } from './pendingQueueState';
 import { readNonBlankOpaqueIdentifier } from '@happier-dev/protocol/strings/opaqueIdentifier';
-import { PendingActivationAuthorizationV1Schema, PendingMessageWithdrawOutcomeV1Schema } from '@happier-dev/protocol/sessions/pending/pendingActivationAuthorizationV1';
+import { PendingActivationAuthorizationV1Schema, PendingActivationHoldReasonV1Schema, PendingMessageWithdrawOutcomeV1Schema, type PendingActivationHoldReasonV1 } from '@happier-dev/protocol/sessions/pending/pendingActivationAuthorizationV1';
 import { PENDING_RESET_START_RECEIVERS_PATH_V1, PENDING_RESET_STARTS_READ_BATCH_PATH, PendingResetStartReceiversV1Schema, PendingResetStartsReadBatchInputV1Schema, PendingResetStartsReadInputV1Schema, PendingResetStartsReadResultV1Schema, type PendingResetStartsReadInputV1, type PendingResetStartsReadResultV1 } from '@happier-dev/protocol/sessions/pending/pendingRequestedActionV1';
 
 export type PendingMaterializationDeliveryTiming = 'after_foreground_ready' | 'after_runtime_idle';
@@ -1127,6 +1127,7 @@ export type PendingQueueV2DeliveryStatusEntry = Readonly<{
     localId: string;
     status: PendingDeliveryStatusV1['status'];
     deliveryStatus: PendingDeliveryStatusV1;
+    activationHoldReason?: PendingActivationHoldReasonV1;
     /** Exact persisted intent; only a declared recovery action can resume a Run. */
     requestedAction?: PendingRequestedActionV1;
     /** When Home accepted the message, on Home's clock. */
@@ -1209,7 +1210,11 @@ export async function listPendingQueueV2DeliveryStatusesFromServer(params: {
         seen.add(localId);
         const deliveryStatus = readPendingDeliveryStatusFromRecord(record);
         const requestedAction = PendingRequestedActionV1Schema.safeParse(record.requestedAction);
+        const activationHoldReason = record.activationHoldReason === undefined
+            ? undefined
+            : PendingActivationHoldReasonV1Schema.safeParse(record.activationHoldReason).data;
         entries.push({ localId, status: deliveryStatus.status, deliveryStatus,
+            ...(activationHoldReason ? { activationHoldReason } : {}),
             ...(requestedAction.success ? { requestedAction: requestedAction.data } : {}),
             ...(typeof record.createdAt === 'number' ? { createdAt: record.createdAt } : {}),
             ...(PendingDeliveryRecoveryV1Schema.safeParse(record.recovery).data?.canSendAsNew ? { canSendAsNew: true as const } : {}) });
@@ -1256,16 +1261,22 @@ export async function listPendingQueueV2ProviderDeliveryLocalIdsFromServer(param
     }
 }
 
-export async function readPendingQueueV2DeliveryStatusByLocalIdFromServer(params: {
+export async function readPendingQueueV2DeliveryEntryByLocalIdFromServer(params: {
     token: string;
     sessionId: string;
     localId: string;
     recipient?: Readonly<{ kind: 'execution_run'; runId: string }>;
     signal?: AbortSignal;
     resolveAuthorizationHeaders?: ResolvePendingQueueAuthorizationHeaders;
-}): Promise<PendingDeliveryStatusV1 | null> {
+}): Promise<PendingQueueV2DeliveryStatusEntry | null> {
     const entries = await listPendingQueueV2DeliveryStatusesFromServer({ ...params, includeDiscarded: true });
-    return entries.find(row => row.localId === params.localId)?.deliveryStatus ?? null;
+    return entries.find(row => row.localId === params.localId) ?? null;
+}
+
+export async function readPendingQueueV2DeliveryStatusByLocalIdFromServer(
+    params: Parameters<typeof readPendingQueueV2DeliveryEntryByLocalIdFromServer>[0],
+): Promise<PendingDeliveryStatusV1 | null> {
+    return (await readPendingQueueV2DeliveryEntryByLocalIdFromServer(params))?.deliveryStatus ?? null;
 }
 
 async function settleAllOrThrowFirst<T>(promises: ReadonlyArray<Promise<T>>): Promise<T[]> {
