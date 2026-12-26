@@ -35,6 +35,11 @@ describe('invokeUiScmAction with a Protocol (Zod Mini) response schema', () => {
         ]));
     });
 
+    it('reports a computer that cannot be reached as unavailable, not as an unsupported operation', () => {
+        expect(normalizeUiScmFacadeResult({ ok: false, errorCode: 'target_unavailable', error: 'target_unavailable' }))
+            .toMatchObject({ success: false, errorCode: 'BACKEND_UNAVAILABLE', actionErrorCode: 'target_unavailable' });
+    });
+
     it('preserves a thrown transport refusal code through the SCM adapter', async () => {
         // The executor crosses the machine transport; its typed rejection must survive this adapter.
         const executor = createFrontDoorActionExecute({ execute: async () => {

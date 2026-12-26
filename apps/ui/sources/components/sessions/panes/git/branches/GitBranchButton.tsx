@@ -37,7 +37,7 @@ import {
 } from '@/components/workspaces/scm/branches/branchMenuPredicates';
 import { handleSourceControlBranchMenuSelect } from '@/components/sessions/sourceControl/branches/handleSourceControlBranchMenuSelect';
 import { useSessionScmStashes } from './useSessionScmStashes';
-import { alertScmOperationFailure } from '@/scm/operations/scmDaemonUnavailableAlert';
+import { alertScmOperationFailure, tryShowDaemonUnavailableAlertForScmOperationFailure } from '@/scm/operations/scmDaemonUnavailableAlert';
 import { isScmActionNotRun, readUiScmActionFailure } from '@/sync/ops/scm/scmActionInvocation';
 
 export type GitBranchButtonProps = Readonly<{
@@ -327,6 +327,7 @@ export function GitBranchButton(props: GitBranchButtonProps): React.ReactElement
         if (!lifetime.isCurrent() || !isCurrentDraftTarget()) return;
         if (isScmActionNotRun(response)) return;
         if (!response.success) {
+            if (tryShowDaemonUnavailableAlertForScmOperationFailure({ failure: readUiScmActionFailure(response), errorCode: response.errorCode })) return;
             Modal.alert(t('common.error'), response.error || t('files.branchMenu.worktrees.createFailed'));
             return;
         }
@@ -355,6 +356,7 @@ export function GitBranchButton(props: GitBranchButtonProps): React.ReactElement
         });
         if (isScmActionNotRun(response)) return;
         if (!response.success) {
+            if (tryShowDaemonUnavailableAlertForScmOperationFailure({ failure: readUiScmActionFailure(response), errorCode: response.errorCode })) return;
             Modal.alert(t('common.error'), response.stderr || t('files.branchMenu.worktrees.pruneFailed'));
             return;
         }
@@ -372,6 +374,7 @@ export function GitBranchButton(props: GitBranchButtonProps): React.ReactElement
         });
         if (isScmActionNotRun(response)) return;
         if (!response.success) {
+            if (tryShowDaemonUnavailableAlertForScmOperationFailure({ failure: readUiScmActionFailure(response), errorCode: response.errorCode, onRetry: () => { void removeWorktree(worktreePath); } })) return;
             alertScmOperationFailure({
                 failure: readUiScmActionFailure(response),
                 message: response.stderr || response.error || t('files.branchMenu.worktrees.removeFailed'),

@@ -54,7 +54,8 @@ export function normalizeUiScmFacadeResult<T extends { success: boolean; error?:
         // A response rejected by the Action's output contract is a failed command result,
         // not evidence that this Machine lacks the capability.
         return { ...result, success: false, errorCode: actionErrorCode === 'invalid_action_output'
-            ? SCM_OPERATION_ERROR_CODES.COMMAND_FAILED : SCM_OPERATION_ERROR_CODES.FEATURE_UNSUPPORTED,
+            ? SCM_OPERATION_ERROR_CODES.COMMAND_FAILED : actionErrorCode === 'target_unavailable'
+                ? SCM_OPERATION_ERROR_CODES.BACKEND_UNAVAILABLE : SCM_OPERATION_ERROR_CODES.FEATURE_UNSUPPORTED,
             ...(actionErrorCode ? { actionErrorCode } : {}),
             error: error ?? 'The SCM Action is unavailable.' };
     }

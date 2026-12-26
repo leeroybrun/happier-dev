@@ -350,6 +350,29 @@ describe('WorkspaceSourceControlBranchMenu worktrees', () => {
         expect(modalConfirmMock).not.toHaveBeenCalled();
     });
 
+    it('says that the computer can’t be reached and offers Retry when it goes offline before the worktree is removed', async () => {
+        const { Modal } = await import('@/modal');
+        const alert = vi.mocked(Modal.alert);
+        alert.mockClear();
+        removeWorktreeForMachinePathMock.mockResolvedValueOnce({ success: false, errorCode: 'BACKEND_UNAVAILABLE',
+            actionErrorCode: 'target_unavailable', error: 'target_unavailable', effectAttempted: false });
+        const { WorkspaceSourceControlBranchMenu } = await import('./WorkspaceSourceControlBranchMenu');
+        const screen = await renderScreen(<WorkspaceSourceControlBranchMenu serverId="server-1" machineId="machine-1" rootPath="/repo"
+            currentBranch="main" snapshot={buildSnapshot() as any} onRefreshSnapshot={vi.fn(async () => {})} />);
+        await openWorktreesTab(screen);
+        const results = screen.tree.findByType('SelectableMenuResults' as never);
+        const item = results.props.categories.flatMap((category: { items: Array<{ id: string }> }) => category.items)
+            .find(({ id }: { id: string }) => id === 'worktree:remove:/repo/.worktrees/feature-auth');
+        await act(async () => { results.props.onPressItem(item); });
+        expect(alert).toHaveBeenCalledTimes(1);
+        const [title, message, buttons] = alert.mock.calls[0]!;
+        expect(title).toBe('errors.daemonUnavailableTitle');
+        expect(message).not.toContain('target_unavailable');
+        removeWorktreeForMachinePathMock.mockResolvedValueOnce({ success: true });
+        await act(async () => { buttons!.find(({ text }) => text === 'common.retry')!.onPress!(); });
+        expect(removeWorktreeForMachinePathMock).toHaveBeenCalledTimes(2);
+    });
+
     it('does not expose publish for an untracked branch when no remote is configured', async () => {
         const { WorkspaceSourceControlBranchMenu } = await import('./WorkspaceSourceControlBranchMenu');
         const snapshot = {

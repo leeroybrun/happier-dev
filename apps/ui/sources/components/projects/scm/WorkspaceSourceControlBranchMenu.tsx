@@ -22,7 +22,7 @@ import type { ScmWorkingSnapshot } from '@/sync/domains/state/storageTypes';
 import { seedAndOpenProjectDraft } from '../activation/projectOpenDraftSeed';
 import { useNavigateToProjectOpen } from '../activation/projectOpenPresentation';
 import { captureActiveServerAccountScopeLifetime } from '@/sync/domains/scope/activeServerAccountScope';
-import { alertScmOperationFailure } from '@/scm/operations/scmDaemonUnavailableAlert';
+import { alertScmOperationFailure, tryShowDaemonUnavailableAlertForScmOperationFailure } from '@/scm/operations/scmDaemonUnavailableAlert';
 import { isScmActionNotRun, readUiScmActionFailure } from '@/sync/ops/scm/scmActionInvocation';
 import type { WorkspaceScopeBase } from '@/sync/domains/workspaces/workspaceScope';
 
@@ -167,6 +167,7 @@ export function WorkspaceSourceControlBranchMenu(props: WorkspaceSourceControlBr
             checkout: true,
         }, machineScmOptions);
         if (!response.success) {
+            if (tryShowDaemonUnavailableAlertForScmOperationFailure({ failure: readUiScmActionFailure(response), errorCode: response.errorCode })) return;
             Modal.alert(t('common.error'), response.error || t('files.branchMenu.create.failed'));
             return;
         }
@@ -232,6 +233,7 @@ export function WorkspaceSourceControlBranchMenu(props: WorkspaceSourceControlBr
 
         if (isScmActionNotRun(response)) return;
         if (!response.success) {
+            if (tryShowDaemonUnavailableAlertForScmOperationFailure({ failure: readUiScmActionFailure(response), errorCode: response.errorCode })) return;
             Modal.alert(t('common.error'), response.error || t('files.branchMenu.switch.failed'));
             return;
         }
@@ -270,6 +272,7 @@ export function WorkspaceSourceControlBranchMenu(props: WorkspaceSourceControlBr
         });
         if (isScmActionNotRun(response)) return;
         if (!response.success) {
+            if (tryShowDaemonUnavailableAlertForScmOperationFailure({ failure: readUiScmActionFailure(response), errorCode: response.errorCode })) return;
             Modal.alert(t('common.error'), response.stderr || t('files.branchMenu.worktrees.pruneFailed'));
             return;
         }
@@ -287,6 +290,7 @@ export function WorkspaceSourceControlBranchMenu(props: WorkspaceSourceControlBr
         });
         if (isScmActionNotRun(response)) return;
         if (!response.success) {
+            if (tryShowDaemonUnavailableAlertForScmOperationFailure({ failure: readUiScmActionFailure(response), errorCode: response.errorCode, onRetry: () => { void removeWorktree(worktreePath); } })) return;
             alertScmOperationFailure({
                 failure: readUiScmActionFailure(response),
                 message: response.stderr || response.error || t('files.branchMenu.worktrees.removeFailed'),
