@@ -806,6 +806,7 @@ Secret binding for an Account-scoped public connection. A Machine-scoped
 refresh reaches the selected Machine's admitted Provider HTTP client. Both
 paths return existing Provider Account Usage snapshots per source. No
 background polling, Session ledger or Account-settings observation writer is added.
+Kilo's credits source declares `requiresMachineInBrowser: true` because its endpoint disallows browser reads.
 The shared Action classifies this as a safe read on every surface, without default
 approval. Explicit approval preferences still apply to a person's Refresh action.
 
@@ -4621,6 +4622,12 @@ purpose launch uses the catalog that admitted its selected model.
 Refreshing saved Provider usage (`providers.usage.refresh`) reads current
 spend and credits at the connection's requested scope using the shared read
 approval defaults. The operation has no Provider configuration or credential effects.
+
+In 0.3 development, the Connected Account detail can read Vercel AI Gateway
+credits through the same App usage reader. The Account action opens the exact
+personal credential through the established Connected Account runtime and uses
+the Provider's declared usage endpoint and parser. Shared Team credentials do
+not confer access to the owner's personal balance.
 
 The canonical model catalog merges sources in this order:
 

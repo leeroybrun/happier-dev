@@ -15952,6 +15952,7 @@ const pt: ProviderCollectionCopy = {
             amountNoAllowance: 'Sem franquia',
             notChecked: 'Ainda não verificado. Atualize para ver os números mais recentes.',
             needsMachine: 'Escolha uma máquina para verificar a utilização.',
+            browserMachineRequired: 'Este provedor precisa de uma máquina para consultar o uso pelo navegador.',
             unsupported: 'Esta ligação não indica a utilização.',
             refreshFailed: 'Não foi possível atualizar a utilização',
             keyFailed: 'Não foi possível atualizar os números desta chave',

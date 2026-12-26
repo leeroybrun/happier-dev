@@ -15976,6 +15976,7 @@ const de: ProviderCollectionCopy = {
             amountNoAllowance: 'Kein Kontingent',
             notChecked: 'Noch nicht geprüft. Aktualisiere, um die neuesten Zahlen zu sehen.',
             needsMachine: 'Wähle einen Rechner, um die Nutzung zu prüfen.',
+            browserMachineRequired: 'Bei diesem Anbieter brauchst du einen Computer, um die Nutzung im Browser zu prüfen.',
             unsupported: 'Diese Verbindung meldet keine Nutzung.',
             refreshFailed: 'Nutzung konnte nicht aktualisiert werden',
             keyFailed: 'Zahlen dieses Schlüssels konnten nicht aktualisiert werden',

@@ -16,6 +16,7 @@ import { projectConnectedAccountConfiguredEndpoints, type ConnectedAccountConfig
   type ConnectedAccountConfiguredOriginAssertion } from './configuredOrigins.js';
 import type { ConnectedAccountRuntimeEstablishedInvocation, ConnectedAccountRuntimeEstablishedOperation, ConnectedAccountRuntimeEstablishedResult, ConnectedAccountRuntimeQuotaBase, ConnectedAccountEstablishedRuntimeInvoker } from './establishedRuntimeTypes.js';
 import { QualifiedConnectedAccountMaterialError } from './materialError.js';
+import { readConnectedServiceCredentialKindRefusal, type ConnectedServiceCredentialKind } from '@happier-dev/protocol/connect/connectedServiceCredentialKind';
 import { assertNotAborted, type ConnectedAccountEstablishedReadScope, type ConnectedAccountEstablishedPhaseObserver } from './establishedReadScope.js';
 import { createConnectedAccountCredentialRedaction } from './credentialRedaction.js';
 import { prepareQualifiedConnectedAccountCredentialPayload } from './credentialReplacement.js';
@@ -182,6 +183,7 @@ export type QualifiedConnectedAccountEstablishedRuntimeOwner<TQuota extends Conn
       account: QualifiedConnectedAccountRef;
       operation: TOperation;
       assertConfiguredOrigin?: ConnectedAccountConfiguredOriginAssertion;
+      acceptedCredentialKinds?: readonly ConnectedServiceCredentialKind[];
       /** Host-private callback fence; never a public plugin capability field. */
       expectedCredentialRevision?: ConnectedServiceCredentialRevisionV1;
       expectedConfigurationRevision?: string | null;
@@ -814,6 +816,7 @@ export function createConnectedAccountEstablishedRuntimeOwner<
       assertEffectfulOperationAllowed?: () => void;
       assertProviderCallAllowed?: () => void;
       assertConfiguredOrigin?: ConnectedAccountConfiguredOriginAssertion;
+      acceptedCredentialKinds?: readonly ConnectedServiceCredentialKind[];
       sealCredential?: QualifiedConnectedAccountCredentialSeal;
       beforeInvoke?: QualifiedConnectedAccountScheduledOperationOptions['beforeInvoke'];
       signal?: AbortSignal;
@@ -854,6 +857,11 @@ export function createConnectedAccountEstablishedRuntimeOwner<
       }
       const authenticationModeId =
         initial.credential.authenticationModeId;
+      if (readConnectedServiceCredentialKindRefusal(initial.credential.metadata.kind, input.acceptedCredentialKinds, 'provider')) {
+        throw new QualifiedConnectedAccountMaterialError(
+          'credential_authentication_mode_unavailable', 'Connected-account credential kind does not match the Provider declaration',
+        );
+      }
       let observedCredentialHealth = initial.credential.health ?? null;
       if (!authenticationModeId) {
         throw new Error(

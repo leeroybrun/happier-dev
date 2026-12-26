@@ -15911,6 +15911,7 @@ const ja: ProviderCollectionCopy = {
             amountNoAllowance: '割り当てなし',
             notChecked: 'まだ確認していません。更新すると最新の数値が表示されます。',
             needsMachine: '使用量を確認するマシンを選んでください。',
+            browserMachineRequired: 'このプロバイダーの使用状況をブラウザーで確認するには、マシンが必要です。',
             unsupported: 'この接続は使用量を報告しません。',
             refreshFailed: '使用量を更新できませんでした',
             keyFailed: 'このキーの数値を更新できませんでした',

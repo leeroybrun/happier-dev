@@ -12,7 +12,7 @@ import {
   DaemonProviderModelSettingsMutationRequestV1Schema, DaemonProviderModelSettingsMutationResponseV1Schema,
   DaemonProviderModelLoadRequestV1Schema, DaemonProviderModelLoadResponseV1Schema, type DaemonProviderModelLoadRequestV1,
   DaemonProviderProbeRequestV1Schema, DaemonProviderProbeResponseV1Schema,
-  DaemonProviderUsageRefreshRequestV1Schema, DaemonProviderUsageRefreshResponseV1Schema,
+  DaemonProviderUsageRefreshRequestV1Schema, DaemonProviderUsageRefreshResponseV1Schema, ProviderConnectedAccountUsageSourceV1Schema,
   DaemonProviderBindingStatusRequestV1Schema, DaemonProviderBindingStatusResponseV1Schema,
   DaemonProviderProfileMigrationPrepareSourceRequestV1Schema, DaemonProviderProfileMigrationPrepareSourceResponseV1Schema,
 } from '../rpc/providers.js';
@@ -149,7 +149,8 @@ export const PROVIDER_ACTION_INPUT_SCHEMAS_V1 = {
   'providers.models.cancel_load': modelLoadInput('cancel'),
   'providers.models.unload': modelLoadInput('unload'),
   'providers.probe': lazyZodSchema(() => z.union([DaemonProviderProbeRequestV1Schema, accountConnectionOperationInput])),
-  'providers.usage.refresh': lazyZodSchema(() => z.union([DaemonProviderUsageRefreshRequestV1Schema, accountConnectionOperationInput])),
+  'providers.usage.refresh': lazyZodSchema(() => z.union([DaemonProviderUsageRefreshRequestV1Schema, accountConnectionOperationInput,
+    z.strictObject({ scope: z.literal('account'), connectedAccountSource: ProviderConnectedAccountUsageSourceV1Schema })])),
   'providers.binding.status': lazyZodSchema(() => z.union([
     DaemonProviderBindingStatusRequestV1Schema,
     z.strictObject({ ...accountConnectionOperationFields, agentTargetKey: DaemonProviderBindingStatusRequestV1Schema.shape.agentTargetKey,

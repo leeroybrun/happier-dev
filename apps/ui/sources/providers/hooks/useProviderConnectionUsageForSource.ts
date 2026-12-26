@@ -45,6 +45,7 @@ export function readConnectedAccountProviderUsageSources(input: Readonly<{
             const selected = { account: input.account, purpose: { consumer, purpose: purposeId },
                 endpointTemplateId: source.endpointTemplateId, usageSourceId: source.id };
             return [{ selected, sources: [source], providerName: declaration.definition.name, credentialKindRecovery,
+                accountReadable: Boolean(declaration.definition.accountParsers),
                 observationKey: JSON.stringify(['connectedAccount', selected]),
                 declarationBasis: stableJsonStringify([source, purpose,
                     declaration.definition.endpointTemplates.find(endpoint => endpoint.id === source.endpointTemplateId),
@@ -85,11 +86,11 @@ export function useProviderConnectionUsageForSource(input: Readonly<{
         secretBindings: bindings, grants, machineId: input.machineId });
     // A loading catalog/declaration is not a replacement credential authority.
     // Do not let its placeholder identity retire another surface's admitted read.
-    const usage = useProviderConnectionUsage({ scope: sources.length > 0 ? scope : null, connectionId: input.connectionId,
+    const usage = useProviderConnectionUsage({ scope: sources.length > 0 && !authority.browserMachineRequired ? scope : null, connectionId: input.connectionId,
         ...authority, active: input.active && sources.length > 0, invoke: refreshProviderConnectionUsage });
     const presentation = presentProviderConnectionUsage({ sources, view: usage.view,
         isBillingSlotBound: slot => (authority.machineId
             ? resolveSavedSecretSlotBindingIdV1(bindings, authority.machineId, slot)
             : readSavedSecretSlotBindingIdAtScopeV1(bindings, null, slot)) !== null });
-    return { ...usage, presentation, supported: sources.length > 0 };
+    return { ...usage, presentation, supported: sources.length > 0, browserMachineRequired: authority.browserMachineRequired };
 }

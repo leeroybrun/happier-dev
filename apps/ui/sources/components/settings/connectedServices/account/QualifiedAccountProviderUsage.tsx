@@ -34,15 +34,14 @@ export function QualifiedAccountProviderUsage(props: Readonly<{
     const accountChoices = React.useMemo(() => readConnectedAccountProviderUsageSources({
         account, credentialKind, context: { kind: 'account' },
     }), [account, credentialKind]);
-    // Recovery is an Account declaration fact. Only an eligible expanded row needs a Machine.
-    const chooseUsageMachine = active && !props.machineId && accountChoices.some(
-        choice => choice.observationKey === open && !choice.credentialKindRecovery,
-    );
+    const selectedAccountChoice = accountChoices.find(choice => choice.observationKey === open && !choice.credentialKindRecovery);
+    const direct = !props.machineId && selectedAccountChoice?.accountReadable ? selectedAccountChoice : null;
+    const chooseUsageMachine = active && !props.machineId && Boolean(selectedAccountChoice) && !direct;
     const targetSelection = useMachineAdministrationTargetSelection(MACHINE_ADMINISTRATION_SELECTION_KEYS_V1.providers, {
         accountScope: scope ?? undefined,
         enabled: chooseUsageMachine,
     });
-    const machineId = props.machineId ?? targetSelection.resolveExecutionTarget()?.machine.id ?? null;
+    const machineId = direct ? null : props.machineId ?? targetSelection.resolveExecutionTarget()?.machine.id ?? null;
     const declarations = useDaemonMergedProjectionInputs({
         machineId, serverId: props.serverId, sections: ['familiesById.providers'], enabled: active, load: open !== null,
     });
@@ -53,9 +52,9 @@ export function QualifiedAccountProviderUsage(props: Readonly<{
     const choices = props.machineId ? machineChoices ?? accountChoices : accountChoices;
     if (!active || choices.length === 0) return null;
     const selected = choices.find(choice => choice.observationKey === open && !choice.credentialKindRecovery);
-    const readable = selected && machineChoices?.find(
+    const readable = direct ?? (selected && machineChoices?.find(
         choice => choice.observationKey === selected.observationKey && !choice.credentialKindRecovery,
-    );
+    ));
     const unavailable = declarations.phase === 'ready' || declarations.phase === 'error' || declarations.phase === 'unsupported';
     return (
         <>

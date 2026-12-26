@@ -121,8 +121,8 @@ export function createProviderConnectionUsageRefreshResource(input: ResourceInpu
             reading = (async () => {
                 try {
                     const { machineId, connectedAccountSource, connectionId } = input;
-                    const target = machineId === null ? { scope: 'account' as const, connectionId }
-                        : connectedAccountSource ? { machineId, connectedAccountSource } : { machineId, connectionId };
+                    const source = connectedAccountSource ? { connectedAccountSource } : { connectionId };
+                    const target = machineId === null ? { scope: 'account' as const, ...source } : { machineId, ...source };
                     const result = await input.invoke({ serverId: input.serverId, accountId: input.accountId,
                         ...target, signal: invocation.signal },
                     { signal: invocation.signal, retainInvocationSignal: invocation.signal,

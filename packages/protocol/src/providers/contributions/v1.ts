@@ -589,6 +589,8 @@ export const ProviderUsageSourceV1Schema = lazyZodSchema(() => z.strictObject({
   endpointTemplateId: ProviderLocalIdSchema,
   path: ProviderOriginRelativePathSchema,
   parser: ProviderLocalIdSchema,
+  /** The source's authenticated request needs a Machine when initiated in a browser. */
+  requiresMachineInBrowser: z.optional(z.literal(true)),
   /** Reuse the declared purpose's materialization and forward only these headers. */
   connectedAccount: z.optional(z.strictObject({
     purpose: ConnectedAccountPurposeDeclarationV1Schema.shape.purpose,

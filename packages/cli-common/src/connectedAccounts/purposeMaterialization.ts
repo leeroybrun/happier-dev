@@ -1,4 +1,5 @@
 import type { ConnectedServiceCredentialRevisionV1 } from '@happier-dev/protocol/connect/connected-service-schemas';
+import type { ConnectedServiceCredentialKind } from '@happier-dev/protocol/connect/connectedServiceCredentialKind';
 import type { ConnectedAccountMaterializationRequest } from '@happier-dev/protocol/connect/connected-account-purposes';
 import type { QualifiedConnectedAccountRef } from '@happier-dev/protocol/connect/qualified-connected-account-persistence';
 import type { ConnectedAccountConfiguredOriginAssertion } from './configuredOrigins.js';
@@ -6,6 +7,7 @@ import type { OpenGitHubChannelRepositoryCredential } from '@happier-dev/protoco
 
 export type ConnectedAccountPurposeMaterializationInput = Readonly<{
   account: QualifiedConnectedAccountRef;
+  acceptedCredentialKinds?: readonly ConnectedServiceCredentialKind[];
   expectedConfigurationRevision?: string | null;
   credentialRevisionBasis?: Readonly<{
     expectedCredentialRevision: ConnectedServiceCredentialRevisionV1 | null;
@@ -27,6 +29,7 @@ export type ConnectedAccountPurposeMaterializationInput = Readonly<{
 export type ConnectedAccountPurposeMaterializationOwner<TMaterial> = Readonly<{
   invokeWithReceipt(input: Readonly<{
     account: QualifiedConnectedAccountRef;
+    acceptedCredentialKinds?: readonly ConnectedServiceCredentialKind[];
     assertConfiguredOrigin?: ConnectedAccountConfiguredOriginAssertion;
     expectedConfigurationRevision?: string | null;
     expectedCredentialRevision?: ConnectedServiceCredentialRevisionV1;
@@ -47,6 +50,7 @@ export function createConnectedAccountPurposeMaterializer<TMaterial>(owner: Conn
     input.signal.throwIfAborted();
     const receipt = await owner.invokeWithReceipt({
       account: input.account,
+      ...(input.acceptedCredentialKinds ? { acceptedCredentialKinds: input.acceptedCredentialKinds } : {}),
       ...(input.assertConfiguredOrigin ? { assertConfiguredOrigin: input.assertConfiguredOrigin } : {}),
       ...(input.expectedConfigurationRevision !== undefined ? { expectedConfigurationRevision: input.expectedConfigurationRevision } : {}),
       operation: Object.freeze({ kind: 'materialize', request: input.request,

@@ -20,7 +20,7 @@ import { resolvePluginUiAccountConnectedAccountRegistration } from '@/components
 import { listQualifiedConnectedAccountsV4 } from '@/sync/api/account/apiQualifiedConnectedAccountsV4';
 import { createUiConnectedAccountAttemptTransactionApi } from './connectedAccountAttemptTransactions';
 import { createUiConnectedAccountCredentialPersistence } from './connectedAccountCredentialPersistence';
-import { createUiConnectedAccountAuthenticationRuntime } from './connectedAccountAuthenticationRuntime';
+import { createUiConnectedAccountAuthenticationRuntime, type UiConnectedAccountAuthenticationRuntime } from './connectedAccountAuthenticationRuntime';
 import { createUiConnectedAccountNativeConfigurationReadAdmission } from './connectedAccountNativeConfigurationRead';
 import { readRuntimeFetchHost } from '@/utils/system/runtimeFetch';
 import { getStorage } from '@/sync/domains/state/storageStore';
@@ -38,6 +38,7 @@ export type UiConnectedAccountAuthenticationHost = Readonly<{
     authenticationCommand(machineId: string | undefined, command: ConnectedAccountDaemonCommand): Promise<ConnectedAccountAttemptResponse>;
     controlCommand(machineId: string | undefined, command: ConnectedAccountDaemonControlCommand): Promise<ConnectedAccountDaemonControlResponse>;
     refreshAccountQuota(ref: QualifiedConnectedAccountRef, onTransportIssued: () => void): Promise<Readonly<{ applied: true }> | ActionExecuteFailure>;
+    materialize: UiConnectedAccountAuthenticationRuntime['materialize'];
     readAccountAuthenticationModes(service: Service): Promise<UiConnectedAccountAuthenticationModes>;
     describeService(service: Service, machineId?: string): Promise<Readonly<{
         description: ConnectedAccountDaemonControlResponse | null;
@@ -325,5 +326,9 @@ export function createUiConnectedAccountAuthenticationHost(account: LazyActionAc
         }, { signal, onTransportIssued });
         return outcome.source?.status === 'skipped' ? quotaFailure(outcome.source.reason) : { applied: true };
     };
-    return { authenticationCommand, controlCommand, readAccountAuthenticationModes, describeService, refreshAccountQuota };
+    const materialize: UiConnectedAccountAuthenticationHost['materialize'] = async request => {
+        const selected = await selection(request.account.service);
+        return (await runtime(selected)).materialize(request);
+    };
+    return { authenticationCommand, controlCommand, readAccountAuthenticationModes, describeService, refreshAccountQuota, materialize };
 }

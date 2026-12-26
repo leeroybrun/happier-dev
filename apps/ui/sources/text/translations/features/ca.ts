@@ -15958,6 +15958,7 @@ const ca: ProviderCollectionCopy = {
             amountNoAllowance: 'Sense assignació',
             notChecked: 'Encara no s’ha comprovat. Actualitza per veure les xifres més recents.',
             needsMachine: 'Tria una màquina per comprovar l’ús.',
+            browserMachineRequired: 'Aquest proveïdor necessita una màquina per consultar l’ús des del navegador.',
             unsupported: 'Aquesta connexió no informa de l’ús.',
             refreshFailed: 'No s’ha pogut actualitzar l’ús',
             keyFailed: 'No s’han pogut actualitzar les xifres d’aquesta clau',

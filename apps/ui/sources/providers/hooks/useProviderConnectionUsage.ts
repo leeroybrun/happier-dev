@@ -23,6 +23,7 @@ import type { ProviderConnectionsCatalogV1 } from '@happier-dev/protocol/provide
 import { resolveEffectiveProviderEndpointV1, type ProviderConnectionV1 } from '@happier-dev/protocol/providers/connections/v1';
 import { isAccountProviderHttpUrlV1 } from '@happier-dev/protocol/providers/connections/accountProviderActionV1';
 import { stableJsonStringify } from '@/utils/json/stableJsonStringify';
+import { resolveLocalServicePreviewPlatform } from '@/sync/domains/local/services/preview/platform';
 
 /** Settings and source browsing must join the same exact declaration/key authority. */
 export function providerConnectionUsageAuthority(input: Readonly<{
@@ -36,7 +37,7 @@ export function providerConnectionUsageAuthority(input: Readonly<{
     machineGrants: readonly ProviderConnectionsCatalogV1['machineGrants'][number][];
   }> | null;
   machineId: string | null;
-}>): Readonly<{ identity: string; secretBindings: SavedSecretSlotBindingsV1 | undefined; machineId: string | null }> {
+}>) {
   const definition = input.declaration?.definition;
   const slots = new Set<string>();
   let machineEndpoint = false;
@@ -76,7 +77,9 @@ export function providerConnectionUsageAuthority(input: Readonly<{
   const deviceBindings = input.machineId ? select(input.secretBindings?.byMachineId?.[input.machineId]) : {};
   const portable = definition?.accountParsers && input.connection?.deployment.kind === 'external'
     && !machineEndpoint && Object.keys(deviceBindings).length === 0;
-  const machineId = portable ? null : input.machineId;
+  const browserBlocked = resolveLocalServicePreviewPlatform() === 'web' && input.sources.some(source =>
+    source.requiresMachineInBrowser === true);
+  const machineId = portable && !browserBlocked ? null : input.machineId;
   // The key and Saved Secret subscription both use only this read's declared credentials.
   const accountBindings = select(input.secretBindings?.account);
   const secretBindings = input.secretBindings ? { account: accountBindings,
@@ -85,7 +88,8 @@ export function providerConnectionUsageAuthority(input: Readonly<{
   const connectionId = input.connection?.id;
   const grants = [input.grants?.accountGrants.find(grant => grant.connectionId === connectionId),
     machineId ? input.grants?.machineGrants.find(grant => grant.connectionId === connectionId && grant.machineId === machineId) : undefined];
-  return { machineId, identity: stableJsonStringify([input.declaration?.contributionKey, input.connection?.deployment, requests, bindings, grants]), secretBindings };
+  return { machineId, browserMachineRequired: browserBlocked && !machineId,
+    identity: stableJsonStringify([input.declaration?.contributionKey, input.connection?.deployment, requests, bindings, grants]), secretBindings };
 }
 
 type Invoke = Parameters<typeof acquireProviderConnectionUsageRefreshResource>[0]['invoke'];
@@ -145,7 +149,7 @@ export function useProviderConnectionUsage(
     ? observeSavedSecretCatalog(scope, { includeMaterial: false }) : undefined,
   [scope?.serverId, scope?.accountId, input.active, refsKey]);
   const identity =
-    scope && (machineId !== null || !input.connectedAccountSource) && credentialIdentity !== null && binding?.isCurrent() && ready && accountLifetime?.isCurrent()
+    scope && credentialIdentity !== null && binding?.isCurrent() && ready && accountLifetime?.isCurrent()
       && areServerAccountScopesEqual(accountLifetime.scope, scope) && areServerAccountScopesEqual(binding.scope, scope)
       ? JSON.stringify([
           scope.serverId,

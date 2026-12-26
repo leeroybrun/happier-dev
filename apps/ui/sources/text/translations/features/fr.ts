@@ -15989,6 +15989,7 @@ const fr: ProviderCollectionCopy = {
             amountNoAllowance: 'Aucune allocation',
             notChecked: 'Pas encore vérifié. Actualisez pour voir les derniers chiffres.',
             needsMachine: 'Choisissez une machine pour vérifier l’utilisation.',
+            browserMachineRequired: 'Ce fournisseur nécessite une machine pour consulter l’utilisation depuis le navigateur.',
             unsupported: 'Cette connexion n’indique pas d’utilisation.',
             refreshFailed: 'Impossible d’actualiser l’utilisation',
             keyFailed: 'Impossible d’actualiser les chiffres de cette clé',

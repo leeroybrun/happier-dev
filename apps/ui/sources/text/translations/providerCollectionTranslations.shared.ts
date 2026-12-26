@@ -15,6 +15,7 @@ export const en = {
             amountNoAllowance: 'No allowance',
             notChecked: 'Not checked yet. Refresh to see the latest figures.',
             needsMachine: 'Choose a machine to check usage.',
+            browserMachineRequired: 'This provider requires a machine to check usage in your browser.',
             unsupported: 'This connection doesn’t report usage.',
             refreshFailed: 'Couldn’t refresh usage',
             keyFailed: 'Couldn’t refresh this key’s figures',

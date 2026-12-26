@@ -5,7 +5,11 @@ import { projectProviderBindingCompatibilityForConnectionV1, resolveProviderBind
 import type { AgentProviderRequirementsV1 } from '../compatibility/v1.js';
 import { projectAccountProviderConnectionModelsV1, projectAccountProviderModelsV1, readAccountProviderConnectionCatalogV1, type AccountProviderDeclarationV1 } from '../catalog/accountModelProjectionV1.js';
 export type { AccountProviderDeclarationV1 } from '../catalog/accountModelProjectionV1.js';
-import { resolveProviderManagedRuntimeFromContributionV1, resolveManagedPurposeBindingIntentsV1, type ProviderUsageSourceV1 } from '../contributions/v1.js';
+import { resolveProviderConnectedAccountDeclarationsV1, resolveProviderManagedRuntimeFromContributionV1, resolveManagedPurposeBindingIntentsV1, type ProviderUsageSourceV1 } from '../contributions/v1.js';
+import { buildQualifiedPluginContributionKey } from '../../plugins/contributionKey.js';
+import type { ConnectedAccountHttpHeadersRequest } from '../../connect/connectedAccountPurposes.js';
+import type { ConnectedServiceCredentialKind } from '../../connect/connectedServiceCredentialKind.js';
+import type { ProviderConnectedAccountUsageSourceV1 } from '../../rpc/providers.js';
 import { areProviderContributionKeysEqualV1, canonicalizeProviderContributionKeyV1, parseProviderContributionIdentityV1 } from '../contributionIdentityV1.js';
 import { createProviderErrorV1, ProviderErrorV1Schema, type ProviderErrorCodeV1 } from '../errors.js';
 import { failProviderActionV1 } from '../refusalTextV1.js';
@@ -47,6 +51,11 @@ export type AccountProviderHttpRequestV1 = Readonly<{
   endpointUrl: string;
   publicHeaders: Readonly<Record<string, string>>;
   credentials: ReadonlyArray<Readonly<{ savedSecretId: string; destination: ProviderCredentialDestinationV1 }>>;
+  connectedAccount?: Readonly<{
+    account: ProviderConnectedAccountUsageSourceV1['account'];
+    materialization: ConnectedAccountHttpHeadersRequest;
+    acceptedCredentialKinds?: readonly ConnectedServiceCredentialKind[];
+  }>;
   signal?: AbortSignal;
 }>;
 
@@ -422,6 +431,46 @@ export function createAccountProviderActionExecuteV1(host: Readonly<{
       return { ok: true, result: PROVIDER_ACTION_OUTPUT_SCHEMAS_V1[request.actionId].parse(
         chooseProviderGatewayContributionV1(definitions, request.input)) };
     }
+    if (request.actionId === 'providers.usage.refresh' && 'scope' in request.input && 'connectedAccountSource' in request.input) {
+      const { account, purpose, endpointTemplateId, usageSourceId } = request.input.connectedAccountSource;
+      const identity = { connectedAccountTarget: { kind: 'account' as const, account } };
+      const fail = (code: ProviderErrorCodeV1) => ({ status: 'error' as const, error: createProviderErrorV1(code, identity) });
+      const runtime = host.usage;
+      if (!runtime) return { ok: true, result: fail('provider_credential_transport_unavailable') };
+      const contributionKey = buildQualifiedPluginContributionKey(purpose.consumer);
+      const definitions = await host.readDefinitions([contributionKey]);
+      context.signal?.throwIfAborted(); host.assertCurrent();
+      const definition = definitions.find(row => areProviderContributionKeysEqualV1(row.contributionKey, contributionKey))?.definition;
+      const source = definition?.usageSources?.find(candidate => candidate.id === usageSourceId
+        && candidate.endpointTemplateId === endpointTemplateId && candidate.connectedAccount?.purpose === purpose.purpose);
+      if (!definition || !source?.connectedAccount || !definition.accountParsers) {
+        return { ok: true, result: fail('provider_contribution_unavailable') };
+      }
+      const { connectedAccounts, requestAuthUses } = resolveProviderConnectedAccountDeclarationsV1({
+        identity: purpose.consumer, definition,
+      });
+      const family = connectedAccounts.find(candidate => candidate.purpose === purpose.purpose
+        && buildQualifiedPluginContributionKey(candidate.service) === buildQualifiedPluginContributionKey(account.service)
+        && candidate.endpointTemplateIds?.includes(endpointTemplateId));
+      const materialization = requestAuthUses.find(use => use.purpose === purpose.purpose)?.materialization;
+      const endpoint = definition.endpointTemplates.find(candidate => candidate.id === endpointTemplateId);
+      if (!family || !materialization || !endpoint?.baseUrl || !isAccountProviderHttpUrlV1(endpoint.baseUrl)) {
+        return { ok: true, result: fail('provider_authorization_changed') };
+      }
+      const target = resolveProviderUsageRequestTargetV1(source, { normalizedUrl: endpoint.baseUrl, publicHeaders: endpoint.publicHeaders ?? {} });
+      if (new URL(source.path, target.endpointUrl).origin !== materialization.origin
+        || !source.connectedAccount.headerNames.every(name => materialization.headerNames.includes(name))) {
+        return { ok: true, result: fail('provider_authorization_changed') };
+      }
+      const requestMaterialization = { ...materialization, headerNames: [...source.connectedAccount.headerNames] };
+      const result = await acquireProviderConnectionUsageV1({ providerId: definition.id, identity, sources: [source],
+        staleAfterMs: runtime.staleAfterMs, now: host.now,
+        read: source => runtime.read({ ...target, connectionId: contributionKey, contributionKey, source, credentials: [],
+          connectedAccount: { account, materialization: requestMaterialization, acceptedCredentialKinds: family.credentialKinds },
+          signal: context.signal }),
+      });
+      return { ok: true, result };
+    }
     const captured = await host.readCatalog();
     host.assertCurrent();
     if (captured.status !== 'ready' || (captured.revision === 'absent' && captured.sourceSettingsVersion === undefined)) {
@@ -661,7 +710,7 @@ export function createAccountProviderActionExecuteV1(host: Readonly<{
         }
         case 'providers.usage.refresh': {
           mutation = false;
-          if (!host.usage || !('scope' in request.input) || request.input.scope !== 'account') return {
+          if (!host.usage || !('scope' in request.input) || !('connectionId' in request.input)) return {
             ok: false, errorCode: 'provider_account_action_unavailable', error: 'provider_account_action_unavailable',
           };
           const runtime = host.usage;

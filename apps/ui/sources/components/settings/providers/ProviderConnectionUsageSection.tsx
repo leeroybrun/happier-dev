@@ -63,6 +63,7 @@ export const ProviderConnectionUsageSection = React.memo(function ProviderConnec
     serverId: string | null;
     scope: ServerAccountScope | null;
     machineId: string | null;
+    browserMachineRequired?: boolean;
     sources: readonly ProviderUsageSourceV1[];
     secretBindings: SavedSecretSlotBindingsV1 | undefined;
     active: boolean;
@@ -75,7 +76,8 @@ export const ProviderConnectionUsageSection = React.memo(function ProviderConnec
     const router = useRouter();
     const { refreshProviderConnectionUsage } = useProviderActionClient(props.serverId);
     const usage = useProviderConnectionUsage({
-        scope: props.scope, connectionId: props.connectionId, connectedAccountSource: props.connectedAccountSource, machineId: props.machineId,
+        scope: props.browserMachineRequired ? null : props.scope,
+        connectionId: props.connectionId, connectedAccountSource: props.connectedAccountSource, machineId: props.machineId,
         identity: props.identity, secretBindings: props.secretBindings, active: props.active, invoke: refreshProviderConnectionUsage,
     });
     const { secretBindings, machineId, localizeText } = props;
@@ -104,6 +106,7 @@ export const ProviderConnectionUsageSection = React.memo(function ProviderConnec
             refreshing={usage.refreshing}
             failed={usage.failed}
             refresh={usage.refresh}
+            browserMachineRequired={props.browserMachineRequired}
             onOpenApproval={onOpenApproval}
             isBillingKeySaved={isBillingKeySaved}
             onChooseBillingKey={props.onChooseBillingKey}
@@ -121,6 +124,7 @@ export const ProviderConnectionUsageSectionView = React.memo(function ProviderCo
     refreshing: boolean;
     failed: boolean;
     refresh: (() => void) | null;
+    browserMachineRequired?: boolean;
     /** Set while a refresh waits for the person's approval. */
     onOpenApproval: (() => void) | null;
     isBillingKeySaved: (slotId: string) => boolean;
@@ -154,7 +158,7 @@ export const ProviderConnectionUsageSectionView = React.memo(function ProviderCo
     // Without a machine nothing can be checked; the machine section says so once, with its picker. Usage keeps
     // only what needs no machine (a billing key), and stays away when there is none.
     const awaitingMachine = !props.refresh && !presentation.checked && !props.refreshing && !props.failed
-        && !connectionError && !presentation.unsupported;
+        && !connectionError && !presentation.unsupported && !props.browserMachineRequired;
     if (awaitingMachine && presentation.groups.length === 0 && sourceFailures.length === 0 && presentation.billingSlots.length === 0) {
         return null;
     }
@@ -212,7 +216,10 @@ export const ProviderConnectionUsageSectionView = React.memo(function ProviderCo
                     action={withTestID(recovery ?? (index === retryOwnerIndex ? retry : undefined), `${testID}:error:${failure.sourceId}`)}
                 />
             ))}
-            {connectionError ? (
+            {props.browserMachineRequired ? (
+                <SurfaceStateCard testID={`${testID}:browser-machine-required`} size="line" kind="unavailable"
+                    title={t('settingsProvidersCollection.usage.browserMachineRequired')} />
+            ) : connectionError ? (
                 <SurfaceStateCard testID={`${testID}:error`} size="line" kind="error"
                     title={t(connectionError.titleKey)} reason={t(connectionError.descriptionKey)} action={withTestID(connectionRecovery ?? retry, `${testID}:error`)} />
             ) : props.failed ? (

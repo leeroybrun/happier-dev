@@ -406,6 +406,9 @@ export function presentProviderError(input: unknown): ProviderErrorPresentation 
             descriptionKey: 'settingsProviders.errors.pluginRuntimeUnavailableDescription' as const,
         } : {}),
         ...(error.failureCause?.errorCode === 'provider_model_not_found' ? PRESENTATIONS.provider_model_not_found : {}),
+        ...(error.failureCause?.errorCode === 'credential_snapshot_unavailable' ? {
+            titleKey: 'connectedServices.errors.profileNotFound' as const,
+        } : {}),
         // A typed transport cause that names the fix replaces the generic sentence (an unknown host: the Base URL).
         ...(error.failureCause?.errorCode === 'ENOTFOUND' ? { descriptionKey: 'settingsProviders.errors.hostNotFoundDescription' as const } : {}),
         // Somebody else's computer holds none of this person's Account.

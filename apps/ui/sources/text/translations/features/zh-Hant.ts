@@ -15871,6 +15871,7 @@ const zhHant: ProviderCollectionCopy = {
             amountNoAllowance: '無額度',
             notChecked: '尚未檢查。重新整理即可查看最新數據。',
             needsMachine: '選擇一台機器以檢查用量。',
+            browserMachineRequired: '在瀏覽器中查看此供應商的用量需要一台電腦。',
             unsupported: '此連線不回報用量。',
             refreshFailed: '無法重新整理用量',
             keyFailed: '無法重新整理此金鑰的數據',

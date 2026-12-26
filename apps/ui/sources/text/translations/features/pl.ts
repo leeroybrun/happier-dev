@@ -15991,6 +15991,7 @@ const pl: ProviderCollectionCopy = {
             amountNoAllowance: 'Brak przydziału',
             notChecked: 'Jeszcze nie sprawdzono. Odśwież, aby zobaczyć najnowsze dane.',
             needsMachine: 'Wybierz maszynę, aby sprawdzić użycie.',
+            browserMachineRequired: 'Ten dostawca wymaga komputera do sprawdzenia użycia w przeglądarce.',
             unsupported: 'To połączenie nie zgłasza użycia.',
             refreshFailed: 'Nie udało się odświeżyć użycia',
             keyFailed: 'Nie udało się odświeżyć danych tego klucza',

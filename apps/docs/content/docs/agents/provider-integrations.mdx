@@ -54,7 +54,7 @@ For a personal Z.AI Coding Plan, the connection's **Usage** section reads the fi
 
 The **Kilo Gateway** connection offers automatic routing tiers and published model context windows. In 0.3 development builds, compatible Agents can use Chat Completions, stateless OpenAI Responses, or Anthropic Messages. Save a Kilo key for paid models and for Agents that require authentication. Confirm an existing connection again if Happier prompts you after the endpoint update. To use an organization, save a key with access to it and set `x-kilocode-organizationid` in the headers for Chat Completions and each other API format you use. Catalog refresh uses the Chat Completions organization header when present and the public catalog otherwise. [Hosted catalog](https://kilo.ai/docs/gateway/models-and-providers), [authentication](https://kilo.ai/docs/gateway/authentication), [supported API formats](https://kilo.ai/docs/contributing/architecture/cloud-security#model-request-gateway)
 
-In 0.3 development builds, open the Kilo Gateway connection's **Usage** section and bind a Kilo billing key to retrieve its credit balance. The balance uses the organization selected on the Chat Completions endpoint, or the key's personal account when no organization is selected. [Kilo billing](https://kilo.ai/docs/gateway/usage-and-billing)
+In 0.3 development builds, open the Kilo Gateway connection's **Usage** section and bind a Kilo billing key to retrieve its credit balance. In a browser, choose a machine to check the balance. The balance uses the organization selected on the Chat Completions endpoint, or the key's personal account when no organization is selected. [Kilo billing](https://kilo.ai/docs/gateway/usage-and-billing)
 
 ## Local routers and model servers
 
@@ -134,7 +134,7 @@ In unreleased 0.3 development source, you can manage Provider connections, Accou
 
 In unreleased 0.3 development source, a connection's detail view includes a **Usage** section when the Provider supports account observations:
 
-- **Vercel AI Gateway** reports remaining USD credits and lifetime spend.
+- **Vercel AI Gateway** reports remaining USD credits and lifetime spend. For your own Vercel OAuth sign-in, open **Usage** under the connected account to read credits without choosing a machine.
 - **OpenRouter** reports spending for **This key**. Account credits require a separate management key stored in Saved Secrets. Your inference key works without that management key.
 - **DeepSeek** discovers models and their advertised context windows and effort levels through its [model catalog](https://api-docs.deepseek.com/api/list-models/). The catalog also recognizes the legacy `deepseek-v4-flash-vision-exp` identifier as an alias of `deepseek-flash`. In 0.3 development builds, Codex can use DeepSeek's [Responses API](https://api-docs.deepseek.com/api/create-response/) through the same saved Provider key. DeepSeek reports each balance in the currency returned by its [balance API](https://api-docs.deepseek.com/api/get-user-balance/) (CNY or USD) without currency conversion, preserving negative balances and unknown caps.
 
@@ -144,7 +144,7 @@ show it while the allowance is unset and rejects a value above it. Inline
 completion uses its own limit. Model rows show the system-instruction and tool
 changes the catalog reports for Anthropic Messages. [DeepSeek Models API](https://api-docs.deepseek.com/api/list-models/)
 
-Opening a connection's Usage section requests a reading from the selected machine (with no background polling). Check the displayed observation date and use **Refresh** for a new reading; ordinary refresh failures retain dated figures while changing credentials clears them. These account-level balances are separate from Session usage estimates.
+Opening a connection's **Usage** section requests a reading. Happier uses your device when it can read the provider directly and the selected machine when the provider requires it. Check the displayed observation date and use **Refresh** for a new reading. Ordinary refresh failures retain dated figures, and changing credentials clears them. These account-level balances are separate from Session usage estimates.
 
 Reported per-request charges in 0.3 development are available only for OpenRouter Chat Completions traffic through a Team credential's external API, recording OpenRouter's [`usage.cost`](https://openrouter.ai/docs/cookbook/administration/usage-accounting) as reported USD cost without double-counting estimates.
 

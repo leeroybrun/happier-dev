@@ -13,7 +13,8 @@ import { mergeChromeConfig } from '@/modal/components/customModalChrome';
 import { flushHookEffects } from '@/dev/testkit/hooks/flushHookEffects';
 import { createAccountTokenForTests, createHomeGovernanceHarness, installHomeGovernanceBoundaries } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { configureConnectedServerSocketBoundary, restoreServerAccountForTest } from '@/dev/testkit/harness/serverAccountConnectionHarness';
-import { createAccountEncryptionCurrentnessFixtureForCredentials } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
+import { createAccountEncryptionCurrentnessFixtureForCredentials, createE2eeAccountScopedStorageFixture } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
+import { encodeBase64 } from '@/encryption/base64';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
 import { createProviderSettingsHarness, installBundledProviderDeclarationsRpcBoundary, type ProviderSettingsHarness } from '@/dev/testkit/harness/providerSettingsHarness';
 import { createMachineFixture, createPlainMachineRowFixture, createMachineReadBatchResponseFixture } from '@/dev/testkit/fixtures/machineFixtures';
@@ -158,6 +159,11 @@ await prepareAuthenticationInventory(packaged, { manifest: CODER_MANIFEST, targe
     projectPath: 'packages/plugins/machine-coder', entryPath: 'packages/plugins/machine-coder/src/account.ts',
     packageName: '@happier-dev/plugins-machine-coder' });
 const { plugin: vercelDeploymentPlugin } = await import('../../../../../../../packages/plugins/deploy-vercel/src/manifest');
+const { PLUGIN_MANIFEST: GATEWAY_MANIFEST } = await import('../../../../../../../packages/plugins/vercel-ai-gateway/src/manifest');
+await prepareAuthenticationInventory(packaged, { manifest: GATEWAY_MANIFEST,
+    target: { artifactId: 'provider-parsers', exportName: 'activate' },
+    projectPath: 'packages/plugins/vercel-ai-gateway', entryPath: 'packages/plugins/vercel-ai-gateway/src/accountProviderParsers.ts',
+    packageName: '@happier-dev/plugins-vercel-ai-gateway' });
 await prepareAuthenticationInventory(packaged, { manifest: vercelDeploymentPlugin.manifest,
     target: { artifactId: 'account-runtime', exportName: 'activateAccount' },
     projectPath: 'packages/plugins/deploy-vercel', entryPath: 'packages/plugins/deploy-vercel/src/account.ts',
@@ -223,13 +229,14 @@ function PortableSetup(props: Readonly<{ credentials: NonNullable<Awaited<Return
 
 async function restorePortableFixture(requestedService = service, homeClient = false, vendorResponseReady?: Promise<void>, machinePresence: boolean | 'online' | 'legacy' | 'reconnecting' | 'guests' | 'mixed' | 'restricted' | 'restricted_mixed' = false, offlineMachineId?: string, vendorStatus = 503,
     accountsReady?: Promise<void>, rejectVercelToken?: string, machineInventoryReady?: Promise<void>,
-    providerRpc?: ProviderSettingsHarness, vercelProjects = false, vercelTeamStatus = 200) {
-    const accountId = 'portable-controller';
-    const credentials = { token: createAccountTokenForTests(accountId) };
+    providerRpc?: ProviderSettingsHarness, vercelProjects = false, vercelTeamStatus = 200, accountId = 'portable-controller',
+    accountMode: 'plain' | 'e2ee' = 'plain') {
+    const token = createAccountTokenForTests(accountId);
+    const credentials = accountMode === 'e2ee' ? { token, secret: encodeBase64(new Uint8Array(32).fill(7), 'base64url') } : { token };
     const serverUrl = 'https://portable-controller.test';
     const serverIdentityId = 'srv_portable_controller';
     const serverId = await homes.addHome({ name: 'Portable controller', serverUrl, serverIdentityId, accountId, credentials,
-        accountEncryptionMode: 'plain' });
+        accountEncryptionMode: accountMode });
     const features = createRootLayoutFeaturesResponse({ capabilities: { serverIdentity: { serverIdentityId }, connectedServices: {
         ...createRootLayoutFeaturesResponse().capabilities.connectedServices,
         // Match the current Home API exercised by these authentication flows.
@@ -286,7 +293,7 @@ async function restorePortableFixture(requestedService = service, homeClient = f
         : machinePresence ? [createPlainMachineRowFixture({ id: 'offline-controller', accountId,
             machine: createMachineFixture({ id: 'offline-controller', active: false, activeAt: 0 }) })] : [];
     connection = await restoreServerAccountForTest({ serverUrl, serverIdentityId, accountId, credentials,
-        additionalRequestOrigins: ['https://dash.cloudflare.com', 'https://api.cloudflare.com', 'https://console.neon.tech', 'https://api.supabase.com', 'https://api.vercel.com'],
+        additionalRequestOrigins: ['https://dash.cloudflare.com', 'https://api.cloudflare.com', 'https://console.neon.tech', 'https://api.supabase.com', 'https://api.vercel.com', 'https://ai-gateway.vercel.sh'],
         configureSocket: socket => {
             configureConnectedServerSocketBoundary(socket);
             vi.spyOn(socket, 'emitWithAck').mockImplementation(async (event: string, payload: SocketRpcRequestPayload) => {
@@ -317,6 +324,12 @@ async function restorePortableFixture(requestedService = service, homeClient = f
             if (request.origin !== serverUrl) {
                 vendorRequests.push(request.href);
                 vendorCredentialMatches.push(new Headers(init?.headers).get('authorization') === 'Bearer portable-cloudflare-token-fixture');
+                if (request.origin === 'https://ai-gateway.vercel.sh') {
+                    expect(request.pathname).toBe('/v1/credits');
+                    expect(request.searchParams.get('teamId')).toBe('team_fixture');
+                    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-vercel-oauth');
+                    return Response.json({ balance: '12.34', total_used: '5.67' });
+                }
                 if (request.origin === 'https://api.vercel.com') {
                     if (rejectVercelToken && new Headers(init?.headers).get('authorization') === `Bearer ${rejectVercelToken}`) {
                         return Response.json({ error: { code: 'invalid_token' } }, { status: 401 });
@@ -400,7 +413,7 @@ async function restorePortableFixture(requestedService = service, homeClient = f
         expect(snapshot.features.capabilities.connectedServices.publicOAuthClients).toEqual(features.capabilities.connectedServices.publicOAuthClients);
     }
     machineReads = 0;
-    return { credentials, serverId, serverIdentityId, transactions, paths, promotions, vendorRequests, vendorCredentialMatches, machineRpcMethods, forgetOnNextDiscovery() { forgetDiscoveredAttempt = true; },
+    return { accountId, credentials, serverId, serverIdentityId, transactions, paths, promotions, vendorRequests, vendorCredentialMatches, machineRpcMethods, forgetOnNextDiscovery() { forgetDiscoveredAttempt = true; },
         answerPromotionsFromHome() { promotionsFromHome = true; },
         answerVendor(results: Readonly<Record<string, unknown>>) { vendorResults = results; },
         get creates() { return creates; },
@@ -471,10 +484,10 @@ async function restoreClaudeBrowserMachineFixture(machinePresence: 'online' | 'l
     return fixture;
 }
 
-async function publishPortableProfile(serverId: string, accounts: readonly ReturnType<typeof QualifiedConnectedAccountProfileV4Schema.parse>[]) {
+async function publishPortableProfile(serverId: string, accounts: readonly ReturnType<typeof QualifiedConnectedAccountProfileV4Schema.parse>[], accountId = 'portable-controller') {
     // A Home profile read can arrive after the initial render and must carry the same inventory.
     homes.answer(serverId, '/v1/account/profile', {
-        body: AccountProfileSchema.parse({ id: 'portable-controller', connectedAccountsV4: accounts }),
+        body: AccountProfileSchema.parse({ id: accountId, connectedAccountsV4: accounts }),
     });
     const { sync } = await import('@/sync/sync');
     await sync.refreshProfile();
@@ -1395,7 +1408,8 @@ it.each(['configurationRequired', 'awaitingManual'] as const)('recovers Vercel f
     } finally { await screen.unmount(); }
 });
 
-it.each(['token', 'oauth'] as const)('shows Gateway Usage on a portable Vercel %s account without idle Machine reads', kind => withPortableSheetBrowser(async () => {
+it('explains why a pasted Vercel token cannot show Gateway Usage without idle Machine reads', () => withPortableSheetBrowser(async () => {
+    const kind = 'token';
     const providerRpc = createProviderSettingsHarness();
     installBundledProviderDeclarationsRpcBoundary(providerRpc);
     const fixture = await restorePortableFixture(vercel, false, undefined, 'online', 'online-controller-b',
@@ -1417,36 +1431,127 @@ it.each(['token', 'oauth'] as const)('shows Gateway Usage on a portable Vercel %
     try {
         await vi.waitFor(() => expect(screen.findHostByTestId('qualified-account-detail:configuration')).not.toBeNull());
         expect(screen.findHostByTestId('connected-account-provider-usage')).not.toBeNull();
-        if (kind === 'token') {
-            expect(screen.getTextContent()).toContain(t('connectedServices.diagnostics.body.signInWithOAuthForProvider', {
-                service: 'Vercel account', provider: 'Vercel AI Gateway',
-            }));
-        }
+        expect(screen.getTextContent()).toContain(t('connectedServices.diagnostics.body.signInWithOAuthForProvider', {
+            service: 'Vercel account', provider: 'Vercel AI Gateway',
+        }));
         expect(fixture.machineRpcs).toBe(0);
-        if (kind === 'oauth') {
-            await screen.pressByTestIdAsync('connected-account-provider-usage');
-            const usage = () => providerRpc.state.requests.filter(request => request.method === RPC_METHODS.DAEMON_PROVIDERS_USAGE_REFRESH);
-            await vi.waitFor(() => expect(usage()).toEqual([expect.objectContaining({
-                machineId: 'online-controller-a',
-                payload: expect.objectContaining({ connectedAccountSource: expect.objectContaining({ account }) }),
-            })]));
-        } else {
-            await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-            const detail = screen.findHostByTestId('qualified-account-detail');
-            const pathsBeforeIdle = fixture.paths.length;
-            const rpcsBeforeIdle = fixture.machineRpcs;
-            for (let minute = 1; minute <= 3; minute += 1) {
-                await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-                expect(screen.findHostByTestId('qualified-account-detail')).toBe(detail);
-            }
-            // Machine presence can age visibly in Works on without refreshing the Account.
-            expect(fixture.paths.slice(pathsBeforeIdle)).toEqual([]);
-            expect(fixture.machineRpcs - rpcsBeforeIdle).toBe(0);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+        const detail = screen.findHostByTestId('qualified-account-detail');
+        const pathsBeforeIdle = fixture.paths.length;
+        const rpcsBeforeIdle = fixture.machineRpcs;
+        for (let minute = 1; minute <= 3; minute += 1) {
+            await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+            expect(screen.findHostByTestId('qualified-account-detail')).toBe(detail);
         }
+        // Machine presence can age visibly in Works on without refreshing the Account.
+        expect(fixture.paths.slice(pathsBeforeIdle)).toEqual([]);
+        expect(fixture.machineRpcs - rpcsBeforeIdle).toBe(0);
     } finally {
         await screen.unmount();
         vi.useRealTimers();
     }
+}));
+
+it.each([['owner', 'plain'], ['owner', 'e2ee'], ['team-member', 'plain']] as const)(
+    'reads or clears Gateway credits without a Machine for %s on a %s Account', (requester, accountMode) => withPortableSheetBrowser(async () => {
+    const providerRpc = createProviderSettingsHarness();
+    installBundledProviderDeclarationsRpcBoundary(providerRpc);
+    const fixture = await restorePortableFixture(vercel, false, undefined, false,
+        undefined, undefined, undefined, undefined, undefined, providerRpc, false, 200, requester, accountMode);
+    const account = { service: vercel, accountId: 'credits-vercel' };
+    const credentialRevision = 'csr_0123456789ABCDEFGHJKMNPQRS';
+    const configurationRevision = 'configured-vercel';
+    const profile = QualifiedConnectedAccountProfileV4Schema.parse({
+        ref: account, authenticationModeId: 'oauth', kind: 'oauth', revisionSemantics: 'revisioned', status: 'connected',
+        credentialRevision, configurationReady: true, configurationRevision,
+    });
+    const storage = accountMode === 'e2ee' ? createE2eeAccountScopedStorageFixture(fixture.credentials) : null;
+    const seal = (kind: 'credential' | 'configuration', payload: unknown) => {
+        const content = { kind, payload, randomBytes: (size: number) => new Uint8Array(size) };
+        return storage
+            ? sealQualifiedConnectedAccountContentEnvelope({ ...content, accountMode: 'e2ee', material: storage.material, writePolicy: storage.writePolicy })
+            : sealQualifiedConnectedAccountContentEnvelope({ ...content, accountMode: 'plain' });
+    };
+    // Both requesters address the identical ref. Only the owner holds it in their personal Home storage.
+    await publishPortableProfile(fixture.serverId, [profile], fixture.accountId);
+    const ownerAuthorization = `Bearer ${createAccountTokenForTests('owner')}`;
+    const credentialRequests: string[] = [];
+    const credential = QualifiedConnectedAccountCredentialSnapshotV4Schema.parse({
+        ref: account, authenticationModeId: 'oauth', revisionSemantics: 'revisioned', credentialRevision, configurationRevision,
+        metadata: { kind: 'oauth', scopes: [] }, health: { v: 1, status: 'connected', reconnectRequired: false },
+        content: seal('credential', { v: 1, values: { token: 'fixture-vercel-oauth', expiresAtMs: String(Date.now() + 60_000) }, secretRefs: {} }),
+    });
+    const notFound = { status: 404, body: { error: 'connect_credential_not_found' } };
+    let credentialAvailable = true;
+    homes.answer(fixture.serverId, 'GET /v4/connect/qualified/credential', { select: (_input, request) => {
+        const authorization = new Headers(request.init?.headers).get('authorization') ?? '';
+        credentialRequests.push(authorization);
+        return authorization === ownerAuthorization && credentialAvailable ? { body: credential } : notFound;
+    } });
+    homes.answer(fixture.serverId, 'GET /v4/connect/qualified/configuration', { select: (_input, request) =>
+        new Headers(request.init?.headers).get('authorization') === ownerAuthorization ? { body: {
+            target: { kind: 'account', ref: account }, authenticationModeId: 'oauth', revisionSemantics: 'revisioned',
+            credentialRevision, configurationRevision,
+            configurationContent: seal('configuration', { values: { teamId: 'team_fixture' }, secretRefs: {} }),
+        } } : notFound,
+    });
+    route.params = { ...vercel, accountId: account.accountId };
+    const screen = await renderScreen(<InjectedAuthProvider credentials={fixture.credentials}>
+        <AppShellPluginUiProjectionProvider><ConnectedAccountServiceView /></AppShellPluginUiProjectionProvider>
+    </InjectedAuthProvider>);
+    try {
+        await vi.waitFor(() => expect(screen.findHostByTestId('connected-account-provider-usage')).not.toBeNull());
+        expect(fixture.vendorRequests).toEqual([]);
+        await screen.pressByTestIdAsync('connected-account-provider-usage');
+        if (requester === 'owner') {
+            await vi.waitFor(() => expect(screen.findHostByTestId('provider-connection-usage:meter:balance')).not.toBeNull());
+            expect(screen.getTextContent()).toContain('12.34');
+            expect(fixture.vendorRequests).toEqual(['https://ai-gateway.vercel.sh/v1/credits?teamId=team_fixture']);
+            credentialAvailable = false;
+            await screen.pressByTestIdAsync('provider-connection-usage:refresh');
+        }
+        await vi.waitFor(() => expect(screen.findHostByTestId('provider-connection-usage:error:credits')).not.toBeNull());
+        expect(screen.findHostByTestId('provider-connection-usage:meter:balance')).toBeNull();
+        expect(fixture.vendorRequests).toHaveLength(requester === 'owner' ? 1 : 0);
+        expect(screen.getTextContent()).toContain(t('connectedServices.errors.profileNotFound'));
+        expect(new Set(credentialRequests)).toEqual(new Set([`Bearer ${fixture.credentials.token}`]));
+        expect(fixture.machineRpcs).toBe(0);
+    } finally { await screen.unmount(); }
+}));
+
+it('explains why Kilo credits need a Machine in a browser', () => withPortableSheetBrowser(async () => {
+    const { providerConnectionUsageAuthority } = await import('@/providers/hooks/useProviderConnectionUsage');
+    const { ProviderConnectionUsageSection } = await import('@/components/settings/providers/ProviderConnectionUsageSection');
+    const { ProviderConnectionsCatalogV1Schema, DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1 } =
+        await import('@happier-dev/protocol/providers/connections/connectionRowsV1');
+    const { ProviderContributionV1Schema } = await import('@happier-dev/protocol/providers/contributions');
+    const { KILO_GATEWAY_PROVIDER_CONTRIBUTION } = await import('../../../../../../../packages/plugins/kilo/src/provider/contribution');
+    const { accountParsers } = await import('../../../../../../../packages/plugins/kilo/src/accountProviderParsers');
+    const fixture = await restorePortableFixture(vercel, false);
+    const contributionKey = 'happier.agent.kilo/kilo-gateway';
+    const definition = ProviderContributionV1Schema.parse({ ...KILO_GATEWAY_PROVIDER_CONTRIBUTION, accountParsers });
+    const [connection] = ProviderConnectionsCatalogV1Schema.parse({ ...DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1,
+        connections: [{ v: 1, id: 'pc_kilo', source: { kind: 'contribution', contributionKey }, role: 'named', displayName: 'Kilo',
+            displayNameMode: 'custom', revision: 1, createdAt: 1, updatedAt: 1 }],
+    }).connections;
+    const sources = definition.usageSources ?? [];
+    const input = { sources, connection, declaration: { contributionKey, definition, provenance: 'first_party' as const } };
+    const authority = providerConnectionUsageAuthority({ ...input, machineId: null });
+    const screen = await renderScreen(<InjectedAuthProvider credentials={fixture.credentials}>
+        <ProviderConnectionUsageSection {...authority} connectionId={connection!.id} sources={sources}
+            providerName={definition.name} serverId={fixture.serverId} scope={{ serverId: fixture.serverId, accountId: fixture.accountId }}
+            active onChooseBillingKey={null} onChooseApiKey={null} />
+    </InjectedAuthProvider>);
+    try {
+        expect(screen.findHostByTestId('provider-connection-usage:browser-machine-required')).not.toBeNull();
+        const [credits] = sources;
+        if (!credits) throw new Error('Expected the Kilo credits source');
+        expect(providerConnectionUsageAuthority({ ...input, machineId: null,
+            sources: [{ ...credits, requiresMachineInBrowser: undefined }] }).browserMachineRequired).toBe(false);
+        expect(providerConnectionUsageAuthority({ ...input, machineId: 'machine-a' }).machineId).toBe('machine-a');
+        platform.os = 'ios';
+        expect(providerConnectionUsageAuthority({ ...input, machineId: 'machine-a' }).machineId).toBeNull();
+    } finally { await screen.unmount(); }
 }));
 
 it('verifies Replace before rotating the held Vercel token and clearing needs sign-in', () => withPortableSheetBrowser(async () => {

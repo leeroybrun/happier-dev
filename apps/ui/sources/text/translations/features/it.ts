@@ -15966,6 +15966,7 @@ const it: ProviderCollectionCopy = {
             amountNoAllowance: 'Nessuna quota disponibile',
             notChecked: 'Non ancora controllato. Aggiorna per vedere i dati più recenti.',
             needsMachine: 'Scegli una macchina per controllare l’utilizzo.',
+            browserMachineRequired: 'Questo provider richiede un computer per controllare l’utilizzo dal browser.',
             unsupported: 'Questa connessione non riporta l’utilizzo.',
             refreshFailed: 'Impossibile aggiornare l’utilizzo',
             keyFailed: 'Impossibile aggiornare i dati di questa chiave',

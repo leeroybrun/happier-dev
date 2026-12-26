@@ -25,7 +25,8 @@ type SourceUsage = ReturnType<typeof useProviderConnectionUsageForSource>;
  * Never repeated per model.
  */
 export const SessionModelSourceUsage = React.memo(function SessionModelSourceUsage(props: Readonly<{
-    usage: Pick<SourceUsage, 'supported' | 'presentation' | 'refreshing' | 'failed' | 'pendingApproval'>;
+    usage: Pick<SourceUsage, 'supported' | 'presentation' | 'refreshing' | 'failed' | 'pendingApproval'>
+        & Partial<Pick<SourceUsage, 'browserMachineRequired'>>;
     onOpenApproval: (() => void) | null;
     onOpenConnection: () => void;
     comparisonLabel?: string;
@@ -43,6 +44,10 @@ export const SessionModelSourceUsage = React.memo(function SessionModelSourceUsa
         <View testID={testID} style={styles.root}>
             {props.comparisonLabel ? <Text style={styles.sourceName}>{props.comparisonLabel}</Text> : null}
             <View testID={`${testID}:line`} style={styles.line}>
+                {usage.browserMachineRequired ? (
+                    <SurfaceStateCard size="line" kind="unavailable"
+                        title={t('settingsProvidersCollection.usage.browserMachineRequired')} />
+                ) : null}
                 {!meter && failure ? (
                     // Nothing else to say about the source: the failure leads the line, and Details stays beside it.
                     <View style={styles.failureInLine}>

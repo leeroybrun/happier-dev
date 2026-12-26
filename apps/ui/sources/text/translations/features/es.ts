@@ -15853,6 +15853,7 @@ const es: ProviderCollectionCopy = {
             amountNoAllowance: 'Sin asignación',
             notChecked: 'Aún no se ha comprobado. Actualiza para ver las cifras más recientes.',
             needsMachine: 'Elige una máquina para comprobar el uso.',
+            browserMachineRequired: 'Este proveedor necesita una máquina para consultar el uso desde el navegador.',
             unsupported: 'Esta conexión no informa del uso.',
             refreshFailed: 'No se pudo actualizar el uso',
             keyFailed: 'No se pudieron actualizar las cifras de esta clave',

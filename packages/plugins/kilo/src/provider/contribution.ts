@@ -51,6 +51,8 @@ export const KILO_GATEWAY_PROVIDER_CONTRIBUTION = {
   },
   usageSources: [{
     id: 'account-credits', endpointTemplateId: 'kilo-gateway-chat', path: '/api/profile/balance', parser: KILO_BALANCE_PARSER_ID,
+    // The billing endpoint omits CORS allow headers on the authenticated GET preflight.
+    requiresMachineInBrowser: true,
     billingCredential: {
       slotId: 'billingKey', title: { key: 'bundledPlugins.kilo.text.kiloBillingKey', fallback: 'Kilo billing key' }, keyUrl: 'https://kilo.ai/docs/gateway/authentication',
       origin: 'https://api.kilo.ai', forwardPublicHeaders: ['x-kilocode-organizationid'],

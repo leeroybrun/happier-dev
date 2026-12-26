@@ -52,7 +52,7 @@ export async function saveReturnedProviderMachineGrantV1(request: ProviderAction
   return saved.ok ? { ok: true, result: enabled } : saved;
 }
 
-function rpcErrorContext(request: RpcRequest) {
+function rpcErrorContext(request: RpcRequest, machineId: string) {
   let connectionId: string | undefined;
   switch (request.actionId) {
     case 'providers.binding.status':
@@ -77,7 +77,7 @@ function rpcErrorContext(request: RpcRequest) {
       connectionId = 'connectionId' in request.input ? request.input.connectionId : undefined;
   }
   const input = readRecord(request.input);
-  return { machineId: request.input.machineId,
+  return { machineId,
     ...(connectionId ? { connectionId } : {}),
     ...(typeof input.sourceProfileId === 'string' ? { sourceProfileId: input.sourceProfileId } : {}),
   };
@@ -212,11 +212,13 @@ export function createProviderActionExecuteV1(host: Readonly<{
       }
       request = { actionId: request.actionId, input: prepared.data };
     }
+    const machineId = 'machineId' in request.input ? request.input.machineId : undefined;
+    if (!machineId) return { ok: false, errorCode: 'provider_machine_required', error: 'provider_machine_required' };
     const { method, mutation } = resolveProviderActionRpcRouteV1(request.actionId);
     const schema = request.actionId === 'providers.binding.status'
       ? DaemonProviderBindingStatusResponseV1Schema : PROVIDER_ACTION_OUTPUT_SCHEMAS_V1[request.actionId];
     const input = readRecord(request.input);
-    const errorContext = rpcErrorContext(request);
+    const errorContext = rpcErrorContext(request, machineId);
     // The owner's yes to a new address also covers this Machine's consent, where it is on now; only its own enable renews that.
     const approvedWhereOn = request.actionId === 'providers.connections.endpoint.set' && request.input.machineId
       && context.approvedActionReplay?.approvedProviderAddress ? { machineId: request.input.machineId, connectionId: request.input.connectionId } : null;
@@ -234,8 +236,7 @@ export function createProviderActionExecuteV1(host: Readonly<{
     }
     let result: unknown;
     try {
-      if (!request.input.machineId) return { ok: false, errorCode: 'provider_machine_required', error: 'provider_machine_required' };
-      result = await host.rpc({ machineId: request.input.machineId, method, request, context,
+      result = await host.rpc({ machineId, method, request, context,
         // The projection owns its end-to-end Provider budget and source-scoped
         // refusals. A shorter acknowledgement timer would discard those results.
         ...(method === RPC_METHODS.DAEMON_PROVIDERS_MODEL_PROJECTION ? { operationTimeoutMs: null } : {}),
@@ -254,9 +255,9 @@ export function createProviderActionExecuteV1(host: Readonly<{
       const typed = ProviderErrorV1Schema.safeParse(caught);
       const refusal = parseActionExecuteFailure(caught);
       // Nothing was sent. The start brings the connection along, so the person still sees and chooses its saved models for that Machine.
-      if (refusal?.failureCause && host.account && request.input.machineId && isActionRefusedWithoutRequesterSignInV1(refusal) && !context.externalActionExecutionAuthorization
+      if (refusal?.failureCause && host.account && isActionRefusedWithoutRequesterSignInV1(refusal) && !context.externalActionExecutionAuthorization
         && resolveProviderActionOwnershipV1(request).answeredWithoutMachine && (!mutation || host.enablesWithoutMachine)) {
-        return host.account(request, context, { machineId: request.input.machineId, cause: refusal.failureCause });
+        return host.account(request, context, { machineId, cause: refusal.failureCause });
       }
       if (refusal && !isActionOutcomeUnknownErrorCodeV1(refusal.errorCode) && refusal.errorCode !== 'invalid_action_output') return refusal;
       const rpcCode = readRpcErrorCode(caught);

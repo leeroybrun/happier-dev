@@ -15851,6 +15851,7 @@ const zhHans: ProviderCollectionCopy = {
             amountNoAllowance: '无额度',
             notChecked: '尚未检查。刷新即可查看最新数据。',
             needsMachine: '选择一台机器以检查用量。',
+            browserMachineRequired: '在浏览器中查看此提供商的用量需要一台计算机。',
             unsupported: '此连接不报告用量。',
             refreshFailed: '无法刷新用量',
             keyFailed: '无法刷新此密钥的数据',

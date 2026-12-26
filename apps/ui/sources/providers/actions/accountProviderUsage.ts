@@ -1,4 +1,6 @@
 import { DEFAULT_CONNECTED_SERVICE_QUOTA_FRESHNESS_MS } from '@happier-dev/protocol/connect/account-usage-primitives';
+import { QualifiedConnectedAccountMaterialError } from '@happier-dev/cli-common/connectedAccounts/materialError';
+import { projectActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { ProviderUsageParseResultV1Schema } from '@happier-dev/protocol/providers/contributions/v1';
 import { parseProviderContributionIdentityV1 } from '@happier-dev/protocol/providers/contribution-identity';
 import { collectProviderCatalogPages, mergeSupplementalProviderCatalog, parseProviderCatalogResponse,
@@ -17,6 +19,7 @@ import { createPluginSurfaceAccountNetworkServices } from '@/components/plugins/
 import { readPluginAccountAvailability } from '@/sync/domains/plugins/availability/projection';
 import { resolvePluginUiClientExecutablePlatform } from '@/sync/domains/plugins/ui/projection';
 import type { LazyActionAccountContext } from '@/sync/ops/actions/actionAccountContext';
+import { createUiConnectedAccountAuthenticationHost } from '@/sync/ops/connectedAccounts/connectedAccountAuthenticationHost';
 import { mergeAbortSignals, throwIfAborted } from '@/utils/runtime/abortSignals';
 import { isAbortError } from '@/sync/http/abortError';
 
@@ -29,6 +32,7 @@ export function createUiAccountProviderUsage(account: LazyActionAccountContext) 
         parsers: Parsers;
         readJson: ReadJson;
         verifyProjection(value: unknown): void;
+        credentialRevision?: string;
     }>) => Promise<T>): Promise<T> {
         const fail = (code: ProviderErrorCodeV1, retryAfterMs?: number): never => {
             throw createProviderErrorV1(code, { connectionId: request.connectionId,
@@ -58,12 +62,45 @@ export function createUiAccountProviderUsage(account: LazyActionAccountContext) 
         try {
             const headers = new Headers(request.publicHeaders);
             let credentials;
+            let credentialRevision: string | undefined;
             try {
                 credentials = await Promise.all(request.credentials.map(async ({ savedSecretId, destination }) =>
                     renderProviderCredentialDestinationV1(await network.secrets.readSavedSecret(savedSecretId), destination)));
             } catch (error) {
                 throwIfAborted(signal);
                 throw createProviderErrorV1('provider_secret_unavailable', { connectionId: request.connectionId }, error);
+            }
+            if (request.connectedAccount) {
+                const { account: ref, materialization, acceptedCredentialKinds } = request.connectedAccount;
+                let material;
+                try {
+                    material = await createUiConnectedAccountAuthenticationHost(account, signal).materialize({
+                        account: ref, request: materialization, acceptedCredentialKinds, signal,
+                        registerRawForRedaction: network.registerRawForRedaction,
+                        credentialRevisionBasis: { expectedCredentialRevision: null,
+                            captureCredentialRevision: revision => { credentialRevision = revision; } },
+                    });
+                } catch (error) {
+                    throwIfAborted(signal);
+                    if (error instanceof QualifiedConnectedAccountMaterialError && error.code === 'credential_snapshot_unavailable') {
+                        throw createProviderErrorV1('provider_materialization_failed', {
+                            connectionId: request.connectionId,
+                            failureCause: projectActionFailureCauseV1(error, 'providers.usage.refresh', { allowUnknownErrorCode: true }),
+                        });
+                    }
+                    return fail('provider_credential_transport_unavailable');
+                }
+                if (material.kind !== 'httpHeaders') return fail('provider_credential_transport_unavailable');
+                for (const name of materialization.headerNames) {
+                    const value = material.headers[name];
+                    if (!value) return fail('provider_credential_transport_unavailable');
+                    credentials.push({ kind: 'httpHeader', name, value });
+                }
+                for (const name of materialization.queryParameterNames ?? []) {
+                    const value = material.facts?.[name];
+                    if (typeof value !== 'string' || value.length === 0) return fail('provider_credential_transport_unavailable');
+                    credentials.push({ kind: 'queryParam', name, value });
+                }
             }
             for (const credential of credentials) {
                 if (credential.kind === 'httpHeader') headers.set(credential.name, credential.value);
@@ -97,7 +134,7 @@ export function createUiAccountProviderUsage(account: LazyActionAccountContext) 
                     return { input, compatibilityDiagnostic: metadata.compatibilityDiagnostic };
                 } catch { return fail('provider_probe_response_invalid'); }
             };
-            return await run({ parsers, readJson, verifyProjection(value) {
+            return await run({ parsers, readJson, credentialRevision, verifyProjection(value) {
                 const projected = JSON.stringify(value);
                 if (network.redactDiagnosticText(projected) !== projected
                     || containsProviderRegisteredSensitiveValue(projected, Object.values(request.publicHeaders).filter(Boolean))) {
@@ -119,7 +156,7 @@ export function createUiAccountProviderUsage(account: LazyActionAccountContext) 
         staleAfterMs: DEFAULT_CONNECTED_SERVICE_QUOTA_FRESHNESS_MS,
         async read(request: AccountProviderUsageReadV1): Promise<ProviderUsageObservationV1> {
             try {
-                return await read(request, async ({ parsers, readJson, verifyProjection }) => {
+                return await read(request, async ({ parsers, readJson, verifyProjection, credentialRevision }) => {
                     const { source, contributionKey } = request;
                     const parse = parsers?.usageParsers?.[source.parser];
                     if (!parse) throw createProviderErrorV1('provider_contribution_unavailable', { connectionId: request.connectionId });
@@ -128,7 +165,9 @@ export function createUiAccountProviderUsage(account: LazyActionAccountContext) 
                     verifyProjection(result);
                     return { status: 'observed', subject: { contributionKey, connectionId: request.connectionId,
                         sourceId: source.id, endpointUrl: request.endpointUrl,
-                        credentialIds: request.credentials.map(credential => credential.savedSecretId) }, meters: result.meters };
+                        credentialIds: request.credentials.map(credential => credential.savedSecretId),
+                        ...(request.connectedAccount ? { account: request.connectedAccount.account, credentialRevision } : {}),
+                    }, meters: result.meters };
                 });
             } catch (error) { return { status: 'error', error: typedOrInvalid(error, request) }; }
         },
