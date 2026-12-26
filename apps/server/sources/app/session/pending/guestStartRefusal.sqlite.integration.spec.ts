@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Socket } from 'socket.io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MACHINE_PLAIN_DATA_KEY_MARKER, encodePlainMachineStoredContent } from '@happier-dev/protocol/machines/machineStoredContent';
+import { SessionPendingRequesterBootstrapResponseV1Schema } from '@happier-dev/protocol/sessions/messages/sessionPendingMachineAdmissionV1';
 import { createSessionMachineAccessKeyInTx } from '@/app/accessKeys/sessionMachineAccessKeyMutations';
 import { machineUpdateHandler } from '@/app/api/socket/machineUpdateHandler';
 import { VERIFIED_MACHINE_INSTALLATION_ID_SOCKET_DATA_KEY } from '@/app/api/socket/machineSocketInstallationProof';
@@ -11,6 +12,7 @@ import { db } from '@/storage/db';
 import { inTx } from '@/storage/inTx';
 import { createLightSqliteHarness, type LightSqliteHarness } from '@/testkit/lightSqliteHarness';
 import { setEligibleMachineAccessGrantInTx } from '@/testkit/machineAccessGrant.testkit';
+import { mapPendingActivationFailureDetails } from './pendingActivationAuthorization';
 import { enqueuePendingMessage } from './pendingMessageService';
 
 describe('a computer says that it cannot start a guest Session', () => {
@@ -78,25 +80,16 @@ describe('a computer says that it cannot start a guest Session', () => {
         return { start: session.pendingActivationStatus, message: message.status, delivery: message.deliveryState, reason: message.deliveryBlockedReason };
     }
     const stillWaiting = { start: 'waiting', message: 'queued', delivery: null, reason: null };
-    const said = { start: 'failed', message: 'queued', delivery: 'blocked', reason: 'session_input_target_unavailable' };
-
-    it('names the waiting start and tells the person, for this message and the next one', async () => {
+    it('only accepts the current waiting start for a stopped Session', async () => {
         const [owner, guest] = [await account(), await account()];
         const place = await computer(owner.id, guest.id);
         const sessionId = await stoppedSession(guest.id, place);
         const first = await send(guest.id, sessionId, place.id);
         const list = await ask(owner.id, place, waiting);
         expect(list).toEqual({ v: 1, ok: true, waitingStarts: [{ ...first, accountId: guest.id }] });
-        expect(await ask(owner.id, place, refuse(first))).toEqual({ v: 1, ok: true });
-        expect(await state(first)).toEqual(said);
-        expect(await ask(owner.id, place, waiting)).toEqual({ v: 1, ok: true, waitingStarts: [] });
-        const second = await send(guest.id, sessionId, place.id);
-        // An old report repeated later never ends the newer start.
-        expect(await ask(owner.id, place, refuse(first))).toEqual(refused);
-        expect(await ask(owner.id, place, refuse({ ...second, requestedAt: first.requestedAt }))).toEqual(refused);
-        expect(await state(second)).toEqual(stillWaiting);
-        expect(await ask(owner.id, place, refuse(second))).toEqual({ v: 1, ok: true });
-        expect(await state(second)).toEqual(said);
+        expect(await ask(owner.id, place, refuse({ ...first, requestId: randomUUID() }))).toEqual(refused);
+        expect(await ask(owner.id, place, refuse({ ...first, requestedAt: first.requestedAt - 1 }))).toEqual(refused);
+        expect(await state(first)).toEqual(stillWaiting);
     });
 
     it('neither names nor ends a start that is not meant for exactly this computer', async () => {
@@ -109,6 +102,40 @@ describe('a computer says that it cannot start a guest Session', () => {
         }
         expect(await ask(owner.id, other, refuse({ ...start, machineId: place.id }))).toEqual(refused);
         expect(await state(start)).toEqual(stillWaiting);
+    });
+
+    it.each(['restricted', 'full'] as const)('reports missing local start with %s access without affecting another Session', async accessClass => {
+        const [owner, guest] = [await account(), await account()];
+        const place = await computer(owner.id, guest.id);
+        const sessionId = await stoppedSession(guest.id, place);
+        const otherSessionId = await stoppedSession(guest.id, place);
+        expect(await inTx(tx => setEligibleMachineAccessGrantInTx(tx, { actorAccountId: owner.id, machineId: place.id,
+            principal: { kind: 'account', accountId: guest.id }, level: 'view', accessClass }))).toMatchObject({ kind: 'saved' });
+        const first = await send(guest.id, sessionId, place.id);
+        const second = await send(guest.id, sessionId, place.id);
+        const other = await send(guest.id, otherSessionId, place.id);
+        const reported = SessionPendingRequesterBootstrapResponseV1Schema.parse(await ask(owner.id, place, waiting));
+        const current = 'waitingStarts' in reported && reported.waitingStarts.find(start => start.sessionId === sessionId);
+        if (!current) throw new Error('Expected the waiting start for the stopped Session');
+        const { requestId, requestedAt } = current;
+        expect(await ask(owner.id, place, refuse({ requestId, requestedAt, sessionId: otherSessionId }))).toEqual(refused);
+        expect(await state(other)).toEqual(stillWaiting);
+        const reportedMissing = await ask(owner.id, place, refuse({ requestId, requestedAt, sessionId }));
+        if (accessClass === 'full') {
+            expect(await state(first)).toEqual(stillWaiting);
+            expect(await state(second)).toEqual(stillWaiting);
+            return;
+        }
+        expect(await state(current)).toEqual({ start: 'failed', message: 'queued', delivery: 'blocked', reason: 'session_input_target_unavailable' });
+        expect(reportedMissing).toEqual({ v: 1, ok: true });
+        const projection = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+        expect(mapPendingActivationFailureDetails(projection)).toEqual({ reason: 'identity-unavailable' });
+        const retained = await db.sessionPendingMessage.findUniqueOrThrow({ where: { sessionId_localId: { sessionId, localId: requestId } } });
+        expect(retained.content).toEqual({ t: 'plain', v: { role: 'user', content: { type: 'text', text: 'private-prompt' } } });
+        await db.session.update({ where: { id: sessionId }, data: { active: true, publisherGeneration: { increment: 1 } } });
+        const retry = await send(guest.id, sessionId, place.id);
+        expect(await ask(owner.id, place, refuse(current))).toEqual(refused);
+        expect(await state(retry)).toMatchObject({ message: 'queued', delivery: null, reason: null });
     });
 
     it('leaves a first start that is still on its way, and a moved Session that has not started here yet, alone', async () => {

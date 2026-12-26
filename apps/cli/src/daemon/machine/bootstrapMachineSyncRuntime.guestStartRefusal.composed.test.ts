@@ -9,7 +9,7 @@ import { readOrCreateInstallationIdentitySync } from '@/daemon/identity/store';
 import { removeSessionMarker, writeSessionMarker } from '@/daemon/sessionRegistry';
 import type { RequesterSessionCredentialBindingsResult } from '@/daemon/sessionEncryption/requesterSessionCredentials';
 import { legacyPidSessionTrackingKey } from '@/daemon/sessions/sessionTrackingKey';
-import { createSpawnRequestCoalescer, type SessionLaunchActivity } from '@/daemon/spawn/spawnRequestCoalescer';
+import { computeDaemonSpawnRequestKey, createSpawnRequestCoalescer, type SessionLaunchActivity } from '@/daemon/spawn/spawnRequestCoalescer';
 import { createCliRegistryHostV1 } from '@/registries/createCliRegistryHost';
 import { createApiMachineTransportFixture } from '@/testkit/apiMachineTransport';
 import { createAccountEncryptionCurrentnessFixture, createSessionListResponseFixture, createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
@@ -260,6 +260,24 @@ describe('a computer that keeps no start of a guest Session says so to the Home'
       await Promise.all([sending, hinted]);
       expect(f.refused).toEqual(refusals);
     });
+
+  it('waits for an existing Session launch before reporting that nothing is kept', async () => {
+    const launches = createSpawnRequestCoalescer();
+    let signedIn = false;
+    const f = await computer({ launches, custody: () => ({ status: 'ready', bindings: signedIn ? [{ sessionId, attribution: {
+      serverId: configuration.activeServerId, accountId: 'guest', machineId, installationId: 'installation' } }] : [] }) });
+    let finish!: () => void;
+    const launch = launches.run(computeDaemonSpawnRequestKey({ directory: root, existingSessionId: sessionId }), async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      signedIn = true;
+      return { type: 'success', sessionId };
+    });
+    const hinted = f.hint();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    finish();
+    await Promise.all([launch, hinted]);
+    expect(f.refused).toEqual([]);
+  });
 
   it('says nothing while the runner of a Session is ending', async () => {
     const trackingKey = await keepStart();

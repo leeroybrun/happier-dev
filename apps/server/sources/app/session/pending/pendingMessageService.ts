@@ -149,6 +149,7 @@ import {
     readWaitingGuestStartsInTx,
     type ProvenMachineInstallation,
 } from "@/app/session/pending/pendingActivationAuthorization";
+import { hasFullGuestSignInAccessInTx } from '@/app/session/secretGrants/requesterSignInGrant';
 import { emitPendingChanged, type PendingResetStartWakeTarget } from "@/app/session/pending/publishPendingMutation";
 import { readSessionMachineBindingStateInTx } from '@/app/accessKeys/sessionMachineAccessKeyMutations';
 import { assertManagedWakeOriginCurrentInTx } from '@/app/machines/managed/managedWake';
@@ -4469,6 +4470,10 @@ export async function markPendingActivationFailed(params: Readonly<{
             } else if (params.guestStartComputer) {
                 const [start] = await readWaitingGuestStartsInTx(tx, params.guestStartComputer, [params.sessionId]);
                 if (start?.requestId !== params.requestId || start.requestedAt !== params.requestedAt) {
+                    return { ok: false, error: "session-not-found" } as const;
+                }
+                // Full access can renew the requester's sign-in after the computer checks what it kept.
+                if (await hasFullGuestSignInAccessInTx(tx, { machineId: params.guestStartComputer.machineId, accountId: start.accountId })) {
                     return { ok: false, error: "session-not-found" } as const;
                 }
             } else {

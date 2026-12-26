@@ -2248,6 +2248,7 @@ export async function bootstrapMachineSyncRuntime(
         readCredentialBindings: params.readRequesterSessionCredentialBindings,
         listHandOvers: sessionId => connectedApiMachine.listPendingRequesterSessionBootstraps(sessionId),
         settleMessageSends: params.sessionLaunchActivity?.settleMessageSends,
+        settleExistingSessionLaunch: params.sessionLaunchActivity?.settleExistingSessionLaunch,
         refuse: input => connectedApiMachine.refuseGuestStart(input) }, start);
       const refuseWaitingGuestStarts = async (): Promise<void> => {
         for (const start of await connectedApiMachine.listWaitingGuestStarts()) await refuseGuestStart(start);
