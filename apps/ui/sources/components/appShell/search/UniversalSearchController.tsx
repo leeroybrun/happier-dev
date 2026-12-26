@@ -74,6 +74,7 @@ import {
 import {
     captureMemorySearchSessionReadAuthority,
     readMemorySearchSessionForServerScope,
+    type MemorySearchSessionRead,
 } from '@/sync/domains/memory/hydrateMemorySearchSessionTargets';
 import { searchWorkspaceFiles, workspaceFileSearchCache } from '@/sync/domains/workspaces/files/workspaceFileSearch';
 import { searchWorkspaceFileContents } from '@/sync/domains/workspaces/files/workspaceFileContentSearch';
@@ -1419,7 +1420,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         serverId: string;
         accountId: string;
         sessionId: string;
-    }>): Promise<Readonly<{ ok: boolean; visibleThroughSeq?: number }>> => {
+    }>): Promise<MemorySearchSessionRead> => {
         const binding = credentialBindings.get(
             resolveServerProfileScopeIdForIdentifier(target.serverId),
         ) ?? null;
@@ -1451,7 +1452,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
                 authority,
                 signal: controller.signal,
             });
-            return read.ok && !controller.signal.aborted && binding.isCurrent()
+            return !controller.signal.aborted && binding.isCurrent()
                 ? read
                 : { ok: false };
         } catch {
@@ -1551,8 +1552,12 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
                 return false;
             },
             presentFailure: (failure) => {
-                if (!failure) {
-                    Modal.alert(t('common.error'), t('errors.searchFailed'));
+                if (!failure || 'errorCode' in failure) {
+                    if (failure?.errorCode === 'not_found') {
+                        Modal.alert(t('errors.sessionDeleted'), t('errors.sessionDeletedDescription'));
+                    } else {
+                        Modal.alert(t('common.error'), t('errors.searchFailed'));
+                    }
                     return;
                 }
                 const details = 'details' in failure ? failure.details : undefined;

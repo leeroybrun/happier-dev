@@ -1,5 +1,6 @@
 import { subscribeCommittedAppShellPluginUiExecutionOriginCandidates } from '@/components/appShell/plugins/committedPluginUiProjection';
 import type { PluginSearchActivationOutcome } from './pluginSearchProviderSections';
+import type { SearchPreparationFailure } from './prepareUniversalSearchResult';
 
 type SearchActivationFailure = Extract<PluginSearchActivationOutcome, { ok: false }>;
 
@@ -13,7 +14,7 @@ type SearchActivationFailure = Extract<PluginSearchActivationOutcome, { ok: fals
 export async function runUniversalSearchActivation(input: Readonly<{
     /** Query, close and workspace changes cancel preparation before custody passes to the destination. */
     isCurrent?(): boolean;
-    prepare?(): boolean | Promise<boolean>;
+    prepare?(): boolean | Promise<boolean | SearchPreparationFailure>;
     dismiss(): void;
     /** Null is a declined navigation, not a failed search. */
     activate(): Promise<boolean | null | SearchActivationFailure>;
@@ -21,14 +22,14 @@ export async function runUniversalSearchActivation(input: Readonly<{
     machineClientPluginId?: string;
     /** Contributed commands borrow their current presentation across dismissal. */
     openWithDismissal?(dismiss: () => void): Promise<void>;
-    presentFailure(failure?: SearchActivationFailure): void;
+    presentFailure(failure?: SearchPreparationFailure | SearchActivationFailure): void;
 }>): Promise<void> {
     if (input.isCurrent?.() === false) return;
     try {
         const prepared = input.prepare ? await input.prepare() : true;
         if (input.isCurrent?.() === false) return;
-        if (!prepared) {
-            input.presentFailure();
+        if (prepared !== true) {
+            input.presentFailure(prepared || undefined);
             return;
         }
     } catch {

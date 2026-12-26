@@ -1,3 +1,4 @@
+import type { MemorySearchSessionRead } from '@/sync/domains/memory/hydrateMemorySearchSessionTargets';
 import type { UniversalSearchTarget } from './universalSearchResult';
 
 export type ExactUniversalSearchSessionTarget = Readonly<{
@@ -7,10 +8,7 @@ export type ExactUniversalSearchSessionTarget = Readonly<{
     seq?: number;
 }>;
 
-export type ExactUniversalSearchSessionRead = Readonly<{
-    ok: boolean;
-    visibleThroughSeq?: number;
-}>;
+export type SearchPreparationFailure = Readonly<Required<Pick<MemorySearchSessionRead, 'errorCode'>>>;
 
 /**
  * Consequential target preparation happens before the host dismisses. Scope
@@ -23,9 +21,9 @@ export async function prepareUniversalSearchResult(
     target: UniversalSearchTarget,
     owners: Readonly<{
         isTargetCurrent(target: UniversalSearchTarget): boolean;
-        readExactSession(target: ExactUniversalSearchSessionTarget): Promise<ExactUniversalSearchSessionRead>;
+        readExactSession(target: ExactUniversalSearchSessionTarget): Promise<MemorySearchSessionRead>;
     }>,
-): Promise<boolean> {
+): Promise<boolean | SearchPreparationFailure> {
     if (!owners.isTargetCurrent(target)) return false;
     if (target.kind !== 'session') return true;
     const read = await owners.readExactSession({
@@ -34,7 +32,7 @@ export async function prepareUniversalSearchResult(
         sessionId: target.sessionId,
         ...(target.seq !== undefined ? { seq: target.seq } : {}),
     });
-    if (!read.ok) return false;
+    if (!read.ok) return read.errorCode ? { errorCode: read.errorCode } : false;
     return target.seq === undefined
         || (typeof read.visibleThroughSeq === 'number' && target.seq <= read.visibleThroughSeq);
 }

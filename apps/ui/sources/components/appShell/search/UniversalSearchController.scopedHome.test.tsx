@@ -129,6 +129,7 @@ const fixture = {
     inventorySignals: [] as AbortSignal[],
     /** Session ids read one by one (the single-read route), in arrival order. */
     sessionReads: [] as string[],
+    deletedSessionId: null as string | null,
 };
 let mountedSearch: Awaited<ReturnType<typeof renderScreenWithTestkit>> | undefined;
 let SelectionList: typeof import('@/components/ui/selectionList')['SelectionList'];
@@ -237,6 +238,9 @@ async function prepareControllerFixture() {
             // A single read returns the same Session the listing did, not a generic stand-in.
             const id = decodeURIComponent(url.pathname.slice('/v2/sessions/'.length));
             fixture.sessionReads.push(id);
+            if (serverId === HOME_B && id === fixture.deletedSessionId) {
+                return Response.json({ error: 'Session not found' }, { status: 404 });
+            }
             const row = fixture.sessionListRows.find(candidate => candidate.serverId === serverId && candidate.session.id === id)?.session;
             return Response.json({ session: row ? wireSession(id, row.metadata, row.archivedAt ?? null, row.updatedAt) : wireSession(id) });
         }
@@ -402,6 +406,7 @@ beforeEach(() => {
     fixture.sessionOrganizationProjection = null; fixture.portableIdentity = false; fixture.singleHome = false;
     fixture.scopedPluginProjections.clear(); fixture.inventoryFailure = false; fixture.inventoryHold = null; fixture.inventorySignals = []; fixture.sessionReads = [];
     fixture.observedAmbientProjection = null;
+    fixture.deletedSessionId = null;
     harness.pathname = '/'; harness.params = {};
     vi.clearAllMocks();
 });
@@ -1412,6 +1417,39 @@ describe('UniversalSearchController exact Home scope', () => {
             selectionListProps()?.onSelect?.(option!.id, option!);
             await vi.waitFor(() => expect(harness.routerNavigate).toHaveBeenCalledWith('/session/session-b?serverId=srv_fsp_controller_b&jumpSeq=5', expect.objectContaining({ dangerouslySingular: expect.any(Function) })));
         });
+    });
+
+    it('shows the deleted Session link message when a Home B message hit outlives its Session', async () => {
+        fixture.homeSearch.mockResolvedValue({
+            v: 1, ok: true, hits: [{
+                sessionId: 'session-b', seqFrom: 7, seqTo: 7, createdAtFromMs: 1, createdAtToMs: 1,
+                summary: 'SU PART TWO AZALEA', score: 1,
+            }],
+        });
+        const { UniversalSearchController } = await import('./UniversalSearchController');
+        const dismiss = vi.fn();
+        await renderScreen(<UniversalSearchController commands={[]}
+            initialQuery="SU PART TWO AZALEA"
+            initialScope={{ accountId: 'account-1', serverId: HOME_B, sessionId: null, machineId: null, rootPath: null }}
+            activeSessionId={null} presentation="modal" onRequestClose={dismiss} />);
+
+        const transcript = selectionListProps()?.rootStep.sections.find(section => section.id === 'transcript');
+        if (transcript?.kind !== 'dynamic') throw new Error('Transcript section not ready');
+        const { options } = await transcript.resolve('SU PART TWO AZALEA', new AbortController().signal);
+        const hit = options[0];
+        expect(hit?.accessibilityLabel).toContain('SU PART TWO AZALEA');
+        fixture.deletedSessionId = 'session-b';
+
+        await act(async () => {
+            hit!.onSelect?.();
+            selectionListProps()?.onSelect(hit!.id, hit!);
+        });
+
+        await vi.waitFor(() => expect(harness.modalAlert).toHaveBeenCalledWith(
+            t('errors.sessionDeleted'), t('errors.sessionDeletedDescription'),
+        ));
+        expect(dismiss).not.toHaveBeenCalled();
+        expect(harness.routerNavigate).not.toHaveBeenCalled();
     });
 
     it.each([false, true])('keeps a contextual Home B seed through query, result identity, and canonical scoped activation (workspace: %s)', async (hosted) => {
