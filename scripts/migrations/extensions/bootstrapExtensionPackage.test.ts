@@ -46,8 +46,8 @@ test('bootstrapExtensionPackage boots the canonical definePlugin authoring templ
   assert.match(source, /export const \{ manifest, activate \} = definePlugin\(/);
   assert.match(source, /actions:\s*\{/);
   assert.match(source, /hooks:\s*\{/);
-  assert.match(source, /tools:\s*\{/);
-  assert.match(source, /commands:\s*\{/);
+  assert.match(source, /tool:\s*\{/);
+  assert.match(source, /cli:\s*\{/);
   assert.match(source, /settings:\s*\{/);
   assert.ok(!existsSync(resolve(outputRoot, 'src/agent/definition.ts')));
   assert.ok(!existsSync(resolve(outputRoot, 'src/cli.ts')));
