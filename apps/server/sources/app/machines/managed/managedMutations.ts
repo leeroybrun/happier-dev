@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { PrivateProvisionBrokerOccurrenceV1, PrivateProvisionBrokerOperationReceiptV1 } from '@happier-dev/protocol/machines/managed/privateProvisionBrokerV1';
 import { decodeMachineStoredContent } from '@/storage/sessionMachineStoredContent';
 import { removeMachinePluginDeclarationsInTx } from '@/app/plugins/availability/machineDeclarationRemoval';
@@ -31,7 +32,7 @@ import { jsonPathEquals } from "@/storage/jsonPathFilter";
 import { hasUniqueManagedNativeResourceInTx, readManagedNativeResourceCommitmentStatusInTx } from './nativeResourceIdentity';
 import { readCurrentServerIdentityId } from "@/app/serverIdentity/serverIdentity";
 import { classifyMachineAvailabilityState } from "@/app/machines/machineStateGuards";
-import { NEVER_REPORTED_MACHINE } from './hostedPresetController';
+import { NEVER_REPORTED_MACHINE, readQueuedUnassignedHostedRunIds } from './hostedPresetController';
 import { applyMachineReplacement } from "@/app/machines/applyMachineReplacement";
 import { admitManagedWakeOriginInTx } from './managedWake';
 import { doesManagedNativeObservationSettleIntent } from './managedNativeObservation';
@@ -54,7 +55,7 @@ import {
 import { mayControlManagedMachineInTx } from './managedWakeBinding';
 import { readHostedNativeTarget, settleActiveHostedSandboxLeaseForMachineInTx } from './hostedMachineCleanup';
 import { openMadeComputerCredentialInTx } from './madeComputerCredential';
-import { canHomeStartManagedMachine, doesHomeDeleteManagedMachine, isFundedHostedMachine, isHomeProvidedMachine, readStoredOpaquePresetLaunch } from './managedMachineProjection';
+import { canHomeStartManagedMachine, doesHomeDeleteManagedMachine, isFundedHostedMachine, isHomeManagedStartUnderway, isHomeProvidedMachine, isManagedMachineObservedAsleep, readStoredOpaquePresetLaunch } from './managedMachineProjection';
 import { markManagedMachineOfflineInTx, publishInactiveMachines } from '@/app/presence/timeout';
 import { revokeAccountSignInInTx } from '@/app/auth/accountSignIns';
 import { emitHostedPresetWake } from '@/app/automations/automationScheduleWake';
@@ -577,6 +578,39 @@ export async function admitManagedControl(params: Readonly<{
             ...(!isStoredOpaquePresetMachine(current) && retainedControl?.kind === 'control' && retainedControl.resizeProvisioner
                 ? { resizeProvisioner: retainedControl.resizeProvisioner } : {}) };
     });
+}
+
+/** Accepted work joins an existing Start or saves the ordinary power request. */
+export async function admitHostedWakeStartInTx(tx: Tx, candidate: StoredManagedMachine): Promise<
+    { kind: 'start'; row: StoredManagedMachine } | { kind: 'owned' } | null
+> {
+    const row = await tx.managedMachine.findUnique({ where: { id: candidate.id } });
+    if (!row || row.archivedAt !== null || row.desired === 'delete' || row.desired === 'rebuild'
+        || row.intentRevision !== candidate.intentRevision || row.desired !== candidate.desired
+        || row.desiredWhen !== candidate.desiredWhen || row.desiredAfterMs !== candidate.desiredAfterMs
+        || !isManagedMachineObservedAsleep(row)) return null;
+    const admitted = readManagedAdmissionState(row.admittedInput);
+    if (row.desired === 'start' && row.desiredWhen === 'now') {
+        if (isHomeManagedStartUnderway(row) || isFundedHostedMachine(row)) return { kind: 'start', row };
+        // Setup or a queued Run still owns the provider call. An abandoned Run's wish can be replaced.
+        if (admitted.homeCreation?.pending || (await readQueuedUnassignedHostedRunIds(tx, [row.admittedActionRequestId])).size > 0) {
+            return { kind: 'owned' };
+        }
+    }
+    const currentAdmission: StoredManagedAdmission['currentAdmission'] = {
+        kind: 'control', request: { action: MANAGED_POWER_SET_ACTION_ID_V1, requestId: randomUUID(),
+            input: { homeId: row.homeId, managedId: row.id, intent: 'start', when: 'now', expectedRevision: row.intentRevision } },
+    };
+    const changed = await tx.managedMachine.updateMany({
+        where: { id: row.id, desired: row.desired, desiredWhen: row.desiredWhen, desiredAfterMs: row.desiredAfterMs,
+            intentRevision: row.intentRevision, archivedAt: null,
+            admittedInput: { equals: readManagedJsonEqualityOperand(row.admittedInput) } },
+        data: { desired: 'start', desiredWhen: 'now', desiredAfterMs: null, intentRevision: { increment: 1 },
+            admittedInput: { ...admitted, currentAdmission } },
+    });
+    if (changed.count === 0) return null;
+    await invalidateManagedMachineInTx(tx, row);
+    return { kind: 'start', row: await tx.managedMachine.findUniqueOrThrow({ where: { id: row.id } }) };
 }
 
 /** The Home is about to stop this computer: work accepted from here on waits for the start that follows. */

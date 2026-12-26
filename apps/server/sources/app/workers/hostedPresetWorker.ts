@@ -1,8 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { HostedKeyMissingError, openHostedProvider, openManagedMachineProviderEffectHost, runHostedGuestBootstrap, runManagedMachineProviderSandboxProvision } from './hostedMachineProviderEffectHost';
 import { ManagedMachineNativeRefusal } from '@happier-dev/cli-common/machines/managed/controllerErrors';
-import { isFundedHostedMachine, isHomeProvidedMachine, isManagedMachineObservedAsleep, readHostedCredentialRef, type HostedCredentialRef } from '@/app/machines/managed/managedMachineProjection';
-import { MANAGED_POWER_SET_ACTION_ID_V1 } from '@happier-dev/protocol/machines/managed/actionIdsV1';
+import { isFundedHostedMachine, isHomeManagedStartUnderway, isHomeProvidedMachine, isManagedMachineObservedAsleep, readHostedCredentialRef, type HostedCredentialRef } from '@/app/machines/managed/managedMachineProjection';
+import type { ManagedWakeTargetV1 } from '@happier-dev/protocol/machines/managed/managedIntentV1';
 import { ManagedMachinePresetStoredContentV1Schema } from '@happier-dev/protocol/machines/managed/managedMachinePresetContentV1';
 import {
     HOSTED_SANDBOX_DELETE_AFTER_MS,
@@ -14,7 +14,7 @@ import { HOSTED_LAUNCH_REQUIRES_PLAIN_PRESET } from '@happier-dev/protocol/machi
 import { digestManagedControllerPresetContentV1, projectManagedOpaquePresetAcquireResultV1 } from '@happier-dev/protocol/machines/managed/actionsV1';
 import { prepareManagedOpaquePresetReportV1 } from '@happier-dev/cli-common/machines/managed/presetAcquire';
 import { randomBytes } from 'node:crypto';
-import { reportManagedAcquire, submitManagedAcquire } from '@/app/machines/managed/managedMutations';
+import { admitHostedWakeStartInTx, reportManagedAcquire, submitManagedAcquire } from '@/app/machines/managed/managedMutations';
 import { invalidateManagedMachineInTx, ManagedMachineError, projectManagedMachine, readHeldRunStart, readManagedAdmissionState, readManagedCurrentRequestId, readManagedJsonEqualityOperand, readManagedOpaquePresetContent, readStoredOpaquePresetLaunch, type StoredManagedMachine } from '@/app/machines/managed/managedRows';
 import { destroyHostedPresetMachine, HostedMachineGoneError, readHostedNativeTarget, reconcileMayExistHostedPresetOrphan, settleGoneHostedMachine, settleActiveHostedSandboxLeaseForMachineInTx } from '@/app/machines/managed/hostedMachineCleanup';
 import { settleManagedHomeCreationInTx } from '@/app/machines/managed/managedCreationBirth';
@@ -71,6 +71,7 @@ import {
     bindHostedPresetSandboxToAutomationRunInTx,
     enrollHostedPresetSandboxInTx,
     findAndClaimStoppedHostedPresetMachineInTx,
+    readQueuedUnassignedHostedRunIds,
     findReusableHostedPresetMachineCandidateInTx,
     findSilentHostedPresetMachineInTx,
     issueHostedPresetControllerJobCapabilityInTx,
@@ -172,7 +173,8 @@ async function readHostedLifecyclePage(homeId: string, after?: string, machineId
                 ...(after ? { id: { gt: after } } : {}) },
             orderBy: { id: 'asc' }, take: hostedLifecyclePageSize,
             select: { id: true, homeId: true, custodianAccountId: true, admittedActionRequestId: true,
-                admittedInput: true, observation: true, cleanup: true, allocation: true,
+                admittedInput: true, observation: true, cleanup: true, allocation: true, archivedAt: true, creationState: true,
+                controllerMachineId: true, controllerInstallationId: true,
                 presetId: true, machinePoolId: true, launch: true, bootstrapCredentialRef: true, retention: true, createdAt: true,
                 enrolledMachineId: true, desired: true, desiredWhen: true, intentRevision: true,
                 enrolledMachine: { select: { accountId: true, accessClass: true, active: true, lastActiveAt: true, daemonStateVersion: true,
@@ -565,6 +567,40 @@ async function startHostedMachineAndCommit(row: Parameters<typeof runHostedLifec
     }
 }
 
+async function markHostedStartWorkFailed(row: Pick<StoredManagedMachine, 'custodianAccountId' | 'intentRevision'>,
+    targets: readonly ManagedWakeTargetV1[]): Promise<void> {
+    for (const target of targets) {
+        if (target.origin.kind !== 'session-input') continue;
+        const { session, pendingRequestId, requestedAt } = target.origin;
+        const failed = await markPendingActivationFailed({ actorUserId: row.custodianAccountId, sessionId: session.sessionId,
+            requestId: pendingRequestId, requestedAt, failureCode: 'managed_start_failed',
+            managedController: { custodianAccountId: row.custodianAccountId, target: { ...target, expectedIntentRevision: row.intentRevision } } });
+        if (failed.ok && failed.didFail) await emitPendingChanged({ sessionId: session.sessionId,
+            changedByAccountId: row.custodianAccountId, pendingCount: failed.pendingCount,
+            pendingBlockedCount: failed.pendingBlockedCount, pendingVersion: failed.pendingVersion,
+            recipientCursors: failed.recipientCursors });
+    }
+}
+
+/** The same Start and refusal path serves accepted work, explicit Starts and restart recovery. */
+async function startOwnerKeyHostedMachine(
+    row: Parameters<typeof startHostedMachineAndCommit>[0] & Pick<StoredManagedMachine, 'custodianAccountId'>,
+    input: Parameters<typeof startHostedMachineAndCommit>[1],
+    acceptedTargets: readonly ManagedWakeTargetV1[] = [],
+): Promise<void> {
+    try {
+        await startHostedMachineAndCommit(row, input);
+    } catch (error) {
+        // The existing stop after a lost answer can already have put back Stop.
+        if (!input.signal.aborted && await withdrawHostedStart(row, error, ['start', 'stop'])) {
+            const waiting = await inReadSnapshot(tx => readHomeStartWakeTargetsInTx(tx, { homeId: row.homeId, machineIds: [row.enrolledMachineId!] }));
+            // After a lost answer the provider may still be running. Keep the work that led to this Start.
+            await markHostedStartWorkFailed(row, waiting.find(work => work.row.id === row.id)?.targets ?? acceptedTargets);
+        }
+        throw error;
+    }
+}
+
 /** A Start that was refused leaves the computer stopped instead of trying again and again. */
 async function withdrawHostedStart(row: Pick<StoredManagedMachine, 'id' | 'intentRevision'>, error: unknown,
     wanted: readonly ('start' | 'stop')[] = ['start']): Promise<boolean> {
@@ -575,7 +611,7 @@ async function withdrawHostedStart(row: Pick<StoredManagedMachine, 'id' | 'inten
 /** `errorCode` says on the computer's page why it is off. */
 async function withdrawHostedStartInTx(tx: Tx, row: Pick<StoredManagedMachine, 'id' | 'intentRevision'>, errorCode: string,
     wanted: readonly ('start' | 'stop')[] = ['start']): Promise<boolean> {
-    const current = await tx.managedMachine.findUnique({ where: { id: row.id }, select: { admittedInput: true } });
+    const current = await tx.managedMachine.findUnique({ where: { id: row.id } });
     if (!current) return false;
     const admitted = readManagedAdmissionState(current.admittedInput);
     // A person pressed for a Run on it: that press ends with the same reason.
@@ -586,7 +622,7 @@ async function withdrawHostedStartInTx(tx: Tx, row: Pick<StoredManagedMachine, '
         data: { desired: 'stop', desiredWhen: 'now', intentRevision: { increment: 1 }, admittedInput: {
             ...admitted, ...(agentStart === undefined ? {} : { homeCreation: { errorCode, agentStart } }), refusedStart: { errorCode, intentRevision: row.intentRevision + 1 } } },
     });
-    if (changed.count === 1) await invalidateManagedMachineInTx(tx, await tx.managedMachine.findUniqueOrThrow({ where: { id: row.id } }));
+    if (changed.count === 1) await invalidateManagedMachineInTx(tx, current);
     return changed.count === 1;
 }
 
@@ -630,13 +666,6 @@ async function readStoppedStorageRenewalAt(row: Parameters<typeof readHostedNati
         kind === 'stopped-storage' && rule?.kind === 'after-stop' ? [rule.afterMs] : []));
     // The last quarter is for trying again when the provider doesn't answer.
     return stoppedAt + keptMs < deleteAt ? stoppedAt + keptMs * 3 / 4 : undefined;
-}
-
-/** The last word on this computer was a person's Start, on a computer the Home starts with its owner's key. */
-function isHomePowerRequest(row: Pick<StoredManagedMachine, 'desired' | 'desiredWhen' | 'admittedInput' | 'launch'>): boolean {
-    const admission = readManagedAdmissionState(row.admittedInput).currentAdmission;
-    return !isFundedHostedMachine(row) && row.desired === 'start' && row.desiredWhen === 'now'
-        && admission?.kind === 'control' && admission.request.action === MANAGED_POWER_SET_ACTION_ID_V1;
 }
 
 function observedRunningAt(row: Pick<StoredManagedMachine, 'observation'>): number {
@@ -773,16 +802,7 @@ async function runHostedLifecycleSweep(input: Readonly<{
             fundedAccountIds.length > 0
                 ? inReadSnapshot(tx => readAccountsPlanLapseStateInTx(tx, fundedAccountIds, process.env, new Date(leaseNow)))
                 : Promise.resolve(null),
-            (async () => {
-                // Once the Run has its computer, that start is over: a computer asleep now was put to sleep later, and its owner's Start counts.
-                const ids = new Set(claimedStoppedRunIds.filter(id => input.activeRunIds?.has(id)));
-                for (const chunk of portableQueryChunks({ values: claimedStoppedRunIds, bindingsPerValue: 1, fixedBindings: 1 })) {
-                    const runs = await db.automationRun.findMany({ where: { id: { in: [...chunk] }, state: 'queued', claimedByMachineId: null,
-                        assignments: { none: {} } }, select: { id: true } });
-                    for (const run of runs) ids.add(run.id);
-                }
-                return ids;
-            })(),
+            readQueuedUnassignedHostedRunIds(db, claimedStoppedRunIds),
             readBrokerComputersOfEndedRuns(brokerRows),
         ]);
         type StopDecision = Readonly<{
@@ -828,7 +848,7 @@ async function runHostedLifecycleSweep(input: Readonly<{
                 // Nothing to stop yet: the Run that claimed this stopped computer is starting it. It can report in before that
                 // start is recorded, and how long it was idle before says nothing about this Run.
                 if (startingRunIds.has(row.admittedActionRequestId)
-                    || (row.desired === 'start' && isHomeProvidedMachine(row) && isManagedMachineObservedAsleep(row)
+                    || (row.desired === 'start' && (!isFunded || isHomeProvidedMachine(row)) && isManagedMachineObservedAsleep(row)
                         && input.activeRunIds?.has(row.admittedActionRequestId))
                     || (row.desired === 'start' && admission.homeCreation?.pending && isNeverReportedMachine(machine) && isManagedMachineObservedAsleep(row))) continue;
                 const activity = machine.managedActivityKind === 'idle' && machine.managedActivityIdleSince
@@ -914,8 +934,8 @@ async function runHostedLifecycleSweep(input: Readonly<{
                                 : {}),
                         };
                     }
-                } else if (!isFunded && row.desired === 'start' && row.desiredWhen === 'now'
-                    && isManagedMachineObservedAsleep(row) && (isHomePowerRequest(row) || admission.homeCreation?.pending)) {
+                } else if (isHomeManagedStartUnderway(row) || !isFunded && row.desired === 'start' && row.desiredWhen === 'now'
+                    && isManagedMachineObservedAsleep(row) && admission.homeCreation?.pending) {
                     decision = { kind: 'start' };
                 } else if (isFunded && row.desired === 'start' && row.desiredWhen === 'now' && isManagedMachineObservedAsleep(row)
                     && (lease?.status === 'hibernated' || lease?.status === 'reserved') && !runMakesIt) {
@@ -997,24 +1017,7 @@ async function runHostedLifecycleSweep(input: Readonly<{
                     return map;
                 })()
                 : Promise.resolve(null),
-            readyCandidateRunIds.length > 0
-                ? (async () => {
-                    const ids = new Set<string>();
-                    for (const chunk of portableQueryChunks({ values: readyCandidateRunIds, bindingsPerValue: 1, fixedBindings: 3 })) {
-                        const rows = await db.automationRun.findMany({
-                            where: {
-                                id: { in: [...chunk] },
-                                state: 'queued',
-                                claimedByMachineId: null,
-                                assignments: { none: {} },
-                            },
-                            select: { id: true },
-                        });
-                        for (const run of rows) ids.add(run.id);
-                    }
-                    return ids;
-                })()
-                : Promise.resolve(null),
+            readQueuedUnassignedHostedRunIds(db, readyCandidateRunIds),
         ]);
         const stopHostedMachineAndCommit = async (
             row: HostedLifecycleRow,
@@ -1271,15 +1274,7 @@ async function runHostedLifecycleSweep(input: Readonly<{
                     return;
                 }
                 if (decision.kind === 'start' && !('deadline' in decision)) {
-                    input.changePower(row.enrolledMachineId!, async () => {
-                        try {
-                            await startHostedMachineAndCommit(row, { ...input, now: input.now ?? (() => new Date()) });
-                        } catch (error) {
-                            // When the stop after a lost answer failed too, the row wants to be off already and still needs its reason.
-                            if (!input.signal.aborted) await withdrawHostedStart(row, error, ['start', 'stop']);
-                            throw error;
-                        }
-                    });
+                    input.changePower(row.enrolledMachineId!, () => startOwnerKeyHostedMachine(row, { ...input, now: input.now ?? (() => new Date()) }));
                     return;
                 }
                 if (decision.kind === 'start') {
@@ -1336,7 +1331,7 @@ async function runHostedLifecycleSweep(input: Readonly<{
                     await considerStoppedStorage(row, stoppedAt, stopDeleteAt ?? stoppedAt + HOSTED_SANDBOX_DELETE_AFTER_MS);
                     return;
                 }
-                if (row.desired === 'start' && row.presetId && queuedUnassignedRunIds?.has(row.admittedActionRequestId)) {
+                if (row.desired === 'start' && row.presetId && queuedUnassignedRunIds.has(row.admittedActionRequestId)) {
                     try {
                         await input.onMachineReady?.({
                             managedId: row.id,
@@ -1920,49 +1915,34 @@ export function startHostedPresetWorker(options: Readonly<{
         await Promise.all(waiting.map(async ({ row, targets }) => {
             // A Run that is already starting this computer brings it up for the other work too.
             if (controller.signal.aborted || erasing.has(row.custodianAccountId) || jobs.has(row.admittedActionRequestId)) return;
-            const start = async () => { try {
-                if (isFundedHostedMachine(row)) {
-                    // The sweep owns funded Starts, with their hold on the person's credits.
-                    await inTx(async tx => {
-                        const changed = await tx.managedMachine.updateMany({
-                            where: { id: row.id, desired: 'stop', intentRevision: row.intentRevision, archivedAt: null },
-                            data: { desired: 'start', desiredWhen: 'now', intentRevision: { increment: 1 } },
-                        });
-                        if (changed.count === 1) await invalidateManagedMachineInTx(tx, await tx.managedMachine.findUniqueOrThrow({ where: { id: row.id } }));
-                    });
-                    await sweepMachines([row.enrolledMachineId!]);
-                    const swept = await db.managedMachine.findUnique({ where: { id: row.id }, select: { observation: true } });
+            const funded = isFundedHostedMachine(row);
+            const start = async () => {
+                const admission = await inTx(tx => admitHostedWakeStartInTx(tx, row));
+                if (admission?.kind !== 'start') return;
+                const started = admission.row;
+                if (!funded) {
+                    await startOwnerKeyHostedMachine(started, { signal: controller.signal, fetch: options.fetch ?? fetch, now: clockNow, onError,
+                        wakeStoppedMachine: options.wakeStoppedMachine, stopHostedMachine: options.stopHostedMachine }, targets);
+                    return;
+                }
+                // The sweep owns funded Starts, with their hold on the person's credits.
+                try {
+                    await sweepMachines([started.enrolledMachineId!]);
+                    const swept = await db.managedMachine.findUnique({ where: { id: started.id }, select: { observation: true } });
                     if ((swept?.observation as { power?: unknown } | null)?.power === 'running' || controller.signal.aborted) return;
-                    // The message says it failed, so the start ends here too; the next look stops what may have started.
                     const error = new ManagedMachineError('provider_unavailable');
-                    await withdrawHostedStart({ id: row.id, intentRevision: row.intentRevision + 1 }, error);
+                    await withdrawHostedStart(started, error);
                     throw error;
+                } catch (error) {
+                    onError(error);
+                    if (controller.signal.aborted) return;
+                    changedMachineIds.add(started.enrolledMachineId!);
+                    dirty = true;
+                    await markHostedStartWorkFailed(started, targets);
+                    await settleIfGone(error);
                 }
-                await startHostedMachineAndCommit(row, { signal: controller.signal, fetch: options.fetch ?? fetch, now: clockNow, onError,
-                    wakeStoppedMachine: options.wakeStoppedMachine, stopHostedMachine: options.stopHostedMachine });
-                changedMachineIds.add(row.enrolledMachineId!);
-                dirty = true;
-            } catch (error) {
-                onError(error);
-                // The next Home start reads all waiting work again.
-                if (controller.signal.aborted) return;
-                changedMachineIds.add(row.enrolledMachineId!);
-                dirty = true;
-                // The person sees on the message itself that its computer did not start, and can send it again.
-                for (const target of targets) {
-                    if (target.origin.kind !== 'session-input') continue;
-                    const { session, pendingRequestId, requestedAt } = target.origin;
-                    const failed = await markPendingActivationFailed({ actorUserId: row.custodianAccountId, sessionId: session.sessionId,
-                        requestId: pendingRequestId, requestedAt, failureCode: 'managed_start_failed',
-                        managedController: { custodianAccountId: row.custodianAccountId, target } });
-                    if (failed.ok && failed.didFail) await emitPendingChanged({ sessionId: session.sessionId,
-                        changedByAccountId: row.custodianAccountId, pendingCount: failed.pendingCount,
-                        pendingBlockedCount: failed.pendingBlockedCount, pendingVersion: failed.pendingVersion,
-                        recipientCursors: failed.recipientCursors });
-                }
-                await settleIfGone(error);
-            } };
-            if (isFundedHostedMachine(row)) await start();
+            };
+            if (funded) await start();
             else changePower(row.enrolledMachineId!, start);
         }));
     }

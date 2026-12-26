@@ -1,5 +1,6 @@
 import * as z from 'zod/mini';
 
+import { MANAGED_POWER_SET_ACTION_ID_V1 } from '@happier-dev/protocol/machines/managed/actionIdsV1';
 import { LRUTtlMap } from '@/utils/collections/lru';
 import { lazyDefinition } from '@happier-dev/protocol/lazyZodSchema';
 import { createStoredReadSchema } from '@happier-dev/protocol/json/storedReadSchema';
@@ -180,6 +181,21 @@ export function canHomeStartManagedMachine(row: Parameters<typeof isHomeRunManag
     return isHomeRunManagedMachine(row) && (hasManagedHomeLifecycle(row, readManagedAdmissionState(row.admittedInput))
         || (row.launch as { contentEncryptionMode?: unknown } | null)?.contentEncryptionMode === 'plain'
         || readManagedAdmissionState(row.admittedInput).hostedTeardownCopyDataKeySealed !== undefined);
+}
+
+/** An enrolled computer's saved Start is ready for the Home's owner-key sweep. */
+export function isHomeManagedStartUnderway(row: Parameters<typeof canHomeStartManagedMachine>[0] & Pick<StoredManagedMachine,
+    'controllerInstallationId' | 'enrolledMachineId' | 'creationState' | 'archivedAt' | 'allocation' | 'cleanup'
+    | 'desired' | 'desiredWhen' | 'observation'>): boolean {
+    const observation = row.observation as { availability?: unknown; storage?: unknown } | null;
+    const { currentAdmission, homeCreation } = readManagedAdmissionState(row.admittedInput);
+    return row.desired === 'start' && row.desiredWhen === 'now' && row.archivedAt === null && row.cleanup === null
+        && row.creationState === 'active' && row.allocation === 'bound' && row.enrolledMachineId !== null
+        && row.controllerInstallationId === null && observation?.availability === 'present' && observation.storage !== 'lost'
+        && isManagedMachineObservedAsleep(row) && canHomeStartManagedMachine(row) && !isFundedHostedMachine(row)
+        // A Run claiming a parked computer also saves start/now, but owns that start itself.
+        && !homeCreation?.pending && currentAdmission?.kind === 'control'
+        && currentAdmission.request.action === MANAGED_POWER_SET_ACTION_ID_V1;
 }
 
 /** The Home's own worker deletes these, so whoever asks for it leaves the provider to the Home. */

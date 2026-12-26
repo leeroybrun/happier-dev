@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { MachineAccessRoleV1 } from '@happier-dev/protocol/machines/machineAccessV1';
+import { isHomeManagedStartUnderway } from './managedMachineProjection';
 import { resolveManagedMachineRuntimeV1 } from '@happier-dev/protocol/machines/managed/resolveMachineRetentionPolicyV1';
 import { isMachineReachableV1 } from '@happier-dev/protocol/machines/machineReachabilityV1';
 import type { ManagedWakeTargetV1 } from '@happier-dev/protocol/machines/managed/managedIntentV1';
@@ -94,8 +95,9 @@ function projectWakeBinding(homeId: string, row: StoredManagedMachine | undefine
     if (classifyMachineAvailabilityState(guest ?? null) !== 'available' || !guestRole) return undefined;
     let projected;
     try { projected = projectManagedMachine(row); } catch { return undefined; }
+    const homeStarting = isHomeManagedStartUnderway(row);
     const runtime = resolveManagedMachineRuntimeV1(projected, target.machineId,
-        guest !== undefined && isMachineReachableV1({ machine: serializeMachinePresence(guest) }));
+        guest !== undefined && isMachineReachableV1({ machine: serializeMachinePresence(guest) }), homeStarting);
     if (!runtime.available) return undefined;
     const role = resolveManagedMachineRole(row, target.actorAccountId, controllerRole, guestRole);
     return { binding: { homeId, managedId: row.id, enrolledMachineId: target.machineId,
@@ -104,7 +106,7 @@ function projectWakeBinding(homeId: string, row: StoredManagedMachine | undefine
         owners: { actorAccountId: target.actorAccountId, custodianAccountId: row.custodianAccountId },
         controllerRole: role, canControlPower: role === 'manage' && hasManagedProviderPowerAction(row),
         wakeOnAcceptedMessage: row.wakeOnAcceptedMessage, inspectionRequired: runtime.inspectionRequired, wakeState: runtime.wakeState,
-        poweringOff: runtime.state === 'stopping',
+        homeStarting, poweringOff: runtime.state === 'stopping',
         observedPower: projected.observation?.power };
 }
 

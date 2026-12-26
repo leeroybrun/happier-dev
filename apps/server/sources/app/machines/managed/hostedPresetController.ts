@@ -1183,6 +1183,17 @@ export async function findReusableHostedPresetMachineCandidateInTx(tx: Tx, input
     };
 }
 
+/** A Run's Start ends when it takes the computer or leaves the queue. */
+export async function readQueuedUnassignedHostedRunIds(client: Pick<Tx, 'automationRun'>, runIds: readonly string[]): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (const chunk of portableQueryChunks({ values: runIds, bindingsPerValue: 1, fixedBindings: 3 })) {
+        const runs = await client.automationRun.findMany({ where: { id: { in: [...chunk] }, state: 'queued',
+            claimedByMachineId: null, assignments: { none: {} } }, select: { id: true } });
+        for (const run of runs) ids.add(run.id);
+    }
+    return ids;
+}
+
 /**
  * Atomically claims an existing stopped or idle hosted `ManagedMachine`
  * for a new queued Automation Run on the same `(homeId, requesterAccountId, presetId)`

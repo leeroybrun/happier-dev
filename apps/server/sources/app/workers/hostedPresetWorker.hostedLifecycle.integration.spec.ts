@@ -18,6 +18,9 @@ import { resolveLimitTable } from '@/app/plans/accountLimits';
 import { readAccountPlanEntitlementInTx, readAccountPlanLapseStateInTx } from '@/app/plans/accountPlanEntitlement';
 import { reopenHomeComputerInTx } from '@/app/sandboxes/homeComputeProviders';
 import { recordSandboxCreditEntryInTx } from '@/app/sandboxes/sandboxLedger';
+import { enqueuePendingMessage } from '@/app/session/pending/pendingMessageService';
+import { createPresentUserSessionAccessAuthentication } from '@/app/session/access/sessionAccessAuthentication.testkit';
+import { createSessionMachineAccessKeyInTx } from '@/app/accessKeys/sessionMachineAccessKeyMutations';
 import { db } from '@/storage/db';
 import { inTx } from '@/storage/inTx';
 import { restoreEnv, snapshotEnv } from '@/testkit/env';
@@ -223,6 +226,73 @@ describe('hostedPresetWorker Decision 1D funded Cloud sandbox lifecycle', () => 
             });
             expect(await db.hostedSandboxLease.findUniqueOrThrow({ where: { managedMachineId: managed.id } }))
                 .toMatchObject({ status: 'running' });
+        } finally {
+            await worker.stop();
+        }
+    });
+
+    it('fails the accepted message when the funded Start cannot finish', async () => {
+        process.env.HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY = 'optional';
+        let clockMs = Date.now();
+        const account = await db.account.create({ data: { encryptionMode: 'plain' } });
+        await inTx(tx => recordSandboxCreditEntryInTx(tx, {
+            key: `grant:${account.id}`, accountId: account.id, kind: 'purchased', credits: 5_000,
+        }));
+        const presetId = randomUUID();
+        await createHomePreset({ accountId: account.id, presetId });
+        const { run } = await admitRunForPreset(account.id, presetId);
+        const onError = vi.fn();
+        const web = createE2bWeb(homeId);
+        let refuseConnect = false;
+        const connect = vi.fn(() => { throw new TypeError('provider connection lost'); });
+        const worker = startHostedPresetWorker({
+            redisEnabled: false,
+            now: () => new Date(clockMs),
+            fetch: async (url, init) => {
+                if (refuseConnect && String(url).endsWith('/connect')) connect();
+                return await web.request(url, init);
+            },
+            onError,
+        });
+        try {
+            await vi.waitFor(async () => {
+                expect((await db.automationRun.findUniqueOrThrow({ where: { id: run.id }, include: { assignments: true } })).assignments)
+                    .toHaveLength(1);
+            }, { timeout: 20_000 });
+            await worker.settled();
+            const managed = await db.managedMachine.findFirstOrThrow({ where: { presetId } });
+            const machineId = managed.enrolledMachineId!;
+            await db.automationRun.update({ where: { id: run.id }, data: { state: 'succeeded', finishedAt: new Date() } });
+            clockMs += 10 * 60_000;
+            await db.managedMachine.update({ where: { id: managed.id }, data: { desired: 'stop', desiredWhen: 'now', intentRevision: { increment: 1 } } });
+            worker.wake({ kind: 'machine', machineId });
+            await worker.settled();
+            expect(await db.hostedSandboxLease.findUniqueOrThrow({ where: { managedMachineId: managed.id } }),
+                onError.mock.calls.map(([error]) => String(error)).join('\n'))
+                .toMatchObject({ status: 'hibernated' });
+
+            await db.machine.update({ where: { id: machineId }, data: { active: false, lastActiveAt: new Date(),
+                operationProtocolCapabilitiesRevision: 1, operationProtocolCapabilities: { sessionInputAdmission: { protocolVersions: [1, 2] } } } });
+            const session = await db.session.create({ data: { accountId: account.id, tag: randomUUID(), metadata: '{}',
+                encryptionMode: 'plain', active: false } });
+            expect(await inTx(tx => createSessionMachineAccessKeyInTx(tx, { accountId: account.id, sessionId: session.id,
+                machineId, data: 'fixture-session-key' }))).toMatchObject({ ok: true });
+            refuseConnect = true;
+            // The wish was saved before the worker received the accepted-work hint.
+            const starting = await db.managedMachine.update({ where: { id: managed.id },
+                data: { desired: 'start', desiredWhen: 'now', intentRevision: { increment: 1 } } });
+            expect(starting.observation).toMatchObject({ power: 'stopped' });
+            const sent = await enqueuePendingMessage({ actorUserId: account.id, authentication: createPresentUserSessionAccessAuthentication(),
+                sessionId: session.id, localId: randomUUID(), targetMachineId: machineId, requestedAction: { v: 1, kind: 'send_now' },
+                content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'Start and send' } } } });
+            expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true });
+            await worker.settled();
+
+            expect(connect).toHaveBeenCalled();
+            expect.soft(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ pendingActivationStatus: 'failed' });
+            expect.soft(await db.managedMachine.findUniqueOrThrow({ where: { id: managed.id } })).toMatchObject({
+                desired: 'stop', intentRevision: starting.intentRevision + 1, observation: { power: 'stopped' },
+            });
         } finally {
             await worker.stop();
         }

@@ -224,7 +224,7 @@ export async function prepareManagedFiniteActionWake(input: Readonly<{
         const placement = await readManagedWakeTargetBindingInTx(tx, wakeInput);
         // The Home can't start this computer. Forwarding waits out a reconnect and names why it is away.
         if (!placement) return { nothingToStart: true as const };
-        const joiningStart = binding.actionId === SESSION_MESSAGE_SEND_ACTION_ID_V1 && placement.wakeState === 'starting';
+        const joiningStart = binding.actionId === SESSION_MESSAGE_SEND_ACTION_ID_V1 && placement.wakeState === 'starting' && !placement.homeStarting;
         return { nothingToStart: false as const, joiningStart, asleep: placement.wakeState === 'asleep', wake: projectManagedWakeTarget(wakeInput, placement),
             wakeOnAcceptedMessage: placement.wakeOnAcceptedMessage, owners: placement.owners, controllerCustodianAccountId: placement.controllerAccountId };
     });
@@ -358,9 +358,10 @@ type ManagedWakeTargetInput = Readonly<{
 
 function projectManagedWakeTarget(input: ManagedWakeTargetInput,
     binding: Awaited<ReturnType<typeof readManagedWakeTargetBindingInTx>>): ManagedWakeTargetV1 | undefined {
-    if (input.requireInspection && !binding?.inspectionRequired) return undefined;
+    if (input.requireInspection && !(binding?.inspectionRequired || binding?.homeStarting
+        && (input.finiteActionId === APPROVAL_REQUEST_DECIDE_ACTION_ID_V1 || input.finiteActionId === SESSION_MESSAGE_SEND_ACTION_ID_V1))) return undefined;
     if (input.requireAcceptedInputWake && !(binding?.wakeOnAcceptedMessage
-        && (binding.inspectionRequired || input.acceptWhilePoweringOff && binding.poweringOff))) return undefined;
+        && (binding.inspectionRequired || binding.homeStarting || input.acceptWhilePoweringOff && binding.poweringOff))) return undefined;
     return binding && hasManagedWakeAuthority(binding.controllerRole, binding.wakeOnAcceptedMessage, input.origin.kind, input.finiteActionId)
         ? ManagedWakeTargetV1Schema.parse({ ...binding.binding, origin: input.origin }) : undefined;
 }

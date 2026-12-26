@@ -96,7 +96,7 @@ export function isManagedMachineResourceAbsent(machine: Pick<ManagedMachineV1, '
  * Presence and native observation remain independent inputs; this grants no dispatch authority.
  */
 export function resolveManagedMachineRuntimeV1(machine: ManagedMachineV1, enrolledMachineId: string | null,
-  machineReachable = false): Readonly<{
+  machineReachable = false, homeStarting = false): Readonly<{
     available: boolean; ready: boolean; wakeState: ManagedMachineInputWakeV1 | null;
     state: ManagedMachineInputWakeV1 | 'stopping' | 'absent' | null; inspectionRequired: boolean;
   }> {
@@ -115,7 +115,7 @@ export function resolveManagedMachineRuntimeV1(machine: ManagedMachineV1, enroll
     && observation?.availability === 'present';
   const retainedTarget = nativeTarget && machine.desired !== 'delete' && !machine.cleanup && machine.submittedNativeEffect?.intent !== 'delete';
   const pendingPower = resolveManagedMachinePendingPowerIntentV1(machine);
-  const starting = retainedTarget && (pendingPower === 'start' || pendingPower === 'resume');
+  const starting = retainedTarget && (homeStarting || pendingPower === 'start' || pendingPower === 'resume');
   const retainedWake = retainedTarget && observation?.storage === 'retained'
     && isMachineRetainedWakeEligibleV1(machine.retention, machine.reviewedFacts?.retentionCapabilities);
   const wakeState = starting ? 'starting' : retainedWake && parked ? 'asleep' : null;

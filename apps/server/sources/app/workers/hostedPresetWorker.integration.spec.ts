@@ -7,6 +7,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import tweetnacl from 'tweetnacl';
+import { Server } from 'socket.io';
+import { APPROVAL_ARTIFACT_KINDS_V1 } from '@happier-dev/protocol/approvals/approvalArtifactKindV1';
+import { APPROVAL_REQUEST_DECIDE_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { projectExternalActionMachineRuntimeDemandV1 } from '@happier-dev/protocol/actions/actionSpecs';
+import { prepareManagedFiniteActionWake } from '@/app/machines/managed/managedWake';
+import { serializeManagedInputRuntime } from '@/app/machines/machineSerialization';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { encodeBase64 } from '@happier-dev/protocol/crypto/base64';
 import { ManagedMachineNativeRefusal } from '@happier-dev/cli-common/machines/managed/controllerErrors';
@@ -622,7 +628,7 @@ it.each(['consented', 'quiet-stop', 'deleted-while-away', 'retention-delete', 'u
         let refuseKey = false;
         let loseResumeAnswer = false;
         let duringPause: (() => Promise<void>) | undefined;
-        let duringResume: (() => Promise<void>) | undefined;
+        let duringResume: ((signal?: AbortSignal | null) => Promise<void>) | undefined;
         let refuseDelete = scenario === 'account-erasure' || scenario === 'orphaned-bootstrap' || scenario === 'retention-delete';
         const fakeE2bFetch = vi.fn<typeof fetch>(async (url, init) => {
             const location = new URL(String(url));
@@ -690,7 +696,8 @@ it.each(['consented', 'quiet-stop', 'deleted-while-away', 'retention-delete', 'u
             if (location.pathname === '/v2/sandboxes/sandbox-1/connect') {
                 if (deleted) return new Response(null, { status: 404 });
                 if (refuseResume) return new Response(null, { status: 500 });
-                await duringResume?.();
+                await duringResume?.(init?.signal);
+                if (deleted) return new Response(null, { status: 404 });
                 sandboxState = 'running';
                 if (loseResumeAnswer) return new Response(null, { status: 502 });
                 return Response.json({ sandboxID: 'sandbox-1', envdAccessToken: 'guest-token' });
@@ -1034,6 +1041,11 @@ it.each(['consented', 'quiet-stop', 'deleted-while-away', 'retention-delete', 'u
                 // E2B pauses at its own end, also in the middle of work: setup gets an hour, and a computer at work gets more each time.
                 expect(createdForSeconds).toBe(3600);
                 await db.machine.update({ where: { id: enrolled.id }, data: { active: true, lastActiveAt: new Date(), managedActivityKind: 'busy' } });
+                // A provider-only pause leaves Home's saved observation running and the App shows neither power transition.
+                sandboxState = 'paused';
+                const providerPaused = await db.managedMachine.findUniqueOrThrow({ where: { id: row.id } });
+                expect(providerPaused).toMatchObject({ desired: 'start', desiredWhen: 'now', observation: { power: 'running' } });
+                expect(serializeManagedInputRuntime({ id: enrolled.id, managedResource: providerPaused })).toMatchObject({ state: null });
                 renewedForSeconds.length = 0;
                 const working = startHostedPresetWorker({ redisEnabled: false, fetch: fakeE2bFetch, onError });
                 try { await working.settled(); } finally { await working.stop(); }
@@ -1069,6 +1081,29 @@ it.each(['consented', 'quiet-stop', 'deleted-while-away', 'retention-delete', 'u
                 expect(sandboxState).toBe('paused');
                 await db.machine.update({ where: { id: enrolled.id }, data: { active: false,
                     lastActiveAt: new Date(Date.now() - 24 * 60 * 60_000) } });
+                process.env.HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY = 'optional';
+                await db.machine.update({ where: { id: enrolled.id }, data: { operationProtocolCapabilitiesRevision: 1,
+                    operationProtocolCapabilities: { sessionInputAdmission: { protocolVersions: [1, 2] } } } });
+                const addSession = async () => {
+                    const session = await db.session.create({ data: { accountId: account.id, tag: randomUUID(), metadata: '{}',
+                        encryptionMode: 'plain', active: false } });
+                    expect(await inTx(tx => createSessionMachineAccessKeyInTx(tx, { accountId: account.id, sessionId: session.id,
+                        machineId: enrolled.id, data: 'fixture-session-key' }))).toMatchObject({ ok: true });
+                    return session;
+                };
+                const session = await addSession();
+                const readMachine = () => db.managedMachine.findUniqueOrThrow({ where: { id: row.id } });
+                const readRuntime = async () => serializeManagedInputRuntime({ id: enrolled.id, managedResource: await readMachine() });
+                const accept = async (targetSession = session) => {
+                    const sent = await enqueuePendingMessage({ actorUserId: account.id, authentication: createPresentUserSessionAccessAuthentication(),
+                        sessionId: targetSession.id, localId: randomUUID(), targetMachineId: enrolled.id, requestedAction: { v: 1, kind: 'send_now' },
+                        content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'Good morning' } } } });
+                    expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true });
+                };
+                const send = async () => {
+                    await accept();
+                    await worker.settled();
+                };
                 const admitLater = async () => {
                     const later = new Date();
                     const next = await inTx(tx => admitAutomationRunTx({ tx, accountId: account.id, automationId: automation.id,
@@ -1082,11 +1117,40 @@ it.each(['consented', 'quiet-stop', 'deleted-while-away', 'retention-delete', 'u
                 const refused = await admitLater();
                 worker.wake();
                 await worker.settled();
+                const pendingStart = await readMachine();
+                expect(await db.automationRun.findUniqueOrThrow({ where: { id: refused.run.id } }))
+                    .toMatchObject({ state: 'queued', claimedByMachineId: null });
+                await db.machine.update({ where: { id: enrolled.id }, data: { lastActiveAt: new Date() } });
+                await send();
+                expect.soft(await readMachine(), 'a queued Run keeps the Start it claimed').toMatchObject({
+                    intentRevision: pendingStart.intentRevision, admittedActionRequestId: refused.run.id, desired: 'start',
+                    observation: { power: 'stopped' },
+                });
                 await db.automationRun.update({ where: { id: refused.run.id }, data: { state: 'cancelled', workflowCustodyState: 'settled', finishedAt: new Date() } });
+                const abandonedStart = await db.managedMachine.findUniqueOrThrow({ where: { id: row.id } });
+                expect(abandonedStart).toMatchObject({ desired: 'start', desiredWhen: 'now', observation: { power: 'stopped' } });
+                expect(serializeManagedInputRuntime({ id: enrolled.id, managedResource: abandonedStart })).toMatchObject({ state: 'asleep' });
                 refuseResume = false;
-                worker.wake();
-                await worker.settled();
-                expect(await db.managedMachine.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ desired: 'stop', archivedAt: null });
+                await send();
+                expect.soft(await readMachine(), 'accepted work wakes the cancelled Run’s computer').toMatchObject({
+                    desired: 'start', desiredWhen: 'now', intentRevision: abandonedStart.intentRevision + 1,
+                    observation: { power: 'running' },
+                });
+
+                await setPower('suspend');
+                const sleeping = await readMachine();
+                const timed = await admitManagedControl({ actorAccountId: account.id, custodianAccountId: account.id, input: {
+                    action: 'machines.managed.power.set', requestId: randomUUID(),
+                    input: { homeId, managedId: row.id, intent: 'suspend', when: 'after-idle', afterMs: 60_000,
+                        expectedRevision: sleeping.intentRevision } } });
+                expect(timed.machine).toMatchObject({ desired: 'suspend', desiredWhen: 'after-idle' });
+                await send();
+                expect.soft(await readMachine(), 'accepted work supersedes a timed Suspend').toMatchObject({
+                    desired: 'start', desiredWhen: 'now', desiredAfterMs: null, intentRevision: timed.machine.intentRevision + 1,
+                    observation: { power: 'running' },
+                });
+                await setPower('suspend');
+                await db.machine.update({ where: { id: enrolled.id }, data: { active: false, lastActiveAt: new Date(0) } });
                 errorsBeforeStop = onError.mock.calls.length;
                 const next = await admitLater();
                 worker.wake();
@@ -1103,30 +1167,28 @@ it.each(['consented', 'quiet-stop', 'deleted-while-away', 'retention-delete', 'u
                 expect(sandboxState).toBe('running');
 
                 // A message to a Session there wakes the stopped computer, with no other device of the person on.
-                process.env.HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY = 'optional';
                 await db.automationRun.update({ where: { id: next.run.id }, data: { state: 'succeeded', workflowCustodyState: 'settled', finishedAt: new Date() } });
                 await goQuiet();
                 expect(sandboxState).toBe('paused');
-                await db.machine.update({ where: { id: enrolled.id }, data: { operationProtocolCapabilitiesRevision: 1,
-                    operationProtocolCapabilities: { sessionInputAdmission: { protocolVersions: [1, 2] } } } });
-                const session = await db.session.create({ data: { accountId: account.id, tag: randomUUID(), metadata: '{}',
-                    encryptionMode: 'plain', active: false } });
-                expect(await inTx(tx => createSessionMachineAccessKeyInTx(tx, { accountId: account.id, sessionId: session.id,
-                    machineId: enrolled.id, data: 'fixture-session-key' }))).toMatchObject({ ok: true });
-                const accept = async () => {
-                    const sent = await enqueuePendingMessage({ actorUserId: account.id, authentication: createPresentUserSessionAccessAuthentication(),
-                        sessionId: session.id, localId: randomUUID(), targetMachineId: enrolled.id, requestedAction: { v: 1, kind: 'send_now' },
-                        content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'Good morning' } } } });
-                    expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true });
-                };
-                const send = async () => {
-                    await accept();
-                    await worker.settled();
+                const asleep = await readMachine();
+                expect(asleep.desired).toBe('stop');
+                expect(await readRuntime()).toMatchObject({ state: 'asleep' });
+                // A provider can take time to answer. Read the App projection while it is still answering.
+                let messageStart: Awaited<ReturnType<typeof readRuntime>> | undefined;
+                let recordedStart: Awaited<ReturnType<typeof readMachine>> | undefined;
+                duringResume = async () => {
+                    recordedStart = await readMachine();
+                    messageStart = await readRuntime();
                 };
                 await send();
+                duringResume = undefined;
+                expect.soft(recordedStart).toMatchObject({ desired: 'start', desiredWhen: 'now', intentRevision: asleep.intentRevision + 1,
+                    observation: { power: 'stopped' } });
+                expect.soft(messageStart).toMatchObject({ state: 'starting', nativeReady: false });
+                expect(recordedStart && projectManagedMachine(recordedStart)).not.toHaveProperty('submittedNativeEffect');
                 expect(sandboxState).toBe('running');
-                expect(await db.managedMachine.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ desired: 'start',
-                    observation: { power: 'running', storage: 'retained' } });
+                expect(await readRuntime()).toMatchObject({ state: null, nativeReady: true });
+                expect(await readMachine()).toMatchObject({ desired: 'start', observation: { power: 'running', storage: 'retained' } });
                 expect(acquireRequests).toBe(1);
 
                 // A start the provider refuses shows on the message; the next message tries again.
@@ -1135,6 +1197,12 @@ it.each(['consented', 'quiet-stop', 'deleted-while-away', 'retention-delete', 'u
                 await send();
                 expect(sandboxState).toBe('paused');
                 expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ pendingActivationStatus: 'failed' });
+                expect.soft(projectManagedMachine(await readMachine())).toMatchObject({ desired: 'stop', startRefusal: 'provider_unavailable' });
+                expect(await readRuntime()).toMatchObject({ state: 'asleep' });
+                const refusedCalls = calls.length;
+                worker.wake();
+                await worker.settled();
+                expect(calls.length).toBe(refusedCalls);
                 refuseResume = false;
                 await send();
                 expect(sandboxState).toBe('running');
@@ -1212,31 +1280,95 @@ it.each(['consented', 'quiet-stop', 'deleted-while-away', 'retention-delete', 'u
                 await setPower('suspend');
                 duringResume = async () => { duringResume = undefined; void setPower('suspend'); await vi.waitFor(async () =>
                     expect((await db.managedMachine.findUniqueOrThrow({ where: { id: row.id } })).desired).toBe('stop')); };
-                await setPower('resume');
+                await send();
                 expect(sandboxState).toBe('paused');
+                expect(await readMachine()).toMatchObject({ desired: 'stop', observation: { power: 'stopped' } });
                 await setPower('resume');
                 expect(sandboxState).toBe('running');
 
-                // Accepted while the Home itself was down: its next start still wakes the computer.
-                await goQuiet();
-                await worker.stop();
-                await send();
-                expect(sandboxState).toBe('paused');
+                // A late Yes to an open request wakes the sleeping computer. The next Yes joins it.
+                await setPower('suspend');
+                await db.machine.update({ where: { id: enrolled.id }, data: { active: false, lastActiveAt: new Date(0) } });
+                expect(await readRuntime()).toMatchObject({ state: 'asleep' });
+                const approval = async (actor: Pick<typeof account, 'id' | 'tokenEpoch'>) => {
+                    const decision = { artifactId: randomUUID(), decision: 'approve' as const };
+                    await db.artifact.create({ data: { id: decision.artifactId, kind: APPROVAL_ARTIFACT_KINDS_V1.builtIn,
+                        accountId: actor.id, approvalState: 'open', header: Buffer.from('{}'), body: Buffer.from('{}'),
+                        dataEncryptionKey: Buffer.alloc(0) } });
+                    const target = { kind: 'machine' as const, machineId: enrolled.id };
+                    const actionOrigin = await auth.mintExternalActionExecutionAuthorization({ accountId: actor.id,
+                        authentication: { kind: 'account', tokenEpoch: actor.tokenEpoch }, serverIdentityId: homeId,
+                        machineId: enrolled.id, actionId: APPROVAL_REQUEST_DECIDE_ACTION_ID_V1, requestId: randomUUID(),
+                        requestEnvelopeDigest: 'e'.repeat(43), target, approvalDecisionAdmission: decision,
+                        machineRuntimeDemand: projectExternalActionMachineRuntimeDemandV1(APPROVAL_REQUEST_DECIDE_ACTION_ID_V1, decision, target) });
+                    return prepareManagedFiniteActionWake({ io: new Server(), signal: new AbortController().signal, actionOrigin });
+                };
+                const approvalEntered = deferred();
+                const releaseApproval = deferred();
+                const joiningSession = await addSession();
+                duringResume = async () => { approvalEntered.resolve(); await releaseApproval.promise; };
+                try {
+                    expect(await approval(account)).toMatchObject({ kind: 'ready' });
+                    await approvalEntered.promise;
+                    expect.soft(await readRuntime()).toMatchObject({ state: 'starting' });
+                    const startRevision = (await readMachine()).intentRevision;
+                    expect(await approval(account)).toMatchObject({ kind: 'ready' });
+                    await accept(joiningSession);
+                    expect(await db.session.findUniqueOrThrow({ where: { id: joiningSession.id } })).toMatchObject({
+                        pendingActivationStatus: 'waiting', pendingActivationManagedTarget: { expectedIntentRevision: startRevision },
+                    });
+                    expect((await readMachine()).intentRevision).toBe(startRevision);
+                    const stranger = await db.account.create({ data: { encryptionMode: 'plain' } });
+                    expect(await approval(stranger)).toMatchObject({ kind: 'unavailable' });
+                } finally { duringResume = undefined; releaseApproval.resolve(); }
+                await worker.settled();
+                expect(sandboxState).toBe('running');
+                expect(await readRuntime()).toMatchObject({ state: null, nativeReady: true });
+
+                // The Home shuts down after sending the accepted Start and before receiving its answer.
+                await setPower('suspend');
+                const interrupted = deferred();
+                const releaseInterrupted = deferred();
+                duringResume = async signal => {
+                    sandboxState = 'running';
+                    interrupted.resolve();
+                    await releaseInterrupted.promise;
+                    signal?.throwIfAborted();
+                };
+                try {
+                    await accept();
+                    await interrupted.promise;
+                    expect.soft(await readRuntime()).toMatchObject({ state: 'starting' });
+                    const stopping = worker.stop();
+                    releaseInterrupted.resolve();
+                    await stopping;
+                } finally { duringResume = undefined; releaseInterrupted.resolve(); }
+                expect.soft(await readMachine()).toMatchObject({ desired: 'start', observation: { power: 'stopped' } });
                 const restarted = startHostedPresetWorker({ redisEnabled: false, fetch: fakeE2bFetch, onError });
+                const startBeforeDelete = deferred();
+                const releaseDelete = deferred();
                 try {
                     await restarted.settled();
                     expect(sandboxState).toBe('running');
+                    expect(await readRuntime()).toMatchObject({ state: null, nativeReady: true });
 
-                    // The person deletes it from the App; the Home removes it, with every device off.
-                    const current = await db.managedMachine.findUniqueOrThrow({ where: { id: row.id } });
+                    await setPower('suspend');
+                    await restarted.settled();
+                    duringResume = async () => { startBeforeDelete.resolve(); await releaseDelete.promise; };
+                    await accept();
+                    await startBeforeDelete.promise;
+                    expect.soft(await readRuntime()).toMatchObject({ state: 'starting' });
+                    const current = await readMachine();
                     const admitted = await admitManagedControl({ actorAccountId: account.id, custodianAccountId: account.id, input: {
                         action: 'machines.managed.delete', requestId: randomUUID(), input: { homeId, managedId: row.id,
                             intent: 'delete', when: 'now', expectedRevision: current.intentRevision, reviewedDependencies: true } } });
-                    expect.soft(isManagedHomeOwnedControlV1(admitted.machine, 'machines.managed.delete', {})).toBe(true);
+                    expect(isManagedHomeOwnedControlV1(admitted.machine, 'machines.managed.delete', {})).toBe(true);
+                    expect(await readMachine()).toMatchObject({ desired: 'delete' });
+                    releaseDelete.resolve();
                     await restarted.settled();
                     expect(deleted).toBe(true);
-                    expect(await db.managedMachine.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ allocation: 'confirmed-absent' });
-                } finally { await restarted.stop(); }
+                    expect(await readMachine()).toMatchObject({ allocation: 'confirmed-absent' });
+                } finally { duringResume = undefined; releaseDelete.resolve(); await restarted.stop(); }
             }
         } finally {
             releaseRecovery.resolve();
