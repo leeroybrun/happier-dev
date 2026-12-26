@@ -1,3 +1,4 @@
+import { readActionCredentialScopeDeniedHttpFailureV1 } from '@happier-dev/protocol/actions/externalActionHttpError';
 import {
   ACTION_INVOKE_ACTION_ID_V1,
   isWorkflowRunSummaryActionIdV1,
@@ -292,6 +293,12 @@ export async function resolvePatSessionTarget(params: Readonly<{
           },
         );
         return readPatSessionListPage(result);
+      } catch (error) {
+        if (error instanceof sdk.HappierTransportError && error.code === 'credential_scope_denied') {
+          const refusal = readActionCredentialScopeDeniedHttpFailureV1(error.status ?? 0, error.details);
+          if (refusal) throw createActionExecuteFailureError(refusal);
+        }
+        throw error;
       } finally {
         if (!params.sdkClient) {
           await client.close();
