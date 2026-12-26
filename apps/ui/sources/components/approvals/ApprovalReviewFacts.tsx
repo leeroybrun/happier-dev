@@ -46,7 +46,10 @@ import { SectionContentRow } from '@/components/ui/lists/SectionContentRow';
 import { useLayoutPresentationActive } from '@/components/ui/presentation/PluginSurfaceFocusEligibility';
 import { CodeBlockView } from '@/components/ui/code/blocks/CodeBlockView';
 import { DiffViewer } from '@/components/ui/code/diff/DiffViewer';
-import { useServerScopedMachineLabel } from '@/sync/store/hooks';
+import { useServerScopedMachineLabel, useSessionSelector } from '@/sync/store/hooks';
+import { SESSION_HANDOFF_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { readSessionOwnerMetadataView } from '@/sync/domains/session/readSessionOwnerMetadataView';
+import { readDisplayMachineIdForSession } from '@/sync/ops/sessionMachineTarget';
 import { useServerCredentialAccountScopeBinding } from '@/sync/domains/scope/useServerCredentialAccountScopes';
 import { useTeamsDirectoryRow } from '@/hooks/teams/useTeamsDirectoryRow';
 import { joinList } from '@/utils/text/joinList';
@@ -231,7 +234,9 @@ export function ApprovalReviewFacts(props: ApprovalReviewFactsInput & Readonly<{
       <ComputerActionApprovalCard presentation={computer} titled serverId={serverId} onChooseTarget={props.onChooseComputerTarget}
         media={<ComputerApprovalCapture presentation={computer} serverId={serverId} testID={`${testID}.computer-action-crop`} />} />
     </SectionContentRow></ItemGroup> : null}
-    {props.handoffTarget ?? (handoff.success ? <PreparedHandoffTargetFacts approval={handoff.data} actionArgs={actionArgs} serverId={serverId} /> : null)}
+    {props.handoffTarget ?? (handoff.success ? <PreparedHandoffTargetFacts approval={handoff.data} actionArgs={actionArgs}
+      sourceSessionId={actionId === SESSION_HANDOFF_ACTION_ID_V1 ? readNonEmptyString(readRecord(actionArgs).sessionId) ?? null : null}
+      serverId={serverId} /> : null)}
     {props.resourceProposal ? props.resourceProposal : resource ? <ItemGroup title={readResourceProposalTitle(resource)} clipContent>
       <ResourceProposalOperandFacts model={resource} testID={`${testID}.resource-proposal`} />
     </ItemGroup> : command ?
@@ -316,14 +321,20 @@ function DomainSetupMachineRow({ machine, serverId, testID }: Readonly<{
     })) : undefined} />;
 }
 
-function PreparedHandoffTargetFacts(props: Readonly<{ approval: HandoffTargetReplacementApprovalV1; actionArgs: unknown; serverId: string | null }>) {
+function selectHandoffSourceMachineId(session: Parameters<typeof readSessionOwnerMetadataView>[0] | null): string | null {
+  return session ? readDisplayMachineIdForSession({ metadata: readSessionOwnerMetadataView(session) }) || null : null;
+}
+
+function PreparedHandoffTargetFacts(props: Readonly<{ approval: HandoffTargetReplacementApprovalV1; actionArgs: unknown;
+  sourceSessionId: string | null; serverId: string | null }>) {
   const targetServerId = props.serverId ?? props.approval.serverId;
+  const sourceMachineId = useSessionSelector(props.sourceSessionId ?? '', targetServerId, selectHandoffSourceMachineId);
+  const sourceMachineName = useServerScopedMachineLabel(targetServerId, sourceMachineId);
   const machineName = useServerScopedMachineLabel(targetServerId, props.approval.machineId);
   const machineHomeDir = useServerScopedMachine(targetServerId, props.approval.machineId, selectHandoffMachineHomeDir);
   const presentation = describeHandoffTargetApproval({
     approval: props.approval, actionArgs: props.actionArgs,
-    // Native proofs carry the destination. Any source reference remains in the Action's canonical fields.
-    source: { machineLabel: null, pathLabel: null },
+    source: { machineLabel: sourceMachineName ?? sourceMachineId, pathLabel: null },
     destination: {
       machineLabel: machineName ?? props.approval.machineId,
       pathLabel: formatPathRelativeToHome(props.approval.canonicalRoot, machineHomeDir),

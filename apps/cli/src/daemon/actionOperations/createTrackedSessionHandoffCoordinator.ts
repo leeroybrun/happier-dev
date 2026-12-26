@@ -322,8 +322,14 @@ export function createTrackedSessionHandoffCoordinator(deps: CoordinatorDeps) {
     const targetReplacementApproval = parsedTargetReplacementApproval?.data;
     const targetReplacementApprovalReceiptId = readNonEmptyString(rawInput.handoffTargetReplacementApprovalReceiptId) ?? undefined;
     const targetReplacementApprovalActionInput = rawInput.handoffTargetReplacementApprovalActionInput;
-    if ((targetReplacementApproval !== undefined) !== (targetReplacementApprovalReceiptId !== undefined)
-      || (targetReplacementApproval !== undefined) !== (targetReplacementApprovalActionInput !== undefined)) {
+    // The person's installed copy carries the reviewed input directly. A retained
+    // approval or a handoff with requester custody still uses its saved receipt.
+    const installedPersonCopy = workspaceAction?.kind === 'copy_once' && hostInput.context?.authority === 'present_user'
+      && !requester && !hostInput.context.externalActionExecutionAuthorization
+      && (!admission || admission.actorAccountId === admission.custodianAccountId);
+    if ((targetReplacementApproval !== undefined) !== (targetReplacementApprovalActionInput !== undefined)
+      || (targetReplacementApprovalReceiptId !== undefined && !targetReplacementApproval)
+      || (targetReplacementApproval && !targetReplacementApprovalReceiptId && !installedPersonCopy)) {
       return { ok: false, errorCode: 'approval_stale', error: 'approval_stale' };
     }
     const daemonMaterializesEndpoints = workspaceAction?.kind === 'create_relationship' || workspaceAction?.kind === 'copy_once';
@@ -672,11 +678,8 @@ export function createTrackedSessionHandoffCoordinator(deps: CoordinatorDeps) {
           : {}),
         ...(workspaceAction ? { workspaceAction } : {}),
         ...(daemonMaterializesEndpoints ? { accountServerId: workspaceAccountServerId } : {}),
-        ...(targetReplacementApproval ? { targetReplacementApproval } : {}),
-        ...(targetReplacementApprovalReceiptId ? {
-          targetReplacementApprovalReceiptId,
-          targetReplacementApprovalActionInput,
-        } : {}),
+        ...(targetReplacementApproval ? { targetReplacementApproval, targetReplacementApprovalActionInput } : {}),
+        ...(targetReplacementApprovalReceiptId ? { targetReplacementApprovalReceiptId } : {}),
         ...(workspaceContext ? {
           workspaceSyncSourceRootPath: workspaceContext.sourceRootPath,
           workspaceSyncTargetRootPath: workspaceContext.targetRootPath,

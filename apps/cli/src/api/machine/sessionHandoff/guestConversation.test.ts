@@ -16,6 +16,7 @@ import { readSessionHandoffBundleFormat } from '@/session/handoff/agentBundle/ex
 import { createSessionHandoffPrepareTargetJobStore } from '@/session/handoff/prepare/sessionHandoffPrepareTargetJobStore';
 import { createSessionHandoffSourceExportStore } from '@/session/handoff/state/sessionHandoffSourceExportStore';
 import type { SessionHandoffAgentBundle } from '@/session/handoff/types';
+import { writeExecutableShim } from '@/testkit/fs/executableShim';
 import { registerMachineSessionHandoffRpcHandlers } from './handlers';
 import { createSessionHandoffPrepareTargetActionHandler } from './prepareTarget';
 
@@ -152,16 +153,26 @@ describe("a guest moves an OpenCode Session on somebody else's computer", () => 
     });
 
   it.each([
-    { actor: 'guest', role: 'use', placement: 'member', refused: true },
-    { actor: 'guest', role: 'manage', placement: 'member', refused: true },
-    { actor: 'guest', role: 'manage', placement: 'daemon', refused: false },
-    { actor: 'owner', role: 'manage', placement: 'member', refused: false },
-  ] as const)('to it: $actor ($role, $placement) refused before the source starts: $refused', async ({ actor, role, placement, refused }) => {
+    { actor: 'guest', role: 'use', placement: 'member', installed: false, expected: REFUSAL },
+    { actor: 'guest', role: 'manage', placement: 'member', installed: false, expected: REFUSAL },
+    { actor: 'guest', role: 'manage', placement: 'daemon', installed: true, expected: { protocolVersion: 3 } },
+    { actor: 'owner', role: 'manage', placement: 'member', installed: true, expected: { protocolVersion: 3 } },
+    { actor: 'guest', role: 'manage', placement: 'daemon', installed: false, expected: { ok: false, errorCode: 'agent_cli_missing' } },
+    { actor: 'owner', role: 'manage', placement: 'member', installed: false, expected: { ok: false, errorCode: 'agent_cli_missing' } },
+  ] as const)('to it: $actor ($role, $placement) checks the receiver before the source starts (installed: $installed)', async ({ actor, role, placement, installed, expected }) => {
+    if (installed) {
+      const windows = process.platform === 'win32';
+      vi.stubEnv('HAPPIER_OPENCODE_PATH', await writeExecutableShim({
+        dir: activeServerDir,
+        fileName: windows ? 'opencode.cmd' : 'opencode',
+        contents: windows ? '@echo off\r\necho opencode v2.6.7\r\n' : '#!/bin/sh\necho opencode v2.6.7\n',
+      }));
+    }
     const ends = { sessionId: SESSION, sourceMachineId: 'there', targetMachineId: 'here' };
     const result = await computer(placement).call(RPC_METHODS.DAEMON_SESSION_HANDOFF_CAPABILITY_V3_GET,
       { ...ends, targetPath: '/target', sourceSessionStorageMode: 'persisted', agentBundle: { agentId: 'opencode', format: 'v2' } },
       contextOf(actor, role, { handoffPreflight: true, handoffAdmission: ends }));
-    expect(result).toMatchObject(refused ? REFUSAL : { protocolVersion: 3 });
+    expect(result).toMatchObject(expected);
   });
 
   it.each([

@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
 import { FeaturesResponseSchema } from '@happier-dev/protocol';
+import { createActionExecutor, type ActionExecutorDeps } from '@happier-dev/protocol/actions/actionExecutor';
 import { SessionHandoffWorkspaceEndpointsHandbackV1Schema } from '@happier-dev/protocol/sessions/control/handoff/workspaceSyncSchemas';
 import { materializeWorkspaceSyncEndpointsV1 } from '@happier-dev/protocol/workspaces/workspaceRefMaterializationV1';
 import type { WorkspaceRefV1 } from '@happier-dev/protocol/workspaces/workspaceRefV1';
@@ -11,6 +14,7 @@ import { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager';
 import { registerMachineSessionHandoffRpcHandlers } from '@/api/machine/sessionHandoff/handlers';
 import { withTempDir } from '@/testkit/fs/tempDir';
 import { computeWorkspaceSyncPolicyDigest } from '@/workspaces/sync/workspaceSyncTypes';
+import { computeWorkspaceSyncRootFingerprint } from '@/workspaces/sync/workspaceSyncRootIdentity';
 import { createTrackedSessionHandoffCoordinator } from './createTrackedSessionHandoffCoordinator';
 
 type MachineCallInput = Parameters<NonNullable<Parameters<typeof createTrackedSessionHandoffCoordinator>[0]['callMachine']>>[0];
@@ -28,7 +32,7 @@ const copyOnce = { kind: 'copy_once' as const, contentPolicy: keepSynced.content
  * The App half commits through the same shared paired materializer its Account
  * row owner uses (that owner is proven in projectAccountRowsSync.test.ts).
  */
-async function runJourney(scenario: 'keep_synced' | 'app_leaves' | 'copy_once') {
+async function runJourney(scenario: 'keep_synced' | 'app_leaves' | 'copy_once', confirmReplacement = false) {
   return await withTempDir('handoff-endpoints-', async activeServerDir => {
     const order: string[] = [];
     const accountRows: WorkspaceRefV1[] = [];
@@ -38,6 +42,14 @@ async function runJourney(scenario: 'keep_synced' | 'app_leaves' | 'copy_once') 
     const appListeners = new Map<string, Set<Listener>>();
     const daemonRequestId = `rpc_${randomUUID()}`;
     const appRequestId = `rpc_${randomUUID()}`;
+    const targetPath = confirmReplacement ? join(activeServerDir, 'existing') : '/members/requester/workspace';
+    const replacement = confirmReplacement ? await (async () => {
+      await mkdir(targetPath);
+      await writeFile(join(targetPath, 'destination-only.txt'), 'keep this file');
+      return { v: 1 as const, consequences: ['replace_nonempty_workspace_target'] as const,
+        serverId: 'home-1', machineId: 'target', canonicalRoot: targetPath,
+        rootFingerprint: await computeWorkspaceSyncRootFingerprint(targetPath), operationId: daemonRequestId };
+    })() : undefined;
     const listen = (map: Map<string, Set<Listener>>) => ({
       on(event: string, listener: Listener) { const set = map.get(event) ?? new Set(); set.add(listener); map.set(event, set); },
       off(event: string, listener: Listener) { map.get(event)?.delete(listener); },
@@ -89,7 +101,7 @@ async function runJourney(scenario: 'keep_synced' | 'app_leaves' | 'copy_once') 
         if (request.release) return { ok: true, capture: 'released' };
         order.push('target_capture');
         return { ok: true, capture: 'member', sourceWorkspaceRefId: 'source-ref',
-          targetRootPath: '/members/requester/workspace', targetWorkspaceRefId: 'target-ref' };
+          targetRootPath: targetPath, targetWorkspaceRefId: 'target-ref' };
       }
       throw Object.assign(new Error('RPC method not available'), { rpcErrorCode: 'RPC_METHOD_NOT_AVAILABLE' });
     });
@@ -117,20 +129,36 @@ async function runJourney(scenario: 'keep_synced' | 'app_leaves' | 'copy_once') 
         capabilities: {},
       }) }),
       stopSessionForHandoff: sourceStop,
-      exportSessionBundle: async () => ({ targetPath: '/members/requester/workspace',
+      exportSessionBundle: async () => ({ targetPath,
         agentBundle: { agentId: 'claude', remoteSessionId: 'native-session', transcriptBase64: 'e30K' } }),
     });
     daemon.onSocketConnect(daemonSocket as never);
     const method = `source:${RPC_METHODS.DAEMON_SESSION_HANDOFF_START_V3}`;
-    const params = await socketRpcCodec.encodeParams({ mode: 'plain' }, {
-      sessionId, targetMachineId: 'target', targetPath: '/members/requester/workspace', accountServerId: 'home-1',
+    const actionInput = {
+      sessionId, targetMachineId: 'target', targetPath,
       workspaceAction: scenario === 'copy_once' ? copyOnce : keepSynced,
-    }, { method, callId: 'start-call' });
-    const raw = await daemon.handleRequest({ method, params, requestId: daemonRequestId, callerAuthority: 'present_user',
-      continuation: true, continuationReturn: { socketId: 'app-socket', requestId: appRequestId } } as never);
-    app.dispose();
-    const result = await socketRpcCodec.decodeResult({ mode: 'plain' }, raw, 'start-call').catch((error: unknown) => error);
-    return { result, order, accountRows, captures, prepare, sourceStop };
+    };
+    const relayStart = async (input: unknown) => {
+      const params = await socketRpcCodec.encodeParams({ mode: 'plain' }, input, { method, callId: 'start-call' });
+      const raw = await daemon.handleRequest({ method, params, requestId: daemonRequestId, callerAuthority: 'present_user',
+        continuation: true, continuationReturn: { socketId: 'app-socket', requestId: appRequestId } } as never);
+      return await socketRpcCodec.decodeResult({ mode: 'plain' }, raw, 'start-call');
+    };
+    const confirm = vi.fn<NonNullable<ActionExecutorDeps['presentUserActionConfirmation']>>(async () => true);
+    try {
+      const result = replacement ? await createActionExecutor({
+        sessionHandoffTargetReplacementApprovalPreflight: async () => ({ type: 'approval_required', approval: replacement }),
+        presentUserActionConfirmation: confirm,
+        sessionHandoffStart: async ({ serverId, actionRequestId: _actionRequestId, signal: _signal, ...input }) =>
+          await relayStart({ ...input, accountServerId: serverId }),
+      }).execute('session.handoff', actionInput, {
+        surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' },
+        serverId: 'home-1', actionRequestId: daemonRequestId,
+      }) : await relayStart({ ...actionInput, accountServerId: 'home-1' }).catch((error: unknown) => error);
+      return { result, order, accountRows, captures, prepare, sourceStop, replacement, actionInput, confirm };
+    } finally {
+      app.dispose();
+    }
   });
 }
 
@@ -160,5 +188,15 @@ describe('App-issued kept-synced Handoff endpoints', () => {
   it('never pauses a one-time copy', async () => {
     const run = await runJourney('copy_once');
     expect(run.order).toEqual(['target_capture', 'sync_prepare']);
+  });
+
+  it('carries a person’s confirmation for a non-empty copy destination into Workspace Sync', async () => {
+    const run = await runJourney('copy_once', true);
+    expect(run.result).toMatchObject({ ok: false, errorCode: 'workspace_preparation_reached' });
+    expect(run.confirm.mock.calls).toMatchObject([[{ preview: { handoffTargetReplacementApproval: run.replacement } }]]);
+    expect(run.prepare.mock.calls[0]?.[0]).toMatchObject({
+      targetReplacementApproval: run.replacement,
+      targetReplacementApprovalActionInput: run.actionInput,
+    });
   });
 });

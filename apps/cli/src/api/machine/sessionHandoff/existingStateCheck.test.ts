@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { registerMachineSessionHandoffRpcHandlers } from './handlers';
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager';
 import type { RpcHandler } from '@/api/rpc/types';
+import { resolvePrepareTargetJobPath, withPrepareTargetJobMutationLock } from '@/session/handoff/prepare/jobMutation';
 import { createSessionHandoffPrepareTargetJobStore } from '@/session/handoff/prepare/sessionHandoffPrepareTargetJobStore';
 
 describe('read-only existing native state admission', () => {
@@ -45,6 +46,10 @@ describe('read-only existing native state admission', () => {
       await expect(handlers.get(RPC_METHODS.DAEMON_SESSION_HANDOFF_PREPARE_TARGET_RESUME_V3)!({ handoffId, jobId,
         expectedRevision: interrupted.transitionRevision, attemptId: 'explicit-resume' })).resolves.toMatchObject({ ok: true });
       await vi.waitFor(async () => expect((await store.read(jobId))?.failedAtMs).toBeTypeOf('number'));
+      // The persisted result precedes lease teardown, which still needs the temporary directory.
+      const leasePath = join(activeServerDir, 'session-handoff', 'prepare-target-jobs-staging', jobId, 'lease', 'lease.json');
+      await vi.waitFor(async () => { await expect(access(leasePath)).rejects.toMatchObject({ code: 'ENOENT' }); });
+      await withPrepareTargetJobMutationLock(resolvePrepareTargetJobPath(activeServerDir, jobId), async () => {});
       expect(await store.read(jobId)).toMatchObject({ lastErrorCode: 'handoff_existing_state_update_required' });
       expect(metadataReads).toBe(0);
       expect(await readFile(nativePath, 'utf8')).toBe('unchanged native bytes');

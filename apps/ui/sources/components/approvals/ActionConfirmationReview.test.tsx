@@ -89,6 +89,29 @@ const restart = {
 } as const;
 
 describe('native confirmation of a carried executor review', () => {
+  it('names both computers before replacing files in a Session handoff', async () => {
+    const { createMachineMetadataFixture, createSessionFixture } = await import('@/dev/testkit');
+    const { storage } = await import('@/sync/domains/state/storage');
+    const { ActionConfirmationReviewFacts } = await import('./ActionConfirmationReview');
+    const session = createSessionFixture({ id: 'moving', serverId: 'home' });
+    storage.setState({ profileScope: { serverId: 'home', accountId: 'owner' }, sessions: { [session.id]: session } });
+    storage.getState().applyMachines([
+      createMachineFixture({ id: 'machine-1', metadata: createMachineMetadataFixture({ host: 'Source Computer' }) }),
+      createMachineFixture({ id: 'target', metadata: createMachineMetadataFixture({ host: 'Destination Computer' }) }),
+    ], true, { sourceServerId: 'home', sourceAccountId: 'owner' });
+    const screen = await renderScreen(<ActionConfirmationReviewFacts actionId="session.handoff"
+      actionArgs={{ sessionId: session.id, targetMachineId: 'target', targetPath: '/target/checkout' }}
+      preview={{ handoffTargetReplacementApproval: { v: 1, consequences: ['replace_nonempty_workspace_target'],
+        serverId: 'home', machineId: 'target', canonicalRoot: '/target/checkout', rootFingerprint: 'a'.repeat(64), operationId: 'move' } }}
+      serverId="home" testID="actions.confirmation-review" />);
+    try {
+      expect(screen.getTextContent()).toContain('Destination Computer');
+      expect(screen.getTextContent()).toContain('Source Computer');
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it('shows the exact reviewed YAML without its checksum for each Repository Workflow file', async () => {
     const { ActionConfirmationReviewFacts } = await import('./ActionConfirmationReview');
     const definition = { version: 1, blocks: [{ kind: 'wait', id: 'check', document: { text: 'Check the result' } }] };

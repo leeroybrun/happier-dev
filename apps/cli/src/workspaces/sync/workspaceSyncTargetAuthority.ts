@@ -337,7 +337,7 @@ export type WorkspaceSyncTargetAuthorityDependencies = Readonly<{
     actionInput: WorkspaceSyncConflictResolveActionInputV1,
   ): Promise<void>;
   assertTargetReplacementAuthorized?(
-    actionReceiptId: string,
+    actionReceiptId: string | undefined,
     actionInput: unknown,
     approval: import('@happier-dev/protocol').HandoffTargetReplacementApprovalV1,
   ): Promise<void>;
@@ -3940,12 +3940,15 @@ export function createWorkspaceSyncTargetAuthority(
       if (request.targetReplacementApproval) {
         const approval = request.targetReplacementApproval;
         if (request.targetReplacementApprovalActionInput === undefined) {
-          throw authorityError('approval_stale', 'Workspace target replacement approval has no Action receipt');
+          throw authorityError('approval_stale', 'Workspace target replacement approval has no admitted Action input');
         }
         // A verified normal SOURCE invocation already consumed the requester's
         // native confirmation or persisted receipt. Other families retain the target check.
         if (!sourceInvocation && !admitted) {
-          if (!dependencies.assertTargetReplacementAuthorized || !request.targetReplacementApprovalReceiptId) {
+          const admission = context?.machineAdmission;
+          const installedCopy = request.owner.kind === 'copy_once' && !context?.callerInputAuthorization
+            && admission !== undefined && admission.actorAccountId === admission.custodianAccountId;
+          if (!dependencies.assertTargetReplacementAuthorized || (!request.targetReplacementApprovalReceiptId && !installedCopy)) {
             throw authorityError('approval_stale', 'Workspace target replacement approval has no Action receipt');
           }
           await dependencies.assertTargetReplacementAuthorized(

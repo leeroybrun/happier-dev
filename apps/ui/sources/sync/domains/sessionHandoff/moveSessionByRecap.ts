@@ -1,3 +1,4 @@
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 import { readSessionRolesV1, type SessionRolesV1 } from '@happier-dev/protocol/prompts/roles/sessionRolesSnapshot';
 import type { HandoffWorkspaceActionV1 } from '@happier-dev/protocol/sessions/control/handoff/workspaceSyncSchemas';
 import type { SessionHandoffActionResultV1 } from '@happier-dev/protocol/sessions/control/handoff/handoffSchemas';
@@ -64,7 +65,7 @@ async function projectMovedSessionStart(input: Readonly<{
 
 /**
  * Moves a Session by recap to or from another person's computer. The Session stops once nothing on this device refuses
- * the start. What a start refused later leaves is a stopped Session whose next message starts it again where it ran before.
+ * the start. If the destination then refuses because its Agent is missing, resume the Session where it ran before.
  * With `copy` nothing stops: a new Session starts beside this one, where it runs, and goes on from its messages.
  */
 export async function moveSessionByRecap(input: Readonly<{
@@ -81,6 +82,7 @@ export async function moveSessionByRecap(input: Readonly<{
     readDataKey(): Promise<Uint8Array | null>;
     /** Whether that computer answers and has the folder. */
     checkFolder(machineId: string, directory: SessionSpawnNewInputV2['directory']): Promise<ActionExecuteFailure | null>;
+    checkAgent(machineId: string, target: NonNullable<AuthoredStart['agentTarget']>): Promise<ActionExecuteFailure | null>;
     stop(): Promise<ActionExecuteFailure | null>;
     /** The destination start’s roster, or null when the destination received no secrets. */
     updateMetadata(update: (metadata: Metadata) => Metadata, sentSecrets?: SessionSentSecretsV1 | null): Promise<void>;
@@ -100,10 +102,14 @@ export async function moveSessionByRecap(input: Readonly<{
         return failure('unsupported_action', 'Files are not copied to or from another person\u2019s computer. Choose to move the Session without files.');
     }
 
+    let stoppedSource = false;
     const stop = async () => {
         if (session.active === false) return null;
         const refused = await input.stop();
-        if (!refused) ({ session } = await input.readSession());
+        if (!refused) {
+            stoppedSource = true;
+            ({ session } = await input.readSession());
+        }
         return refused;
     };
     const metadata = readSessionOwnerMetadataView(session);
@@ -141,11 +147,30 @@ export async function moveSessionByRecap(input: Readonly<{
         return started.sessionId ? { ...done, copySessionId: started.sessionId } : failure('outcome_unknown');
     }
 
+    const moved = await projectMovedSessionStart({ session, target: { serverId, machineId: targetMachineId }, directory, requestId });
+    if (moved.start.agentTarget) {
+        const refusal = await input.checkAgent(targetMachineId, moved.start.agentTarget);
+        if (refusal) return refusal;
+    }
+    const resumeSource = async (refusal: ActionExecuteFailure, restorePlacement?: () => Promise<void>): Promise<ActionExecuteFailure> => {
+        if (refusal.errorCode !== SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING) return refusal;
+        try {
+            if (restorePlacement) {
+                await restorePlacement();
+                ({ session } = await input.readSession());
+            }
+            if (!stoppedSource || !await input.resumeHere(session, { machineId: sourceMachineId, basePath: metadata.path })) return refusal;
+        } catch {
+            // The original refusal is still the result of the move.
+        }
+        const details = typeof refusal.details === 'object' && refusal.details !== null ? refusal.details : {};
+        return { ...refusal, details: { ...details, handoffRecovery: { kind: 'session_handoff_source_stopped' } } };
+    };
+
     if (targetRole) {
         const plain = session.encryptionMode === 'plain';
         const dataKey = plain ? null : await input.readDataKey();
         if (!plain && !dataKey) return failure('content_unavailable');
-        const moved = await projectMovedSessionStart({ session, target: { serverId, machineId: targetMachineId }, directory, requestId });
         let sentSecrets: SessionSentSecretsV1 | undefined;
         const started = await input.startThere(moved, { movesSession: { sessionId: session.id, dataKey, recap, onSecretsSent: secrets => { sentSecrets = secrets; }, leave: async () => {
             const refused = await stop();
@@ -155,9 +180,10 @@ export async function moveSessionByRecap(input: Readonly<{
                 moveRecapV1: { v: 1, machineId: sourceMachineId, path: current.path, seenSeq: session.seq } }));
             return null;
         } } });
-        if (!started.ok) return started;
+        if (!started.ok) return await resumeSource(started);
         await input.updateMetadata(place, sentSecrets ?? null);
     } else {
+        const sentSecrets = session[SESSION_OWNER_METADATA_PROJECTION]?.ownerMetadata.sentSecrets ?? null;
         const refused = await stop();
         if (refused) return refused;
         await input.updateMetadata(current => {
@@ -168,7 +194,10 @@ export async function moveSessionByRecap(input: Readonly<{
         }, null);
         ({ session } = await input.readSession());
         const notStarted = await input.resumeHere(session, { machineId: targetMachineId, basePath: readSessionOwnerMetadataView(session)?.path ?? '' });
-        if (notStarted) return notStarted;
+        if (notStarted) return await resumeSource(notStarted, () => input.updateMetadata(current => ({
+            ...current, machineId: sourceMachineId, path: metadata.path, host: metadata.host, homeDir: metadata.homeDir,
+            moveRecapV1: metadata.moveRecapV1,
+        }), sentSecrets));
     }
     return done;
 }

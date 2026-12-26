@@ -1,4 +1,5 @@
 import { rm } from 'node:fs/promises';
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 import { projectActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { logger } from '@/ui/logger';
 import { MACHINES_UNREACHABLE_CODES } from '@/daemon/peer/iroh/machineCarrier';
@@ -88,7 +89,7 @@ function resolveTypedImportFailureMessage(
 
 function resolvePrepareTargetFailureCode(error: unknown): string | undefined {
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-    && (error.code === 'handoff_existing_state_update_required' || error.code === 'workspace_private_checkout_review_required'
+    && (error.code === SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING || error.code === 'handoff_existing_state_update_required' || error.code === 'workspace_private_checkout_review_required'
       || MACHINES_UNREACHABLE_CODES.has(error.code)
       || error.code === SESSION_HANDOFF_GUEST_UNSUPPORTED || error.code === MACHINE_MANAGE_REQUIRED || error.code === 'transport_unavailable' || error.code === 'handoff_admission_mismatch')) {
     return error.code;
@@ -323,27 +324,24 @@ export async function runSessionHandoffPrepareTargetJob(
       const failedAtMs = Date.now();
       const currentJob = await prepareJobStore.read(jobId);
       const typedImportFailure = resolveTypedImportFailure(error);
+      const lastErrorCode = typedImportFailure?.code ?? resolvePrepareTargetFailureCode(error);
+      const missingAgent = lastErrorCode === SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING;
       const lastErrorMessage = typedImportFailure
         ? resolveTypedImportFailureMessage(typedImportFailure)
-        : error instanceof Error
-          ? error.message
-          : 'Failed to prepare handoff target';
-      const lastErrorCode = typedImportFailure?.code ?? resolvePrepareTargetFailureCode(error);
+        : missingAgent
+          ? 'The Agent is not installed on the destination.'
+          : error instanceof Error ? error.message : 'Failed to prepare handoff target';
       const { failure: _previousFailure, ...currentStatusWithoutFailure } =
         currentJob?.status ?? pendingStatus;
       const failedStatus: SessionHandoffStatus = {
         ...currentStatusWithoutFailure,
         status: typedImportFailure?.code === 'target_identity_conflict'
           ? 'reconciliation_required'
-          : typedImportFailure
+          : typedImportFailure || missingAgent
             ? 'failed'
             : 'awaiting_recovery',
-        ...(typedImportFailure
-          ? {
-              failure: typedImportFailure,
-              recoveryActions: [],
-            }
-          : {}),
+        ...(typedImportFailure ? { failure: typedImportFailure } : {}),
+        ...(typedImportFailure || missingAgent ? { recoveryActions: [] } : {}),
       };
       await persistJobRecord(buildPrepareJobRecord({
         jobId,
@@ -354,7 +352,7 @@ export async function runSessionHandoffPrepareTargetJob(
         ...(lastErrorCode ? { lastErrorCode } : {}),
         lastErrorMessage,
         ...(error instanceof SessionHandoffTypedImportError ? { diagnostics: error.diagnostics } : {}),
-        ...(typedImportFailure ? { failureCause: projectActionFailureCauseV1(error, 'session_handoff.target_import', { allowUnknownErrorCode: true }) } : {}),
+        ...(typedImportFailure || missingAgent ? { failureCause: projectActionFailureCauseV1(error, 'session_handoff.target_import', { allowUnknownErrorCode: true }) } : {}),
         status: failedStatus,
       }));
       if (typedImportFailure) {

@@ -43,12 +43,12 @@ export async function dispatchSessionHandoff(inv: Pick<CoreInvocation, 'actionId
             ...(serverId ? { serverId } : {}),
             ...(ctx.actionRequestId ? { actionRequestId: ctx.actionRequestId } : {}),
             ...(ctx.handoffTargetReplacementApproval
-              ? { handoffTargetReplacementApproval: ctx.handoffTargetReplacementApproval }
+              ? { handoffTargetReplacementApproval: ctx.handoffTargetReplacementApproval,
+                  handoffTargetReplacementApprovalActionInput: parsed.data }
               : {}),
             ...(ctx.handoffTargetReplacementApprovalReceiptId
               ? {
                   handoffTargetReplacementApprovalReceiptId: ctx.handoffTargetReplacementApprovalReceiptId,
-                  handoffTargetReplacementApprovalActionInput: parsed.data,
                 }
               : {}),
             ...(ctx.signal ? { signal: ctx.signal } : {}),

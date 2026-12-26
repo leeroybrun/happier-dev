@@ -1,3 +1,4 @@
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 import { readSessionHandoffImportDiagnostics } from './importDiagnostics';
 import type { ClaudeHandoffTargetImportDiagnosticV1 } from '@happier-dev/protocol/sessions/control/handoff/handoffStatus';
 import { projectActionFailureCauseV1, readActionErrorCodeV1, type ActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
@@ -114,12 +115,18 @@ export async function readSessionHandoffBundleRefusal(
   bundle: Readonly<{ agentId: string; format: string }>,
 ): Promise<Readonly<{ errorCode: string; error: string }> | null> {
   const runtime = await getSessionHostBridge().resolveCurrentExecutionSurfacesForCatalogAgent(bundle.agentId);
-  const availability = await runtime?.executionSurfaces.handoff?.evaluateAvailability?.({
-    operation: 'importBundle', bundleFormat: bundle.format,
-  });
-  return availability?.available === false
-    ? { errorCode: 'handoff_target_agent_version_unsupported',
-      error: availability.safeMessage ?? 'The Agent on the other computer can\'t open this conversation' } : null;
+  try {
+    const availability = await runtime?.executionSurfaces.handoff?.evaluateAvailability?.({
+      operation: 'importBundle', bundleFormat: bundle.format,
+    });
+    return availability?.available === false
+      ? { errorCode: 'handoff_target_agent_version_unsupported',
+        error: availability.safeMessage ?? 'The Agent on the other computer can\'t open this conversation' } : null;
+  } catch (error) {
+    const errorCode = readActionErrorCodeV1(error);
+    if (errorCode !== SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING) throw error;
+    return { errorCode, error: 'The Agent is not installed on the receiving computer.' };
+  }
 }
 
 export const SESSION_HANDOFF_GUEST_UNSUPPORTED = 'handoff_guest_unsupported';

@@ -608,7 +608,8 @@ export function SessionHandoffProgressModal({ onClose, setChrome, title, message
         ? (hasSeenSourceScanRef.current ? FULL_TIMELINE_WITH_SOURCE_SCAN : FULL_TIMELINE)
         : canonicalTimelineForCheckpoint;
     const currentCheckpointIndex = currentCheckpoint ? timeline.indexOf(currentCheckpoint) : -1;
-    const hasStoppedSource = operationFailed && operation?.error?.handoffRecovery?.kind === 'session_handoff_source_stopped';
+    const hasStoppedSource = requestFailure?.recovery?.kind === 'session_handoff_source_stopped'
+        || (operationFailed && operation?.error?.handoffRecovery?.kind === 'session_handoff_source_stopped');
     const operationFailureCode = operationFailed || requestFailure ? requestFailure?.errorCode ?? operation?.error?.errorCode : null;
     // The Session itself says where it is now. Once that changed, what failed is only its start there.
     const sessionMachineName = useSessionMachineName(sourceSessionId ?? '', serverId);

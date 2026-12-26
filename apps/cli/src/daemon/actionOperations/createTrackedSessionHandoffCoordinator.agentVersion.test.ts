@@ -1,4 +1,4 @@
-import { chmod, writeFile } from 'node:fs/promises';
+import { chmod, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
@@ -33,6 +33,7 @@ describe('a move to a computer whose Agent version cannot open the conversation'
     { source: '1.19.6', target: 'opencode v2.6.7', names: /OpenCode 1\b.*OpenCode 2\b/u },
     { source: 'opencode v2.6.7', target: '1.19.6', names: /OpenCode 2\b.*OpenCode 1\b/u },
     { source: '1.14.41', target: '1.19.6', names: null },
+    { source: '1.19.6', target: null, names: null },
   ])('from $source to $target is decided before the source starts', async ({ source, target, names }) => {
     await withTempDir('handoff-agent-version-', async root => {
       const executable = join(root, 'opencode');
@@ -63,7 +64,8 @@ describe('a move to a computer whose Agent version cannot open the conversation'
         callMachine: async ({ method, request }) => {
           expect(method).toBe(RPC_METHODS.DAEMON_SESSION_HANDOFF_CAPABILITY_V3_GET);
           // The same process stands in for the other computer, which has its own OpenCode.
-          await install(target);
+          if (target === null) await unlink(executable);
+          else await install(target);
           return await receiving.invokeLocal(method, request, { rpcContext: { machineAdmission: {
             actorAccountId: 'alice', custodianAccountId: 'alice', machineId: 'target',
             installationId: 'target-installation', role: 'manage', encryptionMode: 'plain' } } });
@@ -84,7 +86,10 @@ describe('a move to a computer whose Agent version cannot open the conversation'
         agentBundle: { agentId: 'opencode', format: 'v1' },
       }, { rpcContext: { machineAdmission: { actorAccountId: 'mallory', custodianAccountId: 'alice', machineId: 'target',
         installationId: 'target-installation', role: 'use', encryptionMode: 'plain' } } })).toMatchObject({ protocolVersion: 3 });
-      if (names) {
+      if (target === null) {
+        expect(result).toMatchObject({ ok: false, errorCode: 'agent_cli_missing' });
+        expect(start).not.toHaveBeenCalled();
+      } else if (names) {
         expect(result).toMatchObject({ ok: false, errorCode: 'handoff_target_agent_version_unsupported', error: expect.stringMatching(names) });
         expect(start).not.toHaveBeenCalled();
       } else {

@@ -15,6 +15,7 @@ import { ExternalActionExecutionAuthorizationV1Schema, ExternalActionMachineRpcE
 import { computeExternalActionRequestEnvelopeDigestV1 } from '@happier-dev/protocol/actions/externalActionExecutionAuthorization';
 import { readProjectAccountRows, getActiveProjectAccountRowsSnapshot, withdrawActiveProjectAccountRowsSnapshot } from '@/workspaces/projectAccountRows';
 import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
+import { createWorkspaceDestinationApprovalAuthorizer } from '@/daemon/startup/createProductionDaemonWorkspaceSyncRuntime';
 import axios from 'axios';
 import { createApiSessionSocketStub } from '@/testkit/backends/apiSessionSocketHarness';
 import { encodePlainMachineStoredContent, MACHINE_PLAIN_DATA_KEY_MARKER } from '@happier-dev/protocol/machines/machineStoredContent';
@@ -3331,13 +3332,13 @@ describe('workspace sync target bootstrap authority', () => {
     }
   });
 
-  it('requires the exact approved Action receipt before accepting a structural replacement proof', async () => {
+  it.each(['persisted approval', 'same-Account confirmation'])('accepts a replacement proof with %s', async mode => {
     const fixture = await mkdtemp(join(tmpdir(), 'workspace-sync-authority-action-receipt-'));
     const alphaRoot = join(fixture, 'alpha');
     const betaRoot = join(fixture, 'beta');
     await Promise.all([mkdir(alphaRoot), mkdir(betaRoot)]);
     await writeFile(join(betaRoot, 'existing.txt'), 'existing');
-    const assertTargetReplacementAuthorized = vi.fn(async () => undefined);
+    const assertTargetReplacementAuthorized = vi.fn(createWorkspaceDestinationApprovalAuthorizer());
     const harness = createAuthorityHarness({
       getProjectSnapshot: () => snapshot(alphaRoot, betaRoot, { includeRelationship: false }),
       assertTargetReplacementAuthorized,
@@ -3354,8 +3355,26 @@ describe('workspace sync target bootstrap authority', () => {
       expect(assertTargetReplacementAuthorized).not.toHaveBeenCalled();
       await expect(readFile(join(betaRoot, 'existing.txt'), 'utf8')).resolves.toBe('existing');
 
-      const request: WorkspaceSyncTargetBootstrapPrepareV1 = copyOncePrepareRequest(approvalBinding(preflight.approval));
-      await expect(harness.authority.prepareBootstrapHere(request)).resolves.toMatchObject({ state: 'ready' });
+      const binding = approvalBinding(preflight.approval);
+      const request: WorkspaceSyncTargetBootstrapPrepareV1 = copyOncePrepareRequest({
+        ...binding,
+        targetReplacementApprovalActionInput: {
+          ...binding.targetReplacementApprovalActionInput,
+          workspaceAction: { kind: 'copy_once', contentPolicy },
+        },
+        ...(mode === 'same-Account confirmation' ? { targetReplacementApprovalReceiptId: undefined } : {}),
+      });
+      const admission = SocketRpcMachineAdmissionContextV1Schema.parse({ actorAccountId: 'owner', custodianAccountId: 'owner',
+        machineId: 'machine-b', installationId: 'installation-b', role: 'manage', encryptionMode: 'plain' });
+      const signal = new AbortController().signal;
+      if (mode === 'same-Account confirmation') {
+        await expect(harness.authority.prepareBootstrapHere(request, signal, {
+          signal, machineAdmission: { ...admission, actorAccountId: 'different-account' },
+        })).rejects.toMatchObject({ code: 'approval_stale' });
+        await expect(readFile(join(betaRoot, 'existing.txt'), 'utf8')).resolves.toBe('existing');
+      }
+      await expect(harness.authority.prepareBootstrapHere(request, signal, { signal, machineAdmission: admission }))
+        .resolves.toMatchObject({ state: 'ready' });
       expect(assertTargetReplacementAuthorized).toHaveBeenCalledWith(
         request.targetReplacementApprovalReceiptId,
         request.targetReplacementApprovalActionInput,

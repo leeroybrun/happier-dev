@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { pluginReloadController } from '@/plugins/runtime/reload/singleton';
 import { createAdmittedPluginRuntimeFixture } from '@/plugins/testkit/admittedRuntime';
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 import { machineCarrierUnavailableError } from '@/daemon/peer/iroh/machineCarrier';
 
 import { createSessionHandoffPrepareTargetJobStore } from '../../../session/handoff/prepare/sessionHandoffPrepareTargetJobStore';
@@ -187,6 +188,7 @@ describe('runSessionHandoffPrepareTargetJob typed native-import failures', () =>
   it.each([
     ['target_identity_conflict', 'reconciliation_required'],
     ['agent_version_unsupported', 'failed'],
+    [SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING, 'failed'],
   ] as const)('durably maps %s to %s', async (code, statusCode) => {
     const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-handoff-import-failure-owner-'));
     const targetPath = await mkdtemp(join(tmpdir(), 'happier-handoff-import-failure-target-'));
@@ -249,15 +251,16 @@ describe('runSessionHandoffPrepareTargetJob typed native-import failures', () =>
       expect(importSessionBundle).toHaveBeenCalledTimes(1);
       await expect(prepareJobStore.read(jobId)).resolves.toMatchObject({
         failedAtMs: expect.any(Number),
-        lastErrorMessage: code === 'target_identity_conflict'
-          ? 'The native handoff target conflicts with the exported session identity'
-          : 'The installed Agent version cannot safely import this handoff',
-        status: {
-          status: statusCode,
-          recoveryActions: [],
-          failure: { code },
-        },
+        status: { status: statusCode, recoveryActions: [],
+          ...(code === SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING ? {} : { failure: { code } }) },
       });
+      const getResult = createSessionHandoffPrepareTargetResultGetActionHandler({
+        prepareJobStore, readPersistedPrepareJob, isTerminalHandoffStatus,
+        invalidRequest: () => ({ ok: false, errorCode: 'invalid_request' }),
+      });
+      const result = await getResult({ handoffId });
+      expect(result).toMatchObject({ ok: false, errorCode: code, failureCause: { errorCode: code } });
+      expect(JSON.stringify(result)).not.toContain('leaf detail must not become durable');
     } finally {
       await rm(activeServerDir, { recursive: true, force: true }).catch(() => undefined);
       await rm(targetPath, { recursive: true, force: true }).catch(() => undefined);

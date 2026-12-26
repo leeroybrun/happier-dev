@@ -5,6 +5,7 @@ import type {
 import type {
     ActionUiPlacement,
 } from '@happier-dev/protocol/actions/actionUiPlacements';
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 import { router } from 'expo-router';
 
 import { openSessionHandoffPicker } from '@/components/sessions/handoff/openSessionHandoffPicker';
@@ -243,11 +244,12 @@ export async function runSessionHandoffPickerFlow(args: Readonly<{
             if (isPickerOpen()) setInlineError(result.errorCode);
             return result;
         }
-        // The receiving Machine refused before any effect: the choice is changed on the sheet, beside the
-        // machine row, so the person picks another target there instead of reading it on a failure card.
+        // Show destination refusals beside the selection so the person can resolve them there.
         if (!result.ok && isPickerOpen() && (result.errorCode === SESSION_HANDOFF_SANDBOX_PRESET_REQUIRED
-            || result.errorCode === SESSION_HANDOFF_AGENT_VERSION_UNSUPPORTED)) {
-            currentProgress()?.close();
+            || result.errorCode === SESSION_HANDOFF_AGENT_VERSION_UNSUPPORTED
+            || result.errorCode === SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING)) {
+            if (result.recovery) ensureProgress().showRequestFailure(result);
+            else currentProgress()?.close();
             setInlineError(result.errorCode);
             return result;
         }

@@ -7,6 +7,11 @@ import { readSessionDirectoryKind } from '@happier-dev/protocol/sessions/metadat
 import * as React from 'react';
 import { View } from 'react-native';
 import { evaluateSessionHandoffWorkspaceTransferSourcePathSafety } from '@happier-dev/protocol/sessions/control/handoff/workspaceTransferSourcePathSafety';
+import { resolveAgentExecutionTargetFromSessionMetadata } from '@happier-dev/agents';
+import { readBundledAgentPresentation } from '@happier-dev/agents/presentation';
+import { resolveBundledAgentRoutingIdV1 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
+import { buildQualifiedPluginContributionKey } from '@happier-dev/protocol/plugins/contributionIdentity';
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 import { getActionSpec } from '@happier-dev/protocol/actions/actionSpecs';
 import { HandoffWorkspaceActionV1Schema } from '@happier-dev/protocol/sessions/control/handoff/workspaceSyncSchemas';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -24,6 +29,7 @@ import { ExpandableItem } from '@/components/ui/lists/ExpandableItem';
 import { RoundButton } from '@/components/ui/buttons/RoundButton';
 import { Text } from '@/components/ui/text/Text';
 import { SurfaceStateCard } from '@/components/ui/surfaces/SurfaceStateCard';
+import { retryableLazy } from '@/components/ui/performance/retryableLazy';
 import {
     buildSessionHandoffWorkspaceAction,
     normalizeSessionHandoffDefaults,
@@ -145,6 +151,10 @@ function relationshipEndpointTitle(summary: WorkspaceSyncRelationshipSummary): s
 
 const EMPTY_PATH_SELECTION_FAVORITES = [] as const;
 const ignorePathSelectionRequestClose = () => {};
+
+const LazyAgentSetupForm = retryableLazy(() =>
+    import('@/components/machines/agents/AgentSetupForm').then(module => ({ default: module.AgentSetupForm })),
+);
 
 export function SessionHandoffPickerModal({ onClose, setChrome, onResolve, sessionId, sourceMachineId, serverId, inlineErrorCode, awaitingAdmission = false }: SessionHandoffPickerModalProps) {
     const { binding } = useServerCredentialAccountScopeBinding(serverId);
@@ -670,6 +680,12 @@ export function SessionHandoffPickerModal({ onClose, setChrome, onResolve, sessi
         </View>
     );
 
+    const missingAgent = !choiceChangedSinceRefusal && inlineErrorCode === SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING
+        ? resolveAgentExecutionTargetFromSessionMetadata(currentSessionMetadata) : null;
+    const missingAgentId = missingAgent
+        ? resolveBundledAgentRoutingIdV1(missingAgent.identity) ?? buildQualifiedPluginContributionKey(missingAgent.identity) : null;
+    const missingAgentMachineName = missingAgentId && selectedMachine ? getMachineSentenceName(selectedMachine, undefined, allServerMachines) : null;
+
     return (
             <View style={styles.body}>
                 <ItemList presentation="grouped" keyboardAware style={{ paddingTop: 0 }} pointerEvents={awaitingAdmission ? 'none' : 'auto'} importantForAccessibility={awaitingAdmission ? 'no-hide-descendants' : 'auto'}>
@@ -683,6 +699,29 @@ export function SessionHandoffPickerModal({ onClose, setChrome, onResolve, sessi
                                 title={machineRefusal.title}
                                 action={{ testID: `${machineRefusal.testID}:choose`, label: machineRefusal.choose, onPress: requestMachineMenuOpen }}
                             />
+                        ) : missingAgent && missingAgentId && selectedMachine && missingAgentMachineName && serverId ? (
+                            <>
+                                <SurfaceStateCard
+                                    testID="session-handoff-agent-missing"
+                                    kind="warning"
+                                    size="line"
+                                    title={t('machineAgents.spawnCliMissing', {
+                                        agent: readBundledAgentPresentation(missingAgentId)?.name ?? missingAgent.identity.localId,
+                                        machine: missingAgentMachineName,
+                                    })}
+                                />
+                                <React.Suspense fallback={null}>
+                                    <LazyAgentSetupForm
+                                        testID="session-handoff-agent-setup"
+                                        serverId={serverId}
+                                        machineId={selectedMachine.id}
+                                        machineName={missingAgentMachineName}
+                                        agentId={missingAgentId}
+                                        definitionId={missingAgent.definitionId}
+                                        layout="compact"
+                                    />
+                                </React.Suspense>
+                            </>
                         ) : null}
                         machine={{
                             machines: machines as any, selectedMachine: selectedMachine as any, serverId: serverId ?? undefined,

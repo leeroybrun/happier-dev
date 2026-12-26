@@ -35,6 +35,7 @@ import { writeMemberSessionHandoffArtifact } from './memberExport';
 import { prepareMemberSessionHandoffImport } from './memberImport';
 import { prepareSessionHandoffMemberRuntime } from './memberRuntime';
 import { createSessionHandoffSourceExportStore } from '../state/sessionHandoffSourceExportStore';
+import { resolvePrepareTargetJobPath, withPrepareTargetJobMutationLock } from '../prepare/jobMutation';
 import { createSessionHandoffPrepareTargetJobStore } from '../prepare/sessionHandoffPrepareTargetJobStore';
 import { readSessionHandoffAgentBundleRecords } from './records';
 
@@ -511,8 +512,15 @@ it.skipIf(process.platform !== 'linux').each(['restricted', 'full', 'absent'] as
           workspaceTargetAdmission: { accessClass: 'restricted', machineAdmission: { effectiveAccessClass: 'restricted' } } } } } });
       expect(boundary.phases).toContain('native_spawn');
     });
-    // Let the prepare job settle before the temporary root is removed.
-    await vi.waitFor(async () => expect(isTerminalHandoffStatus((await jobs.findByHandoffId(handoffId))!.status)).toBe(true));
+    const job = await vi.waitFor(async () => {
+      const current = (await jobs.findByHandoffId(handoffId))!;
+      expect(isTerminalHandoffStatus(current.status)).toBe(true);
+      return current;
+    });
+    const leasePath = join(activeServerDir, 'session-handoff', 'prepare-target-jobs-staging', job.jobId, 'lease', 'lease.json');
+    await vi.waitFor(async () => { await expect(access(leasePath)).rejects.toMatchObject({ code: 'ENOENT' }); });
+    // Let the mutation holding the lease finish before removing the temporary root.
+    await withPrepareTargetJobMutationLock(resolvePrepareTargetJobPath(activeServerDir, job.jobId), async () => {});
   });
 });
 

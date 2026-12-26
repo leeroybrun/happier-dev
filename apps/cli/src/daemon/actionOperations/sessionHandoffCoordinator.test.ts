@@ -399,6 +399,21 @@ describe('tracked session handoff coordinator', () => {
     expect(deps.resumeTarget).not.toHaveBeenCalled();
   });
 
+  it('returns source recovery with the missing Agent refusal after stopping the source', async () => {
+    const refusal = { ok: false as const, errorCode: 'agent_cli_missing', error: 'Agent CLI is not installed' };
+    const { deps } = createDeps({
+      start: async () => ({ ok: true, result: { ...started, status: { ...started.status, recoveryActions: ['restart_on_source'] } } }),
+      prepareTarget: async () => ({ handoffId: 'handoff-1', status: status('staging_target') }),
+      observePreparedTarget: async () => refusal,
+    });
+
+    expect(await coordinateTrackedSessionHandoff({
+      input: { sessionId: 'session-1', targetMachineId: 'target-machine' },
+      signal: new AbortController().signal, ...deps,
+    })).toMatchObject({ ...refusal, details: { handoffRecovery: { kind: 'session_handoff_source_stopped' } } });
+    expect(deps.resumeTarget).not.toHaveBeenCalled();
+  });
+
   it('projects authoritative workspace byte transfer into the parent action operation', async () => {
     const transferStatus = {
       ...status('staging_target'),

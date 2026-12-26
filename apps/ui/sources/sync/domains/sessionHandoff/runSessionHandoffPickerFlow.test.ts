@@ -191,6 +191,34 @@ describe('runSessionHandoffPickerFlow', () => {
         expect(showRequestFailureMock).not.toHaveBeenCalled();
     });
 
+    it('keeps the picker open when the receiving Machine reports a missing Agent', async () => {
+        const code = 'agent_cli_missing';
+        const setInlineError = vi.fn();
+        openSessionHandoffPickerMock.mockImplementationOnce(async (params: { onRetained: (close: () => void, setAwaiting: (awaiting: boolean) => void, isOpen: () => boolean, setInlineError: (code: string | null) => void) => void }) => {
+            params.onRetained(vi.fn(), vi.fn(), () => true, setInlineError);
+            return { targetMachineId: 'devbox', workspaceAction: { kind: 'none' } };
+        });
+        const refusal = { ok: false as const, error: code, errorCode: code };
+        const { executeSessionHandoffAction } = await vi.importActual<typeof import('./executeSessionHandoffAction')>('./executeSessionHandoffAction');
+        executeSessionHandoffActionMock.mockImplementationOnce(executeSessionHandoffAction);
+        const settings = ActionsSettingsV1Schema.parse({ v: 1, approvalWaivedSurfaces: { 'session.handoff': ['ui'] } });
+        const executor = createUiActionExecutorBoundary(createActionExecutorBoundaryFixture({
+            readActionsSettings: () => settings,
+            sessionHandoffStart: async (request) => {
+                expect(request).toMatchObject({ sessionId: 'sess_1', targetMachineId: 'devbox' });
+                return refusal;
+            },
+        }), 'account', settings);
+        const { runSessionHandoffPickerFlow } = await import('./runSessionHandoffPickerFlow');
+
+        await expect(runSessionHandoffPickerFlow({
+            execute: executor.execute, sessionId: 'sess_1', sourceMachineId: 'source', serverId: 'server', placement: 'session_info',
+        })).resolves.toMatchObject(refusal);
+
+        expect(setInlineError).toHaveBeenLastCalledWith(code);
+        expect(showRequestFailureMock).not.toHaveBeenCalled();
+    });
+
     it('keeps a newly selected destination separate from an existing recoverable operation', async () => {
         openSessionHandoffPickerMock.mockResolvedValueOnce({
             targetMachineId: 'target', targetPath: '/target/repo',

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 import { digestScopedSessionKey } from '@happier-dev/protocol/crypto/scopedSessionKeyDigestV1';
 import { createPlainSessionOwnerMetadataEnvelopeV1, createSessionOwnerMetadataV1 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataSchemasV1';
 
@@ -34,6 +35,7 @@ function sessionWorld(metadata: Record<string, unknown> = {}, facts: Partial<Ses
         readSession: async () => ({ session: read() }),
         readDataKey: async () => createSessionDataKeyFixture(),
         checkFolder: async () => null,
+        checkAgent: async () => null,
         stop: async () => { steps.push('stop'); active = false; return null; },
         updateMetadata: async update => { steps.push('write'); stored = update(stored); },
         startThere: async (...args) => {
@@ -112,6 +114,41 @@ describe('moveSessionByRecap', () => {
         const refused = { ok: false as const, errorCode: 'context_unavailable', error: 'Try again.' };
         expect(await world.move(BENS, { startThere: async (_moved, from) => { if ('movesSession' in from) await from.movesSession.leave(); return refused; } })).toEqual(refused);
         expect(world.metadata()).toMatchObject({ machineId: OWN, path: '/home/ada/app', moveRecapV1: { machineId: OWN, seenSeq: 7 } });
+    });
+
+    it.each([[OWN, BENS], [BENS, OWN]])('keeps the original Session running when the destination %s → %s has no Agent', async (source, target) => {
+        const world = sessionWorld({ machineId: source });
+        const refused = { ok: false as const, errorCode: SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING, error: 'Agent is missing' };
+        expect(await world.move(target, {
+            checkAgent: async (machineId, agentTarget) => {
+                expect(machineId).toBe(target);
+                expect(agentTarget.identity.localId).toBe('claude');
+                return refused;
+            },
+        })).toEqual(refused);
+        expect(world.steps).toEqual([]);
+        expect(world.metadata().machineId).toBe(source);
+    });
+
+    it.each([[OWN, BENS], [BENS, OWN]])('resumes the original Session after a late missing-Agent refusal %s → %s', async (source, target) => {
+        const world = sessionWorld({ machineId: source });
+        const refused = { ok: false as const, errorCode: SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING, error: 'Agent is missing' };
+        const resumed: string[] = [];
+        expect(await world.move(target, {
+            targetPath: '/target',
+            startThere: async (_moved, from) => {
+                if (!('movesSession' in from)) throw new Error('Expected a move');
+                return await from.movesSession.leave() ?? refused;
+            },
+            resumeHere: async (session, target) => {
+                if (target.machineId !== source) return refused;
+                expect(session.metadata?.machineId).toBe(source);
+                resumed.push(target.basePath);
+                return null;
+            },
+        })).toEqual(refused);
+        expect(resumed).toEqual(['/home/ada/app']);
+        expect(world.metadata()).toMatchObject({ machineId: source, path: '/home/ada/app', host: 'own', homeDir: '/home/ada' });
     });
 
     it('keeps running when the start is refused before it would leave, or the folder is missing there', async () => {

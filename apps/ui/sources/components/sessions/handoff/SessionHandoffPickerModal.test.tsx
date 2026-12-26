@@ -2181,7 +2181,12 @@ describe('SessionHandoffPickerModal', () => {
         let readRoot: ReturnType<typeof readTestRendererRoot> | undefined;
         const picker = <SessionHandoffPickerModal sessionId="sess_1" serverId={homeA.id}
             onClose={vi.fn()} setChrome={vi.fn()} onResolve={onResolve} />;
-        const tree = (unrelated: string) => <React.Profiler id="handoff-picker" onRender={() => { if (readRoot) counter.onCommitRoot(readRoot()); }}>
+        const tree = (unrelated: string) => <React.Profiler id="handoff-picker" onRender={() => {
+            if (!readRoot || unrelated !== 'unrelated') return;
+            counter.onCommitRoot(readRoot());
+            // Count the sibling update's commit. The async update helper also drains pending inventory work.
+            counter.stop();
+        }}>
             <Observe /><span>{unrelated}</span>{picker}</React.Profiler>;
         const baseline = await renderScreenBase(tree('before'));
         await baseline.pressByTestIdAsync('session-handoff-machine-dropdown-trigger');
@@ -2189,9 +2194,8 @@ describe('SessionHandoffPickerModal', () => {
         readRoot = readTestRendererRoot(baseline.tree.root);
         counter.start();
         await baseline.update(tree('unrelated'));
-        counter.stop();
-        const baselineRowRenders = counter.read().rendersFor(PlanOptionRow);
-        console.info('Handoff Machine rows without publication:', baselineRowRenders);
+        const baselineWork = counter.read();
+        expect(baselineWork.commits).toBe(1);
         await baseline.unmount();
         readRoot = undefined;
         const screen = await renderMountedCurrentUiContext(tree('before'));
@@ -2200,10 +2204,9 @@ describe('SessionHandoffPickerModal', () => {
         readRoot = readTestRendererRoot(screen.tree.root);
         counter.start();
         await screen.update(tree('unrelated'));
-        counter.stop();
-        const publishedRowRenders = counter.read().rendersFor(PlanOptionRow);
-        console.info('Handoff Machine rows with publication:', publishedRowRenders);
-        expect(publishedRowRenders).toBeLessThanOrEqual(baselineRowRenders);
+        const publishedWork = counter.read();
+        expect(publishedWork.commits).toBe(1);
+        expect(publishedWork.rendersFor(PlanOptionRow)).toBeLessThanOrEqual(baselineWork.rendersFor(PlanOptionRow));
         const targetCommands = reader!.readCurrentUiContext()!.commands;
         expect(targetCommands.map(command => command.title)).toEqual([
             'common.cancel', 'newSession.selectMachineTitle', 'Source machine',

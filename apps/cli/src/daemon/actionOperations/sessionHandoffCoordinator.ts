@@ -1,5 +1,6 @@
 import { SessionHandoffPrepareTargetResponseSchema, SessionHandoffPrepareTargetResultGetSuccessResponseSchema, SessionHandoffAbortResponseSchema, SessionHandoffCommitResponseSchema, SessionHandoffStartResponseSchema } from '@happier-dev/protocol/sessions/control/handoff/handoffSchemas';
 import { SessionHandoffStatusSchema } from '@happier-dev/protocol/sessions/control/handoff/handoffStatus';
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 import { projectActionFailureCauseV1, readActionErrorCodeV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { readActionFailureEnvelope } from '@happier-dev/protocol/actions/executor/actionFailureEnvelope';
 import { HandoffWorkspaceOutcomeV1Schema } from '@happier-dev/protocol/sessions/control/handoff/workspaceSyncSchemas';
@@ -321,6 +322,8 @@ export async function coordinateTrackedSessionHandoff(
       ...(input.input.targetReplacementApproval ? { targetReplacementApproval: input.input.targetReplacementApproval } : {}),
       ...(input.input.targetReplacementApprovalReceiptId ? {
         targetReplacementApprovalReceiptId: input.input.targetReplacementApprovalReceiptId,
+      } : {}),
+      ...(input.input.targetReplacementApprovalActionInput ? {
         targetReplacementApprovalActionInput: input.input.targetReplacementApprovalActionInput,
       } : {}),
       action: workspaceSyncAction,
@@ -381,10 +384,12 @@ export async function coordinateTrackedSessionHandoff(
     // Once launch may have begun, a rejected or lost abort cannot establish
     // that it is safe to offer recovery while the target outcome is uncertain.
     if (sourceStopped && (!cancellationClosed || acknowledged)) {
-      input.publishOwnerUpdate({ outcome: {
+      const withRecovery = {
         ...settled,
-        details: { handoffRecovery: { kind: 'session_handoff_source_stopped' } },
-      } });
+        details: { ...asRecord(settled.details), handoffRecovery: { kind: 'session_handoff_source_stopped' } },
+      };
+      input.publishOwnerUpdate({ outcome: withRecovery });
+      if (settled.errorCode === SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING) return withRecovery;
     }
     return settled;
   };

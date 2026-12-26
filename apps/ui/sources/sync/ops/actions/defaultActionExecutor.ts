@@ -13,6 +13,7 @@ import { createReviewSessionSetupReader } from './reviewSessionSetup';
 import { mayVoiceApproveBySpokenConsent, projectVoiceApprovalGuidance, resolveVoiceApprovalGuidance, type VoiceApprovalGuidance } from './voiceActionApprovalAuthority';
 import { supportsAccountPendingForSessionInput } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
 import { createUiPluginCollectionSharingActionDeps } from './pluginCollectionSharingActionDeps';
+import { readAgentTargetReadinessV1 } from '@happier-dev/protocol/actions/executor/agents/agentBackendReadiness';
 import { requireActionSuccess } from './actionResult';
 import { createPrivateLabelActionOpener, createPrivateLabelActionPreparer } from '@/sync/ops/privateLabels/privateLabelClient';
 import { openTeamCredentialShareRecord } from '@/sync/ops/teams/teamCredentialShareRecord';
@@ -464,6 +465,7 @@ import {
   preflightWorkspaceDestinationReplacement,
   startSessionHandoff as startSessionHandoffOp,
 } from '@/sync/ops/sessionHandoffs';
+import { SessionHandoffSourceStoppedV1Schema } from '@happier-dev/protocol/sessions/control/handoff/handoffStatus';
 import { createWorkspaceSyncRelationshipOnController, observeWorkspaceSyncRelationshipCreationOnController } from '@/sync/ops/workspaceSyncRelationshipCreateRpc';
 import { forwardHandoffTargetReplacementApprovalV1 } from '@happier-dev/protocol/sessions/control/handoff/handoffTargetReplacementApprovalV1';
 import { listWorkspaceSyncRelationshipsOnController } from '@/sync/ops/workspaceSyncRelationshipsListRpc';
@@ -1852,6 +1854,12 @@ function deferActionPort<T>(create: () => T): () => T {
         const { code } = refusal;
         const launchError = 'launchError' in refusal ? refusal.launchError : undefined;
         return { ok: false, errorCode: launchError?.code ?? code, error: launchError?.message ?? code };
+      },
+      checkAgent: async (machineId, target) => {
+        const [readiness] = await readAgentTargetReadinessV1(deps, machineId, [target], { ...context, serverId, signal }) ?? [];
+        if (readiness !== 'notInstalled') return null;
+        const code = SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING;
+        return { ok: false, errorCode: code, error: 'The Agent is not installed on the destination.', effectAttempted: false };
       },
       stop: async () => {
         const stopped = await sessionStopWithServerScope(sessionId, { serverId, stopIntent: 'lifecycle_control', signal, actionContext: context,
@@ -4595,12 +4603,10 @@ function deferActionPort<T>(create: () => T): () => T {
       const tid = String(targetMachineId ?? '').trim();
       if (!sid || !tid) return { ok: false, errorCode: 'invalid_parameters', errorMessage: 'invalid_parameters' };
 
-      let sourceMachineId: string | undefined;
+      let opened: Awaited<ReturnType<typeof readAccountSessionControlTarget>> | undefined;
       if (accountContext) {
         try {
-          const opened = await readAccountSessionControlTarget(accountContext, sid, signal);
-          // What this device kept of the Session may not name its computer; the Home's answer just now does.
-          sourceMachineId = opened.target?.machineId;
+          opened = await readAccountSessionControlTarget(accountContext, sid, signal);
           const movedByRecap = await moveOwnSessionByRecap(accountContext, { sessionId: sid, targetMachineId: tid, opened,
             targetPath, workspaceAction, requestId: actionRequestId ?? randomUUID(), signal }, context ?? {});
           if (movedByRecap) return movedByRecap;
@@ -4609,7 +4615,9 @@ function deferActionPort<T>(create: () => T): () => T {
           return { ok: false, errorCode: error.errorCode, errorMessage: error.errorCode };
         }
       }
-      return await startSessionHandoffOp({
+      // What this device kept of the Session may not name its computer; the Home's answer just now does.
+      const sourceMachineId = opened?.target?.machineId;
+      const result = await startSessionHandoffOp({
         sessionId: sid,
         ...(sourceMachineId ? { sourceMachineId } : {}),
         targetMachineId: tid,
@@ -4619,13 +4627,17 @@ function deferActionPort<T>(create: () => T): () => T {
         ...(workspaceAction ? { workspaceAction } : {}),
         serverId,
         ...(actionRequestId ? { actionRequestId } : {}),
-        ...(handoffTargetReplacementApproval ? { handoffTargetReplacementApproval } : {}),
-        ...(handoffTargetReplacementApprovalReceiptId ? {
-          handoffTargetReplacementApprovalReceiptId,
-          handoffTargetReplacementApprovalActionInput,
-        } : {}),
+        ...(handoffTargetReplacementApproval ? { handoffTargetReplacementApproval, handoffTargetReplacementApprovalActionInput } : {}),
+        ...(handoffTargetReplacementApprovalReceiptId ? { handoffTargetReplacementApprovalReceiptId } : {}),
         ...(signal ? { signal } : {}),
       });
+      if (result.ok || result.errorCode !== SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING || !accountContext || !opened?.target) return result;
+      const { handoffRecovery, ...details } = readRecord(result.details);
+      if (!SessionHandoffSourceStoppedV1Schema.safeParse(handoffRecovery).success) return result;
+      // The coordinator has settled the failed cutover and confirmed the source can safely resume.
+      const resumed = await resumeAccountSession({ account: accountContext, session: opened.session,
+        machineTarget: opened.target, signal, context }).catch(() => null);
+      return resumed?.type === 'success' ? { ...result, details } : result;
     },
 
     ...(accountContext && homeDomainAction ? { prepareSessionSpawnNewInput: createUiPrepareSessionSpawnNewInput({

@@ -222,11 +222,8 @@ export function createCliSessionHandoffActionDeps(
           ...(workspaceAction ? { workspaceAction } : {}),
           ...(accountServerId ? { accountServerId } : {}),
           ...(actionRequestId ? { actionRequestId } : {}),
-          ...(handoffTargetReplacementApproval ? { handoffTargetReplacementApproval } : {}),
-          ...(handoffTargetReplacementApprovalReceiptId ? {
-            handoffTargetReplacementApprovalReceiptId,
-            handoffTargetReplacementApprovalActionInput,
-          } : {}),
+          ...(handoffTargetReplacementApproval ? { handoffTargetReplacementApproval, handoffTargetReplacementApprovalActionInput } : {}),
+          ...(handoffTargetReplacementApprovalReceiptId ? { handoffTargetReplacementApprovalReceiptId } : {}),
         },
         // Answers when the move is over, its file copy included. Losing that computer, or cancelling, ends the wait.
         timeoutMs: null,

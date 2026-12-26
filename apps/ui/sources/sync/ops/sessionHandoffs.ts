@@ -128,11 +128,14 @@ async function requestCoordinator(options: StartSessionHandoffOptions): Promise<
             ...(options.workspaceAction ? { workspaceAction: options.workspaceAction } : {}),
             ...(normalizeId(options.actionRequestId) ? { actionRequestId: normalizeId(options.actionRequestId) } : {}),
             ...(options.handoffTargetReplacementApproval
-                ? { handoffTargetReplacementApproval: options.handoffTargetReplacementApproval }
+                ? {
+                    handoffTargetReplacementApproval: options.handoffTargetReplacementApproval,
+                    ...(options.handoffTargetReplacementApprovalActionInput !== undefined
+                        ? { handoffTargetReplacementApprovalActionInput: options.handoffTargetReplacementApprovalActionInput } : {}),
+                }
                 : {}),
             ...(normalizeId(options.handoffTargetReplacementApprovalReceiptId) ? {
                 handoffTargetReplacementApprovalReceiptId: normalizeId(options.handoffTargetReplacementApprovalReceiptId),
-                handoffTargetReplacementApprovalActionInput: options.handoffTargetReplacementApprovalActionInput,
             } : {}),
             ...(normalizeId(options.serverId) ? { accountServerId: normalizeId(options.serverId) } : {}),
         };

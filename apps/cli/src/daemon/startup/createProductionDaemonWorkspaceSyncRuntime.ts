@@ -329,12 +329,15 @@ function isWorkspaceDestinationActionInput(actionInput: unknown): boolean {
  * fingerprint and physical custody independently of configured approval policy.
  */
 export function createWorkspaceDestinationApprovalAuthorizer(): (
-  actionReceiptId: string,
+  actionReceiptId: string | undefined,
   actionInput: unknown,
   approval: HandoffTargetReplacementApprovalV1,
 ) => Promise<void> {
-  return async (_actionReceiptId, actionInput) => {
-    if (!isWorkspaceDestinationActionInput(actionInput)) {
+  return async (actionReceiptId, actionInput) => {
+    const belongsToDestinationAction = actionReceiptId === undefined
+      ? getActionSpec('session.handoff').inputSchema.safeParse(actionInput).data?.workspaceAction?.kind === 'copy_once'
+      : isWorkspaceDestinationActionInput(actionInput);
+    if (!belongsToDestinationAction) {
       throw compositionError(
         'approval_stale',
         'Workspace destination approval does not belong to a destination-choosing Action',

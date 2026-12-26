@@ -2,7 +2,8 @@ import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { readPaddedBase64DecodedLength } from '@happier-dev/plugin-sdk/protocol';
-import type { PluginInvocationContext } from '@happier-dev/plugin-sdk';
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/plugin-sdk/sessions';
+import { isPluginError, type PluginInvocationContext } from '@happier-dev/plugin-sdk';
 import { createSecureTempDirectorySync } from '@happier-dev/plugin-sdk/fs';
 import {
   type AgentRuntimeHandoffSurface,
@@ -166,14 +167,22 @@ async function isSameFolder(left: string | null, right: string): Promise<boolean
   return a === b;
 }
 
-/** `null` when the installed OpenCode doesn't say what it is: the move itself then decides. */
-async function readInstalledGeneration(context: PluginInvocationContext): Promise<OpenCodeServerDialect | null> {
+function isMissingAgent(error: unknown): boolean {
+  return isPluginError(error) && error.code === SPAWN_SESSION_ERROR_CODES.AGENT_CLI_MISSING;
+}
+
+async function readInstalledGeneration(context: PluginInvocationContext, refuseMissing: boolean): Promise<OpenCodeServerDialect | null> {
   return await resolveOpenCodeManagedServerDialect({
     exec: context.services.exec,
     systemToolId: OPEN_CODE_SYSTEM_TOOL_ID,
     requireKnownGeneration: true,
     signal: context.signal,
-  }).then(({ dialect }) => dialect, () => null);
+  }).then(({ dialect }) => dialect, (error: unknown) => {
+    if (refuseMissing && isMissingAgent(error)) throw error;
+    // An installed executable can be present without reporting a recognized generation.
+    context.signal?.throwIfAborted();
+    return null;
+  });
 }
 
 function describeGenerationMismatch(from: string, to: OpenCodeServerDialect): string {
@@ -196,11 +205,12 @@ export const openCodeHandoffSurface = {
       if (guest && onServer) return { available: false, reasonCode: 'guest_unsupported', safeMessage: OWN_SERVER_REFUSAL };
       if (operation === 'exportBundle') {
         if (onServer) return { available: true, bundleFormat: SERVER_BUNDLE_FORMAT };
-        const generation = await readInstalledGeneration(context);
+        const generation = await readInstalledGeneration(context, false);
         return { available: true, ...(generation ? { bundleFormat: generation } : {}) };
       }
-      if (!bundleFormat || onServer) return { available: true };
-      const generation = await readInstalledGeneration(context);
+      // The guest check decides custody. The receiving preflight checks the installed generation once for everyone.
+      if (guest || !bundleFormat || onServer) return { available: true };
+      const generation = await readInstalledGeneration(context, true);
       return generation === null || generation === bundleFormat ? { available: true } : {
         available: false,
         reasonCode: 'session_state_unsupported',
@@ -328,6 +338,7 @@ export const openCodeHandoffSurface = {
         }
         return imported;
       } catch (error) {
+        if (isMissingAgent(error)) throw error;
         return {
           ok: false,
           code: 'target_import_failed',
