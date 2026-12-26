@@ -5,7 +5,7 @@ import { useUnistyles } from 'react-native-unistyles';
 import { useRouter, type Href } from 'expo-router';
 import { joinHappierFacts } from '@happier-dev/plugin-ui/presentation';
 
-import { approvalArtifactBodyMatchesHeaderV1, readApprovalAskingSessionIdV1 } from '@happier-dev/protocol/approvals/approvalArtifactHeaderV1';
+import { approvalArtifactBodyMatchesHeaderV1, readApprovalAskingSessionIdV1, type ParsedApprovalArtifactBodyV1 } from '@happier-dev/protocol/approvals/approvalArtifactHeaderV1';
 import { actionAutomationTriggerKeyV1, type ApprovalAutomaticChecksV1 } from '@happier-dev/protocol/approvals/approvalAutomaticChecks';
 import { readApprovalExecutionFailure } from '@happier-dev/protocol/approvals/approvalExecutionFailure';
 import { ApprovalRequesterConfirmationV1Schema } from '@happier-dev/protocol/approvals/approvalRequestV1';
@@ -134,12 +134,58 @@ export type ApprovalReviewInput = Readonly<{
   confidentialTray?: ConfidentialSecretTrayPresentation;
 }>;
 
+type ReviewArtifact = ReturnType<typeof useApprovalArtifact>;
+type ApprovalReviewDecision = (
+  decision: 'approve' | 'reject' | 'cancel',
+  choice?: Readonly<{ keepUndo?: boolean; computer?: ComputerApprovalDecisionOptions;
+    triggerConsent?: ApprovalDecisionOptions['triggerConsent']; cancelingChecks?: true }>,
+) => Promise<void>;
+
+type ApprovalReviewResult =
+  | { kind: 'loading' }
+  | { kind: 'locked'; goBack: () => void; message: string }
+  | { kind: 'error'; goBack: () => void; message: string; diagnosticCode: string | null;
+      homeUnavailableReason: ReviewArtifact['homeUnavailableReason']; retry: (() => void) | null }
+  | {
+      kind: 'ready';
+      title: string;
+      description: string | undefined;
+      headerFacts: PageHeaderMetaFact[];
+      workflowReason: React.ReactElement | null;
+      open: boolean;
+      requestNotice: boolean;
+      requestGroup: React.ReactElement | null;
+      statusFollowsFacts: boolean;
+      sections: React.ReactElement;
+      decision: React.ReactElement | null;
+      decisionBar: React.ReactElement | null;
+      capabilityDecisions: React.ReactElement | null;
+      compactViewport: boolean;
+      workspaceSyncReview: React.ReactElement | null;
+      requesterContext: React.ReactElement;
+      requesterConfirmationSection: React.ReactElement | null;
+      confidential: React.ReactElement | null;
+      sessionConsent: React.ReactElement | null;
+      request: ParsedApprovalArtifactBodyV1['request'];
+      automaticChecks: ReturnType<typeof readApprovalAutomaticChecksForRequest>;
+      canAllow: ReviewArtifact['canAllow'];
+      automaticCheckSkips: ReviewArtifact['automaticCheckSkips'];
+      automaticChecksExecutionAccountName: ReviewArtifact['automaticChecksExecutionAccountName'];
+      displayStatus: ReturnType<typeof resolveApprovalDisplayStatus>;
+      executionFailure: ReturnType<typeof presentRecordedApprovalFailure> | null;
+      pendingOverrideStatus: string | undefined;
+      approvable: boolean;
+      approveWithheldReason: string | null;
+      awaitsRequester: boolean;
+      decide: ApprovalReviewDecision;
+    };
+
 /**
  * One approval review: its exact-Home reading, its family presenters and its one decision controller.
  * The Inbox page (`ApprovalDetailScreen`) and an in-place review (`ApprovalReviewBody`) compose the
  * same pieces in their own chrome, so a request is read and decided the same way wherever it opens.
  */
-export function useApprovalReview(props: ApprovalReviewInput) {
+export function useApprovalReview(props: ApprovalReviewInput): ApprovalReviewResult {
   const language = usePreferredLanguage();
   const { theme } = useUnistyles();
   const router = useRouter();
@@ -520,9 +566,8 @@ export function useApprovalReview(props: ApprovalReviewInput) {
     viewerOwnsSession: session?.access?.role === 'owner',
   });
   const question = readApprovalQuestionKey(props.artifactId, automaticChecks);
-  const decide = React.useCallback(
-    async (decision: 'approve' | 'reject' | 'cancel', choice?: Readonly<{ keepUndo?: boolean; computer?: ComputerApprovalDecisionOptions;
-      triggerConsent?: ApprovalDecisionOptions['triggerConsent']; cancelingChecks?: true }>) => {
+  const decide = React.useCallback<ApprovalReviewDecision>(
+    async (decision, choice) => {
       const cancelingChecks = decision === 'cancel' && choice?.cancelingChecks === true;
       const runningApproved = approvedRun && decision === 'approve';
       if (!parsed || (!cancelingChecks && decisionInFlightRef.current)

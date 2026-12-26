@@ -1,6 +1,17 @@
-import { approvalArtifactBodyMatchesHeaderV1 } from '@happier-dev/protocol/approvals/approvalArtifactHeaderV1';
+import { approvalArtifactBodyMatchesHeaderV1, type ParsedApprovalArtifactBodyV1 } from '@happier-dev/protocol/approvals/approvalArtifactHeaderV1';
 import type { ActionExecutorDeps } from '@happier-dev/protocol/actions/executor/types';
 import type { DecryptedArtifact } from '@/sync/domains/artifacts/artifactTypes';
+
+type ApprovalArtifactRead =
+    | Readonly<{ kind: 'missing' | 'unavailable' }>
+    | Readonly<{ kind: 'found'; request: ParsedApprovalArtifactBodyV1['request'] }>;
+
+type ApprovalArtifactAccess = Readonly<{
+    get: NonNullable<ActionExecutorDeps['approvalsGet']>;
+    read: (artifactId: string) => Promise<ApprovalArtifactRead>;
+    takeWriteBasis: (artifactId: string) => DecryptedArtifact | null;
+    rememberWriteBasis: (artifact: DecryptedArtifact | null) => void;
+}>;
 
 /** One body-authoritative acquisition for every approval family. */
 export function createApprovalArtifactAccess(deps: Readonly<{
@@ -9,7 +20,7 @@ export function createApprovalArtifactAccess(deps: Readonly<{
     publish?: (artifact: DecryptedArtifact) => void;
     /** Only invocation-scoped owners may lend their acquisition to the first CAS. */
     reuseWriteBasis?: boolean;
-}>) {
+}>): ApprovalArtifactAccess {
     let writeBasis: DecryptedArtifact | null = null;
     const read = async (artifactId: string) => {
         const full = await deps.read(artifactId);

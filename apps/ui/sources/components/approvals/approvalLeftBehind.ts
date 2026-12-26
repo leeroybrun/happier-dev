@@ -70,9 +70,11 @@ export function canStartApprovedRequest(
 ): boolean {
   if (computerNotice || !isApprovedTargetActionUnclaimed(request)) return false;
   // A private value is entered for one run and never stored, so there is nothing to start this one with.
-  const action = ActionIdSchema.safeParse(request.actionId);
-  if (!isTargetApproval(request) && (request.actionId === SECRET_REQUEST_ACTION_ID_V1
-    || action.success && requiresConfidentialActionChoice(action.data, request.preview))) return false;
+  if (!isTargetApproval(request)) {
+    const action = ActionIdSchema.safeParse(request.actionId);
+    if (request.actionId === SECRET_REQUEST_ACTION_ID_V1
+      || action.success && requiresConfidentialActionChoice(action.data, request.preview)) return false;
+  }
   const executor = resolveApprovalExecutor(request);
   // A computer that still holds a plugin Action's call takes the saved answer again, as one that runs the stored request does.
   return executor.kind === 'daemon' || (isTargetApproval(request)

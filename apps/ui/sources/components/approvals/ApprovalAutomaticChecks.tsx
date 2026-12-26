@@ -85,7 +85,7 @@ function isSameMachineWaitFacts(left: MachinePresenceSummary, right: MachinePres
 export function ApprovalCheckRunLink(props: Readonly<{
   runId: string | null;
   serverId?: string | null;
-  onOpenRoute?: ((route: string) => void) | null;
+  onOpenRoute?: ((route: ReturnType<typeof createWorkflowRunRoute>) => void) | null;
   testID?: string;
 }>) {
   const { runId, serverId, onOpenRoute } = props;
@@ -203,7 +203,7 @@ export const ApprovalAutomaticChecks = React.memo(
       serverId: string | null;
       requestedByAgent?: boolean;
       /** Opens an in-app route (a check's Run, a shared check's workflow); absent where the card cannot navigate. */
-      onOpenRoute?: (route: string) => void;
+      onOpenRoute?: (route: ReturnType<typeof createWorkflowDefinitionRoute>) => void;
       /** The settled request's failure reason, which a refusal's block carries (the card then leaves it out). */
       failureReason?: string | null;
       accountLifetime?: ServerAccountScopeLifetime | null;
