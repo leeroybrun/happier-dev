@@ -1,5 +1,4 @@
-import { openSessionStoredContent, type SessionStoredContentContext } from '@happier-dev/sync-client';
-import { buildSessionMessagesPath, SessionExternalShareableMessagesPageV1Schema } from '@happier-dev/protocol/sessions/messages/sessionMessagesPageV1';
+import { buildSessionMessagesPath, SessionExternalShareableMessagesPageV1Schema, type SessionMessageV1 } from '@happier-dev/protocol/sessions/messages/sessionMessagesPageV1';
 import { EXTERNAL_SHAREABLE_TRANSCRIPT_MAX_PAGE_ROWS_V1, projectOpenedExternalShareableTranscriptPageV1 } from '@happier-dev/protocol/sessions/messages/sessionExternalShareableTranscriptV1';
 import type { PluginUiSessionStateV1 } from '@happier-dev/protocol/plugins/ui';
 
@@ -7,6 +6,7 @@ import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope
 import { captureEncryptionGenerationCurrentness } from '@/sync/encryption/encryption';
 import { runWithServerRequestAuthorityForServerAccountScope } from '@/sync/runtime/orchestration/serverScopedRpc/createServerRequestWithServerScope';
 import { runWithServerAccountScopeRequestGuard } from '@/sync/runtime/orchestration/serverScopedRpc/serverAccountScopeRequestGuard';
+import { openNamedSessionMessages } from '@/sync/runtime/readStoredSessionContent';
 import { readSessionSnapshotForAuthority } from '@/sync/runtime/orchestration/serverScopedRpc/readSessionSnapshotForAuthority';
 
 type Activity = NonNullable<PluginUiSessionStateV1['latestActivity']>;
@@ -35,8 +35,8 @@ export async function readSessionLatestExternalShareableActivity(input: Readonly
                 isCurrent: () => { check(); return true; } });
             check();
             if (session.access?.capabilities.readTranscript !== true) return { kind: 'hidden' };
-            const context: SessionStoredContentContext | null = session.encryptionMode === 'plain' ? { mode: 'plain' }
-                : session.encryptionMode === 'e2ee' ? { mode: 'e2ee', encryption: encryption?.getSessionEncryption(input.sessionId) ?? null } : null;
+            const context = session.encryptionMode === 'plain' ? { mode: 'plain' as const }
+                : session.encryptionMode === 'e2ee' ? { mode: 'e2ee' as const, encryption: encryption?.getSessionEncryption(input.sessionId) ?? null } : null;
             if (!context || (context.mode === 'e2ee' && !context.encryption)) return { kind: 'unavailable' };
             let beforeSeq: number | undefined;
             let blocked = false;
@@ -52,16 +52,21 @@ export async function readSessionLatestExternalShareableActivity(input: Readonly
                 check();
                 const snapshot = page.externalShareableSnapshot;
                 if (!snapshot || page.hasMore === undefined) return { kind: 'unavailable' };
-                const open = async (row: Readonly<{ content?: unknown }>) => {
-                    // Opaque publication witnesses carry no content; they remain unprojectable.
+                const referenceRows = snapshot.referencedUserRows ?? [];
+                // Opaque publication witnesses carry no content; they remain unprojectable.
+                const contentRows = [...page.messages, ...referenceRows].flatMap(row =>
+                    row.content === undefined ? [] : [{ ...row, content: row.content } satisfies SessionMessageV1]);
+                const opened = await openNamedSessionMessages(context, contentRows, guard.signal);
+                check();
+                let contentIndex = 0;
+                const readOpenedContent = (row: Readonly<{ content?: unknown }>) => {
                     if (row.content === undefined) return null;
-                    const opened = await openSessionStoredContent(context, row.content);
-                    check();
-                    if (opened.status !== 'ready') throw new Error('session_activity_content_unavailable');
-                    return opened.value;
+                    const entry = opened[contentIndex++];
+                    if (entry?.status !== 'ready') throw new Error('session_activity_content_unavailable');
+                    return entry.value;
                 };
-                const rows = await Promise.all(page.messages.map(async row => ({ ...row, content: await open(row) })));
-                const referencedUserRows = await Promise.all((snapshot.referencedUserRows ?? []).map(async row => ({ ...row, content: await open(row) })));
+                const rows = page.messages.map(row => ({ ...row, content: readOpenedContent(row) }));
+                const referencedUserRows = referenceRows.map(row => ({ ...row, content: readOpenedContent(row) }));
                 const projection = await projectOpenedExternalShareableTranscriptPageV1({ sessionId: input.sessionId,
                     rows, referencedUserRows, turns: snapshot.turns, cursorSeq: 0,
                     limit: EXTERNAL_SHAREABLE_TRANSCRIPT_MAX_PAGE_ROWS_V1, upstreamHasMore: false,

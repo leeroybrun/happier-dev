@@ -103,7 +103,8 @@ function createResourceActionRunner(account: LazyActionAccountContext): NonNulla
                     const snapshots = await runWithServerRequestAuthorityForServerAccountScope({ scope: account.accountLifetime.scope,
                         activeRequest: account.request, ...(account.prepareRequest ? { prepareRequest: account.prepareRequest } : {}) },
                     authority => readSessionSnapshotsForAuthority({ authority, sessionIds, includeTurns: false, ownerMetadataOnly: true,
-                        isCurrent: account.accountLifetime.isCurrent }));
+                        isCurrent: account.accountLifetime.isCurrent,
+                        isHistoricalSessionDemandCurrent: account.accountLifetime.isCurrent }));
                     account.assertCurrent();
                     return new Map([...snapshots].flatMap(([id, result]) => {
                         if (!result.ok) return [];

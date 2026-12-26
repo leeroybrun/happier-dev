@@ -304,6 +304,7 @@ export function createPlanActionDeps(account: LazyActionAccountContext | undefin
                 readTitles: async sessionIds => {
                     const snapshots = await readSessionSnapshotsForAuthority({
                         authority, sessionIds, includeTurns: false, signal, isCurrent: account.accountLifetime.isCurrent,
+                        isHistoricalSessionDemandCurrent: account.accountLifetime.isCurrent,
                     });
                     const titles = new Map<string, string>();
                     for (const [id, snapshot] of snapshots) {
