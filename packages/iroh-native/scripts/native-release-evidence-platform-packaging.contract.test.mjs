@@ -88,7 +88,12 @@ test('pinned Rust actions name the toolchain whose targets they install', () => 
     ];
     assert.ok(steps.length > 0, `${workflowPath} must contain a pinned Rust action`);
     for (const [, inputs = ''] of steps) {
-      assert.match(inputs, /^\s+toolchain:\s*1\.94\.1$/mu, workflowPath);
+      const toolchain = /^\s+toolchain:[ \t]*(.+)$/mu.exec(inputs)?.[1]?.trim();
+      if (workflowPath === '.github/workflows/tests.yml' && toolchain === '${{ steps.iroh-native-key.outputs.toolchain }}') {
+        assert.match(workflow, /id: iroh-native-key\b[\s\S]*?readPinnedRustChannel\(readFileSync\('packages\/iroh-native\/rust-toolchain\.toml', 'utf8'\)\)/u);
+      } else {
+        assert.equal(toolchain, '1.94.1', workflowPath);
+      }
     }
   }
 });
