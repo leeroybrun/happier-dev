@@ -261,7 +261,8 @@ export function createMachineServicesRuntime(input: Readonly<{
             // handles. A failed source never grants another Account its identity.
             const visible = await selectVisibleMachineProjectServices(target,
                 [...owner.listProjectServices(), ...owner.listInfrastructureServices(), ...failed].filter(handle => matchesServiceSelection(handle, selection)
-                    && (!selection.preflight || !('row' in handle) && matchesPreflight(owner.machineServiceRows.read(handle), readContainerNames(handle)))), request, serviceId);
+                    && (!selection.preflight || !('row' in handle) && matchesPreflight(owner.machineServiceRows.read(handle), readContainerNames(handle)))),
+                request, { serviceId, environmentId });
             const failedRows: MachineServiceRowV1[] = [];
             for (const candidate of visible) {
                 if ('row' in candidate) failedRows.push(candidate.row);

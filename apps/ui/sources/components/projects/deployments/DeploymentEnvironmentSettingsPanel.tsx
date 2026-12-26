@@ -39,6 +39,7 @@ import { CorePluginUiPresentationScope } from '@/components/plugins/surfaces/Cor
 import { useDeploymentSavedChecks, type DeploymentSavedCheck } from './useDeploymentSavedChecks';
 import { serviceCheckEnabled, serviceCheckListFacts, serviceCheckStale, serviceCheckStatusTone, serviceCheckStatusWord, type ServiceCheckStatus, type WatchedServiceCheck } from './serviceCheckPresentation';
 import { formatServiceCheckMoment } from './formatServiceCheckMoment';
+import { environmentHealthObservationKey, refreshRetainedEnvironmentChecks } from './observeEnvironmentHealth';
 import { SharedServiceCheckIssues } from './SharedServiceCheckState';
 import { serviceCheckRowForCheck, serviceCheckRowHref, useSharedServiceChecks, type SharedServiceCheckRow } from './sharedServiceChecks';
 import { useServiceCheckOfflineObservers } from './useServiceCheckOfflineObservers';
@@ -813,13 +814,26 @@ function SavedCheckRow({ saved, scope, testID }: Readonly<{ saved: DeploymentSav
     status={saved.healthStatus} observedAt={saved.observedAt} addressRemoved={saved.addressRemoved} detail={saved.targetLabel} />;
 }
 
+function nativeHealthWhenRead(state: string, finiteReadAtMs: number | undefined) {
+  return finiteReadAtMs === undefined ? state
+    : [state, t('projects.deployments.monitoring.checkedAt', { time: formatServiceCheckMoment(finiteReadAtMs) })].join(' · ');
+}
+
 function ChecksRows(props: SectionProps) {
   const { environment, runtimeTargetLink } = props.detail;
   const { fact: health, causeTitle } = deploymentEnvironmentHealthPresentation(props.detail);
   const checks = useDeploymentEnvironmentChecks(props.controller, environment.id, props.demand);
   const interruptions = useDeploymentServiceInterruptions(props.demand.mounted && props.demand.visible && props.demand.focused
     ? props.controller.scope : null, environment.id, runtimeTargetLink?.id, runtimeTargetLink?.activeDeploymentId);
+  const { lifetime } = props;
+  const observationKey = React.useMemo(() => environmentHealthObservationKey({ environment, runtimeTargetLink }),
+    [environment, runtimeTargetLink]);
+  React.useEffect(() => {
+    if (lifetime) refreshRetainedEnvironmentChecks(lifetime, observationKey);
+  }, [lifetime, observationKey]);
+  const readTimes = checks.feed?.members.flatMap(member => member.finiteReadAtMs === undefined ? [] : [member.finiteReadAtMs]) ?? [];
   const members = checks.result.items.filter((member) => member.status !== 'unavailable');
+  const healthLabel = nativeHealthWhenRead(health.value, readTimes.length ? Math.min(...readTimes) : undefined);
   return (
     <>
       <Item
@@ -827,7 +841,7 @@ function ChecksRows(props: SectionProps) {
         title={t('projects.deployments.healthTitle')}
         subtitle={causeTitle}
         rightElement={<CorePluginUiPresentationScope>
-          <Status tone={health.tone ?? 'neutral'} label={health.value} presentation="inline"
+          <Status tone={health.tone ?? 'neutral'} label={healthLabel} presentation="inline"
             indicator={health.tone !== undefined} />
         </CorePluginUiPresentationScope>}
         mode="info"
@@ -860,7 +874,9 @@ function ChecksRows(props: SectionProps) {
             title={checkCount > 0
               ? t('projects.deployments.checksServices', { count: checkCount })
               : t('projects.deployments.checksNoServices')}
-            subtitle={t('projects.deployments.checksOnMachine', { summary, machine: props.machineName(member.machineId) })}
+            subtitle={t('projects.deployments.checksOnMachine', {
+              summary: nativeHealthWhenRead(summary, member.finiteReadAtMs), machine: props.machineName(member.machineId),
+            })}
             // The checks are the Machine's own services (lab r7 `Health checks` →): they are set up there.
             {...(props.onOpenMachineServices
               ? { showChevron: true, onPress: () => props.onOpenMachineServices!(member.machineId) }

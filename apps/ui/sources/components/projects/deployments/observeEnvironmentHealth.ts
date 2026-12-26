@@ -231,11 +231,14 @@ function createMachineHealthWatch(lifetime: ServerAccountScopeLifetime, machineI
     let presence: ReturnType<typeof resolveMachinePresence> = environmentId === undefined ? 'unknown' : 'online';
     let indexedRows: NativeServiceRows | undefined;
     let byEnvironment = new Map<string, NativeServiceRows[number][]>();
+    let lastReadAtMs: number | undefined;
     let lastMachineMeta: Readonly<{
         presence: ReturnType<typeof resolveMachinePresence>;
         kind: MachineServicesList['kind'] | undefined;
         reason: string | undefined;
-        freshness: string | undefined;
+        freshness: string;
+        settled: boolean;
+        watching: boolean;
         errorCode: string | undefined;
         errorRetryable: boolean | undefined;
     }> | undefined;
@@ -261,6 +264,9 @@ function createMachineHealthWatch(lifetime: ServerAccountScopeLifetime, machineI
 
     function notify() {
         const snapshot = selection.getSnapshot();
+        const settled = environmentId !== undefined && snapshot.freshness === 'fresh' && snapshot.pending === 'idle';
+        // The Resource announces each settled read, even when the admitted bytes match the previous read.
+        if (settled && snapshot.value?.kind === 'snapshot' && !lastMachineMeta?.settled) lastReadAtMs = Date.now();
         const rows = presence === 'online' && snapshot.value?.kind === 'snapshot' ? snapshot.value.services : NO_NATIVE_ROWS;
         const previousByEnv = syncRows(rows);
         const nextMeta = retainDeep(lastMachineMeta, {
@@ -268,6 +274,8 @@ function createMachineHealthWatch(lifetime: ServerAccountScopeLifetime, machineI
             kind: snapshot.value?.kind,
             reason: snapshot.value?.kind === 'unavailable' ? snapshot.value.reason : undefined,
             freshness: snapshot.freshness,
+            settled,
+            watching: environmentId !== undefined && snapshot.subscription === 'live',
             errorCode: snapshot.error?.code,
             errorRetryable: snapshot.error?.retryable,
         });
@@ -295,7 +303,15 @@ function createMachineHealthWatch(lifetime: ServerAccountScopeLifetime, machineI
             const snapshot = selection.getSnapshot();
             const rows = presence === 'online' && snapshot.value?.kind === 'snapshot' ? snapshot.value.services : NO_NATIVE_ROWS;
             syncRows(rows);
-            return { snapshot, rows: byEnvironment.get(id) ?? NO_NATIVE_ROWS, presence };
+            return { snapshot, rows: byEnvironment.get(id) ?? NO_NATIVE_ROWS, presence,
+                finiteReadAtMs: snapshot.value?.kind === 'snapshot' && snapshot.subscription !== 'live' ? lastReadAtMs : undefined };
+        },
+        refreshFiniteRead() {
+            const snapshot = selection.getSnapshot();
+            if (lastReadAtMs !== undefined && lastMachineMeta?.settled && !lastMachineMeta.watching
+                && snapshot.value?.kind === 'snapshot') {
+                void selection.refresh();
+            }
         },
         subscribe(targetEnvironmentId: string, listener: () => void) {
             listeners.set(listener, targetEnvironmentId);
@@ -333,8 +349,7 @@ function nativeHealthWatch(lifetime: ServerAccountScopeLifetime, machineId: stri
     const watch = active.get(machineId) ?? createMachineHealthWatch(lifetime, machineId);
     active.set(machineId, watch);
     return {
-        read: watch.read,
-        subscribe: watch.subscribe,
+        ...watch,
         unsubscribe(listener: () => void) {
             if (watch.unsubscribe(listener)) active.delete(machineId);
         },
@@ -367,17 +382,19 @@ function createEnvironmentHealthObservation(lifetime: ServerAccountScopeLifetime
         if (borrowers.size === 0) return;
         const observations: EnvironmentHealthObservation[] = [];
         const members = bindings.map(({ member, owner }): DeploymentEnvironmentHealthMemberV1 => {
-            const { snapshot, rows, presence } = owner.read(environment.id);
+            const { snapshot, rows, presence, finiteReadAtMs } = owner.read(environment.id);
             const value = snapshot.value;
+            // A fresh finite read can settle while the Resource still reports its separate watch refusal.
+            const currentSnapshot = value?.kind === 'snapshot' && snapshot.freshness === 'fresh';
             // A currently reachable Machine may have replaced the installation the Environment names.
             const matchingRows = rows.flatMap(row => row.deployment?.installationId === member.installationId
                 ? [{ row, composeService: row.deployment.service.composeService }] : []);
             const failure = presence !== 'online' ? { code: 'machine_unavailable', retryable: false }
-                : snapshot.error ? { code: snapshot.error.code ?? 'deployment_read_failed', retryable: snapshot.error.retryable ?? false }
+                : !currentSnapshot && snapshot.error ? { code: snapshot.error.code ?? 'deployment_read_failed', retryable: snapshot.error.retryable ?? false }
                 : value?.kind === 'unavailable' ? { code: value.reason, retryable: false }
                 : matchingRows.length !== rows.length ? { code: 'target_mismatch', retryable: false } : undefined;
             const status = failure ? 'unavailable' : value?.kind === 'snapshot' ? 'ready' : 'loading';
-            const current = status === 'ready' && snapshot.freshness === 'fresh';
+            const current = status === 'ready' && currentSnapshot;
             const services = matchingRows.map(({ row, composeService }) => {
                 const health = row.health;
                 const cause = current && health
@@ -408,6 +425,7 @@ function createEnvironmentHealthObservation(lifetime: ServerAccountScopeLifetime
                 });
             }
             return { machineId: member.machineId, installationId: member.installationId, services, status,
+                ...(finiteReadAtMs !== undefined && failure?.code !== 'target_mismatch' ? { finiteReadAtMs } : {}),
                 ...(failure ? { failure } : {}) };
         });
         // An app on a platform runs on no computer, so there is nothing to read here and nothing that failed to answer.
@@ -487,6 +505,9 @@ function createEnvironmentHealthObservation(lifetime: ServerAccountScopeLifetime
     }
 
     return {
+        refreshFiniteReads() {
+            if (nativeEnvironmentId !== undefined) for (const { owner } of bindings) owner.refreshFiniteRead();
+        },
         subscribe(borrower: HealthBorrower) {
             const first = borrowers.size === 0;
             borrowers.add(borrower);
@@ -518,6 +539,19 @@ function createEnvironmentHealthObservation(lifetime: ServerAccountScopeLifetime
     };
 }
 
+export function environmentHealthObservationKey({ environment, runtimeTargetLink: link }: EnvironmentHealthTarget,
+    activeMembers = link?.targetKind === 'ownServer' ? link.members.filter(member => member.state === 'active') : []) {
+    return JSON.stringify([environment.id, environment.protection, link?.id,
+        link && environment.ingress?.kind === 'edgeCaddy'
+            ? [environment.controllerMachineId, environment.ingress.edgeMachineId, link.revision] : null,
+        activeMembers.map(member => JSON.stringify([member.machineId, member.installationId])).sort(),
+        link && link.targetKind !== 'ownServer' ? link.activeDeploymentId : null]);
+}
+
+export function refreshRetainedEnvironmentChecks(lifetime: ServerAccountScopeLifetime, key: string) {
+    healthObservations.get(readServerAccountScopeOwnerLifetime(lifetime))?.get(key)?.refreshFiniteReads();
+}
+
 /** List and detail borrow the same current aggregate for an admitted Environment and runtime basis. */
 function subscribeEnvironmentHealth(lifetime: ServerAccountScopeLifetime, target: EnvironmentHealthTarget, borrower: HealthBorrower) {
     const { environment, runtimeTargetLink: link } = target;
@@ -527,11 +561,7 @@ function subscribeEnvironmentHealth(lifetime: ServerAccountScopeLifetime, target
         return () => {};
     }
     const activeMembers = link?.targetKind === 'ownServer' ? link.members.filter(member => member.state === 'active') : [];
-    const key = JSON.stringify([environment.id, environment.protection, link?.id,
-        link && environment.ingress?.kind === 'edgeCaddy'
-            ? [environment.controllerMachineId, environment.ingress.edgeMachineId, link.revision] : null,
-        activeMembers.map(member => JSON.stringify([member.machineId, member.installationId])).sort(),
-        link && link.targetKind !== 'ownServer' ? link.activeDeploymentId : null]);
+    const key = environmentHealthObservationKey(target, activeMembers);
     const accountLifetime = readServerAccountScopeOwnerLifetime(lifetime);
     let observations = healthObservations.get(accountLifetime);
     if (!observations) {

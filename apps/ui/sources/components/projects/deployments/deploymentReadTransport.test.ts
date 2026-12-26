@@ -1286,7 +1286,8 @@ describe('deployment scoped read transport', () => {
         } finally { release(); store.dispose(); account.dispose(); }
     });
 
-    it('consumes the existing selected native Service Resource as current health without another observer or probe', async () => {
+    it.each(['live', 'finite after watch refusal', 'denied after watch refusal'] as const)(
+        'consumes the selected native Service Resource for Checks (%s)', async observation => {
         const serverIdentityId = 'srv_environment_health';
         const serverId = await homes.addHome({ name: 'Environment health', serverUrl: 'https://environment-health.test',
             serverIdentityId, accountId: 'account', currentAccount: true, active: false });
@@ -1300,7 +1301,7 @@ describe('deployment scoped read transport', () => {
             targetLinks: [{ targetLink }], runtimeTargetLink: targetLink, memberVersions: {}, secretRevisions: [] };
         let state: 'down' | 'up' = 'down';
         let installationId = 'installation';
-        let denied = false;
+        let denied = observation === 'denied after watch refusal';
         const value = () => ({ kind: 'snapshot', services: [{ serviceId: 'app/web', name: 'Web', authority: 'project',
             lifecyclePurpose: 'deployment', generation: 'generation', state: state === 'up' ? 'healthy' : 'unhealthy',
             environmentId: detail.environment.id, capabilities: { start: true, stop: true, restart: true, logs: true, accounting: false },
@@ -1342,6 +1343,7 @@ describe('deployment scoped read transport', () => {
         const disconnect = vi.fn();
         const socket = installHostResourceWatchSocket({
             actionId, digest: () => content().digest,
+            ...(observation !== 'live' ? { openFailure: 'admission_unavailable' } : {}),
             onOpen: watch => { invalidate = watch.invalidate; },
             onDisconnect: disconnect,
         });
@@ -1359,6 +1361,13 @@ describe('deployment scoped read transport', () => {
             { mounted: true, visible: true, focused: true }));
         const feed = () => hook.getCurrent().feed;
         try {
+            if (observation === 'denied after watch refusal') {
+                await vi.waitFor(() => expect(hook.getCurrent().result).toEqual({
+                    status: 'denied', reason: 'deployment_access_denied', items: [],
+                }));
+                expect(methods).toEqual([RPC_METHODS.DAEMON_PLUGIN_UI_RESOURCE_READ]);
+                return;
+            }
             await vi.waitFor(() => expect(feed()).toMatchObject({ status: 'ready', environmentId: detail.environment.id,
                 members: [{ machineId: 'machine', services: [{ serviceId: 'app/web', composeService: 'web',
                     state: 'down', observedAt: 100, reason: 'not_ready', cause: {
@@ -1367,6 +1376,11 @@ describe('deployment scoped read transport', () => {
             await vi.waitFor(() => expect(hook.getCurrent().result).toMatchObject({ status: 'ready', items: [{
                 machineId: 'machine', services: [{ serviceId: 'app/web', state: 'down' }],
             }] }));
+            if (observation === 'finite after watch refusal') {
+                expect(methods).toEqual([RPC_METHODS.DAEMON_PLUGIN_UI_RESOURCE_READ]);
+                expect(socket).toHaveBeenCalledTimes(1);
+                return;
+            }
             const reads = homes.requests.length;
             await act(async () => controller.invalidate(Array.from({ length: 100 }, (_, i) => ({ environmentId: `peer-${i}`, deploymentId: `receipt-${i}` }))));
             expect(homes.requests).toHaveLength(reads);
@@ -1386,14 +1400,20 @@ describe('deployment scoped read transport', () => {
             }] }));
             await vi.waitFor(() => expect(hook.getCurrent().result).toMatchObject({ status: 'unavailable', reason: 'target_mismatch' }));
             expect(methods.filter(method => method === RPC_METHODS.DAEMON_PLUGIN_UI_RESOURCE_READ)).toHaveLength(3);
+            installationId = 'installation';
+            invalidate?.(content().digest);
+            await vi.waitFor(() => expect(hook.getCurrent().result).toMatchObject({
+                status: 'ready', items: [{ services: [{ serviceId: 'app/web', state: 'up' }] }],
+            }));
             denied = true;
             state = 'down';
             invalidate?.(content().digest);
             await vi.waitFor(() => expect(feed()).toMatchObject({ status: 'unavailable', members: [{
                 failure: { code: 'deployment_access_denied' },
+                services: [],
             }] }));
             await vi.waitFor(() => expect(hook.getCurrent().result).toEqual({ status: 'denied', reason: 'deployment_access_denied', items: [] }));
-            expect(methods.filter(method => method === RPC_METHODS.DAEMON_PLUGIN_UI_RESOURCE_READ)).toHaveLength(4);
+            expect(methods.filter(method => method === RPC_METHODS.DAEMON_PLUGIN_UI_RESOURCE_READ)).toHaveLength(5);
             expect(socket).toHaveBeenCalledTimes(1);
         } finally {
             await hook.unmount();

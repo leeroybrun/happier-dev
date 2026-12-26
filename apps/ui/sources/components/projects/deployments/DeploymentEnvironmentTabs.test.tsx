@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -209,13 +210,13 @@ async function renderTab(
   const { ModalProvider } = await import('@/modal');
   const { AppPaneProvider } = await import('@/components/appShell/panes/AppPaneProvider');
   const { AccountNoticeInvestigationBoundary } = await import('@/hooks/inbox/AccountNoticeInvestigationProvider');
-  const page = (selectedTab: string) => (
+  const page = (selectedTab: string, demand = shown) => (
     <ModalProvider>
     <PresentedDetailNavigationProvider>
       <DeploymentEnvironmentDetail
         controller={controller}
         environmentId={detail.environment.id}
-        demand={shown}
+        demand={demand}
         accountId="account-owner"
         serverId="home"
         phone={false}
@@ -228,15 +229,15 @@ async function renderTab(
     </PresentedDetailNavigationProvider>
     </ModalProvider>
   );
-  const element = (selectedTab: string) => pluginUiProjection ? (
+  const element = (selectedTab: string, demand = shown) => pluginUiProjection ? (
     <AppShellPluginUiProjectionValueProvider value={{ pluginUiProjection: pluginUiProjection.value as never,
       pluginBrowserProjection: null, phase: 'current', interactionEnabled: true, machineId: null,
       serverId: pluginUiProjection.serverId, platform: 'web', accountLifetime: pluginUiProjection.accountLifetime as never,
       clientExecutableActivation: { status: 'ready' }, reloadClientExecutables: () => {},
       reloadConnectedAccountProjection: () => {} }}>
-      {page(selectedTab)}
+      {page(selectedTab, demand)}
     </AppShellPluginUiProjectionValueProvider>
-  ) : page(selectedTab);
+  ) : page(selectedTab, demand);
   const screen = await renderScreen(element(tab));
   // Bounded, so a row that never renders fails its assertion instead of hanging the file.
   const settle = async (testID: string) => {
@@ -252,8 +253,8 @@ async function renderTab(
     });
     return screen.findByTestId(testID);
   };
-  return { screen, controller, settle, updateTab: (next: string) => screen.update(
-    <AppPaneProvider><AccountNoticeInvestigationBoundary>{element(next)}</AccountNoticeInvestigationBoundary></AppPaneProvider>,
+  return { screen, controller, settle, updateTab: (next: string, demand = shown) => screen.update(
+    <AppPaneProvider><AccountNoticeInvestigationBoundary>{element(next, demand)}</AccountNoticeInvestigationBoundary></AppPaneProvider>,
   ) };
 }
 
@@ -1655,6 +1656,99 @@ describe('Environment → Settings: checks, backups, previews', () => {
       await act(async () => {});
       expect(screen.getTextContent().includes(t('projects.deployments.checksErrorTitle'))).toBe(failed);
     } finally { await screen.unmount(); controller.retire(); }
+  });
+
+  it.each(['finite', 'live'] as const)('shows selected service health in Checks (%s)', async (mode) => {
+    const { installHostResourceWatchSocket } = await import('./resourceWatchSocket.testFixture');
+    const { createDeploymentReadTransport } = await import('./deploymentReadTransport');
+    const { RPC_METHODS } = await import('@happier-dev/protocol/rpc');
+    const { t } = await import('@/text');
+    const { formatServiceCheckMoment } = await import('./formatServiceCheckMoment');
+    const { publishMachineInventoryForTest } = await import('@/dev/testkit/harness/machinePresence');
+    await homes.reset();
+    const serverId = await homes.addHome({ name: 'Selected health', serverUrl: 'https://selected-health.test',
+      serverIdentityId: 'srv_selected_health', accountId: 'account-owner', currentAccount: true });
+    homes.answer(serverId, 'POST /v3/automations/query', { select: input => ({
+      body: typeof input === 'object' && input !== null && 'savedHealthWatchers' in input
+        ? { savedHealthWatchers: [], nextCursor: null } : { automations: [], nextCursor: null } }) });
+    const base = createDeploymentEnvironmentDetailV1();
+    const machineId = base.environment.controllerMachineId;
+    const installationId = 'installation-a';
+    const targetLink = createDeploymentTargetLinkHeaderV1({ environmentId: base.environment.id, activeDeploymentId: 'deployment-a',
+      machines: [machineId], members: [{ machineId, installationId, state: 'active' }] });
+    const detail = createDeploymentEnvironmentDetailV1({
+      environment: { ...base.environment, serverId, runtimeTargetLinkId: targetLink.id }, targetLinks: [{ targetLink }],
+    });
+    const bytes = Buffer.from(JSON.stringify({ kind: 'snapshot', services: [{
+      serviceId: 'app/web', name: 'Web', authority: 'project', lifecyclePurpose: 'deployment',
+      generation: 'generation', state: 'healthy', environmentId: detail.environment.id,
+      capabilities: { start: true, stop: true, restart: true, logs: true, accounting: false },
+      health: { status: 'up', freshness: 'current', observedAtMs: 100 },
+      deployment: { deploymentId: 'deployment-a', installationId, service: { kind: 'deployment',
+        machineId, environmentId: detail.environment.id, environmentInstanceId: 'app', composeService: 'web', serviceId: 'app/web' } },
+    }] }));
+    const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+    const actionId = 'machines.services.list';
+    let reads = 0;
+    let readAt = 0;
+    const { machineProjection } = await answerExternalActionAccountForHome(homes, serverId, {
+      machineId, installationId, actionId, tokenEpoch: 0, requesterInvocation: 'optional',
+      machine: { presenceProtocolVersion: 1 },
+      execute(input, { resourceContinuation }) {
+        expect(input).toMatchObject({ environmentId: detail.environment.id });
+        if (resourceContinuation?.method !== RPC_METHODS.DAEMON_PLUGIN_UI_RESOURCE_READ) {
+          throw new Error('Expected the selected Services Resource read');
+        }
+        reads += 1;
+        readAt = Date.now();
+        return { ok: true, resource: resourceContinuation.params.resource, contentType: 'application/json',
+          bytesBase64: bytes.toString('base64'), digest };
+      },
+    });
+    installHostResourceWatchSocket({ actionId, digest: () => digest,
+      ...(mode === 'finite' ? { openFailure: 'admission_unavailable' } : {}) });
+    const account = await captureLazyActionAccountContext(serverId);
+    // The local inventory can hold an earlier offline verdict while the admitted read succeeds.
+    await publishMachineInventoryForTest(account.accountLifetime.scope, [mode === 'finite'
+      ? { ...machineProjection, activity: undefined, active: false } : machineProjection]);
+    const { observeEnvironmentHealth } = createDeploymentReadTransport(account.accountLifetime);
+    const { screen, controller, updateTab } = await renderTab('settings', detail, { observeEnvironmentHealth },
+      { lifetime: account.accountLifetime, serverId });
+    const id = 'project-deployments.environment.settings.checks-alerts';
+    const passing = t('projects.deployments.checksAllPassing');
+    const member = () => screen.findByTestId(`${id}.member.${machineId}`);
+    const health = () => screen.findByTestId(`${id}.health`);
+    const assertRead = () => {
+      expect(member()).not.toBeNull();
+      const lastChecked = t('projects.deployments.monitoring.checkedAt', { time: formatServiceCheckMoment(readAt) });
+      const summary = screen.getTextContent(member()!);
+      expect(summary).toContain(passing);
+      if (mode === 'finite') {
+        expect(summary).toContain(lastChecked);
+        expect(screen.getTextContent(health()!)).toContain(lastChecked);
+      } else {
+        expect(summary).not.toContain(lastChecked);
+        expect(screen.getTextContent(health()!)).not.toContain(lastChecked);
+      }
+    };
+    try {
+      await waitForHomeGovernance(assertRead);
+      if (mode === 'live') return;
+      // The update helper adds its navigation providers on the first update.
+      await updateTab('settings');
+      await waitForHomeGovernance(assertRead);
+      await updateTab('domains');
+      await waitForHomeGovernance(() => expect(Boolean(member())).toBe(false));
+      const beforeReopen = reads;
+      await updateTab('settings');
+      await waitForHomeGovernance(() => expect(reads).toBeGreaterThan(beforeReopen));
+      await waitForHomeGovernance(assertRead);
+      await updateTab('settings', { ...shown, focused: false });
+      const beforeFocus = reads;
+      await updateTab('settings');
+      await waitForHomeGovernance(() => expect(reads).toBeGreaterThan(beforeFocus));
+      await waitForHomeGovernance(assertRead);
+    } finally { await screen.unmount(); controller.retire(); account.dispose(); await homes.reset(); }
   });
 
   it('leaves an app on a platform without a failed service health read, or a Retry that cannot help', async () => {

@@ -120,17 +120,18 @@ describe('credential-free native services codec', () => {
       const binding = { serverIdentityId: homeId, accountId: 'member', authentication, actionId: 'machines.services.list' as const,
         requestId: 'native-services-codec', target };
       const material = { type: 'dataKey' as const, machineKey: tweetnacl.randomBytes(32) };
-      const envelope = ExternalActionRequestEnvelopeSchema.parse(accountEncryptionMode === 'e2ee'
-        ? sealExternalActionRequestV2({ writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }), projectMachineRuntimeDemand: projectExternalActionMachineRuntimeDemandV1,
-          binding, material, input: machine, randomBytes: tweetnacl.randomBytes })
-        : { v: 1, requestId: binding.requestId, target, input: machine });
-      const authorization = sealManagedControllerActionCodecV1({ authorization: ExternalActionExecutionAuthorizationV1Schema.parse({ v: 1,
-        token: 'home-native-services-root', binding: { ...binding, custodianAccountId: 'company', accountEncryptionMode,
-          admittedMachineRole: 'manage', machineId: machine.machineId, installationId: 'company-installation',
-          requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1(envelope) } }), material,
-        invocation: { caller: { kind: 'host' }, surface: 'cli', authority: 'present_user' },
-        ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes });
-      const run = async () => {
+      const run = async (selection: Readonly<{ environmentId?: string; composeService?: string }> = {}) => {
+        const input = { ...machine, ...selection };
+        const envelope = ExternalActionRequestEnvelopeSchema.parse(accountEncryptionMode === 'e2ee'
+          ? sealExternalActionRequestV2({ writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }), projectMachineRuntimeDemand: projectExternalActionMachineRuntimeDemandV1,
+            binding, material, input, randomBytes: tweetnacl.randomBytes })
+          : { v: 1, requestId: binding.requestId, target, input });
+        const authorization = sealManagedControllerActionCodecV1({ authorization: ExternalActionExecutionAuthorizationV1Schema.parse({ v: 1,
+          token: 'home-native-services-root', binding: { ...binding, custodianAccountId: 'company', accountEncryptionMode,
+            admittedMachineRole: 'manage', machineId: machine.machineId, installationId: 'company-installation',
+            requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1(envelope) } }), material,
+          invocation: { caller: { kind: 'host' }, surface: 'cli', authority: 'present_user' },
+          ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes });
         const response = await executeExternalAction({ actionId: binding.actionId, envelope,
           principal: { accountId: 'member', authority: 'present_user', authentication }, surface: 'cli',
           currentServerHttpBaseUrl: 'https://services-codec.test', currentMachineId: machine.machineId, currentAccountId: 'company',
@@ -150,6 +151,8 @@ describe('credential-free native services codec', () => {
       const hiddenRows = MachineServicesListResultV1Schema.parse(hidden.result);
       if (hiddenRows.kind !== 'snapshot') throw new Error('Expected native inventory snapshot');
       expect(hiddenRows.services.map(row => row.serviceId).sort()).toEqual(['machine-watch', 'member-service']);
+      const selectedEnvironment = { environmentId: 'private-environment' };
+      expect(await run(selectedEnvironment)).toMatchObject({ ok: false, errorCode: 'deployment_access_denied' });
       environmentReadable = true;
       const visible = await run();
       expect(visible, JSON.stringify(visible)).toMatchObject({ ok: true, result: { kind: 'snapshot' } });
@@ -157,9 +160,13 @@ describe('credential-free native services codec', () => {
       const visibleRows = MachineServicesListResultV1Schema.parse(visible.result);
       if (visibleRows.kind !== 'snapshot') throw new Error('Expected admitted Environment snapshot');
       expect(visibleRows.services.map(row => row.serviceId).sort()).toEqual(['machine-watch', 'member-service', 'private-instance/web']);
+      expect(await run(selectedEnvironment)).toMatchObject({ ok: true, result: { kind: 'snapshot',
+        services: [{ serviceId: 'private-instance/web' }] } });
+      expect(await run({ ...selectedEnvironment, composeService: 'unused' })).toMatchObject({
+        ok: true, result: { kind: 'snapshot', services: [] } });
       accessUnavailable = true;
       expect(await run()).toMatchObject({ ok: false, errorCode: 'deployment_unavailable' });
-      expect(observedRequesters).toEqual(['member', 'member', 'member']);
+      expect(observedRequesters).toEqual(Array(6).fill('member'));
       expect(http).toHaveBeenCalled();
       expect(get).not.toHaveBeenCalled();
     } finally {

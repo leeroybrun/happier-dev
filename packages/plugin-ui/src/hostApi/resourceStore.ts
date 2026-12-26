@@ -313,6 +313,7 @@ function isRetryableResourceReadFailure(error: unknown): boolean {
 const LOST_RESOURCE_READ_AUTHORITY_CODES: ReadonlySet<string> = new Set([
   'denied',
   'permission_denied',
+  'deployment_access_denied',
   'credential_scope_denied',
   'action_disabled',
   'action_forbidden',

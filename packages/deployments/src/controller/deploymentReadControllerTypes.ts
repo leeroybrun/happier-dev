@@ -38,6 +38,8 @@ export type DeploymentEnvironmentHealthMemberV1 = Readonly<{
     installationId: string;
     status: 'loading' | 'ready' | 'unavailable';
     services: readonly DeploymentEnvironmentHealthServiceV1[];
+    /** When this device received the native snapshot, if it has no live watch. */
+    finiteReadAtMs?: number;
     failure?: DeploymentReadFailureV1;
 }>;
 export type DeploymentEnvironmentHealthFeedV1 = Readonly<{

@@ -36,8 +36,9 @@ export async function selectVisibleMachineProjectServices<T extends DisclosableP
     target: Readonly<{ serverId: string; machineId: string }>,
     services: readonly T[],
     request: MachineServiceDisclosureRequest,
-    serviceId?: string,
+    selection: Readonly<{ serviceId?: string; environmentId?: string }> = {},
 ): Promise<readonly T[]> {
+    const { serviceId, environmentId } = selection;
     const custodian = await isMachineServiceCustodian(target, request);
     const candidates = services.flatMap(handle => {
         // Narrow through the constraint: a generic `T` does not narrow on its `kind`.
@@ -49,9 +50,14 @@ export async function selectVisibleMachineProjectServices<T extends DisclosableP
     });
     const matches = await selectServerProfileHomeIdentityMatches(candidates.map(candidate => candidate.serverId), target.serverId);
     const projects = candidates.filter(candidate => matches.has(candidate.serverId)).map(candidate => candidate.handle);
-    const environmentIds = [...new Set(projects.flatMap(handle => handle.kind === 'environment' ? [handle.environmentId] : []))];
+    const environmentIds = environmentId === undefined
+        ? [...new Set(projects.flatMap(handle => handle.kind === 'environment' ? [handle.environmentId] : []))]
+        : [environmentId];
     // The Source owner admits the demanded set under one current Account read.
     const readable = environmentIds.length ? await request.canReadEnvironments?.(environmentIds) : undefined;
+    if (environmentId !== undefined && readable?.has(environmentId) !== true) {
+        throw { ok: false, errorCode: 'deployment_access_denied', error: 'deployment_access_denied' };
+    }
     return projects.filter(handle => handle.isCurrent() && !handle.retirementSignal.aborted
         && (handle.kind === 'workspace'
             ? custodian || !!request.requesterAccountId && handle.requester.accountId === request.requesterAccountId
