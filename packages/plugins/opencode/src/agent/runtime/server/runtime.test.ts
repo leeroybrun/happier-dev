@@ -1526,6 +1526,45 @@ describe('createOpenCodeServerRuntime', () => {
     });
   });
 
+  it.each([
+    { status: 404, body: { _tag: 'SessionNotFoundError', sessionID: 'ses-saved' }, missing: true },
+    { status: 404, body: { _tag: 'SessionNotFoundError', sessionID: 'ses-other' }, missing: false },
+    { status: 404, body: { _tag: 'MessageNotFoundError', sessionID: 'ses-saved', messageID: 'msg-saved' }, missing: false },
+    { status: 404, body: null, missing: false },
+    { status: 503, body: { _tag: 'SessionNotFoundError', sessionID: 'ses-saved' }, missing: false },
+  ])('classifies a V2 resume refusal for HTTP $status with body $body', async ({ status, body, missing }) => {
+    const request = vi.fn(async () => ({
+      ok: false,
+      status,
+      headers: {},
+      text: async () => body ? JSON.stringify(body) : 'Not found',
+      json: async () => body,
+      arrayBuffer: async () => new ArrayBuffer(0),
+    }));
+    const client = createOpenCodeServerClient({
+      dialect: 'v2',
+      transport: {
+        fetch: async () => { throw new Error('SSE is outside this failed resume'); },
+        request,
+      },
+    });
+    const runtime = createOpenCodeServerRuntime({
+      ctx: createContextFixture().ctx,
+      directory: '/repo',
+      happierSessionId: 'happy-session',
+      baseUrl: 'http://127.0.0.1:49196',
+      client,
+      mcpRegistration: readyMcpRegistration,
+      mcpProjection: emptyMcpProjection,
+    });
+
+    await expect(runtime.openSession({ kind: 'resume', providerSessionId: 'ses-saved' })).rejects.toMatchObject(
+      missing ? { code: 'codex_continuation_unreachable', data: { effectAttempted: false } }
+        : { code: 'opencode_server_request_failed' },
+    );
+    expect(request.mock.calls).toEqual([[expect.objectContaining({ method: 'PATCH', url: '/api/session/ses-saved' })]]);
+  });
+
   it('observes only provider-native child sessions of the current OpenCode session', async () => {
     const observations: unknown[] = [];
     const { ctx } = createContextFixture({

@@ -354,6 +354,9 @@ async function readOpenCodeServerHttpError(response: OpenCodeRuntimeFetchRespons
       if (error?.name === 'NotFoundError' && typeof message === 'string' && message.startsWith(missingSessionPrefix)) {
         missingSessionId = readNonBlankOpaqueIdentifier(message.slice(missingSessionPrefix.length));
       }
+      if (error?._tag === 'SessionNotFoundError' && sessionId) {
+        missingSessionId = sessionId;
+      }
       if (error?._tag === 'MessageNotFoundError' && sessionId && messageId) {
         missingMessage = { sessionId, messageId };
       }
