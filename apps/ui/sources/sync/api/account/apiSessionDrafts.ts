@@ -1,5 +1,5 @@
-import { SESSION_DRAFT_ROUTE_MUTATE, SESSION_DRAFT_ROUTE_READ, SessionDraftMutateRequestV1Schema, SessionDraftReadRequestV1Schema, SessionDraftRouteErrorResponseV1Schema } from '@happier-dev/protocol/drafts/sessionDrafts';
-import { SESSION_DRAFT_V2_ROUTE_LIST, SESSION_DRAFT_V2_ROUTE_MUTATE, SESSION_DRAFT_V2_ROUTE_READ, SessionDraftEpochUnavailableResponseV2Schema, SessionDraftListRequestV2Schema, SessionDraftListResponseV2StoredContentSchema, SessionDraftMutateRequestV2Schema, SessionDraftMutateResponseV2Schema, SessionDraftReadRequestV2Schema, SessionDraftReadResponseV2StoredContentSchema, isSessionDraftAddressV1, isSessionDraftContentV1, type SessionDraftAddressV2 } from '@happier-dev/protocol/drafts/sessionDraftsV2';
+import { SESSION_DRAFT_ROUTE_LIST, SessionDraftListRequestV1Schema, SESSION_DRAFT_ROUTE_MUTATE, SESSION_DRAFT_ROUTE_READ, SessionDraftMutateRequestV1Schema, SessionDraftReadRequestV1Schema, SessionDraftRouteErrorResponseV1Schema } from '@happier-dev/protocol/drafts/sessionDrafts';
+import { ACCOUNT_OWNED_DRAFT_ADDRESS_KINDS_V2, SESSION_DRAFT_LIST_MAX_COUNT_V2, SESSION_DRAFT_V2_ROUTE_LIST, SESSION_DRAFT_V2_ROUTE_MUTATE, SESSION_DRAFT_V2_ROUTE_READ, SessionDraftEpochUnavailableResponseV2Schema, SessionDraftListRequestV2Schema, SessionDraftListResponseV2StoredContentSchema, SessionDraftMutateRequestV2Schema, SessionDraftMutateResponseV2Schema, SessionDraftReadRequestV2Schema, SessionDraftReadResponseV2StoredContentSchema, isSessionDraftAddressV1, isSessionDraftContentV1, type SessionDraftAddressV2, type SessionDraftListRequestV2 } from '@happier-dev/protocol/drafts/sessionDraftsV2';
 
 import type { SessionDraftRepositoryTransport } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
 import { SessionDraftEpochUnavailableError, isSessionDraftEpochUnavailableError } from '@/sync/ops/sessionDrafts/sessionDraftEpochError';
@@ -30,6 +30,7 @@ async function postJson(params: Readonly<{
             // unpaged content can be large: native gets cancellation, not a total deadline.
             recoveryRead: params.path === SESSION_DRAFT_ROUTE_READ
                 || params.path === SESSION_DRAFT_V2_ROUTE_READ
+                || params.path === SESSION_DRAFT_ROUTE_LIST
                 || params.path === SESSION_DRAFT_V2_ROUTE_LIST ? 'unbounded' : false,
         });
     } catch (error) {
@@ -65,6 +66,31 @@ async function postJson(params: Readonly<{
                 code: 'session_draft_request_failed' });
     }
     return raw;
+}
+
+async function listDrafts(request: ServerFetch, input: SessionDraftListRequestV2, accountCensus = false) {
+    const body = SessionDraftListRequestV2Schema.parse(input);
+    let raw: unknown;
+    try {
+        raw = await postJson({ request, path: SESSION_DRAFT_V2_ROUTE_LIST, body, epoch: 'v2' });
+    } catch (error) {
+        if (!accountCensus || !isSessionDraftEpochUnavailableError(error)) throw error;
+        // A predecessor Home has only V1 addresses. Preserve its cursor even
+        // when all rows on a page are Session-bound.
+        const v1Body = SessionDraftListRequestV1Schema.parse({ after: body.after, limit: body.limit });
+        raw = await postJson({ request, path: SESSION_DRAFT_ROUTE_LIST, body: v1Body, epoch: 'v1' });
+    }
+    const parsed = SessionDraftListResponseV2StoredContentSchema.safeParse(raw);
+    if (!parsed.success) throw new Error('Invalid session draft response');
+    return parsed.data;
+}
+
+export function listAccountDraftsForEncryptionConversion(request: ServerFetch, after?: string) {
+    return listDrafts(request, {
+        addressKinds: [...ACCOUNT_OWNED_DRAFT_ADDRESS_KINDS_V2],
+        limit: SESSION_DRAFT_LIST_MAX_COUNT_V2,
+        after,
+    }, true);
 }
 
 /**
@@ -108,13 +134,7 @@ export function createApiSessionDraftsTransport(params: Readonly<{
             if (!parsed.success) throw new Error('Invalid session draft response');
             return parsed.data;
         },
-        list: async (request) => {
-            const body = SessionDraftListRequestV2Schema.parse(request);
-            const raw = await postJson({ request: params.request, path: SESSION_DRAFT_V2_ROUTE_LIST, body, epoch: 'v2' });
-            const parsed = SessionDraftListResponseV2StoredContentSchema.safeParse(raw);
-            if (!parsed.success) throw new Error('Invalid session draft response');
-            return parsed.data;
-        },
+        list: (request) => listDrafts(params.request, request),
         mutate: async (request) => {
             const epoch = epochOf(request.address) === 'v1' && isSessionDraftContentV1(request.content) ? 'v1' : 'v2';
             const body = epoch === 'v1'

@@ -70,5 +70,5 @@ export function accountRoutes(app: Fastify): void {
     registerAccountDirectoryRoutes(app);
     registerAccountDirectoryLinkRoutes(app);
     registerAccountPetLibraryRoutes(createServerFeatureGatedRouteApp(app, "pets.sync"));
-    registerSessionDraftRoutes(createServerFeatureGatedRouteApp(app, "sessions.drafts"));
+    registerSessionDraftRoutes(app);
 }

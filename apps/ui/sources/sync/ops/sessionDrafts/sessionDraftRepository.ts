@@ -4,7 +4,7 @@ import type { DiscussionDraftSubmittedContentV2 } from '@happier-dev/protocol/dr
 import { omit } from 'zod/mini';
 import { projectInlineReferenceLabelsV1 } from '@happier-dev/protocol/sessions/messages/sessionInputReferenceProjectionV1';
 import { parseCanonicalSessionDraftAddressV2, SESSION_DRAFT_LIST_MAX_COUNT_V2 } from '@happier-dev/protocol/drafts/sessionDraftsV2';
-import { canonicalSessionDraftAddressV2, isAccountOwnedDraftAddressV2, NewSessionDraftDocumentV2Schema, DiscussionDraftDocumentV2Schema, SessionDraftAddressV2Schema, SessionDraftDocumentV2Schema, type AccountOwnedDraftAddressV2, type SessionDraftAddressV2, type SessionDraftDocumentV2, type SessionDraftListResponseV2, type SessionDraftListRequestV2, type SessionDraftMutateRequestV2, type SessionDraftMutateResponseV2, type SessionDraftReadResponseV2, type SessionDraftRecordV2, type SessionDraftStoredContentEnvelopeV2 } from '@happier-dev/protocol/drafts/sessionDraftsV2';
+import { canonicalSessionDraftAddressV2, isAccountOwnedDraftAddressV2, NewSessionDraftDocumentV2Schema, DiscussionDraftDocumentV2Schema, SessionDraftAddressV2Schema, SessionDraftDocumentV2Schema, type SessionDraftAddressV2, type SessionDraftDocumentV2, type SessionDraftListResponseV2, type SessionDraftListRequestV2, type SessionDraftMutateRequestV2, type SessionDraftMutateResponseV2, type SessionDraftReadResponseV2, type SessionDraftRecordV2, type SessionDraftStoredContentEnvelopeV2 } from '@happier-dev/protocol/drafts/sessionDraftsV2';
 import { createStoredReadSchema } from '@happier-dev/protocol/json/storedReadSchema';
 import { pluginJsonValuesEqual as areJsonValuesEqual } from '@happier-dev/protocol/plugins/contributions/jsonSchemaValues';
 import { parsePermissionIntentAlias } from '@happier-dev/agents';
@@ -3564,30 +3564,6 @@ export class SessionDraftRepository {
             && replica.conflict === null,
         );
     }
-
-    listNewSessionDraftEncryptionMigrationCandidates(scope: SessionDraftRepositoryScope): readonly Readonly<{
-        address: AccountOwnedDraftAddressV2;
-        baseRevision: number;
-        document: SessionDraftDocumentV2;
-    }>[] {
-        return [...this.getScopeStateWithAllReplicas(scope).replicas.values()]
-            .filter((replica): replica is PersistedReplica & {
-                address: AccountOwnedDraftAddressV2;
-                baseRevision: number;
-                baseRawDocument: SessionDraftDocumentV2;
-            } => (
-                isAccountOwnedDraftAddressV2(replica.address)
-                && replica.materialized
-                && typeof replica.baseRevision === 'number'
-                && replica.baseRawDocument !== null
-            ))
-            .map((replica) => ({
-                address: replica.address,
-                baseRevision: replica.baseRevision,
-                document: cloneDocument(replica.baseRawDocument),
-            }));
-    }
-
 }
 
 export function createSessionDraftRepository(options: RepositoryOptions): SessionDraftRepository {
@@ -3668,5 +3644,4 @@ export const getExistingSessionDraftProjection = singleton.getExistingSessionDra
 export const listNewSessionDraftProjections = singleton.listNewSessionDraftProjections.bind(singleton);
 export const resolveInterruptedNewSessionDraftId = singleton.resolveInterruptedNewSessionDraftId.bind(singleton);
 export const isSessionDraftRemoteAcknowledged = singleton.isSessionDraftRemoteAcknowledged.bind(singleton);
-export const listNewSessionDraftEncryptionMigrationCandidates = singleton.listNewSessionDraftEncryptionMigrationCandidates.bind(singleton);
 export const resetSessionDraftRepositoryForTests = singleton.resetForTests.bind(singleton);

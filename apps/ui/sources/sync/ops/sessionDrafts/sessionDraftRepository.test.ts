@@ -3935,12 +3935,12 @@ describe('sessionDraftRepository', () => {
             patch: { text: 'pending local edit' },
             materializationIntent: 'userEdit',
         });
-        expect(repository.listNewSessionDraftEncryptionMigrationCandidates(scope)).toMatchObject([{
-            address,
-            baseRevision: 0,
-            document: { composer: { text: { value: 'server base' } } },
-        }]);
-        const migratedBase = repository.listNewSessionDraftEncryptionMigrationCandidates(scope)[0]!.document;
+        const serverBase = remote.readCurrent();
+        if (!serverBase?.content) throw new Error('Expected the synced draft');
+        expect(serverBase.revision).toBe(0);
+        const migratedBase = await cipher.open(address, serverBase.content);
+        if (!migratedBase) throw new Error('Expected the synced draft content');
+        expect(migratedBase).toMatchObject({ composer: { text: { value: 'server base' } } });
 
         const converted = { revision: 1, content: await cipher.seal(address, migratedBase), createdAt: 1, updatedAt: 3 };
         remote.replaceCurrent(converted);
@@ -3949,12 +3949,10 @@ describe('sessionDraftRepository', () => {
         await repository.flushSessionDraft({ scope, address });
 
         // The pending edit went out on top of the converted record.
-        expect(remote.readCurrent()?.revision).toBe(2);
-        expect(repository.listNewSessionDraftEncryptionMigrationCandidates(scope)).toMatchObject([{
-            address,
-            baseRevision: 2,
-            document: { composer: { text: { value: 'pending local edit' } } },
-        }]);
+        const current = remote.readCurrent();
+        if (!current?.content) throw new Error('Expected the updated draft');
+        expect(current.revision).toBe(2);
+        expect(await cipher.open(address, current.content)).toMatchObject({ composer: { text: { value: 'pending local edit' } } });
     });
 
     it('returns referentially stable snapshots and list projections until the replica changes', () => {

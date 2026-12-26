@@ -2,7 +2,7 @@ import { storedPlainPrivateLabel } from "@/testkit/privateLabelFixture";
 import { randomBytes, randomUUID } from 'node:crypto';
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import Fastify from 'fastify';
+import Fastify, { type FastifyRequest } from 'fastify';
 import { decodeBase64 } from 'privacy-kit';
 import type { Prisma } from '@prisma/client';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -15,6 +15,7 @@ import {
     type SessionDraftAddressV2,
 } from '@happier-dev/protocol';
 
+import { ACCOUNT_OWNED_DRAFT_ADDRESS_KINDS_V2 } from '@happier-dev/protocol/drafts/sessionDraftsV2';
 import { admitAccountWritePolicy, sealAccountScopedBlobCiphertext } from '@happier-dev/protocol/crypto/accountScopedCipher';
 
 import { db } from '@/storage/db';
@@ -243,6 +244,51 @@ describe('sessionDraftService (SQLite integration)', () => {
         expect(second.nextAfter).toBeUndefined();
         const draftReads = draftSql.queries.filter(query => /^SELECT\s/i.test(query) && /\bUserKVStore\b/i.test(query));
         expect(draftReads, JSON.stringify(draftSql.queries)).toHaveLength(2);
+    });
+
+    it('admits only the retained Account draft census for an eligible sign-in when draft sync is disabled', async () => {
+        vi.stubEnv('HAPPIER_FEATURE_SESSIONS_DRAFTS__ENABLED', '0');
+        const app = Fastify({ logger: false });
+        try {
+            const account = await db.account.create({ data: { encryptionMode: 'plain' } });
+            const other = await db.account.create({ data: { encryptionMode: 'plain' } });
+            const address = { kind: 'newSession' as const, draftId: randomUUID() };
+            const otherAddress = { kind: 'newSession' as const, draftId: randomUUID() };
+            for (const [owner, ownedAddress] of [[account, address], [other, otherAddress]] as const) {
+                await mutateSessionDraft({
+                    accountId: owner.id, address: ownedAddress, expectedRevision: 'absent', content: plainContent(ownedAddress),
+                });
+            }
+            const runAddress = { kind: 'run' as const, sessionId: randomUUID(), runId: randomUUID() };
+            await db.userKVStore.create({ data: {
+                accountId: account.id, key: sessionDraftPhysicalKey(runAddress)!, version: 0,
+                value: draftKvBytes(plainContentV2(runAddress)),
+            } });
+            enableSchemaValidation(app);
+            const typed = app.withTypeProvider<ZodTypeProvider>() as unknown as Parameters<typeof registerSessionDraftRoutes>[0];
+            typed.decorate('authenticate', async (request: FastifyRequest) => {
+                request.userId = account.id;
+                request.authTokenKind = 'account';
+                request.authAuthority = 'present_user';
+                request.authTokenLegacy = false;
+                request.authMachineId = request.headers['x-machine'] ? randomUUID() : null;
+            });
+            registerSessionDraftRoutes(typed);
+            const list = (payload: { addressKinds: string[] }, headers?: Record<string, string>) => app.inject({
+                method: 'POST', url: '/v2/account/session-drafts/list', payload, headers,
+            });
+            const addressKinds = [...ACCOUNT_OWNED_DRAFT_ADDRESS_KINDS_V2];
+            const response = await list({ addressKinds });
+            expect(response.statusCode).toBe(200);
+            expect(response.json()).toMatchObject({ items: [{ address, revision: 0 }] });
+            expect(response.json().items).toHaveLength(1);
+            expect((await list({ addressKinds: ['newSession'] })).statusCode).toBe(404);
+            expect((await list({ addressKinds: [...addressKinds, 'run'] })).statusCode).toBe(404);
+            expect((await list({ addressKinds }, { 'x-machine': '1' })).statusCode).toBe(403);
+        } finally {
+            await app.close();
+            vi.unstubAllEnvs();
+        }
     });
 
     it('reads the requested Session drafts with one exact KV query and the existing Session access check', async () => {

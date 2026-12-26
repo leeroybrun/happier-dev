@@ -256,17 +256,19 @@ describe('Session draft collection context batching', () => {
         await openDraftPage(sync);
         sync.reconfigureSessionDraftRepositoryForAccountMode(credentials, 'plain');
         await drafts.ensureSessionDraftRepositoryHydrated(scope);
-        expect(drafts.listNewSessionDraftEncryptionMigrationCandidates(scope)).toMatchObject([{ address, baseRevision: 0 }]);
+        expect(drafts.getSessionDraftSnapshot(scope, address)?.document)
+            .toMatchObject({ composer: { text: { value: 'kept across renewal' } } });
 
         expect(() => sync.reconfigureSessionDraftRepositoryForAccountMode({ token: signIn('another-sign-in', 'first') }, 'plain'))
             .toThrow('Session draft repository scope is unavailable');
         // A committed mode switch activates drafts with the caller's renewed credential, while Sync keeps the bearer it applied.
         sync.reconfigureSessionDraftRepositoryForAccountMode(renewed, 'plain');
-        records = [{ address, content: await cipher.seal(address, document), revision: 1, createdAt: 1, updatedAt: 2 }];
+        author.writeNewSessionDraft({ scope, draftId: address.draftId, patch: { text: 'updated after renewal' }, materializationIntent: 'userEdit' });
+        const updated = author.getSessionDraftSnapshot(scope, address)!.document;
+        records = [{ address, content: await cipher.seal(address, updated), revision: 1, createdAt: 1, updatedAt: 2 }];
         await drafts.ensureSessionDraftRepositoryHydrated(scope);
-        expect(drafts.listNewSessionDraftEncryptionMigrationCandidates(scope)).toMatchObject([{
-            address, baseRevision: 1, document: { composer: { text: { value: 'kept across renewal' } } },
-        }]);
+        expect(drafts.getSessionDraftSnapshot(scope, address)?.document)
+            .toMatchObject({ composer: { text: { value: 'updated after renewal' } } });
         await disconnectActiveServerConnection();
     });
 

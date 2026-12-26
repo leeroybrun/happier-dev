@@ -2894,7 +2894,6 @@ function deferActionPort<T>(create: () => T): () => T {
                     if (toMode !== accountMode && !canChangeAccountEncryptionModeOnHome({ snapshot, settings, mode: accountMode })) {
                       throw new HappyError(toMode === 'plain' ? t('settingsAccount.encryptionStaysOnHere') : 'feature_disabled', false, { code: 'feature_disabled' });
                     }
-                    return { sessionDraftSyncEnabled: resolveRuntimeFeatureDecisionFromSnapshot({ featureId: 'sessions.drafts', settings, snapshot })?.state === 'enabled' };
                   },
                   persistCredentials: async (...args) => {
                     const auth = getCurrentAuth();

@@ -18,7 +18,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('apiSessionDrafts', () => {
-    beforeEach(() => request.mockReset());
+    beforeEach(() => { request.mockReset(); });
 
     it('projects stored plaintext draft content without relaxing the HTTP record envelope', async () => {
         const { createApiSessionDraftsTransport } = await import('./apiSessionDrafts');
@@ -38,6 +38,26 @@ describe('apiSessionDrafts', () => {
             content: { t: 'plain', v: payload } } });
         await expect(transport.list({})).resolves.toEqual({ items: [{ ...record, content: { t: 'plain', v: payload } }] });
         await expect(transport.read(address)).rejects.toThrow('Invalid session draft response');
+    });
+
+    it('continues a predecessor census through a page of Session-bound drafts', async () => {
+        const { fetchAccountEncryptionSessionDraftMigrationCandidates } = await import('@/sync/ops/account/fetchAccountEncryptionSessionDraftMigrationCandidates');
+        const nextAfter = 'session/session-a';
+        const newSession = { kind: 'newSession' as const, draftId: '00000000-0000-4000-8000-000000000001' };
+        const field = <T>(value: T) => ({ mutationId: newSession.draftId, value });
+        const document = { v: 1 as const, composer: { text: field('Retained draft'), mentions: field([]), attachments: field([]) },
+            target: { kind: 'newSession' as const, authoring: {} }, extensions: {} };
+        const content = { t: 'plain', v: createSessionDraftPrivatePayloadV2(newSession, document) };
+        request.mockImplementation(async (path, init) => {
+            if (path === '/v2/account/session-drafts/list') return jsonResponse({ error: 'not_found' }, 404);
+            expect(path).toBe('/v1/account/session-drafts/list');
+            return JSON.parse(String(init?.body)).after === nextAfter
+                ? jsonResponse({ items: [{ address: newSession, revision: 3, createdAt: 1, updatedAt: 2, content }] })
+                : jsonResponse({ items: [{ address, revision: 1, createdAt: 1, updatedAt: 1, content: null }], nextAfter });
+        });
+        await expect(fetchAccountEncryptionSessionDraftMigrationCandidates({
+            request, storage: createSessionDraftAccountStorageFixture('plain')()!, assertCurrent: () => {},
+        })).resolves.toEqual([{ address: newSession, baseRevision: 3, document }]);
     });
 
     it('posts typed read and mutate requests and validates responses', async () => {

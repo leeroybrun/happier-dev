@@ -130,7 +130,14 @@ const { createAutomationDefinition, getAutomationDefinition } = await import('@/
 const { createUiConnectedAccountContent } = await import('@/sync/ops/connectedAccounts/connectedAccountContent');
 const { getQualifiedConnectedAccountCredentialV4 } = await import('@/sync/api/account/apiQualifiedConnectedAccountsV4');
 const { sync } = await import('@/sync/sync');
-const { ensureSessionDraftRepositoryHydrated, flushSessionDraft, getSessionDraftSnapshot, listNewSessionDraftEncryptionMigrationCandidates,
+const { sessionDraftPhysicalKey } = await import('../../../../../server/sources/app/account/sessionDrafts/sessionDraftPhysicalKey');
+const { decodeSessionDraftContentFromKv } = await import('../../../../../server/sources/app/account/sessionDrafts/sessionDraftService');
+const { AES256Encryption } = await import('@/sync/encryption/encryptor');
+const { EncryptionCache } = await import('@/sync/encryption/encryptionCache');
+const { SessionEncryption } = await import('@/sync/encryption/sessionEncryption');
+const { listAccountDraftsForEncryptionConversion } = await import('@/sync/api/account/apiSessionDrafts');
+const { createSessionDraftCipher } = await import('@/sync/encryption/sessionDraftEncryption');
+const { createSessionDraftRepository, ensureSessionDraftRepositoryHydrated, flushSessionDraft, getSessionDraftSnapshot,
     writeNewSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
 const { fetchAndApplyProfile } = await import('@/sync/engine/account/syncAccount');
 const { createUiClientActionReverseHandler } = await import('@/sync/ops/actions/clientActionReverseDispatch');
@@ -369,7 +376,7 @@ it.each([false, true])('converts an enrolled Account with a purposes row present
         }
         const migration = convertAccountEncryptionMode({
             credentials, profile: { connectedServicesV2: [], connectedAccountsV4: [], linkedProviders: [] },
-            settingsScope: scope, accountEncryptionMode: 'e2ee', toMode: 'plain', admitSettings: async () => ({ sessionDraftSyncEnabled: false }),
+            settingsScope: scope, accountEncryptionMode: 'e2ee', toMode: 'plain', admitSettings: async () => {},
             persistCredentials: async next => {
                 const written = await TokenStorage.setCredentialsForServerUrlWithRollback(homeUrl, { serverId: scope.serverId }, next);
                 if (!written) throw new Error('Could not persist the fixture credentials');
@@ -766,7 +773,6 @@ it('turns encryption off and on again on this device while a new Session draft i
                 writeNewSessionDraft({ scope, draftId: address.draftId, patch: { text }, materializationIntent: 'userEdit' });
                 await flushSessionDraft({ scope, address });
             };
-            const synced = () => listNewSessionDraftEncryptionMigrationCandidates(scope).map(row => row.baseRevision);
             const stored = async () => (await db.userKVStore.findMany({ where: { accountId: scope.accountId, key: { contains: address.draftId } } }))
                 .map(row => ({ revision: row.version, form: JSON.parse(Buffer.from(row.value ?? []).toString('utf8')).t }));
             const custody = async () => {
@@ -776,7 +782,6 @@ it('turns encryption off and on again on this device while a new Session draft i
             sync.reconfigureSessionDraftRepositoryForAccountMode(fixture.credentials, 'e2ee');
             await ensureSessionDraftRepositoryHydrated(scope);
             await write('Look at the build');
-            expect(synced()).toEqual([0]);
             expect(await stored()).toEqual([{ revision: 0, form: 'encrypted' }]);
 
             await toggle(false);
@@ -796,6 +801,114 @@ it('turns encryption off and on again on this device while a new Session draft i
                 .toEqual({ alerts: [], migrations: [200, 200, 200], custody: 'historical', stored: [{ revision: 4, form: 'plain' }] });
         });
     });
+});
+
+it.each(['1', '0'])('round trips every Account-owned draft with draft sync set to %s', async draftSync => {
+    const featureKey = 'HAPPIER_FEATURE_SESSIONS_DRAFTS__ENABLED';
+    const previous = process.env[featureKey];
+    const runKey = new Uint8Array(32);
+    process.env[featureKey] = draftSync;
+    try {
+        await withCurrentAccount(async fixture => {
+            const { scope } = fixture;
+            const newSession = { kind: 'newSession', draftId: randomUUID() } as const;
+            const projectOpen = { kind: 'projectOpen', draftId: randomUUID() } as const;
+            const discussion = { kind: 'discussion', discussionId: randomUUID() } as const;
+            const session = await createLayoutOneSession(fixture, 'session-with-unsent-run-draft', key => runKey.set(key));
+            const run = { kind: 'run', sessionId: session.id, runId: randomUUID() } as const;
+            const runEncryption = new SessionEncryption(session.id, new AES256Encryption(runKey), new EncryptionCache());
+            const newDiscussion = { kind: 'newDiscussion', draftId: randomUUID() } as const;
+            const draftCipher = (credentials: AuthCredentials, request: CurrentAccount['request']) => createSessionDraftCipher({
+                accountStorage: usage => resolveAccountScopedStorageContext(credentials, { request, serverId: scope.serverId, usage }),
+                getSessionContext: sessionId => sessionId === session.id ? { mode: 'e2ee', encryption: runEncryption } : null,
+                randomBytes: nacl.randomBytes,
+            });
+            const source = draftCipher(fixture.credentials, fixture.request);
+            const memory = new Map<string, string>();
+            const authoring = createSessionDraftRepository({
+                storage: {
+                    getString: key => memory.get(key),
+                    getAllKeys: () => [...memory.keys()],
+                    set: (key, value) => memory.set(key, value),
+                    delete: key => memory.delete(key),
+                },
+                cipher: source,
+                syncEnabled: false,
+            });
+            authoring.writeNewSessionDraft({ scope, draftId: newSession.draftId, patch: { text: 'An unsent Session message' }, materializationIntent: 'userEdit' });
+            authoring.writeProjectOpenDraft({ scope, draftId: projectOpen.draftId, patch: {
+                selection: { serverId: scope.serverId, editing: { branch: 'a-draft-branch' } },
+            } });
+            authoring.writeDiscussionSessionDraft({ scope, address: discussion, patch: { text: 'An unsent Discussion reply' } });
+            authoring.writeDiscussionSessionDraft({ scope, address: newDiscussion, patch: { text: 'An unsent Document comment' } });
+
+            authoring.writeExistingSessionDraft({ scope, sessionId: session.id, runId: run.runId, patch: {
+                text: 'An unsent Run message',
+                routing: { recipient: { mode: 'manual', recipient: { kind: 'execution_run', runId: run.runId } } },
+            } });
+
+            const drafts = [];
+            for (const address of [newSession, projectOpen, discussion, newDiscussion, run]) {
+                const document = authoring.getSessionDraftSnapshot(scope, address)?.document;
+                if (!document) throw new Error('Expected the authored draft');
+                const content = await source.seal(address, document);
+                await db.userKVStore.create({
+                    data: {
+                        accountId: scope.accountId,
+                        key: sessionDraftPhysicalKey(address)!,
+                        value: Buffer.from(JSON.stringify(content), 'utf8'),
+                        version: 0,
+                    },
+                });
+                drafts.push({ address, document });
+            }
+
+            await withEncryptionSettings(fixture, async (toggle, alert) => {
+                for (const [enable, revision] of [[false, 1], [true, 2]] as const) {
+                    await toggle(enable);
+                    expect({ alerts: alert.mock.calls, migrations }).toEqual({ alerts: [], migrations: Array(revision).fill(200) });
+                    const credentials = await TokenStorage.getCredentialsForServerUrl(homeUrl, { serverId: scope.serverId });
+                    if (!credentials) throw new Error('Expected credentials after conversion');
+                    const request = createServerFetchAtEndpoint({ endpointUrl: homeUrl, serverId: scope.serverId, credentials });
+                    const target = draftCipher(credentials, request);
+                    const { items } = await listAccountDraftsForEncryptionConversion(request);
+                    expect(items).toHaveLength(drafts.length - 1);
+                    for (const { address, document } of drafts) {
+                        if (address.kind === 'run') {
+                            const row = await db.userKVStore.findUniqueOrThrow({ where: {
+                                accountId_key: { accountId: scope.accountId, key: sessionDraftPhysicalKey(address)! },
+                            } });
+                            const content = decodeSessionDraftContentFromKv(row.value);
+                            expect({ revision: row.version, kind: content?.t }).toEqual({ revision: 0, kind: 'encrypted' });
+                            if (!content) throw new Error('Expected the saved Run draft');
+                            expect(await target.open(address, content)).toEqual(document);
+                            continue;
+                        }
+                        const record = items.find(item => sessionDraftPhysicalKey(item.address) === sessionDraftPhysicalKey(address));
+                        expect(record).toMatchObject({ revision, content: { t: enable ? 'encrypted' : 'plain' } });
+                        if (!record?.content) throw new Error('Expected saved draft content');
+                        expect(await target.open(address, record.content)).toEqual(document);
+                    }
+                }
+
+                const otherAddress = { ...newDiscussion, draftId: randomUUID() };
+                const { items } = await listAccountDraftsForEncryptionConversion(fixture.request);
+                const saved = items.find(item => sessionDraftPhysicalKey(item.address) === sessionDraftPhysicalKey(newDiscussion));
+                if (!saved?.content) throw new Error('Expected the saved Document draft');
+                await db.userKVStore.create({ data: {
+                    accountId: scope.accountId, key: sessionDraftPhysicalKey(otherAddress)!,
+                    value: Buffer.from(JSON.stringify(saved.content), 'utf8'), version: 0,
+                } });
+                await toggle(false);
+                expect(migrations).toEqual([200, 200]);
+                expect(alert.mock.calls.flat()).toContain(`Unable to open session draft new-discussion/${otherAddress.draftId}`);
+            });
+        });
+    } finally {
+        runKey.fill(0);
+        if (previous === undefined) delete process.env[featureKey];
+        else process.env[featureKey] = previous;
+    }
 });
 
 it('preserves all six current catalogs and Settings secrets through a Settings round trip', async () => {
@@ -895,7 +1008,7 @@ it('sends a sign-in without the Account key to the restore step before it asks a
     }, 'linked-device');
 });
 
-async function createLayoutOneSession({ credentials, request }: CurrentAccount, name: string) {
+async function createLayoutOneSession({ credentials, request }: CurrentAccount, name: string, useDataKey?: (key: Uint8Array) => void) {
     if (!isLegacyAuthCredentials(credentials)) throw new Error('Session birth requires the fixture Recovery Key');
     const secret = decodeBase64(credentials.secret, 'base64url');
     const recoveryLocator = credentials.recoveryLocator ? decodeBase64(credentials.recoveryLocator, 'base64url') : undefined;
@@ -929,6 +1042,7 @@ async function createLayoutOneSession({ credentials, request }: CurrentAccount, 
         expect(session).toMatchObject({ metadataLayoutVersion: 1, encryptionMode: 'e2ee', ownerMetadata: { t: 'encrypted' } });
         if (session.ownerMetadata?.t !== 'encrypted') throw new Error('Expected encrypted Session owner metadata');
         expect(session.ownerMetadata.c.startsWith(ACCOUNT_SCOPED_BLOB_V2_PREFIX)).toBe(true);
+        useDataKey?.(key.dataKey);
         return { id: session.id, name, path: `/workspace/${name}`, ciphertext: session.ownerMetadata.c,
             sharedMetadata: session.metadata, dataEncryptionKey: session.dataEncryptionKey };
     } finally {
@@ -1860,7 +1974,7 @@ it('presents the restore step and leaves storage encrypted when a data-key devic
         const { scope, credentials, request } = fixture;
         await expect(convertAccountEncryptionMode({ credentials, settingsScope: scope,
             profile: { connectedServicesV2: [], connectedAccountsV4: [], linkedProviders: [] },
-            accountEncryptionMode: 'e2ee', toMode: 'plain', admitSettings: async () => ({ sessionDraftSyncEnabled: false }),
+            accountEncryptionMode: 'e2ee', toMode: 'plain', admitSettings: async () => {},
             persistCredentials: async () => { throw new Error('A refused transition cannot persist credentials'); },
         })).rejects.toMatchObject({ code: 're_link_required' });
         await withEncryptionSettings(fixture, async (toggle, alert) => {

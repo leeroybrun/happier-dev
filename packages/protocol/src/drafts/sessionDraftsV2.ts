@@ -82,6 +82,11 @@ export const AccountOwnedDraftAddressV2Schema = z.union([
 ]);
 export type AccountOwnedDraftAddressV2 = z.infer<typeof AccountOwnedDraftAddressV2Schema>;
 
+export const ACCOUNT_OWNED_DRAFT_ADDRESS_KINDS_V2: readonly AccountOwnedDraftAddressV2['kind'][] =
+  AccountOwnedDraftAddressV2Schema._zod.def.options.map(option => option.shape.kind._zod.def.values[0]!);
+
+const accountOwnedDraftAddressKinds = new Set<SessionDraftAddressV2['kind']>(ACCOUNT_OWNED_DRAFT_ADDRESS_KINDS_V2);
+
 /** The address arms V1 cannot express. */
 export const SessionDraftAddressV2OnlySchema = z.union([
   RunDraftAddressSchema,
@@ -98,8 +103,7 @@ export const SessionDraftAddressV2Schema = z.union([
 export type SessionDraftAddressV2 = z.infer<typeof SessionDraftAddressV2Schema>;
 
 export function isAccountOwnedDraftAddressV2(address: SessionDraftAddressV2): address is AccountOwnedDraftAddressV2 {
-  return address.kind === 'newSession' || address.kind === 'projectOpen'
-    || address.kind === 'discussion' || address.kind === 'newDiscussion';
+  return accountOwnedDraftAddressKinds.has(address.kind);
 }
 
 export function isSessionDraftAddressV1(address: SessionDraftAddressV2): address is SessionDraftAddressV1 {

@@ -1,9 +1,11 @@
 import { AccountScopedWritePolicyChangedResponseSchema } from '@happier-dev/protocol/account/encryptionMode';
 import { z } from 'zod/mini';
-import { SESSION_DRAFT_PRESENCE_ROUTE, SessionDraftPresenceResponseSchema } from '@happier-dev/protocol/drafts/sessionDraftsV2';
+import { ACCOUNT_OWNED_DRAFT_ADDRESS_KINDS_V2, SESSION_DRAFT_PRESENCE_ROUTE, SessionDraftPresenceResponseSchema } from '@happier-dev/protocol/drafts/sessionDraftsV2';
 import { SESSION_DRAFT_ROUTE_LIST, SESSION_DRAFT_ROUTE_MUTATE, SESSION_DRAFT_ROUTE_READ, SessionDraftListRequestV1Schema, SessionDraftListResponseV1Schema, SessionDraftMutateRequestV1Schema, SessionDraftMutateResponseV1Schema, SessionDraftReadRequestV1Schema, SessionDraftReadResponseV1Schema, SessionDraftRouteErrorResponseV1Schema } from '@happier-dev/protocol/drafts/sessionDrafts';
 import { SESSION_DRAFT_V2_ROUTE_LIST, SESSION_DRAFT_V2_ROUTE_MUTATE, SESSION_DRAFT_V2_ROUTE_READ, SessionDraftListRequestV2Schema, SessionDraftListResponseV2Schema, SessionDraftMutateRequestV2Schema, SessionDraftMutateResponseV2Schema, SessionDraftReadRequestV2Schema, SessionDraftReadResponseV2Schema, SessionDraftEpochUnavailableResponseV2Schema } from '@happier-dev/protocol/drafts/sessionDraftsV2';
 
+import { PresentUserRequiredResponseSchema, requireNonMachinePresentUserSignIn } from "@/app/api/utils/requirePresentUser";
+import { createServerFeatureGatedRouteApp, createServerFeatureGatePreHandler } from "@/app/features/catalog/serverFeatureGate";
 import { type Fastify } from "@/app/api/types";
 
 import { hasSessionBoundDraft, listSessionDrafts, mutateSessionDraft, readSessionDraft } from "./sessionDraftService";
@@ -44,7 +46,10 @@ function mutationFailure(result: MutationFailureResult): MutationFailure {
  * through a V1 response.
  */
 export function registerSessionDraftRoutes(app: Fastify): void {
-    app.get(SESSION_DRAFT_PRESENCE_ROUTE, {
+    const drafts = createServerFeatureGatedRouteApp(app, "sessions.drafts");
+    const requireDraftSync = createServerFeatureGatePreHandler("sessions.drafts");
+
+    drafts.get(SESSION_DRAFT_PRESENCE_ROUTE, {
         preHandler: app.authenticate,
         schema: {
             params: z.object({ sessionId: z.string() }),
@@ -60,7 +65,7 @@ export function registerSessionDraftRoutes(app: Fastify): void {
         return reply.send({ present });
     });
 
-    app.post(SESSION_DRAFT_ROUTE_READ, {
+    drafts.post(SESSION_DRAFT_ROUTE_READ, {
         preHandler: app.authenticate,
         schema: {
             body: SessionDraftReadRequestV1Schema,
@@ -72,7 +77,7 @@ export function registerSessionDraftRoutes(app: Fastify): void {
         return reply.send(SessionDraftReadResponseV1Schema.parse(result));
     });
 
-    app.post(SESSION_DRAFT_ROUTE_LIST, {
+    drafts.post(SESSION_DRAFT_ROUTE_LIST, {
         preHandler: app.authenticate,
         schema: {
             body: SessionDraftListRequestV1Schema,
@@ -85,7 +90,7 @@ export function registerSessionDraftRoutes(app: Fastify): void {
         authentication: readSessionAccessAuthenticationFromRequest(request),
     }))));
 
-    app.post(SESSION_DRAFT_ROUTE_MUTATE, {
+    drafts.post(SESSION_DRAFT_ROUTE_MUTATE, {
         preHandler: app.authenticate,
         schema: {
             body: SessionDraftMutateRequestV1Schema,
@@ -109,7 +114,7 @@ export function registerSessionDraftRoutes(app: Fastify): void {
         return reply.send(SessionDraftMutateResponseV1Schema.parse(result));
     });
 
-    app.post(SESSION_DRAFT_V2_ROUTE_READ, {
+    drafts.post(SESSION_DRAFT_V2_ROUTE_READ, {
         preHandler: app.authenticate,
         schema: {
             body: SessionDraftReadRequestV2Schema,
@@ -122,11 +127,20 @@ export function registerSessionDraftRoutes(app: Fastify): void {
     });
 
     app.post(SESSION_DRAFT_V2_ROUTE_LIST, {
-        preHandler: app.authenticate,
         schema: {
             body: SessionDraftListRequestV2Schema,
-            response: { 200: SessionDraftListResponseV2Schema },
+            response: { 200: SessionDraftListResponseV2Schema, 403: PresentUserRequiredResponseSchema },
         },
+        preHandler: [app.authenticate, async (request, reply) => {
+            const kinds = request.body.addressKinds;
+            // Account mode conversion needs its retained drafts even when synchronization is off.
+            // Admit only the Account-owned selector under the same sign-in rule as migration.
+            if (kinds?.length === ACCOUNT_OWNED_DRAFT_ADDRESS_KINDS_V2.length
+                && ACCOUNT_OWNED_DRAFT_ADDRESS_KINDS_V2.every(kind => kinds.includes(kind))) {
+                return requireNonMachinePresentUserSignIn(request, reply);
+            }
+            return requireDraftSync(request, reply);
+        }],
     }, async (request, reply) => reply.send(await listSessionDrafts({
         accountId: request.userId,
         ...request.body,
@@ -134,7 +148,7 @@ export function registerSessionDraftRoutes(app: Fastify): void {
         authentication: readSessionAccessAuthenticationFromRequest(request),
     })));
 
-    app.post(SESSION_DRAFT_V2_ROUTE_MUTATE, {
+    drafts.post(SESSION_DRAFT_V2_ROUTE_MUTATE, {
         preHandler: app.authenticate,
         schema: {
             body: SessionDraftMutateRequestV2Schema,

@@ -49,7 +49,7 @@ import { fetchReviewCommentAccountEncryptionMigrationInventory } from '@/sync/do
 import { fetchSessionOrganizationAccountEncryptionMigrationInventory } from '@/sync/ops/account/fetchSessionOrganizationAccountEncryptionMigrationInventory';
 import { accountEncryptionRestoreRequired, isAccountKeyRegistered, prepareAccountEncryptionMigrateToE2eeKey } from '@/sync/ops/account/prepareAccountEncryptionMigrateToE2eeKey';
 import { openAccountEncryptionFirstKeyExternalAuthUrl, requestAccountEncryptionFirstKeyPasswordProof, retryPendingAccountEncryptionFirstKeyExternalAuth, resumeAccountEncryptionFirstKeyExternalAuth, startAccountEncryptionFirstKeyExternalAuth, shouldRetainAccountEncryptionMigrationArtifactUploads } from '@/sync/ops/account/accountEncryptionFirstKeyExternalAuth';
-import { ensureSessionDraftRepositoryHydrated, listNewSessionDraftEncryptionMigrationCandidates } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
+import { fetchAccountEncryptionSessionDraftMigrationCandidates } from './fetchAccountEncryptionSessionDraftMigrationCandidates';
 import { fetchAccountEncryptionWorkspaceExecutionConfigMigrationCandidates } from '@/sync/ops/account/fetchAccountEncryptionWorkspaceExecutionConfigMigrationCandidates';
 import { fetchAccountEncryptionProjectTrustMigrationCandidates } from '@/sync/ops/account/fetchAccountEncryptionProjectTrustMigrationCandidates';
 import { runAccountEncryptionModeMigration } from '@/sync/ops/account/runAccountEncryptionModeMigration';
@@ -158,7 +158,7 @@ export async function convertAccountEncryptionMode(params: Readonly<{
     settingsScope: AccountSettingsScope;
     accountEncryptionMode: 'plain' | 'e2ee';
     toMode: 'plain' | 'e2ee';
-    admitSettings: () => Promise<Readonly<{ sessionDraftSyncEnabled: boolean }>>;
+    admitSettings: () => Promise<void>;
     persistCredentials: AuthContextType['loginWithCredentials'];
     signal?: AbortSignal;
 }>): Promise<Readonly<z.infer<typeof AccountEncryptionModeConversionResultSchema>> | 'interaction_opened' | null> {
@@ -250,7 +250,7 @@ export async function convertAccountEncryptionMode(params: Readonly<{
         });
         requireCurrentScope();
         if (sourceStorage.mode === 'e2ee' && !sourceStorage.material.contentRoot) throw new AccountScopedContentRootRequiredError();
-        const { sessionDraftSyncEnabled } = await params.admitSettings();
+        await params.admitSettings();
         requireCurrentScope();
         const connectedServiceProfiles = profile.connectedServicesV2.flatMap((svc) =>
             svc.profiles.map((p) => ({
@@ -548,26 +548,14 @@ export async function convertAccountEncryptionMode(params: Readonly<{
                     ?? null,
                 scope: capturedRequest,
             });
-        const sessionDraftScope = sessionDraftSyncEnabled
-            ? settingsScope
-            : null;
-        // The Home may hold newer revisions, for instance right after this device's last change.
-        if (sessionDraftScope) {
-            await ensureSessionDraftRepositoryHydrated(sessionDraftScope, { addressKind: 'newSession', isCurrent: capturedRequest.isCurrent });
-            requireCurrentScope();
-        }
-        const sessionDrafts = sessionDraftScope
-            ? listNewSessionDraftEncryptionMigrationCandidates(
-                sessionDraftScope,
-            )
-            : [];
-        const [authoringMemory, sessionFollowRules, projectRows, workspaceExecutionConfig] = await Promise.all([
+        const [authoringMemory, sessionFollowRules, projectRows, workspaceExecutionConfig, sessionDrafts] = await Promise.all([
             fetchAccountEncryptionAuthoringMemoryMigrationCandidates({ storage: sourceStorage, request: homeRequest }),
             fetchAccountEncryptionSessionFollowRulesMigrationCandidates({
                 storage: sourceStorage, request: homeRequest, assertCurrent: requireCurrentScope,
             }),
             fetchAccountEncryptionProjectRowsMigrationCandidates({ storage: sourceStorage, request: homeRequest }),
             fetchAccountEncryptionWorkspaceExecutionConfigMigrationCandidates({ storage: sourceStorage, request: homeRequest }),
+            fetchAccountEncryptionSessionDraftMigrationCandidates({ storage: sourceStorage, request: homeRequest, assertCurrent: requireCurrentScope }),
         ]);
         const profileRows = await readProfileCatalog(capturedRequest.scope);
         const promptLibraryProjection = await readPromptLibraryCatalogProjection(capturedRequest.scope);
