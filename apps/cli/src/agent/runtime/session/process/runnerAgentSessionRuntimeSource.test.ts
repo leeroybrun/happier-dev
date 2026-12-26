@@ -1104,11 +1104,12 @@ describe('runner Agent session runtime source', () => {
             await end('owner-again');
             // A message sent meanwhile isn't let in yet, so the running turn gets no name from it.
             await byItself('last');
-            await expect(ask('meanwhile', 'owner', 6)).rejects.toThrow();
+            const meanwhile = ask('meanwhile', 'owner', 6).then(() => 'sent', () => 'refused');
             await vi.waitFor(() => expect(author()).toMatchObject(starter === 'owner' ? own : refused));
             // The Agent's process is gone, and with it the end of that turn: the next message brings its sender's own name.
             emit({ kind: 'runtime-ended', cause: 'processExited', retryable: true });
             await vi.waitFor(() => expect(events).toContain('runtime-ended:'));
+            await expect(meanwhile).resolves.toBe('refused');
             const next = (accountId: string) => source.authorizeNewTurn({ ...witness, inputId: `next-${accountId}`, turnId: `next-${accountId}`,
                 actionRequestAttributionV1: { requestRef: 'next', requester: { serverId: 'home', accountId }, persona: { serverId: 'home', sessionId: 'session-1' }, origin: null } },
             { signal: new AbortController().signal });

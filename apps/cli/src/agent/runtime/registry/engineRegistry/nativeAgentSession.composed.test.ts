@@ -12396,9 +12396,6 @@ describe('native Agent session host adapter', () => {
         let authorizationStarted!: () => void;
         const awaitingAuthorization = new Promise<void>(resolve => { authorizationStarted = resolve; });
         const send = vi.fn<AgentSessionRuntime['send']>(async request => {
-            if (request.delivery.turnId === 'competing') {
-                return { status: 'unavailable', diagnostic: { code: 'provider_turn_already_active', severity: 'warning' }, retryable: true };
-            }
             emit({ kind: 'input-accepted', inputIds: request.inputIds, delivery: request.delivery });
             emit({ kind: 'turn-start', turnId: request.delivery.turnId, startedBy: 'host' });
             return { status: 'admitted' };
@@ -12437,7 +12434,6 @@ describe('native Agent session host adapter', () => {
                 localId: 'input-competing', turnId: 'competing', userMessageSeq: 20,
                 causalPermissionAuthority: { kind: 'admittedSessionInputV1', admittedPermissionCeiling: 'yolo' },
             });
-            const rejected = expect(sending).rejects.toThrow();
             await awaitingAuthorization;
             emit({ kind: 'provider-continuation-registered', continuationId: 'task', parentTurnId: 'original', parentToolCallId: 'background' });
             emit({ kind: 'turn-start', turnId: 'continued', startedBy: 'provider', causedByTurnId: 'original', continuationId: 'task' });
@@ -12450,16 +12446,17 @@ describe('native Agent session host adapter', () => {
             // The limits on reading this Discussion hang on the question that asked for the work.
             expect(continuationWitness).not.toHaveProperty('sourceInputId');
             releaseAuthorization();
-            await rejected;
+            await new Promise<void>(resolve => setImmediate(resolve));
             expect(readWitness()).toBe(continuationWitness);
             expect(send).toHaveBeenCalledTimes(1);
-            expect(outcomes).toContainEqual(expect.objectContaining({
-                type: 'input-rejected', localId: 'input-competing', retryable: true,
-            }));
+            expect(outcomes).not.toContainEqual(expect.objectContaining({ localId: 'input-competing' }));
             emit({ kind: 'turn-complete', turnId: 'continued' });
-            await runtime.sendTurnPrompt('after continuation', { localId: 'input-after', turnId: 'after' });
+            await sending;
             expect(send).toHaveBeenCalledTimes(2);
-            expect(readWitness()).toMatchObject({ inputId: 'input-after', turnId: 'after' });
+            expect(readWitness()).toMatchObject({
+                inputId: 'input-competing', turnId: 'competing',
+                causalPermissionAuthority: { kind: 'admittedSessionInputV1', admittedPermissionCeiling: 'yolo' },
+            });
         } finally {
             releaseAuthorization();
             await runtime.resetOrDisposeRuntime('session_closed');

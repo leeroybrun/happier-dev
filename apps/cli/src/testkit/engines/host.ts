@@ -269,7 +269,12 @@ const MCP_TOOLS: McpToolPolicyContext = {
 };
 
 /** The ordinary Session path: authored declaration, real plugin runtime, the host's Session owner, message queue and turn loop. Without a text it only opens, as for a turn that goes on. */
-export async function openSession(engine: SimulatedEngine, text: string | null, stored?: Metadata): Promise<EngineConversation & {
+export async function openSession(
+  engine: SimulatedEngine,
+  text: string | null,
+  stored?: Metadata,
+  authorizeNewTurn?: Parameters<typeof createNativeAgentRuntimeSessionPlanFixture>[0]['authorizeNewTurn'],
+): Promise<EngineConversation & {
   readMetadata(): Metadata | null;
   readRefusals(): readonly string[];
   readOutcomes(): readonly Awaited<ReturnType<EngineConversation['outcome']>>[];
@@ -332,6 +337,7 @@ export async function openSession(engine: SimulatedEngine, text: string | null, 
     ...(configured ? { sessionCapabilities: configured.sessionCapabilities, sessionProjection: configured.sessionProjection,
       resolveAcpHostLaunch: configured.resolveHostLaunch, acpRuntimeDefinition: configured.runtimeDefinition } : {}),
     runtime: engine.runtime, agent, backend, lease: { ...createLease(agent.id), pluginId },
+    authorizeNewTurn,
     createInvocationServices: services(engine), createSessionHostServiceOwners: () => ({ ...createSessionHostServiceOwners(), ...engine.sessionOwners }),
     sessionInput: buildPluginSessionBindingInput({
       credentials, directory: engine.cwd,

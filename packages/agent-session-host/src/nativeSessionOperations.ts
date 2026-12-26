@@ -2142,20 +2142,43 @@ export function createNativeAgentSessionOperations(params: Readonly<{
                             }
                         }
                     }
-                    // A provider continuation can start while host authorization awaits.
-                    // Keep its admitted witness intact and leave this input retryable.
-                    if (invariant.read().activeTurnId !== null) {
-                        emitDeliveryOutcome({
-                            type: 'input-rejected',
-                            localInputId: correlation.inputId,
-                            userMessageSeq: correlation.userMessageSeq,
-                            ...(correlation.userMessageSeqs
-                                ? { userMessageSeqs: correlation.userMessageSeqs }
-                                : {}),
-                            diagnostic: { code: 'agent_runtime_turn_already_active', severity: 'warning' },
-                            retryable: true,
+                    const signal = admissionAbortController.signal;
+                    for (;;) {
+                        signal.throwIfAborted();
+                        const activeTurnId = invariant.read().activeTurnId;
+                        // Recovery continues the same dispatched input. A second
+                        // input can be refused while the first one still owns the turn.
+                        if (activeTurnId !== null && activeTurnId === turnCompletion?.dispatchedInput?.turnId) {
+                            emitDeliveryOutcome({
+                                type: 'input-rejected',
+                                localInputId: correlation.inputId,
+                                userMessageSeq: correlation.userMessageSeq,
+                                ...(correlation.userMessageSeqs
+                                    ? { userMessageSeqs: correlation.userMessageSeqs }
+                                    : {}),
+                                diagnostic: { code: 'agent_runtime_turn_already_active', severity: 'warning' },
+                                retryable: true,
+                            });
+                            throw new Error('Native Agent runtime already has an active turn');
+                        }
+                        // A report may start during admission. Wait for its
+                        // terminal and any terminal publication already underway.
+                        if (activeTurnId === null
+                            && (!turnCompletion || turnCompletion.settled || turnCompletion.observedTurnIds.size === 0)) break;
+                        const completion = ensureTurnCompletion();
+                        await new Promise<void>((resolve, reject) => {
+                            const onAbort = () => {
+                                completion.waiters.delete(waiter);
+                                reject(signal.reason);
+                            };
+                            const finish = () => {
+                                signal.removeEventListener('abort', onAbort);
+                                resolve();
+                            };
+                            const waiter = { resolve: finish, reject: finish, cancelDeadline: null };
+                            completion.waiters.add(waiter);
+                            signal.addEventListener('abort', onAbort, { once: true });
                         });
-                        throw new Error('Native Agent runtime already has an active turn');
                     }
                 } catch (error) {
                     const resetBeforeEffect = host.isStaleTeamEndpointAdmissionRefusal?.(error);
@@ -2572,9 +2595,30 @@ export function createNativeAgentSessionOperations(params: Readonly<{
         async cancelTurn(reason = 'user') {
             if (disposeStarted || invariant.read().runtimeEnded) return;
             ensureSubscription();
+            const withdrawUnreadInput = (input: NativeInputCorrelation) => {
+                inputCorrelations.delete(input.inputId);
+                input.admissionAbortController?.abort(
+                    new DOMException('Native Agent input stopped before dispatch', 'AbortError'),
+                );
+                emitDeliveryOutcome({
+                    type: 'input-rejected',
+                    localInputId: input.inputId,
+                    userMessageSeq: input.userMessageSeq,
+                    ...(input.userMessageSeqs ? { userMessageSeqs: input.userMessageSeqs } : {}),
+                    diagnostic: { code: INPUT_STOPPED_BEFORE_READ, severity: 'warning' },
+                    retryable: false,
+                });
+            };
             const startedTurnId = invariant.read().activeTurnId;
             const turnId = startedTurnId ?? readPendingNewTurnId();
-            if (reason === 'user') stopWaitingGoals();
+            if (reason === 'user') {
+                stopWaitingGoals();
+                const waiting = startedTurnId
+                    ? [...inputCorrelations.values()].find(correlation => isPendingNewTurn(correlation)
+                        && correlation.turnId !== startedTurnId && correlation.admissionAbortController)
+                    : undefined;
+                if (waiting) withdrawUnreadInput(waiting);
+            }
             if (turnCompletion) turnCompletion.cancelRequested ??= true;
             if (!turnId) {
                 compactionStop.abort();
@@ -2589,22 +2633,8 @@ export function createNativeAgentSessionOperations(params: Readonly<{
                     && correlation.turnId === turnId
                     && correlation.admissionAbortController
                 );
-            if (pendingAdmission?.admissionAbortController) {
-                inputCorrelations.delete(pendingAdmission.inputId);
-                pendingAdmission.admissionAbortController.abort(
-                    new DOMException(
-                        'Native Agent runtime delivery was cancelled before admission',
-                        'AbortError',
-                    ),
-                );
-                emitDeliveryOutcome({
-                    type: 'input-rejected',
-                    localInputId: pendingAdmission.inputId,
-                    userMessageSeq: pendingAdmission.userMessageSeq,
-                    ...(pendingAdmission.userMessageSeqs ? { userMessageSeqs: pendingAdmission.userMessageSeqs } : {}),
-                    diagnostic: { code: INPUT_STOPPED_BEFORE_READ, severity: 'warning' },
-                    retryable: false,
-                });
+            if (pendingAdmission) {
+                withdrawUnreadInput(pendingAdmission);
                 settleUnstartedTurn();
                 return;
             }
