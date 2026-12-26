@@ -12,12 +12,13 @@ export async function enqueueSessionOpenRequest(params: Readonly<{
   token: string;
   sessionId: string;
   localId: string;
+  executionAuthority: NonNullable<Parameters<typeof enqueuePendingQueueV2MessageViaHttp>[0]['executionAuthority']>;
   signal?: AbortSignal;
 }>): Promise<void> {
-  const { crypto, token, sessionId, localId, signal } = params;
+  const { crypto, token, sessionId, localId, executionAuthority, signal } = params;
   // The same request sent twice carries the same bytes, so the Home recognizes it.
   const content = sealSessionStoredContent({ ...crypto, payload: SESSION_OPEN_REQUEST_V1, idempotencyKey: `session-input:v1:${sessionId}:${localId}` });
-  await enqueuePendingQueueV2MessageViaHttp({ token, sessionId, ...(signal ? { signal } : {}),
+  await enqueuePendingQueueV2MessageViaHttp({ token, sessionId, executionAuthority, ...(signal ? { signal } : {}),
     body: { localId, ...(content.t === 'encrypted' ? { ciphertext: content.c } : { content }), messageRole: 'user',
       requestedAction: { v: 1, kind: 'enqueue' }, resumeWhenAvailable: true } });
 }

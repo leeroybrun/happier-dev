@@ -314,7 +314,8 @@ export function createCliSessionActionTransport(
     }
     if (preparation !== 'pending-activation' && !isActionRefusedWithoutRequesterSignInV1(preparation)) return resumed;
     const request = { token: params.credentials.token, sessionId, localId: requestId, ...signal };
-    await enqueueSessionOpenRequest({ crypto: input.transport, ...request });
+    await enqueueSessionOpenRequest({ crypto: input.transport, ...request,
+      executionAuthority: intent === 'person' ? 'present_user' : 'account_automation' });
     return input.waitForReady ? await waitForRequestedSessionStart({ ...request, machineId, describeOffline }) : { ok: true };
   };
 

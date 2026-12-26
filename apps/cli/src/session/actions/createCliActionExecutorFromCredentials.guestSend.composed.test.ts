@@ -192,6 +192,7 @@ it.each(['plain', 'e2ee'] as const)(
         expect.objectContaining({ localId: 'next-input', opened: expect.objectContaining({ role: 'user' }) }),
         expect.objectContaining({ localId: 'resume-request', resumeWhenAvailable: true, opened: SESSION_OPEN_REQUEST_V1 }),
       ]);
+      expect.soft(waiting.map(entry => Reflect.get(Object(entry), 'automatedInput')), restarted).toEqual([undefined, undefined]);
 
       // With that computer off the message waits too, whether or not it would start with their sign-in, and its sender hears why.
       machineOff = true;
@@ -233,6 +234,8 @@ it.each(['plain', 'e2ee'] as const)(
         const facts = `${name}: ${JSON.stringify({ answer, routed, unexpected })}`;
         expect.soft(waiting.map(readEntry), facts).toEqual([
           expect.objectContaining({ resumeWhenAvailable: true, opened: SESSION_OPEN_REQUEST_V1 })]);
+        expect.soft(waiting.map(entry => Reflect.get(Object(entry), 'automatedInput')), facts)
+          .toEqual([context.authority === 'account_automation' ? true : undefined]);
         const asked = `${sessionId}:${actionId.startsWith('subagents.') ? 'execution.run.start' : actionId}`;
         expect.soft(routed.filter(call => call.method === asked), facts).toEqual([{ method: asked, hostUp: true }]);
       }
@@ -251,6 +254,7 @@ it.each(['plain', 'e2ee'] as const)(
       const rewound = await executor.execute('session.rollback', { sessionId, target: { type: 'before_user_message', userMessageSeq: 1 } }, person);
       expect.soft(waiting.map(readEntry), JSON.stringify(rewound)).toEqual([
         expect.objectContaining({ resumeWhenAvailable: true, opened: SESSION_OPEN_REQUEST_V1 })]);
+      expect.soft(waiting.map(entry => Reflect.get(Object(entry), 'automatedInput'))).toEqual([true]);
       expect.soft(routed.filter(call => call.method === `${sessionId}:session.rollback`), JSON.stringify(rewound)).toEqual([
         { method: `${sessionId}:session.rollback`, hostUp: true }]);
       // A refused start says so, and nothing is asked of a Session that isn't there.
