@@ -25,14 +25,14 @@ pub(super) enum PolicyFileObservation {
 #[cfg(target_os = "macos")]
 fn read_managed_policy_at(path: &Path) -> Option<ManagedPolicyObservation> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     let raw = match std::fs::read(path) {
         Ok(raw) => raw,
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return None,
         Err(_) => return invalid_managed_policy("file_unreadable"),
     };
-    let Ok(mut child) = Command::new("/usr/bin/plutil")
+    let Ok(mut child) = crate::background_command::background_command("/usr/bin/plutil")
         .args(["-convert", "json", "-o", "-", "--", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

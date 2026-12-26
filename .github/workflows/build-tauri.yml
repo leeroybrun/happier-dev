@@ -510,6 +510,15 @@ jobs:
         if: runner.os == 'Linux'
         uses: ./.github/actions/install-tauri-linux-dependencies
 
+      - name: Test native desktop contracts
+        if: hashFiles('apps/ui/src-tauri/tests/build_support_test.rs') != ''
+        env:
+          HAPPIER_SKIP_HSETUP_SIDECAR_BUILD: "1"
+        run: >-
+          cargo test --locked --manifest-path apps/ui/src-tauri/Cargo.toml
+          --test background_command_test --test build_support_test
+          --test capture_permissions_test --test desktop_uninstall_test
+
       - name: Build desktop candidate binary
         env:
           CI: "true"
