@@ -16,6 +16,7 @@ import { createActivityLog } from '@/daemon/guard/activityLog';
 import { createTrashStore, resolveTrashOsUserId } from '@/storage/trash/trashStore';
 import { createStorageScanIndex } from '@/storage/scan/scanIndex';
 import { startNativeDiskScan } from '@/storage/measure/nativeDiskMeasure';
+import { createScmBackendRegistry } from '@/scm/registry';
 
 afterEach(() => vi.restoreAllMocks());
 describe('CLI storage Action transport', () => {
@@ -87,7 +88,7 @@ describe('CLI storage Action transport', () => {
         } finally { seed.close(); }
         const routes = createDaemonStorageRoutes({ target: () => identity, readOwnSessionIds: () => new Set(),
             deps: () => ({ machineId: identity.machineId, activityLog, resourcesPolicy: policy, readPolicy,
-                catalog,
+                catalog, scmRegistry: createScmBackendRegistry([]),
                 readVolumes: () => volumes }) });
         const rpc = new RpcHandlerManager({ scopePrefix: identity.machineId, localMachineId: identity.machineId,
             encryptionMode: 'plain', logger: () => {}, authorizeRequest: request => authorizeMachineRpcRequest(request, {
@@ -112,12 +113,9 @@ describe('CLI storage Action transport', () => {
         try {
             // O-MACH 2026-11-06: unreadable roots leave readable totals available;
             // a category-only issue records why those totals are a lower bound.
-            // The first read answers at once while the figures are still being measured.
-            const result = await vi.waitFor(async () => {
-                const read = await executor.execute('machines.storage.summary.get', { machineId: identity.machineId }, context);
-                if (read.ok) expect(HappierStorageSummaryV1Schema.parse(read.result).measurement?.status).not.toBe('measuring');
-                return read;
-            }, { timeout: 10_000 });
+            const measurement = await executor.execute('machines.storage.size.refresh', { machineId: identity.machineId }, context);
+            expect(measurement).toMatchObject({ ok: true });
+            const result = await executor.execute('machines.storage.summary.get', { machineId: identity.machineId }, context);
             const issue = { categoryId: 'trash', reason: 'permission_denied', remedy: 'grant_admin_access_or_run_as_machine_owner' };
             expect(result, JSON.stringify(result)).toMatchObject({ ok: true, result: { incomplete: [issue] } });
             expect(reply).toMatchObject({ incomplete: [issue] });

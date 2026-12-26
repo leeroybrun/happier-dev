@@ -13,6 +13,7 @@ import { API_TOKEN_FULL_GRANT_V1, getActionSpec, ProjectWorkerActionInputSchemas
   encodePlainArtifactStoredContent, decodePlainArtifactStoredContent, FeaturesResponseSchema } from '@happier-dev/protocol';
 import { SessionModelSelectionV1Schema } from '@happier-dev/protocol/providers/selection/v1';
 import { decodeBase64, decrypt, encodeBase64, encrypt, getRandomBytes } from '@/api/encryption';
+import { createScmBackendRegistry } from '@/scm/registry';
 import { createOtherComputerSignInToken } from '@/testkit/http/otherComputerSignIn';
 import { createApiSessionSocketStub, createSocketIoManagerStub } from '@/testkit/backends/apiSessionSocketHarness';
 
@@ -264,6 +265,7 @@ describe('callMachineRpc', () => {
         resourcesPolicy: await createStoragePolicyFixture(), serverId: identity.serverId, machineId: identity.machineId, custodianAccountId: identity.custodianAccountId, activityLog, homeDir: scratch,
         attributionFor: accountId => ({ serverId: identity.serverId, accountId, machineId: identity.machineId,
           installationId: identity.installationId }),
+        scmRegistry: createScmBackendRegistry([]),
         readStorageProtectionFacts: async () => {
           return {};
         },
@@ -288,11 +290,16 @@ describe('callMachineRpc', () => {
       const ingress = { machineAdmission: { actorAccountId: 'owner', custodianAccountId: 'owner', machineId: identity.machineId,
         installationId: identity.installationId, role: 'manage' as const, encryptionMode: 'plain' as const }, callerAuthority: 'account_automation' as const };
       const invoke = async (method: string, params: unknown) => receiver.handleRequest({ method: `${identity.machineId}:${method}`, params, ...ingress });
+      expect(await invoke(RPC_METHODS.DAEMON_STORAGE_SIZE_REFRESH, { machineId: identity.machineId }))
+        .toMatchObject({ measurement: { status: 'ready' } });
       const listed = MachineStorageCategoryListResultV1Schema.parse(await invoke(RPC_METHODS.DAEMON_STORAGE_CATEGORY_LIST,
         { machineId: identity.machineId, categoryId: 'logs' }));
-      const refs = listed.items.map(({ itemId, path }) => ({ itemId, path }));
-      const collected = MachineStoragePileResultV1Schema.parse(await invoke(RPC_METHODS.DAEMON_STORAGE_PILE_SET,
-        { machineId: identity.machineId, add: refs }));
+      const refs = listed.items.filter(({ path }) => path === chosenPath || path === retainedPath)
+        .map(({ itemId, path }) => ({ itemId, path }));
+      expect(refs).toHaveLength(2);
+      const pile = await invoke(RPC_METHODS.DAEMON_STORAGE_PILE_SET, { machineId: identity.machineId, add: refs });
+      expect(pile, JSON.stringify(pile)).toHaveProperty('items');
+      const collected = MachineStoragePileResultV1Schema.parse(pile);
       expect(collected.items.every(ref => ref.collectedBy.accountId === 'owner' && ref.collectedBy.kind === 'agent')).toBe(true);
       expect(await invoke(RPC_METHODS.DAEMON_STORAGE_SUMMARY_GET, { machineId: identity.machineId })).toMatchObject({ pile: { count: 2 } });
       const review = PileReviewV1Schema.parse(await invoke(RPC_METHODS.DAEMON_STORAGE_ITEMS_CHECK,
