@@ -18,6 +18,17 @@ vi.mock('react-native-unistyles', async () => (await import('@/dev/testkit/mocks
 vi.mock('@/text', async () => (await import('@/dev/testkit/mocks/text')).createTextModuleMock());
 vi.mock('expo-router', async () => (await import('@/dev/testkit/mocks/router')).createExpoRouterMock().module);
 
+vi.mock('react-native-reanimated', async () => (await import('@/dev/testkit/mocks/reanimated')).createReanimatedWebHostsMock());
+vi.mock('@/utils/web/radixCjs', async () => (await import('@/dev/testkit/mocks/radixCjs')).createRadixCjsRealModule());
+vi.mock('@/utils/web/reactDomCjs', async () => {
+    const dom = await import('react-dom');
+    return { requireReactDOM: () => dom };
+});
+vi.mock('react-native-keyboard-controller', () => ({
+    KeyboardAvoidingView: (props: React.PropsWithChildren<Record<string, unknown>>) => React.createElement('div', props),
+}));
+
+
 it('offers a named focusable source entry without stealing RNW primary or secondary activation', async () => {
     const runtime = createEntityDragDropRuntime();
     const client = { artifactId: 'ui', exportName: 'activate' };
@@ -112,4 +123,81 @@ it('offers a named focusable source entry without stealing RNW primary or second
         await key(row, 'Escape');
         expect(runtime.getSnapshot().phase).toBe('idle');
     } finally { await act(async () => root.unmount()); binding.dispose(); container.remove(); }
+});
+
+it('applies the selected Task order when choosing a move from its grip', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+        media,
+        matches: media === '(pointer: coarse)' || media === '(hover: none)',
+        addEventListener() {},
+        removeEventListener() {},
+    }));
+    const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(100, 100, 200, 40),
+    );
+    const runtime = createEntityDragDropRuntime();
+    const client = { artifactId: 'ui', exportName: 'activate' };
+    const scope = { serverId: 'home', accountId: 'account' };
+    const input = {
+        scope,
+        sourceId: 'task-05',
+        position: { anchorId: 'task-03', placement: 'before' },
+    };
+    const source = {
+        descriptor: { id: 'task', title: 'Task', client, platforms: ['web' as const], referenceSchema: { type: 'object' as const } },
+        describe: () => ({ title: '05 Document local checks' }),
+        isCurrent: () => true,
+    };
+    const target = {
+        descriptor: {
+            id: 'order',
+            title: 'Task order',
+            client,
+            platforms: ['web' as const],
+            acceptedKinds: ['plugin:happier.triage/task' as const],
+            actions: [{ kind: 'host' as const, actionId: 'tasks.internal.reorder' as const }],
+        },
+        resolve: () => ({
+            status: 'allowed' as const,
+            effect: { actionId: 'tasks.internal.reorder', input, preview: { verb: 'Move before', target: '03 Run project checks' } },
+        }),
+        isCurrent: () => true,
+    };
+    const executeAction = vi.fn(async () => ({ status: 'applied' as const }));
+    const binding = createPluginEntityDragDropBinding({
+        runtime, pluginId: 'happier.triage', mountKey: 'task-board', scope,
+        readSource: () => source, readTarget: () => target, isCurrent: () => true, executeAction,
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const context = createSurfaceContext();
+    const findMove = () => Array.from(document.querySelectorAll<HTMLElement>('button, [role="button"], [role="menuitem"]'))
+        .find(node => node.textContent?.trim() === 'Move before');
+    try {
+        await act(async () => root.render(
+            <PluginUiProvider hostApi={createHostApiStub(context)} context={context}>
+                <PluginEntityDragSourceView binding={binding} sourceId="task" reference={{ id: 'task-05' }} testID="source" organizing>
+                    <Text>05 Document local checks</Text>
+                </PluginEntityDragSourceView>
+                <PluginEntityDropTargetView binding={binding} targetId="order">
+                    <Text>03 Run project checks</Text>
+                </PluginEntityDropTargetView>
+            </PluginUiProvider>,
+        ));
+        const grip = container.querySelector<HTMLElement>('[data-testid="source"] [aria-haspopup="menu"]');
+        expect(grip).not.toBeNull();
+        await act(async () => grip!.click());
+        await vi.waitFor(() => expect(findMove()).toBeDefined());
+        await act(async () => findMove()!.click());
+
+        await vi.waitFor(() => expect(executeAction).toHaveBeenCalledExactlyOnceWith('tasks.internal.reorder', input, undefined));
+        expect(grip!.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+        await act(async () => root.unmount());
+        binding.dispose();
+        container.remove();
+        measure.mockRestore();
+        vi.unstubAllGlobals();
+    }
 });

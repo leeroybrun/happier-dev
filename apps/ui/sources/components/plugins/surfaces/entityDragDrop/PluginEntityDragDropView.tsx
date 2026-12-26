@@ -194,7 +194,7 @@ export function PluginEntityDragSourceView(props: DragSourceProps & Readonly<{ b
                 prepareSource: () => mounted.current ? { sourceId: mounted.current.id, dispose: () => {} } : null }); } }],
     }), [enabled, mentionLabel, moveLabel, runtime]);
     const grip = gripEnabled ? <EntityDragGripChooser
-        open={chooserOpen} onOpenChange={setChooserOpen} sections={sections}
+        open={chooserOpen} onOpenChange={setChooserOpen} sections={sections} closeOnSelect={false}
         onSelect={key => { void chooser.select(destinations[Number(key)]); }}
         trigger={({ toggle }) => <GestureDetector gesture={gesture}><EntityDragGripTrigger onPress={toggle} accessibilityLabel={label}
             active={state.active} density="touch" expanded={chooserOpen} tabIndex={props.tabIndex} /></GestureDetector>} /> : null;
