@@ -273,6 +273,16 @@ describe('formatTriggerSetSummary', () => {
     });
     it('is Manual with no trigger, the one summary with one, and "{first} · {n} more" with several', () => {
         expect(formatTriggerSetSummary([])).toBe('workflows.triggers.summary.manual');
+        // Switched on past its time, a one-time start never runs: the row must not read as if it were waiting.
+        const once = (scheduledAt: number, nextRunAt: number | null) => ({ kind: 'schedule' as const, enabled: true,
+            schedule: { kind: 'once' as const, scheduledAt }, remainingOccurrences: 1, nextRunAt });
+        const past = Date.now() - 60_000;
+        const later = Date.now() + 3_600_000;
+        expect(formatTriggerSetSummary([once(past, null)]))
+            .toBe(`${formatTriggerSummary(once(past, null))} · workflows.triggers.once.noMoreOccurrences`);
+        for (const waiting of [once(past, past), once(later, later), once(later, null)]) {
+            expect(formatTriggerSetSummary([waiting])).toBe(formatTriggerSummary(waiting));
+        }
         const first = `workflows.triggers.summary.everyDayAt(time=${formatClockTime({ hour: 2, minute: 0 })})`;
         expect(formatTriggerSetSummary([cron('0 2 * * *')])).toBe(first);
         expect(formatTriggerSetSummary([cron('0 2 * * *'), interval(3_600_000)]))

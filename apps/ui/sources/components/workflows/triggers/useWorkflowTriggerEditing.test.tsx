@@ -783,6 +783,19 @@ describe('workflow trigger editing lifetime', () => {
         await act(async () => expect(await hook.getCurrent().save(definitionId, () => true)).toBe('saved'));
         expect(writes).toHaveLength(1);
     });
+    it('lets a one-time start switched on elsewhere past its time stand, and asks for a new time only when it is changed here', async () => {
+        const scheduledAt = Date.now() - 60_000;
+        seed(WorkflowTriggerSetV1Schema.parse({ ...set, triggers: [{ ...set.triggers[0], schedule: { kind: 'once', scheduledAt },
+            nextRunAt: null, remainingOccurrences: 1 }] }));
+        const hook = await renderHook(() => useWorkflowTriggerEditing({ definitionId, definition, name: 'Workflow triggers', projectTarget }));
+        await waitForHomeGovernance(() => expect(hook.getCurrent().set?.triggers).toHaveLength(1));
+        expect(hook.getCurrent().hasExpiredOnceTime()).toBe(false);
+        await act(async () => hook.getCurrent().setDraft(editWorkflowTriggerDraft(hook.getCurrent().draft,
+            { kind: 'add', clientId: 'late', trigger: { kind: 'schedule', enabled: true, schedule: { kind: 'once', scheduledAt } } })));
+        expect(hook.getCurrent().hasExpiredOnceTime()).toBe(true);
+        await hook.unmount();
+    });
+
     it('does not reopen private trigger definitions for unrelated planned Home arrivals', async () => {
         seed(set);
         const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');

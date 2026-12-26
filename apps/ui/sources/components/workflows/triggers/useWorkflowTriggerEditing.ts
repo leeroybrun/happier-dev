@@ -243,7 +243,10 @@ export function useWorkflowTriggerEditing(params: Readonly<{
         const { set, draft } = stateRef.current;
         if (set?.enabled === false) return false;
         const now = Date.now();
-        return projectWorkflowTriggerRows(set, draft).some(({ enabled, trigger }) => {
+        return projectWorkflowTriggerRows(set, draft).some(row => {
+            const { enabled, trigger } = row;
+            // One saved this way elsewhere doesn't hold back other edits; its At field still asks for a new time.
+            if (row.kind === 'saved' && !row.changed) return false;
             if (trigger.kind !== 'schedule' || trigger.schedule.kind !== 'once'
                 || !requiresFutureRetainedOnceTime(enabled, 'nextRunAt' in trigger ? trigger.nextRunAt : null, isSpentOnceSchedule(trigger))) return false;
             const { once } = readScheduleWhen(trigger.schedule);

@@ -35,7 +35,7 @@ import { resolveActionTitle } from '@/text/actionTitles';
 import { lowerTriggerSentenceStart } from './lowerTriggerSentenceStart';
 import { readOfflineTriggerEventName } from './readOfflineTriggerEventName';
 import type { ScheduleHoldPresentation } from './scheduleHoldPresentation';
-import { formatCalendarDate, formatClockTime, formatMonthName, formatOnceScheduleInstant, parseCalendarSchedule, presentSpentOnceSchedule, type OnceScheduleSource } from './triggerSchedule';
+import { formatCalendarDate, formatClockTime, formatMonthName, formatOnceScheduleInstant, isExpiredOnceSchedule, parseCalendarSchedule, presentSpentOnceSchedule, type OnceScheduleSource } from './triggerSchedule';
 
 function scheduledRunTimeUnits(nextRunAt: number, nowMs: number) {
     const next = new Date(nextRunAt);
@@ -568,6 +568,7 @@ export function formatTriggerSetSummary(
         ? t('workflows.triggers.summary.schedule')
         : formatTriggerSummary(first, first.kind === 'action' && 'phase' in first && first.phase === 'before'
             ? { ...options, form: 'clause' } : options);
-    const summary = options?.offSaidElsewhere ? when : withTriggerState(when, first.enabled);
+    const summary = first.enabled !== false && isExpiredOnceSchedule(first) ? `${when} · ${t('workflows.triggers.once.noMoreOccurrences')}`
+        : options?.offSaidElsewhere ? when : withTriggerState(when, first.enabled);
     return more === 0 ? summary : t('workflows.triggers.summary.more', { first: summary, count: more });
 }

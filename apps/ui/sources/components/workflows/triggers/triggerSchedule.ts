@@ -23,6 +23,12 @@ export function requiresFutureRetainedOnceTime(enabled: boolean, nextRunAt: numb
     return enabled && nextRunAt == null && !spent;
 }
 
+/** Switched on after its time: the Home gave it no next start, so its occurrence never comes. */
+export function isExpiredOnceSchedule(trigger: OnceScheduleSource, nowMs = Date.now()): boolean {
+    return trigger.kind === 'schedule' && trigger.schedule?.kind === 'once' && trigger.nextRunAt === null
+        && !isSpentOnceSchedule(trigger) && trigger.schedule.scheduledAt !== undefined && trigger.schedule.scheduledAt <= nowMs;
+}
+
 /** A one-time instant in the viewer's clock: the year only when it isn't this year, and no zone. */
 export function formatOnceScheduleInstant(scheduledAt: number): string {
     return formatWithCachedDateTimeFormatter(scheduledAt, getPreferredLanguage(), {
