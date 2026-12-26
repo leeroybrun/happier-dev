@@ -1,5 +1,5 @@
 import type { VoiceMachineError, VoiceMachineErrorKind } from './voiceConversationRuntimeTypes';
-import { isHostedVoiceConversationStopCause } from '@happier-dev/protocol/voice/hostedVoice';
+import { HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE, isHostedVoiceConversationStopCause } from '@happier-dev/protocol/voice/hostedVoice';
 import { t } from '@/text';
 import { formatMoment } from '@/utils/datetime/formatMoment';
 import { readLegacyExecutionRunFailureMessage } from '@/components/sessions/presentation/sessionRuntimeIssuePresentation';
@@ -60,6 +60,7 @@ export const VOICE_MACHINE_ERROR_REASON_TRANSLATION_KEYS = {
     voice_audio_buffer_limit: 'settingsVoice.local.machineErrors.audio_buffer_limit',
     voice_provider_token_limit: 'session.usageLimitRecovery.banner.title',
     voice_provider_dollar_limit: 'session.usageLimitRecovery.banner.title',
+    [HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE]: 'errors.voiceServiceUnavailable',
     // The Home's speech service refused it: only whoever runs the Home can repair that.
     voice_tts_provider_payment_required: 'settingsVoice.local.machineErrors.hosted_out_of_credit',
     voice_tts_provider_unauthorized: 'voice.readiness.hosted_voice_unconfigured',

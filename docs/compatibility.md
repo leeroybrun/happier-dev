@@ -1293,6 +1293,12 @@ close. Readers still accept older leases that omit the cause or carry
 `voice_lease_expired`. The quota owner distinguishes spent Pack credit from an
 Account that has never had any minutes using the existing Pack ledger.
 
+A bridge that receives HTTP 401, 402 or 403 from its conversation model ends
+the call with `voice_llm_provider_unavailable` and logs the upstream status.
+Matching App and SDK builds recognize the terminal reason and the App announces
+that Voice is unavailable using device speech. Older clients treat the socket
+close as a generic transport failure. Older bridges still report a failed reply.
+
 Deploy matching Home and bridge builds after applying the three-dialect additive
 lease attestation migration. The bridge sends claim, heartbeat and close reports
 to Home. Home uses the current socket ID to admit one connection at a time and

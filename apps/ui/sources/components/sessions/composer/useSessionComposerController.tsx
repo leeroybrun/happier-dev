@@ -3448,7 +3448,11 @@ export function useSessionComposerController({
         });
         return next;
     }, [sessionId]);
+    const [voiceSendRefusal, setVoiceSendRefusal] = React.useState<{
+        address: typeof sessionComposerAddress; scopeKey: string; message: string;
+    } | null>(null);
     const setVisibleComposerDraftValue = React.useCallback((nextValueOrUpdater: React.SetStateAction<string>) => {
+        setVoiceSendRefusal(null);
         const pendingEdit = pendingMessageEditRef.current;
         if (!pendingEdit) {
             setComposerDraftValue(nextValueOrUpdater);
@@ -7340,6 +7344,13 @@ export function useSessionComposerController({
                     <RowStatusLine testID="session-model-ask-failure" tone="bad" text={currentModelAskFailure.message} />
                 </ComposerAuxiliaryFrame>
             ) : null}
+            {voiceSendRefusal?.address === sessionComposerAddress && voiceSendRefusal.scopeKey === sessionAccountScopeKey ? (
+                <ComposerAuxiliaryFrame>
+                    <View accessibilityLiveRegion="polite">
+                        <RowStatusLine testID="session-voice-send-refusal" tone="bad" text={voiceSendRefusal.message} />
+                    </View>
+                </ComposerAuxiliaryFrame>
+            ) : null}
             {temporaryComputerRecovery.status === 'failed' ? (
                 <ComposerAuxiliaryFrame>
                     <WarningActionBanner
@@ -9230,6 +9241,7 @@ export function useSessionComposerController({
                                     if (voiceDestination.kind === 'refused') {
                                         return presentRefusedArmedSend(voiceDestination);
                                     }
+                                    setVoiceSendRefusal(null);
                                     const voiceSend = await submitVoiceComposerText({
                                         conversationSessionId: sessionId,
                                         text: outbound.text,
@@ -9238,6 +9250,9 @@ export function useSessionComposerController({
                                         isCurrent: () => outboundAccountLifetime.isCurrent(),
                                     });
                                     if (voiceSend.status === 'rejected') {
+                                        if (voiceSend.message && composerPresentationMountedRef.current) {
+                                            setVoiceSendRefusal({ address: sessionComposerAddress, scopeKey: sessionAccountScopeKey, message: voiceSend.message });
+                                        }
                                         if (voiceSend.errorCode) {
                                             submissionResult = { ok: false, errorCode: voiceSend.errorCode, error: voiceSend.errorCode };
                                         }

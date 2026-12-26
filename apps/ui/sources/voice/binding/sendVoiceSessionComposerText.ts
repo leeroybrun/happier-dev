@@ -356,9 +356,16 @@ export async function sendVoiceSessionComposerText(params: Readonly<{
             native: transport?.nativeDestination ?? null,
             prepare: media => prepare(media ? { ...turn, media: { input: media, isCurrent } } : turn),
         });
-        if (prepared.status === 'refused') return { ok: false, reason: 'visual_turn_refused', errorCode: prepared.code };
         if (!ownsVisualTurn() || !ownsPendingHome()) return cancelled;
-        dispatch = prepared.result;
+        if (prepared.status === 'refused') {
+            // A live share can have no picture for this turn. An explicit picture still needs to be delivered.
+            if (params.visual || prepared.code !== 'observation_unavailable') {
+                return { ok: false, reason: 'visual_turn_refused', errorCode: prepared.code };
+            }
+            dispatch = prepare(turn);
+        } else {
+            dispatch = prepared.result;
+        }
     } else {
         dispatch = prepare(turn);
     }

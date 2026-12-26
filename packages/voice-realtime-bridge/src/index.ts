@@ -185,9 +185,9 @@ export function createVoiceRealtimeBridge(options: Omit<Providers, 'tts'> & Voic
         }
         socket.send(frame);
       };
-      const stop = (code: HostedVoiceConversationStopCause, endedAt: number, closeCode: number) => {
+      const stop = (code: HostedVoiceConversationStopCause, endedAt: number, closeCode: number, diagnostic?: { status: number }) => {
         if (finished) return;
-        console.warn('[voice-bridge] call ended:', code);
+        console.warn('[voice-bridge] call ended:', code, ...(diagnostic ? [diagnostic] : []));
         try {
           finish(endedAt);
         } finally {
@@ -226,8 +226,8 @@ export function createVoiceRealtimeBridge(options: Omit<Providers, 'tts'> & Voic
       const providers = { stt, llm, tts };
       dispose = openVoiceSession(socket, lease.sessionId, purpose, providers, limits, (type, fields) => {
         if (stillAdmitted()) sendFrame(type, fields);
-      }, code => {
-        if (stillAdmitted()) stop(code, Date.now(), 1008);
+      }, (code, diagnostic) => {
+        if (stillAdmitted()) stop(code, Date.now(), 1008, diagnostic);
       }, providerUsage, options.providerBudget, options.nativeGemini && {
         imageInput: options.nativeGemini.pricedMedia && claim.supportsImageInput === true,
         audioInput: options.nativeGemini.pricedMedia,

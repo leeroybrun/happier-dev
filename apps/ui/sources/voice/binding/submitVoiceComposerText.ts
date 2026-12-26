@@ -1,15 +1,15 @@
-import { Modal } from '@/modal';
 import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
 import { t } from '@/text';
 import { noteVoiceTurnTyped } from '@/components/voice/surface/voiceActivityFeedExpansionStore';
 import { getVoiceAdapterRegistry } from '@/voice/session/voiceAdapterRegistry';
 import { getVoiceSessionAttemptId } from '@/voice/session/voiceSessionStore';
+import { resolveVoiceMachineErrorTranslationKey } from '@/voice/runtime/machine/voiceMachineErrorCopy';
 
 import { sendVoiceSessionComposerText } from './sendVoiceSessionComposerText';
 
 export type VoiceComposerSubmission =
     | Readonly<{ status: 'accepted' }>
-    | Readonly<{ status: 'rejected'; errorCode?: string }>;
+    | Readonly<{ status: 'rejected'; errorCode?: string; message?: string }>;
 
 /**
  * One typed turn to a Voice conversation, from any composer: the conversation's own page and the
@@ -37,19 +37,15 @@ export async function submitVoiceComposerText(input: Readonly<{
     if (!input.isCurrent()) return { status: 'rejected' };
     if (!sent.ok) {
         if (sent.reason === 'visual_turn_refused') {
-            if (sent.errorCode !== 'tool_cancelled') {
-                Modal.alert(t('voicePresence.title'), t('common.unavailable'));
-            }
-            return { status: 'rejected', errorCode: sent.errorCode };
+            return { status: 'rejected', errorCode: sent.errorCode, ...(sent.errorCode === 'tool_cancelled' ? {}
+                : { message: t(resolveVoiceMachineErrorTranslationKey('provider_error', sent.errorCode)) }) };
         }
-        Modal.alert(t('common.error'), sent.reason === 'send_failed' && sent.message
-            ? sent.message : t('errors.voiceServiceUnavailable'));
-        return { status: 'rejected' };
+        return { status: 'rejected', message: sent.reason === 'send_failed' && sent.message
+            ? sent.message : t('errors.voiceServiceUnavailable') };
     }
     if (sent.disposition === 'pending') return { status: 'rejected' };
     if (sent.disposition === 'ambiguous') {
-        Modal.alert(t('common.error'), sent.message ?? t('errors.voiceServiceUnavailable'));
-        return { status: 'rejected' };
+        return { status: 'rejected', message: sent.message ?? t('errors.voiceServiceUnavailable') };
     }
     return { status: 'accepted' };
 }

@@ -1,6 +1,7 @@
 import { createDeferred } from '@/dev/testkit/hooks/createDeferred';
 import { acceptHostedVoiceProcessing } from '@happier-dev/protocol/voice/settings/providerSelection';
 import { HAPPIER_HOSTED_VOICE_PROVIDER_ID } from '@happier-dev/protocol/voice/settings/providerSettings';
+import { HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE } from '@happier-dev/protocol/voice/hostedVoice';
 import type { ImageMarksDocumentV1 } from '@happier-dev/protocol/sessions/media/imageMarksV1';
 import { waitForTestEvent } from '@/dev/testkit';
 import * as React from 'react';
@@ -2041,6 +2042,7 @@ describe('realtime_openai source-composed WebRTC gate', () => {
   });
 
   it.each([
+    { completionStatus: 200, code: HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE, copy: 'errors.voiceServiceUnavailable' },
     { completionStatus: 200, code: 'voice_tts_provider_payment_required', copy: 'settingsVoice.local.machineErrors.hosted_out_of_credit' },
     { completionStatus: 503, code: 'voice_tts_provider_configuration_invalid', copy: 'voice.readiness.hosted_voice_unconfigured' },
     { completionStatus: 200, code: 'voice_audio_buffer_limit', copy: 'settingsVoice.local.machineErrors.audio_buffer_limit' },
@@ -2076,6 +2078,8 @@ describe('realtime_openai source-composed WebRTC gate', () => {
       return model ? React.createElement(VoiceGlance, { model, presentation: 'companion' }) : null;
     }
     const dock = await renderScreen(React.createElement(Dock));
+    const speech = vi.spyOn(await import('expo-speech'), 'speak')
+      .mockImplementation((_text, options) => { options?.onDone?.(); });
     try {
       await act(async () => { await lifecycle.toggle(null); });
       expect(getVoiceSessionSnapshot()).toMatchObject({ status: 'connected', hostedLeaseWarningMinutes: 1 });
@@ -2092,11 +2096,17 @@ describe('realtime_openai source-composed WebRTC gate', () => {
           status: 'error', errorCode: code, errorMessage: code, errorRecoveryAction: 'none',
         }));
       });
+      if (code === HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE) {
+        await vi.waitFor(() => expect(speech).toHaveBeenCalledExactlyOnceWith(t(copy), expect.any(Object)));
+      } else {
+        expect(speech).not.toHaveBeenCalled();
+      }
       expect(dock.findByType(VoiceGlance).props.model).toMatchObject({ subtitle: t(copy) });
       expect(dock.findByTestId('voice-glance-quota-low')).toBeNull();
       expect(mint).toHaveBeenCalledOnce();
       expect(complete).toHaveBeenCalledOnce();
     } finally {
+      speech.mockRestore();
       await dock.unmount();
       unsubscribe();
       await lifecycle.dispose();

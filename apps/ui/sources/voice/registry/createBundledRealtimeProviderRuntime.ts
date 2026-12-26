@@ -7,7 +7,7 @@ import type {
   BundledVoiceProviderMediaPort,
 } from './bundledConversationRuntimeContract';
 import { readVoiceProviderCredentialRemediationCode } from '@happier-dev/protocol/voice/providerOperations';
-import { hostedVoiceDeadlineCauseSchema, type HostedVoiceDeadlineCause } from '@happier-dev/protocol/voice/hostedVoice';
+import { HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE, hostedVoiceDeadlineCauseSchema, type HostedVoiceDeadlineCause } from '@happier-dev/protocol/voice/hostedVoice';
 import type { VoiceRealtimeJsonValue } from '@happier-dev/protocol/voice/realtime/events';
 import type {
   PluginVoiceAgentSessionRealtimeService,
@@ -36,6 +36,8 @@ import { isPrivateEntryOpen, readPrivateEntryMediaSignal, subscribeToPrivateEntr
 import { ensureInterruptionWordSegmentationAvailable } from '@/voice/runtime/input/segmentInterruptionWords';
 import { createWebVadController } from '@/voice/runtime/input/WebVadController';
 import { resolveVoiceMachineErrorKind } from '@/voice/runtime/machine/voiceMachineError';
+import { resolveVoiceMachineErrorTranslationKey } from '@/voice/runtime/machine/voiceMachineErrorCopy';
+import { speakDeviceText } from '@/voice/local/speakDeviceText';
 import { VOICE_RUNTIME_CONFIG_DEFAULTS } from '@/voice/runtime/voiceRuntimeConfigDefaults';
 import { markVoiceConversationAssistantTurnInterrupted } from '@/voice/transcript/voiceTurnInterruption';
 import { isCanonicalVoiceTranscriptPersistenceEvent } from '@/voice/transcript/voiceConversationTranscript';
@@ -964,6 +966,11 @@ export function createBundledRealtimeProviderRuntime(
           host.createMachineError({ kind, reason: code, ...(failureCause ? { cause: { failureCause } } : {}) }),
           attemptId,
         );
+        if (code === HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE) {
+          fireAndForget(speakDeviceText(t(resolveVoiceMachineErrorTranslationKey(kind, code)), undefined, {
+            isCurrent: () => !disposed && isCurrentGeneration(),
+          }), { tag: 'VoiceConversation.hostedProviderUnavailable' });
+        }
       },
     },
     resources,

@@ -3,6 +3,7 @@ import { View } from 'react-native';
 
 import { AgentInput } from '@/components/sessions/agentInput';
 import type { AgentInputSendOptions } from '@/components/sessions/agentInput/agentInputSendOptions';
+import { RowStatusLine } from '@/components/ui/status/RowStatusLine';
 import type { VoiceAttemptControlProjection } from '@/components/voice/attempt/useVoiceAttemptControl';
 import { useEventCallback } from '@/hooks/ui/useEventCallback';
 import { captureActiveServerAccountScopeLifetime } from '@/sync/domains/scope/activeServerAccountScope';
@@ -28,6 +29,7 @@ export const VoiceGlanceComposer = React.memo(function VoiceGlanceComposer(props
     const { voice } = props;
     const [text, setText] = React.useState('');
     const [sending, setSending] = React.useState(false);
+    const [refusal, setRefusal] = React.useState<string | null>(null);
     const sendingRef = React.useRef(false);
 
     const submit = useEventCallback(async (words: string): Promise<boolean> => {
@@ -35,15 +37,18 @@ export const VoiceGlanceComposer = React.memo(function VoiceGlanceComposer(props
         if (!account || (!props.connected && !await voice.onStartMuted?.())) return false;
         const conversation = getVoiceSessionPresentedBinding()?.conversationSessionAddress;
         if (!conversation || !account.isCurrent()) return false;
-        const { status } = await submitVoiceComposerText({ conversationSessionId: conversation.sessionId, text: words,
+        const result = await submitVoiceComposerText({ conversationSessionId: conversation.sessionId, text: words,
             accountScope: account.scope, isCurrent: () => account.isCurrent() });
-        return status === 'accepted';
+        if (result.status === 'accepted') return true;
+        if (result.message) setRefusal(result.message);
+        return false;
     });
     const send = React.useCallback((options?: AgentInputSendOptions) => {
         const words = (options?.inputTextOverride ?? text).trim();
         if (!words || sendingRef.current) return;
         sendingRef.current = true;
         setSending(true);
+        setRefusal(null);
         fireAndForget(submit(words).then((accepted) => {
             // Words typed while the turn was on its way stay.
             if (accepted) setText(current => current.trim() === words ? '' : current);
@@ -52,6 +57,10 @@ export const VoiceGlanceComposer = React.memo(function VoiceGlanceComposer(props
             setSending(false);
         }), { tag: 'VoiceGlanceComposer.send' });
     }, [submit, text]);
+    const changeText = React.useCallback((next: string) => {
+        setRefusal(null);
+        setText(next);
+    }, []);
 
     if (!voice.canStop && !voice.canStart && !sending && !text) return null;
     return (
@@ -61,7 +70,7 @@ export const VoiceGlanceComposer = React.memo(function VoiceGlanceComposer(props
                 placeholder={t('voicePresence.typeToVoice')}
                 inputAccessibilityLabel={t('voicePresence.typeToVoice')}
                 submitAccessibilityLabel={t('common.send')}
-                onChangeText={setText}
+                onChangeText={changeText}
                 onSend={send}
                 isSending={sending}
                 isSendDisabled={!props.connected && !voice.canStart}
@@ -75,6 +84,9 @@ export const VoiceGlanceComposer = React.memo(function VoiceGlanceComposer(props
                 engineControls="none"
                 messageHistory="none"
             />
+            {refusal && <View accessibilityLiveRegion="polite">
+                <RowStatusLine testID={`${props.testID}-refusal`} tone="bad" text={refusal} />
+            </View>}
         </View>
     );
 });

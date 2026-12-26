@@ -254,7 +254,7 @@ it('keeps the call of a person who says nothing, as long as the App answers', as
 
 async function fixture(expiresInMs = 10_000, alternateSpeech = false, limits: Partial<bridgeModule.VoiceBridgeLimits> = {}, silence = false,
   budget?: bridgeModule.VoiceProviderBudget, initialUsage?: bridgeModule.VoiceProviderUsage, omitUsage = false,
-  options: { measurePrompt?: boolean; allowReconnect?: boolean; ttsFailure?: {
+  options: { measurePrompt?: boolean; allowReconnect?: boolean; llmFailureStatus?: number; ttsFailure?: {
     transport: 'http' | 'cartesia_message' | 'cartesia_upgrade'; status: number; code?: string;
   }; interruptCartesia?: boolean; deadlineCause?: HostedVoiceDeadlineCause;
     textTail?: string; textFinishReason?: 'length'; partialTool?: boolean; holdToolSpeech?: boolean;
@@ -286,6 +286,11 @@ async function fixture(expiresInMs = 10_000, alternateSpeech = false, limits: Pa
       return;
     }
     requests.push(body);
+    if (options.llmFailureStatus) {
+      res.writeHead(options.llmFailureStatus, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Provider detail' } }));
+      return;
+    }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const delta = (value: object) => res.write('data: ' + JSON.stringify({ choices: [{ delta: value }] }) + '\n\n');
     const end = () => {
@@ -500,6 +505,26 @@ const append = { type: 'input_audio_buffer.append', audio: Buffer.alloc(4800).to
 const commit = { type: 'input_audio_buffer.commit' };
 const create = { type: 'response.create' };
 const user = { type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Run checks' }] } };
+
+it.each([401, 402, 403])('ends the call when the model provider refuses the request (%i)', async llmFailureStatus => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  cleanup.push(() => warn.mockRestore());
+  const f = await fixture(120_000, false, {}, false, undefined, undefined, false, { llmFailureStatus });
+  const client = f.connect();
+  await client.event('session.created');
+  const closed = once(client.ws, 'close');
+  client.send(user);
+  client.send(create);
+
+  expect(await Promise.race([client.event('error'), client.event('response.done')])).toMatchObject({
+    type: 'error', error: { code: 'voice_llm_provider_unavailable' },
+  });
+  expect(await closed).toEqual([1008, Buffer.from('voice_llm_provider_unavailable')]);
+  expect(f.closedLeases).toHaveLength(1);
+  expect(f.requests).toHaveLength(1);
+  expect(f.synthesis).toEqual([]);
+  expect(warn.mock.calls).toEqual([['[voice-bridge] call ended:', 'voice_llm_provider_unavailable', { status: llmFailureStatus }]]);
+});
 
 it.each([
   { transport: 'cartesia_message', status: 404, expected: 'voice_tts_provider_configuration_invalid' },

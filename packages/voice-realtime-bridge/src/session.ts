@@ -5,7 +5,7 @@ import { VOICE_ACTION_EXECUTE_TOOL_NAME } from '@happier-dev/protocol/voice/acti
 import { COMPUTER_NORMALIZED_COORDINATE_SPACE_V1 } from '@happier-dev/protocol/computer/v1';
 import WebSocket from 'ws';
 import { conversationPcmBytesPerSecond, createIngressBudget, geminiAudioTokensPerSecond, geminiHighImageResolution, type VoiceBridgeLimits } from './limits.js';
-import { record, string, TtsProviderRejection, type Llm, type LlmIncompleteReason, type Message, type Stt, type SttEvent, type Tool, type ToolCall, type TtsSession, type VoiceInputAudio, type VoiceInputImage, type VoiceInputPart } from './adapters.js';
+import { LlmProviderRejection, record, string, TtsProviderRejection, type Llm, type LlmIncompleteReason, type Message, type Stt, type SttEvent, type Tool, type ToolCall, type TtsSession, type VoiceInputAudio, type VoiceInputImage, type VoiceInputPart } from './adapters.js';
 import { accumulateLlmUsage, createProviderUsage, providerBudgetRefusal, usedProviderTokens, type LlmUsage, type VoiceProviderBudget, type VoiceProviderUsage } from './usage.js';
 
 export type Providers = { stt: Stt; llm: Llm; tts: TtsSession | null };
@@ -90,7 +90,7 @@ function readTextOutput(value: unknown): boolean | undefined {
 }
 
 export function openVoiceSession(socket: WebSocket, sessionId: string, purpose: HostedVoicePurpose, providers: Providers, limits: VoiceBridgeLimits, send: Send,
-  stop: (code: HostedVoiceConversationStopCause) => void,
+  stop: (code: HostedVoiceConversationStopCause, diagnostic?: { status: number }) => void,
   usage: VoiceProviderUsage = createProviderUsage(), budget: VoiceProviderBudget = {},
   gemini?: { imageInput: boolean; audioInput: boolean }) {
   const dictation = purpose === 'dictation';
@@ -474,8 +474,9 @@ export function openVoiceSession(socket: WebSocket, sessionId: string, purpose: 
       ] } });
     } catch (error) {
       if (active?.id === id) {
-        // One failed reply is not a reason to end the call. Count it at its authorized size.
+        // Count an interrupted reply at its authorized size.
         turn.reserveInterruptedUsage();
+        if (error instanceof LlmProviderRejection) return stop(error.code, { status: error.status });
         streaming = false;
         // A parse error quotes the provider's frame, so only its code is logged.
         if (error instanceof Error) console.warn('[voice-bridge] reply failed:', error instanceof SyntaxError ? 'voice_upstream_failed' : error.message, error.cause ?? '');

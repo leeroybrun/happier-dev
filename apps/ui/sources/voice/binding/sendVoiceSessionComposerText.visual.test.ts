@@ -20,7 +20,7 @@ const connected = {
 
 afterEach(() => resetVoiceSessionStoreForTests());
 
-it('sends the shared picture with a typed message without asking, and only words once nothing is shared', async () => {
+it('sends typed words when a shared Browser picture is unavailable, and attaches an available shared picture', async () => {
     const preparation = beginVoiceSessionRuntimePreparation({ ...connected, status: 'connecting' },
         { accountScope, conversationScope: null });
     const feature = await preparation.visualFeature;
@@ -36,27 +36,14 @@ it('sends the shared picture with a typed message without asking, and only words
     store.getState().bind(binding);
     setVoiceSessionSnapshot(connected, binding);
 
-    const shared = await feature.reviewComputerShare({
-        source: { machineId: 'machine', target: { kind: 'display', displayId: 'display' }, provider: 'cua' },
-        access: 'see', processingDestination: 'Voice',
-    }, { sourceId: 'screen', signal: new AbortController().signal, accountLifetime: {
-        scope: accountScope, isCurrent: () => true, onRetire: () => ({ dispose() {} }),
-    } }).share();
-    if (!('marks' in shared)) throw new Error('Expected the Computer selection');
-    const picture = { id: 'held', image: { width: 2, height: 1, scale: 1 }, uri: 'data:image/png;base64,AQID' };
-    shared.marks.present(picture);
-    shared.marks.update(picture, 'person', [
-        { id: 'box', kind: 'rectangle', color: 'red', size: 'm', rect: { x: 0, y: 0, width: 1, height: 1 } },
-    ]);
-
     // The provider and the durable inbox are the boundaries; the picture path between them is real.
-    const turns: (VoiceMediaInput | undefined)[] = [];
+    const turns: { text: string; media?: VoiceMediaInput }[] = [];
     const adapter = {
         id: connected.adapterId,
         resolveVisualTurn: () => ({ nativeDestination: 'Voice' }),
         prepareTextTurn: (turn: Parameters<NonNullable<VoiceAdapterController['prepareTextTurn']>>[0]) =>
             async (dispatch: Readonly<{ onAccepted(): Promise<void> }>) => {
-                turns.push(turn.media?.input);
+                turns.push({ text: turn.text, media: turn.media?.input });
                 await dispatch.onAccepted();
             },
     } as unknown as VoiceAdapterController;
@@ -70,14 +57,44 @@ it('sends the shared picture with a typed message without asking, and only words
         visualObservation: { accountScope, label: 'Shared picture' },
     });
 
+    const accountLifetime = { scope: accountScope, isCurrent: () => true, onRetire: () => ({ dispose() {} }) };
+    const surface = new AbortController();
+    const row = { key: 'tab', browserSessionId: 'browser', viewId: 'tab', navigationGeneration: 3,
+        url: null, title: 'Tab', platform: 'web' as const };
+    const picker = feature.mountVoiceBrowserPicker({
+        machineId: 'machine', accountLifetime, processingDestination: 'Voice',
+        listViews: () => [row], readView: key => key === row.key ? row : null,
+    }, surface.signal);
+    expect(picker?.disclose({ key: row.key, access: 'see' })?.share()).toBe(true);
+    try {
+        const observation = feature.readSharedObservation('Shared picture');
+        expect(observation).toBeTruthy();
+        await expect(type('What is in this tab?')).resolves.toMatchObject({ ok: true, disposition: 'settled' });
+        expect(turns).toEqual([{ text: 'What is in this tab?' }]);
+        expect(feature.readSharedObservation('Shared picture')).toBeTruthy();
+    } finally {
+        surface.abort();
+    }
+
+    const shared = await feature.reviewComputerShare({
+        source: { machineId: 'machine', target: { kind: 'display', displayId: 'display' }, provider: 'cua' },
+        access: 'see', processingDestination: 'Voice',
+    }, { sourceId: 'screen', signal: new AbortController().signal, accountLifetime }).share();
+    if (!('marks' in shared)) throw new Error('Expected the Computer selection');
+    const picture = { id: 'held', image: { width: 2, height: 1, scale: 1 }, uri: 'data:image/png;base64,AQID' };
+    shared.marks.present(picture);
+    shared.marks.update(picture, 'person', [
+        { id: 'box', kind: 'rectangle', color: 'red', size: 'm', rect: { x: 0, y: 0, width: 1, height: 1 } },
+    ]);
     await expect(type('What did I mark?')).resolves.toMatchObject({ ok: true, disposition: 'settled' });
-    expect(turns).toEqual([expect.objectContaining({ text: 'What did I mark?', parts: [
+    expect(turns[1]?.media).toEqual(expect.objectContaining({ text: 'What did I mark?', parts: [
         expect.objectContaining({ kind: 'image', captureId: 'held', marks: expect.objectContaining({
             marks: [expect.objectContaining({ id: 'box' })],
         }) }),
-    ] })]);
+    ] }));
 
     feature.stopSharing();
     await type('And now?');
-    expect(turns).toEqual([expect.anything(), undefined]);
+    expect(turns).toHaveLength(3);
+    expect(turns[2]).toEqual({ text: 'And now?' });
 });

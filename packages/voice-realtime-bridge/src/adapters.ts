@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { on } from 'node:events';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import { TextDecoder } from 'node:util';
-import type { HostedVoiceTtsStopCause } from '@happier-dev/protocol/voice/hostedVoice';
+import { HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE, type HostedVoiceTtsStopCause } from '@happier-dev/protocol/voice/hostedVoice';
 import WebSocket from 'ws';
 import { conversationPcmBytesPerSecond, conversationPcmSampleRate, defaultVoiceBridgeLimits, geminiFlashLiteModel, geminiHighImageResolution } from './limits.js';
 import { promptTokenFieldsByModality, type LlmUsage } from './usage.js';
@@ -34,7 +34,7 @@ const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const number = (value: unknown) => typeof value === 'number' ? value : 0;
 
 type HttpOptions = { url: string; apiKey?: string; apiKeyHeader?: 'x-goog-api-key' };
-async function post(options: HttpOptions, body: object, signal: AbortSignal, readFailure?: (response: Response) => Promise<Error | undefined>) {
+async function post(options: HttpOptions, body: object, signal: AbortSignal, readFailure?: (response: Response) => Error | Promise<Error | undefined> | undefined) {
   const response = await fetch(options.url, {
     method: 'POST', signal, redirect: 'error', body: JSON.stringify(body),
     headers: {
@@ -114,6 +114,18 @@ async function* sse(stream: ReadableStream<Uint8Array>) {
   }
 }
 
+export class LlmProviderRejection extends Error {
+  readonly code = HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE;
+
+  constructor(readonly status: number) {
+    super(HOSTED_VOICE_LLM_PROVIDER_UNAVAILABLE);
+  }
+}
+
+function readLlmProviderRejection({ status }: Response): LlmProviderRejection | undefined {
+  if (status === 401 || status === 402 || status === 403) return new LlmProviderRejection(status);
+}
+
 export function createOpenAiCompatibleLlm(options: HttpOptions & { model: string; includeUsage?: boolean }): Llm {
   return async function* (messages, tools, signal, maxOutputTokens = defaultVoiceBridgeLimits.maxLlmOutputTokens) {
     const body = await post(options, {
@@ -121,7 +133,7 @@ export function createOpenAiCompatibleLlm(options: HttpOptions & { model: string
       max_tokens: maxOutputTokens,
       ...(options.includeUsage ? { stream_options: { include_usage: true } } : {}),
       ...(tools.length ? { tools } : {}),
-    }, signal);
+    }, signal, readLlmProviderRejection);
     const calls = new Map<number, ToolCall>();
     let completedTurn = false;
     let finishReason = '';
@@ -286,7 +298,7 @@ export function createGeminiLlm(options: { model: string; apiKey: string }): Llm
         ...(tool.parameters ? { parametersJsonSchema: tool.parameters } : {}),
       })) }] } : {}),
       generationConfig: { maxOutputTokens },
-    }, signal);
+    }, signal, readLlmProviderRejection);
     const calls: ToolCall[] = [];
     const providerParts: Record<string, unknown>[] = [];
     let finishReason = '';
