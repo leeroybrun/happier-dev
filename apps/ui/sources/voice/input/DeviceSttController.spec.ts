@@ -378,6 +378,7 @@ describe('createDeviceSttController', () => {
   );
 
   it('uses web VAD as the primary endpoint while its session is active', async () => {
+    vi.useFakeTimers();
     platformOsMock.value = 'web';
     (globalThis as { window?: object }).window = {};
     (globalThis as { document?: object }).document = {};
@@ -390,22 +391,23 @@ describe('createDeviceSttController', () => {
     // web builds, but Vitest has no such platform resolution — inject the real
     // web implementation explicitly to exercise it under the simulated DOM.
     const { createWebVadController } = await import('@/voice/runtime/input/WebVadController.web');
+    const endpointController = createTurnEndpointController({ onSignal: onEndpointSignal });
     const controller = createDeviceSttController({
-      getSettings: () => baseSettings(true),
-      onEndpointSignal,
-      webVadController: createWebVadController({ onEndpointSignal }),
+      getSettings: () => baseSettings(true, { silenceMs: 600, minSpeechMs: 0 }),
+      endpointController,
+      webVadController: createWebVadController({
+        onEndpointSignal: signal => endpointController.signalEndpointDetected({ ...signal, source: 'web_vad' }),
+      }),
     });
 
     await controller.start({ micSession: createMicSession(), sink: createSink() });
     listeners.result?.({ results: [{ transcript: 'vad backed transcript' }], isFinal: true });
-    await flushMicrotasks();
-
-    expect(onEndpointSignal).not.toHaveBeenCalledWith(expect.objectContaining({
-      source: 'heuristic',
-    }));
+    await vi.advanceTimersByTimeAsync(599);
+    expect(onEndpointSignal).not.toHaveBeenCalled();
 
     webVadState.onSpeechEnd?.();
-    expect(onEndpointSignal).toHaveBeenCalledWith(expect.objectContaining({
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onEndpointSignal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       source: 'web_vad',
       transcript: '',
     }));
@@ -1256,7 +1258,7 @@ describe('createDeviceSttController', () => {
     expect(sink.onError).not.toHaveBeenCalled();
   });
 
-  it('uses finalized-transcript endpointing only when web VAD fails to start', async () => {
+  it('endpoints finalized speech when WebVAD emits no endpoint, whether assets load or fail', async () => {
     platformOsMock.value = 'web';
     (globalThis as { window?: object }).window = {};
     (globalThis as { document?: object }).document = {};
@@ -1274,7 +1276,7 @@ describe('createDeviceSttController', () => {
     });
     await vadBackedController.start({ micSession: createMicSession(), sink: createSink() });
     listeners.result?.({
-      results: [{ transcript: 'wait for acoustic endpoint' }],
+      results: [{ transcript: 'finalized without an acoustic endpoint' }],
       isFinal: true,
     });
     await flushMicrotasks();
@@ -1296,8 +1298,9 @@ describe('createDeviceSttController', () => {
     listeners.end?.({});
     await fallbackController.stop();
 
-    expect(vadBackedEndpoint).not.toHaveBeenCalledWith(expect.objectContaining({
+    expect(vadBackedEndpoint).toHaveBeenCalledWith(expect.objectContaining({
       source: 'heuristic',
+      transcript: 'finalized without an acoustic endpoint',
     }));
     expect(fallbackEndpoint).toHaveBeenCalledWith(expect.objectContaining({
       source: 'heuristic',

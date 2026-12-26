@@ -173,9 +173,7 @@ export function createDeviceSttController(deps: CreateDeviceSttControllerDeps): 
     },
   });
   const webVadController = deps.webVadController ?? createWebVadController({
-    onEndpointSignal: (signal) => {
-      safelyNotifyObserver(() => deps.onEndpointSignal?.(signal));
-    },
+    onEndpointSignal: signal => endpointController.signalEndpointDetected({ ...signal, source: 'web_vad' }),
   });
 
   const resolveHandsFreeTurnEndpointPolicy = () => {
@@ -478,7 +476,6 @@ export function createDeviceSttController(deps: CreateDeviceSttControllerDeps): 
     try {
       endpointController.startSession(sessionKey);
       const handsFreeTurnEndpointPolicy = resolveHandsFreeTurnEndpointPolicy();
-      let useHeuristicFinalEndpoint = platformOs !== 'web';
       if (platformOs === 'web') {
         const vadStage = await runSetupStage(
           () => webVadController.startSession({
@@ -498,7 +495,6 @@ export function createDeviceSttController(deps: CreateDeviceSttControllerDeps): 
           recordSetupCancellation();
           return;
         }
-        useHeuristicFinalEndpoint = !vadStage.value;
       }
       handle = nextHandle;
 
@@ -572,8 +568,8 @@ export function createDeviceSttController(deps: CreateDeviceSttControllerDeps): 
 
     const finalizeTranscriptEndpoint = (transcript: string) => {
       safelyNotifyObserver(() => sink.onFinal(transcript));
-      if (!useHeuristicFinalEndpoint) return;
       safelyNotifyObserver(() => sink.onEndpoint('silence'));
+      // A loaded acoustic detector can miss a short utterance that the recognizer finalized.
       safelyNotifyObserver(() => endpointController.signalHeuristicTranscriptFinalized({
         sessionId: sessionKey,
         transcript,

@@ -1381,6 +1381,7 @@ describe('createLocalVoiceCaptureOwner', () => {
 
     it('tracks the latest STT partial for VAD endpoint signals even when no UI partial callback is mounted', async () => {
         installBrowserCaptureBoundary();
+        vi.useFakeTimers();
         const onEndpointSignal = vi.fn();
         const owner = createLocalVoiceCaptureOwner({ getSettings: () => ({}), onCaptureStarted() {}, onCaptureError() {}, onEndpointSignal });
         await owner.startCapture({ handsFree: true, provider: 'device', sessionId: 'session-vad' });
@@ -1389,6 +1390,9 @@ describe('createLocalVoiceCaptureOwner', () => {
         expect(onEndpointSignal).toHaveBeenCalledWith(expect.objectContaining({
             sessionId: 'session-vad', source: 'web_vad', transcript: 'interrupt that',
         }));
+        emitRecognition('result', { isFinal: true, results: [{ transcript: 'interrupt that' }] });
+        await vi.advanceTimersByTimeAsync(VOICE_HANDS_FREE_ENDPOINTING_DEFAULTS.silenceMs);
+        expect(onEndpointSignal).toHaveBeenCalledOnce();
         await owner.stopSession();
     });
 

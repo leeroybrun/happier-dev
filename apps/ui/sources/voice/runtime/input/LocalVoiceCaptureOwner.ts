@@ -10,10 +10,7 @@ import {
     createNativeVadController,
     type NativeVadController,
 } from '@/voice/runtime/input/NativeVadController';
-import {
-    createWebVadController,
-    type WebVadController,
-} from '@/voice/runtime/input/WebVadController';
+import { createWebVadController } from '@/voice/runtime/input/WebVadController';
 import { VOICE_HANDS_FREE_ENDPOINTING_DEFAULTS } from '@/voice/adapters/local/settings';
 import type { createDeviceSttController, DeviceSttController } from '@/voice/input/DeviceSttController';
 import type {
@@ -605,23 +602,25 @@ export function createLocalVoiceCaptureOwner(
                 ?? VOICE_HANDS_FREE_ENDPOINTING_DEFAULTS.minSpeechMs,
         });
     };
-    const createOwnedWebVadController = (): WebVadController => createWebVadController({
-        onEndpointSignal: forwardEndpointSignal,
-        onSpeechCandidateStart: forwardSpeechCandidateStart,
-        onSpeechCandidateFalseAlarm: forwardSpeechCandidateFalseAlarm,
-        getLatestPartialTranscript,
-    });
     let deviceSttController: DeviceSttController | null = null;
     const getDeviceSttController = (): DeviceSttController => {
-        const deviceDeps: DeviceSttControllerDeps = {
-            endpointController: createEndpointController(),
-            getSettings: getCaptureSettings,
-            onSpeechCandidateStart: forwardSpeechCandidateStart,
-            onSpeechCandidateFalseAlarm: forwardSpeechCandidateFalseAlarm,
-            webVadController: createOwnedWebVadController(),
-        };
-        deviceSttController ??= options.createDeviceSttController?.(deviceDeps)
-            ?? createDefaultDeviceSttController(deviceDeps);
+        if (!deviceSttController) {
+            const endpointController = createEndpointController();
+            const deviceDeps: DeviceSttControllerDeps = {
+                endpointController,
+                getSettings: getCaptureSettings,
+                onSpeechCandidateStart: forwardSpeechCandidateStart,
+                onSpeechCandidateFalseAlarm: forwardSpeechCandidateFalseAlarm,
+                webVadController: createWebVadController({
+                    onEndpointSignal: signal => endpointController.signalEndpointDetected({ ...signal, source: 'web_vad' }),
+                    onSpeechCandidateStart: forwardSpeechCandidateStart,
+                    onSpeechCandidateFalseAlarm: forwardSpeechCandidateFalseAlarm,
+                    getLatestPartialTranscript,
+                }),
+            };
+            deviceSttController = options.createDeviceSttController?.(deviceDeps)
+                ?? createDefaultDeviceSttController(deviceDeps);
+        }
         unretiredSttControllers.add(deviceSttController);
         return deviceSttController;
     };
