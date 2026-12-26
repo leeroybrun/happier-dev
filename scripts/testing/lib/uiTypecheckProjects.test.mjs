@@ -209,7 +209,9 @@ test('native UI source emission leaves test-only Protocol and SDK fixtures in th
 
 for (const name of ['foundation', 'core']) {
   test(`native UI ${name} partition loads shared theme and breakpoint augmentation`, () => {
-    const fixtureDir = mkdtempSync(join(tmpdir(), 'happier-ui-theme-types-'));
+    const cacheDir = join(uiDir, 'node_modules/.cache');
+    mkdirSync(cacheDir, { recursive: true });
+    const fixtureDir = mkdtempSync(join(cacheDir, 'happier-ui-theme-types-'));
     const invocation = resolveTypeScriptCliInvocation({ repoRoot: resolve('.'), workspaceDir: uiDir });
     const actual = ts.readConfigFile(join(uiDir, `tsconfig.${name}.json`), ts.sys.readFile).config;
     const base = ts.readConfigFile(join(uiDir, 'tsconfig.json'), ts.sys.readFile).config;
