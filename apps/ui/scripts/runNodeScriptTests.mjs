@@ -35,8 +35,6 @@ const exclude = [
   'apps/ui/tools/plugins/expoWidgetsDeploymentTarget.test.mjs',
   // These postinstall fixtures need the expected installed dependency files.
   'apps/ui/tools/postinstall/reactNativeUnistylesWebCss.test.mjs',
-  'apps/ui/tools/postinstall/workletsRemoteFunctionLifetime.test.mjs',
-  'apps/ui/tools/postinstall/workletsUiFrameLoop.test.mjs',
 ];
 
 const files = globSync(patterns, { cwd: repoRoot, exclude }).sort();

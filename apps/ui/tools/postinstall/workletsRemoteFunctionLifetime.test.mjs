@@ -42,7 +42,7 @@ function create(kind, data, children = [], keys = []) {
     return wrapper;
 }
 export const WorkletsModule = {
-    createSerializableFunction: fn => create('function', fn),
+    createSerializableNonWorkletFunction: fn => create('function', fn),
     createSerializableNumber: value => create('number', value),
     createSerializableString: value => create('string', value),
     createSerializableObject: props => create('object', null, Object.values(props).map(value => ids.get(value)), Object.keys(props)),
@@ -132,7 +132,13 @@ function createTrackedHandles(shape) {
         refs.push(new NativeWeakRef(value));
         const handle = createSerializable(value);
         handles.push(handle);
-        assert.equal(createSerializable(value), handle, shape + ': repeated serialization must preserve identity');
+        const repeated = createSerializable(value);
+        if (shape === 'function' && !${weakRefsAvailable}) {
+            assert.notEqual(repeated, handle, 'uncached callbacks get independent native handles');
+            assert.equal(repeated.invoke(), i);
+        } else {
+            assert.equal(repeated, handle, shape + ': repeated serialization must preserve identity');
+        }
         assert.equal(createSerializable(handle), handle);
     }
     return { refs, handles };
@@ -201,11 +207,11 @@ function invokeHandles(shape, handles) {
     // A still-owned JS function can be serialized again after its old weakly
     // cached handle expires; dead cache entries must not be returned as handles.
     const fn = value => value + 1;
-    let previous = new NativeWeakRef(createSerializable(fn));
+    const previous = new NativeWeakRef(createSerializable(fn));
     if (!${weakRefsAvailable}) {
         await collect();
-        assert.equal(createSerializable(fn), previous.deref(), 'the strong fallback must preserve identity');
-        assert.equal(previous.deref().invoke(41), 42);
+        assert.equal(previous.deref(), undefined, 'the uncached callback handle can be collected');
+        assert.equal(createSerializable(fn).invoke(41), 42, 'the callback can still be serialized again');
         return;
     }
     for (let i = 0; i < 30; i++) {
