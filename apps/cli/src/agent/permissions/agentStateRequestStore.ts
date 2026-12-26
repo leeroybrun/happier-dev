@@ -679,6 +679,25 @@ export class AgentStateRequestStore {
         return pending ? { pending: structuredClone(pending) } : null;
     }
 
+    /** An in-flight native answer owns the request until it is saved or the application fails. */
+    async withRunRequestApplication(requestId: string, apply: () => Promise<boolean>): Promise<boolean> {
+        const runId = readRunScopedExecutionPermissionRequestIdentity(requestId)?.runId;
+        if (!runId) return await apply();
+        if (this.applyingRunResponses.has(requestId)) return false;
+        const applying = { runEnded: false };
+        this.applyingRunResponses.set(requestId, applying);
+        let completed = false;
+        try {
+            completed = await apply();
+            return completed;
+        } finally {
+            this.applyingRunResponses.delete(requestId);
+            if (applying.runEnded && !completed) await this.cancelRunRequests(runId).catch(() => {
+                logger.warnLocalFile(`${this.logPrefix} Request settlement failed for ended Run`, { runId });
+            });
+        }
+    }
+
     readAppliedCompletion(params: AgentStateRequestCompletion): AppliedRequestCompletion | null {
         const retained = this.appliedCompletions.get(params.requestId);
         return retained ? { matches: deepEqual(retained.completion, completionIdentity(params)),
@@ -1276,26 +1295,13 @@ export class AgentStateRequestStore {
                 const application = this.captureRequestApplication(params.requestId, params.expectedQuestionOccurrence);
                 const preview = this.buildRequestCompletion(state, params, new Set(), toStoredCompletedEntry);
                 if (!application || !preview.didCompleteRequest) return false;
-                if (preview.responseDispatch) {
+                const dispatch = preview.responseDispatch;
+                if (dispatch) {
                     // This target owns the native application. Refusal leaves the same
                     // outstanding occurrence answerable; only a positive ACK completes it.
-                    const runId = readRunScopedExecutionPermissionRequestIdentity(params.requestId)?.runId;
-                    const applying = runId ? { runEnded: false } : null;
-                    if (applying) {
-                        if (this.applyingRunResponses.has(params.requestId)) return false;
-                        this.applyingRunResponses.set(params.requestId, applying);
-                    }
-                    let completed = false;
-                    try {
-                        if (await apply(preview.responseDispatch) !== true) return false;
-                        completed = await this.completeRequest({ ...acknowledged, applicationAcknowledged: application });
-                        return completed;
-                    } finally {
-                        if (applying) this.applyingRunResponses.delete(params.requestId);
-                        if (runId && applying?.runEnded && !completed) await this.cancelRunRequests(runId).catch(() => {
-                            logger.warnLocalFile(`${this.logPrefix} Request settlement failed for ended Run`, { runId });
-                        });
-                    }
+                    return await this.withRunRequestApplication(params.requestId, async () =>
+                        await apply(dispatch) === true
+                        && await this.completeRequest({ ...acknowledged, applicationAcknowledged: application }));
                 }
                 // An explicit withdrawal cleared its answer target; there is no
                 // native answer to apply before the ordinary terminal write.

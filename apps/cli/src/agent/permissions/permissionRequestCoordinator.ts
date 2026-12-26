@@ -125,6 +125,7 @@ export type PermissionRequestCoordinatorStore = Readonly<{
         owner?: PermissionRequestOwner | null;
     }>): void | Promise<void>;
     captureRequestApplication?(requestId: string, expected?: AgentStateOutstandingRequest): AgentStateRequestApplication | null;
+    withRunRequestApplication?(requestId: string, apply: () => Promise<boolean>): Promise<boolean>;
     readAppliedCompletion?(params: AgentStateRequestCompletion): AppliedRequestCompletion | null;
     recoverAppliedCompletions?(): Promise<void>;
     completeRequest(params: Readonly<{
@@ -743,76 +744,81 @@ export class PermissionRequestCoordinator<TResult> {
                     ? entry.withAdmittingSession(() => this.store.captureRequestApplication?.(entry.requestId,
                         completion.completedRequest.expectedQuestionOccurrence)) : null;
                 if (writeCompletion && params.acknowledgeDecisionApplication && this.store.captureRequestApplication && !application) return false;
-                if (params.acknowledgeDecisionApplication) {
-                    try {
-                        await params.acknowledgeDecisionApplication(completion.result);
-                    } catch (error) {
-                        if (entry.observedCompletion && !entry.observedCompletion.persistence) {
-                            await this.persistObservedResponse(entry, context, entry.observedCompletion.completion);
+                const applyAndPersist = async (): Promise<boolean> => {
+                    if (params.acknowledgeDecisionApplication) {
+                        try {
+                            await params.acknowledgeDecisionApplication(completion.result);
+                        } catch (error) {
+                            if (entry.observedCompletion && !entry.observedCompletion.persistence) {
+                                await this.persistObservedResponse(entry, context, entry.observedCompletion.completion);
+                            }
+                            throw error;
                         }
-                        throw error;
                     }
-                }
-                if (entry.observedCompletion) {
-                    const observed = entry.observedCompletion;
-                    if (observed.persistence) {
-                        return await observed.persistence && deepEqual(observed.completion.result, completion.result);
+                    if (entry.observedCompletion) {
+                        const observed = entry.observedCompletion;
+                        if (observed.persistence) {
+                            return await observed.persistence && deepEqual(observed.completion.result, completion.result);
+                        }
+                        if (!observedPermissionResultMatches(completion.result, observed.completion.result)) {
+                            await this.persistObservedResponse(entry, context, observed.completion);
+                            return false;
+                        }
                     }
-                    if (!observedPermissionResultMatches(completion.result, observed.completion.result)) {
-                        await this.persistObservedResponse(entry, context, observed.completion);
-                        return false;
-                    }
-                }
-                if (!writeCompletion) return this.pendingRequests.get(entry.requestId) === entry;
-                const persistence = entry.withAdmittingSession(() => this.store.completeRequest({
-                    requestId: entry.requestId,
-                    ...completion.completedRequest,
-                    ...(application ? { applicationAcknowledged: application } : {}),
-                    fallback: {
-                        toolName: entry.toolName,
-                        ...(typeof entry.nativeChoices !== 'undefined' ? { nativeChoices: entry.nativeChoices } : {}),
-                        ...(entry.nativeChoiceAvailability ? { nativeChoiceAvailability: entry.nativeChoiceAvailability } : {}),
-                        toolInput: entry.toolInput,
-                        createdAt: entry.createdAt,
-                        ...(entry.questionV1 ? { questionV1: entry.questionV1 } : {}),
-                        ...(entry.currentHandler ? { currentHandler: entry.currentHandler } : {}),
-                        ...(typeof entry.turnId === 'string' ? { turnId: entry.turnId } : {}),
-                        lifetime: entry.lifetime,
-                        ...(typeof entry.kind === 'string' ? { kind: entry.kind } : {}),
-                        ...(typeof entry.source === 'string' ? { source: entry.source } : {}),
-                        ...(entry.responseTarget ? { responseTarget: entry.responseTarget } : {}),
-                        ...(typeof entry.subagentRef !== 'undefined' ? { subagentRef: entry.subagentRef } : {}),
-                        ...(typeof entry.sidechainId === 'string' ? { sidechainId: entry.sidechainId } : {}),
-                        ...(typeof entry.permissionSuggestions !== 'undefined'
-                            ? { permissionSuggestions: entry.permissionSuggestions }
-                            : {}),
-                        ...(entry.owner ? { owner: entry.owner } : {}),
-                    },
-                }));
-                this.observeAppliedCompletion(entry, completion);
-                const persisted = await persistence;
-                if (application && persisted === false) this.retireAppliedEntry(entry);
-                if (persisted !== false) return true;
-                // Response targets arrive after the store's terminal write. Rejoin
-                // that exact completed subject rather than persisting it again.
-                const delivered = this.store.readCompletedResponseTarget?.(entry.requestId);
-                if (!delivered || !entry.responseTarget) return false;
-                const completed = delivered.completedRequest;
-                const expected = completion.completedRequest;
-                return (!expected.isCurrent || expected.isCurrent())
-                    && delivered.requestId === entry.requestId
-                    && deepEqual(delivered.responseTarget, entry.responseTarget)
-                    && completed.tool === entry.toolName
-                    && entry.withAdmittingSession(() => isSameAgentStateRequestArguments(completed.arguments, entry.toolInput))
-                    && completed.createdAt === entry.createdAt
-                    && completed.turnId === entry.turnId
-                    && completed.source === entry.source
-                    && deepEqual(completed.owner ?? null, entry.owner ?? null)
-                    && completed.status === expected.status
-                    && completed.decision === expected.decision
-                    && completed.mode === expected.mode
-                    // The stored grants are masked; the raw completion takes the same stored form.
-                    && entry.withAdmittingSession(() => isSameAgentStateCompletedGrant(completed, expected));
+                    if (!writeCompletion) return this.pendingRequests.get(entry.requestId) === entry;
+                    const persistence = entry.withAdmittingSession(() => this.store.completeRequest({
+                        requestId: entry.requestId,
+                        ...completion.completedRequest,
+                        ...(application ? { applicationAcknowledged: application } : {}),
+                        fallback: {
+                            toolName: entry.toolName,
+                            ...(typeof entry.nativeChoices !== 'undefined' ? { nativeChoices: entry.nativeChoices } : {}),
+                            ...(entry.nativeChoiceAvailability ? { nativeChoiceAvailability: entry.nativeChoiceAvailability } : {}),
+                            toolInput: entry.toolInput,
+                            createdAt: entry.createdAt,
+                            ...(entry.questionV1 ? { questionV1: entry.questionV1 } : {}),
+                            ...(entry.currentHandler ? { currentHandler: entry.currentHandler } : {}),
+                            ...(typeof entry.turnId === 'string' ? { turnId: entry.turnId } : {}),
+                            lifetime: entry.lifetime,
+                            ...(typeof entry.kind === 'string' ? { kind: entry.kind } : {}),
+                            ...(typeof entry.source === 'string' ? { source: entry.source } : {}),
+                            ...(entry.responseTarget ? { responseTarget: entry.responseTarget } : {}),
+                            ...(typeof entry.subagentRef !== 'undefined' ? { subagentRef: entry.subagentRef } : {}),
+                            ...(typeof entry.sidechainId === 'string' ? { sidechainId: entry.sidechainId } : {}),
+                            ...(typeof entry.permissionSuggestions !== 'undefined'
+                                ? { permissionSuggestions: entry.permissionSuggestions }
+                                : {}),
+                            ...(entry.owner ? { owner: entry.owner } : {}),
+                        },
+                    }));
+                    this.observeAppliedCompletion(entry, completion);
+                    const persisted = await persistence;
+                    if (application && persisted === false) this.retireAppliedEntry(entry);
+                    if (persisted !== false) return true;
+                    // Response targets arrive after the store's terminal write. Rejoin
+                    // that exact completed subject rather than persisting it again.
+                    const delivered = this.store.readCompletedResponseTarget?.(entry.requestId);
+                    if (!delivered || !entry.responseTarget) return false;
+                    const completed = delivered.completedRequest;
+                    const expected = completion.completedRequest;
+                    return (!expected.isCurrent || expected.isCurrent())
+                        && delivered.requestId === entry.requestId
+                        && deepEqual(delivered.responseTarget, entry.responseTarget)
+                        && completed.tool === entry.toolName
+                        && entry.withAdmittingSession(() => isSameAgentStateRequestArguments(completed.arguments, entry.toolInput))
+                        && completed.createdAt === entry.createdAt
+                        && completed.turnId === entry.turnId
+                        && completed.source === entry.source
+                        && deepEqual(completed.owner ?? null, entry.owner ?? null)
+                        && completed.status === expected.status
+                        && completed.decision === expected.decision
+                        && completed.mode === expected.mode
+                        // The stored grants are masked; the raw completion takes the same stored form.
+                        && entry.withAdmittingSession(() => isSameAgentStateCompletedGrant(completed, expected));
+                };
+                return application && this.store.withRunRequestApplication
+                    ? await entry.withAdmittingSession(() => this.store.withRunRequestApplication!(entry.requestId, applyAndPersist))
+                    : await applyAndPersist();
             });
             entry.completionPersistence = completionPersistence;
             let didComplete = false;
@@ -845,15 +851,20 @@ export class PermissionRequestCoordinator<TResult> {
         const application = params.acknowledgeDecisionApplication
             ? this.store.captureRequestApplication?.(context.requestId, completion.completedRequest.expectedQuestionOccurrence) : null;
         if (params.acknowledgeDecisionApplication && this.store.captureRequestApplication && !application) return false;
-        if (params.acknowledgeDecisionApplication) {
-            await params.acknowledgeDecisionApplication(completion.result);
-        }
-        const persisted = await this.store.completeRequest({
-            requestId: context.requestId,
-            ...completion.completedRequest,
-            ...(application ? { applicationAcknowledged: application } : {}),
-        });
-        return persisted !== false;
+        const applyAndPersist = async (): Promise<boolean> => {
+            if (params.acknowledgeDecisionApplication) {
+                await params.acknowledgeDecisionApplication(completion.result);
+            }
+            const persisted = await this.store.completeRequest({
+                requestId: context.requestId,
+                ...completion.completedRequest,
+                ...(application ? { applicationAcknowledged: application } : {}),
+            });
+            return persisted !== false;
+        };
+        return application && this.store.withRunRequestApplication
+            ? await this.store.withRunRequestApplication(context.requestId, applyAndPersist)
+            : await applyAndPersist();
     }
 
     private observeAppliedCompletion(

@@ -85,6 +85,7 @@ export function createExecutionRunPermissionHandler(args: Readonly<{
     hasPermissionResponseClaim: id => readStore()?.hasPermissionResponseClaim?.(id) === true,
     listOutstandingRequests: () => readStore()?.listOutstandingRequests?.() ?? [],
     captureRequestApplication: (id, expected) => readStore()?.captureRequestApplication?.(id, expected) ?? null,
+    withRunRequestApplication: (id, apply) => readStore()?.withRunRequestApplication?.(id, apply) ?? apply(),
     readAppliedCompletion: completion => readStore()?.readAppliedCompletion?.(completion) ?? null,
     completeRequest: completion => readStore()?.completeRequest?.(completion) ?? false,
   } });
