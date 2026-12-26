@@ -92,7 +92,7 @@ describe('retained native bootstrap readiness lifetime', () => {
       { homeId: correlation.homeId, managedId: correlation.managedId, expectedIntentRevision: 1 },
       { surface: 'cli', authority: 'present_user', presentUserConfirmation: { actionId: 'machines.managed.bootstrap.retry' } });
     expect(failure).toMatchObject({ ok: false, errorCode: 'background_service_failed',
-      failureCause: { errorCode: null },
+      failureCause: { errorCode: 'background_service_failed' },
       details: { kind: 'managedService', step, exitStatus: 42 } });
     if (failure.ok) throw new Error('Expected failed activation');
     const { ok: _ok, ...operationFailure } = failure;

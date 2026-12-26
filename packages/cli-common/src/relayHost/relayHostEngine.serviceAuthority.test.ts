@@ -1,7 +1,13 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+
+import { provisionRelayHostServiceCommands } from './relayHostServiceCommands.fixture.js';
 
 describe('RelayHostEngine durable service authority', () => {
   it('quarantines a Windows scheduled task by disabling and stopping it, then proves the postcondition', async () => {
+    const fixtureRoot = await mkdtemp(join(tmpdir(), 'happier-relay-service-'));
     const originalPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'win32' });
     let enabled = true;
@@ -9,6 +15,7 @@ describe('RelayHostEngine durable service authority', () => {
     const powerShellCommands: string[] = [];
 
     try {
+      vi.stubEnv('PATH', await provisionRelayHostServiceCommands(fixtureRoot));
       vi.doMock('node:os', async () => {
         const actual = await vi.importActual<typeof import('node:os')>('node:os');
         return { ...actual, homedir: () => 'C:\\Users\\tester' };
@@ -69,6 +76,8 @@ describe('RelayHostEngine durable service authority', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
       vi.resetModules();
       vi.clearAllMocks();
+      vi.unstubAllEnvs();
+      await rm(fixtureRoot, { recursive: true, force: true });
     }
   });
 });

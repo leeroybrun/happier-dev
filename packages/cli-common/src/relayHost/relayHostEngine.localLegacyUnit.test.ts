@@ -1,15 +1,22 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { renderWindowsScheduledTaskWrapperPs1 } from '../service/windows.js';
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 
+import { provisionRelayHostServiceCommands } from './relayHostServiceCommands.fixture.js';
+
 describe('RelayHostEngine (local legacy service name compatibility)', () => {
   it('falls back to the legacy unsuffixed systemd unit when the channel-suffixed unit is missing', async () => {
+    const fixtureRoot = await mkdtemp(join(tmpdir(), 'happier-relay-service-'));
     const originalPlatform = process.platform;
     const originalFetch = globalThis.fetch;
 
     Object.defineProperty(process, 'platform', { value: 'linux' });
 
     try {
+      vi.stubEnv('PATH', await provisionRelayHostServiceCommands(fixtureRoot));
       globalThis.fetch = vi.fn(async () => ({
         ok: true,
         status: 200,
@@ -121,16 +128,20 @@ describe('RelayHostEngine (local legacy service name compatibility)', () => {
       globalThis.fetch = originalFetch;
       vi.resetModules();
       vi.clearAllMocks();
+      vi.unstubAllEnvs();
+      await rm(fixtureRoot, { recursive: true, force: true });
     }
   }, 60_000);
 
   it('controls the legacy unsuffixed systemd unit when the channel-suffixed unit is missing', async () => {
+    const fixtureRoot = await mkdtemp(join(tmpdir(), 'happier-relay-service-'));
     const originalPlatform = process.platform;
     const originalFetch = globalThis.fetch;
 
     Object.defineProperty(process, 'platform', { value: 'linux' });
 
     try {
+      vi.stubEnv('PATH', await provisionRelayHostServiceCommands(fixtureRoot));
       globalThis.fetch = vi.fn(async () => ({
         ok: true,
         status: 200,
@@ -241,16 +252,20 @@ describe('RelayHostEngine (local legacy service name compatibility)', () => {
       globalThis.fetch = originalFetch;
       vi.resetModules();
       vi.clearAllMocks();
+      vi.unstubAllEnvs();
+      await rm(fixtureRoot, { recursive: true, force: true });
     }
   }, 60_000);
 
   it('falls back to the legacy unsuffixed launchd label when the channel-suffixed label is missing', async () => {
+    const fixtureRoot = await mkdtemp(join(tmpdir(), 'happier-relay-service-'));
     const originalPlatform = process.platform;
     const originalFetch = globalThis.fetch;
 
     Object.defineProperty(process, 'platform', { value: 'darwin' });
 
     try {
+      vi.stubEnv('PATH', await provisionRelayHostServiceCommands(fixtureRoot));
       globalThis.fetch = vi.fn(async () => ({
         ok: true,
         status: 200,
@@ -358,16 +373,20 @@ describe('RelayHostEngine (local legacy service name compatibility)', () => {
       globalThis.fetch = originalFetch;
       vi.resetModules();
       vi.clearAllMocks();
+      vi.unstubAllEnvs();
+      await rm(fixtureRoot, { recursive: true, force: true });
     }
   }, 60_000);
 
   it('controls the legacy unsuffixed launchd label when the channel-suffixed label is missing', async () => {
+    const fixtureRoot = await mkdtemp(join(tmpdir(), 'happier-relay-service-'));
     const originalPlatform = process.platform;
     const originalFetch = globalThis.fetch;
 
     Object.defineProperty(process, 'platform', { value: 'darwin' });
 
     try {
+      vi.stubEnv('PATH', await provisionRelayHostServiceCommands(fixtureRoot));
       globalThis.fetch = vi.fn(async () => ({
         ok: true,
         status: 200,
@@ -485,15 +504,19 @@ describe('RelayHostEngine (local legacy service name compatibility)', () => {
       globalThis.fetch = originalFetch;
       vi.resetModules();
       vi.clearAllMocks();
+      vi.unstubAllEnvs();
+      await rm(fixtureRoot, { recursive: true, force: true });
     }
   }, 60_000);
 
   it('falls back to the legacy unsuffixed scheduled task when the channel-suffixed task is missing', async () => {
+    const fixtureRoot = await mkdtemp(join(tmpdir(), 'happier-relay-service-'));
     const originalPlatform = process.platform;
 
     Object.defineProperty(process, 'platform', { value: 'win32' });
 
     try {
+      vi.stubEnv('PATH', await provisionRelayHostServiceCommands(fixtureRoot));
       vi.doMock('node:os', async () => {
         const actual = await vi.importActual<typeof import('node:os')>('node:os');
         return {
@@ -587,16 +610,20 @@ describe('RelayHostEngine (local legacy service name compatibility)', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
       vi.resetModules();
       vi.clearAllMocks();
+      vi.unstubAllEnvs();
+      await rm(fixtureRoot, { recursive: true, force: true });
     }
   }, 60_000);
 
   it('controls the legacy unsuffixed scheduled task when the channel-suffixed task is missing', async () => {
+    const fixtureRoot = await mkdtemp(join(tmpdir(), 'happier-relay-service-'));
     const originalPlatform = process.platform;
     const originalFetch = globalThis.fetch;
 
     Object.defineProperty(process, 'platform', { value: 'win32' });
 
     try {
+      vi.stubEnv('PATH', await provisionRelayHostServiceCommands(fixtureRoot));
       globalThis.fetch = vi.fn(async () => ({
         ok: true,
         status: 200,
@@ -700,6 +727,8 @@ describe('RelayHostEngine (local legacy service name compatibility)', () => {
       globalThis.fetch = originalFetch;
       vi.resetModules();
       vi.clearAllMocks();
+      vi.unstubAllEnvs();
+      await rm(fixtureRoot, { recursive: true, force: true });
     }
   }, 60_000);
 });

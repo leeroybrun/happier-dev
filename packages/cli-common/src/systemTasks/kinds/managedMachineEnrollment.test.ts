@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ManagedMachineFullV1Schema } from '@happier-dev/protocol/machines/managed/managedMachineV1';
 import { resolveHomeTargetFromDescriptor } from '../../homeTarget/homeTarget.js';
+import { buildEnsureCurrentUserLingerCommand } from '../../machineSetup/userLinger.js';
 import { runManagedMachineEnrollment, type ManagedNativeBootstrapIO } from './managedMachineEnrollment.js';
 import { GuestCliIdentityV1Schema } from '@happier-dev/protocol/features';
 import { CORE_MACHINE_ROLE_IDS_V1 } from '@happier-dev/protocol/machines/roles/machineRolesV1';
@@ -150,6 +151,7 @@ describe('portable managed enrollment', () => {
         }
         if (command === 'uname -s') return { status: 0, stdout: 'Linux\n', stderr: '' };
         if (command.startsWith('uname -s;')) return { status: 0, stdout: 'Linux\nx86_64\n/home/guest\n', stderr: '' };
+        if (command === buildEnsureCurrentUserLingerCommand()) return { status: 0, stdout: 'linger_enabled\n', stderr: '' };
         if (invocation.includes('auth request')) {
           if (personalGuest) {
             const enrollmentInput = JSON.parse(input ?? '{}');

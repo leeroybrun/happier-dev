@@ -1,29 +1,19 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import Module from "node:module";
+import { test, vi } from "vitest";
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 
-test("W76 RED->GREEN: createScpReadyPayloadArchive.ts lazily loads tar (0 eager resolves) and builds valid archive concurrently", async () => {
-  const hits: string[] = [];
-  const hook = Module.registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const resolved = nextResolve(specifier, context);
-      if (resolved.url.includes("/tar/") || resolved.url.includes("/minizlib/")) hits.push(resolved.url);
-      return resolved;
-    },
-  });
+test("createScpReadyPayloadArchive.ts lazily loads tar (0 eager resolves) and builds valid archive concurrently", async () => {
+  vi.doMock("tar", () => { throw new Error("archive creation must load tar only when needed"); });
   let mod: typeof import("./createScpReadyPayloadArchive.js");
   try {
-    mod = await import(pathToFileURL(resolve(process.cwd(), "packages/cli-common/src/systemTasks/kinds/createScpReadyPayloadArchive.ts")).href);
+    mod = await import("./createScpReadyPayloadArchive.js");
   } finally {
-    hook.deregister();
+    vi.doUnmock("tar");
   }
-  assert.equal(hits.length, 0, `expected 0 eager tar resolves on import, observed ${hits.length}`);
 
-  const src = await readFile(resolve(process.cwd(), "packages/cli-common/src/systemTasks/kinds/createScpReadyPayloadArchive.ts"), "utf8");
+  const src = await readFile(new URL("./createScpReadyPayloadArchive.ts", import.meta.url), "utf8");
   const listIdx = src.indexOf("async function listPayloadEntries");
   const listEnd = src.indexOf("export async function createScpReadyPayloadArchive", listIdx);
   assert.ok(src.slice(listIdx, listEnd).includes("Promise.all"), "listPayloadEntries must traverse directory entries concurrently via Promise.all");
@@ -53,18 +43,18 @@ test("W76 RED->GREEN: createScpReadyPayloadArchive.ts lazily loads tar (0 eager 
   }
 });
 
-test("W76 RED->GREEN: projectDuplicateRuntimePackages.ts, stageCliTargetRuntimeDependencies.ts, and runWorkspaceUnitProjects.ts parallelize FS loops", async () => {
-  const dupSrc = await readFile(resolve(process.cwd(), "packages/cli-common/src/componentArtifacts/projectDuplicateRuntimePackages.ts"), "utf8");
+test("projectDuplicateRuntimePackages.ts, stageCliTargetRuntimeDependencies.ts, and runWorkspaceUnitProjects.ts parallelize FS loops", async () => {
+  const dupSrc = await readFile(new URL("../../componentArtifacts/projectDuplicateRuntimePackages.ts", import.meta.url), "utf8");
   const rpIdx = dupSrc.indexOf("async function readPackages");
   const rpEnd = dupSrc.indexOf("async function equivalent", rpIdx);
   assert.ok(dupSrc.slice(rpIdx, rpEnd).includes("Promise.all"), "readPackages must scan node_modules concurrently via Promise.all");
 
-  const stageSrc = await readFile(resolve(process.cwd(), "packages/cli-common/src/componentArtifacts/stageCliTargetRuntimeDependencies.ts"), "utf8");
+  const stageSrc = await readFile(new URL("../../componentArtifacts/stageCliTargetRuntimeDependencies.ts", import.meta.url), "utf8");
   const vIdx = stageSrc.indexOf("async function visit");
   const vEnd = stageSrc.indexOf("await visit(", vIdx);
   assert.ok(stageSrc.slice(vIdx, vEnd).includes("Promise.all"), "stageCliTargetRuntimeDependencies visit() must scan subdirectories concurrently via Promise.all");
 
-  const unitSrc = await readFile(resolve(process.cwd(), "scripts/testing/runWorkspaceUnitProjects.ts"), "utf8");
+  const unitSrc = await readFile(new URL("../../../../../scripts/testing/runWorkspaceUnitProjects.ts", import.meta.url), "utf8");
   const mIdx = unitSrc.indexOf("async function mergeJsonReports");
   const mEnd = unitSrc.indexOf("export async function runWorkspaceUnitProjects", mIdx);
   assert.ok(unitSrc.slice(mIdx, mEnd).includes("Promise.all"), "mergeJsonReports must read and remove report parts concurrently via Promise.all");

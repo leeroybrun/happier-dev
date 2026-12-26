@@ -1,9 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createRelayHostEngine } from './relayHostEngine.js';
+import { provisionRelayHostServiceCommands } from './relayHostServiceCommands.fixture.js';
 
 const harness = vi.hoisted(() => ({
   fixtureRoot: '',
@@ -73,7 +75,8 @@ async function pathExists(path: string): Promise<boolean> {
 
 describe('RelayHostEngine (local uninstall cleanup)', () => {
   beforeEach(async () => {
-    harness.fixtureRoot = await mkdtemp('/tmp/relay-host-uninstall-');
+    harness.fixtureRoot = await mkdtemp(join(tmpdir(), 'relay-host-uninstall-'));
+    vi.stubEnv('PATH', await provisionRelayHostServiceCommands(harness.fixtureRoot));
     harness.homeDir = join(harness.fixtureRoot, 'home');
     harness.invoked.length = 0;
     harness.legacyRegistered = true;
@@ -82,6 +85,7 @@ describe('RelayHostEngine (local uninstall cleanup)', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await rm(harness.fixtureRoot, { recursive: true, force: true });
   });
 
