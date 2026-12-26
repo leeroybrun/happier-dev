@@ -108,7 +108,7 @@ describe('PlanOutputMessageCard (selection)', () => {
       })),
       risks: Array.from({ length: 13 }, (_, index) => `Risk ${index}`),
       milestones: Array.from({ length: 13 }, (_, index) => ({ title: `Milestone ${index}`, details: `Details ${index}` })),
-      recommendedBackendId: 'Visible engine',
+      recommendedBackendId: 'happier-session-xgbh192',
       privateMetadata: 'Hidden metadata',
     };
     const blocks = projectPlanOutputFindText(payload, { canSendMessages: true });
@@ -119,7 +119,10 @@ describe('PlanOutputMessageCard (selection)', () => {
     expect(texts).toContain('Step 9/11');
     expect(texts).toContain('Risk 11');
     expect(texts).toContain('Details 11');
-    expect(texts).toContain('Visible engine');
+    expect(texts).not.toContain('happier-session-xgbh192');
+    expect(texts).not.toContain('Recommended backend');
+    expect(screen.getTextContent()).not.toContain('happier-session-xgbh192');
+    expect(screen.getTextContent()).not.toContain('Recommended backend');
     expect(texts).not.toContain('Adopt plan');
     expect(blocks.map((block) => block.id)).not.toContain('structured-plan-adopt');
     expect(projectPlanOutputFindText({ ...payload, summary: 'Adopt plan' })
@@ -133,6 +136,17 @@ describe('PlanOutputMessageCard (selection)', () => {
     expect(new Set(blocks.map((block) => block.id)).size).toBe(blocks.length);
     expect(projectPlanOutputFindText(payload, { canSendMessages: false }).map((block) => block.text)).not.toContain('Adopt plan');
     expect(projectPlanOutputFindText(payload, { presentation: 'page' }).map((block) => block.text)).not.toContain('Plan');
+  });
+
+  it('shows the catalog name when the plan recommends a known Agent', async () => {
+    const payload: PlanOutputV1 = {
+      runRef: { runId: 'run1', callId: 'call1', backendId: 'opencode' },
+      generatedAtMs: 123, summary: 'Plan summary', sections: [], recommendedBackendId: 'opencode',
+    };
+    const screen = await renderScreen(<PlanOutputMessageCard payload={payload} sessionId="s1" canSendMessages presentation="page" />);
+    expect(screen.getTextContent()).toContain('Recommended backend');
+    expect(screen.getTextContent()).toContain('OpenCode');
+    expect(screen.getTextContent()).not.toContain('opencode');
   });
 
   it('sends the lead the committed Task addresses when adopting a structured plan', async () => {

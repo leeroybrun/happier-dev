@@ -2,6 +2,13 @@ import React from 'react';
 import { View, type TextStyle } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { readBundledAgentPresentation } from '@happier-dev/agents/presentation';
+import { normalizeAgentCatalogId } from '@/agents/backendCatalog/agentCatalogProjection';
+import { getResolvedBackendCatalogEntries } from '@/agents/backendCatalog/getResolvedBackendCatalogEntries';
+import { useDaemonMergedProjectionSummary } from '@/agents/backendCatalog/useDaemonMergedProjectionInputs';
+import { useLayoutPresentationSignal } from '@/components/ui/presentation/PluginSurfaceFocusEligibility';
+import { useSessionMachineId, useSessionServerId } from '@/sync/store/hooks';
+import { useAcpCatalogDataForServer } from '@/sync/store/useAcpCatalog';
 import type { PlanOutputV1 } from '@happier-dev/protocol/messages/structured/planOutputV1';
 import { useAdoptStructuredPlanTasks } from '@/components/sessions/plans/useAdoptStructuredPlanTasks';
 import { useOptionalSessionTranscriptSource } from '@/components/sessions/transcript/source/SessionTranscriptSourceContext';
@@ -17,6 +24,42 @@ import { Typography } from '@/constants/Typography';
 import { sync } from '@/sync/sync';
 import { t } from '@/text';
 import { fireAndForget } from '@/utils/system/fireAndForget';
+
+function buildRecommendedBackend(title: string | null) {
+    return title ? {
+        label: { id: 'structured-plan-recommendedBackend:label', text: t('session.planOutput.recommendedBackend') },
+        value: { id: 'structured-plan-recommendedBackend:value', text: title },
+    } : null;
+}
+
+function PlanRecommendedBackend({ backendId, sessionId }: Readonly<{ backendId: string; sessionId: string }>) {
+    const source = useOptionalSessionTranscriptSource();
+    const sourceServerId = source?.sessionId === sessionId ? source.serverId : null;
+    const sessionServerId = useSessionServerId(sessionId, sourceServerId === null);
+    const serverId = sourceServerId ?? sessionServerId;
+    const machineId = useSessionMachineId(sessionId);
+    const gate = useLayoutPresentationSignal();
+    const { inputs } = useDaemonMergedProjectionSummary({ machineId, serverId, gate });
+    const normalizedId = normalizeAgentCatalogId(backendId);
+    const bundled = readBundledAgentPresentation(normalizedId);
+    const accountCatalog = useAcpCatalogDataForServer(serverId, undefined, { enabled: bundled === null });
+    const title = getResolvedBackendCatalogEntries({
+        enabledAgentIds: bundled ? [normalizedId] : [],
+        retainedAcpCatalogRecord: accountCatalog,
+        discoveredBackendIds: inputs?.discoveredBackendIds ?? undefined,
+        mergedBackendProjectionById: inputs?.mergedBackendProjectionById,
+        mergedProviderProjectionById: inputs?.mergedProviderProjectionById,
+    }).find(entry => entry.backendId === normalizedId || entry.backendTargetKey === backendId)?.title
+        ?? bundled?.name ?? null;
+    const content = buildRecommendedBackend(title);
+    if (!content) return null;
+    return (
+        <View style={stylesheet.section}>
+            <StructuredFindText blockId={content.label.id} text={content.label.text} selectable accessibilityRole="header" style={stylesheet.sectionTitle} />
+            <StructuredFindText blockId={content.value.id} text={content.value.text} selectable style={stylesheet.sectionItem} />
+        </View>
+    );
+}
 
 function buildPlanOutputContent(payload: PlanOutputV1, options: Readonly<{
     canSendMessages?: boolean;
@@ -34,10 +77,6 @@ function buildPlanOutputContent(payload: PlanOutputV1, options: Readonly<{
             title: block(`section:${sectionIndex}:title`, section.title),
             items: section.items.slice(0, 12).map((text, index) => prose(`section:${sectionIndex}:item:${index}`, text)),
         })),
-        recommendedBackend: payload.recommendedBackendId ? {
-            label: block('recommendedBackend:label', t('session.planOutput.recommendedBackend')),
-            value: block('recommendedBackend:value', payload.recommendedBackendId),
-        } : null,
         risks: risks.length > 0 ? {
             label: block('risks:label', t('session.planOutput.risks')),
             items: risks.slice(0, 12).map((text, index) => prose(`risk:${index}`, text)),
@@ -63,11 +102,15 @@ export function projectPlanOutputFindText(payload: PlanOutputV1, options: Readon
     presentation?: ExecutionRunResultPresentation;
 }> = {}): readonly StructuredFindTextBlock[] {
     const content = buildPlanOutputContent(payload, options);
+    // Find has no Machine or Account catalog. Only a declared bundled name is available here.
+    const recommendedBackend = buildRecommendedBackend(payload.recommendedBackendId
+        ? readBundledAgentPresentation(normalizeAgentCatalogId(payload.recommendedBackendId))?.name ?? null
+        : null);
     return [
         ...(content.header ? [content.header] : []),
         content.summary,
         ...content.sections.flatMap((section) => [section.title, ...section.items]),
-        ...(content.recommendedBackend ? [content.recommendedBackend.label, content.recommendedBackend.value] : []),
+        ...(recommendedBackend ? [recommendedBackend.label, recommendedBackend.value] : []),
         ...(content.risks ? [content.risks.label, ...content.risks.items] : []),
         ...(content.milestones ? [content.milestones.label, ...content.milestones.items.flatMap((milestone) => [
             milestone.title, ...(milestone.details ? [milestone.details] : []),
@@ -183,11 +226,8 @@ function PlanOutputMessageCardBody(props: PlanOutputMessageCardProps & Readonly<
                 </View>
             ))}
 
-            {content.recommendedBackend ? (
-                <View style={styles.section}>
-                    <StructuredFindText blockId={content.recommendedBackend.label.id} text={content.recommendedBackend.label.text} selectable accessibilityRole="header" style={styles.sectionTitle} />
-                    <StructuredFindText blockId={content.recommendedBackend.value.id} text={content.recommendedBackend.value.text} selectable style={styles.sectionItem} />
-                </View>
+            {props.payload.recommendedBackendId ? (
+                <PlanRecommendedBackend backendId={props.payload.recommendedBackendId} sessionId={props.sessionId} />
             ) : null}
 
             {content.risks ? (
