@@ -1690,6 +1690,11 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
     // Held private evidence never holds interval publication.
     if (readTranscript) await readSessionInputPhase(selectedIds.filter(id => needsTranscript(summaries.get(id))), true, readSession, (id, error) => {
         const { bodyErrorCode } = recordPhaseReadFailure(id, error);
+        if (error instanceof UsageSessionEvidenceInterruptedError) {
+            // The transcript never arrived. Keep the separately admitted summary so
+            // coverage still counts this Session as unread and eligible for retry.
+            return summaries.get(id) ?? null;
+        }
         if (error instanceof UsageHistoryResponseHttpError && error.phase === 'request'
             && readUsageAuthorityRefusalCode(bodyErrorCode) !== null) {
             transcriptRefusal ??= bodyErrorCode;
@@ -1724,7 +1729,9 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
             try {
                 const { interruption } = await readProjected(phaseQuery, ids, ownerSignal, row => open(row.sessionId, row));
                 if (interruption) {
-                    for (const id of interruption.sessionIds) completed.set(id, { error: interruption.error });
+                    for (const id of interruption.sessionIds) {
+                        completed.set(id, { error: sessionInputs.detailRefusal(id) ?? interruption.error });
+                    }
                 }
             } catch (error) {
                 requireCurrent(context, ownerSignal);
