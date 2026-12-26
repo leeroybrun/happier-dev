@@ -389,6 +389,8 @@ describe('file transfers (upload)', () => {
     ).resolves.toEqual({
       success: false,
       error: SERVER_ROUTED_FILE_TRANSFER_SIZE_LIMIT_ERROR,
+      errorCode: 'request_too_large',
+      details: { reason: 'upload_size_limit', maxBytes: 4 },
     });
   });
 
@@ -412,6 +414,8 @@ describe('file transfers (upload)', () => {
     ).resolves.toEqual({
       success: false,
       error: SERVER_ROUTED_FILE_TRANSFER_SIZE_LIMIT_ERROR,
+      errorCode: 'request_too_large',
+      details: { reason: 'upload_size_limit', maxBytes: 4 },
     });
   });
 
