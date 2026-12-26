@@ -649,8 +649,8 @@ it('uses the admitted Member’s own comparison through detached Review and Work
       }
       throw new Error(`Unexpected Home request ${path}`);
     });
-    const admitted = async (requestId: string, actorAccountId = accountId) => {
-      const actionId = REVIEW_START_ACTION_ID_V1;
+    const admitted = async (requestId: string, actorAccountId = accountId,
+      actionId: typeof REVIEW_START_ACTION_ID_V1 | 'scm.diffSummary.capture' = REVIEW_START_ACTION_ID_V1) => {
       const role = actorAccountId === custodianAccountId ? 'manage' : 'use';
       const authorization = ExternalActionExecutionAuthorizationV1Schema.parse({
         v: 1, token: requestId, binding: {
@@ -835,6 +835,17 @@ it('uses the admitted Member’s own comparison through detached Review and Work
         comparisonCapture: { cwd, sessionId: memberSessionId, comparisonId: scoped.comparison.id, source }, previousRoundContext: null,
       }, context);
       expect.soft(await readScoped()).toMatchObject({ ok: true, result: { comparisonId: scoped.comparison.id } });
+
+      const changesInput = { cwd, sessionId: memberSessionId, comparisonId: scoped.comparison.id, projection: { kind: 'index' } };
+      const openReviewChanges = async (requestId: string, actorAccountId = accountId) => receiver.execute(
+        'scm.diffSummary.capture', changesInput, await admitted(requestId, actorAccountId, 'scm.diffSummary.capture'),
+      );
+      const changes = await openReviewChanges('inbox-changes');
+      expect.soft(changes, JSON.stringify(changes)).toMatchObject({ ok: true, result: { success: true,
+        comparison: { id: scoped.comparison.id, inventory: { files: [{ path: 'changed.txt' }] } } } });
+      const unrelatedChanges = await openReviewChanges('inbox-other-changes', custodianAccountId);
+      expect.soft(unrelatedChanges).not.toMatchObject({ ok: true, result: { success: true } });
+
       memberCanReadSession = false;
       sessionReads.length = 0;
       expect.soft(await readScoped()).toMatchObject({

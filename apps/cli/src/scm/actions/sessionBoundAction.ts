@@ -176,9 +176,15 @@ export function createSessionBoundScmAction(
       // runtime owner's credentials. Ordinary CLI callers prove access at Home.
       if (context.actionCaller?.kind === 'session' && context.actionCaller.sessionId !== sessionId) return false;
       if (context.rpcSessionAuthorization) return context.rpcSessionAuthorization.sessionId === sessionId;
-      // Manage retains its Account shelf access. Use consumes its admitted read
-      // only when the stored scope and the source both have no Session.
-      if (machineRequesterReviewAccess && admission?.role !== 'use') return true;
+      // An admitted person opening their retained comparison reads from their Account shelf.
+      // Its source Session is provenance, rather than a live read of that Session.
+      if (machineRequesterReviewAccess && (admission?.role !== 'use' || (
+        context.authority === 'present_user' && signedAuthorization
+        && isOriginalAccountActionCustody(signedAuthorization.binding)
+        && !signedAuthorization.binding.workflowActionOrigin && !signedAuthorization.binding.sessionActionSource
+        && signedAuthorization.binding.accountId === requesterAccountId
+        && (await import('@/scm/accountScope')).readScmAccountScope() === requesterAccountId
+      ))) return true;
       if (!sessionId) return Boolean(machineRequesterReviewAccess || localRootReviewAccess);
       const { fetchSessionById } = await import("@/session/transport/http/sessionsHttp");
       if (requesterBootstrap) {
