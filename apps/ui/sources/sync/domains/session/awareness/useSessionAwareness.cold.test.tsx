@@ -6,6 +6,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDeferred, standardCleanup } from '@/dev/testkit';
+import { pushRuntimeFetchOverlay } from '@/utils/system/runtimeFetch';
 import { createPlainSessionCurrentProjectionRecordFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import { createPlainAccountEncryptionCurrentnessFixture } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
 import { createPlainProjectAccountRowListFixture } from '@/dev/testkit/fixtures/projectAccountRows';
@@ -63,7 +64,10 @@ it.each(['plain', 'e2ee', 'retired'] as const)('hydrates a never-opened scoped p
     }
     const started = createDeferred<void>();
     const release = createDeferred<void>();
-    const observed: string[] = [];
+    const observed: Array<{ pathname: string; method: string }> = [];
+    const isSnapshotRead = ({ pathname, method }: typeof observed[number]) =>
+        pathname === '/v2/sessions/read-batch' && method === 'POST'
+        || pathname === `/v2/sessions/${sessionId}` && method === 'GET';
     const boundary = createSessionReadBatchHttpBoundary(async request => {
         if (request.path !== `/v2/sessions/${sessionId}`) return undefined;
         started.resolve();
@@ -78,7 +82,6 @@ it.each(['plain', 'e2ee', 'retired'] as const)('hydrates a never-opened scoped p
         request: async (url, init) => {
             const target = new URL(String(url));
             const path = target.pathname;
-            observed.push(path);
             if (path === '/v2/sessions/read-batch' || path === `/v2/sessions/${sessionId}`) return await boundary.handle({
                 home: mode, accountId: 'cold-account', url: target, path, method: init?.method ?? 'GET',
                 headers: new Headers(init?.headers), signal: init?.signal, body: init?.body ? JSON.parse(String(init.body)) : undefined,
@@ -129,16 +132,23 @@ it.each(['plain', 'e2ee', 'retired'] as const)('hydrates a never-opened scoped p
     // Unlike this host's split react-test-renderer peer, React DOM shares the app's actual React.
     const root = createRoot(document.createElement('div'));
     const rerender = () => act(async () => { root.render(<Probe />); });
-    await rerender();
-    await vi.waitFor(() => expect(scopeState.lifetime).not.toBeNull());
-    const capturedLifetime = scopeState.lifetime!;
+    // The Home fixture can invoke a single-read handler internally to build a batch response.
+    const stopObserving = pushRuntimeFetchOverlay(next => (input, init) => {
+        const pathname = new URL(input instanceof Request ? input.url : String(input)).pathname;
+        const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+        observed.push({ pathname, method });
+        return next(input, init);
+    });
     try {
+        await rerender();
+        await vi.waitFor(() => expect(scopeState.lifetime).not.toBeNull());
+        const capturedLifetime = scopeState.lifetime!;
         expect(isSessionListRowVisible(sessionId, serverId)).toBe(false);
-        expect(observed.some(path => path === `/v2/sessions/${sessionId}` || path === '/v2/sessions/read-batch')).toBe(false);
+        expect(observed.some(isSnapshotRead)).toBe(false);
         enabled = true;
         await rerender();
         if (mode === 'retired') {
-            await vi.waitFor(() => expect(observed.some(path => path === '/v2/sessions/read-batch' || path === `/v2/sessions/${sessionId}`)).toBe(true));
+            await vi.waitFor(() => expect(observed.some(isSnapshotRead)).toBe(true));
             await started.promise;
             await act(async () => { await connection?.dispose(); connection = undefined; });
         }
@@ -151,9 +161,9 @@ it.each(['plain', 'e2ee', 'retired'] as const)('hydrates a never-opened scoped p
             await vi.waitFor(() => expect(values.map(value => value.oldestPendingRequest?.id)).toEqual(['exec-cold', 'exec-cold']));
             expect(values[0].awareness?.operational.primary).toBe('permission_required');
             expect(isSessionListRowVisible(sessionId, serverId)).toBe(true);
-            expect(observed.filter(path => path === '/v2/sessions/read-batch' || path === `/v2/sessions/${sessionId}`)).toHaveLength(1);
+            expect(observed.filter(isSnapshotRead)).toHaveLength(1);
             expect(getVisibleSessionSurfaces().some(value => value.sessionId === sessionId)).toBe(false);
-            expect(observed.some(path => path.includes(`/sessions/${sessionId}/messages`))).toBe(false);
+            expect(observed.some(({ pathname }) => pathname.includes(`/sessions/${sessionId}/messages`))).toBe(false);
             // Real registered socket listeners must clear the cold-acquired request after settlement.
             const settledState = { requests: {}, completedRequests: { 'exec-cold': { ...request, status: 'approved', completedAt: now + 1 } } };
             const settledValue = writer ? await writer.getSessionEncryption(sessionId)!.encryptRaw(settledState) : JSON.stringify(settledState);
@@ -165,7 +175,7 @@ it.each(['plain', 'e2ee', 'retired'] as const)('hydrates a never-opened scoped p
                         agentState: { version: 2, value: settledValue } } });
             });
             await vi.waitFor(() => expect(values.every(value => value.oldestPendingRequest === null)).toBe(true));
-            expect(observed.some(path => path.includes(`/sessions/${sessionId}/messages`))).toBe(false);
+            expect(observed.some(({ pathname }) => pathname.includes(`/sessions/${sessionId}/messages`))).toBe(false);
             const nextState = { ...settledState, requests: { 'exec-next': { ...request, createdAt: now + 2 } } };
             const nextValue = writer ? await writer.getSessionEncryption(sessionId)!.encryptRaw(nextState) : JSON.stringify(nextState);
             await act(async () => {
@@ -175,7 +185,7 @@ it.each(['plain', 'e2ee', 'retired'] as const)('hydrates a never-opened scoped p
                         agentState: { version: 3, value: nextValue } } });
             });
             await vi.waitFor(() => expect(values.map(value => value.oldestPendingRequest?.id)).toEqual(['exec-next', 'exec-next']));
-            expect(observed.some(path => path.includes(`/sessions/${sessionId}/messages`))).toBe(false);
+            expect(observed.some(({ pathname }) => pathname.includes(`/sessions/${sessionId}/messages`))).toBe(false);
             await act(async () => { clearSessionSurfaceVisibilityForServerScopeReset(); });
             expect(isSessionListRowVisible(sessionId, serverId)).toBe(true);
             enabled = false;
@@ -184,6 +194,7 @@ it.each(['plain', 'e2ee', 'retired'] as const)('hydrates a never-opened scoped p
             expect(values.every(value => value.oldestPendingRequest === null)).toBe(true);
         }
     } finally {
+        stopObserving();
         release.resolve();
         await act(async () => { root.unmount(); });
     }
