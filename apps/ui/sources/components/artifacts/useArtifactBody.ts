@@ -47,7 +47,9 @@ export function useArtifactBody(artifactId: string, artifact: DecryptedArtifact 
     }, [retentionId, lifetime]);
     // Opening an exact reference must not depend on Account inventory hydration.
     // Inactive consumers (for example an unmounted widget scope) explicitly opt out.
-    const needsBody = artifact === null ? options?.readMissing !== false : artifact.isDecrypted !== false && artifact.body === undefined;
+    // Inventory uses current keys. An exact open can recover an older shared body.
+    const needsBody = artifact === null ? options?.readMissing !== false
+        : artifact.isDecrypted ? artifact.body === undefined : artifact.availability.reason === 'decryption_failed';
     // A content-only socket row has no HTTP owner/grant authority. Complete bytes
     // still need that exact authenticated projection before a consumer admits them.
     const needsAuthority = artifact !== null && artifact.isDecrypted !== false

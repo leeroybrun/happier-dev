@@ -36,6 +36,7 @@ import { createNewSessionComposerDocumentOwner } from '@/components/sessions/com
 import { readNewSessionDraftFromRepository } from '@/components/sessions/composer/newSessionDraftRepositoryAdapter';
 import { prepareSessionDraftPersistenceStorage } from '@/sync/ops/sessionDrafts/sessionDraftPersistenceStorage';
 import { PROMPT_DOC_ARTIFACT_KIND_V2 } from '@happier-dev/protocol/artifacts/artifactKindV1';
+import type { ArtifactHttpReadV1 } from '@happier-dev/protocol/artifacts/artifactAccessV1';
 import { openStoredReviewCommentV1 } from '@happier-dev/protocol/reviews/comments/content';
 import { deriveReviewCommentStructuralMutationV1, ReviewCommentPrepareMutationRequestV1Schema,
     ReviewCommentPrepareMutationResponseV1Schema, ReviewCommentCommitMutationRequestV1Schema,
@@ -1532,6 +1533,59 @@ describe('Artifact composed view reads', () => {
         } finally {
             await screen.unmount();
         }
+    });
+
+    it('opens a shared Document whose inventory row is locked after recovery key replacement', async () => {
+        const { ACCOUNT_RECOVERY_HISTORY_PATH_V1 } = await import('@happier-dev/protocol/auth/accountRecoveryRotation');
+        const { sealEncryptedDataKeyEnvelopeV1 } = await import('@happier-dev/protocol/crypto/encryptedDataKeyEnvelopeV1');
+        const { deriveAccountContentRootV2 } = await import('@happier-dev/protocol/crypto/keyDerivation');
+        const { deriveAccountXWingDraft11PublicKey, loadXWingDraft11 } = await import('@happier-dev/protocol/crypto/xWingDraft11');
+        const { createRotatedRecoveryAccountFixture } = await import('@/dev/testkit/fixtures/rotatedRecoveryAccount');
+        const { createServedHomeAccountToken } = await import('@/dev/testkit/harness/actionHomesHttpHarness');
+        const { ArtifactEncryption } = await import('@/sync/encryption/artifactEncryption');
+        const { resolveScopedAccountEncryption } = await import('@/sync/encryption/scopedAccountEncryption');
+        const { decryptArtifactListItems } = await import('@/sync/engine/artifacts/syncArtifacts');
+        const { getRandomBytes } = await import('@/platform/cryptoRandom');
+        const accountId = 'share-recipient';
+        const homeId = 'srv_shared_document_recovery';
+        const previousSecret = new Uint8Array(32).fill(54);
+        const currentSecret = new Uint8Array(32).fill(55);
+        const rotated = await createRotatedRecoveryAccountFixture({ homeId, accountId, previousSecret, currentSecret });
+        const credentials = { token: createServedHomeAccountToken(accountId, true),
+            secret: encodeBase64(currentSecret, 'base64url'), recoveryLocator: rotated.recoveryLocator,
+            legacyContentKey: rotated.legacyContentKey };
+        const dataKey = getRandomBytes(32);
+        const codec = new ArtifactEncryption(dataKey);
+        const body = 'The shared garden keeps two cedar trees.';
+        const artifact = { id: 'shared-document', access: 'edit', ownerAccountId: 'share-sender', publicAudience: 'none',
+            encryptionMode: 'e2ee', headerVersion: 1, bodyVersion: 1, seq: 1, createdAt: 1, updatedAt: 1,
+            header: await codec.encryptHeader({ kind: 'markdown', title: 'Shared garden' }),
+            body: await codec.encryptBody({ body }),
+            dataEncryptionKey: encodeBase64(sealEncryptedDataKeyEnvelopeV1({ suite: 'other', purpose: 'artifact',
+                dataKey, recipientPublicKey: await deriveAccountXWingDraft11PublicKey(deriveAccountContentRootV2(previousSecret)),
+                kem: await loadXWingDraft11(), randomBytes: getRandomBytes })) } satisfies ArtifactHttpReadV1;
+        const served = await serveActionHomes({ homes: [{ key: 'recipient', serverUrl: 'https://shared-doc-recovery.test',
+            serverIdentityId: homeId, accountId, accountMode: 'e2ee', currentAccount: true, credentials,
+            encryptionCurrentness: () => rotated.currentness }], route: request => {
+            if (request.path === ACCOUNT_RECOVERY_HISTORY_PATH_V1) return Response.json(rotated.historyResponse);
+            if (request.path === '/v1/artifacts/read') return Response.json({ items: [
+                { artifactId: artifact.id, ok: true, artifact, recipientCensus: null },
+            ] });
+            if (request.path === `/v1/artifacts/${artifact.id}`) return Response.json(artifact);
+            return createEmptyAccountBootstrapHttpResponse(request.url.pathname + request.url.search, { method: request.method }) ?? undefined;
+        } });
+        disposeHome = served.dispose;
+        expect(await sync.awaitBootstrapForegroundAcquisition()).toBe(true);
+        const home = served.homes.recipient!;
+        const encryption = await resolveScopedAccountEncryption({ serverId: home.id, serverUrl: home.serverUrl, credentials });
+        const [inventory] = await decryptArtifactListItems({ artifacts: [artifact], encryption, artifactDataKeys: new Map(), workClass: 'bulk' });
+        expect(inventory).toMatchObject({ isDecrypted: false, availability: { reason: 'decryption_failed' } });
+        getStorage().getState().addArtifact(inventory!);
+
+        const screen = await renderScreen(<OpenView id={artifact.id} />);
+        try {
+            await waitForHomeGovernance(() => expect(screen.getTextContent()).toContain(body));
+        } finally { await screen.unmount(); }
     });
 
     it('displays a workspace copy without fabricating a Session destination', async () => {
