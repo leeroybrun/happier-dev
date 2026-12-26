@@ -96,13 +96,16 @@ export function projectReleaseLessPluginDeclarations(input: Readonly<{
     const declarations = new Map<string, ReleaseLessPluginDeclaration>();
     for (const target of input.activationTargets) {
         const custody = input.sourceCustodiesByPluginId.get(target.pluginId);
-        if (custody?.kind === 'managed') continue;
+        const registryMaterializationId = input.registryMaterializationIdsByPluginId[target.pluginId];
+        // A folder or Git install has no release that could declare it, so this Machine does.
+        const installedWithoutRelease = custody?.kind === 'managed' && registryMaterializationId !== undefined
+            && (custody.installSource === 'localPath' || custody.installSource === 'git');
+        if (custody?.kind === 'managed' && !installedWithoutRelease) continue;
         const sourceClass = custody?.kind === 'bundled_first_party' || target.sourceSpec?.kind === 'bundled'
             ? 'bundledFirstParty' as const
-            : custody?.kind === 'development' || target.sourceSpec?.kind === 'path'
+            : installedWithoutRelease || custody?.kind === 'development' || target.sourceSpec?.kind === 'path'
                 ? 'localPath' as const : null;
         if (!sourceClass) continue;
-        const registryMaterializationId = input.registryMaterializationIdsByPluginId[target.pluginId];
         const materializationId = registryMaterializationId ?? releaseLessRuntimeMaterializationId(target.pluginId);
         declarations.set(target.pluginId, Object.freeze({
             manifest: target.manifest,

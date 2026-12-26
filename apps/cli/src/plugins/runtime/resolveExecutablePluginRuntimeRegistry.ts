@@ -1401,9 +1401,9 @@ export async function resolveExecutablePluginRuntimeRegistry(
         // Collection admission and plugin-facing feature decisions consume the SAME
         // daemon snapshot resolver; the host does not keep a second one.
         ...(resolveServerFeaturesSnapshot ? { resolveServerFeaturesSnapshot } : {}),
-        // Bundled first-party and development/drop-in custody is selected by
-        // this daemon, not by a portable Account release, so only those claim
-        // a release-less Account intent with their admitted manifest.
+        // Only a plugin without a portable Account release (bundled, development,
+        // drop-in, installed from a folder or Git) claims a release-less Account
+        // intent with its admitted manifest.
         resolveReleaseLessDeclaration: (pluginId) => (
             scopedActionRuntime || !releaseLessDeclarationsByPluginId.get(pluginId)?.claimsAccountIntent
                 ? null : releaseLessDeclarationsByPluginId.get(pluginId)?.manifest ?? null

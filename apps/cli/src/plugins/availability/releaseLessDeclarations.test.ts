@@ -165,6 +165,19 @@ describe('release-less plugin declarations', () => {
         expect(page).not.toHaveProperty('occurrenceId');
         expect(page).not.toHaveProperty('materializationRef');
     });
+    it.each(['localPath', 'git'] as const)('declares a plugin installed from %s, which has no release of its own', (installSource) => {
+        const installed = manifest('acme.local', { events: [EVENT] });
+        const declarations = projectReleaseLessPluginDeclarations({
+            activationTargets: [{ pluginId: installed.id, manifest: installed }],
+            sourceCustodiesByPluginId: new Map([[installed.id, { ...MANAGED, installSource }]]),
+            registryMaterializationIdsByPluginId: { [installed.id]: 'installed-copy' },
+            observedAt: 12,
+        });
+        expect(declarations.get(installed.id)).toMatchObject({
+            claimsAccountIntent: true, materializationId: 'installed-copy', runtimeMaterialization: null,
+        });
+    });
+
     it('declares daemon-selected plugins with Account-scoped contributions and reports only the ones no registry record covers', () => {
         const declarations = projectReleaseLessPluginDeclarations({
             activationTargets: [
