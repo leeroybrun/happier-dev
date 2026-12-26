@@ -98,7 +98,7 @@ export async function moveServiceFromDevice(account: LazyActionAccountContext, m
     try {
         const outcome = await relocate(move, { signal: leaving.signal, updateProgress: ({ phase }) => {
             if (phase === 'stopping') context.signal?.removeEventListener('abort', leave);
-            stopped = phase === 'stopped' || phase === 'copying';
+            if (phase === 'stopped') stopped = true;
         } });
         if (outcome.ok) return outcome.result;
         return stopped ? { ...outcome, details: { ...asRecord(outcome.details), serviceStopped: true } } satisfies ActionExecuteFailure : outcome;

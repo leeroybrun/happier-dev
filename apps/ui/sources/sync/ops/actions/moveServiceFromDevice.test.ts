@@ -45,7 +45,7 @@ const secret = new Uint8Array(32).fill(31);
 const setupReview = { reviewedEffect: { runs: 'nothing' }, reviewedEffectDigest: 'setup-1' };
 const selection = { kind: 'manifest' as const, name: 'web' };
 
-type Fault = 'copy_conflict' | 'stop_refused' | 'start_refused' | 'left_the_page' | undefined;
+type Fault = 'copy_conflict' | 'stop_refused' | 'start_refused' | 'start_failed' | 'left_the_page' | undefined;
 
 async function moveWeb(fault?: Fault) {
     const credentials = { token: createAccountTokenForTests(accountId, { currentAccount: true }), secret: encodeBase64(secret, 'base64url') };
@@ -64,6 +64,11 @@ async function moveWeb(fault?: Fault) {
     const readable = new Map<string, unknown>();
     const page = new AbortController();
     const endpoint = { connected: true, scanned: true, scanProblemCount: 0, transitionProblemCount: 0 };
+    const startResult = () => {
+        if (fault === 'start_refused') return { status: 'denied', reasonCode: 'launcher_start_denied' };
+        if (fault === 'start_failed') return { status: 'failed', reasonCode: 'plugin_managed_service_establishment_failed' };
+        return { status: 'succeeded', currentTarget: service(to, 'web-2') };
+    };
     const answers: Readonly<Partial<Record<ActionId, (input: Record<string, unknown>) => unknown>>> = {
         'workspace.sync.relationship.flush': () => ({ v: 1, relationshipId: link.relationshipId, status: { relationshipId: link.relationshipId,
             controllerMachineId: FROM, state: fault === 'copy_conflict' ? 'conflicted' : 'watching', alphaPath: from.rootPath, betaPath: to.rootPath,
@@ -77,7 +82,7 @@ async function moveWeb(fault?: Fault) {
                 ...(fault === 'stop_refused' ? { reasonCode: 'termination_incomplete' } : {}) };
         },
         'localServices.launcher.start': input => ({ protocolVersion: 1, machineId: TO, targetId: input.targetId, snapshot: { v: 1, machineId: TO, updatedAt: 2, targets: [] },
-            ...(fault === 'start_refused' ? { status: 'denied', reasonCode: 'launcher_start_denied' } : { status: 'succeeded', currentTarget: service(to, 'web-2') }) }),
+            ...startResult() }),
     };
     machineRpc.mockImplementation(async (request: { method: string; machineId: string }) => {
         if (request.method !== RPC_METHODS.DAEMON_LOCAL_SERVICES_LAUNCHER_SNAPSHOT) throw new Error(`Unexpected ${request.method} at ${request.machineId}`);
@@ -182,5 +187,15 @@ describe("an encrypted person moves a service between somebody else's computers"
     it('starts it there also when the person leaves the page after it stopped', async () => {
         const { steps } = await moveWeb('left_the_page');
         expect(steps.at(-1)).toBe(`localServices.launcher.start @ ${TO}`);
+    });
+
+    it('reports the confirmed origin stop and the failed destination start together', async () => {
+        const { result } = await moveWeb('start_failed');
+        expect(result).toMatchObject({
+            ok: false,
+            errorCode: 'outcome_uncertain',
+            failureCause: { errorCode: 'plugin_managed_service_establishment_failed' },
+            details: { serviceStopped: true },
+        });
     });
 });
