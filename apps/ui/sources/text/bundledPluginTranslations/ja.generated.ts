@@ -8899,6 +8899,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.seo.ui.historyLivesOnCurrentlyOffline": "履歴は {machine} にあります（現在オフライン）。",
   "plugins.seo.ui.historyMachine": "履歴を保存するマシン",
   "plugins.seo.ui.historyOn": "{machine} にある履歴",
+  "plugins.seo.ui.historyOnHappierCloud": "Happier Cloud にある履歴",
   "plugins.seo.ui.historyOnOffline": "{machine} にある履歴 · オフライン",
   "plugins.seo.ui.howAShareLooks": "共有したときの見え方",
   "plugins.seo.ui.impressions": "表示回数",

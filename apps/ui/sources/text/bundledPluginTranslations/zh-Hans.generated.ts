@@ -8899,6 +8899,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.seo.ui.historyLivesOnCurrentlyOffline": "历史记录位于 {machine}，目前离线。",
   "plugins.seo.ui.historyMachine": "历史记录所在机器",
   "plugins.seo.ui.historyOn": "历史记录位于 {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "历史记录位于 Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "历史记录位于 {machine} · 离线",
   "plugins.seo.ui.howAShareLooks": "分享后的样子",
   "plugins.seo.ui.impressions": "展示次数",

@@ -8899,6 +8899,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.seo.ui.historyLivesOnCurrentlyOffline": "Historia jest na {machine}, która jest teraz offline.",
   "plugins.seo.ui.historyMachine": "Maszyna z historią",
   "plugins.seo.ui.historyOn": "Historia na {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "Historia w Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "Historia na {machine} · offline",
   "plugins.seo.ui.howAShareLooks": "Jak wygląda udostępnienie",
   "plugins.seo.ui.impressions": "Wyświetlenia",

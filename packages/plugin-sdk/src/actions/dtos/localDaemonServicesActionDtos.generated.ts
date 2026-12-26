@@ -243,6 +243,7 @@ export type LocalDaemonServicesActionResultById = {
         environmentId: string;
         revision: number;
         targetLinkId: string;
+        projectSourceId?: string | undefined;
     } | {
         kind: 'partial';
         errorCode: string;

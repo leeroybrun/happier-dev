@@ -1503,6 +1503,7 @@ export const PLUGIN_UI_HOST_PROVIDED_PROTOCOL_MODULE_IMPORTERS: Readonly<Record<
     '@happier-dev/protocol/execution/runs/resultContract': () => import('../../execution/runs/resultContract.js'),
     '@happier-dev/protocol/execution/runs/resultContractV1': () => import('../../execution/runs/resultContractV1.js'),
     '@happier-dev/protocol/execution/runs/runPrimitives': () => import('../../execution/runs/runPrimitives.js'),
+    '@happier-dev/protocol/execution/runs/runStartChoicesReceiptV1': () => import('../../execution/runs/runStartChoicesReceiptV1.js'),
     '@happier-dev/protocol/execution/runs/startRequest': () => import('../../execution/runs/startRequest.js'),
     '@happier-dev/protocol/execution/runs/streaming': () => import('../../execution/runs/streaming.js'),
     '@happier-dev/protocol/execution/runs/waitForTerminal': () => import('../../execution/runs/waitForTerminal.js'),
