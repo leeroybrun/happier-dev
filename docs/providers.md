@@ -3764,7 +3764,7 @@ model id stays listed when protocol presentations use different display names.
 Aliases that identify different canonical models remain ambiguous. Session and Run
 launches still carry their actual Agent target and apply its compatibility rules.
 
-In 0.3 development, the managed wrapper uses Go 1.27.4 and CLIProxyAPI SDK
+In 0.3 development, the managed wrapper uses Go 1.27.5 and CLIProxyAPI SDK
 `/v8` v8.1.19 as pinned in
 [`managed-runtime/go.mod`](../packages/plugins/cliproxyapi/managed-runtime/go.mod).
 Build and notice verification use that same toolchain and module graph. Catalog

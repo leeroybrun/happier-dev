@@ -11,6 +11,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -291,7 +292,9 @@ func catalogProjectorCommand(mode string) *exec.Cmd {
 	toolDir := filepath.Dir(sourceFile)
 	loader := filepath.Join(toolDir, "../../../../../../packages/cli-common/registerSourceRuntime.mjs")
 	projector := filepath.Join(toolDir, "../../../tools/catalog/generate.mjs")
-	return exec.Command("node", "--conditions=happier-source", "--import", loader, projector, mode)
+	// Node takes --import only as a file URL where paths start with a drive letter.
+	loaderURL := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(loader), "/")}
+	return exec.Command("node", "--conditions=happier-source", "--import", loaderURL.String(), projector, mode)
 }
 
 func renderCatalog(version string, rows map[string][]model) ([]byte, error) {

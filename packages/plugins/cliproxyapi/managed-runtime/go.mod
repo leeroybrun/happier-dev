@@ -1,6 +1,6 @@
 module github.com/happier-dev/happier/packages/plugins/cliproxyapi/managed-runtime
 
-go 1.27.4
+go 1.27.5
 
 tool golang.org/x/vuln/cmd/govulncheck
 
@@ -76,7 +76,7 @@ require (
 	golang.org/x/arch v0.8.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/mod v0.42.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.30.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
