@@ -12980,7 +12980,7 @@ const machineDetailPageTranslations = { de: translated({
                     levelLabel: "Druckstufe",
                 },
                 disk: {
-                    title: "Speicherplatz fast voll",
+                    title: "Laufwerk fast voll",
                     rule: ({ threshold }) => `Wenn ein Volume weniger als ${threshold} frei hat`,
                     when: ({ threshold }) => `ein Volume weniger als ${threshold} frei hat`,
                     onDescription: "Für jedes Volume geprüft.",
