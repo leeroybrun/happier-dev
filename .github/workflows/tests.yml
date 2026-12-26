@@ -2239,11 +2239,17 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/install-ci-chromium
 
+      - name: Install PostgreSQL for database engine tests
+        if: ${{ !cancelled() }}
+        run: sudo apt-get install -y postgresql-16 postgresql-16-hypopg
+
       - name: Run shared package unit tests
         if: ${{ !cancelled() }}
         env:
           HAPPIER_WORKSPACE_BUILD_MODE: source-dev
           HAPPIER_TEST_NATIVE_POSTGRES_IMAGE: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+          HAPPIER_DATABASE_STATS_POSTGRES_BIN: /usr/lib/postgresql/16/bin
+          HAPPIER_INDEX_ADVICE_POSTGRES_BIN: /usr/lib/postgresql/16/bin
           HAPPIER_SHIPPED_TREE: ${{ github.workspace }}/.ci/released-cli-stable
         run: pnpm run test:shared-packages --mode ci --part=${{ matrix.part }}/5
 
