@@ -830,25 +830,21 @@ async function readExecutionRunTurnStreamUntilDone(args: Readonly<{
   runId: string;
   streamId: string;
   maxEvents?: number;
-  maxReads?: number;
 }>): Promise<Array<unknown>> {
-  let lastEvents: Array<unknown> = [];
-
-  for (let i = 0; i < (args.maxReads ?? 8); i += 1) {
+  const events: unknown[] = [];
+  let cursor = 0;
+  while (true) {
     const read = await args.manager.readTurnStream(args.runId, {
       streamId: args.streamId,
-      cursor: 0,
+      cursor,
+      waitForEvents: true,
       ...(typeof args.maxEvents === 'number' ? { maxEvents: args.maxEvents } : {}),
     });
-    expect(read.ok).toBe(true);
-    lastEvents = (read as { events: Array<unknown> }).events;
-    if ((read as { done?: boolean }).done === true) {
-      return lastEvents;
-    }
-    await Promise.resolve();
+    if (!read.ok) throw new Error(read.error);
+    events.push(...read.events);
+    if (read.done) return events;
+    cursor = read.nextCursor;
   }
-
-  return lastEvents;
 }
 
 type PromptRuntimeHandler = (
