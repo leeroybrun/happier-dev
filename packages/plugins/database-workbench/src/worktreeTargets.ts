@@ -67,7 +67,7 @@ export async function readSessionWorktreeScope(context: PluginInvocationContext)
         { sessionId: session.id, includeAcceptedWorkspace: true }, { signal: context.signal }));
     const accepted = status.success && 'session' in status.data ? status.data : undefined;
     if (!accepted?.acceptedWorkspace || !accepted.acceptedProject) throw new PluginError({ code: 'database_target_unavailable',
-        message: 'This Session’s folder isn’t in a Project that Happier knows, so its databases can’t be listed. Saved connections are still available.' });
+        message: 'To list this Session’s databases, add its folder as a Project in Happier and try again.' });
     if (!requesterAccount || !chosenMachine) return unavailable();
     const { checkout } = accepted.acceptedWorkspace;
     const workspace = checkout.kind === 'managed' ? checkout : { serverId: checkout.serverId, machineId: checkout.machineId,

@@ -82,7 +82,7 @@ it('lists the databases of the calling Session’s own Project from its Session 
             .rejects.toMatchObject({ code: 'database_target_unavailable' });
         status = { session };
         await expect(kit.invokeAction(list, { scope: { kind: 'session' } }, agent))
-            .rejects.toMatchObject({ code: 'database_target_unavailable' });
+            .rejects.toMatchObject({ code: 'database_target_unavailable', message: expect.stringMatching(/add .*folder.* as a Project/i) });
     } finally { await kit.dispose(); }
 });
 
