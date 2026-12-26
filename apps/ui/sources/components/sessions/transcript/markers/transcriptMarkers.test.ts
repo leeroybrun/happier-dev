@@ -230,6 +230,23 @@ describe('transcript markers', () => {
     expect(shape(result)).toEqual(['m1', 'm3', 'transcript-marker:turn-end:stopped', 'm4', 'm8', 'transcript-marker:turn-end:next']);
   });
 
+  it('ends a stopped turn before its unanchored replacement while retaining its accepted input and tools', () => {
+    const { rows, getMessageById } = rowsFor([user(1), agent(2), user(3), tool(4, 'Read'), user(5), tool(6, 'Bash')]);
+    const turnEnds = projectTranscriptTurnEnds([
+      { turnId: 'stopped', status: 'cancelled', startedAt: 0, updatedAt: 29_000, terminalAt: 29_000,
+        transcriptAnchors: { startSeqInclusive: 1, startUserMessageSeq: 1, userMessageSeqs: [1, 3], endSeqInclusive: 6 } },
+      { turnId: 'replacement', status: 'in_progress', startedAt: 30_000, updatedAt: 30_000 },
+    ]);
+    const result = insertTranscriptMarkers({ items: rows, sessionId: 's1', getMessageById, viewerScope: null, newDividerAfterSeq: null, turnEnds });
+    const oldGroup = rows.find(row => row.kind === 'tool-group-header' && row.toolMessageIds.includes('m4'));
+    const oldTool = result.findIndex(row => row.kind === 'tool-group-footer' && oldGroup?.kind === 'tool-group-header' && row.groupId === oldGroup.groupId);
+    const marker = result.findIndex(row => row.id === 'transcript-marker:turn-end:stopped');
+    const replacement = result.findIndex(row => row.kind === 'message' && row.messageId === 'm5');
+    expect(oldTool).toBeGreaterThan(-1);
+    expect(marker).toBe(oldTool + 1);
+    expect(replacement).toBe(marker + 1);
+  });
+
   it('says once that an answer was stopped, and keeps the older record where no line tells it', () => {
     const stopEvent = (seq: number, createdAt: number): Message => ({ kind: 'agent-event', id: `m${seq}`, localId: null, seq, createdAt,
       event: { type: 'task-lifecycle', event: 'turn_cancelled', cause: 'user' } });

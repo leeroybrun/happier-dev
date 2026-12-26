@@ -24,6 +24,7 @@ export type TranscriptTurnEndFact = Readonly<{
   /** The final reply, or a stopped turn's last prompt when it never answered: stands for a range end on an omitted row. */
   lastOwnRowSeq?: number;
   promptSeqs: readonly number[];
+  lastAcceptedPromptSeq?: number;
   /** Where the next turn starts; rows between this turn's end anchor and it (its error, late tool rows) are still this turn's. */
   nextTurnStartSeq: number | null;
   outcome: 'worked' | 'stopped';
@@ -94,6 +95,7 @@ export function projectTranscriptTurnEnds(
     const promptSeqs = firstPromptSeq !== undefined ? [firstPromptSeq, ...otherPromptSeqs]
       : otherPromptSeqs.length > 0 ? otherPromptSeqs
       : startSeq !== null ? [startSeq] : [];
+    const lastAcceptedPromptSeq = turn.status === 'cancelled' ? readSeq(anchors?.userMessageSeqs?.at(-1)) : null;
     const lastOwnRowSeq = finalAssistantSeq ?? (outcome === 'stopped' ? readSeq(promptSeqs.at(-1)) : null);
     const fact: TurnEnd = {
       turnId: turn.turnId,
@@ -101,6 +103,7 @@ export function projectTranscriptTurnEnds(
       endSeq,
       ...(lastOwnRowSeq !== null && lastOwnRowSeq !== endSeq ? { lastOwnRowSeq } : {}),
       promptSeqs,
+      ...(lastAcceptedPromptSeq !== null ? { lastAcceptedPromptSeq } : {}),
       nextTurnStartSeq: null,
       outcome,
       ...(cutOff ? { cutOff } : {}),
@@ -288,6 +291,7 @@ export function insertTranscriptMarkers(params: TranscriptMarkerInputs & Readonl
     && !items.some((item) => holdsScreenRead(item, getMessageById))) return items;
 
   const blocks: SeqBlock[] = [];
+  const promptBlocks: SeqBlock[] = [];
   const changesRowByTurnId = new Map<string, { index: number; seq: number }>();
   let creationRow: { index: number; seq: number | null } | null = null;
   const stopRecords: { index: number; at: number }[] = [];
@@ -329,11 +333,13 @@ export function insertTranscriptMarkers(params: TranscriptMarkerInputs & Readonl
       const isPrompt = message?.kind === 'user-text';
       if (isPrompt) prompt = { index, seq: item.seq, actor: message.accountActor ?? null };
       else followScreen(message, index, item.seq);
-      blocks.push({
+      const block = {
         first: index, last: index, minSeq: item.seq, maxSeq: item.seq, prompt: isPrompt,
         viewerPrompt: newDividerAfterSeq !== null && isPrompt && areServerAccountScopesEqual(message.accountActor, viewerScope),
         sessionStop: message?.kind === 'agent-event' && readSessionStopTranscriptRecordV1(message.event) !== null,
-      });
+      };
+      blocks.push(block);
+      if (isPrompt && turnEnds.length > 0) promptBlocks.push(block);
       continue;
     }
     if (item.kind === 'tool-group-header') {
@@ -390,7 +396,7 @@ export function insertTranscriptMarkers(params: TranscriptMarkerInputs & Readonl
       : { type: 'turn-end', outcome: fact.outcome, durationMs: fact.durationMs, joinsChanges: false }));
   }
   for (const fact of closedByTime.length > 0 ? EMPTY_TURN_ENDS : turnEnds) {
-    const until = fact.nextTurnStartSeq ?? Number.POSITIVE_INFINITY;
+    let until = fact.nextTurnStartSeq ?? Number.POSITIVE_INFINITY;
     if (fact.cutOff && fact.endSeq !== null) {
       let last = lastBlockStartingAtOrBefore(blocks, fact.endSeq);
       while (blocks[last + 1] && !blocks[last + 1]!.prompt && !blocks[last + 1]!.sessionStop && blocks[last + 1]!.minSeq < until) last += 1;
@@ -402,7 +408,12 @@ export function insertTranscriptMarkers(params: TranscriptMarkerInputs & Readonl
       continue;
     }
     if (!hasClosingLine(fact)) continue;
-    let closingSeq = fact.endSeq;
+    // A replacement may already be visible while the next running turn has yet to publish its anchors.
+    if (fact.lastAcceptedPromptSeq !== undefined) {
+      const replacement = promptBlocks[lastBlockStartingAtOrBefore(promptBlocks, fact.lastAcceptedPromptSeq) + 1];
+      if (replacement) until = Math.min(until, replacement.minSeq);
+    }
+    let closingSeq = Math.min(fact.endSeq, until - 1);
     let blockIndex = lastBlockStartingAtOrBefore(blocks, closingSeq);
     const endBlock = blocks[blockIndex];
     if (
@@ -430,7 +441,7 @@ export function insertTranscriptMarkers(params: TranscriptMarkerInputs & Readonl
     const id = `transcript-marker:turn-end:${fact.turnId}`;
     turnLines.add(fact.turnId);
     const changesRow = changesRowByTurnId.get(fact.turnId);
-    if (changesRow && fitsWindow(changesRow.seq)) {
+    if (changesRow && changesRow.seq < until && fitsWindow(changesRow.seq)) {
       place(before, changesRow.index, markerItem(id, {
         type: 'turn-end', outcome: fact.outcome, durationMs: fact.durationMs, joinsChanges: true,
       }, closingSeq));
