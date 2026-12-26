@@ -31,15 +31,15 @@ describe('formatAttachIneligibilityFooter', () => {
     })).toBeNull();
   });
 
-  it('suggests enabling tmux when sessions were started outside tmux while tmux is disabled', () => {
+  it('suggests enabling managed tmux for future sessions when tmux is disabled', () => {
     const text = formatAttachIneligibilityFooter({
-      dominantCategory: 'started_outside_tmux',
+      dominantCategory: 'unmanaged_terminal',
       attachableCount: 0,
       ineligibleCount: 2,
       effectiveSessionTmux: { useTmux: false, source: 'machine-override' },
     });
 
-    expect(text).toMatch(/started outside tmux/i);
+    expect(text).toMatch(/no managed terminal target/i);
     expect(text).toMatch(/Spawn Sessions in Tmux/i);
     expect(text).toMatch(/on this computer/i);
   });

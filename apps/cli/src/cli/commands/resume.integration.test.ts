@@ -287,6 +287,40 @@ describe('happier resume --background (integration)', () => {
     provenance: { v: 1, kind: 'account', authority: 'present_user' } };
   const signedIn = { readCredentialsFn: async () => ({ credentialProvenance: 'stored_session' as const, encryption: null,
     token: `e30.${Buffer.from(JSON.stringify(present)).toString('base64url')}.sig` }) };
+
+  it('explains why an active Session started in a user-owned tmux pane cannot be reattached', async () => {
+    const sessionId = 'sess_unmanaged_tmux';
+    const home = await startSessionCommandHome(mockIo, {
+      sessionId, mode: 'plain', active: true,
+      metadata: { flavor: 'opencode', terminal: { mode: 'plain' }, startedBy: 'terminal' },
+      answer: () => { throw new Error('an unmanaged terminal cannot be attached through the Machine'); },
+    });
+    vi.stubEnv('TMUX', '/tmp/tmux-1000/qa,123,0');
+    const exit = vi.spyOn(process, 'exit').mockImplementation((code) => { throw new Error(`exit:${code}`); });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { handleResumeCommand } = await import('./resume');
+      await expect(handleResumeCommand([sessionId], {
+        ...signedIn,
+        attachDeps: {
+          readActiveMachineIdFn: async () => SESSION_MACHINE_ID,
+          readTerminalAttachmentInfoFn: async () => null,
+        },
+      })).rejects.toThrow('exit:1');
+      const said = error.mock.calls.flat().join('\n');
+      expect(said).toContain('Happier cannot reattach to this session');
+      expect(said).toContain('Continue in the Happier app');
+      expect(said).toContain('after it stops');
+      expect(said).not.toContain('happier daemon start');
+      expect(home.actionRequests).toEqual([]);
+    } finally {
+      error.mockRestore();
+      exit.mockRestore();
+      vi.unstubAllEnvs();
+      await home.stop();
+    }
+  });
+
   const archivedHome = (sessionId: string, unarchive?: Readonly<Record<string, unknown>>) => startSessionCommandHome(mockIo, {
     sessionId, mode: 'plain', archived: true, metadata: { claudeSessionId: 'vendor-session' },
     ...(unarchive ? { actions: { 'session.unarchive': { enabledPlacements: [], disabledSurfaces: [], disabledPlacements: [],

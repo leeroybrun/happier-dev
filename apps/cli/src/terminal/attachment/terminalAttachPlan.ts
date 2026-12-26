@@ -6,8 +6,10 @@ import {
 import { formatTmuxSessionIdentifier, parseTmuxSessionIdentifier } from '@/integrations/tmux';
 import { join } from 'node:path';
 
+export type TerminalAttachRefusalCode = 'unmanaged_terminal' | 'windows_hidden';
+
 export type TerminalAttachPlan =
-  | { type: 'not-attachable'; reason: string }
+  | { type: 'not-attachable'; reason: string; reasonCode?: TerminalAttachRefusalCode }
   /** The Agent runs in its Session holder's terminal: attached by Session id through the runner. */
   | { type: 'pty' }
   | {
@@ -59,12 +61,14 @@ export function createTerminalAttachPlan(params: {
     if (params.terminal.requested === 'windows_terminal' || params.terminal.requested === 'console') {
       return {
         type: 'not-attachable',
+        reasonCode: 'windows_hidden',
         reason: 'This Windows session was started hidden and cannot be attached later.',
       };
     }
     return {
       type: 'not-attachable',
-      reason: 'Session was not started in tmux.',
+      reasonCode: 'unmanaged_terminal',
+      reason: 'Happier cannot reattach to this session because it has no managed terminal target.',
     };
   }
 

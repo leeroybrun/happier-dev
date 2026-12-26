@@ -590,7 +590,7 @@ describe('happier attach', () => {
     expect(selectAttachableSessionIdFn).toHaveBeenCalled();
   });
 
-  it('uses account settings when explaining interactive outside-tmux attach rows', async () => {
+  it('points to the app for existing unmanaged sessions even with managed tmux enabled', async () => {
     bootstrapAccountSettingsContext.mockResolvedValueOnce({
       settings: {
         sessionUseTmux: true,
@@ -614,7 +614,7 @@ describe('happier attach', () => {
       }),
     });
     const selectAttachableSessionIdFn = vi.fn(async ({ footerHint }: { footerHint?: string | null }) => {
-      expect(footerHint).toMatch(/start.*now.*attachable/i);
+      expect(footerHint).toMatch(/continue in the Happier app/i);
       expect(footerHint).not.toMatch(/enable .*tmux/i);
       return { type: 'cancelled' as const };
     });

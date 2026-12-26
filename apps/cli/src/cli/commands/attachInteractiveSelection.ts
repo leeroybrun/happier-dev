@@ -287,12 +287,14 @@ export function formatAttachIneligibilityFooter(hint: AttachSelectionFooterHint)
   const sessionWord = ineligible === 1 ? 'session' : 'sessions';
   const beVerb = ineligible === 1 ? 'is' : 'are';
   switch (hint.dominantCategory) {
-    case 'started_outside_tmux':
+    case 'unmanaged_terminal': {
+      const reason = `${ineligible} ${sessionWord} on this machine cannot be attached because Happier has no managed terminal target. Continue in the Happier app.`;
       if (hint.effectiveSessionTmux && !hint.effectiveSessionTmux.useTmux) {
         const scope = hint.effectiveSessionTmux.source === 'machine-override' ? ' on this computer' : '';
-        return `${ineligible} ${sessionWord} on this machine were started outside tmux and cannot be attached. Enable "Spawn Sessions in Tmux"${scope} in the Happier app Session Settings, then start a new session.`;
+        return `${reason} For future sessions, enable "Spawn Sessions in Tmux"${scope} in the Happier app Session Settings.`;
       }
-      return `${ineligible} ${sessionWord} on this machine were started before "Spawn Sessions in Tmux" was enabled. New sessions you start now will be attachable.`;
+      return reason;
+    }
     case 'tmux_unavailable':
       return 'tmux is not installed on this computer. Install tmux to make terminal-hosted sessions attachable.';
     case 'windows_hidden':

@@ -169,6 +169,8 @@ In development builds, a stopped session that runs on another computer, yours or
 
 An active session that cannot be attached fails with a clear error; Happier does not start another Agent as a fallback. Stopped sessions without the required resume information also fail. If you turned Unarchive off or set it to ask in your Action settings, that choice applies here too: the session stays archived until you approve.
 
+Starting `happier` inside your own tmux pane does not give Happier a managed terminal target. If the running session has no other attach method, continue it in the Happier app or run `happier resume <session-id>` again after the session stops.
+
 ### Resume in the background
 
 In development builds, use `--background` when the session should stay online after the calling terminal or script exits.

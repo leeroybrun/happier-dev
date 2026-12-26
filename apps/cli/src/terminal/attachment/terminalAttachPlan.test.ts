@@ -52,6 +52,7 @@ describe('createTerminalAttachPlan', () => {
     const plan = createTerminalAttachPlan({ terminal, insideTmux: false });
     expect(plan).toEqual({
       type: 'not-attachable',
+      reasonCode: 'windows_hidden',
       reason: 'This Windows session was started hidden and cannot be attached later.',
     });
   });

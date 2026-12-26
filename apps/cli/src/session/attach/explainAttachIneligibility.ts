@@ -3,7 +3,7 @@ import { compareMachineHosts } from '@happier-dev/protocol/machines/host/normali
 import type { CliSessionAttachEligibility } from './evaluateCliSessionAttachEligibility';
 
 export type AttachIneligibilityCategory =
-  | 'started_outside_tmux'
+  | 'unmanaged_terminal'
   | 'windows_hidden'
   | 'tmux_unavailable'
   | 'remote_machine'
@@ -26,14 +26,6 @@ export type AgentAttachStrategyForExplainer = 'terminal_host' | 'provider_attach
 function readMetadataString(metadata: Record<string, unknown> | null, key: string): string | null {
   if (!metadata) return null;
   const value = metadata[key];
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-}
-
-function readMetadataTerminalField(metadata: Record<string, unknown> | null, key: string): string | null {
-  if (!metadata) return null;
-  const terminal = metadata.terminal;
-  if (!terminal || typeof terminal !== 'object' || Array.isArray(terminal)) return null;
-  const value = (terminal as Record<string, unknown>)[key];
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
@@ -70,31 +62,29 @@ export function explainAttachIneligibility(input: Readonly<{
     };
   }
 
+  if (eligibility.reasonCode === 'windows_hidden') {
+    return {
+      category: 'windows_hidden',
+      shortReason: 'Windows session was started hidden',
+      fullReason: eligibility.reason,
+      nextStepHint: 'Restart the session with a visible terminal if you need to attach to it later.',
+    };
+  }
+
+  if (eligibility.reasonCode === 'unmanaged_terminal') {
+    return {
+      category: 'unmanaged_terminal',
+      shortReason: 'no managed terminal target',
+      fullReason: eligibility.reason,
+      nextStepHint: 'Continue in the Happier app, or run `happier resume <session-id>` again after it stops.',
+    };
+  }
+
   if (input.agentAttachStrategy === 'unsupported') {
     return {
       category: 'unsupported_agent',
       shortReason: 'agent does not support attach',
       fullReason: 'This session agent does not support local terminal attach.',
-    };
-  }
-
-  const terminalMode = readMetadataTerminalField(input.metadata, 'mode');
-  const terminalRequested = readMetadataTerminalField(input.metadata, 'requested');
-  if (terminalMode === 'plain' && (terminalRequested === 'windows_terminal' || terminalRequested === 'console')) {
-    return {
-      category: 'windows_hidden',
-      shortReason: 'Windows session was started hidden',
-      fullReason: eligibility.reason || 'This Windows session was started hidden and cannot be attached later.',
-      nextStepHint: 'Restart the session with a visible terminal if you need to attach to it later.',
-    };
-  }
-
-  if (terminalMode === 'plain' && input.agentAttachStrategy === 'terminal_host') {
-    return {
-      category: 'started_outside_tmux',
-      shortReason: 'started outside tmux',
-      fullReason: 'This session was started outside tmux and cannot be attached.',
-      nextStepHint: 'Enable "Spawn Sessions in Tmux" in the Happier app Session Settings, then start a new session.',
     };
   }
 

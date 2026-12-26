@@ -8,7 +8,7 @@ import { createSessionOwnerMetadataV1 } from '@happier-dev/protocol/sessions/met
 import type { StoredCredentials } from '@/persistence';
 import type { AccountEncryptionCurrentnessResponse } from '@happier-dev/protocol';
 import type { TerminalAttachmentInfo } from '@/terminal/attachment/terminalAttachmentInfo';
-import { createTerminalAttachPlan, type TerminalAttachPlan } from '@/terminal/attachment/terminalAttachPlan';
+import { createTerminalAttachPlan, type TerminalAttachPlan, type TerminalAttachRefusalCode } from '@/terminal/attachment/terminalAttachPlan';
 import type { Metadata } from '@/api/types';
 import {
   currentCustodyOpensSessionKey,
@@ -44,7 +44,8 @@ export type CliSessionAttachEligibilityReasonCode =
   | 'local_control_unsupported'
   | 'provider_attach_unavailable'
   | 'missing_local_attach_state'
-  | 'terminal_not_attachable';
+  | 'terminal_not_attachable'
+  | TerminalAttachRefusalCode;
 
 export type CliSessionAttachEligibility =
   | Readonly<{
@@ -137,12 +138,12 @@ function buildTerminalAttachEligibility(params: Readonly<{
   insideTmux: boolean;
   currentTmuxSocketPath?: string | null;
 }>): CliSessionAttachEligibility {
-  const localTerminal = params.localAttachmentInfo?.terminal ?? null;
-  const metadataTerminal = asRecord(params.metadata?.terminal) as NonNullable<Metadata['terminal']> | null;
+  const terminal = params.localAttachmentInfo?.terminal
+    ?? (asRecord(params.metadata?.terminal) as NonNullable<Metadata['terminal']> | null);
 
-  if (localTerminal) {
+  if (terminal) {
     const plan = createTerminalAttachPlan({
-      terminal: localTerminal,
+      terminal,
       insideTmux: params.insideTmux,
       currentTmuxSocketPath: params.currentTmuxSocketPath ?? null,
     });
@@ -150,7 +151,7 @@ function buildTerminalAttachEligibility(params: Readonly<{
       return {
         eligible: false,
         agentId: resolveAgentId(params.metadata),
-        reasonCode: 'terminal_not_attachable',
+        reasonCode: plan.reasonCode ?? 'terminal_not_attachable',
         reason: plan.reason,
         metadata: params.metadata,
       };
@@ -160,33 +161,7 @@ function buildTerminalAttachEligibility(params: Readonly<{
       agentId: resolveAgentId(params.metadata),
       attachStrategy: 'terminal_host',
       attachScope: 'local',
-      terminal: localTerminal,
-      plan,
-      metadata: params.metadata,
-    };
-  }
-
-  if (metadataTerminal) {
-    const plan = createTerminalAttachPlan({
-      terminal: metadataTerminal,
-      insideTmux: params.insideTmux,
-      currentTmuxSocketPath: params.currentTmuxSocketPath ?? null,
-    });
-    if (plan.type === 'not-attachable') {
-      return {
-        eligible: false,
-        agentId: resolveAgentId(params.metadata),
-        reasonCode: 'terminal_not_attachable',
-        reason: plan.reason,
-        metadata: params.metadata,
-      };
-    }
-    return {
-      eligible: true,
-      agentId: resolveAgentId(params.metadata),
-      attachStrategy: 'terminal_host',
-      attachScope: 'local',
-      terminal: metadataTerminal,
+      terminal,
       plan,
       metadata: params.metadata,
     };
