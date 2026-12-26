@@ -1829,7 +1829,8 @@ it('links a new device by Home QR from a device signed in after the recovery key
 
     // A device linked after the replacement holds content access only, never the recovery key.
     const linked = await linkDeviceByHomeQr(approver);
-    expect(Object.keys(linked).sort()).toEqual(['rotatedContent', 'token']);
+    expect(Object.keys(linked).sort()).toEqual(['encryptionOffAtMs', 'rotatedContent', 'token']);
+    expect(linked).toMatchObject({ encryptionOffAtMs: expect.any(Number) });
     // It starts as the App does: boot reads the record the link stored, and the connection claims its own sign-in.
     const [{ resolveBootCredentials }, { AuthProvider, getCurrentAuth }, { act }] = await Promise.all([
         import('@/boot/resolveBootCredentials'), import('@/auth/context/AuthContext'), import('react-test-renderer')]);
@@ -1841,7 +1842,7 @@ it('links a new device by Home QR from a device signed in after the recovery key
     const claimed = await startFromStorage(async booted => {
         expect(booted, 'boot reads the adopted record').toEqual(linked);
         await vi.waitFor(async () => expect(Object.keys(await readStoredHomeCredentials() ?? {}).sort(), 'claimed on startup')
-            .toEqual(['refreshCredential', 'rotatedContent', 'token']), { timeout: 15_000, interval: 50 });
+            .toEqual(['encryptionOffAtMs', 'refreshCredential', 'rotatedContent', 'token']), { timeout: 15_000, interval: 50 });
         await reopenAllContent();
         return (await readStoredHomeCredentials())!;
     });
