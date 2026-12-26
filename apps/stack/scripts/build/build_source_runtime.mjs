@@ -51,7 +51,7 @@ import { readSourceSelectionPaths, readSourceSelectionRollbackPaths, sourceRecor
 import { REVISION_DEPENDENCIES_MISMATCH_CODE, cloneTree, readRevisionServerClientRoots, resolveRevisionDependencyRoot, sourceRevisionTreesRoot, releaseRevisionInstallPins } from './source_revision_install.mjs';
 // Link before the finite worker's top-level await: the tree owner imports this
 // module too, so importing it during retirement would await our own completion.
-import { newestPublishedRevisionDir, sweepSourceRevisionBases } from './source_revision_tree.mjs';
+import { isStoppedAppSeatStack, newestPublishedRevisionDir, sweepSourceRevisionBases } from './source_revision_tree.mjs';
 import { assertControllerDiskFloor, COMMIT_GATE_DISK_LOW, CONTROLLER_DISK_FLOOR_BYTES } from '../../../../scripts/workspaces/commitGateDiskFloor.mjs';
 import { resolveRuntimeRemoteServiceObservation } from '../utils/tui/runtime_placement_summary.mjs';
 import { observeSourceRuntimePaths, readSourceRuntimeProcessCommands } from './source_runtime_processes.mjs';
@@ -833,7 +833,7 @@ async function retainSourceBundles({ stacksRoot, repoDir, bundleRoot, newest, dr
     const records = await readSourceRetentionStack(stackBaseDir);
     const { active, sharedReferences } = records;
     references.push(...sharedReferences);
-    if (reclaimStoppedRevisionClones) {
+    if (reclaimStoppedRevisionClones && !isStoppedAppSeatStack(stackBaseDir)) {
       revisionReferences.push(...records.references, ...readSourceSelectionRollbackPaths(stackBaseDir));
     }
     if (existsSync(sourceRoot)) {

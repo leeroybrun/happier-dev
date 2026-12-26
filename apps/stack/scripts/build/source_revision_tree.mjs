@@ -558,6 +558,14 @@ function revisionCloneStack(stacksRoot, treeDir) {
   return join(stacksRoot, stack);
 }
 
+// app-seat-worker.sh makes this marker terminal for the seat.
+export function isStoppedAppSeatStack(stack) {
+  const stacksRoot = dirname(stack);
+  const name = basename(stack);
+  return basename(stacksRoot) === 'stack-state' && name.startsWith('app-seat-') && name !== 'app-seat-'
+    && existsSync(join(dirname(stacksRoot), 'app-seats', name.slice('app-seat-'.length), 'stopped'));
+}
+
 /**
  * Retain HEAD, the newest and previous base, and bases still referenced by Stack trees.
  * Runs on new-base creation, on Stack release and when a worker is short of space
@@ -634,6 +642,7 @@ export async function sweepSourceRevisionBases({ treesRoot, repoDir, signal, dry
         for (const stack of stacks) if (!await stackCloneIsStopped(stack)) return false;
         for (const [tree, stack] of clones) {
           if ((await readJson(join(tree, TREE_MARKER)))?.baseDir !== dir) return false;
+          if (isStoppedAppSeatStack(stack)) continue;
           for (const path of [...readSourceSelectionPaths(stack), ...readSourceSelectionRollbackPaths(stack)]) {
             const canonical = await realpath(path).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
             if (canonical === tree || canonical?.startsWith(tree + sep)) return false;

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, link, lstat, mkdir, readdir, readFile, readlink, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { cp, link, lstat, mkdir, open, readdir, readFile, readlink, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
@@ -219,15 +219,15 @@ test('maintenance preserves an authored rollback tree and qualifies a guest payl
   assert.equal(existsSync(secondOrphan), true);
 });
 
-test('maintenance releases the guest payload of an old base that only agent sessions still run', {
+test('maintenance releases terminal seat revisions and guest payloads without releasing live readers', {
   skip: process.platform !== 'linux',
 }, async t => {
   const fixture = await createTempFixture(t, { prefix: 'revision-retention-session-payload-' });
-  const stacksRoot = fixture.path('stacks');
+  const stacksRoot = fixture.path('stack-state');
   const treesRoot = join(stacksRoot, 'source-revision-trees');
   const base = name => join(treesRoot, name.repeat(40));
-  // The two newest bases are current and previous; the three old ones each keep a clone.
-  for (const [name, builtAt] of [['a', '2026-01-01'], ['b', '2026-01-02'], ['c', '2026-01-03'], ['d', '2026-01-04'], ['e', '2026-01-05']]) {
+  // The last two bases are fallbacks. Each older base has a recorded clone.
+  for (const [name, builtAt] of [['a', '2026-01-01'], ['b', '2026-01-02'], ['c', '2026-01-03'], ['d', '2026-01-04'], ['e', '2026-01-05'], ['f', '2026-01-06'], ['0', '2026-01-07']]) {
     await mkdir(base(name), { recursive: true });
     await writeFile(join(base(name), '.happier-revision-tree.json'), JSON.stringify({ builtAt }));
   }
@@ -248,6 +248,19 @@ test('maintenance releases the guest payload of an old base that only agent sess
   const selected = await clone('c', 'agent-qa-stopped', 'daemon');
   await writeFile(join(stacksRoot, 'agent-qa-stopped', 'source-runtime', 'selected-daemon.json'),
     JSON.stringify({ entrypoint: join(selected.tree, 'apps/cli/src/index.mjs') }));
+  for (const [revision, label] of [['d', 'stopped'], ['e', 'held']]) {
+    const { tree } = await clone(revision, `app-seat-${label}`, 'daemon');
+    const entrypoint = join(tree, 'apps/cli/src/index.mjs');
+    await writeFile(join(dirname(tree), 'selected-daemon.json'), JSON.stringify({ entrypoint }));
+    await writeFile(join(dirname(tree), 'rollback.json'), JSON.stringify({ selections: { daemon: { entrypoint } } }));
+    const seat = fixture.path('app-seats', label);
+    await mkdir(seat, { recursive: true });
+    await writeFile(join(seat, 'stopped'), '');
+    if (label === 'held') {
+      const file = await open(entrypoint);
+      t.after(() => file.close());
+    }
+  }
   // Real processes whose command lines run each clone's CLI: an agent session and a daemon.
   const run = (tree, ...args) => {
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)', join(tree, 'apps/cli/src/index.mjs'), ...args],
@@ -261,11 +274,17 @@ test('maintenance releases the guest payload of an old base that only agent sess
   await new Promise(resolve => setTimeout(resolve, 200));
   const { reclaimSourceBundles } = await import('./build_source_runtime.mjs');
   const preview = await reclaimSourceBundles({ stacksRoot });
-  assert.deepEqual(preview.revisions.bases, []);
-  assert.deepEqual(preview.revisions.guestPayloads, [sessionOnly.payload]);
+  assert.deepEqual(preview.revisions.bases, [base('d')]);
+  assert.equal(existsSync(base('d')), true, 'preview does not remove a retired seat revision');
+  assert.deepEqual(new Set(preview.revisions.guestPayloads), new Set([
+    sessionOnly.payload, `${base('d')}.guest-payload`, `${base('e')}.guest-payload`,
+  ]));
   assert.equal(existsSync(sessionOnly.payload), true);
   const applied = await reclaimSourceBundles({ stacksRoot, dryRun: false });
-  assert.deepEqual(applied.revisions.guestPayloads, [sessionOnly.payload]);
+  assert.deepEqual(applied.revisions.bases, [base('d')]);
+  assert.deepEqual(applied.revisions.guestPayloads, preview.revisions.guestPayloads);
+  assert.equal(existsSync(base('d')), false);
+  assert.equal(existsSync(base('e')), true, 'a descriptor still pins a stopped seat revision');
   assert.equal(existsSync(sessionOnly.payload), false);
   // The base and the session's clone stay; the daemon's and the selected payloads stay.
   assert.equal(existsSync(base('a')), true);
