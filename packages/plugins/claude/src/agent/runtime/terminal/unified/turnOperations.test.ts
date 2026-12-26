@@ -6318,6 +6318,72 @@ describe('createClaudeUnifiedTerminalTurnOperations', () => {
     }
   });
 
+  it.each(['publish once', 'stop on terminal decision', 'stop on next turn'] as const)('handles an initially unstable native Bash permission probe: %s', async (outcome) => {
+    vi.useFakeTimers();
+    const terminalHost = createTerminalHostFixture();
+    const hooks = createSessionHooksFixture();
+    const requestDecision = vi.fn((_request: unknown, options?: Readonly<{ signal?: AbortSignal }>) => new Promise<never>((_, reject) => {
+      options?.signal?.addEventListener('abort', () => reject(new Error('dialog decision aborted')), { once: true });
+    }));
+    const ctx = createPluginContextFixture(terminalHost.service, createEventsFixture().service, {
+      sessionHooks: hooks.service,
+      sessionPermissions: { requestDecision, getMode: () => 'default' },
+      toolExecution: { before: async ({ input }: { input: unknown }) => ({ status: 'continue', input }) },
+    });
+    terminalHost.service.controlPort = vi.fn(async () => createFakeControlPort({ captures: [IDLE_COMPOSER] }));
+    const runtime = createClaudeUnifiedTerminalProviderOperations({
+      ctx, directory: '/tmp/claude-project', happierSessionId: 'native-bash-approval',
+      hostPreference: 'tmux', launchEnv: {}, permissionMode: 'default',
+      dialogResolution: { turnEndProbeDelaysMs: [0, 20, 50] },
+    });
+
+    try {
+      await runtime.startProviderSession();
+      const server = hooks.service.startServer.mock.calls[0]?.[0];
+      if (!server?.onSessionHook || !server.onPermissionHook) throw new Error('native permission hooks were not registered');
+      const bash = {
+        session_id: 'native-claude', tool_name: 'Bash',
+        tool_input: { command: 'echo N4-APPROVED > n4-approved.txt', description: 'Write N4-APPROVED to n4-approved.txt' },
+      };
+      await server.onSessionHook('native-claude', { hook_event_name: 'PreToolUse', tool_use_id: 'toolu_n4_bash', ...bash });
+      // The Claude 2.1.358 pane from the live reproduction, with the separator width shortened.
+      const permissionScreen = [
+        '──────────────────────────────', ' Bash command', ' Write N4-APPROVED to n4-approved.txt', '',
+        '╌╌╌╌╌╌╌╌╌╌╌╌', ' echo N4-APPROVED > n4-approved.txt', '╌╌╌╌╌╌╌╌╌╌╌╌', '',
+        ' Rule Bash from shared project settings says to ask.', ' /permissions to update rules', '',
+        ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel',
+      ].join('\n');
+      const capture = vi.fn(async () => ({ stable: true, currentInput: permissionScreen, observedAt: Date.now() }))
+        .mockResolvedValueOnce({ stable: false, currentInput: IDLE_COMPOSER, observedAt: Date.now() });
+      terminalHost.service.captureInputState = capture;
+
+      // PermissionRequest carries the tool input but no tool-use ID in the live payload.
+      await server.onPermissionHook({ hook_event_name: 'PermissionRequest', ...bash });
+      await vi.advanceTimersByTimeAsync(0);
+      if (outcome === 'stop on terminal decision') {
+        await server.onSessionHook('native-claude', { hook_event_name: 'PostToolUseFailure', tool_use_id: 'toolu_n4_bash', ...bash });
+      } else if (outcome === 'stop on next turn') {
+        await server.onSessionHook('native-claude', { hook_event_name: 'UserPromptSubmit', session_id: 'native-claude', prompt: 'Next turn' });
+      }
+      await vi.advanceTimersByTimeAsync(100);
+
+      if (outcome === 'publish once') {
+        expect(requestDecision).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          toolName: 'Bash', input: expect.objectContaining({ command: bash.tool_input.command }),
+          nativeChoices: expect.objectContaining({ choices: expect.arrayContaining([
+            expect.objectContaining({ label: 'Yes', decision: 'approved' }),
+          ]) }),
+        }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
+        expect(capture).toHaveBeenCalledTimes(2);
+      } else {
+        expect(requestDecision).not.toHaveBeenCalled();
+        expect(capture).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      await runtime.disposeProviderSession();
+    }
+  });
+
   it('publishes one recognized dialog that appears only after successful slash-command injection', async () => {
     vi.useFakeTimers();
     const terminalHost = createTerminalHostFixture();

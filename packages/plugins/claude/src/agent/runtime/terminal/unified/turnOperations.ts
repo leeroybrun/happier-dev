@@ -2177,9 +2177,9 @@ export function createClaudeUnifiedTerminalTurnOperations(
           const owner = await ensureResumeChoiceStartupHandler(state.handle);
           if (!owner) throw new Error('claude_native_prompt_control_unavailable');
           await owner.observeSessionHook(payload);
-          void probeVisibleDialogOnce().catch((error: unknown) => {
-            params.ctx.logger.warn('[ClaudeUnifiedTerminal] Native prompt observation failed', { error });
-          });
+          if (payload.happierResponseLocation !== 'terminal_only') {
+            scheduleTurnEndDialogProbes(() => owner.hasNativePrompt());
+          }
         },
         onPermissionLifecycle: async (payload) => {
           if (state.handle) await (await ensureResumeChoiceStartupHandler(state.handle))?.observeSessionHook(payload);
@@ -3676,8 +3676,8 @@ export function createClaudeUnifiedTerminalTurnOperations(
   }
 
 
-  // Lane 3 — turn-end/idle dialog probe. A self-rescheduling probe on ONE timer walks the bounded
-  // backoff tail from turn settle. The generation guard invalidates any probe whose async shot is
+  // Dialog probe. One timer walks the bounded backoff after turn settle or a native prompt hook.
+  // The generation guard invalidates any probe whose async capture is
   // mid-flight when the tail is cancelled/restarted (next turn start, compaction start, dispose,
   // resolution) so a superseded episode can never re-arm or escalate.
   function clearTurnEndDialogProbe(): void {
@@ -3689,11 +3689,12 @@ export function createClaudeUnifiedTerminalTurnOperations(
     turnEndDialogProbeGeneration += 1;
   }
 
-  async function probeVisibleDialogOnce(): Promise<boolean> {
-    if (state.disposed) return true;
+  async function probeVisibleDialogOnce(isCurrent: () => boolean = () => !state.disposed): Promise<boolean> {
+    if (!isCurrent()) return true;
     const handle = state.handle;
     if (!handle) return true;
     const inputState = await params.ctx.agentRuntime.terminalHost.captureInputState(handle).catch(() => null);
+    if (!isCurrent()) return true;
     if (!inputState || !inputState.stable) return false;
     const screen = parseClaudeScreenState(inputState.currentInput, { cursor: inputState.cursor });
     if (!hasClaudeUnifiedVisibleDialog(screen) && !resumeChoiceStartupHandler?.hasNativePrompt()) return true;
@@ -3704,7 +3705,7 @@ export function createClaudeUnifiedTerminalTurnOperations(
     return result !== 'unhandled';
   }
 
-  function scheduleTurnEndDialogProbeAt(index: number, generation: number): void {
+  function scheduleTurnEndDialogProbeAt(index: number, generation: number, hasDemand: () => boolean): void {
     if (state.disposed || generation !== turnEndDialogProbeGeneration) return;
     const delays = dialogTurnEndProbeDelaysMs;
     if (index >= delays.length) return;
@@ -3713,18 +3714,18 @@ export function createClaudeUnifiedTerminalTurnOperations(
     const waitMs = Math.max(0, thisDelay - prevDelay);
     turnEndDialogProbeTimer = setTimeout(() => {
       turnEndDialogProbeTimer = null;
-      void runTurnEndDialogProbe(index, generation).catch((error: unknown) => {
+      void runTurnEndDialogProbe(index, generation, hasDemand).catch((error: unknown) => {
         params.ctx.logger.debug('[ClaudeUnifiedTerminal] turn-end dialog probe failed', { error });
       });
     }, waitMs);
     turnEndDialogProbeTimer.unref?.();
   }
 
-  async function runTurnEndDialogProbe(index: number, generation: number): Promise<void> {
+  async function runTurnEndDialogProbe(index: number, generation: number, hasDemand: () => boolean): Promise<void> {
     if (state.disposed || generation !== turnEndDialogProbeGeneration) return;
     let resolved = false;
     try {
-      resolved = await probeVisibleDialogOnce();
+      resolved = await probeVisibleDialogOnce(() => !state.disposed && generation === turnEndDialogProbeGeneration && hasDemand());
     } catch (error) {
       params.ctx.logger.debug('[ClaudeUnifiedTerminal] turn-end dialog probe shot failed', { error });
     }
@@ -3745,14 +3746,14 @@ export function createClaudeUnifiedTerminalTurnOperations(
       }
       return;
     }
-    scheduleTurnEndDialogProbeAt(index + 1, generation);
+    scheduleTurnEndDialogProbeAt(index + 1, generation, hasDemand);
   }
 
-  function scheduleTurnEndDialogProbes(): void {
+  function scheduleTurnEndDialogProbes(hasDemand: () => boolean = () => true): void {
     if (state.disposed) return;
     clearTurnEndDialogProbe();
     if (dialogTurnEndProbeDelaysMs.length === 0) return;
-    scheduleTurnEndDialogProbeAt(0, turnEndDialogProbeGeneration);
+    scheduleTurnEndDialogProbeAt(0, turnEndDialogProbeGeneration, hasDemand);
   }
 
   const CONVERGENCE_KNOWN_CONFIG_OPTION_IDS = new Set(['reasoning_effort', 'effort', 'ultracode']);
