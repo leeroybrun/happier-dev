@@ -65,6 +65,7 @@ vi.mock('node:fs', async (importOriginal) => {
 const syncPath = '../../../../ui/sources/sync/syncEngine';
 const statePath = '../../../../ui/sources/sync/domains/state/storage';
 const fixturesPath = '../../../../ui/sources/dev/testkit/fixtures/sessionFixtures';
+const machineFixturesPath = '../../../../ui/sources/dev/testkit/fixtures/machineFixtures';
 const serverPath = '../../../../ui/sources/sync/domains/server/serverRuntime';
 const linkPath = '../../../../ui/sources/sync/domains/session/external/readExternalSessionLink';
 const sourcePath = '../../../../ui/sources/components/sessions/transcript/source/readOnlySessionTranscriptSource';
@@ -75,6 +76,7 @@ const matcherPath = '../../../../../packages/plugin-ui/src/presentation/find/mat
 const { sync } = await import(syncPath) as typeof import('../../../../ui/sources/sync/syncEngine');
 const { storage } = await import(statePath) as typeof import('../../../../ui/sources/sync/domains/state/storage');
 const { createSessionFixture } = await import(fixturesPath) as typeof import('../../../../ui/sources/dev/testkit/fixtures/sessionFixtures');
+const { createMachineFixture } = await import(machineFixturesPath) as typeof import('../../../../ui/sources/dev/testkit/fixtures/machineFixtures');
 const { getActiveServerSnapshot } = await import(serverPath) as typeof import('../../../../ui/sources/sync/domains/server/serverRuntime');
 const { readExternalSessionLink } = await import(linkPath) as typeof import('../../../../ui/sources/sync/domains/session/external/readExternalSessionLink');
 const { createReadOnlySessionTranscriptSource } = await import(sourcePath) as typeof import('../../../../ui/sources/components/sessions/transcript/source/readOnlySessionTranscriptSource');
@@ -198,6 +200,8 @@ it('keeps a linked native Claude transcript readable, pageable and searchable ac
         const server = getActiveServerSnapshot();
         Reflect.set(sync, 'appliedServerTarget', server);
         storage.getState().activateProfileScope({ serverId: server.serverId, accountId: 'fixture-account' });
+        storage.getState().applyMachines([createMachineFixture({ id: link.machineId, isShared: false })], true,
+            { sourceServerId: server.serverId });
         storage.getState().applySessions([createSessionFixture({ id: linked.sessionId, serverId: server.serverId,
             currentStorageState: 'machine_only',
             metadata: { path: '/fixture', host: 'fixture', externalSessionV1: link } })]);
