@@ -45,7 +45,12 @@ export function buildTmuxWindowEnv(
   ) as Record<string, string>;
 
   const merged = buildScopedProcessEnv({
-    baseEnv: filteredDaemonEnv,
+    baseEnv: {
+      ...filteredDaemonEnv,
+      // Empty cache paths let tools use their defaults instead of the tmux server's old paths.
+      PLAYWRIGHT_BROWSERS_PATH: daemonEnv.PLAYWRIGHT_BROWSERS_PATH ?? '',
+      XDG_CACHE_HOME: daemonEnv.XDG_CACHE_HOME ?? '',
+    },
     explicitEnv: extraEnv,
     unsetEnvKeys,
   });

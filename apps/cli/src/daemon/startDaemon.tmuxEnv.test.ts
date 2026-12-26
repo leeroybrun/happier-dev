@@ -37,6 +37,8 @@ describe('daemon tmux env building', () => {
             ['home'],
         );
 
-        expect(merged).toEqual({ PATH: '/bin', HOME: '/explicit-home', EMPTY: '' });
+        expect(merged).toEqual({
+            PATH: '/bin', HOME: '/explicit-home', EMPTY: '', PLAYWRIGHT_BROWSERS_PATH: '', XDG_CACHE_HOME: '',
+        });
     }, 10000);
 });

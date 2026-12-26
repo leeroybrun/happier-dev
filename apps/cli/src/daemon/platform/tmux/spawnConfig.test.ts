@@ -22,9 +22,36 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-import { buildTmuxSpawnConfig } from './spawnConfig';
+import { buildTmuxSpawnConfig, buildTmuxWindowEnv } from './spawnConfig';
 import { formatProcessOwnerTag, parseProcessOwnerTag } from '@/processes/ownerTag';
 import { parseHappierLinuxScopeName } from '../linux/systemdUserResourceGovernor';
+
+describe('owned tmux window tool caches', () => {
+  const daemonEnv = {
+    PLAYWRIGHT_BROWSERS_PATH: '/test/current-browser-cache',
+    XDG_CACHE_HOME: '/test/current-user-cache',
+  };
+
+  it('passes the current daemon tool caches to an owned tmux pane', () => {
+    expect(buildTmuxWindowEnv(daemonEnv, {}, 'linux')).toMatchObject(daemonEnv);
+  });
+
+  it('replaces stale tmux cache paths with tool defaults when the daemon has none', () => {
+    expect(buildTmuxWindowEnv({}, {}, 'linux')).toMatchObject({
+      PLAYWRIGHT_BROWSERS_PATH: '',
+      XDG_CACHE_HOME: '',
+    });
+  });
+
+  it('prefers explicit Session cache values over daemon values', () => {
+    const sessionEnv = {
+      PLAYWRIGHT_BROWSERS_PATH: '/test/session-browser-cache',
+      XDG_CACHE_HOME: '/test/session-user-cache',
+    };
+
+    expect(buildTmuxWindowEnv(daemonEnv, sessionEnv, 'linux')).toMatchObject(sessionEnv);
+  });
+});
 
 describe('tmux session resource policy', () => {
   beforeEach(() => {
