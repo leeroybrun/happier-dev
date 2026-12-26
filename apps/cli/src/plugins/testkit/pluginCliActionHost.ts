@@ -3,6 +3,7 @@ import tweetnacl from 'tweetnacl';
 import type { ActionExecutorContext, PluginDevLoopActionIdV1 } from '@happier-dev/protocol';
 import type { ActionsSettingsV1 } from '@happier-dev/protocol/actions/actionSettings';
 import { admitAccountWritePolicy } from '@happier-dev/protocol/crypto/accountScopedCipher';
+import { installationRecipientAnswerFixture } from '../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { accountSettingsParse } from '@happier-dev/protocol/account/settings/accountSettings';
 import { AccountEncryptionCurrentnessResponseSchema } from '@happier-dev/protocol/account/encryptionMode';
 import { emptyPromptLibraryRecordV1 } from '@happier-dev/protocol/prompts/library/promptLibraryCatalogV1';
@@ -76,17 +77,23 @@ export async function createPluginCliActionHost(options: Readonly<{ happyHomeDir
     mode: 'plain', version: 1, signingKeyFingerprint: null, contentKeyFingerprint: null, updatedAt: 1,
   }));
   app.get('/v2/account/settings', async () => ({ version: 1, content: { t: 'plain', v: rawSettings } }));
-  const machines = ['machine-1', 'machine-2'].map(id => ExternalActionMachineBootstrapV1Schema.parse({
-    id, kind: 'persistent', active: true, revokedAt: null, replacedByMachineId: null,
-    installationId: `${id}-installation`, dataEncryptionKey: MACHINE_PLAIN_DATA_KEY_MARKER, runnerContentKeyBinding: null,
-    access: { custodian: { accountId: 'plugin-command-account', displayName: 'Fixture Account' },
-      role: 'manage', resourceMode: 'plain', accessState: 'ready' },
+  const machines = new Map(['machine-1', 'machine-2'].map(id => {
+    const installationId = `${id}-installation`;
+    const installationRecipient = installationRecipientAnswerFixture(tweetnacl.sign.keyPair(), installationId);
+    const bootstrap = ExternalActionMachineBootstrapV1Schema.parse({
+      id, installationId, kind: 'persistent', active: true, revokedAt: null, replacedByMachineId: null,
+      dataEncryptionKey: MACHINE_PLAIN_DATA_KEY_MARKER, runnerContentKeyBinding: null,
+      access: { custodian: { accountId: 'plugin-command-account', displayName: 'Fixture Account' },
+        role: 'manage', resourceMode: 'plain', accessState: 'ready' },
+    });
+    return [id, { bootstrap, installationRecipient }];
   }));
-  const installationPublicKey = Buffer.from(tweetnacl.sign.keyPair().publicKey).toString('base64');
-  app.get('/v1/machines', async () => machines);
+  app.get('/v1/machines', async () => Array.from(machines.values(), ({ bootstrap }) => bootstrap));
   app.get<{ Params: { id: string } }>('/v1/machines/:id', async ({ params }, reply) => {
-    const machine = machines.find(({ id }) => id === params.id);
-    return machine ? { machine: { ...machine, installationPublicKey } } : reply.code(404).send({ error: 'not_found' });
+    const machine = machines.get(params.id);
+    if (!machine) return reply.code(404).send({ error: 'not_found' });
+    return { machine: { ...machine.bootstrap, ...machine.installationRecipient,
+      installationPublicKey: Buffer.from(machine.installationRecipient.installationPublicKey, 'base64url').toString('base64') } };
   });
   app.get(PROMPT_LIBRARY_ROWS_ROUTE_V1, async () => PromptLibraryRowsListResponseV1Schema.parse({ status: 'listed',
     rows: PromptLibraryCatalogKeyV1Schema.options.map(key => ({ key, revision: 1,
@@ -100,10 +107,13 @@ export async function createPluginCliActionHost(options: Readonly<{ happyHomeDir
   app.post<{ Params: { actionId: PluginDevLoopActionIdV1 } }>('/v1/actions/:actionId/execution-authorization', async ({ params, body }) => {
     const { machineId, envelope } = ExternalActionExecutionAuthorizationRequestV1Schema.parse(body);
     if (envelope.v !== 1) throw new Error('Expected Plain Machine admission');
-    return ExternalActionExecutionAuthorizationV1Schema.parse({ v: 1, token: 'plugin-command-admission', binding: {
+    const machine = machines.get(machineId);
+    if (!machine) throw new Error('Expected a fixture Machine for admission');
+    return ExternalActionExecutionAuthorizationV1Schema.parse({ v: 1, token: 'plugin-command-admission',
+      installationRecipient: machine.installationRecipient, binding: {
       accountId: 'plugin-command-account', custodianAccountId: 'plugin-command-account',
       authentication: { kind: 'account', tokenEpoch: 0 }, serverIdentityId: homeIdentityId,
-      machineId, installationId: `${machineId}-installation`, accountEncryptionMode: 'plain', actionId: params.actionId,
+      machineId, installationId: machine.installationRecipient.installationId, accountEncryptionMode: 'plain', actionId: params.actionId,
       requestId: envelope.requestId, requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1(envelope), target: envelope.target,
     } });
   });
