@@ -534,13 +534,12 @@ export function createStorageOperations(input: Readonly<{
             policy();
             await assertActor(actor);
             await deps.refreshVolumes?.();
-            const result = await applyPile({ items: request.items, mode: 'trash', actor: { accountId: actor.accountId, kind: actor.kind },
+            return applyPile({ items: request.items, mode: 'trash', actor: { accountId: actor.accountId, kind: actor.kind },
                 removalContext: actor.removalContext,
                 custodianAccountId: actor.custodianAccountId, emptyAfter: request.emptyAfter,
                 assertCurrent: () => assertActor(actor), assertCurrentAuthority: async item => { await assertEffectActor(actor, item); policy(); } },
                 { ...await reviewDeps(actor), trashStore: await getTrash(), resolveAdapter: catalog.resolveAdapter,
                     removeActed: (accountId, ids) => pile.removeActed(accountId, ids, () => assertEffectActor(actor)) });
-            input.invalidate(); return result;
         },
         async deleteNow(request: MachineStorageDeleteNowInputV1, { actor }: ActorOptions) {
             policy();

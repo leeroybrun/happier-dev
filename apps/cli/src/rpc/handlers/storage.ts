@@ -253,8 +253,12 @@ export function registerDaemonStorageRpcHandlers(rpc: RpcHandlerRegistrar, optio
                 await access.assertCurrent();
                 const cursor = request.sinceRevision ?? service.revision();
                 const storageOpen = request.storageOpen === true;
-                const measured = await service.waitForWatchMeasurement(storageOpen, request.sinceRevision === undefined, signal);
-                if (measured) return { changed: true, summary: projectSummary(await service.summary({ actor, signal }), access.canManage) };
+                const opening = request.sinceRevision === undefined;
+                const measured = await service.waitForWatchMeasurement(storageOpen, opening, signal);
+                // Acknowledge a clean opening before parking subsequent watches on their cursor.
+                if (measured || (storageOpen && opening)) {
+                    return { changed: true, summary: projectSummary(await service.summary({ actor, signal }), access.canManage) };
+                }
                 const parked = await parkWatch({
                     isNewer: () => service.revision() !== cursor,
                     read: async () => {

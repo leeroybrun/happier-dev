@@ -87,11 +87,11 @@ function harness() {
 }
 
 describe('machine storage subscription owner', () => {
-    it('keeps the tile subscribed when the last Storage view closes and cancels its stronger watch', async () => {
+    it('resumes Storage after a disconnect and cancels its stronger watch when the view closes', async () => {
         const { store, responses, watches } = harness();
         const report = { ...summary(), storageOpenAvailable: true as const };
         responses.summary.mockResolvedValue({ ok: true, result: report });
-        const releaseTile = store.demand(key);
+        let releaseConnectedRead = store.demand(key);
         try {
             await vi.waitFor(() => expect(watches).toHaveLength(1));
             expect(watches[0]?.input.payload).toMatchObject({ sinceRevision: report.revision });
@@ -102,12 +102,20 @@ describe('machine storage subscription owner', () => {
                 expect(watches[0]?.input.signal?.aborted).toBe(true);
                 expect(watches[1]?.input.payload).toMatchObject({ storageOpen: true });
                 expect(watches[1]?.input.payload).not.toHaveProperty('sinceRevision');
+                watches[1]?.answer.resolve({ changed: true, summary: report });
+                await vi.waitFor(() => expect(watches).toHaveLength(3));
+                releaseConnectedRead();
+                await vi.waitFor(() => expect(watches[2]?.input.signal?.aborted).toBe(true));
+
+                releaseConnectedRead = store.demand(key);
+                await vi.waitFor(() => expect(watches).toHaveLength(4));
+                expect(watches[3]?.input.payload).toMatchObject({ storageOpen: true, sinceRevision: report.revision });
             } finally { releaseStorage(); }
-            await vi.waitFor(() => expect(watches).toHaveLength(3));
-            expect(watches[1]?.input.signal?.aborted).toBe(true);
-            expect(watches[2]?.input.payload).not.toHaveProperty('storageOpen');
+            await vi.waitFor(() => expect(watches).toHaveLength(5));
+            expect(watches[3]?.input.signal?.aborted).toBe(true);
+            expect(watches[4]?.input.payload).not.toHaveProperty('storageOpen');
             expect(store.getState(key).summary).toMatchObject({ sizedAt: report.sizedAt });
-        } finally { releaseTile(); }
+        } finally { releaseConnectedRead(); }
     });
 
     it('S5-03 lets a scan summary refresh the demanded scan exactly once', async () => {

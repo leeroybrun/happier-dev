@@ -615,10 +615,17 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             expect(size.sharedBytes).toBeGreaterThan(0); expect(size.freesBytes).toBeLessThan(size.allocatedBytes);
             const before = HappierStorageSummaryV1Schema.parse(await service.refresh({ actor }));
             expect(before.volumes[0]).toMatchObject({ pileBytes: size.allocatedBytes, pileFreesBytes: review.totalFreesBytes });
+            const update = Promise.withResolvers<boolean>();
+            const releaseWatch = service.subscribe(() => {
+                releaseWatch();
+                update.resolve(service.waitForWatchMeasurement(true, false));
+            });
             const moved = await service.trashMove({ machineId: 'machine', items: review.items.map(item => ({ ref: item.ref,
-                expect: item.expect, claimedVerdict: item.verdict })) }, { actor });
+                expect: item.expect, claimedVerdict: item.verdict })) }, { actor }).finally(releaseWatch);
             expect(moved.outcomes).toMatchObject([{ status: 'moved' }]);
-            const inTrash = HappierStorageSummaryV1Schema.parse(await service.refresh({ actor }));
+            expect(await update.promise).toBe(true);
+            expect(await service.waitForWatchMeasurement(true, false)).toBe(false);
+            const inTrash = HappierStorageSummaryV1Schema.parse(await service.summary({ actor }));
             expect(inTrash.volumes[0]).toMatchObject({ pileBytes: 0, pileFreesBytes: 0, trashBytes: size.allocatedBytes, trashFreesBytes: size.freesBytes });
             expect(inTrash.categories.find(category => category.categoryId === 'trash')?.size.freesBytes).toBe(size.freesBytes);
             const measuredBeforeCapacity = measurements();

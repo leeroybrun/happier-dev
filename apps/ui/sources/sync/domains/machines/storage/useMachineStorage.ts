@@ -8,11 +8,11 @@ export type MachineStorageHookInput = MachineStorageKey & Readonly<{ enabled?: b
 
 /** Exact Home/Account identity comes from the one daemon-read target; storage adds its daemon-restart edge. */
 export function useMachineStorageTarget(input: MachineStorageHookInput) {
-    const { key, enabled, offline } = useMachineDaemonReadTarget({ ...input, observeDaemonStateVersion: false });
+    const { key, enabled, offline, accountMatches } = useMachineDaemonReadTarget({ ...input, observeDaemonStateVersion: false });
     useMachineDaemonRevisionObserver(key, React.useCallback(version => {
         machineStorageStore.daemonStateChanged(key, version);
     }, [key]));
-    return { key, enabled, offline };
+    return { key, enabled, offline, accountMatches };
 }
 
 export function useMachineStorageSelection<T>(key: MachineStorageKey, select: (state: MachineStorageState) => T): T {
@@ -35,10 +35,14 @@ export function useMachineStorageDemand(key: MachineStorageKey, enabled: boolean
 }
 
 export function useStorageOpenDemand(input: MachineStorageHookInput): void {
-    const { key, enabled } = useMachineStorageTarget(input);
+    const { key, enabled, accountMatches } = useMachineStorageTarget(input);
+    const { machineId, serverId, expectedAccountId } = key;
+    const open = accountMatches && input.enabled !== false;
+    // Keep the page's opening intent while reachability pauses its reads.
     React.useLayoutEffect(() => {
-        if (enabled) return machineStorageStore.demandStorageOpen(key);
-    }, [enabled, key]);
+        if (open) return machineStorageStore.demandStorageOpen({ machineId, serverId, expectedAccountId });
+    }, [open, machineId, serverId, expectedAccountId]);
+    useMachineStorageDemand(key, enabled);
 }
 
 export function useAgentSessionsStorageDemand(input: MachineStorageHookInput): void {

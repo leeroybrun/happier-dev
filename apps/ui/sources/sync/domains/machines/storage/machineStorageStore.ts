@@ -497,11 +497,11 @@ export function createMachineStorageStore(clients: MachineStorageClients) {
             const demand = storageOpenDemands.get(key) ?? { count: 0, opening: true };
             storageOpenDemands.set(key, demand);
             if (++demand.count === 1 && summaries.getState(input).summary?.storageOpenAvailable) summaries.renewWatch(input);
-            const release = summaries.subscribe(input, () => {});
             return () => {
-                if (--demand.count === 0) storageOpenDemands.delete(key);
-                release();
-                if (demand.count === 0 && summaries.getState(input).summary?.storageOpenAvailable) summaries.renewWatch(input);
+                if (--demand.count === 0) {
+                    storageOpenDemands.delete(key);
+                    if (summaries.getState(input).summary?.storageOpenAvailable) summaries.renewWatch(input);
+                }
             };
         },
         demandAgentSessions(input: MachineStorageKey) {

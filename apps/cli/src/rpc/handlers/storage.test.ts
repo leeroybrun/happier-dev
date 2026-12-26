@@ -512,6 +512,15 @@ describe('lazy storage Machine RPC', () => {
         try {
             const service = await routes.getService(identity);
             const first = await service.refresh();
+            const openingController = new AbortController();
+            const receivedOpening = vi.fn();
+            const opening = handlers.get(RPC_METHODS.DAEMON_STORAGE_WATCH)!({ machineId: 'machine', storageOpen: true },
+                { ...watchContext, signal: openingController.signal }).then(receivedOpening, receivedOpening);
+            try {
+                await vi.waitFor(() => expect(receivedOpening).toHaveBeenCalledWith(
+                    expect.objectContaining({ changed: true, summary: expect.objectContaining({ sizedAt: first.sizedAt }) }),
+                ));
+            } finally { openingController.abort(); await opening; }
             const changed = handlers.get(RPC_METHODS.DAEMON_STORAGE_WATCH)!({ machineId: 'machine', sinceRevision: first.revision }, watchContext);
             await new Promise<void>(resolve => setImmediate(resolve));
             expect(verifications).toBe(0);
