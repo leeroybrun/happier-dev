@@ -155,6 +155,14 @@ export function useMachineTerminalSession(params: Readonly<{
     // A reused terminal already started, even if this view's first read fails.
     // A fresh process is established only once its stream can actually be read.
     const hasEstablishedTerminalRef = React.useRef(false);
+    // A computer that leaves the person's list while its terminal is open was withdrawn, whatever
+    // the closing connection said first. A failed list read keeps the computer listed.
+    const machineListed = storage((state) => Boolean(params.machineId
+        && resolveServerScopedMachine(state, params.serverId, params.machineId)));
+    const listedMachineIdRef = React.useRef<string | null>(null);
+    if (machineListed) listedMachineIdRef.current = params.machineId;
+    const accessWithdrawn = (status === 'error' || status === 'connecting') && hasEstablishedTerminalRef.current
+        && !machineListed && params.machineId !== null && listedMachineIdRef.current === params.machineId;
     const [terminalTitle, setTerminalTitle] = React.useState<string | null>(null);
     const [terminalBell, setTerminalBell] = React.useState<string | null>(null);
     const mountedRef = React.useRef(false);
@@ -1301,7 +1309,8 @@ export function useMachineTerminalSession(params: Readonly<{
     ]);
 
     return {
-        status,
+        // The reconnect attempt that follows a withdrawal has nothing left to reach.
+        status: accessWithdrawn ? 'error' as const : status,
         personShell: (status === 'connected' || status === 'exited') && params.attachedTerminalId === undefined
             && personShellReceipt?.key === params.terminalKey && admission.lifetime?.isCurrent()
             && personShellReceipt.terminalId === terminalIdRef.current
@@ -1315,7 +1324,7 @@ export function useMachineTerminalSession(params: Readonly<{
         operationState,
         terminalId: terminalIdRef.current,
         closeForDismissal,
-        error,
+        error: accessWithdrawn ? 'terminal_access_denied' : error,
         errorReason: refusal !== null && refusal.code === error ? refusal.reason : undefined,
         exitCode,
         exitSignal,
@@ -1323,7 +1332,7 @@ export function useMachineTerminalSession(params: Readonly<{
             && areServerAccountScopesEqual(attachmentScopeRef.current, admission.lifetime.scope)
             && (!params.readOnly || params.attachedTerminalId === terminalIdRef.current)
             && outputRetention?.terminalId === terminalIdRef.current ? outputRetention : null,
-        connectionLost: status === 'error' && hasEstablishedTerminalRef.current,
+        connectionLost: status === 'error' && hasEstablishedTerminalRef.current && !accessWithdrawn,
         machineAsleep: params.machineAsleep === true,
         startingMachine: connectionAttempt.intent === 'wake' && requestedAdmissionRef.current !== null,
         connectionRetryAvailable: hasEstablishedTerminalRef.current || autoRetryAttemptRef.current > 0 || explicitRetry,

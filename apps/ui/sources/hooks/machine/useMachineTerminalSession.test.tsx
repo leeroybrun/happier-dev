@@ -1151,6 +1151,48 @@ describe('useMachineTerminalSession', () => {
         await hook.unmount();
     });
 
+    it('uses the synced access withdrawal for an open terminal after its held read loses transport', async () => {
+        const scope = { serverId: homeIds.primary, accountId: 'terminal-account' };
+        const machine = createMachineFixture({ id: 'machine', isShared: true, activeAt: Date.now() });
+        await publishMachineInventoryForTest(scope, [machine]);
+        const terminalId = 'shared-shell';
+        const heldRead = createDeferred<unknown>();
+        terminalOps.streamReadBytes.mockResolvedValueOnce({
+            ok: true, terminalId, frames: [], nextByteOffset: 0, availableByteOffset: 0, droppedBeforeByteOffset: 0, done: false,
+        }).mockReturnValue(heldRead.promise);
+
+        const { useMachineTerminalSession } = await import('./useMachineTerminalSession');
+        const { resolveTerminalErrorCopy } = await import('@/components/sessions/terminal/terminalErrorCopy');
+        const terminalRef = { current: { write: vi.fn(), clear: vi.fn() } satisfies EmbeddedTerminalRendererHandle };
+        const hook = await renderHook(({ reachable }: { reachable: boolean | null }) => useMachineTerminalSession({
+            machineId: machine.id, serverId: scope.serverId, cwd: '/repo', terminalKey: terminalId, terminalRef,
+            machineReachable: reachable, machineRpcTargetAvailable: true, attachedTerminalId: terminalId,
+        }), { initialProps: { reachable: true } });
+        await act(async () => hook.getCurrent().onReady(80, 24));
+        await vi.waitFor(() => expect(terminalOps.streamReadBytes).toHaveBeenCalledTimes(2));
+        expect(hook.getCurrent()).toMatchObject({ status: 'connected', terminalId, error: null });
+
+        await act(async () => heldRead.reject(createRpcCallError({
+            error: 'Socket disconnected', errorCode: 'RPC_SOCKET_DISCONNECTED',
+        })));
+        await vi.waitFor(() => expect(hook.getCurrent()).toMatchObject({
+            status: 'error', terminalId, connectionLost: true,
+        }));
+        expect(resolveTerminalErrorCopy(hook.getCurrent().error)?.bodyKey).not.toBe('machines.terminals.denied');
+
+        // A failed census keeps the retained row and the usual transport recovery.
+        const { storage } = await import('@/sync/domains/state/storage');
+        await act(async () => storage.getState().markMachineListUnavailable(scope.serverId));
+        expect(hook.getCurrent()).toMatchObject({ status: 'error', terminalId, connectionLost: true });
+
+        // A successful census drops the withdrawn Machine. Its presence consumer also rerenders.
+        await act(async () => publishMachineInventoryForTest(scope, []));
+        await hook.rerender({ reachable: null });
+        expect(hook.getCurrent()).toMatchObject({ status: 'error', connectionLost: false });
+        expect(resolveTerminalErrorCopy(hook.getCurrent().error)?.bodyKey).toBe('machines.terminals.denied');
+        await hook.unmount();
+    });
+
     it('re-attaches a lost Shell when its Home Account transport reconnects, without a Reconnect click', async () => {
         const terminalId = 'transport-drop';
         const disconnected = () => createRpcCallError({ error: 'Socket disconnected', errorCode: 'RPC_SOCKET_DISCONNECTED' });
