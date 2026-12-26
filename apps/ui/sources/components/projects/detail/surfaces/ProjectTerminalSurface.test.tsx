@@ -48,6 +48,11 @@ import { useSessionEmbeddedTerminalPty } from '@/components/sessions/terminal/us
 import { ManagedMachineV1Schema } from '@happier-dev/protocol/machines/managed/managedMachineV1';
 import { ManagedControlAdmissionInputV1Schema } from '@happier-dev/protocol/machines/managed/actionsV1';
 import { publishHomeAccountChange } from '@/sync/runtime/orchestration/homeAccountChange';
+import { useAppPaneScope } from '@/components/appShell/panes/hooks/useAppPaneScope';
+import { qualifyPaneScopeId } from '@/components/appShell/panes/paneScopeIdentity';
+import { DestinationInstanceContext } from '@/components/appShell/workspace/destinationInstanceContext';
+import { resolveTerminalDetailsWorkspaceScopeId } from '@/components/terminal/terminalDetailsTabModel';
+import { useProjectInitialResource } from '../useProjectInitialResource';
 
 // Machine RPC is the external boundary; operation validation, Actions, pane admission and rendering stay real.
 const outputRpc = vi.hoisted(() => vi.fn());
@@ -365,6 +370,56 @@ describe('Project terminal through the incumbent pane workspace', () => {
                 || request.method === RPC_METHODS.DAEMON_TERMINAL_CLOSE)).toBe(true);
             await screen.unmount();
         } finally { await home.dispose(); }
+    });
+
+    it.each(['new destination', 'reloaded destination'])('presents the explicitly addressed Project shell in a %s', async entry => {
+        const serverId = 'srv_pf56_detached';
+        const workspace = { serverId, workspaceId: 'accepted', machineId: 'machine', rootPath: '/accepted' };
+        const ref = { id: workspace.workspaceId, serverId, machineId: workspace.machineId, rootPath: workspace.rootPath,
+            projectKey: 'project', createdAtMs: 1 };
+        const home = await serveCensusHome(serverId, [ref]);
+        const previous = storage.getState();
+        const resourceScope = buildProjectPaneScopeId(workspace.workspaceId, serverId);
+        const source = qualifyPaneScopeId(resourceScope, 'source');
+        const destination = qualifyPaneScopeId(resourceScope, 'destination');
+        const terminalKey = (member: string) => buildProjectTerminalKey({ serverId, accountId: 'bob' }, workspace, member);
+        function DetachedProject() {
+            const pane = useAppPaneScope(destination);
+            useProjectInitialResource(pane, ref);
+            const resource = pane.scopeState?.details.tabs[0]?.resource;
+            const sourceScope = entry === 'new destination' ? (resource ? resolveTerminalDetailsWorkspaceScopeId(destination, resource) : null) : source;
+            return sourceScope ? <ProjectTerminalSurface scopeId={sourceScope} workspaceRefId={ref.id} machineId={ref.machineId}
+                rootPath={ref.rootPath} serverId={serverId} workspace={workspace} terminalInstanceId="original" /> : null;
+        }
+        try {
+            publishAppliedActiveServerSnapshot(getActiveServerSnapshot());
+            await vi.waitFor(() => expect(readCurrentProjectAccountRows(storage.getState())).toMatchObject({ status: 'ready' }));
+            const machine = createMachineFixture({ id: workspace.machineId, activeAt: Date.now() });
+            storage.setState({ machines: { [machine.id]: machine }, machineListByServerId: { [serverId]: [machine] } });
+            outputRpc.mockImplementation(async (request: { method: string }) => {
+                if (request.method !== RPC_METHODS.DAEMON_TERMINAL_LIST) throw new Error(`Unexpected RPC ${request.method}`);
+                return { ok: true, terminals: ['other', 'original'].map(id => ({
+                    terminalId: `native-${id}`, terminalKey: terminalKey(id), cwd: ref.rootPath, ended: false, exit: null,
+                })), machineShell: { ok: true, cwd: ref.rootPath } };
+            });
+            const pathname = '/projects/accepted/overview';
+            const screen = await renderScreen(<AppPaneProvider><ActiveProjectPane scopeId={destination}>
+                <DestinationInstanceContext.Provider value={{ tabId: 'destination', pathname, focused: true, visible: true,
+                    isFocused: () => true, navigation: { push: () => {}, back: () => {}, replace: () => {}, setParams: () => {} },
+                    ref: { kind: 'project', params: { workspaceRefId: ref.id, serverId,
+                        details: 'terminal', terminalInstanceId: 'original', terminalPaneInstanceKey: 'source' } } }}>
+                    <DetachedProject />
+                </DestinationInstanceContext.Provider>
+            </ActiveProjectPane></AppPaneProvider>);
+            try {
+                await vi.waitFor(() => expect(screen.findAllByType(WorkspaceEmbeddedTerminalPane)
+                    .map(pane => [pane.props.terminalInstanceId, pane.props.terminalKey, pane.props.scopeId]))
+                    .toEqual([['original', terminalKey('original'), source]]));
+            } finally { await screen.unmount(); }
+        } finally {
+            storage.setState(previous);
+            await home.dispose();
+        }
     });
 
     it.each(['selecting a running Shell', 'creating a new Shell', 'closing a recovered tab'])('lists this Project\'s running Shells on the Machine and preserves their original members when %s', async intent => {

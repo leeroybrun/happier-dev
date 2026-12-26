@@ -13,6 +13,10 @@ import { useProjectRouteRouterRef } from './useProjectRouteRouterRef';
 import { openEmbeddedTerminalInDockLocation } from '@/components/sessions/terminal/embeddedTerminalDocking';
 import { resolveSessionTerminalDockLocation } from '@/components/sessions/terminal/useSessionTerminalAvailability';
 import { useDeviceType } from '@/utils/platform/responsive';
+import { storage, useStorage } from '@/sync/domains/state/storage';
+import { readCurrentProjectAccountRows } from '@/sync/store/domains/projectAccountRows';
+import { EMPTY_TERMINAL_WORKSPACE } from '@/components/sessions/terminal/sessionTerminalWorkspace';
+import { initializeSessionTerminalWorkspaceForScope } from '@/components/sessions/terminal/sessionTerminalWorkspaceRuntime';
 
 function resourceAdmissionKey(scopeId: string, resource: Parameters<typeof serializeProjectInitialResource>[0]): string | null {
     return resource ? `${scopeId}:${JSON.stringify(serializeProjectInitialResource(resource))}` : null;
@@ -37,6 +41,9 @@ export function useProjectInitialResource(pane: Pick<AppPaneScopeApi, 'scopeId' 
             viewer: tab?.kind === 'file' ? readWorkspaceFileView(details?.tabState[tab.key]).viewer : undefined };
     });
     const canAdmit = workspaceRef !== null;
+    const isTerminalRoute = terminalTarget !== null;
+    const terminalRowsReady = useStorage(React.useCallback((state: ReturnType<typeof storage.getState>) =>
+        isTerminalRoute && readCurrentProjectAccountRows(state)?.status === 'ready', [isTerminalRoute]));
     const deviceType = useDeviceType();
     const companion = React.useMemo(() => readProjectRouteCompanion({ right: params.right, rightDestination: params.rightDestination }),
         [params.right, params.rightDestination]);
@@ -79,10 +86,13 @@ export function useProjectInitialResource(pane: Pick<AppPaneScopeApi, 'scopeId' 
             }
             return;
         }
+        // Qualify this destination's Details tab for the current Account. Its addressed
+        // source pane still owns the terminal membership and the original shell.
+        if (isTerminalRoute && (!terminalRowsReady || !initializeSessionTerminalWorkspaceForScope(pane.scopeId, EMPTY_TERMINAL_WORKSPACE))) return;
         lastAdmitted.current = admissionKey;
         pane.openDetailsTab(tab, { intent: fileTarget?.openAs ?? 'pinned' });
         // Retain the qualified resource in the destination URL across phone/Workspace projection.
         // Admission is idempotent while that resource remains in this mounted destination.
-    }, [admissionKey, canAdmit, pane.openDetailsTab, pane.scopeId, paneContext, resourcePresence?.isOpen, resourcePresence?.hasResource, resourcePresence?.viewer, routerRef]);
+    }, [admissionKey, canAdmit, isTerminalRoute, terminalRowsReady, pane.openDetailsTab, pane.scopeId, paneContext, resourcePresence?.isOpen, resourcePresence?.hasResource, resourcePresence?.viewer, routerRef]);
     return admissionKey !== null && lastAdmitted.current !== admissionKey;
 }

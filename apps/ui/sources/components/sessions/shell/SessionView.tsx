@@ -2159,10 +2159,12 @@ const SessionViewFocusedSurfaceContentBody = React.memo((props: SessionViewFocus
                       // Another cockpit surface's page (Browser, Files, Git, ...) keeps the Session's viewer
                       // owner mounted around its header, so the session actions can open the Computer from
                       // any phone projection (the loaded Chat view mounts the same owner around its panes).
-                      <SessionViewerScope sessionId={sessionId} serverId={currentSessionRouteServerId || null}>
-                          {sessionHeader}
-                          {props.contentOverride}
-                      </SessionViewerScope>
+                      <SessionViewerSourceAccountScopeProvider accountLifetime={sessionAccountBinding}>
+                          <SessionViewerScope sessionId={sessionId} serverId={currentSessionRouteServerId || null}>
+                              {sessionHeader}
+                              {props.contentOverride}
+                          </SessionViewerScope>
+                      </SessionViewerSourceAccountScopeProvider>
                   ) : !session || !rendersLoadedSessionView ? (
                       null
                   ) : (

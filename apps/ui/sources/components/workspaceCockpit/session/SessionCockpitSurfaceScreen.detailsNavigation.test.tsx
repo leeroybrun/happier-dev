@@ -131,6 +131,24 @@ it('keeps an unavailable phone workspace settled across parent renders', async (
     await hook.unmount();
 });
 
+it('carries the Session Account lifetime into its phone terminal content', async () => {
+    fixture = await createSessionFilesViewFixture({ accountId: 'terminal-owner' });
+    route.href = '/session/s1';
+    route.params = { id: 's1', serverId: fixture.home.id };
+    const { SessionView } = await import('@/components/sessions/shell/SessionViewHost');
+    const { useSessionViewerSourceAccountLifetime } = await import('@/components/sessions/viewer/SessionViewerSourceAccountScope');
+    let lifetime: ReturnType<typeof useSessionViewerSourceAccountLifetime> | undefined;
+    function TerminalContent() {
+        lifetime = useSessionViewerSourceAccountLifetime();
+        return null;
+    }
+    const screen = await fixture.render(<SessionView id="s1" routeServerId={fixture.home.id} contentOverride={<TerminalContent />} />);
+    expect(lifetime).toBeDefined();
+    expect(lifetime?.scope.accountId).toBe('terminal-owner');
+    expect(lifetime?.isCurrent()).toBe(true);
+    await screen.unmount();
+});
+
 it('opens a phone Service through the cockpit into its Browser workspace', async () => {
     const { createRootLayoutFeaturesResponse } = await import('@/dev/testkit/fixtures/featureFixtures');
     const { RPC_METHODS } = await import('@happier-dev/protocol/rpc');

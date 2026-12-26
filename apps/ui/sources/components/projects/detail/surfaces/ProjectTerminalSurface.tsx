@@ -223,7 +223,7 @@ export const ProjectTerminalSurface = React.memo((props: Readonly<{
     const noticeRow = notice ? <View style={{ paddingHorizontal: 12, paddingVertical: 6 }}><SessionTerminalTrustNotice notice={notice} /></View> : null;
     if (props.terminalInstanceId) {
         if (!renderTerminals) return null;
-        const member = workspace.tabs.flatMap(tab => tab.terminals).find(candidate => candidate.id === props.terminalInstanceId);
+        const member = presentedWorkspace.tabs.flatMap(tab => tab.terminals).find(candidate => candidate.id === props.terminalInstanceId);
         const descriptor = tabs.flatMap(tab => tab.members).find(candidate => candidate.terminalId === member?.id) ?? null;
         return member ? <View style={{ flex: 1, minHeight: 0, minWidth: 0, paddingBottom: chromeClearance }}>{noticeRow}{renderLeaf(member, { focused: true, descriptor })}</View>
             : <SurfaceStateCard kind="unavailable" iconName="terminal" title={t('machines.terminals.unavailable')} />;
