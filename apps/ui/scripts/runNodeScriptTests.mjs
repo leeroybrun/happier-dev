@@ -29,7 +29,6 @@ const exclude = [
   'apps/ui/scripts/runVitestShards.test.mjs',
   'apps/ui/scripts/tauri_mcp_bridge.test.mjs',
   'apps/ui/scripts/tauri_package_scripts.test.mjs',
-  'apps/ui/tools/plugins/expoWidgetsDeploymentTarget.test.mjs',
 ];
 
 const files = globSync(patterns, { cwd: repoRoot, exclude }).sort();
