@@ -1,5 +1,6 @@
 import { startsWithoutRequesterAccountKeyV1 } from '../sessions/creation/enrolledWorkflowRunStepV1.js';
 import { ACCOUNT_IDENTITY_CONNECT_ACTION_ID_V1, ACCOUNT_IDENTITY_DISCONNECT_ACTION_ID_V1, ACTION_IDS, REVIEW_COMMENT_SET_DISPOSITION_ACTION_ID_V1, SESSION_MESSAGE_SEND_ACTION_ID_V1, WORKFLOW_RUN_START_ACTION_ID_V1 } from './actionIds.js';
+import { isDiscussionInviteActionIdV1 } from '../discussions/actionIds.js';
 import { isSharedRequesterActionV1 } from './actionRequestAttributionV1.js';
 import { isRefusedForAnotherPersonV1 } from './executor/accountChangeRefusal.js';
 import { isOwnWorkflowStartV1, isOwnWorkflowStepV1 } from './invocationAuthority.js';
@@ -431,6 +432,13 @@ function hasExactApprovedOperationStep(
     && matchesApprovedOperationStepV1(step, actionId, input)) === true;
 }
 
+/** The reservation is issued by the host for a participant from the Run's accepted program. */
+function hasAdmittedDiscussionModelReservation(actionId: ActionSettingsActionId, ctx: ApprovalInvocationContext | null | undefined): boolean {
+  const caller = ctx?.actionCaller;
+  return isDiscussionInviteActionIdV1(actionId) && caller?.kind === 'workflowRun'
+    && caller.discussionModelReservation !== undefined && isOwnWorkflowStartV1(caller);
+}
+
 /**
  * Generic approvals policy resolution rooted in persisted ActionsSettings.
  *
@@ -469,6 +477,7 @@ export function isApprovalRequiredByActionsSettings(
     return ctx?.surface !== 'plugin' || ctx.actionCaller?.kind !== 'plugin'
       || settings.pluginHostCaptureApprovalWaived?.includes(ctx.actionCaller.pluginId) !== true;
   }
+  if (hasAdmittedDiscussionModelReservation(actionId, ctx)) return defaultConfirmation === true;
   if (builtInSpec !== null && !mountedHostedUiDirect && defaultsPersonClassActionToAsk(ctx, builtInSpec, input)) return true;
 
   // The receiving host has opened the current Run/step through its admitted
@@ -512,6 +521,7 @@ function resolveUnwiredApprovalDefault(
   defaultSafety: ActionSpec['safety'] | undefined,
   input: unknown,
 ): boolean {
+  if (hasAdmittedDiscussionModelReservation(spec.id, context)) return false;
   const mountedHostedUiDirect = usesMountedHostedUiDirectDefault(spec, context, input);
   return (!mountedHostedUiDirect && defaultsPersonClassActionToAsk(context, spec, input))
     || requiresDefaultApprovalFloor(spec, context, defaultSafety, input, mountedHostedUiDirect);

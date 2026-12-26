@@ -358,23 +358,23 @@ export function createProductionFreshWorkflowSessionConversation(deps: Readonly<
       const context = await buildStartupContext();
       const actionRequestId = `${creationKey}:discussion.invite`;
       const policy = acceptedOrigin?.actionPolicy;
+      const { authenticatedStarterV1, authenticatedStarterPolicySurface, startApprovedByOwner } =
+        context.actionCaller?.kind === 'workflowRun' ? context.actionCaller : {};
       const actionContext = { ...context,
         ...(policy?.actionsSettings ? { actionsSettings: policy.actionsSettings } : {}),
-        // Starting a safe Run as a person is not invitation consent. C3's
-        // confirmed Second opinion path already supplies invited Sessions.
         authority: 'account_automation' as const,
         actionRequestId, actionCaller: { kind: 'workflowRun' as const,
         runId: deps.originRunId, authorization: startupAuthorization!,
-        ...(context.actionCaller?.kind === 'workflowRun' && context.actionCaller.authenticatedStarterV1
-          ? { authenticatedStarterV1: context.actionCaller.authenticatedStarterV1 } : {}),
+        ...(authenticatedStarterV1 ? { authenticatedStarterV1 } : {}),
         discussionModelReservation: {
           ...discussionParticipant, ...(policy?.surface ? { policySurface: policy.surface } : {}),
         } } };
       discussionStartupContext = actionContext;
       const input = { discussionId: discussionParticipant.discussionId,
         participant: { kind: 'model', participantSlotId: creationKey, launch: projectNativeJsonValueForTransport(launch) } };
-      const execute = async (actionId: 'discussion.invite' | 'approval.request.get', input: unknown) => {
-        const prepared = await deps.action!.executor.prepare(actionId, input, actionContext);
+      const execute = async (actionId: 'discussion.invite' | 'approval.request.get', input: unknown,
+        invocationContext: ActionExecutorContext = actionContext) => {
+        const prepared = await deps.action!.executor.prepare(actionId, input, invocationContext);
         return prepared.kind === 'ready' ? await prepared.invocation.run() : prepared.result;
       };
       const settleApproval = async (execution: NonNullable<typeof retainedInvitationApproval>) => {
@@ -399,7 +399,11 @@ export function createProductionFreshWorkflowSessionConversation(deps: Readonly<
         }
         result = await settleApproval(retainedInvitationApproval);
       } else {
-        const invoked = await execute('discussion.invite', input);
+        const invoked = await execute('discussion.invite', input, { ...actionContext, actionCaller: {
+          ...actionContext.actionCaller,
+          ...(authenticatedStarterPolicySurface ? { authenticatedStarterPolicySurface } : {}),
+          ...(startApprovedByOwner ? { startApprovedByOwner } : {}),
+        } });
         if (!invoked.ok) throw new WorkflowSessionCompositionError(invoked.errorCode);
         const approval = ActionApprovalRequestCreatedResultSchema.safeParse(invoked.result);
         if (approval.success) {

@@ -2698,10 +2698,13 @@ definition:
     const priorCause = { requestRef: 'prior-person', requester: { serverId: 'home', accountId: 'prior-requester' },
       persona: { serverId: 'home', sessionId: 'origin-1' }, origin: null };
     const currentCause = { ...priorCause, requestRef: 'current-input', requester: { serverId: 'home', accountId: 'account-1' } };
+    const priorSettings = ActionsSettingsV1Schema.parse({ v: 1 });
+    const currentSettings = ActionsSettingsV1Schema.parse({ v: 1, actions: { 'discussion.invite': { approvalRequiredSurfaces: ['ui'] } } });
     prior.acceptedEnvelope = serializeWorkflowStoredContentEnvelopeV1(sealWorkflowAcceptedSnapshotStoredEnvelopeV1({ mode: 'plain',
       binding: { v: 1, purpose: 'accepted_snapshot', accountId: 'account-1', runId },
       acceptedSnapshot: { ...acceptedSnapshotResult.snapshot, origin: { kind: 'direct', originSessionId: 'origin-1',
         authenticatedStarterV1: { requestRef: 'prior-person', requester: priorCause.requester },
+        actionPolicy: { surface: 'cli', authority: 'present_user', actionsSettings: priorSettings },
         actionRequestAttributionV1: priorCause } },
     }));
     const owner = createWorkflowAccountRunActionOwner({
@@ -2732,7 +2735,7 @@ definition:
       runId: admittedRunId, source: { kind: 'inline', definition, ...(replay ? { replay: { runId } } : {}) },
     }), context: { surface: 'ui', authority: caller === 'autonomous' || caller === 'replay-autonomous' ? 'account_automation' : 'present_user',
       actionCaller: { kind: 'host' }, callerPermissionMode: 'default', externalActionExecutionAuthorization: proof,
-      externalActionTarget: proof.binding.target, ...(replay ? { defaultSessionId: 'origin-1' } : {}),
+      externalActionTarget: proof.binding.target, ...(replay ? { defaultSessionId: 'origin-1', actionsSettings: currentSettings } : {}),
       ...(caller === 'replay-attributed' ? { actionRequestAttributionV1: currentCause } : {}) } });
     expect(result).toMatchObject({ admission: 'created' });
     const opened = openWorkflowAcceptedSnapshotStoredEnvelopeV1({ mode: 'plain',
@@ -2747,6 +2750,9 @@ definition:
       if (caller === 'replay-attributed') expect(opened.content.origin).toMatchObject({ actionRequestAttributionV1: currentCause });
       else expect(opened.content.origin).not.toHaveProperty('actionRequestAttributionV1');
       expect(opened.content.origin).toMatchObject({ kind: 'direct', originSessionId: 'origin-1' });
+      // A person who presses "Run again" gets the approvals they chose for where they press.
+      expect(opened.content.origin?.actionPolicy).toMatchObject(caller === 'replay-person'
+        ? { surface: 'ui', actionsSettings: currentSettings } : { surface: 'cli', actionsSettings: priorSettings });
       expect(openWorkflowAcceptedSnapshotStoredEnvelopeV1({ mode: 'plain',
         envelope: parseWorkflowStoredContentEnvelopeV1(prior.acceptedEnvelope),
         binding: { v: 1, purpose: 'accepted_snapshot', accountId: 'account-1', runId } }))

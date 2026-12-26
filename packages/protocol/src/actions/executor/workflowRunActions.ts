@@ -2257,6 +2257,9 @@ export function createWorkflowAccountRunActionOwner(deps: WorkflowAccountRunActi
         const { executionSeed: _priorSeed, ...base } = 'executionSeed' in replaySnapshot ? replaySnapshot : { ...replaySnapshot, executionSeed: undefined };
         replaySnapshot = { ...base, origin: { ...origin,
           actionPolicy: { ...actionPolicy,
+            // A person who starts it again brings the approvals they chose for where they press.
+            ...(authenticatedStarter && args.context.surface ? { surface: args.context.surface } : {}),
+            ...(authenticatedStarter && args.context.actionsSettings ? { actionsSettings: args.context.actionsSettings } : {}),
             ...(approvalProfileId === undefined ? {} : { approvalProfileId }),
             ...(approvalProfileId === undefined || approvalProfileSource === undefined ? {} : { approvalProfileSource }),
             ...(approvalProfileTeamOrGroupDerived === undefined ? {} : { approvalProfileTeamOrGroupDerived }) },

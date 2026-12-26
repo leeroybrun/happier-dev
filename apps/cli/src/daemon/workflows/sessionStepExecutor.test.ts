@@ -4668,11 +4668,14 @@ describe('workflow Session step executor', () => {
     { denied: false, boundSessionId: 'new-session', policy: 'composed-substituted-starter', surface: 'agent' },
     { denied: false, boundSessionId: 'new-session', policy: 'composed-replay-profile', surface: 'agent' },
     { denied: false, boundSessionId: 'new-session', policy: 'composed-profile-reservation', surface: 'agent' },
+    { denied: false, boundSessionId: 'new-session', policy: 'composed-direct', surface: 'agent' },
   ] as const)('creates a selected Discussion model only after reserving its retained ordinary participant slot (%j)', async ({ denied, boundSessionId, policy, surface }) => {
     const launches = installSessionCreationTransport();
     const spawnAdmissions = observeSessionSpawnAdmissions();
     const credentials = { token: `header.${Buffer.from(JSON.stringify({ sub: 'account-1' })).toString('base64url')}.signature`, encryption: null };
-    const profile = policy === 'composed-profile-reservation' ? LaunchProfileV2Schema.parse({
+    const direct = policy === 'composed-direct';
+    const runId = direct ? 'e93a7018-ad00-4f90-adcc-11667c87848a' : 'discussion-run';
+    const profile = policy === 'composed-profile-reservation' || direct ? LaunchProfileV2Schema.parse({
       v: SESSION_PRESET_BODY_VERSION, id: 'discussion-review-preset', name: 'Discussion review',
       defaultPermissionModeByTargetKey: { 'agent:happier.agent.claude/claude': 'read-only' },
       createdAt: 1, updatedAt: 1,
@@ -4714,7 +4717,7 @@ describe('workflow Session step executor', () => {
       ...(frozenRole ? { roleId: frozenRole.roleId, permissionMode: 'read-only' as const, approvalProfileId: STORED_APPROVAL_PROFILE.id } : {}),
       ...(profile ? { profileId: profile.id } : {}) };
     const mixed = policy === 'composed-mixed';
-    let creationKey = 'workflow:discussion-run:invocation-1';
+    let creationKey = `workflow:${runId}:invocation-1`;
     const discussionId = 'discussion-1';
     const reservations: unknown[] = [];
     let reservedLaunch: typeof launch | undefined;
@@ -4775,15 +4778,16 @@ describe('workflow Session step executor', () => {
     const composed = policy.startsWith('composed');
     const originSurface = policy === 'composed-automation' ? 'agent' : 'ui';
     const settings = ActionsSettingsV1Schema.parse({ v: 1,
-      ...(policy === 'waive' || (composed && policy !== 'composed-automation') ? { approvalWaivedSurfaces: { 'discussion.invite': [surface] } } : {}),
+      ...(policy === 'waive' || (composed && !direct && policy !== 'composed-automation') ? { approvalWaivedSurfaces: { 'discussion.invite': [surface] } } : {}),
       ...(policy === 'composed-current-require' ? { approvalWaivedSurfaces: { 'discussion.invite': [originSurface, surface] } } : {}),
-      ...(policy === 'require' || composed && policy !== 'composed-current-require' ? { actions: { 'discussion.invite': {
+      ...(policy === 'require' || composed && !direct && policy !== 'composed-current-require' ? { actions: { 'discussion.invite': {
         approvalRequiredSurfaces: [composed ? originSurface : surface],
       } } } : {}),
       ...(policy === 'disabled' ? { actions: { 'discussion.invite': { enabled: false } } } : {}),
     });
     let stored: ApprovalRequestV2 | undefined;
     let invitationCards = 0;
+    const invitationCreated = Promise.withResolvers<void>();
     let approvalReads = 0;
     let retainedInvitationApproval: Extract<NonNullable<import('@happier-dev/protocol/workflows').WorkflowProgressEnvelopeV1['execution']>, { kind: 'action' }> | undefined;
     const host = createCliActionExecutorHarness({ token: credentials.token, credentials, sessionId: 'workflow-host', mode: 'plain', ctx: null,
@@ -4792,11 +4796,16 @@ describe('workflow Session step executor', () => {
       // the Require policy captured when this Run was accepted.
       actionsSettingsProvider: { getActionsSettings: () => policy === 'composed-current-require'
         ? ActionsSettingsV1Schema.parse({ v: 1, actions: { 'discussion.invite': { approvalRequiredSurfaces: ['ui'] } } })
-        : composed ? ActionsSettingsV1Schema.parse({ v: 1, approvalWaivedSurfaces: { 'discussion.invite': ['ui', 'agent'] } }) : settings,
+        : composed && !direct ? ActionsSettingsV1Schema.parse({ v: 1, approvalWaivedSurfaces: { 'discussion.invite': ['ui', 'agent'] } }) : settings,
         getAccountSettings: () => null },
     }, {
       ...createDiscussionActionDeps({ credentials, serverId: 'server-1', serverHttpBaseUrl: resolveServerHttpBaseUrl() }),
-      approvalsCreate: async ({ request }) => { invitationCards++; stored = ApprovalRequestV2Schema.parse(request); return { artifactId: 'invitation-approval' }; },
+      approvalsCreate: async ({ request }) => {
+        invitationCards++;
+        stored = ApprovalRequestV2Schema.parse(request);
+        invitationCreated.resolve();
+        return { artifactId: 'invitation-approval' };
+      },
       approvalsGet: async () => { approvalReads++; return stored ?? null; },
       approvalsUpdate: async ({ request }) => {
         if (!stored) throw new Error('missing approval');
@@ -4827,7 +4836,7 @@ describe('workflow Session step executor', () => {
         observeRun: async () => { throw new Error('reservation must not start an Execution Run'); } };
     const discussionOrigin = { discussion: { serverId: 'server-1', discussionId }, messageId: 'question-1', throughSeq: 1 };
     const create = createProductionFreshWorkflowSessionConversation({ credentials,
-      serverId: 'server-1', machineId: 'machine-1', workDepth: 0, originRunId: 'discussion-run',
+      serverId: 'server-1', machineId: 'machine-1', workDepth: 0, originRunId: runId,
       discussionOrigin, action,
       machineAdmissionTransport: vi.fn() });
     if (composed) {
@@ -4843,20 +4852,68 @@ describe('workflow Session step executor', () => {
         { id: 'existing', blocks: [{ ...review, id: 'peer', execution: { participant: { kind: 'input', name: 'peer' } } }] },
         { id: 'model', blocks: [review] },
       ] }] : [review] };
-      let accepted = await materializeWorkflowAcceptedSnapshotV1({ definition,
-      context: { source: { kind: 'inline' }, inputs: { reviewer: { kind: 'model', launch },
-        ...(mixed ? { peer: { kind: 'session', session: existing } } : {}) }, machineId: workspace.machineId,
-        executionTarget: { kind: 'session' }, workspaceTarget: { project: workspace },
-        origin: { kind: 'direct', discussion: discussionOrigin,
-          ...(policy === 'composed-automation' || policy === 'composed-missing-starter' ? {} : { authenticatedStarterV1: {
-            requestRef: 'authenticated-start', requester: { serverId: 'srv_home',
-              accountId: policy === 'composed-substituted-starter' ? 'substituted-person' : 'account-1' },
-          } }),
-          actionPolicy: { surface: originSurface, authority: policy === 'composed-automation' ? 'account_automation' : 'present_user', actionsSettings: settings } },
-        authorization: { principal: { kind: 'host' } } },
-      admission: { kind: 'user' }, effects: { resolveTargetAvailability: async () => true,
+      const admittedInputs = { reviewer: { kind: 'model', launch },
+        ...(mixed ? { peer: { kind: 'session', session: existing } } : {}) };
+      const effects = { resolveTargetAvailability: async () => true,
         ...(profile ? { readLaunchProfile: async () => profile } : {}),
-        ...(mixed ? { resolveSessionTarget: async () => ({ address: existing, machineId: workspace.machineId }) } : {}) } });
+        ...(mixed ? { resolveSessionTarget: async () => ({ address: existing, machineId: workspace.machineId }) } : {}) };
+      const admit = async () => {
+        if (direct) {
+          const { createWorkflowRunActionOwner } = await import('@/session/actions/workflowRunActions');
+          const { createWorkflowRunStorageTestkit } = await import('./workflowRunStorage.testkit');
+          const { openWorkflowAcceptedSnapshotStoredEnvelopeV1 } = await import('@happier-dev/protocol/workflows/workflowStoredContentV1');
+          const { createProjectAccountRowCipherV1 } = await import('@happier-dev/protocol/projects/projectAccountRowCipherV1');
+          const accountId = 'account-1', serverId = 'server-1', serverIdentityId = 'srv_home';
+          const target = { kind: 'machine' as const, machineId: workspace.machineId, project: workspace };
+          const actionId = 'workflow.run.start';
+          const requestId = 'authenticated-start';
+          const storage = createWorkflowRunStorageTestkit({ runId, accountId, machineId: workspace.machineId, origin: { kind: 'direct' } });
+          const owner = createWorkflowRunActionOwner({ storage, resolveAccountId: async () => accountId, serverIdentityId,
+            definitions: { get: async () => { throw new Error('Inline source has no saved definition'); } },
+            resolveEncryption: async () => ({ kind: 'available', witness: { mode: 'plain', version: 1, contentKeyFingerprint: null } }),
+            prepareWorkspace: async () => ({ ok: true, workspaceTarget: { project: workspace } }),
+            resolveMaterializationContext: async () => ({ effects }),
+            resolveDiscussionOrigin: async () => discussionOrigin,
+          });
+          const result = await owner.execute({ actionId,
+            input: WorkflowRunStartRequestV1Schema.parse({ runId, source: { kind: 'inline', definition }, inputs: admittedInputs,
+              origin: { kind: 'discussion', discussion: discussionOrigin.discussion, addressingMessageId: discussionOrigin.messageId } }),
+            context: { surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' }, callerPermissionMode: 'default',
+              actionRequestId: requestId, serverId, serverIdentityId, runtimeAccountId: accountId, actionsSettings: settings,
+              externalActionTarget: target,
+              // The Home transport supplies the authenticated person and their private Account projection.
+              externalActionExecutionAuthorization: { v: 1, token: 'home-admitted-workflow-start', binding: {
+                serverIdentityId, accountId, custodianAccountId: accountId, authentication: { kind: 'account', tokenEpoch: 0 },
+                machineId: workspace.machineId, installationId: 'installation-1', actionId, requestId,
+                requestEnvelopeDigest: 'd'.repeat(43), target,
+              }, requesterAccountProjection: { accountId, serverId, accountEncryptionMode: 'plain',
+                projectAccountRowCipher: createProjectAccountRowCipherV1({ mode: 'plain', material: null,
+                  randomBytes: n => new Uint8Array(n) }),
+                isCurrent: async () => true, readArtifact: async () => null,
+              } },
+            } });
+          expect(result).toMatchObject({ admission: 'created' });
+          const opened = openWorkflowAcceptedSnapshotStoredEnvelopeV1({ mode: 'plain',
+            binding: { v: 1, purpose: 'accepted_snapshot', accountId, runId },
+            envelope: parseWorkflowStoredContentEnvelopeV1(storage.acceptedEnvelope()) });
+          if (opened.kind !== 'available') throw new Error(`Accepted snapshot unavailable: ${opened.kind}`);
+          expect(opened.content.origin?.authenticatedStarterV1).toEqual({ requestRef: 'authenticated-start',
+            requester: { serverId: serverIdentityId, accountId } });
+          return { ok: true as const, snapshot: opened.content };
+        }
+        return await materializeWorkflowAcceptedSnapshotV1({ definition,
+          context: { source: { kind: 'inline' }, inputs: admittedInputs, machineId: workspace.machineId,
+            executionTarget: { kind: 'session' }, workspaceTarget: { project: workspace },
+            origin: { kind: 'direct', discussion: discussionOrigin,
+              ...(policy === 'composed-automation' || policy === 'composed-missing-starter' ? {} : { authenticatedStarterV1: {
+                requestRef: 'authenticated-start', requester: { serverId: 'srv_home',
+                  accountId: policy === 'composed-substituted-starter' ? 'substituted-person' : 'account-1' },
+              } }),
+              actionPolicy: { surface: originSurface, authority: policy === 'composed-automation' ? 'account_automation' : 'present_user', actionsSettings: settings } },
+            authorization: { principal: { kind: 'host' } } },
+          admission: { kind: 'user' }, effects });
+      };
+      let accepted = await admit();
       if (!accepted.ok) throw new Error(JSON.stringify(accepted.error));
       if (policy === 'composed-replay-profile') {
         // A new replay inherits its initiating profile while retaining the old
@@ -4906,12 +4963,25 @@ describe('workflow Session step executor', () => {
           } }),
       });
       const lifetime = new AbortController();
-      const run = { ...accepted.snapshot, runId: 'discussion-run', signal: lifetime.signal };
+      const run = { ...accepted.snapshot, runId, signal: lifetime.signal };
       const running = coordinator.run(run).then(result => ({ result }), error => ({ error }));
       const rejoinLifetime = new AbortController();
       const resumedRun = { ...run, signal: rejoinLifetime.signal };
       let rejoined: ReturnType<typeof coordinator.run> | undefined;
       try {
+        if (direct) {
+          await Promise.race([running, invitationCreated.promise]);
+          expect(stored?.actionId).toBeUndefined();
+          expect(await running).toMatchObject({ result: { state: 'succeeded' } });
+          expect(reservations).toHaveLength(1);
+          expect(reservations[0]).toMatchObject({ participant: { kind: 'model', participantSlotId: creationKey } });
+          expect(launches).toHaveLength(1);
+          expect(launches[0]).toMatchObject({ profileId: profile?.id, permissionMode: 'read-only' });
+          expect(inputs).toEqual([expect.objectContaining({ sessionId: 'new-session', discussionAddressing: {
+            discussionId, messageId: discussionOrigin.messageId, throughSeq: discussionOrigin.throughSeq, participantSessionId: 'new-session',
+          } })]);
+          return;
+        }
         if (policy === 'composed-automation' || policy === 'composed-missing-starter' || policy === 'composed-substituted-starter') {
           expect(await running).toMatchObject({ result: { state: 'interrupted' } });
           expect(store.list().find(row => row.blockId === 'review')).toMatchObject({ reason: 'approval_requester_unavailable' });
