@@ -219,6 +219,71 @@ test('local self-host runtime promotion exposes the server-embedded UI to the po
   assert.equal(observedEmbeddedUi, '<!doctype html><title>embedded</title>');
 });
 
+for (const { action, failRegistration } of [
+  { action: 'install', failRegistration: false },
+  { action: 'rollback', failRegistration: false },
+  { action: 'rollback', failRegistration: true },
+]) {
+  const scenario = failRegistration ? 'rollback after failed registration' : action;
+  test(`self-host ${scenario} activates the selected systemd runtime once before checking health`, {
+    skip: process.platform !== 'linux',
+  }, async (t) => {
+    const fixture = await createTempFixture(t, { prefix: 'happier-self-host-activation-' });
+    const serviceName = 'happier-self-host-activation';
+    const installRoot = fixture.path('install');
+    const binaryPath = join(installRoot, 'bin', 'happier-server');
+    const binaryText = '#!/bin/sh\nexit 0\n';
+    const sourcePath = await createLocalSelfHostRuntimePayloadRoot({
+      rootDir: fixture.path('payload'), binaryName: 'happier-server', binaryText,
+    });
+    if (action === 'rollback') {
+      await mkdir(dirname(binaryPath), { recursive: true });
+      await writeFile(`${binaryPath}.previous`, binaryText);
+    }
+    const { binDir } = writeFakeBin({ root: fixture.path('commands'), name: 'systemctl', content: '' });
+    const moduleUrl = new URL('./self_host_runtime.mjs', import.meta.url).href;
+    const result = runNodeCaptureSync(['--input-type=module', '--eval', [
+      'import assert from "node:assert/strict";',
+      'import childProcess from "node:child_process";',
+      'import { readFileSync } from "node:fs";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      'const events = [];',
+      'const spawnSync = childProcess.spawnSync;',
+      'childProcess.spawnSync = (command, args, options) => {',
+      '  if (command !== "systemctl") return spawnSync(command, args, options);',
+      `  if (args.includes("restart") && args.includes(${JSON.stringify(`${serviceName}.service`)})) {`,
+      `    assert.equal(readFileSync(${JSON.stringify(binaryPath)}, "utf8"), ${JSON.stringify(binaryText)});`,
+      '    events.push("activation");',
+      '  }',
+      `  if (${failRegistration} && args.includes("daemon-reload")) return { status: 1, stderr: "registration refused" };`,
+      '  return { status: 0, stdout: "not-found", stderr: "" };',
+      '};',
+      'syncBuiltinESMExports();',
+      'globalThis.fetch = async (url) => {',
+      '  assert.equal(new URL(url).pathname, "/health");',
+      '  events.push("health");',
+      '  return new Response(JSON.stringify({ status: "ok" }));',
+      '};',
+      `const { runSelfHostCli } = await import(${JSON.stringify(moduleUrl)});`,
+      `await runSelfHostCli([${JSON.stringify(action)}, "--mode=user", "--non-interactive", "--without-cli", "--without-ui", "--no-auto-update", "--json"]);`,
+      'assert.deepEqual(events, ["activation", "health"]);',
+    ].join('\n')], {
+      env: buildStackHarnessEnv({ binDirs: [binDir], extraEnv: {
+        HOME: fixture.path('home'),
+        HAPPIER_STACK_SELF_HOST_FORWARD: '0',
+        HAPPIER_SELF_HOST_SERVER_BINARY: sourcePath,
+        HAPPIER_SELF_HOST_INSTALL_ROOT: installRoot,
+        HAPPIER_SELF_HOST_BIN_DIR: fixture.path('bin'),
+        HAPPIER_SELF_HOST_CONFIG_DIR: fixture.path('config'),
+        HAPPIER_SELF_HOST_DATA_DIR: fixture.path('data'),
+        HAPPIER_SELF_HOST_LOG_DIR: fixture.path('logs'),
+        HAPPIER_SELF_HOST_SERVICE_NAME: serviceName,
+      } }),
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+  });
+}
+
 test('local self-host runtime promotion keeps the complete migration closure beside the installed server', async (t) => {
   const tmp = await mkdtemp(join(tmpdir(), 'happier-self-host-migration-closure-test-'));
   t.after(async () => {
