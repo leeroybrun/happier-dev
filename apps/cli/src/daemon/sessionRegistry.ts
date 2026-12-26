@@ -239,7 +239,7 @@ function readSessionRecoveryFromMarker(marker: StoredDaemonSessionMarker) {
   if (!marker.respawn) return null;
   const conversationId = marker.agentRuntimeDaemonServiceSessionOpenAttestation?.providerSessionId
     ?? marker.respawn.vendorResumeId ?? marker.respawn.resume;
-  return { respawn: writeSessionRunnerRespawnDescriptorForPersistence(marker.respawn), conversationId };
+  return { respawn: marker.respawn, conversationId };
 }
 
 function readStoppedScopedSessionFromMarker(marker: StoredDaemonSessionMarker): StoppedScopedSession | null {
@@ -248,7 +248,7 @@ function readStoppedScopedSessionFromMarker(marker: StoredDaemonSessionMarker): 
   const memberPlacement = projectSessionMemberPlacement(marker);
   return StoppedScopedSessionSchema.parse({ v: 1, sessionId: marker.happySessionId,
     scopedSessionRequester: marker.scopedSessionRequester, ...(memberPlacement ? { memberPlacement } : {}),
-    ...recovery,
+    ...recovery, respawn: writeSessionRunnerRespawnDescriptorForPersistence(recovery.respawn),
     ...(marker.personStoppedAt === undefined ? {} : { personStoppedAt: marker.personStoppedAt }) });
 }
 
