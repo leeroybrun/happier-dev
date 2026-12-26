@@ -401,10 +401,10 @@ describe('daemon approval execution-origin currentness', () => {
     const secret = new Uint8Array(32).fill(7);
     const credentials = { token: `header.${Buffer.from(JSON.stringify({ sub: 'account-1' })).toString('base64url')}.signature`,
       encryption: { type: 'legacy' as const, secret } };
-    const ownerEnvelope = (permissionMode: string) => sealSessionOwnerMetadataEnvelopeV1({
+    const ownerEnvelope = (permissionMode?: string) => sealSessionOwnerMetadataEnvelopeV1({
       writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }),
       material: credentials.encryption, randomBytes: (length) => new Uint8Array(length).fill(3),
-      ownerMetadata: { v: 1, workspace: { path: '/owner/repo', machineId: 'machine-1' }, runtime: { permissionMode } },
+      ownerMetadata: { v: 1, workspace: { path: '/owner/repo', machineId: 'machine-1' }, runtime: permissionMode ? { permissionMode } : {} },
     });
     let rawSession = createSessionRecordFixture({ id: sessionId, encryptionMode: 'plain', metadataLayoutVersion: 1, share: null,
       metadata: JSON.stringify({ v: 1, agentPresentation: { agentId: 'codex' } }), ownerMetadata: ownerEnvelope('default') });
@@ -448,6 +448,8 @@ describe('daemon approval execution-origin currentness', () => {
       const target = { kind: 'session' as const, sessionId };
       const resolveTarget = createDaemonExternalActionTargetResolver({ credentials, serverApiUrl });
       await expect(resolveTarget({ actionId: 'session.open', target, currentMachineId: 'machine-1' })).resolves.toEqual(target);
+      rawSession = { ...rawSession, ownerMetadata: ownerEnvelope() };
+      await expect(check!({ origin: sessionOrigin })).resolves.toBe(true);
       rawSession = { ...rawSession, ownerMetadata: ownerEnvelope('read-only') };
       await expect(check!({ origin: sessionOrigin })).resolves.toBe(false);
       rawSession = { ...rawSession, id: 'c222222222222222222222222', ownerMetadata: ownerEnvelope('default') };

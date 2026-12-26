@@ -665,7 +665,8 @@ export function createDaemonApprovalExecutionOriginCurrentnessFromCredentials(in
         accountEncryptionMode: transport.accountEncryptionCurrentness.mode,
         rawSession: transport.rawSession,
       });
-      return resolvePermissionIntentFromSessionMetadata(metadata)?.intent ?? null;
+      // An opened Session with no saved mode uses the same default as live input.
+      return metadata ? resolvePermissionIntentFromSessionMetadata(metadata)?.intent ?? 'default' : null;
     }),
     resolveCurrentSessionAgentSpawnPolicyV1: input.resolveCurrentSessionAgentSpawnPolicyV1 ?? (async (_origin, signal) => {
       const settings = await resolveAvailableAccountSettings({
