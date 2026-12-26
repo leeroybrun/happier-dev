@@ -28,7 +28,6 @@ import {
 } from '../accountGroups/switching/buildConnectedServiceAuthGroupSwitchState';
 import {
     buildConnectedServiceAuthGroupObservedFailureMemberState,
-    resolveConnectedServiceAuthGroupFailureRetryAtMs,
 } from '../accountGroups/runtimeState/buildConnectedServiceAuthGroupObservedFailureMemberState';
 import {
     updateConnectedServiceAuthGroupRuntimeStateWithRetry,
@@ -430,17 +429,9 @@ export function createDaemonQualifiedConnectedAccountAuthGroupSwitchCoordinator(
                                         quotaScope: input.quotaScope,
                                         providerLimitId:
                                             input.providerLimitId,
-                                        retryAtMs:
-                                            resolveConnectedServiceAuthGroupFailureRetryAtMs({
-                                                retryAtMs:
-                                                    input.retryAtMs,
-                                                retryAfterMs:
-                                                    input.retryAfterMs,
-                                                resetsAtMs:
-                                                    input.resetsAtMs,
-                                                nowMs:
-                                                    observedAtMs,
-                                            }),
+                                        retryAtMs: input.retryAtMs,
+                                        retryAfterMs: input.retryAfterMs,
+                                        resetsAtMs: input.resetsAtMs,
                                         cooldownMs:
                                             input.loaded.policy
                                                 .cooldownMs,

@@ -3640,6 +3640,7 @@ export class ConnectedServiceQuotasCoordinator {
       requestedProfileCount: profileIds.length,
       completedProfileCount,
       reason,
+      ...(readProfileCount > 0 ? { readProfileCount } : {}),
       ...quotaReaderAvailability(),
       ...(retryAtMs === undefined ? {} : { retryAtMs }),
       ...(deferredProfiles.size ? { deferredProfiles: Array.from(deferredProfiles, ([profileId, retryAtMs]) => ({ profileId, retryAtMs })) } : {}),

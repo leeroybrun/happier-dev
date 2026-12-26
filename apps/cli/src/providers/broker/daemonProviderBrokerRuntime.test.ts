@@ -19,7 +19,12 @@ import { projectRuntimeIssueForServer } from '@/api/session/client/transport/mut
 import { createCliActionExecutor } from '@/session/actions/createCliActionExecutor';
 import { createActionSettingsProvider } from '@/settings/actionsSettingsProvider';
 import { createServer } from 'node:http';
-import { connect } from 'node:net';
+import { connect, createServer as createTcpServer } from 'node:net';
+import type { ConnectedServiceAuthGroupMemberStateV1, SessionTurnMutationV1 } from '@happier-dev/protocol';
+import { createSessionTurnLifecycle } from '@/agent/runtime/session/turn/lifecycle';
+import { buildConnectedServiceAuthGroupObservedFailureMemberState } from '@/daemon/connectedServices/accountGroups/runtimeState/buildConnectedServiceAuthGroupObservedFailureMemberState';
+import { createBorrowedPoolWorkerApplication } from './borrowedPoolWorkerApplication';
+import { createSessionBrokerApplicationEvidence } from './sessionBrokerApplicationEvidence';
 import { CONNECTED_ACCOUNT_EXHAUSTED_HEADER } from '@/daemon/connectedServices/requestAuth/ConnectedAccountRequestAuthService';
 import { ConnectedAccountSourceReconnectRequiredError } from '@/daemon/connectedServices/purposeBindings/sourceHealth';
 import { once } from 'node:events';
@@ -156,7 +161,7 @@ const connectedPoolSource = {
 };
 
 type PoolFixture = Readonly<{ active: string; incarnation?: string; borrowed?: string; strategy?: 'priority' | 'manual';
-  members: Readonly<Record<string, Readonly<{ status?: 'connected' | 'needs_reauth'; usedUp?: boolean; resetAtMs?: number; enabled?: boolean }>>> }>;
+  members: Readonly<Record<string, Readonly<{ status?: 'connected' | 'needs_reauth'; usedUp?: boolean; resetAtMs?: number; enabled?: boolean; state?: ConnectedServiceAuthGroupMemberStateV1 }>>> }>;
 
 const tokenAuthentication = PluginConnectedAccountAuthenticationV2Schema.parse({ defaultModeId: 'token', modes: [{
   id: 'token', kind: 'manual', outcomeReconciliation: 'none',
@@ -178,8 +183,8 @@ const resolvePoolFixture = (readPool: () => PoolFixture, leaveSignedOutAccount?:
       activeConnectedAccountId: pool.borrowed ? null : pool.active, activeTeamCredentialMemberKey: pool.borrowed, generation: 1,
       runtimeStateRevision: 0, state: {}, createdAt: 0, updatedAt: 0,
       members: Object.entries(pool.members).map(([connectedAccountId, member], priority) => ({ v: 1, connectedAccountId, priority,
-        enabled: member.enabled ?? true, state: member.usedUp ? { quotaExhaustedUntilMs: Date.now() + 3_600_000,
-          ...(member.resetAtMs === undefined ? {} : { providerResetsAtMs: member.resetAtMs, lastFailureKind: 'usage_limit' }) } : {}, createdAt: 0, updatedAt: 0 })) });
+        enabled: member.enabled ?? true, state: member.state ?? (member.usedUp ? { quotaExhaustedUntilMs: Date.now() + 3_600_000,
+          ...(member.resetAtMs === undefined ? {} : { providerResetsAtMs: member.resetAtMs, lastFailureKind: 'usage_limit' }) } : {}), createdAt: 0, updatedAt: 0 })) });
   },
 });
 
@@ -2864,7 +2869,9 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
         })),
       });
     };
-    return { readEndpoint, infer, inferOnOneStream, custody, order, upstreamHits: () => upstreamHits };
+    const admitPoolStream = (grant: SignedProviderBrokerModelRouteGrantV1) => startBrokerAdmission(runtime, 150,
+      { v: 1, kind: 'provider_broker', authority: grant })();
+    return { readEndpoint, infer, inferOnOneStream, admitPoolStream, custody, order, upstreamHits: () => upstreamHits };
   }
 
   const admittedFor = (request: Readonly<{ sourceMemberKey: string; authority: SignedProviderBrokerModelRouteGrantV1 }>) => {
@@ -3160,7 +3167,7 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
       { initialActive: 'second', finalActive: 'second', observesSecond: true, fallback: 'unused' },
       { initialActive: 'first', finalActive: 'added-later', observesSecond: true, fallback: 'runnable' },
       { initialActive: 'first', finalActive: 'added-later', observesSecond: true, fallback: 'missing_model' },
-      { initialActive: 'first', finalActive: 'first', observesSecond: false, fallback: 'pool_exhausted' },
+      { initialActive: 'first', finalActive: 'second', observesSecond: true, fallback: 'pool_exhausted' },
       { initialActive: 'first', finalActive: 'second', observesSecond: true, fallback: 'member_disabled' },
       { initialActive: 'first', finalActive: 'second', observesSecond: true, fallback: 'member_exhausted' },
       { initialActive: 'first', finalActive: 'elsewhere', observesSecond: true, fallback: 'plain_borrowed_active' },
@@ -3175,23 +3182,24 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
       const membershipChange = fallback === 'member_disabled' || fallback === 'member_exhausted'
         || fallback === 'pool_recreated' || fallback === 'plain_borrowed_active';
       let firstUsedUp = false;
+      let secondUsedUp = fallback === 'pool_exhausted';
       const poolReset = Date.now() + 3_600_000;
       let toppedUp = false;
       let inferenceCalls = 0;
       const quotaReads: string[] = [];
       const readPool = () => ({ active, incarnation, ...(active === 'elsewhere' ? { borrowed: active } : {}),
         members: { first: { enabled: firstEnabled, usedUp: firstUsedUp, resetAtMs: poolReset },
-          second: { usedUp: fallback === 'pool_exhausted', resetAtMs: poolReset + 60_000 }, 'added-later': {}, unreadable: {} } });
+          second: { usedUp: secondUsedUp, resetAtMs: poolReset + 60_000 }, 'added-later': {}, unreadable: {} } });
       const resolver = resolvePoolFixture(readPool);
       const unused = (): never => { throw new Error('Unexpected credential effect'); };
       const bindingOwner = createConnectedAccountPurposeBindingOwner({
         store: { read: async () => ({ v: 1, bindings: [] }), update: unused, subscribe: () => ({ dispose() {} }) },
         resolveTarget: resolver, selectTarget: unused, materializeAccount: unused,
         projectTargetAccounts: unused, assertTargetAccountMaterializable: unused,
-        probeIdlePoolQuota: async ({ profileId }) => {
-          quotaReads.push(profileId);
-          if (!toppedUp || profileId !== 'first') return false;
-          firstUsedUp = false;
+        probeIdlePoolQuota: async ({ profileIds }) => {
+          quotaReads.push(...profileIds);
+          if (!toppedUp || !profileIds.includes('second')) return false;
+          secondUsedUp = false;
           return true;
         },
       });
@@ -3213,7 +3221,7 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
             if (account.accountId === 'unreadable') throw new Error('The list could not be read');
             observed.push(account.accountId);
             const offersModel = account.accountId === 'first'
-              || (account.accountId === 'second' && (fallback === 'runnable' || membershipChange));
+              || (account.accountId === 'second' && (fallback === 'runnable' || membershipChange || toppedUp));
             return { source: 'dynamic', models: [offersModel ? gpt5 : { id: 'later-model', name: 'Later' }], stale: false };
           },
         });
@@ -3246,7 +3254,7 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
         expect(quotaReads).toEqual([]);
         toppedUp = true;
         expect(await target.infer()).toContain('200 OK');
-        expect(quotaReads).toHaveLength(1);
+        expect([...quotaReads].sort()).toEqual(['first', 'second']);
         expect(inferenceCalls).toBe(2);
         expect(response).toContain(new Date(poolReset).toISOString());
       } else {
@@ -3267,8 +3275,8 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
       }
       expect(admitted).toEqual([
         memberKey('first'),
-        ...(fallback === 'runnable' || (membershipChange && fallback !== 'pool_recreated') ? [memberKey('second')]
-          : fallback === 'unused' || fallback === 'pool_exhausted' ? [memberKey('first')] : []),
+        ...(fallback === 'runnable' || (membershipChange && fallback !== 'pool_recreated') || fallback === 'pool_exhausted'
+          ? [memberKey('second')] : fallback === 'unused' ? [memberKey('first')] : []),
       ]);
       expect(observed.length).toBeGreaterThan(1);
       expect(new Set(observed)).toEqual(new Set(observesSecond && fallback !== 'pool_recreated' ? ['first', 'second'] : ['first']));
@@ -3436,16 +3444,73 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
       expect(active).toBe('added-later');
     });
 
-    it('carries the shared pool limit and reset from the owner response to the session issue', async () => {
-      const resetAtMs = Date.now() + 3_600_000;
-      const target = await startSharedPool(() => ({ active: 'added-later',
-        members: { 'added-later': {}, 'used-up': { usedUp: true, resetAtMs } } }), ['used-up']);
-      const answer = await target.infer();
-      expect(answer).toContain('team_credential_usage_limit');
-      const issue = classifyPrimarySessionRuntimeIssue({ cause: 'session_error', error: new Error(answer) });
-      expect(issue.teamCredential).toEqual({ v: 1, resourceId: 'resource-1',
-        reasonCode: 'team_credential_usage_limit', usageLimit: { resetsAtUtc: new Date(resetAtMs).toISOString() } });
-      expect(projectRuntimeIssueForServer(issue).sanitizedPreview).toBe(`Usage limit reached. Resets ${new Date(resetAtMs).toISOString()}.`);
+    it.each(['confirmed_reset', 'retry_only'] as const)('saves the member’s pool refusal from the owner’s observed %s', async scenario => {
+      const observedAtMs = Date.now();
+      const earliestReset = observedAtMs + 3_600_000;
+      const observedState = (deadlineMs: number) => {
+        const observation = scenario === 'confirmed_reset'
+          ? { resetsAtMs: deadlineMs } : { retryAfterMs: deadlineMs - observedAtMs };
+        return buildConnectedServiceAuthGroupObservedFailureMemberState({
+          existing: {}, reason: 'usage_limit', ...observation, cooldownMs: 60_000, planType: null, observedAtMs,
+        });
+      };
+      const target = await startSharedPool(() => ({ active: 'private-active',
+        members: { 'private-active': { state: observedState(earliestReset + 60_000) },
+          'private-alternate': { state: observedState(earliestReset) },
+          'unshared-account': { state: observedState(earliestReset - 60_000) } } }), ['private-active', 'private-alternate']);
+      const grant = signedAuthority({ ...authority.payload, connectedPool: true });
+      const { statusCode, port, localCapability } = await target.admitPoolStream(grant);
+      expect(statusCode).toBe(204);
+      // Stand in for the native carrier's TCP hop. The owner writes the real
+      // HTTP refusal, and the member worker reads it from the stream.
+      const carrier = createTcpServer(socket => {
+        const owner = connect({ port, host: '127.0.0.1' });
+        owner.on('error', () => socket.destroy());
+        socket.on('error', () => owner.destroy());
+        socket.on('close', () => owner.destroy());
+        owner.write(localCapability, 'ascii');
+        socket.pipe(owner).pipe(socket);
+      });
+      carrier.listen(0, '127.0.0.1');
+      await once(carrier, 'listening');
+      closeTasks.push(async () => await new Promise<void>(resolve => carrier.close(() => resolve())));
+      const localAddress = carrier.address();
+      if (!localAddress || typeof localAddress === 'string') throw new Error('Missing local carrier address');
+      const { application, consumer, initiator, sourceRevision, resourceId, target: brokerTarget } = grant.payload;
+      const sessionId = 'session-1';
+      const turnId = 'refused-turn';
+      const evidence = createSessionBrokerApplicationEvidence({ sessionId, pid: process.pid,
+        readActiveTurnId: () => turnId, isCurrent: () => true });
+      const unexpected = () => { throw new Error('Unexpected borrowed account open'); };
+      const worker = createBorrowedPoolWorkerApplication({
+        pool: { ok: true, authority: grant, target: { ...brokerTarget, brokerMachineId: brokerTarget.machineId,
+          endpointRevision: 1, endpoint: { endpointId: brokerTarget.endpointId } } },
+        poolRequest: { v: 1, resourceId, expectedResourceRevision: 7, application, consumer, sourceRevision,
+          initiatorMachineId: initiator.machineId, modelId: 'gpt-5' },
+        tunnel: { localPort: localAddress.port, localCapability: 'worker-capability', observedPath: 'direct',
+          close: async () => {}, retire: async () => {} },
+        openBroker: unexpected, openTunnel: unexpected, beginRequest: evidence.beginRequest,
+      });
+      closeTasks.push(worker.cleanup);
+      const mutations: SessionTurnMutationV1[] = [];
+      const lifecycle = createSessionTurnLifecycle({ agentId: 'claude',
+        session: { sessionId, enqueueSessionTurnMutation: async mutation => { mutations.push(mutation); } },
+        readTeamCredentialFailureEvidence: evidence.readFailureEvidence });
+      closeTasks.push(async () => lifecycle.dispose());
+      lifecycle.observeRuntimeEvent({ sequence: 0, sessionId, emittedAtMs: observedAtMs,
+        kind: 'turn-start', turnId, startedBy: 'host' });
+      await expect(worker.request({ method: 'POST', pathAndQuery: '/v1/responses', headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify({ model: 'gpt-5', input: 'hello' })), signal: new AbortController().signal }))
+        .resolves.toMatchObject({ ok: false, reasonCode: 'team_credential_usage_limit' });
+      lifecycle.observeRuntimeEvent({ sequence: 1, sessionId, emittedAtMs: observedAtMs + 1,
+        kind: 'turn-failed', turnId, diagnostic: { code: 'agent_session_error', severity: 'error' } });
+      await lifecycle.drainAcceptedLifecycle();
+      const failure = mutations.find(mutation => mutation.action === 'fail');
+      if (failure?.action !== 'fail') throw new Error('Missing failed Session turn');
+      const saved = projectRuntimeIssueForServer(failure.issue);
+      expect(saved.teamCredential).toEqual({ v: 1, resourceId, reasonCode: 'team_credential_usage_limit',
+        ...(scenario === 'confirmed_reset' ? { usageLimit: { resetsAtUtc: new Date(earliestReset).toISOString() } } : {}) });
+      expect(JSON.stringify(saved)).not.toMatch(/private-active|private-alternate|unshared-account/);
       expect(target.used).toEqual([]);
       expect(target.upstreamHits()).toBe(0);
     });

@@ -2747,12 +2747,14 @@ describe('ConnectedServiceQuotasCoordinator', () => {
   });
 
   it.each(['same_window', 'same_window_local_subject', 'refresh_without_session', 'refresh_with_remaining_only', 'refresh_without_readable_quota',
-    'idle_send_with_credit', 'idle_send_without_readable_quota', 'idle_send_without_consent', 'idle_send_without_reader', 'different_window', 'within_policy_cooldown'] as const)(
+    'idle_send_with_credit', 'idle_send_with_active_backup_credit', 'idle_send_with_partial_quota_read', 'idle_send_without_readable_quota', 'idle_send_without_consent', 'idle_send_without_reader', 'different_window', 'within_policy_cooldown'] as const)(
     'reconciles qualified persisted exhaustion only with recovered same-window quota (%s)', async scenario => {
       const credentialRevision = 'csr_0123456789ABCDEFGHJKMNPQRS';
       const explicitRefresh = scenario === 'refresh_with_remaining_only' || scenario === 'refresh_without_readable_quota'
         || scenario === 'refresh_without_session';
       const idleSend = scenario.startsWith('idle_send_');
+      const partialRead = scenario === 'idle_send_with_partial_quota_read';
+      const backupHasCredit = scenario === 'idle_send_with_active_backup_credit' || partialRead;
       const noConsent = scenario === 'idle_send_without_consent';
       const noReader = scenario === 'idle_send_without_reader';
       const skippedRead = noConsent || noReader;
@@ -2766,10 +2768,16 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         ...(localSubject ? {} : { providerIdentity: { accountId: 'provider-primary' } }),
         displayName: 'Primary', scopes: [],
       };
+      const backup = { ...profile, ref: { ...profile.ref, accountId: 'backup' } };
       const fixture = await createQualifiedQuotaRuntimeFixture(profile, now, {
+        profiles: idleSend ? [profile, backup] : [profile],
         ...(noReader ? { withoutQuotaReader: true } : {}),
-        quotaLimitsByProfileId: { primary: unreadableQuota ? [] : [{ id: scenario === 'different_window' ? 'session' : 'weekly',
-          used: scenario === 'refresh_with_remaining_only' || idleSend ? null : 20, remaining: 80 }] },
+        ...(partialRead ? { unavailableProfileIds: ['primary'] } : {}),
+        quotaLimitsByProfileId: {
+          primary: unreadableQuota ? [] : [{ id: scenario === 'different_window' ? 'session' : 'weekly',
+            used: scenario === 'refresh_with_remaining_only' || idleSend ? null : 20, remaining: backupHasCredit ? 0 : 80 }],
+          backup: unreadableQuota ? [] : [{ id: 'weekly', used: null, remaining: backupHasCredit ? 80 : 0 }],
+        },
       });
       let group = buildQualifiedConnectedAccountGroupV4Fixture({ activeProfileId: 'primary',
         memberProfileIds: ['primary'], policy: { cooldownMs: 60_000 },
@@ -2778,7 +2786,6 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           quotaExhaustedUntilMs: now + 600_000, providerResetsAtMs: now + 600_000 } },
       });
       const ownedMember = group.members[0]!;
-      const backup = { ...profile, ref: { ...profile.ref, accountId: 'backup' } };
       const backupMembers = idleSend ? [{ ...ownedMember, connectedAccountId: backup.ref.accountId, priority: 1 }] : [];
       const borrowedMember = {
         v: 1,
@@ -2790,7 +2797,8 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         createdAt: 1,
         updatedAt: 1,
       } satisfies QualifiedConnectedAccountGroupV4['members'][number];
-      group = { ...group, members: [borrowedMember, ownedMember, ...backupMembers] };
+      group = { ...group, activeConnectedAccountId: backupHasCredit ? backup.ref.accountId : group.activeConnectedAccountId,
+        members: [borrowedMember, ownedMember, ...backupMembers] };
       const accountUsageStore = createProviderAccountUsageStore();
       const previous = buildProviderAccountUsageSnapshotFromPluginConnectedAccountQuota({ profile,
         quota: { observedAtMs: now - 120_000, limits: [{ id: 'weekly', used: 100, remaining: 0 }] }, staleAfterMs: 300_000 });
@@ -2867,7 +2875,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           if (skippedRead) expect(readGroup).toHaveBeenCalledTimes(1);
         } else {
           const selection = await send();
-          expect(selection.resolved.account).toEqual(profile.ref);
+          expect(selection.resolved.account).toEqual(backupHasCredit ? backup.ref : profile.ref);
           const recovered = group;
           group = persistedExhaustion;
           expect(await selection.isCurrent()).toBe(false);
@@ -2882,13 +2890,16 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       const sharedUsage = accountUsageStore.resolveBySource({ serviceId: CODEX_QUALIFIED_SERVICE_ID, profileId: 'primary',
         bindingKind: 'group_member', groupId: 'team', groupGeneration: 1 });
       if (skippedRead) await expect(readFile(fixture.marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
-      else if (explicitRefresh || idleSend) expect(await readFile(fixture.marker, 'utf8')).toEqual('primary\n');
+      else if (explicitRefresh || idleSend) {
+        expect((await readFile(fixture.marker, 'utf8')).trim().split('\n').sort()).toEqual(idleSend ? ['backup', 'primary'] : ['primary']);
+      }
       if (localSubject) expect(sharedUsage).toBeNull();
       else expect(sharedUsage).toMatchObject({ meters: [expect.objectContaining({ remaining: 80 })] });
       expect(group.members).toEqual([
         borrowedMember,
-        { ...ownedMember, state: (scenario === 'same_window' || localSubject) && !unreadableQuota && !skippedRead ? {} : ownedMember.state },
-        ...backupMembers,
+        { ...ownedMember, state: (scenario === 'same_window' || localSubject) && !unreadableQuota && !skippedRead && !backupHasCredit
+          ? {} : ownedMember.state },
+        ...backupMembers.map(member => backupHasCredit ? { ...member, state: {} } : member),
       ]);
     },
   );
@@ -3988,7 +3999,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     const quotaInvocationMarker = join(pluginRoot, 'quota-invoked');
     const automaticRefusalRelease = join(pluginRoot, 'release-automatic-refusal');
     const acknowledgementRelease = join(pluginRoot, 'release-acknowledgement');
-    let profile: QualifiedConnectedAccountProfileV4 = {
+    let profile: Extract<QualifiedConnectedAccountProfileV4, { revisionSemantics: 'revisioned' }> = {
       ref: {
         service,
         accountId: recoveryMode === 'quota_profile_separator' ? 'account:a' : 'account-a',
@@ -4748,7 +4759,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
             if (recoveryMode === 'completion_observation_settlement_failed') throw Object.assign(new Error('Credential rejected'), { code: 'revision_conflict' });
             // Recovering a lost acknowledgement must seed the same committed source.
             if (recoveryMode === 'settlement_init_plain') throw new Error('Credential acknowledgement lost');
-            return { success: true, credentialRevision: profile.credentialRevision!, configurationRevision: profile.configurationRevision };
+            return { success: true, credentialRevision: profile.credentialRevision, configurationRevision: profile.configurationRevision };
           },
           secrets: { admit: async () => {}, has: async () => false, read: async () => null },
           onAccountSettled: async (settled) => {
@@ -4807,7 +4818,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           } else {
             expect(accountUsageStore.resolveBySource({ serviceId: serviceKey, profileId: profile.ref.accountId, bindingKind: 'profile' })).toEqual(expectedCompletionSnapshot);
             await coordinator.initializeQualifiedAccountQuotaSource({ account: profile.ref,
-              credentialRevision: profile.credentialRevision!, configurationRevision: profile.configurationRevision, completionObservation: { snapshot: completionObservation, acquiredAtMs: now } });
+              credentialRevision: profile.credentialRevision, configurationRevision: profile.configurationRevision, completionObservation: { snapshot: completionObservation, acquiredAtMs: now } });
             expect(writeProviderAccountUsage).toHaveBeenCalledTimes(1);
             expect(accountUsageStore.listSnapshots()).toEqual([expectedCompletionSnapshot]);
             expect(acceptedSnapshots).toEqual([expectedCompletionSnapshot]);

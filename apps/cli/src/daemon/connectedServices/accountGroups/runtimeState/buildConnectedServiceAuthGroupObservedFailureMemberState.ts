@@ -37,21 +37,6 @@ function resolveUsageLimitRetryAtMs(input: Readonly<{
         : input.observedAtMs + cooldownMs;
 }
 
-export function resolveConnectedServiceAuthGroupFailureRetryAtMs(
-    input: Readonly<{
-        retryAtMs?: number | null;
-        retryAfterMs?: number | null;
-        resetsAtMs?: number | null;
-        nowMs: number;
-    }>,
-): number | null {
-    const resetsAtMs = readNonNegativeNumber(input.resetsAtMs);
-    if (resetsAtMs !== null) return resetsAtMs;
-    const retryAfterMs = readNonNegativeNumber(input.retryAfterMs);
-    if (retryAfterMs !== null) return input.nowMs + retryAfterMs;
-    return readNonNegativeNumber(input.retryAtMs);
-}
-
 /** Used-up limits that cover only an account's free models; its paid models still answer. */
 const FREE_MODEL_LIMIT_IDS: ReadonlySet<string> = new Set(['openrouter_free_tier_daily']);
 
@@ -86,7 +71,9 @@ export function buildConnectedServiceAuthGroupObservedFailureMemberState(
         limitCategory?: string | null;
         quotaScope?: string | null;
         providerLimitId?: string | null;
-        retryAtMs: number | null;
+        retryAtMs?: number | null;
+        retryAfterMs?: number | null;
+        resetsAtMs?: number | null;
         cooldownMs: number;
         autoDisablePlanInvalidAccounts?: boolean;
         planType: string | null | undefined;
@@ -96,13 +83,19 @@ export function buildConnectedServiceAuthGroupObservedFailureMemberState(
     const state: ConnectedServiceAuthGroupMemberStateV1 = { ...input.existing };
     const newerObservation = (state.lastObservedAtMs ?? -1) > input.observedAtMs;
     const providerLimitId = input.providerLimitId?.trim();
+    const resetsAtMs = readNonNegativeNumber(input.resetsAtMs);
+    const retryAfterMs = readNonNegativeNumber(input.retryAfterMs);
+    const retryAtMs = resetsAtMs ?? (retryAfterMs === null
+        ? readNonNegativeNumber(input.retryAtMs)
+        : input.observedAtMs + retryAfterMs);
+    const usageRetry = { retryAtMs, cooldownMs: input.cooldownMs, observedAtMs: input.observedAtMs };
     if (input.reason === 'usage_limit' && providerLimitId && FREE_MODEL_LIMIT_IDS.has(providerLimitId)) {
         // Selection looks a refusal's limit up here, so only a request this limit refused skips the account.
         return {
             ...state,
             modelUnavailableUntilMsByModelId: {
                 ...readModelCooldowns(state.modelUnavailableUntilMsByModelId),
-                [providerLimitId]: resolveUsageLimitRetryAtMs(input) ?? input.observedAtMs,
+                [providerLimitId]: resolveUsageLimitRetryAtMs(usageRetry) ?? input.observedAtMs,
             },
         };
     }
@@ -116,7 +109,7 @@ export function buildConnectedServiceAuthGroupObservedFailureMemberState(
         existingIsLatest: newerObservation,
         reason: input.reason,
         providerLimitId: input.reason === 'usage_limit' || input.reason === 'rate_limit' ? providerLimitId || null : null,
-        retryAtMs: input.retryAtMs,
+        retryAtMs,
     });
     delete state.lastFailureProviderLimitId;
     if (lastFailureProviderLimitId !== null) state.lastFailureProviderLimitId = lastFailureProviderLimitId;
@@ -126,7 +119,7 @@ export function buildConnectedServiceAuthGroupObservedFailureMemberState(
         && providerLimitId
     ) {
         const existingCooldowns = readModelCooldowns(state.modelUnavailableUntilMsByModelId);
-        const deadline = resolveUsageLimitRetryAtMs(input) ?? input.observedAtMs;
+        const deadline = resolveUsageLimitRetryAtMs(usageRetry) ?? input.observedAtMs;
         return {
             ...state,
             lastFailureCode: 'model_not_entitled',
@@ -145,42 +138,38 @@ export function buildConnectedServiceAuthGroupObservedFailureMemberState(
         return {
             ...state,
             planUnavailableUntilMs:
-                (newerObservation ? state.planUnavailableUntilMs : null) ?? resolveUsageLimitRetryAtMs(input),
+                (newerObservation ? state.planUnavailableUntilMs : null) ?? resolveUsageLimitRetryAtMs(usageRetry),
         };
     }
     switch (input.reason) {
         case 'usage_limit':
-            if (input.retryAtMs === null) return state;
-            return {
-                ...state,
-                quotaExhaustedUntilMs:
-                    (newerObservation ? state.quotaExhaustedUntilMs : null) ?? input.retryAtMs,
-            };
-        case 'rate_limit':
-            if (input.retryAtMs === null) return state;
-            return {
-                ...state,
-                rateLimitedUntilMs:
-                    (newerObservation ? state.rateLimitedUntilMs : null) ?? input.retryAtMs,
-            };
+        case 'rate_limit': {
+            if (retryAtMs === null) return state;
+            const deadlineKey = input.reason === 'usage_limit' ? 'quotaExhaustedUntilMs' : 'rateLimitedUntilMs';
+            if (!newerObservation) {
+                if (resetsAtMs !== null) state.providerResetsAtMs = resetsAtMs;
+                else if (state.providerResetsAtMs !== retryAtMs) delete state.providerResetsAtMs;
+            }
+            return { ...state, [deadlineKey]: (newerObservation ? state[deadlineKey] : null) ?? retryAtMs };
+        }
         case 'capacity':
-            if (input.retryAtMs === null) return state;
+            if (retryAtMs === null) return state;
             return {
                 ...state,
                 capacityLimitedUntilMs:
-                    (newerObservation ? state.capacityLimitedUntilMs : null) ?? input.retryAtMs,
+                    (newerObservation ? state.capacityLimitedUntilMs : null) ?? retryAtMs,
             };
         case 'auth_expired':
         case 'refresh_failed':
         case 'account_disabled':
             return {
                 ...state,
-                authInvalidUntilMs: input.retryAtMs,
+                authInvalidUntilMs: retryAtMs,
             };
         case 'validation':
             return {
                 ...state,
-                validationBlockedUntilMs: input.retryAtMs,
+                validationBlockedUntilMs: retryAtMs,
             };
         default:
             return state;

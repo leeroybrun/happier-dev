@@ -755,15 +755,15 @@ export function createDaemonConnectedAccountPurposeBindingRuntime(params: Readon
     store: bindingStore,
     selectTarget,
     resolveTarget,
-    probeIdlePoolQuota: params.readQuotaRuntime ? async ({ group, profileId, signal }) => {
+    probeIdlePoolQuota: params.readQuotaRuntime ? async ({ group, profileIds, signal }) => {
       const result = await params.readQuotaRuntime?.()?.probeGroupQuotaSnapshots({
         serviceId: buildQualifiedPluginContributionKey(group.service),
         groupId: group.groupId,
-        profileIds: [profileId],
+        profileIds,
         reconcileMemberBlockers: true,
         signal,
       });
-      return result?.status === 'complete' && result.readProfileCount === 1;
+      return (result?.readProfileCount ?? 0) > 0;
     } : undefined,
     materializeAccount,
     async materializeNative(input): Promise<PluginConnectedAccountMaterialization> {

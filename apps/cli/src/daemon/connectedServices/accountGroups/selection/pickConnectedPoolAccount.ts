@@ -7,7 +7,7 @@ import { selectConnectedServiceAuthGroupCandidate, type ConnectedServiceAuthGrou
 
 export type ProbeIdlePoolQuota = (request: Readonly<{
   group: QualifiedConnectedAccountGroupV4['ref'];
-  profileId: string;
+  profileIds: readonly string[];
   signal: AbortSignal;
 }>) => Promise<boolean>;
 
@@ -62,9 +62,8 @@ export function pickConnectedPoolAccount(use: Readonly<{
     });
     if (!selection.selected) {
       if (use.recoverIdleQuota && probeIdlePoolQuota) {
-        const profileId = selection.nextQuotaRetry?.profileId
-          ?? selection.excluded.find(member => member.reason === 'quota_exhausted')?.profileId;
-        if (profileId && await probeIdlePoolQuota({ group: group.ref, profileId, signal })) return null;
+        const profileIds = selection.excluded.filter(member => member.reason === 'quota_exhausted').map(member => member.profileId);
+        if (profileIds.length && await probeIdlePoolQuota({ group: group.ref, profileIds, signal })) return null;
         signal.throwIfAborted();
       }
       if (use.onPoolQuotaExhausted && selection.excluded.length > 0

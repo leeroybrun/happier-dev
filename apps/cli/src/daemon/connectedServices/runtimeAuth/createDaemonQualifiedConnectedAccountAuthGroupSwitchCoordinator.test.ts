@@ -677,9 +677,13 @@ describe('createDaemonQualifiedConnectedAccountAuthGroupSwitchCoordinator', () =
         });
 
         // The refused Account is remembered, so its pool doesn't come straight back to it.
+        const resetAtMs = 'resetAtMs' in failure.evidence ? failure.evidence.resetAtMs : undefined;
         expect(updateRuntimeState).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
             patch: expect.objectContaining({ runtimeState: { memberStates: [{
-                connectedAccountId: 'primary', state: expect.objectContaining({ lastFailureKind: 'usage_limit' }),
+                connectedAccountId: 'primary', state: expect.objectContaining({
+                    lastFailureKind: 'usage_limit',
+                    ...(resetAtMs === undefined ? {} : { quotaExhaustedUntilMs: resetAtMs, providerResetsAtMs: resetAtMs }),
+                }),
             }] } }),
         }));
         expect(setActiveAccount).toHaveBeenCalledWith({
