@@ -214,6 +214,7 @@ export const SessionConnectedServiceAuthApplyGenerationResponseV1Schema = lazyZo
       activeAccountId: z.optional(z.string().check(z.trim(), z.minLength(1))),
       recovery: z.optional(z.unknown()),
       verification: z.optional(SessionConnectedServiceAuthApplyGenerationVerificationV1Schema),
+      durability: z.optional(z.looseObject({ persisted: z.boolean() })),
       quotaSnapshotRef: z.optional(z.string().check(z.trim(), z.minLength(1))),
     }),
   z.looseObject({

@@ -72,9 +72,9 @@ export async function openConnectedAccountProviderTransport(input: Readonly<{
               const outcome = await input.requestAuth.reportQuotaFailure({ subject, signal: requestSignal,
                 request: { credentialContext: material.credentialContext, normalizedFailure: limit } });
               if (outcome.accountExhausted) return { exhaustedAccountId: material.credentialContext.account.accountId };
-              return;
+              return undefined;
             }
-            if (response.status !== 401) return;
+            if (response.status !== 401) return undefined;
             // Recover through the current lease's owner for the next explicit turn.
             await input.requestAuth.refreshAfterAuthFailure({
               subject,
@@ -88,6 +88,7 @@ export async function openConnectedAccountProviderTransport(input: Readonly<{
                 },
               },
             });
+            return undefined;
           },
         };
       } catch (error) {

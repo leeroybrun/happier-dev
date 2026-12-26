@@ -168,7 +168,7 @@ function extractPermissionInput(
     params.input,
     params.arguments,
     fallbackInput,
-  ].flatMap((candidate) => normalizePermissionInputCandidate(candidate) ?? []);
+  ].flatMap<Record<string, unknown>>((candidate) => normalizePermissionInputCandidate(candidate) ?? []);
   return inputs[0] ?? {};
 }
 
