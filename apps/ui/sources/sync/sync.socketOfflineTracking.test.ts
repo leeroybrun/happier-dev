@@ -3144,14 +3144,14 @@ describe('sync socket offline tracking', () => {
     const scope = { serverId: getActiveServerSnapshot().serverId, accountId: 'test' };
     const lastSeen = Date.now();
     const original = createMachineFixture({ id: 'restart-recovery-machine', active: true, activeAt: lastSeen, updatedAt: lastSeen });
-    const recoveryReadEntered = createDeferred<void>();
     const releaseRecoveryRead = createDeferred<void>();
     let active = true;
+    let recoveryReads = 0;
     apiSocketRequestMock.mockImplementation(async (path, init) => {
       const pathname = new URL(path, 'http://localhost').pathname;
       if (pathname !== '/v1/machines') return defaultHomeResponse(pathname, init);
       if (!active) {
-        recoveryReadEntered.resolve();
+        recoveryReads += 1;
         await releaseRecoveryRead.promise;
       }
       return Response.json([createPlainMachineRowFixture({ id: original.id, accountId: scope.accountId,
@@ -3174,10 +3174,14 @@ describe('sync socket offline tracking', () => {
     try {
       emitSocketStatus('disconnected');
       active = false;
+      await invalidateServerReachabilitySupervisor({
+        serverUrl: getActiveServerSnapshot().serverUrl,
+        token: TEST_TOKEN,
+      });
       vi.setSystemTime(lastSeen + 60_001);
       expect(resolveMachinePickerPresence(readMachine(), Date.now(), scope)).toMatchObject({ status: 'offline', reason: 'offline' });
       emitSocketStatus('connected');
-      await recoveryReadEntered.promise;
+      await waitForHomeGovernance(() => expect(recoveryReads).toBe(1));
       // The held answer has lapsed, and nothing has replaced it yet.
       expect(readMachine().active).toBe(true);
       expect(resolveMachinePickerPresence(readMachine(), Date.now(), scope).status).toBe('offline');
@@ -3187,6 +3191,7 @@ describe('sync socket offline tracking', () => {
       expect(readMachine()).toMatchObject({ activeAt: lastSeen, updatedAt: lastSeen });
       expect(readMachineActivity(readMachine())).toMatchObject({ active: false, activeAt: lastSeen });
       expect(readMachineActivity(storage.getState().machinePresenceByServerId[scope.serverId][original.id])).toMatchObject({ active: false, activeAt: lastSeen });
+      expect(recoveryReads).toBe(1);
       expect(resolveMachinePickerPresence(readMachine(), Date.now(), scope).status).toBe('offline');
     } finally {
       releaseRecoveryRead.resolve();
