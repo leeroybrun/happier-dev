@@ -2,7 +2,7 @@ import * as React from 'react';
 import type { RenderContext, RenderSurface } from '@happier-dev/plugin-sdk/ui';
 import type { PluginActionResultById } from '@happier-dev/plugin-sdk/actions';
 import { TriageDetailSurfaceInputV1Schema } from '@happier-dev/triage-protocol/v1';
-import { defineUiSurface, ErrorState, Stack, Status, Text, usePluginHostApi, usePluginTranslation } from '@happier-dev/plugin-ui';
+import { Button, defineUiSurface, ErrorState, Markdown, Stack, Status, Text, usePluginHostApi, usePluginTranslation } from '@happier-dev/plugin-ui';
 import { sameTriageSourceIdentity } from '../corpus/identity/components.js';
 import { INTERNAL_TASK_SOURCE_V1, isInternalTaskReferenceV1, internalTaskOwnerAccountIdV1 } from './identity.js';
 import { readInternalTaskDetailDataV1 } from './detailData.js';
@@ -78,13 +78,14 @@ export function InternalTaskDetail(context: RenderContext): React.ReactElement {
     {/* The last good read stays; a failed refresh over it is one quiet line, not an error card above the notes. */}
     {failed ? <Status tone="warning" label={text('plugins.triage.internal.unavailable', 'This task could not be read')} /> : null}
     {detail.notes?.trim()
-      ? <Text variant="reading" value={detail.notes} />
+      ? <Markdown value={detail.notes} />
       // No notes yet: one quiet line where they will go (the Notes pencil writes them), never an empty chapter. A
       // View-only reader cannot add any, so for them the chapter simply holds nothing.
       : access === 'view' ? null
         : <Text variant="reading" tone="muted" value={text('plugins.triage.tasks.draft.notesPlaceholder', 'Add notes…')} />}
     {/* Labels are a typed property: the aggregate's PropertyList draws them once, above the notes. */}
-    {detail.links?.map(link => <Text key={link.url} variant="meta" value={link.title ? `${link.title} · ${link.url}` : link.url} />)}
+    {detail.links?.map(link => <Button key={link.url} title={link.title || link.url} variant="plain"
+      onPress={() => host.openExternalLink(link.url)} />)}
   </Stack>;
 }
 
