@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { normalizeActionExecutorThrownError } from '@happier-dev/protocol/actions/executor/resultProjection';
 
+import { makeIdleVersionUseFixturePath } from '../../firstPartyRuntime/versionUse.fixture.js';
+
 import {
   buildRemoteFirstPartyPromotionCommand,
   buildRemoteFirstPartyRetentionCommand,
@@ -163,8 +165,9 @@ describe('remote first-party install layout', () => {
     const home = await mkdtemp(join(tmpdir(), 'happier-prune-guard-'));
     const installRoot = join(home, '.happier', 'cli');
     const layout = resolveRemoteFirstPartyInstallLayout({ componentId: 'happier-cli', versionId: 'unused' });
-    const run = async (command: string) => promisify(execFile)('/bin/sh', ['-c', command], { env: { ...process.env, HOME: home } });
     try {
+      const env = { ...process.env, HOME: home, PATH: await makeIdleVersionUseFixturePath(home) };
+      const run = (command: string) => promisify(execFile)('/bin/sh', ['-c', command], { env });
       for (const id of ['1.0.0', '2.0.0', '3.0.0']) await mkdir(join(installRoot, 'versions', id), { recursive: true });
       await symlink('versions/3.0.0', join(installRoot, 'current'));
       await symlink('versions/2.0.0', join(installRoot, 'previous'));

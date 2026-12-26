@@ -1,10 +1,11 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { installVersionedPayload } from './installVersionedPayload.js';
 import { resolveFirstPartyInstallLayout } from './installLayout.js';
+import { makeIdleVersionUseFixturePath } from './versionUse.fixture.js';
 
 describe('managed CLI Desktop creation ownership', () => {
   it('tracks both Desktop consumers of a newly created CLI and relinquishes on explicit standalone install', async () => {
@@ -20,6 +21,7 @@ describe('managed CLI Desktop creation ownership', () => {
       await installVersionedPayload({ componentId: 'happier-cli', versionId, payloadRoot, processEnv, desktopBundleId });
     }
     try {
+      if (process.platform !== 'win32') vi.stubEnv('PATH', await makeIdleVersionUseFixturePath(home));
       await install('1.0.0', 'dev.happier.desktop');
       expect(JSON.parse(await readFile(ownershipPath, 'utf8'))).toEqual({
         version: 1, createdByDesktop: true, consumers: ['dev.happier.desktop'],
@@ -31,6 +33,7 @@ describe('managed CLI Desktop creation ownership', () => {
       await install('1.0.2');
       await expect(readFile(ownershipPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
+      vi.unstubAllEnvs();
       await rm(home, { recursive: true, force: true });
     }
   });

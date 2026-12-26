@@ -1,18 +1,20 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
+
+import { makeIdleVersionUseFixturePath } from '../../firstPartyRuntime/versionUse.fixture.js';
 import { executeRemoteSelfDownloadFirstPartyInstallPlan } from './remoteSelfDownloadFirstPartyInstallCommand.js';
 import { resolveRemoteFirstPartyInstallLayout } from './remoteFirstPartyInstallPath.js';
 
 const execFileAsync = promisify(execFile);
 
-async function runSh(home: string, command: string): Promise<{ status: number; stdout: string; stderr: string }> {
+async function runSh(home: string, command: string, path = process.env.PATH): Promise<{ status: number; stdout: string; stderr: string }> {
   try {
     const { stdout, stderr } = await execFileAsync('sh', ['-c', command], {
-      env: { ...process.env, HOME: home },
+      env: { ...process.env, HOME: home, PATH: path },
     });
     return { status: 0, stdout, stderr };
   } catch (error) {
@@ -78,6 +80,7 @@ describe('W87 cold sandbox CLI install promotion RTT cost contract', () => {
   it('still runs post-prune when >= 2 prior versions exist so retention prunes superseded versions', async () => {
     const home = await mkdtemp(join(tmpdir(), 'w87-cli-pop-'));
     try {
+      const path = await makeIdleVersionUseFixturePath(home);
       const layout = resolveRemoteFirstPartyInstallLayout({
         componentId: 'happier-cli',
         channel: 'stable',
@@ -102,11 +105,12 @@ describe('W87 cold sandbox CLI install promotion RTT cost contract', () => {
         },
         runRemoteText: async (command) => {
           commands.push(command);
-          return runSh(home, command);
+          return runSh(home, command, path);
         },
       });
       expect(result.status).toBe(0);
       expect(commands.length).toBeGreaterThanOrEqual(4);
+      expect((await readdir(layout.versionsDir)).sort()).toEqual(['1.0.1', '1.0.2']);
     } finally {
       await rm(home, { recursive: true, force: true });
     }
