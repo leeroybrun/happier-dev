@@ -16,6 +16,7 @@ import {
     createServerRequestForExplicitServerScope,
     runWithServerRequestAuthorityForServerAccountScope,
 } from '@/sync/runtime/orchestration/serverScopedRpc/createServerRequestWithServerScope';
+import { createOperationAccountCurrentnessSource } from '@/sync/runtime/orchestration/serverScopedRpc/fetchSessionByIdWithServerScope';
 import { readSessionSnapshotsForAuthority } from '@/sync/runtime/orchestration/serverScopedRpc/readSessionSnapshotForAuthority';
 import { captureUiUsageQueryAccountContext } from '@/sync/api/account/usageQueryResource';
 
@@ -32,7 +33,6 @@ afterEach(async () => {
 describe('W58-A readTransport currentness coalescing cost contract', () => {
     it('coalesces readSessionSnapshotsForAuthority and refreshSessionListProjection with concurrent readTransport identity reads (2 -> 1 HTTP GET)', async () => {
         let snapBatchServed = createDeferred<void>();
-        let listBatchServed = createDeferred<void>();
         const boundary = createSessionReadBatchHttpBoundary(async (request) => {
             if (request.path === '/v2/sessions/s-snap') {
                 snapBatchServed.resolve();
@@ -41,7 +41,6 @@ describe('W58-A readTransport currentness coalescing cost contract', () => {
                 });
             }
             if (request.path === '/v2/sessions/s-list') {
-                listBatchServed.resolve();
                 return Response.json({
                     session: createPlainSessionCurrentProjectionRecordFixture({ id: 's-list', metadataVersion: 1 }),
                 });
@@ -135,7 +134,6 @@ describe('W58-A readTransport currentness coalescing cost contract', () => {
                 invalidateAccountEncryptionModeCache({ serverId: server.id, reason: 'transport-withdrawal' });
 
                 const gate = createDeferred<void>();
-                listBatchServed = createDeferred<void>();
                 let currentnessCalls = 0;
                 const gatedReadTransport: typeof readTransport = {
                     ...readTransport,
@@ -162,6 +160,10 @@ describe('W58-A readTransport currentness coalescing cost contract', () => {
                 };
 
                 const pendingReads = new Map<string, SessionReadInFlightEntry>();
+                const currentness = createOperationAccountCurrentnessSource({
+                    credentials, request: gatedAuthority.request, readTransport: gatedReadTransport, serverId: server.id,
+                });
+                const projectionStartedCurrentness = createDeferred<void>();
                 const pIdentity = fetchAccountEncryptionIdentity(credentials, {
                     readTransport: gatedReadTransport,
                     usage: 'identity',
@@ -171,6 +173,14 @@ describe('W58-A readTransport currentness coalescing cost contract', () => {
                     sessionId: 's-list',
                     accountId: 'account-a',
                     pendingReads,
+                    currentnessSource: {
+                        ...currentness,
+                        read: () => {
+                            const pending = currentness.read();
+                            projectionStartedCurrentness.resolve();
+                            return pending;
+                        },
+                    },
                     isScopeCurrent: () => true,
                     read: {
                         authority: gatedAuthority,
@@ -186,12 +196,19 @@ describe('W58-A readTransport currentness coalescing cost contract', () => {
                     deferHydration: () => {},
                 });
 
-                await listBatchServed.promise;
-                await new Promise((resolve) => setTimeout(resolve, 25));
-                gate.resolve();
-
-                await Promise.all([pIdentity, pProjection]);
-                expect(currentnessCalls).toBe(1);
+                try {
+                    const joined = await Promise.race([
+                        projectionStartedCurrentness.promise.then(() => true),
+                        pProjection.then(() => false),
+                    ]);
+                    gate.resolve();
+                    await Promise.all([pIdentity, pProjection]);
+                    expect(joined).toBe(true);
+                    expect(currentnessCalls).toBe(1);
+                } finally {
+                    gate.resolve();
+                    currentness.dispose();
+                }
             },
         );
     });
