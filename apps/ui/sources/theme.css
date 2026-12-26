@@ -228,8 +228,9 @@ html:not([data-happier-input-modality="keyboard"]) :focus {
     border-radius: 6px;
 }
 
+/* At rest the thumb already stands out 3:1 from its track; the divider colour vanishes in the dark themes. */
 ::-webkit-scrollbar-thumb {
-    background: var(--colors-border-default);
+    background: color-mix(in srgb, var(--colors-text-secondary) 80%, transparent);
     border-radius: 6px;
     border: 2px solid transparent;
     background-clip: padding-box;
@@ -247,7 +248,7 @@ html:not([data-happier-input-modality="keyboard"]) :focus {
 /* Firefox */
 * {
     scrollbar-width: thin;
-    scrollbar-color: var(--colors-border-default) var(--colors-surface-inset);
+    scrollbar-color: color-mix(in srgb, var(--colors-text-secondary) 80%, transparent) var(--colors-surface-inset);
 }
 
 /* Web route-modal presenter (`WebRouteModalPresenter`): the card, sheet and transparent layer
