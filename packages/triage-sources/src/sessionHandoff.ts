@@ -47,7 +47,7 @@ export async function readTriageSessionHandoffChoicesV1(
 
 /** Prepares the canonical operand for a host-rendered Action control without invoking it. */
 export function prepareTriageSessionHandoffV1(input: TriageSessionHandoffInputV1): Readonly<{ input: JsonValue }> {
-  const handoff = TriageSessionHandoffInputV1Schema.parse(input);
+  const handoff = TriageSessionHandoffInputV1Schema.parse(projectNativeJsonValueForTransport(input));
   return { input: projectNativeJsonValueForTransport({ v: 1, handoff }) };
 }
 
