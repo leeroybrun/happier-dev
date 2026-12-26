@@ -280,6 +280,7 @@ export type MachineConnectionActionInputById = {
         operationId: string;
         taskId: string;
         unattended?: true | undefined;
+        fullAccess?: true | undefined;
     } | {
         purpose: 'establish';
         promptId: string;
