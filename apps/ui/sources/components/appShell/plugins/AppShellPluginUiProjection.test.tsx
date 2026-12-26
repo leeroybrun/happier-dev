@@ -15,6 +15,8 @@ import { PluginMachineExecutionOriginV1Schema, type PluginMachineExecutionOrigin
 import { PluginAvailabilityActionHttpPathsV1, PluginAvailabilityIntentsListActionInputV1Schema,
     PluginAvailabilityIntentsListActionOutputV1Schema, PluginPortableReleaseManifestV1Schema } from '@happier-dev/protocol/plugins/availability';
 import { projectPluginPortableUiDeclarationsV1 } from '@happier-dev/protocol/plugins/contributions/ui';
+import { projectPluginUiDeclarationEntriesV1 } from '@happier-dev/protocol/plugins/contributions/ui/declarationProjection';
+import { PluginUiViewV2Schema } from '@happier-dev/protocol/plugins/contributions/ui/v2';
 import type { PluginClientApi } from '@happier-dev/plugin-sdk';
 import { RPC_ERROR_CODES, RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { createRpcCallError } from '@happier-dev/protocol/rpcErrors';
@@ -48,7 +50,7 @@ import {
     AppShellPluginUiProjectionValueProvider,
     type AppShellPluginUiProjectionValue,
 } from './AppShellPluginUiProjection';
-import { EMPTY_PLUGIN_UI_PROJECTION, createPluginUiProjectedActionResolver, normalizePluginUiProjection } from '@/sync/domains/plugins/ui/projection';
+import { EMPTY_PLUGIN_UI_PROJECTION, createPluginUiProjectedActionResolver, normalizePluginInstalledUiDeclarations, normalizePluginUiProjection } from '@/sync/domains/plugins/ui/projection';
 import { getCurrentAppShellVoiceProviderActivation, publishCommittedAppShellPluginUiProjection, readCurrentAppShellPluginUiProjection,
     subscribeCommittedAppShellPluginUiExecutionOriginCandidates, subscribeCommittedAppShellPluginUiProjection } from './committedPluginUiProjection';
 import { createAppShellPluginUiProjectionPublication } from './appShellPluginUiProjectionPublication';
@@ -56,6 +58,7 @@ import * as appShellProjectionPublication from './appShellPluginUiProjectionPubl
 import { selectPluginSurfacePlacementsForBinding } from '@/sync/domains/plugins/ui/surfacePlacementSelectors';
 import { resolveAdmittedPluginSettingsPage } from '@/components/settings/catalog/runtime/pluginSettingsPageCatalog';
 import { resolvePluginPages, selectPluginPagePlacements } from '@/components/plugins/pages/pluginPages';
+import { PLUGIN_APP_PAGE_ROUTE_UNDECLARED, readPluginAppPageRouteAlias, resolvePluginAppPageRouteAlias } from '@/components/plugins/pages/pluginPageRouteAliases';
 import { readPluginUiContributionOrigin, readPluginUiContributionSupplies } from '@/sync/domains/plugins/ui/projectionUnion';
 import {
     getQualifiedConnectedServiceRegistryEntry,
@@ -185,6 +188,45 @@ describe('AppShell declaration subscriptions', () => {
         // Layout reconnection is presentation, not a new translation source.
         expect(create).toHaveBeenCalledTimes(1);
         expect(createReader).toHaveBeenCalledTimes(readersAfterMount);
+    });
+
+    it('resolves declared page aliases while the census is pending and withdraws them on sign-out', async () => {
+        const lifetime = captureActiveServerAccountScopeLifetime();
+        if (!lifetime) throw new Error('Account fixture must establish a lifetime');
+        const pluginId = 'acme.work';
+        const declarations = projectPluginUiDeclarationEntriesV1({ registry: {
+            uiRenderersV2: [{ pluginId, identity: { pluginId, localId: 'native' }, definition: {
+                id: 'native', kind: 'declarative', root: { kind: 'text', text: 'Work' },
+            } }],
+            uiViewsV2: [{ pluginId, identity: { pluginId, localId: 'work' }, definition: PluginUiViewV2Schema.parse({
+                id: 'work', renderer: 'native', container: 'appPage', target: { kind: 'app' },
+                routeAliases: [{ pathname: '/retired-work' }],
+            }) }],
+        } });
+        const projection = normalizePluginInstalledUiDeclarations(declarations, 'web');
+        const value: AppShellPluginUiProjectionValue = {
+            pluginUiProjection: projection, pluginBrowserProjection: null,
+            phase: 'establishing', interactionEnabled: false, machineId: null, serverId: null,
+            platform: 'web', accountLifetime: lifetime,
+            reloadConnectedAccountProjection: () => {}, clientExecutableActivation: { status: 'ready' },
+            reloadClientExecutables: () => {},
+        };
+        const element = (ready: boolean) => <AppShellPluginUiProjectionValueProvider value={value}
+            declarationReady={ready}>{null}</AppShellPluginUiProjectionValueProvider>;
+        const screen = await renderScreen(element(false));
+        onTestFinished(() => screen.unmount());
+        expect(resolvePluginAppPageRouteAlias('/retired-work', {})).toBe('/plugins/acme.work/work');
+        expect(readPluginAppPageRouteAlias('/retired-work', {})).toBe('/plugins/acme.work/work');
+        expect(readPluginAppPageRouteAlias('/unknown', {})).toBeNull();
+
+        await screen.update(element(true));
+        expect(readPluginAppPageRouteAlias('/unknown', {})).toBe(PLUGIN_APP_PAGE_ROUTE_UNDECLARED);
+
+        // The layout can still be mounted when its original Account departs.
+        await act(async () => { retireActiveServerAccountScopeLifetime(); });
+        expect(lifetime.isCurrent()).toBe(false);
+        expect(resolvePluginAppPageRouteAlias('/retired-work', {})).toBeNull();
+        expect(readPluginAppPageRouteAlias('/retired-work', {})).toBeNull();
     });
 
     it('does not relabel a retained declaration with the newly active Account lifetime', async () => {

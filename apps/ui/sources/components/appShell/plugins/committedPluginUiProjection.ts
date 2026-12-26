@@ -11,6 +11,7 @@ import { mergeAbortSignals } from '@/utils/runtime/abortSignals';
 
 export type AppShellMachineActionAddress = Readonly<{ machineId: string; identity: PluginContributionIdentityV1 }>;
 export type AppShellPluginUiProjectionRead = Readonly<{ scope: ServerAccountScope; declarationsOnly: true; machineAction?: AppShellMachineActionAddress }>;
+type AppShellPluginUiDeclarations = Readonly<{ projection: PluginUiProjectionModel | null; pending: boolean }>;
 export type AppShellWidgetDeclarationRequest = Readonly<{ scope: ServerAccountScope; pluginId?: string; signal?: AbortSignal }>;
 export type AppShellMachineActionRequest = AppShellMachineActionAddress & Readonly<{ scope: ServerAccountScope; signal?: AbortSignal }>;
 /** Hold `release` until the call settles, or carry the Machine's own reason to the caller. */
@@ -21,6 +22,7 @@ export type AppShellMachineActionPreparation = Readonly<{ projection: PluginUiPr
 // read the projection without importing the app shell.
 type CommittedProjectionBinding = Readonly<{
     read(input?: AppShellPluginUiProjectionRead): PluginUiProjectionModel | null;
+    readDeclarations?: () => AppShellPluginUiDeclarations | null;
     prepareWidgetDeclarations?: (input: AppShellWidgetDeclarationRequest) => Promise<boolean>;
     prepareMachineAction?: (input: AppShellMachineActionRequest) => Promise<AppShellMachineActionPreparation | null>;
     readCandidates?: (pluginId: string, input?: AppShellPluginUiProjectionRead) => PluginUiExecutionOriginCandidateFacts | null;
@@ -75,6 +77,10 @@ export function subscribeCommittedAppShellPluginUiExecutionOriginCandidates(plug
 
 export function readCurrentAppShellPluginUiProjection(input?: AppShellPluginUiProjectionRead): PluginUiProjectionModel | null {
     return committed?.read(input) ?? null;
+}
+
+export function readCurrentAppShellPluginUiDeclarations(): AppShellPluginUiDeclarations | null {
+    return committed?.readDeclarations?.() ?? null;
 }
 
 /** Actual Add, placement and catalog consumers can ask the AppShell to establish missing declarations. */
@@ -134,11 +140,13 @@ export function publishCommittedAppShellPluginUiProjection(
     clientActionAdmission?: PluginUiClientActionAdmissionSource,
     prepareWidgetDeclarations?: (input: AppShellWidgetDeclarationRequest, bindingSignal: AbortSignal) => Promise<boolean>,
     prepareMachineAction?: (input: AppShellMachineActionRequest, bindingSignal: AbortSignal) => Promise<AppShellMachineActionPreparation | null>,
+    readDeclarations?: CommittedProjectionBinding['readDeclarations'],
 ): () => void {
     let unsubscribe: (() => void) | undefined;
     const lifetime = prepareWidgetDeclarations || prepareMachineAction ? new AbortController() : null;
     const binding: CommittedProjectionBinding = {
         read,
+        readDeclarations,
         prepareWidgetDeclarations: prepareWidgetDeclarations && lifetime ? async input => {
             const cancellation = mergeAbortSignals([lifetime.signal, input.signal]);
             try {

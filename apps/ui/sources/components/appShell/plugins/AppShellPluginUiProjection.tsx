@@ -438,8 +438,17 @@ export function AppShellPluginUiProjectionValueProvider(props: Readonly<{
             standaloneBasis.current = standaloneProjection;
             standaloneCandidates.publish(standaloneProjection, [], []);
         }
+        const readPublishedDeclarations = () => {
+            if (!props.publication) return { projection: standaloneProjection, pending: standaloneDeclarationReady === false };
+            const snapshot = props.publication.getSnapshot();
+            // Passive Machine catalogs may still be establishing after the Account census.
+            return snapshot.accountLifetime === lifetime
+                ? { projection: snapshot.pluginUiProjection, pending: snapshot.accountCensusPending }
+                : { projection: null, pending: true };
+        };
         const read = (input?: AppShellPluginUiProjectionRead) => {
             if (!lifetime?.isCurrent() || (input && !areServerAccountScopesEqual(input.scope, lifetime.scope))) return null;
+            if (input?.declarationsOnly && !input.machineAction) return readPublishedDeclarations().projection;
             if (!props.publication) return input?.declarationsOnly || standalonePhase === 'current'
                 ? standaloneProjection : null;
             const snapshot = props.publication.getSnapshot();
@@ -468,12 +477,7 @@ export function AppShellPluginUiProjectionValueProvider(props: Readonly<{
         const readDeclarationsPending = (input: AppShellPluginUiProjectionRead, accountProjection?: PluginUiProjectionModel) => {
             if (!lifetime?.isCurrent() || !areServerAccountScopesEqual(input.scope, lifetime.scope)) return false;
             if (accountProjection) return props.publication?.isAccountUiProjectionPending?.(accountProjection) ?? false;
-            if (!props.publication) return standaloneDeclarationReady === false;
-            const snapshot = props.publication.getSnapshot();
-            // Account declaration waits end with the Account census. Passive
-            // Machine catalogs can remain establishing until a surface demands
-            // them; exact Action activation/selection has its own pending owner.
-            return snapshot.accountLifetime !== lifetime || snapshot.accountCensusPending;
+            return readPublishedDeclarations().pending;
         };
         const readExecutionOriginSelectionPending = (pluginId: string, input: AppShellPluginUiProjectionRead) => {
             if (!lifetime?.isCurrent() || !areServerAccountScopesEqual(input.scope, lifetime.scope)) return false;
@@ -500,7 +504,8 @@ export function AppShellPluginUiProjectionValueProvider(props: Readonly<{
                 ? (request, signal) => prepareAppShellMachineAction(
                     { getSnapshot: publication.getSnapshot, subscribe: publication.subscribe, readMachineActionProjection, publishMountedActions },
                     lifetime, request, signal)
-                : undefined);
+                : undefined,
+            () => lifetime?.isCurrent() ? readPublishedDeclarations() : null);
     }, [lifetime, props.publication, standaloneProjection, standalonePhase, standaloneDeclarationReady, standaloneCandidates, standaloneSkills, translationRuntime, valueSubscription]);
     React.useLayoutEffect(() => () => {
         committedProjectionCleanup.current?.();

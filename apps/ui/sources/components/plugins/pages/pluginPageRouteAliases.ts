@@ -1,7 +1,6 @@
 import type { PluginUiAppPageRouteAliasV1 } from '@happier-dev/protocol/plugins/contributions/ui/routeAliases';
 import type { PluginUiSurfaceBindingV1 } from '@happier-dev/protocol/plugins/ui';
-import { readCurrentAppShellDeclarationsPending, readCurrentAppShellPluginUiProjection } from '@/components/appShell/plugins/committedPluginUiProjection';
-import { getActiveServerAccountScope } from '@/sync/domains/scope/activeServerAccountScope';
+import { readCurrentAppShellPluginUiDeclarations } from '@/components/appShell/plugins/committedPluginUiProjection';
 import { isDemoRuntimeInstalled } from '@/sync/domains/state/demoRuntimeInstallation';
 import { DEMO_UNAVAILABLE } from '@/sync/runtime/demoUnavailable';
 import { createWorkspaceRouteMatcher } from '@/components/appShell/workspace/workspaceRouteMatch';
@@ -26,17 +25,20 @@ export const PLUGIN_APP_PAGE_ROUTE_UNDECLARED = 'plugin_app_page_route_undeclare
  * settled, an entrance no page declares is unavailable (the Demo package says so in its own words).
  */
 export function readPluginAppPageRouteAlias(pathname: string, params: RouteParams): string | null {
-    const href = resolvePluginAppPageRouteAlias(pathname, params);
-    if (href !== null) return href;
-    const scope = getActiveServerAccountScope();
-    if (!scope || readCurrentAppShellDeclarationsPending({ scope, declarationsOnly: true })) return null;
+    const declarations = readCurrentAppShellPluginUiDeclarations();
+    if (!declarations) return null;
+    const href = resolvePageAlias(declarations.projection?.surfacePlacementsById, pathname, params);
+    if (href !== null || declarations.pending) return href;
     return isDemoRuntimeInstalled() ? DEMO_UNAVAILABLE : PLUGIN_APP_PAGE_ROUTE_UNDECLARED;
 }
 
 /** Workspace hosting and Expo redirects consume the same admitted app-page aliases. */
 export function resolvePluginAppPageRouteAlias(pathname: string, params: RouteParams): string | null {
-    const scope = getActiveServerAccountScope();
-    const pages = readCurrentAppShellPluginUiProjection(scope ? { scope, declarationsOnly: true } : undefined)?.surfacePlacementsById;
+    const pages = readCurrentAppShellPluginUiDeclarations()?.projection?.surfacePlacementsById;
+    return resolvePageAlias(pages, pathname, params);
+}
+
+function resolvePageAlias(pages: Readonly<Record<string, PageAliasSource>> | undefined, pathname: string, params: RouteParams): string | null {
     if (!pages) return null;
     let resolve = resolvers.get(pages);
     if (!resolve) {

@@ -6,8 +6,6 @@ import { publishCommittedAppShellPluginUiProjection } from '@/components/appShel
 import { workspaceRouteHref } from '@/components/appShell/workspace/workspaceRoutes';
 import { PLUGIN_APP_PAGE_ROUTE_UNDECLARED, readPluginAppPageRouteAlias, resolvePluginAppPageRouteAlias } from './pluginPageRouteAliases';
 import { buildPluginAppPageRoutePath, parsePluginAppPageRoutePath } from './pluginPageRoute';
-import { storage } from '@/sync/domains/state/storageStore';
-import { getAppliedActiveServerSnapshot, isAppliedActiveServerRuntimeAvailable, publishAppliedActiveServerSnapshot } from '@/sync/runtime/orchestration/appliedActiveServerRuntime';
 
 function installAliases(options: Readonly<{ declared?: boolean }> = {}) {
     const pluginId = 'acme.work';
@@ -24,20 +22,10 @@ function installAliases(options: Readonly<{ declared?: boolean }> = {}) {
         }) }],
     } });
     const projection = normalizePluginInstalledUiDeclarations(entries, 'web');
-    const previousScope = storage.getState().profileScope;
-    const previousApplied = getAppliedActiveServerSnapshot();
-    const previouslyAvailable = isAppliedActiveServerRuntimeAvailable();
-    const scope = { serverId: 'home-aliases', accountId: 'account-aliases' };
-    storage.setState({ profileScope: scope });
-    publishAppliedActiveServerSnapshot({ serverId: scope.serverId, serverUrl: 'https://home.example', generation: 1 });
-    // Cold declarations are ready before execution-facing plugin availability.
-    const dispose = publishCommittedAppShellPluginUiProjection(input => input?.declarationsOnly
-        && input.scope.serverId === scope.serverId && input.scope.accountId === scope.accountId && options.declared !== false ? projection : null);
-    return () => {
-        dispose();
-        storage.setState({ profileScope: previousScope });
-        publishAppliedActiveServerSnapshot(previousApplied, previouslyAvailable);
-    };
+    // Exercise route matching with declarations and without an execution-facing projection.
+    const declarations = { projection: options.declared === false ? null : projection, pending: false };
+    return publishCommittedAppShellPluginUiProjection(() => null, undefined, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => declarations);
 }
 
 describe('contributed app-page aliases', () => {
