@@ -32,6 +32,7 @@ import {
     type PersistedSpawnAttempt,
 } from '@/sync/domains/session/spawn/spawnAttemptNonceStore';
 import { settleManualSessionSpawnNewActionCustody } from './sessionSpawnNewCustody';
+import { readSessionSpawnNewFailure } from './sessionSpawnFailurePresentation';
 
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { readSpawnSessionRpcTimeoutMsFromEnv } from '@/sync/domains/session/spawn/spawnSessionRpcTimeout';
@@ -617,6 +618,11 @@ export async function executeManualSessionSpawnNewAction(
     const reconciled = !observed && submitted.createdSessionId === null && acquired.reused && acquired.previousSubmissionState === 'submitted'
         ? await reconcileManualSessionCreation(input, submitted, params.sourceAccountLifetime)
         : null;
+    // An explicit Start can retry a refusal or rejoin an unconfirmed first
+    // input through the same creation key. Inventory alone proves only birth.
+    const observedForReplay = readSessionSpawnNewFailure(observed)?.retryable ? null : observed;
+    const reconciledForReplay = reconciled?.ok && reconciled.result.type === 'success'
+        && reconciled.result.initialInput?.status === 'outcomeUnknown' ? null : reconciled;
     // Custody acquisition and reconciliation may outlive the originating draft's
     // Account authority. Fence actual issuance after those reads have settled.
     const sourceAdmissionRetired = params.sourceAccountLifetime !== undefined && !params.sourceAccountLifetime.isCurrent();
@@ -643,7 +649,7 @@ export async function executeManualSessionSpawnNewAction(
     } : undefined;
     let action: SessionSpawnNewActionResult | null = sourceAdmissionRetired
         ? { ok: false, errorCode: 'action_account_scope_changed', error: 'action_account_scope_changed' }
-        : observed ?? reconciled;
+        : observedForReplay ?? reconciledForReplay;
     if (!action) {
         try {
             action = await executeAction(dispatchInput, { ...context, expectedAccountId: params.scope.accountId }, observation);

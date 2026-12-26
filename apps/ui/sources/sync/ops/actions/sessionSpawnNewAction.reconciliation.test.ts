@@ -142,6 +142,61 @@ describe('manual Start acknowledgement reconciliation', () => {
         expect(http.requestsFor('/v2/sessions/lookup-by-tags')).toHaveLength(0);
     });
 
+    it.each(['same page', 'reloaded page'] as const)('retries a refused runner on its committed Session from the %s', async page => {
+        const sessionId = 'committed-before-native';
+        const refusal = SessionSpawnNewResultV1Schema.parse({
+            type: 'error', code: 'spawn_failed', retryable: true, sessionId,
+            launchError: { kind: 'launch_error', code: 'SPAWN_FAILED', message: 'Session scope exit helper unavailable' },
+        });
+        await installCreationCandidates([sessionId]);
+        http.answer(serverId, `/v2/sessions/${sessionId}/messages/by-local-id/${encodeURIComponent(firstTurnLocalId)}`,
+            { status: 404, body: {} });
+        const execute = vi.fn<NonNullable<Parameters<typeof start>[0]>>()
+            .mockImplementationOnce(async () => {
+                actionOperationStore.mergeSnapshots({ serverId, snapshots: [{ version: 1,
+                    operationId: 'refused-start', revision: 3, actionId: 'session.spawn_new', state: 'failed',
+                    requestId: userAttemptId, scope: { accountId: 'original-account', machineId: 'selected-machine' },
+                    title: 'Create session', createdAt: 1, startedAt: 2, finishedAt: 3, cancellation: 'unsupported',
+                    error: { errorCode: 'spawn_failed', error: 'Session scope exit helper unavailable' }, result: refusal,
+                }] });
+                return { ok: false, errorCode: 'spawn_failed', error: 'Session scope exit helper unavailable', details: refusal };
+            })
+            .mockImplementationOnce(async input => {
+                expect(input).toMatchObject({ creationKey, initialInput: { text: authoredInput().initialInput?.text } });
+                return { ok: true, result: { type: 'success', disposition: 'rejoined', sessionId,
+                    executionTarget: authoredInput().executionTarget, organizationPlacement: { folderId: null, tagIds: [] },
+                    initialInput: { status: 'accepted', localId: firstTurnLocalId } } };
+            });
+        await expect(start(execute)).resolves.toMatchObject({ action: { ok: false, details: refusal } });
+        if (page === 'reloaded page') actionOperationStore.reset();
+        await expect(start(execute)).resolves.toMatchObject({ action: { ok: true, result: {
+            sessionId, initialInput: { status: 'accepted', localId: firstTurnLocalId },
+        } } });
+        expect(execute).toHaveBeenCalledTimes(2);
+    });
+
+    it('rejoins with the same first-input identity after an unknown Start and a missing receipt on reload', async () => {
+        const sessionId = 'created-after-ack-was-lost';
+        await installCreationCandidates([]);
+        const execute = vi.fn<NonNullable<Parameters<typeof start>[0]>>()
+            .mockResolvedValueOnce({ ok: false, errorCode: RPC_ERROR_CODES.OUTCOME_UNKNOWN, error: 'Outcome unknown' })
+            .mockImplementationOnce(async input => {
+                expect(input).toEqual(authoredInput());
+                return { ok: true, result: { type: 'success', disposition: 'rejoined', sessionId,
+                    executionTarget: input.executionTarget, organizationPlacement: { folderId: null, tagIds: [] },
+                    initialInput: { status: 'alreadyAccepted', localId: firstTurnLocalId } } };
+            });
+        await expect(start(execute)).resolves.toMatchObject({ action: { ok: true, result: { type: 'pending', outcome: 'unknown' } } });
+        actionOperationStore.reset();
+        await installCreationCandidates([sessionId]);
+        http.answer(serverId, `/v2/sessions/${sessionId}/messages/by-local-id/${encodeURIComponent(firstTurnLocalId)}`,
+            { status: 404, body: {} });
+
+        await expect(start(execute)).resolves.toMatchObject({ action: { ok: true, result: {
+            sessionId, initialInput: { status: 'alreadyAccepted', localId: firstTurnLocalId },
+        } } });
+    });
+
     it('keeps a committed receipt unknown until same-key native settlement, including the later typed refusal', async () => {
         await installCreationCandidates(['committed-before-native']);
         const pending = { ok: true as const, result: { type: 'pending' as const, retryWithSameCreationKey: true as const, outcome: 'unknown' as const } };

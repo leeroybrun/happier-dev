@@ -2222,6 +2222,39 @@ describe('useCreateNewSession (daemon unavailable UX)', () => {
     expect(new Set([creationKeyAt(0), creationKeyAt(1), creationKeyAt(2)]).size).toBe(3);
   });
 
+  it('starts with the edited first message after a retryable spawn refusal', async () => {
+    const { useCreateNewSession, sessionSpawnNewActionBoundarySpy, storageState, modalAlertSpy } = await setupHarness();
+    const { writeNewSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
+    const { t } = await import('@/text');
+    const draftId = 'edit-after-spawn-refusal';
+    const draftScope = { serverId: 'server-a', accountId: 'account-a' };
+    const sessionId = 'session-for-edited-text';
+    const router = { push: vi.fn(), replace: vi.fn() };
+    storageState.applySessions([createSessionFixture({ id: sessionId, serverId: draftScope.serverId, encryptionMode: 'plain' })]);
+    sessionSpawnNewActionBoundarySpy
+      .mockResolvedValueOnce({ type: 'error', code: 'spawn_failed', retryable: true, sessionId: 'refused-session' })
+      .mockResolvedValueOnce(spawnSuccess(sessionId));
+    const edit = (text: string) => {
+      writeNewSessionDraft({ scope: draftScope, draftId, patch: { text }, materializationIntent: 'userEdit' });
+      return createRetryParams(storageState.settings, { draftScope, draftId, router,
+        launchIntentSignature: text, promptStore: createNewSessionPromptStore(text) });
+    };
+    const hook = await renderHook((params: CreateSessionParams) => useCreateNewSession(params), { initialProps: edit('Original message') });
+    try {
+      await act(async () => { await hook.getCurrent().handleCreateSession(); });
+      expect(router.replace).not.toHaveBeenCalled();
+      modalAlertSpy.mockClear();
+      await hook.rerender(edit('Edited message'));
+      await act(async () => { await hook.getCurrent().handleCreateSession(); });
+
+      const inputs = sessionSpawnNewActionBoundarySpy.mock.calls.map(([input]) => input);
+      expect(inputs.map(input => input.initialInput?.text)).toEqual(['Original message', 'Edited message']);
+      expect(inputs[1]?.creationKey).not.toBe(inputs[0]?.creationKey);
+      expect(router.replace).toHaveBeenCalledWith(expect.stringContaining(`/session/${sessionId}`), expect.anything());
+      expect(modalAlertSpy.mock.calls.map(([title]) => title)).not.toContain(t('newSession.initialInputNotConfirmedTitle'));
+    } finally { await hook.unmount(); }
+  });
+
   it('invalidates daemon-unavailable Retry after Home, Account, Machine, path, or launch intent changes', async () => {
     const { useCreateNewSession, sessionSpawnNewActionBoundarySpy, modalAlertSpy, storageState } = await setupHarness();
     const changes = [

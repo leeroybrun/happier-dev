@@ -311,15 +311,26 @@ describe('canonical Session creation admission', () => {
     let birthCommitted = false;
     let allocations = 0;
     let attempts = 0;
+    const pending: Array<{ localId: string; content: ReturnType<typeof SessionMessageContentSchema.parse> }> = [];
     readCurrentnessRoute.mockResolvedValue(plainCurrentnessResponse);
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(FeaturesResponseSchema.parse({ features: {},
       capabilities: { encryption: { storagePolicy: 'optional', allowAccountOptOut: true, defaultAccountMode: 'plain' } } }))));
     readOtherHomeRoute.mockImplementation(async url => {
       if (String(url).includes('/v1/access-keys/')) return { status: 200, data: { accessKey: { data: 'bound-key' } } };
+      if (String(url).endsWith('/pending')) return { status: 200, data: { pending } };
+      if (String(url).includes('/messages/by-local-id/')) {
+        throw new AxiosError('Not found', 'ERR_BAD_REQUEST', undefined, undefined,
+          { status: 404, data: { error: 'Message not found' }, statusText: 'Not found', headers: {}, config: { headers: new AxiosHeaders() } });
+      }
       throw new Error(`Unexpected retry HTTP read ${url}`);
     });
-    vi.mocked(axios.post).mockImplementation(async url => {
+    vi.mocked(axios.post).mockImplementation(async (url, body: unknown) => {
       if (String(url).endsWith('/lookup-by-tags')) return { status: 200, data: { sessions: birthCommitted ? [unstarted] : [] } };
+      if (String(url).endsWith(`/sessions/${unstarted.id}/pending`)) {
+        if (!isJsonObject(body) || typeof body.localId !== 'string') throw new Error('Missing first-input identity');
+        pending.push({ localId: body.localId, content: SessionMessageContentSchema.parse(body.content) });
+        return { status: 200, data: { didWrite: true } };
+      }
       throw new Error(`Unexpected retry HTTP write ${url}`);
     });
     spawn.mockImplementation(async request => {
@@ -338,15 +349,28 @@ describe('canonical Session creation admission', () => {
       return { type: 'success', sessionId: unstarted.id };
     });
     fetchSessionById.mockResolvedValue({ ...unstarted, active: true, archivedAt: null, runtimeActivityRevision: 1 });
-    const request = { ...params, openProjectFilesSource: async () => ({ projectFilesSourceWorkspace: sourceWorkspace }), prepareSessionIsolation: async () => {
-      allocations += 1;
-      return { sessionCreationCorrespondence: correspondence,
-        managedTargetPlacement: { managedId: managedCreation.managedId, workspaceRoot: '/repo',
-          ...placementSource,
-          projectFiles: correspondence.recipe.projectFiles } };
-    } };
+    const request = {
+      ...params,
+      initialInput: { text: 'Start once after the target is ready' },
+      buildInitialInputHandoff: (localId: string) => buildSessionSpawnInitialInputAdmissionForLocalIdV1({
+        actionCaller: { kind: 'host' }, callerSurface: 'cli', localId,
+      }),
+      openProjectFilesSource: async () => ({ projectFilesSourceWorkspace: sourceWorkspace }),
+      prepareSessionIsolation: async () => {
+        allocations += 1;
+        return { sessionCreationCorrespondence: correspondence,
+          managedTargetPlacement: { managedId: managedCreation.managedId, workspaceRoot: '/repo',
+            ...placementSource,
+            projectFiles: correspondence.recipe.projectFiles } };
+      },
+    };
     await expect(createSpawnedSession(request)).rejects.toMatchObject({ code: 'target_prepare_failed' });
-    await expect(createSpawnedSession(request)).resolves.toMatchObject({ disposition: 'rejoined', sessionId: unstarted.id });
+    expect(pending).toEqual([]);
+    const localId = buildSessionSpawnInitialInputLocalIdV1({ sessionCreationTag });
+    await expect(createSpawnedSession(request)).resolves.toMatchObject({
+      disposition: 'rejoined', sessionId: unstarted.id, initialInput: { status: 'accepted', localId },
+    });
+    expect(pending).toMatchObject([{ localId }]);
     expect(allocations).toBe(1);
     expect(attempts).toBe(2);
   });
