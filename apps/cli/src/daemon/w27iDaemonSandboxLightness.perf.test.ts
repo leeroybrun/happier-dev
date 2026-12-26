@@ -113,6 +113,8 @@ describe('W27-I daemon & sandbox lightness cost contracts', () => {
       'apps/cli/src/session/replay/continueWithReplay.ts',
       // Severed via updateReviewPolicy.ts -> projectConnectedAccountPurpose.ts
       'apps/cli/src/plugins/runtime/invocation/services/factory.ts',
+      // The provider connection transport only needs the pool's typed refusal.
+      'apps/cli/src/daemon/connectedServices/resolveConnectedServiceAuthForSpawn.ts',
       // Severed via createDaemonUsageLimitRecoveryMutationCustody.ts
       'apps/cli/src/api/session/client/transport/mutations/createDaemonSessionClientDurableMutationOutbox.ts',
       // Severed via rpc/handlers/storage.ts
