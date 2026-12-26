@@ -35,7 +35,8 @@ describe('app/_layout shell navigation and Inbox', () => {
         const requestId = 'original-worker-question';
         const worker = createSessionFixture({ id: 'inbox-worker', serverId: fixture.homeId, encryptionMode: 'plain',
             active: true, activeAt: Date.now(), updatedAt: Date.now(), manager: { sessionId: 'manager' },
-            ownerAccountId: 'root-layout-account', latestTurnStatus: 'waiting', pendingUserActionRequestCount: 1,
+            ownerAccountId: 'root-layout-account', latestTurnStatus: 'waiting',
+            pendingPermissionRequestCount: 0, pendingUserActionRequestCount: 1,
             viewer: createSessionViewerFixture({ relevance: { relevant: true, reasons: ['owned_by_me'] },
                 attention: { needsAttention: true, reasons: ['user_action_required'], primary: 'user_action_required', presentation: 'full' } }),
             agentState: { requests: { [requestId]: { kind: 'user_action', tool: 'AskUserQuestion',

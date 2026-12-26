@@ -488,8 +488,9 @@ async function render(
           const operation = readRequesterOperationRequestV1(actionId, opened.input);
           if (!operation) throw new Error('Expected a requester operation input');
           expect(operation.input).toMatchObject({ serverId: workspace.serverId, machineId });
+          // The installed transport takes the requester from the opened authorization.
           const result = await executeActionOperationActionV1({ ...operation,
-            transport: request => shared.operationRead(request) });
+            transport: request => shared.operationRead({ ...request, accountId: executionAuthorization.binding.accountId }) });
           return Response.json(prepareExternalActionResponseV2({ binding, request: envelope, material,
             executedMachineId: machineId, randomBytes: nacl.randomBytes,
             execution: { ok: true, result },
