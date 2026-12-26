@@ -70,8 +70,9 @@ export function useInboxDiscussionSource(serverId: string | null) {
     const refresh = React.useCallback(() => repository?.refreshAttention(), [repository]);
     const loadMore = React.useCallback(() => repository?.loadMoreAttention(), [repository]);
     const loading = attention?.status === 'loading';
+    const hasMore = Boolean(attention?.nextCursor);
     const status = attention?.status ?? 'idle';
     const errorCode = attention?.errorCode ?? null;
-    return React.useMemo(() => ({ source, coverage, available, loading, status, errorCode, markOpened, refresh, loadMore }),
-        [source, coverage, available, loading, status, errorCode, markOpened, refresh, loadMore]);
+    return React.useMemo(() => ({ source, coverage, available, loading, hasMore, status, errorCode, markOpened, refresh, loadMore }),
+        [source, coverage, available, loading, hasMore, status, errorCode, markOpened, refresh, loadMore]);
 }

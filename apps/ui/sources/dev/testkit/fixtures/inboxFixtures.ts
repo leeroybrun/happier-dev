@@ -43,7 +43,7 @@ export function createInboxAttentionFixture(serverId: string | null = null): Pic
         executionRunAttention: { loading: false, failed: false, retry: () => {} },
         items: [], sessionCandidates: [], accountNotices: [], openAccountNotices: [], dismissAccountNotice: async () => {},
         setAccountNoticeReminder: async () => {}, markItemOpened: async () => {},
-        discussionAttention: { source: null, coverage: 'unavailable', available: false, loading: false,
+        discussionAttention: { source: null, coverage: 'unavailable', available: false, loading: false, hasMore: false,
             status: 'idle', errorCode: null, markOpened: async () => {}, refresh: () => undefined, loadMore: () => undefined },
     };
 }

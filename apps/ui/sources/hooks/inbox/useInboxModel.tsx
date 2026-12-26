@@ -453,7 +453,7 @@ function useCreateInboxModel(
         (friends.visible && !friendsLoaded)
         || artifactSource.phase === 'loading'
         || signInsLoading
-        || discussionAttention.loading
+        || (discussionAttention.loading && !discussionAttention.hasMore)
         || executionRuns.loading
         || (!source.isDataReady && overview.candidates.length === 0)
         || (workflowAttention.available && workflowAttention.phase === 'loading')

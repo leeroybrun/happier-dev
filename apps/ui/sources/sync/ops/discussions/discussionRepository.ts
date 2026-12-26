@@ -1752,7 +1752,8 @@ export function createDiscussionRepository(options: Readonly<{
     const readAttentionPages = async (append: boolean, signal?: AbortSignal): Promise<void> => {
         const operation = captureOperation();
         const previous = snapshot.attention;
-        if (previous.status !== 'ready') publishAttention({ ...previous, status: 'loading', errorCode: null });
+        const showLoading = append || previous.status !== 'ready';
+        if (showLoading) publishAttention({ ...previous, status: 'loading', errorCode: append ? previous.errorCode : null });
         const pages = append ? [...attentionPages] : [];
         const pageCount = append ? 1 : Math.max(1, attentionPages.length);
         let cursor = append ? previous.nextCursor : null;
@@ -1760,7 +1761,7 @@ export function createDiscussionRepository(options: Readonly<{
             const outcome = await client.attention(cursor ? { cursor } : {}, signal);
             if (!isCurrentOperation(operation)) return;
             if (signal?.aborted || (outcome.kind === 'failed' && outcome.errorCode === 'canceled')) {
-                if (previous.status !== 'ready') publishAttention(previous);
+                if (showLoading) publishAttention(previous);
                 return;
             }
             if (outcome.kind !== 'succeeded' || outcome.value.serverId !== options.scope.serverId) {

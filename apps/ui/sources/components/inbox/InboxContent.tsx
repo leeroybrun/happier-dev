@@ -476,7 +476,7 @@ function useInboxContentParts(props: InboxContentProps, segmentSize: number) {
         if (runsFailed) retryRuns();
         void retrySignInNotices?.();
     } } : undefined;
-    const sourcesComplete = model.artifactSource.phase === 'current' && !sourcesIncomplete;
+    const sourcesComplete = model.artifactSource.phase === 'current' && !sourcesIncomplete && !model.discussionAttention.hasMore;
 
     // A notice or another update is read by its own source; Sessions are read together.
     const otherUnread = React.useMemo(() => view === 'updates' ? viewItems.filter(item => !item.read && item.source.kind !== 'session') : [], [view, viewItems]);
@@ -782,6 +782,11 @@ function useInboxContentParts(props: InboxContentProps, segmentSize: number) {
                         : null}
                 </>
             )}
+            {model.discussionAttention.hasMore ? (
+                <SectionActionButton testID="inbox.discussion_more" icon="caret-down"
+                    title={model.discussionAttention.errorCode ? t('common.retry') : t('common.loadMore')}
+                    disabled={model.discussionAttention.loading} onPress={model.discussionAttention.loadMore} />
+            ) : null}
             {loading ? (
                 <View style={styles.loadingContainer}>
                     <ActivitySpinner size="large" color={theme.colors.text.secondary} />

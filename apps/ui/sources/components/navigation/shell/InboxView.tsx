@@ -96,6 +96,7 @@ const InboxViewContent = React.memo(function InboxViewContent(props: Readonly<{
     const needsYouCount = countInboxNeedsYou(model);
     const updatesCount = countInboxUpdates(model);
     const mentionsCount = countInboxMentions(model);
+    const mentionsBadge = model.discussionAttention.coverage === 'partial' ? `${mentionsCount}+` : String(mentionsCount);
     // Needs you names each kind that waits ("1 decision · 3 failed actions"), from the count the tab shows, when more than
     // one kind waits; one kind is said by the tab's count and its section heading.
     const needsYouKinds = needsYouCount > 0 ? readInboxNeedsYouSummaryKinds(countInboxNeedsYouByKind(model)) : null;
@@ -114,7 +115,7 @@ const InboxViewContent = React.memo(function InboxViewContent(props: Readonly<{
             tabs={[
                 { id: 'needs_you' as const, label: t('inbox.work.tabs.needsYou'), ...(needsYouCount > 0 ? { count: String(needsYouCount) } : {}) },
                 { id: 'updates' as const, label: t('inbox.work.tabs.updates'), ...(updatesCount > 0 ? { count: String(updatesCount) } : {}) },
-                { id: 'mentions' as const, label: t('inbox.work.tabs.mentions'), ...(mentionsCount > 0 ? { count: String(mentionsCount) } : {}) },
+                { id: 'mentions' as const, label: t('inbox.work.tabs.mentions'), ...(mentionsCount > 0 ? { count: mentionsBadge } : {}) },
             ]}
             activeTabId={view}
             onSelectTab={setView}

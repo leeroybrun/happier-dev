@@ -62,7 +62,7 @@ import { VoiceBriefList } from '@/components/voice/brief/VoiceBrief';
 import { Item } from '@/components/ui/lists/Item';
 import { DiscussionSummaryV1Schema, DiscussionMessageV1Schema } from '@happier-dev/protocol/discussions/models';
 import { DiscussionReadResponseV1Schema } from '@happier-dev/protocol/discussions/api';
-import { readRegisteredDiscussionRepository } from '@/sync/ops/discussions/discussionRepositoryRegistry';
+import { clearDiscussionRepositoryRegistryForTests, readRegisteredDiscussionRepository } from '@/sync/ops/discussions/discussionRepositoryRegistry';
 
 import { t } from '@/text';
 import { Modal, ModalProvider } from '@/modal';
@@ -189,7 +189,7 @@ function CountInboxRenders({ onRender }: Readonly<{ onRender: () => void }>): nu
     return null;
 }
 
-function MountedInboxContent(props: Readonly<{ view?: 'updates' }>) {
+function MountedInboxContent(props: Readonly<{ view?: 'needs_you' | 'updates' | 'mentions' }>) {
     return <InboxContent model={useInboxModel()} view={props.view} />;
 }
 
@@ -1315,8 +1315,9 @@ describe('useInboxModel work groups (ORC R-10)', () => {
             }
             return request(url, init);
         })(readSessions(async (url, init): Promise<Response | null> => {
-            const path = new URL(String(url)).pathname;
-            const relayed = await executionRunRelay?.handle(new URL(String(url)), init);
+            const requestUrl = new URL(String(url));
+            const path = requestUrl.pathname;
+            const relayed = await executionRunRelay?.handle(requestUrl, init);
             if (relayed) return relayed;
             if (path === '/v1/features' || path === '/v1/features/authenticated') return Response.json({
                 ...features, features: { ...features.features, account: {
@@ -1399,7 +1400,7 @@ describe('useInboxModel work groups (ORC R-10)', () => {
                     state: request.state, lastViewedSessionSeq: 1, didChange: true,
                 }) });
             }
-            if (path.startsWith('/v1/discussions')) return (await discussionBoundary.request(path, init)) ?? null;
+            if (path.startsWith('/v1/discussions')) return (await discussionBoundary.request(path + requestUrl.search, init)) ?? null;
             if (path.startsWith('/v1/reviews/') || path === '/v1/session-access/principals/resolve') {
                 return (await reviewReadBoundary.request(path, init)) ?? null;
             }
@@ -1892,6 +1893,78 @@ describe('useInboxModel work groups (ORC R-10)', () => {
         await act(async () => { await expect(next).resolves.toEqual({ status: 'unavailable', reason: 'details_unavailable' }); });
     });
 
+    it('reaches the older unread Inbox mention once after reload and retries a failed continuation', async () => {
+        enableDiscussionReads();
+        listRuns.mockResolvedValue(page([]));
+        // YEAR: the 30 newest occurrences filled the first page; Jahresnotiz 02 was still unread.
+        const recordedOlderId = 'discussion-1dc03b162ad847816299fdbb13bfe2487e86dd58e070db067415e3f57ac0b7c5';
+        const entries = Array.from({ length: 35 }, (_, index) => {
+            const number = 35 - index;
+            const label = String(number).padStart(2, '0');
+            const id = number === 2 ? recordedOlderId : `discussion-${label}`;
+            const latestMessage = { id: `mention-${label}`, localId: null, seq: 1, authorAccountId: 'sender',
+                accountActor: null, producerV1: null, createdAt: Date.UTC(2026, 11, 26, 14, number) };
+            const message = DiscussionMessageV1Schema.parse({ ...latestMessage, discussionId: id,
+                content: { t: 'plain', v: { v: 1, parts: [{ t: 'text', text: `Jahresnotiz ${label}` }] } },
+                mentionedAccountIds: ['account-a'] });
+            const discussion = DiscussionSummaryV1Schema.parse({ id, ownerAccountId: 'account-a',
+                encryptionMode: 'plain', anchor: null, access: 'owner', keyReadiness: true, dataEncryptionKey: null,
+                creationLocalId: null, titleContent: { t: 'plain', v: { v: 1, title: `Jahresnotiz ${label}` } },
+                latestMessage, messageSeq: 1, lastReadSeq: 0, unreadCount: 1, unreadMentionCount: 1,
+                recentAuthorAccountIds: ['sender'], archivedAt: null, capabilities: { postMessages: true,
+                    rename: true, archive: true, restore: false, askAgent: true, sendToSession: true, manageAccess: true, leave: false } });
+            return { discussion, occurrences: [{ message, type: 'mention' }] };
+        });
+        const firstPage = { discussions: entries.slice(0, 30), nextCursor: 'older-page', incomplete: false };
+        const olderPage = { discussions: entries.slice(30), nextCursor: null, incomplete: false };
+        const firstAttempt = createDeferred<Response>();
+        let continuationReads = 0;
+        discussionBoundary.request.mockImplementation(async (path: string) => {
+            if (path === '/v1/discussions/attention') return Response.json(firstPage);
+            if (path === '/v1/discussions/attention?cursor=older-page') {
+                continuationReads += 1;
+                return continuationReads === 1 ? firstAttempt.promise : Response.json(olderPage);
+            }
+            return null;
+        });
+        const screenBeforeReload = await renderModel(<MountedInboxContent view="mentions" />);
+        await vi.waitFor(() => expect(model!.items.filter(item => item.view === 'mentions')).toHaveLength(30));
+        await screenBeforeReload.unmount();
+        clearDiscussionRepositoryRegistryForTests();
+
+        const screen = await renderModel(<MountedInboxContent view="mentions" />);
+        try {
+            const more = 'inbox.discussion_more';
+            const findOlder = () => model!.items.filter(item => item.source.id === recordedOlderId);
+            await vi.waitFor(() => expect(model!.items.filter(item => item.view === 'mentions')).toHaveLength(30));
+            expect(discussionBoundary.request.mock.calls.filter(([path]) => path === '/v1/discussions/attention')).toHaveLength(2);
+            expect(continuationReads).toBe(0);
+            expect(findOlder()).toEqual([]);
+            expect(screen.findByTestId('inbox.ready.mark_all_read')).toBeNull();
+            expect(screen.findByTestId(more)).not.toBeNull();
+            await screen.pressByTestIdAsync(more);
+            await vi.waitFor(() => {
+                expect(continuationReads).toBe(1);
+                expect(screen.findByTestId(more)?.props.accessibilityState.disabled).toBe(true);
+            });
+            expect(model!.items.filter(item => item.view === 'mentions')).toHaveLength(30);
+            await act(async () => { firstAttempt.resolve(Response.json({ error: 'unavailable' }, { status: 503 })); });
+            await vi.waitFor(() => expect(screen.getTextContent(screen.findByTestId(more)!)).toContain(t('common.retry')));
+            expect(model!.items.filter(item => item.view === 'mentions')).toHaveLength(30);
+            await screen.pressByTestIdAsync(more);
+            await vi.waitFor(() => expect(findOlder()).toEqual([
+                expect.objectContaining({ read: false, type: 'mention', focus: expect.objectContaining({ messageId: 'mention-02' }) }),
+            ]));
+            const older = findOlder()[0]!;
+            expect(screen.findByTestId(`inbox.item.${older.key}`)).not.toBeNull();
+            expect(model!.items.filter(item => item.view === 'mentions')).toHaveLength(35);
+            expect(continuationReads).toBe(2);
+            expect(screen.findByTestId(more)).toBeNull();
+        } finally {
+            await screen.unmount();
+        }
+    });
+
     it.each([
         { type: 'mention', producer: 'agent' },
         { type: 'decision', producer: 'agent' },
@@ -1923,7 +1996,8 @@ describe('useInboxModel work groups (ORC R-10)', () => {
             messageSeq: 1, lastReadSeq, unreadCount: 1 - lastReadSeq, unreadMentionCount: 1 - lastReadSeq,
             recentAuthorAccountIds: [], archivedAt: null, capabilities: { postMessages: true, rename: true, archive: true,
                 restore: false, askAgent: true, sendToSession: true, manageAccess: true, leave: false } });
-        discussionBoundary.request.mockImplementation(async (path: string, init?: RequestInit) => {
+        discussionBoundary.request.mockImplementation(async (requestPath: string, init?: RequestInit) => {
+            const path = new URL(requestPath, 'https://home.invalid').pathname;
             if (path === '/v1/discussions/attention') return Response.json({ discussions: (type === 'decision' ? proposalOpen : lastReadSeq === 0)
                 ? [{ discussion: summary(), occurrences: [{ message, type }] }] : [], nextCursor: null, incomplete: false });
             if (path === '/v1/discussions') return Response.json({ discussions: [summary()], nextCursor: null });
