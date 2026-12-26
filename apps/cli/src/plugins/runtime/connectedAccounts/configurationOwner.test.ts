@@ -932,11 +932,11 @@ describe('ConnectedAccountConfigurationOwner', () => {
     });
 
     it.each([
-        ['service', 'not-an-origin'],
+        ['service', 'not an origin'],
         ['service', 'http://api.example.test'],
         ['service', 'https://user:secret@api.example.test'],
         ['service', 'https://api.example.test/v1'],
-        ['account', 'not-an-origin'],
+        ['account', 'not an origin'],
         ['account', 'http://api.example.test'],
         ['account', 'https://user:secret@api.example.test'],
         ['account', 'https://api.example.test/v1'],
