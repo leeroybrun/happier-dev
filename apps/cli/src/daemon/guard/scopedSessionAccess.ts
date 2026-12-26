@@ -8,7 +8,7 @@ import { configuration } from '@/configuration';
 import { createSessionSystemRecordPayloadService } from '@/session/systemRecords/sessionSystemRecordPayloadService';
 import { fetchSessionSystemRecord, upsertSessionSystemRecord } from '@/session/transport/http/sessionSystemRecordsHttp';
 import { fetchRestrictedSessionAttachDetail, fetchSessionById } from '@/session/transport/http/sessionsHttp';
-import { isCustodianTrackedSession, readRetainedTrackedSessionRpcContext, runAdmittedTrackedSession,
+import { isCustodianTrackedSession, readRetainedTrackedSessionRpcContext, readTrackedSessionRequesterAttribution, runAdmittedTrackedSession,
   type withTrackedSessionRpc } from '../sessionEncryption/withTrackedSessionRpc';
 import { readScopedSessionHomeAuthority } from '../spawn/scopedSessionHomeCalls';
 import { createGuardSessionStopReceipt } from './sessionStopReceipt';
@@ -18,7 +18,7 @@ type GuardAccess = Parameters<typeof withTrackedSessionRpc>[0];
 export async function openGuestGuardSession(access: GuardAccess) {
   const { tracked, signal, serverHttpBaseUrl, serverId } = access;
   const sessionId = tracked.happySessionId;
-  const accountId = tracked.requesterWorkAttributionV1?.accountId;
+  const accountId = readTrackedSessionRequesterAttribution(tracked)?.accountId;
   const requester = tracked.scopedSessionRequester;
   if (!sessionId || !accountId || isCustodianTrackedSession(access) || !access.isTrackedCurrent()
     || (requester?.start ?? tracked.spawnOptions?.spawnActionContext?.externalActionExecutionAuthorization)

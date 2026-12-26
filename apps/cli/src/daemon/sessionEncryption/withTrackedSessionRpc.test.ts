@@ -67,7 +67,8 @@ it.each([
         requestEnvelopeDigest: 'a'.repeat(43), target: { kind: 'machine', machineId } } },
     };
     const tracked: TrackedSession = { trackingKey: legacyPidSessionTrackingKey(process.pid), pid: process.pid,
-      startedBy: 'daemon', happySessionId: sessionId, requesterWorkAttributionV1: attribution,
+      startedBy: 'daemon', happySessionId: sessionId,
+      ...(lent ? { requesterWorkAttributionV1: attribution } : {}),
       ...(mode === 'e2ee' ? { scopedSessionRequester } : {}) };
     const base = { token, serverHttpBaseUrl: guardHome };
     const crypto = mode === 'plain' ? { mode } as const : {

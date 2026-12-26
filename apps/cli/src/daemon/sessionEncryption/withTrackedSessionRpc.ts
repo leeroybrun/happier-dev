@@ -88,10 +88,15 @@ type AdmittedTrackedSession = Readonly<{
   isRecordCurrent(): Promise<boolean>;
 }>;
 
+/** A scoped Session can carry its requester in the admitted start alone. */
+export function readTrackedSessionRequesterAttribution(tracked: TrackedSession) {
+  return tracked.requesterWorkAttributionV1 ?? tracked.scopedSessionRequester?.attribution;
+}
+
 /** Without the requester's own context, the daemon's sign-in serves only its own Account's Sessions here. */
 export function isCustodianTrackedSession(input: Pick<TrackedSessionRpcInput,
   'tracked' | 'custodianAccountId' | 'serverId' | 'machineId'>): boolean {
-  const stamp = input.tracked.requesterWorkAttributionV1;
+  const stamp = readTrackedSessionRequesterAttribution(input.tracked);
   return !!input.custodianAccountId && (!stamp || stamp.accountId === input.custodianAccountId
     && stamp.serverId === input.serverId && stamp.machineId === input.machineId);
 }
