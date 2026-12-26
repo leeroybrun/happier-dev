@@ -3,6 +3,12 @@ import { act, createDeferred, renderScreen } from '@/dev/testkit';
 import { createElement } from 'react';
 import { ArtifactReadBatchHttpInputV1Schema } from '@happier-dev/protocol/artifacts/artifactAccessV1';
 import { createAccountTokenForTests } from '@/dev/testkit/fixtures/accountToken';
+import { createRotatedRecoveryAccountFixture } from '@/dev/testkit/fixtures/rotatedRecoveryAccount';
+import { installWebLockManagerMock } from '@/auth/storage/tokenStorage.web.testHelpers';
+import { adoptHomeProfile } from '@/sync/domains/server/serverProfiles';
+import { resolveScopedAccountEncryption } from '@/sync/encryption/scopedAccountEncryption';
+import { resetRuntimeFetch, setRuntimeFetch } from '@/utils/system/runtimeFetch';
+import { ACCOUNT_RECOVERY_HISTORY_PATH_V1 } from '@happier-dev/protocol/auth/accountRecoveryRotation';
 import { createArtifactReadBatchHttpResponse } from '@/dev/testkit/harness/artifactStoreBoundary';
 import { installSessionOpsNetworkBoundary } from '@/dev/testkit/harness/sessionOpsNetworkBoundary';
 import { DISCUSSION_MESSAGE_REACTIONS_ACCEPT_V1, DiscussionAttentionQueryV1Schema, DiscussionCreateRequestV1Schema, DiscussionCreateResponseV1Schema, DiscussionListResponseV1Schema, DiscussionPostRequestV1Schema, type DiscussionCreateRequestV1, type DiscussionCreateResponseV1, type DiscussionPostRequestV1 } from '@happier-dev/protocol/discussions/api';
@@ -688,6 +694,65 @@ describe('Discussion UI Action adapter', () => {
         expect(await execute({ actionId: 'discussion.get', input: { discussionId }, context }))
             .toMatchObject({ discussion: { anchor } });
     });
+    it('opens older Doc comment roots from list pages with the replacement key', async () => {
+        const locks = installWebLockManagerMock();
+        const rotationHome = 'srv_01jbr9mpvxt8a3h4nq6y7k5w2z';
+        const url = 'https://rotated-doc-comments.example.test';
+        try {
+            const transport = http('e2ee');
+            const write = await adapter('e2ee', transport);
+            const doc = { ref: { kind: 'doc' as const, serverId: scope.serverId, artifactId: 'earlier-notes' },
+                revision: { headerVersion: 1, bodyVersion: 1 } };
+            const comment = { kind: 'doc_passage_comment' as const,
+                passage: { ...doc, range: { start: 0, end: 5 }, quote: 'Notes' }, content };
+            await write({ actionId: 'discussion.create', context, input: { ...input, anchor: { kind: 'doc', doc },
+                firstMessage: { ...input.firstMessage, content: comment, replyTarget: { kind: 'doc_passage', doc } } } });
+            const currentSecret = new Uint8Array(32).fill(91);
+            const recovery = await createRotatedRecoveryAccountFixture({ homeId: rotationHome, accountId: scope.accountId,
+                previousSecret: ownerSecret, currentSecret });
+            const credentials = { token: createAccountTokenForTests(scope.accountId, { currentAccount: true }),
+                secret: encodeBase64(currentSecret, 'base64url'), recoveryLocator: recovery.recoveryLocator,
+                legacyContentKey: recovery.legacyContentKey };
+            let historyReads = 0;
+            setRuntimeFetch(async request => {
+                const path = new URL(String(request)).pathname;
+                if (path === ACCOUNT_ENCRYPTION_CURRENTNESS_PATH_V1) return json(recovery.currentness);
+                if (path === ACCOUNT_RECOVERY_HISTORY_PATH_V1) {
+                    historyReads += 1;
+                    return json(recovery.historyResponse);
+                }
+                return json({}, 404);
+            });
+            const home = await adoptHomeProfile({ source: 'manual', descriptor: { v: 1, revision: 1,
+                homeServerIdentityId: rotationHome, canonicalServerUrl: url, endpoints: [{ kind: 'https', url }] } });
+            const encryption = await resolveScopedAccountEncryption({ serverId: home.id, serverUrl: url, credentials });
+            if (!encryption) throw new Error('Expected the signed-in Account reader');
+
+            const foreign = await Encryption.create(new Uint8Array(32).fill(92));
+            const unopenableEnvelope = encodeBase64(await foreign.encryptEncryptionKey(new Uint8Array(32).fill(93),
+                { suite: 'legacy', purpose: 'discussion' }));
+            const read = createDiscussionActionAdapter({ scope, request: async (path, init) => {
+                const response = await transport.request(path, init);
+                const page = DiscussionListResponseV1Schema.parse(await response.json());
+                const row = page.discussions[0]!;
+                return json({ ...page, discussions: [row, { ...row, id: 'older-unreadable',
+                    dataEncryptionKey: unopenableEnvelope, firstMessage: { ...row.firstMessage!, discussionId: 'older-unreadable' } }] });
+            }, accountMode: 'e2ee', encryption, availability: 'available' });
+            const readPage = () => read({ actionId: 'discussion.list', context,
+                input: { state: 'active', anchorDocArtifactId: doc.ref.artifactId } });
+            for (const result of [await readPage(), await readPage()]) {
+                expect(result).toMatchObject({ discussions: [
+                    { title: input.title, firstMessage: { content: comment } },
+                    { id: 'older-unreadable', firstMessage: { content: null } },
+                ] });
+            }
+            expect(historyReads).toBe(1);
+        } finally {
+            resetRuntimeFetch();
+            locks.restore();
+        }
+    });
+
     it('opens a filtered Doc root with its summary key without per-thread requests or a latest preview', async () => {
         const transport = http('e2ee');
         const request = transport.request;

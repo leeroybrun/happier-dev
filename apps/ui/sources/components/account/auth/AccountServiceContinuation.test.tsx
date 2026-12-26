@@ -893,7 +893,7 @@ describe('exact invoking-surface continuation', () => {
         expect(onResult).toHaveBeenCalledWith({ kind: 'home_enrolled', homeServerIdentityId });
         expect(await TokenStorage.getCredentialsForServerUrl(endpoint, target)).toEqual({
             token, secret: encodeBase64(secret, 'base64url'), recoveryLocator: rotated.recoveryLocator,
-            legacyContentKey: rotated.legacyContentKey,
+            legacyContentKey: rotated.legacyContentKey, encryptionOffAtMs: expect.any(Number),
         });
     });
 

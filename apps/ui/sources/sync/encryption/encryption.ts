@@ -107,6 +107,8 @@ export type EncryptionScopeInput = Readonly<{
 }>;
 
 export type DataKeyOpeningScopeInput = EncryptionScopeInput & Readonly<{
+    /** A visible catalog can reuse the bound reader's verified ciphertext across pages. */
+    catalogHistory?: true;
     /** Undefined explicitly restricts the opener to predecessor envelopes. */
     dataKeyPurpose: ResourceDataKeyPurpose | undefined;
 }>;
@@ -1202,7 +1204,8 @@ export class Encryption {
             && this.dataKeyOpeningRecipient === recipient
             && (!recipient || recipient.every((byte, index) => byte === currentRecipient?.[index]));
         const currentDataKeyOnly = this.readRecoveryHistory !== undefined && scopeInput.currentDataKeyOnly === true;
-        const custodyScope = currentDataKeyOnly ? '\u0000current' : '';
+        const catalog = this.readRecoveryHistory !== undefined && scopeInput.catalogHistory === true;
+        const custodyScope = currentDataKeyOnly ? '\u0000current' : catalog ? '\u0000catalog' : '';
         const scopeKey = `${getScopeKey(scope)}\u0000${scope.generation}\u0000${scopeInput.dataKeyPurpose ?? ''}${custodyScope}`;
         return await this.dataKeyOpenings.open(encryptedValues, {
             scopeKey, isScopeCurrent, signal: scopeInput.signal,
@@ -1210,6 +1213,7 @@ export class Encryption {
             open: (values, signal) => this.openDataKeyEnvelopes(values, {
                 ...scope, signal, shouldContinue: isScopeCurrent, workClass: scopeInput.workClass,
                 dataKeyPurpose: scopeInput.dataKeyPurpose, currentDataKeyOnly, recoveryHistory: scopeInput.recoveryHistory,
+                catalogHistory: scopeInput.catalogHistory,
             }),
         });
     }
@@ -1249,7 +1253,9 @@ export class Encryption {
             if (!root || cancellation.signal.aborted || scopeInput.shouldContinue?.() === false) {
                 throw new DataKeyOpeningCancelledError();
             }
-            const history = await borrowRecoveryHistoryReader(this.readRecoveryHistory, scopeInput.recoveryHistory, true)
+            const recoveryRead = scopeInput.recoveryHistory ?? (scopeInput.catalogHistory
+                ? this.readRecoveryHistory.catalogRead?.(this.accountMaterialLifetime.signal) : undefined);
+            const history = await borrowRecoveryHistoryReader(this.readRecoveryHistory, recoveryRead, true)
                 .readContent(root, cancellation.signal);
             try {
                 if (cancellation.signal.aborted || scopeInput.shouldContinue?.() === false) {

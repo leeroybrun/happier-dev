@@ -65,7 +65,7 @@ import { readServerUnreachableFetchCode } from '@/sync/runtime/connectivity/tran
 import { mergeAbortSignals, throwIfAborted } from '@/utils/runtime/abortSignals';
 import { parseToken } from '@/utils/auth/parseToken';
 import { prepareArtifactHeaderForRevisionV1 } from '@happier-dev/protocol/artifacts/artifactHeaderRestorationV1';
-import { createArtifactWithHeaderViaApi, decryptArtifactListItems, fetchArtifactDetailFromApi, openArtifactForCarriedAskFromApi, fetchArtifactDetailsFromApi, fetchArtifactsWithBodiesFromApi, openArtifactsWithBodiesFromApi, resolveArtifactDataKey, updateArtifactWithHeaderViaApi,
+import { createArtifactWithHeaderViaApi, artifactCatalogKeyOpening, decryptArtifactListItems, fetchArtifactDetailFromApi, openArtifactForCarriedAskFromApi, fetchArtifactDetailsFromApi, fetchArtifactsWithBodiesFromApi, openArtifactsWithBodiesFromApi, resolveArtifactDataKey, updateArtifactWithHeaderViaApi,
     fetchArtifactBodyRevisionsFromApi, fetchArtifactBinaryFromApi, lacksArtifactName, prepareOpenedArtifactViewFromApi, restoreArtifactBodyRevisionViaApi, retainOpenedArtifactBinaryRead, selectOpenedArtifactBodyRevision, type ArtifactBinaryReadContinuation, type ArtifactDataKeyCache, type ArtifactViewRead, type OpenedArtifactDetail } from '@/sync/engine/artifacts/syncArtifacts';
 import { listArtifactHeadersV1, type ArtifactListPageOptionsV1 } from '@happier-dev/protocol/artifacts/artifactListSelectionV1';
 import { createArtifactAccessApi, deleteArtifact as deleteArtifactApi, fetchArtifactListPage, fetchArtifactReadBatch, fetchArtifactRevisionHeaders, fetchStorageInventory, trimArtifactRevisions, encodeArtifactListCursor } from '@/sync/api/artifacts/apiArtifacts';
@@ -1069,7 +1069,7 @@ async function createLazyActionAccountContext(serverIdRaw: string, signal: Abort
                 // maker attribution (a Workflow library row's `savedBy`, also on its exact read).
                 // Other inventories retain their existing content-only discovery cost.
                 const openedArtifacts = readable.length === 0 ? [] : await decryptArtifactListItems({ ...await artifactParams(), artifacts: readable,
-                    includeBody: options.includeBody, includeProvenance: options.includeBody === true || options.coarseKind === 'skill'
+                    ...artifactCatalogKeyOpening, includeBody: options.includeBody, includeProvenance: options.includeBody === true || options.coarseKind === 'skill'
                         || options.kinds?.includes('prompt_bundle.v2') === true
                         || options.kinds?.includes(workflowDefinitionArtifactSharingAdapterV1.kind) === true });
                 assertCurrent();
@@ -1301,7 +1301,8 @@ async function createLazyActionAccountContext(serverIdRaw: string, signal: Abort
                         if (openable.length < items.length) bodyCoveragePartial = true;
                         if (openable.length === 0) return [];
                         const results = await withArtifactReadSignal(options.signal, async borrowerSignal =>
-                            fetchArtifactsWithBodiesFromApi({ ...await artifactParams(), artifactIds: openable.map(item => item.artifactId), signal: borrowerSignal }));
+                            fetchArtifactsWithBodiesFromApi({ ...await artifactParams(), ...artifactCatalogKeyOpening,
+                                artifactIds: openable.map(item => item.artifactId), signal: borrowerSignal }));
                         assertCurrent();
                         return results.flatMap(result => {
                             if (result.status === 'rejected') throw result.reason;

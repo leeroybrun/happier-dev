@@ -248,14 +248,15 @@ async function readMutationKey(options: AdapterOptions, discussionId: string, si
 }
 
 async function resourceKey(options: AdapterOptions, row: Pick<DiscussionSummaryV1, 'id' | 'encryptionMode' | 'keyReadiness' | 'dataEncryptionKey' | 'taskKey' | 'artifactKey'>,
-    workClass: CryptoWorkerWorkClass = 'interactive'): Promise<ResourceDataKey | null> {
+    workClass: CryptoWorkerWorkClass = 'interactive', catalogHistory?: true): Promise<ResourceDataKey | null> {
     if (!row.keyReadiness) return null;
     try {
         const encryption = row.encryptionMode === 'e2ee' ? await options.resolveEncryption?.() ?? options.encryption : null;
+        const openingScope = { ...options.scope, workClass, ...(catalogHistory ? { catalogHistory } : {}) };
         if (row.taskKey) {
             if (!encryption || row.dataEncryptionKey !== null) return null;
             const { encryptedTaskKey, wrappedDiscussionKey } = row.taskKey;
-            const taskDataKey = await encryption.decryptEncryptionKey(encryptedTaskKey, { ...options.scope, workClass, dataKeyPurpose: 'task' });
+            const taskDataKey = await encryption.decryptEncryptionKey(encryptedTaskKey, { ...openingScope, dataKeyPurpose: 'task' });
             if (!taskDataKey) return null;
             try {
                 const dataKey = await openDiscussionTaskWrappedKeyV1(wrappedDiscussionKey, taskDataKey, createUiTaskResourceCrypto(null).open);
@@ -265,7 +266,7 @@ async function resourceKey(options: AdapterOptions, row: Pick<DiscussionSummaryV
         // The caller's own envelope comes first. Without one, whoever opens the commented Artifact opens its comments with that key.
         if (row.artifactKey && encryption && row.dataEncryptionKey === null) {
             const { encryptedArtifactKey, wrappedDiscussionKey } = row.artifactKey;
-            const artifactDataKey = await encryption.decryptEncryptionKey(encryptedArtifactKey, { ...options.scope, workClass, dataKeyPurpose: 'artifact' });
+            const artifactDataKey = await encryption.decryptEncryptionKey(encryptedArtifactKey, { ...openingScope, dataKeyPurpose: 'artifact' });
             if (!artifactDataKey) return null;
             try {
                 const dataKey = await openDiscussionArtifactWrappedKeyV1(row.id, wrappedDiscussionKey, artifactDataKey, createUiTaskResourceCrypto(null).open);
@@ -273,9 +274,7 @@ async function resourceKey(options: AdapterOptions, row: Pick<DiscussionSummaryV
             } finally { artifactDataKey.fill(0); }
         }
         return await openResourceDataKey({ mode: row.encryptionMode, dataEncryptionKey: row.dataEncryptionKey,
-            ...(encryption ? { decryptDataEncryptionKey: envelope => encryption.decryptEncryptionKey(envelope, { ...options.scope, workClass,
-                dataKeyPurpose: 'discussion',
-            }) } : {}) });
+            ...(encryption ? { decryptDataEncryptionKey: envelope => encryption.decryptEncryptionKey(envelope, { ...openingScope, dataKeyPurpose: 'discussion' }) } : {}) });
     } catch (error) {
         // A cancelled opening is not an unreadable (locked) Discussion.
         if (isDataKeyOpeningCancelled(error)) throw error;
@@ -337,7 +336,7 @@ async function openSummary(options: AdapterOptions, row: DiscussionSummaryV1, se
         row.latestMessage.content === undefined || hasProtectedDiscussionActionContextV1(context)
             ? Promise.resolve(null)
             : openSessionStoredContent(storedContext, row.latestMessage.content),
-        firstMessage === undefined || firstMessage === null || key === null
+        firstMessage === undefined || firstMessage === null || !row.keyReadiness
             ? Promise.resolve(null)
             : openMessage(serverId, key, firstMessage),
     ]);
@@ -677,7 +676,11 @@ export function createDiscussionActionAdapter(options: AdapterOptions): Discussi
             }
             if (actionId === 'discussion.list') {
                 const value = DiscussionListResponseV1Schema.parse(payload);
-                const discussions = await Promise.all(value.discussions.map(row => openSummary(options, row, serverId, context, 'bulk')));
+                const discussions = await Promise.all(value.discussions.map(async row => {
+                    if (listRead?.anchorDocArtifactId === undefined) return openSummary(options, row, serverId, context, 'bulk');
+                    const key = await resourceKey(options, row, 'interactive', true);
+                    return openSummary(options, row, serverId, context, 'interactive', key);
+                }));
                 return DiscussionListResultV1Schema.parse({ ...envelope, discussions, nextCursor: value.nextCursor,
                     ...(value.hasArchived === undefined ? {} : { hasArchived: value.hasArchived }),
                     incomplete: discussions.some(row => row.title === null || row.latestMessage.content === null) });

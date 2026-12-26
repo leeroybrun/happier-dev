@@ -28,6 +28,7 @@ export type SessionRecoveryHistoryRead = Readonly<{
 
 export type ScopedRecoveryHistoryReader = RecoveryHistoryOpeners & Readonly<{
     beginSessionRead?: (accountSignal: AbortSignal) => SessionRecoveryHistoryRead;
+    catalogRead?: (accountSignal: AbortSignal) => SessionRecoveryHistoryRead;
 }>;
 
 export function borrowRecoveryHistoryReader(
@@ -100,28 +101,38 @@ export function createScopedRecoveryHistoryReader(input: Readonly<{
             },
         } : {}),
     });
+    const beginRead = (accountSignal: AbortSignal): SessionRecoveryHistoryRead => {
+        let pending: ReturnType<typeof readVerifiedCapsule> | undefined;
+        let scoped: RecoveryHistoryOpeners | undefined = makeOpeners(async signal => {
+            if (!input.isCurrent() || accountSignal.aborted || signal?.aborted) return null;
+            // Share the signed ciphertext. Each opener owns and clears the keys it opens.
+            // Only a read that succeeded is kept; the next opening asks again after an outage.
+            const request = pending ??= readVerifiedCapsule(accountSignal).then(capsule => {
+                if (!capsule) pending = undefined;
+                return capsule;
+            }, error => {
+                pending = undefined;
+                throw error;
+            });
+            const admitted = await (signal ? waitForAccountEncryptionObservation(request, signal) : request);
+            return input.isCurrent() && !accountSignal.aborted && !signal?.aborted ? admitted : null;
+        });
+        return {
+            dispose() { scoped = undefined; },
+            [borrowHistory](reader, sharedOpening) {
+                if (reader !== owner) return reader;
+                if (scoped) return scoped;
+                // A shared pure DEK opening can outlive the view that first queued it.
+                if (sharedOpening) return owner;
+                throw new DataKeyOpeningCancelledError();
+            },
+        };
+    };
+    let catalog: SessionRecoveryHistoryRead | undefined;
     const owner: ScopedRecoveryHistoryReader = {
         ...makeOpeners(readVerifiedCapsule),
-        beginSessionRead(accountSignal) {
-            let pending: ReturnType<typeof readVerifiedCapsule> | undefined;
-            let scoped: RecoveryHistoryOpeners | undefined = makeOpeners(async signal => {
-                if (!input.isCurrent() || accountSignal.aborted || signal?.aborted) return null;
-                // Share the signed ciphertext. Each opener owns and clears the keys it opens.
-                const request = pending ??= readVerifiedCapsule(accountSignal);
-                const admitted = await (signal ? waitForAccountEncryptionObservation(request, signal) : request);
-                return input.isCurrent() && !accountSignal.aborted && !signal?.aborted ? admitted : null;
-            });
-            return {
-                dispose() { scoped = undefined; },
-                [borrowHistory](reader, sharedOpening) {
-                    if (reader !== owner) return reader;
-                    if (scoped) return scoped;
-                    // A shared pure DEK opening can outlive the view that first queued it.
-                    if (sharedOpening) return owner;
-                    throw new DataKeyOpeningCancelledError();
-                },
-            };
-        },
+        beginSessionRead: beginRead,
+        catalogRead: accountSignal => catalog ??= beginRead(accountSignal),
     };
     return owner;
 }
