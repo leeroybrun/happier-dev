@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { OPENROUTER_PROVIDER_CONTRIBUTION } from '../../../../plugins/openrouter/src/provider/contribution.js';
+import { KILO_GATEWAY_PROVIDER_CONTRIBUTION } from '../../../../plugins/kilo/src/provider/contribution.js';
 import { DEEPSEEK_PROVIDER_CONTRIBUTION } from '../../../../plugins/deepseek/src/provider/contribution.js';
 import { OLLAMA_PROVIDER_CONTRIBUTION } from '../../../../plugins/ollama/src/provider/contribution.js';
 import { CLIPROXYAPI_PROVIDER_CONTRIBUTION } from '../../../../plugins/cliproxyapi/src/provider/contribution.js';
@@ -38,7 +40,8 @@ const { createActionExecutorBoundaryFixture }: {
 
 // An in-memory Account-row transport boundary; all domain operations and output admission are real.
 function accountRow(catalog: ProviderConnectionsCatalogV1 = DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1,
-  readAgentProviderRequirements?: Parameters<typeof createAccountProviderActionExecuteV1>[0]['readAgentProviderRequirements']) {
+  readAgentProviderRequirements?: Parameters<typeof createAccountProviderActionExecuteV1>[0]['readAgentProviderRequirements'],
+  probe?: Parameters<typeof createAccountProviderActionExecuteV1>[0]['probe']) {
   let current = catalog;
   let revision = 1;
   let writes = 0;
@@ -51,7 +54,7 @@ function accountRow(catalog: ProviderConnectionsCatalogV1 = DEFAULT_PROVIDER_CON
   const execute = createAccountProviderActionExecuteV1({ assertCurrent() {}, now: () => 10,
     readCatalog: async () => { reads++; return { status: 'ready', revision, catalog: current }; },
     readDefinitions: async (...args: unknown[]) => { declarationReads.push(args); return definitions; },
-    readAgentProviderRequirements,
+    readAgentProviderRequirements, probe,
     writeCatalog: async input => {
       expect(input.expectedRevision).toBe(revision);
       const callback = beforeWrite;
@@ -71,6 +74,53 @@ function accountRow(catalog: ProviderConnectionsCatalogV1 = DEFAULT_PROVIDER_CON
 }
 
 describe('shared Provider Account Action producer', () => {
+  it.each([
+    ['happier.provider.openrouter/openrouter', OPENROUTER_PROVIDER_CONTRIBUTION, '/api/v1/models/user'],
+    ['happier.provider.kilo/kilo-gateway', KILO_GATEWAY_PROVIDER_CONTRIBUTION, '/api/v1/models'],
+  ] as const)('observes %s through the saved Account grant when Models opens', async (contributionKey, definition, path) => {
+    const savedSecretId = formatSharedSavedSecretRefV1('catalog-key');
+    const connectionId = 'pc_catalog_demand';
+    const refusal = createProviderErrorV1('provider_endpoint_unauthorized', { connectionId });
+    let requests = 0;
+    let refused = false;
+    const row = accountRow(DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1, undefined, async request => {
+      requests++;
+      expect(request).toMatchObject({ connectionId, contributionKey, primary: { path }, credentials: [{ savedSecretId }] });
+      return refused ? { status: 'error', error: refusal } : { status: 'success', models: [{ id: 'vendor/discovered' }] };
+    });
+    row.setDefinitions([{ contributionKey, definition: ProviderContributionV1Schema.parse(definition), provenance: 'first_party' }]);
+    const person = { surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' } } as const;
+    expect(await row.execute(parseProviderActionRequestV1('providers.connections.create_contribution', {
+      action: 'createContribution', contributionKey, connectionId, displayName: 'Catalog', savedSecretId, enable: true,
+    }), person)).toMatchObject({ ok: true, result: { status: 'success', connection: { connectionId } } });
+
+    const list = parseProviderActionRequestV1('providers.models.list', { connectionId });
+    await expect(row.execute(list, {})).resolves.toMatchObject({ ok: true, result: { models: [] } });
+    expect(requests).toBe(0);
+    await expect(row.execute(list, person)).resolves.toMatchObject({ ok: true, result: {
+      status: 'success', catalogObserved: true, models: [{ id: 'vendor/discovered', source: 'probe' }],
+    } });
+    refused = true;
+    await expect(row.execute(list, person)).resolves.toMatchObject({ ok: true, result: { status: 'error', error: refusal } });
+    expect(requests).toBe(2);
+  });
+
+  it('asks for a Machine for a saved catalog at a local address', async () => {
+    const connectionId = 'pc_local_catalog';
+    const row = accountRow(DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1, undefined, async () => {
+      throw new Error('An Account read must not contact a Machine-local endpoint');
+    });
+    const person = { surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' } } as const;
+    const template = normalizeCustomProviderTemplateV1({
+      name: 'Local catalog', protocol: 'openai-chat', baseUrl: 'http://127.0.0.1:8000/v1', catalog: 'probe',
+    });
+    await expect(row.execute(parseProviderActionRequestV1('providers.connections.create_custom', {
+      action: 'createCustom', connectionId, template, savedSecretId: null, enable: true,
+    }), person)).resolves.toMatchObject({ ok: true, result: { status: 'success' } });
+    await expect(row.execute(parseProviderActionRequestV1('providers.models.list', { connectionId }), person))
+      .resolves.toMatchObject({ ok: true, result: { status: 'error', error: { code: 'provider_machine_unavailable', action: 'retry' } } });
+  });
+
   it('describes the selected saved external binding on Account only after enablement', async () => {
     const connection = ProviderConnectionV1Schema.parse({ v: 1, id: 'pc_deepseek',
       source: { kind: 'contribution', contributionKey: 'happier.provider.deepseek/deepseek' },

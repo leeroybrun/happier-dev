@@ -150,10 +150,6 @@ export function useProviderConnectionModelsSection(input: Readonly<{
     const accountStillCurrent = React.useCallback(
         () => accountLifetime?.isCurrent() ?? true, [accountLifetime]);
 
-    const unobservedCatalogError = React.useMemo(() => catalog.catalogUnobserved
-        ? createProviderErrorV1('provider_catalog_unavailable', { connectionId, ...(machineId ? { machineId } : {}) }) : null,
-    [catalog.catalogUnobserved, connectionId, machineId]);
-
     const groups = React.useMemo<readonly ProviderModelManagerGroup[]>(() => connection ? [{
         connectionId,
         providerName: connection.providerName,
@@ -560,7 +556,7 @@ export function useProviderConnectionModelsSection(input: Readonly<{
         if (!accountStillCurrent()) return;
         await catalog.refresh();
     }, [accountStillCurrent, catalog.refresh]);
-    const displayError = operationError?.error ?? generationSettings.error ?? catalog.error ?? unobservedCatalogError;
+    const displayError = operationError?.error ?? generationSettings.error ?? catalog.error;
 
     return {
         groups,
@@ -571,7 +567,7 @@ export function useProviderConnectionModelsSection(input: Readonly<{
         manualModelPolicy: catalog.manualModelPolicy,
         error: displayError,
         errorRetry: operationError?.retry ?? generationSettings.retry
-            ?? (!operationError && !generationSettings.error && displayError ? unobservedCatalogError ? refreshCatalog : retryCatalog : undefined),
+            ?? (!operationError && !generationSettings.error && catalog.error ? retryCatalog : undefined),
         errorLoadModel: operationError?.loadModel,
         errorReviewCurrentState: operationError?.reviewCurrentState
             ?? (generationSettings.error?.code === 'provider_rpc_mutation_outcome_unknown' ? reviewCurrentState : undefined),

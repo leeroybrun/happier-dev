@@ -800,6 +800,55 @@ describe('runtime provider services', () => {
     });
   });
 
+  it('opens the vendor catalog on a Machine that has not yet received the newly saved Account connection', async () => {
+    const credentials = { token: 'provider-models-cold-connection', encryption: null };
+    vi.spyOn(persistence, 'readStoredCredentials').mockResolvedValue(credentials);
+    setActiveAccountSettingsSnapshot({ ...providerSnapshot(DEFAULT_PROVIDER_SETTINGS_V1), source: 'network', rawSettings: {},
+      scopeKey: resolveAccountSettingsScopeKeyForToken(credentials.token) });
+    const probeDefinition = ProviderContributionV1Schema.parse({ ...definition, catalog: {
+      source: 'probe', manualModelPolicy: 'allowed', probes: [{ endpointTemplateId: 'chat', path: '/models', parser: 'openai-models' }],
+    } });
+    let catalog = DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1;
+    let revision = 1;
+    const execute = createAccountProviderActionExecuteV1({ assertCurrent() {}, now: () => 1,
+      readCatalog: async () => ({ status: 'ready', revision, catalog }),
+      readDefinitions: async () => [{ contributionKey, definition: probeDefinition, provenance: 'external' }],
+      writeCatalog: async input => { catalog = input.catalog; revision++; return { status: 'updated' }; },
+    });
+    await expect(execute(parseProviderActionRequestV1('providers.connections.create_contribution', {
+      action: 'createContribution', connectionId, contributionKey, displayName: 'New catalog', savedSecretId: null, enable: true,
+    }), {})).resolves.toMatchObject({ ok: true, result: { status: 'success' } });
+    let catalogReads = 0;
+    vi.spyOn(axios, 'get').mockImplementation(async url => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/v1/account/encryption/currentness') return { status: 200, data: { mode: 'plain', version: 1,
+        settingsVersion: 1, signingKeyFingerprint: null, contentKeyFingerprint: null, updatedAt: 1 } };
+      if (path === '/v1/account/entity-rows/provider-connections') {
+        catalogReads++;
+        return { status: 200, data: { status: 'present', revision, content: { t: 'plain', v: catalog } } };
+      }
+      if (path === '/v2/account/settings') return { status: 200, data: { version: 1, content: { t: 'plain', v: {} } } };
+      if (path === '/v2/account/settings/history') return { status: 200, data: { snapshots: [] } };
+      const history = emptyAccountSettingsHistoryCaptureResponse(path);
+      if (history) return history;
+      throw new Error(`Unexpected Account read: ${path}`);
+    });
+    const happyHomeDir = await mkdtemp(join(tmpdir(), 'happier-provider-late-connection-'));
+    temporaryPaths.push(happyHomeDir);
+    const transport = vi.fn(async () => ({ status: 200, headers: { 'content-type': 'application/json' },
+      body: Buffer.from(JSON.stringify({ data: [{ id: 'vendor-new' }] })) }));
+    const services = createRuntimeProviderServices({ machineId: 'machine-b', happyHomeDir,
+      registry: { providersByContributionKey: new Map([[contributionKey, { ...contribution, definition: probeDefinition }]]) },
+      featureGate: { isEnabled: () => true }, resolveAddresses: async () => ['1.1.1.1'],
+      client: createProviderProbeHttpClient({ resolveAddresses: async () => ['1.1.1.1'], transport }),
+    });
+    await expect(services.models({ connectionId, machineId: 'machine-b' })).resolves.toMatchObject({
+      status: 'success', catalogObserved: true, models: [{ id: 'vendor-new' }],
+    });
+    expect(catalogReads).toBe(1);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['open picker', 'refresh picker', 'probe'] as const)('reads the Account catalog at the correct boundary for %s', async operation => {
     const credentials = { token: 'current-provider-read', encryption: null };
     vi.spyOn(persistence, 'readStoredCredentials').mockResolvedValue(credentials);
@@ -1095,7 +1144,7 @@ describe('runtime provider services', () => {
       transport.mockImplementation(async () => ({ status,
         headers: { 'content-type': 'application/json' }, body: Buffer.from('{"data":[{"id":"probe-a"}]}') }));
       expect(await services.probe(identity)).toMatchObject(code
-        ? { status: 'error', error: { code } } : { status: 'success' });
+        ? { status: 'error', error: { code, failureCause: { httpStatus: status } } } : { status: 'success' });
       const summary = await services.summary(identity);
       if (summary.status !== 'success') throw new Error('Expected current connection summary');
       expect(summary.summary.health).toBe(health);

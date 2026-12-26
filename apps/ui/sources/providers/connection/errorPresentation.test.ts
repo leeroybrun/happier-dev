@@ -36,8 +36,12 @@ describe('provider error presentation', () => {
             descriptionKey: 'settingsProviders.errors.saveFailedDescription',
             action: 'retry', context: { failureCause },
         });
-        expect(presentProviderError(createProviderErrorV1('provider_catalog_unavailable')).titleKey)
-            .toBe('settingsProviders.errors.genericTitle');
+    });
+
+    it('offers Retry when the catalog is unavailable without an endpoint refusal', () => {
+        expect(presentProviderError(createProviderErrorV1('provider_catalog_unavailable'))).toMatchObject({
+            titleKey: 'common.unavailable', descriptionKey: 'errors.tryAgain', action: 'retry',
+        });
     });
 
     it('says the Home cannot be reached when it did not answer, instead of asking to review the settings', () => {
@@ -171,11 +175,16 @@ describe('provider error presentation', () => {
     });
 
     it('keeps machine transport and managed-daemon guidance distinct from endpoint and generic runtime copy', () => {
-        expect(presentProviderError('provider_machine_unavailable')).toEqual(expect.objectContaining({
+        expect(presentProviderError(createProviderErrorV1('provider_machine_unavailable', { machineId: 'machine-a' }))).toMatchObject({
             titleKey: 'settingsProviders.errors.machineUnavailableTitle',
             descriptionKey: 'settingsProviders.errors.machineUnavailableDescription',
             action: 'retry',
-        }));
+        });
+        expect(presentProviderError(createProviderErrorV1('provider_machine_unavailable', { connectionId: 'pc_work' }))).toMatchObject({
+            titleKey: 'common.unavailable',
+            descriptionKey: 'settingsProviders.errors.ownComputerNeededDescription',
+            action: 'retry',
+        });
         expect(presentProviderError('provider_managed_requires_daemon')).toEqual(expect.objectContaining({
             titleKey: 'settingsProviders.errors.managedRequiresDaemonTitle',
             descriptionKey: 'settingsProviders.errors.managedRequiresDaemonDescription',

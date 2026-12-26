@@ -4595,8 +4595,12 @@ returns `provider_connection_not_found` when the requester's admitted catalog
 has neither that connection nor its display tombstone. Enumeration can return
 an empty list. A request that includes an authoring preview can also return an
 empty saved connection list with the draft preview. Without a Machine in the
-request, these Actions read the Account's declaration. The existing
-`providers.models.refresh` Action also accepts an exact connection operand to
+request, these Actions read the Account's declaration. Opening a saved
+connection's **Models** in the App can also fetch a supported public HTTPS
+catalog using the saved Account grant. Home stores the connection and the App
+opens the key and fetches the catalog. An endpoint that requires a Machine
+uses that Machine's catalog reader. The existing `providers.models.refresh`
+Action also accepts an exact connection operand to
 refresh its declared sources. That operand
 can contact the Provider. Both the connection and Agent model-picker refresh
 operands use the shared dangerous-Action approval default for agents. Explicit

@@ -146,8 +146,8 @@ const PRESENTATIONS = Object.freeze({
         descriptionKey: 'settingsProviders.errors.runCredentialRequiredDescription',
     },
     provider_endpoint_unavailable: {
-        titleKey: 'settingsProviders.errors.genericTitle',
-        descriptionKey: 'settingsProviders.errors.genericDescription',
+        titleKey: 'settingsProviders.errors.unreachableTitle',
+        descriptionKey: 'settingsProviders.errors.unreachableDescription',
     },
     provider_machine_unavailable: {
         titleKey: 'settingsProviders.errors.machineUnavailableTitle',
@@ -170,8 +170,8 @@ const PRESENTATIONS = Object.freeze({
         descriptionKey: 'settingsProviders.errors.genericDescription',
     },
     provider_catalog_unavailable: {
-        titleKey: 'settingsProviders.errors.genericTitle',
-        descriptionKey: 'settingsProviders.errors.genericDescription',
+        titleKey: 'common.unavailable',
+        descriptionKey: 'errors.tryAgain',
     },
     provider_probe_capacity_exhausted: {
         titleKey: 'settingsProviders.errors.probeCapacityTitle',
@@ -375,6 +375,10 @@ export function presentProviderError(input: unknown): ProviderErrorPresentation 
     const vaultReadDescriptionKey = resolveVaultReadDescriptionKey(error);
     return {
         ...PRESENTATIONS[error.code],
+        ...(error.code === 'provider_machine_unavailable' && !error.machineId ? {
+            titleKey: 'common.unavailable' as const,
+            descriptionKey: 'settingsProviders.errors.ownComputerNeededDescription' as const,
+        } : {}),
         ...(isProviderPreparationFaultV1(error) ? { descriptionKey: 'settingsProviders.errors.preparationFaultDescription' as const } : {}),
         ...(vaultReadDescriptionKey ? {
             titleKey: 'settingsProviders.errors.secretUnavailableTitle' as const, descriptionKey: vaultReadDescriptionKey,

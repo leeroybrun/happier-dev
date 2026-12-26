@@ -79,12 +79,18 @@ export function createUiAccountProviderUsage(account: LazyActionAccountContext) 
                         headers: Object.fromEntries(headers.entries()) }, { signal });
                 } catch {
                     throwIfAborted(signal);
-                    return fail('provider_endpoint_unavailable');
+                    return fail('provider_endpoint_unreachable');
                 }
                 account.assertCurrent();
                 const error = classifyProviderProbeHttpStatus(response.status, { credentialSent: credentials.length > 0 });
-                if (error) return fail(error, error === 'provider_endpoint_rate_limited'
-                    ? readProviderProbeRetryAfterMs(response.headers['retry-after'], Date.now()) : undefined);
+                if (error) {
+                    const retryAfterMs = error === 'provider_endpoint_rate_limited'
+                        ? readProviderProbeRetryAfterMs(response.headers['retry-after'], Date.now()) : undefined;
+                    throw createProviderErrorV1(error, { connectionId: request.connectionId,
+                        failureCause: { phase: 'providers.probe.request', errorClass: 'Error', errorCode: error, httpStatus: response.status },
+                        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+                    });
+                }
                 try {
                     const metadata = validateProviderProbeResponseMetadata({ contentType: response.headers['content-type'], contentEncoding: undefined });
                     const input: unknown = JSON.parse(new TextDecoder().decode(response.body));

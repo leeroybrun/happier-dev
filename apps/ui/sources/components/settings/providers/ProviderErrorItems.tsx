@@ -133,7 +133,10 @@ export const ProviderErrorItems = React.memo(function ProviderErrorItems(props: 
         reason={props.reason ?? t(presentation.descriptionKey)}
         // Details names the shared Action cause when one exists, and the request to quote to support.
         diagnosticCode={presentation.context.failureCause?.errorCode ?? code}
-        diagnosticDetail={presentation.context.requestId ?? null}
+        diagnosticDetail={[
+            presentation.context.requestId,
+            presentation.context.failureCause?.httpStatus == null ? null : `HTTP ${presentation.context.failureCause.httpStatus}`,
+        ].filter(Boolean).join(' · ') || null}
         accessibilitySemantics="status"
         action={actionPresentation && typedError.success ? {
             testID: `provider-error-action:${code}`,

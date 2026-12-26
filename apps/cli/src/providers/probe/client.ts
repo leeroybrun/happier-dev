@@ -595,6 +595,7 @@ export function createProviderProbeHttpClient(dependencies: Readonly<{
       });
       if (statusError) {
         throw new ProviderProbeClientError(statusError, {
+          failureCause: { phase: 'providers.probe.request', errorClass: 'HttpStatusError', errorCode: statusError, httpStatus: response.status },
           ...(statusError === 'provider_endpoint_unauthorized' || statusError === 'provider_endpoint_auth_required'
             ? { httpStatus: response.status } : {}),
           ...(statusError === 'provider_endpoint_rate_limited'

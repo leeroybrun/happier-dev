@@ -1927,7 +1927,16 @@ export function composeRuntimeProviderServices(input: RuntimeProviderServicesInp
         ? await refreshAmbientCatalog(identity, operationScope.lifetime)
         : null;
       if (unavailable) return { status: 'error', error: unavailable };
-      const connection = await resolveConnectionContext(identity, operationScope);
+      const canReconcileMissingConnection = !operationScope.forceRefresh && !operationScope.getAccountSettingsSnapshot
+        && !operationScope.accountSettingsBasis && !input.getAccountSettingsSnapshot
+        && getSnapshot()?.providerConnectionsCatalog?.status === 'ready';
+      let connection = await resolveConnectionContext(identity, operationScope);
+      if (canReconcileMissingConnection && !connection.ok && connection.error.code === 'provider_connection_not_found') {
+        // Models can open before the Account row change reaches this Machine.
+        const unavailable = await refreshAmbientCatalog(identity, operationScope.lifetime);
+        if (unavailable) return { status: 'error', error: unavailable };
+        connection = await resolveConnectionContext(identity, operationScope);
+      }
       if (!connection.ok) return { status: 'error', error: connection.error };
       const remote = await readPlacedGatewayCatalog(identity, connection.value,
         async (reader, target, signal) => {

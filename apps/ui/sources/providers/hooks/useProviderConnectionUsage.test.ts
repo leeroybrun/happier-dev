@@ -9,7 +9,7 @@ import { loadSyncSingletonForTests } from '@/dev/testkit/harness/syncSingletonLo
 import { waitForHomeGovernance } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { renderHook, act } from '@/dev/testkit/hooks/renderHook';
 import { renderScreen } from '@/dev/testkit/render/renderScreen';
-import { flushHookEffects } from '@/dev/testkit';
+import { createDeferred, flushHookEffects } from '@/dev/testkit';
 import { createAccountTokenForTests } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { standardCleanup } from '@/dev/testkit/cleanup/standardCleanup';
 import { installSettingsViewCommonModuleMocks } from '@/components/settings/settingsViewTestHelpers';
@@ -44,8 +44,8 @@ describe('Provider usage presentation demand', () => {
         const { pushRuntimeFetchOverlay } = await import('@/utils/system/runtimeFetch');
         const { useProviderConnectionUsageForSource } = await import('./useProviderConnectionUsageForSource');
         const { useProviderConnectionModels } = await import('./useProviderConnectionModels');
-        const { mutateProviderConnection } = await import('@/providers/actions/client');
-        const { buildProviderConnectionEnableMutation } = await import('@/providers/connection/enableMutation');
+        const { createDefaultActionExecutor } = await import('@/sync/ops/actions/defaultActionExecutor');
+        const { PROVIDER_ACTION_OUTPUT_SCHEMAS_V1 } = await import('@happier-dev/protocol/providers/providerActionsV1');
         const resourceId = 'deepseek-usage-fixture';
         const ref = formatSharedSavedSecretRefV1(resourceId);
         const contributionKey = 'happier.provider.deepseek/deepseek';
@@ -55,19 +55,14 @@ describe('Provider usage presentation demand', () => {
             revision: 1, materialStatus: 'ready', encryptionMode: 'plain', capabilities: {
                 use: true, rename: true, rotate: true, manageAccess: true, delete: true,
             } };
-        const catalog = ProviderConnectionsCatalogV1Schema.parse({ ...DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1,
-            connections: [{ v: 1, id: 'pc_deepseek', source: { kind: 'contribution', contributionKey }, role: 'named',
-                displayName: 'DeepSeek', displayNameMode: 'custom', revision: 1, createdAt: 1, updatedAt: 1 }],
-            secretBindingsByConnectionId: { pc_deepseek: { account: { apiKey: ref } } },
-        });
         const { createRootLayoutFeaturesResponse } = await import('@/dev/testkit/fixtures/featureFixtures');
         const features = createRootLayoutFeaturesResponse({ features: {
             providers: { enabled: true },
             plugins: { enabled: true, ui: { enabled: true, hostedWeb: { enabled: false }, reactNativeBundles: { enabled: true } } },
         } });
         const materialSelections: string[] = [];
-        const { serverId } = await account.restore({ catalog, machines: [], features,
-            waivedActions: ['providers.connections.enabled.set', 'providers.usage.refresh',
+        const { serverId, accountId } = await account.restore({ catalog: DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1, machines: [], features,
+            waivedActions: ['providers.connections.create_contribution', 'providers.usage.refresh',
                 'providers.models.list', 'providers.models.refresh'], httpAnswers: {
             'GET /v1/account/saved-secrets/resources': { body: { resources: [entry] } },
             'GET /v1/account/saved-secrets/resources/materials': { select: (_input, request) => {
@@ -78,18 +73,34 @@ describe('Provider usage presentation demand', () => {
                     storedContent: sealSavedSecretResourceStoredContentV1({ resourceId, mode: 'plain', content }) }] } };
             } },
         } });
-        expect(await mutateProviderConnection({ serverId, request: buildProviderConnectionEnableMutation({
-            connectionId: 'pc_deepseek', enabled: true, access: 'account',
-        }) })).toMatchObject({ status: 'success' });
+        const executor = createDefaultActionExecutor();
+        const context = { surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' },
+            serverId, expectedAccountId: accountId } as const;
+        const connectionId = 'pc_deepseek';
+        const preview = await executor.execute('providers.connections.describe', { authoringPreview: {
+            contributionKey, connectionId, displayName: null, selectedCandidateId: null, endpointOverrides: [],
+        } }, context);
+        const description = PROVIDER_ACTION_OUTPUT_SCHEMAS_V1['providers.connections.describe'].parse(preview.ok ? preview.result : null);
+        const review = description.status === 'success' ? description.authoringPreview : null;
+        if (review?.status !== 'resolved') throw new Error('Expected the Account authoring preview');
+        const { candidateId, fingerprint, revision } = review;
+        await expect(executor.execute('providers.connections.create_contribution', {
+            action: 'createContribution', contributionKey, connectionId, displayName: null, savedSecretId: ref, enable: true,
+            authoringReview: { candidateId, fingerprint, revision, endpointOverrides: [] },
+        }, context)).resolves.toMatchObject({ ok: true, result: { status: 'success', connection: { connectionId } } });
         let balance = '2.25';
         const authorizations: (string | null)[] = [];
         const modelAuthorizations: (string | null)[] = [];
         const discoveredModel = 'deepseek-fixture-model';
+        const catalogResponse = createDeferred<void>();
+        let refuseCatalog = false;
         const removeFetchOverlay = pushRuntimeFetchOverlay(next => async (input, init) => {
             const url = new URL(input instanceof Request ? input.url : String(input));
             if (url.origin !== 'https://api.deepseek.com') return next(input, init);
             if (url.pathname === '/models') {
                 modelAuthorizations.push(new Headers(init?.headers).get('authorization'));
+                await catalogResponse.promise;
+                if (refuseCatalog) return Response.json({ error: { message: 'Invalid key' } }, { status: 401 });
                 return Response.json({ object: 'list', data: [{ id: discoveredModel, object: 'model', context_window: 64000 }] });
             }
             expect(url.pathname).toBe('/user/balance');
@@ -159,13 +170,24 @@ describe('Provider usage presentation demand', () => {
             await act(async () => { await hook.getCurrent().detail.refresh?.(); });
             await waitForHomeGovernance(() => expect([amount(hook.getCurrent().detail), amount(hook.getCurrent().picker)]).toEqual([4.50, 4.50]));
             expect(authorizations).toEqual([`Bearer ${value}`, `Bearer ${value}`]);
-            const models = await renderHook(() => useProviderConnectionModels({ ...input, enabled: true }));
-            await waitForHomeGovernance(() => expect(models.getCurrent().loading).toBe(false));
-            await act(async () => { await models.getCurrent().forceRefresh(); });
-            expect(models.getCurrent().models).toContainEqual(expect.objectContaining({
+            expect(modelAuthorizations).toEqual([]);
+            const models = await renderHook((open: boolean) => useProviderConnectionModels({ ...input, enabled: true, open }),
+                { initialProps: false });
+            expect(modelAuthorizations).toEqual([]);
+            await models.rerender(true);
+            await waitForHomeGovernance(() => expect(modelAuthorizations).toEqual([`Bearer ${value}`]));
+            expect(models.getCurrent()).toMatchObject({ loading: true, error: null });
+            catalogResponse.resolve();
+            await waitForHomeGovernance(() => expect(models.getCurrent().models).toContainEqual(expect.objectContaining({
                 id: discoveredModel, descriptor: expect.objectContaining({ contextWindowTokens: 64000 }),
-            }));
+            })));
+            await models.rerender(false);
             expect(modelAuthorizations).toEqual([`Bearer ${value}`]);
+            refuseCatalog = true;
+            await models.rerender(true);
+            await waitForHomeGovernance(() => expect(models.getCurrent().error).toMatchObject({
+                code: 'provider_endpoint_unauthorized', action: 'replace_secret', failureCause: { httpStatus: 401 },
+            }));
             expect(rpc.state.requests.filter(request => request.method === RPC_METHODS.DAEMON_PROVIDERS_USAGE_REFRESH)).toEqual([]);
             expect(rpc.state.requests.filter(request => request.method === RPC_METHODS.DAEMON_PROVIDERS_MODEL_PROJECTION)).toEqual([]);
         } finally {

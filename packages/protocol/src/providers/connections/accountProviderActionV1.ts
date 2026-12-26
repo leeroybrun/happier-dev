@@ -436,6 +436,46 @@ export function createAccountProviderActionExecuteV1(host: Readonly<{
     const notAsked = machineGrant && 'cause' in machineGrant ? machineGrant : undefined;
     const find = (id: string) => settings.connections.find(connection => connection.id === id) ?? refuse('provider_connection_not_found', id);
     const requireSource = (connection: ProviderConnectionV1) => sourceFor(connection, definitions) ?? refuse('provider_contribution_unavailable', connection.id);
+    const readingInApp = context.surface === 'ui' && context.authority === 'present_user' && context.actionCaller?.kind === 'host';
+    const catalogProbeState = (observation: Extract<DaemonProviderProbeResponseV1, { status: 'success' }>) =>
+      applyProviderCatalogRefreshV1({ snapshot: null, staleProbeModels: [] },
+        { status: 'success', observedAt: host.now(), models: observation.models });
+    const observeConnectionCatalog = async (connection: ProviderConnectionV1, source: ReturnType<typeof requireSource>,
+      intent: 'list' | 'refresh'): Promise<DaemonProviderProbeResponseV1> => {
+      const { probe } = host;
+      if (!probe || connection.deployment.kind !== 'external') return { status: 'not_supported' };
+      const contributionKey = connection.source.kind === 'contribution' ? connection.source.contributionKey : null;
+      const probes = readProviderConnectionSourceFactsV1(source.definition).catalogProbes;
+      if (probes.length === 0) return { status: 'not_supported' };
+      const candidates = accountCatalogProbeCandidates(probes, accountEndpoints(connection, source));
+      if (intent !== 'refresh' && !candidates.some(({ probe }) => !probe.supplemental)) return { status: 'not_supported' };
+      const authorization = resolveAccountConnectionGrant(connection, source,
+        settings.accountGrants.find(candidate => candidate.connectionId === connection.id));
+      if (!authorization.authorized) {
+        if (intent === 'list' && readAccountProviderConnectionCatalogV1({
+          catalog: captured.catalog, connection, source: source.definition,
+        }).rows.length > 0) return { status: 'not_supported' };
+        refuse(authorization.errorCode, connection.id);
+      }
+      const slots = readOwnRecordValue(settings.secretBindingsByConnectionId, connection.id);
+      let lastFailure: Extract<DaemonProviderProbeResponseV1, { status: 'error' }> | undefined;
+      for (const candidate of candidates) {
+        if (candidate.probe.supplemental) continue;
+        const { endpoint, endpointUrl } = candidate;
+        const publicHeaders = endpoint.publicHeaders;
+        const primary = { path: candidate.probe.path, parser: candidate.probe.parser };
+        const supplements = candidates.filter(supplement => supplement.probe.supplemental && supplement.endpoint === endpoint)
+          .map(({ probe }) => ({ path: probe.path, parser: probe.parser }));
+        const credentials = probeCredentials(source.definition, endpoint.protocol, slots, connection.id);
+        context.signal?.throwIfAborted(); host.assertCurrent();
+        const result = await probe({ connectionId: connection.id, contributionKey,
+          endpointUrl, publicHeaders, primary, supplements, credentials, signal: context.signal });
+        if (result.status === 'success') return { status: 'success', models: [...result.models],
+          requestFingerprint: createProviderProbeRequestFingerprintV1({ ...primary, method: 'GET', endpointUrl, publicHeaders }) };
+        lastFailure = result;
+      }
+      return lastFailure ?? { status: 'error', error: createProviderErrorV1('provider_endpoint_unavailable', { connectionId: connection.id }) };
+    };
     const requireRevision = (connection: ProviderConnectionV1, revision: number) => {
       if (connection.revision !== revision) refuse('provider_connection_changed', connection.id);
     };
@@ -584,69 +624,39 @@ export function createAccountProviderActionExecuteV1(host: Readonly<{
           }
           break;
         }
-        case 'providers.models.list': {
-          mutation = false;
-          const connection = find(request.input.connectionId); const source = requireSource(connection);
-          const listed = projectAccountProviderConnectionModelsV1({ catalog: captured.catalog, connection, source: source.definition });
-          output = { status: 'success', connectionId: connection.id, connectionRevision: connection.revision,
-            manualModelPolicy: source.definition.catalog.manualModelPolicy, modelLoadAction: 'machine_required',
-            ...('probes' in source.definition.catalog ? { catalogObserved: false } : {}), models: listed };
-          break;
-        }
+        case 'providers.models.list':
         case 'providers.models.refresh':
         case 'providers.probe': {
           mutation = false;
-          if (!host.probe || !('scope' in request.input) || request.input.scope !== 'account') return {
+          const listing = request.actionId === 'providers.models.list';
+          if (!('connectionId' in request.input) || (!listing && (!host.probe || !('scope' in request.input) || request.input.scope !== 'account'))) return {
             ok: false, errorCode: 'provider_account_action_unavailable', error: 'provider_account_action_unavailable',
           };
-          const probe = host.probe;
           const connection = find(request.input.connectionId);
           const source = requireSource(connection);
           const declaration = source.definition;
-          const probeConnection = async (): Promise<DaemonProviderProbeResponseV1> => {
-            if (connection.deployment.kind !== 'external') return { status: 'not_supported' };
-            const contributionKey = connection.source.kind === 'contribution' ? connection.source.contributionKey : null;
-            const probes = readProviderConnectionSourceFactsV1(declaration).catalogProbes;
-            if (probes.length === 0) return { status: 'not_supported' };
-            const authorization = resolveAccountConnectionGrant(connection, source,
-              settings.accountGrants.find(candidate => candidate.connectionId === connection.id));
-            if (!authorization.authorized) refuse(authorization.errorCode, connection.id);
-            const candidates = accountCatalogProbeCandidates(probes, accountEndpoints(connection, source));
-            const slots = readOwnRecordValue(settings.secretBindingsByConnectionId, connection.id);
-            let lastFailure: Extract<DaemonProviderProbeResponseV1, { status: 'error' }> | undefined;
-            for (const candidate of candidates) {
-              if (candidate.probe.supplemental) continue;
-              const { endpoint, endpointUrl } = candidate;
-              const publicHeaders = endpoint.publicHeaders;
-              const primary = { path: candidate.probe.path, parser: candidate.probe.parser };
-              const supplements = candidates.filter(supplement => supplement.probe.supplemental && supplement.endpoint === endpoint)
-                .map(({ probe }) => ({ path: probe.path, parser: probe.parser }));
-              const credentials = probeCredentials(declaration, endpoint.protocol, slots, connection.id);
-              context.signal?.throwIfAborted(); host.assertCurrent();
-              const result = await probe({ connectionId: connection.id, contributionKey,
-                endpointUrl, publicHeaders, primary, supplements, credentials, signal: context.signal });
-              if (result.status === 'success') return { status: 'success', models: [...result.models],
-                requestFingerprint: createProviderProbeRequestFingerprintV1({ ...primary, method: 'GET', endpointUrl, publicHeaders }) };
-              lastFailure = result;
-            }
-            return lastFailure ?? { status: 'error', error: createProviderErrorV1('provider_endpoint_unavailable', { connectionId: connection.id }) };
-          };
-          const observed = await probeConnection();
+          const describeModels = (observed?: Extract<DaemonProviderProbeResponseV1, { status: 'success' }>) => ({
+            status: 'success', connectionId: connection.id, connectionRevision: connection.revision,
+            manualModelPolicy: declaration.catalog.manualModelPolicy, modelLoadAction: 'machine_required',
+            ...(!listing || 'probes' in declaration.catalog ? { catalogObserved: observed !== undefined } : {}),
+            models: projectAccountProviderConnectionModelsV1({ catalog: captured.catalog, connection, source: declaration,
+              ...(observed ? { probeState: catalogProbeState(observed) } : {}) }),
+          });
+          if (listing && (!readingInApp || !('probes' in declaration.catalog))) {
+            output = describeModels();
+            break;
+          }
+          const observed = await observeConnectionCatalog(connection, source, listing ? 'list' : 'refresh');
           if (request.actionId === 'providers.probe' || observed.status === 'error') {
             output = observed;
             break;
           }
-          if (observed.status === 'not_supported' && 'probes' in declaration.catalog) {
+          const inventory = describeModels(observed.status === 'success' ? observed : undefined);
+          if (observed.status === 'not_supported' && 'probes' in declaration.catalog && (!listing || inventory.models.length === 0)) {
             output = { status: 'error', error: createProviderErrorV1('provider_machine_unavailable', { connectionId: connection.id }) };
             break;
           }
-          const probeState = observed.status === 'success' ? applyProviderCatalogRefreshV1({ snapshot: null, staleProbeModels: [] },
-            { status: 'success', observedAt: host.now(), models: observed.models }) : undefined;
-          output = { status: 'success', connectionId: connection.id, connectionRevision: connection.revision,
-            manualModelPolicy: declaration.catalog.manualModelPolicy, modelLoadAction: 'machine_required',
-            catalogObserved: observed.status === 'success', models: projectAccountProviderConnectionModelsV1({
-              catalog: captured.catalog, connection, source: declaration, probeState,
-            }) };
+          output = inventory;
           break;
         }
         case 'providers.usage.refresh': {
