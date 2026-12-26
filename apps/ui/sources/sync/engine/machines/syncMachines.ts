@@ -313,8 +313,8 @@ export async function buildUpdatedMachineFromSocketUpdate(params: {
         } else {
             try {
                 const daemonState = await machineEncryption.decryptDaemonState(daemonStateUpdate.version, daemonStateUpdate.value);
-                // A copy that can't be read leaves the last opened one in place.
-                if (daemonState) {
+                // A copy that can't be read leaves the last opened one in place; an empty one clears it.
+                if (daemonState || !daemonStateUpdate.value) {
                     updatedMachine.daemonState = daemonState;
                     updatedMachine.daemonStateVersion = daemonStateUpdate.version;
                     delete updatedMachine.offlineDaemonStateOmitted;

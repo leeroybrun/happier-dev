@@ -500,7 +500,7 @@ describe('a daemon state this device cannot open', () => {
         await encryption.initializeMachines(new Map([[machine.id, dataKey]]))
         const cipher = encryption.getMachineEncryption(machine.id)!
         const plainRow = createPlainMachineRowFixture({ id: machine.id, accountId: 'bob', machine })
-        let row = { ...plainRow,
+        let row: Omit<typeof plainRow, 'daemonState'> & { daemonState: string | null } = { ...plainRow,
             dataEncryptionKey: encodeBase64(await encryption.encryptEncryptionKey(dataKey, { suite: 'legacy', purpose: 'machine' }), 'base64'),
             access: { ...plainRow.access!, resourceMode: 'e2ee' as const },
             metadata: await cipher.encryptMetadata(machine.metadata!), daemonState: await cipher.encryptDaemonState(machine.daemonState) }
@@ -512,7 +512,7 @@ describe('a daemon state this device cannot open', () => {
             request: async () => Response.json([row]),
             applyMachines: (machines, replace) => storage.getState().applyMachines(machines, replace),
         })
-        const publish = async (daemonState: string, version: number) => {
+        const publish = async (daemonState: string | null, version: number) => {
             if (via === 'list refresh') {
                 row = { ...row, seq: row.seq + 1, daemonState, daemonStateVersion: version }
                 await refresh()
@@ -533,6 +533,8 @@ describe('a daemon state this device cannot open', () => {
             expect(shownPid()).toBe(1)
             await publish(await cipher.encryptDaemonState({ status: 'running', pid: 2 }), next)
             expect(shownPid()).toBe(2)
+            await publish(null, next + 1)
+            expect(shownPid()).toBeUndefined()
         } finally {
             storage.setState(initialState, true)
         }
