@@ -228,7 +228,8 @@ function sameGitRemoteTarget(left: string, right: string): boolean {
 
 async function resolveSourceTipRemote(input: Readonly<{
     repoRoot: string;
-    sourceTip: Pick<ScmReviewWorkspaceSourceTip, 'cloneUrl'>;
+    cloneUrl: string;
+    canonicalPublicUrl?: string;
     signal?: AbortSignal;
 }>): Promise<string> {
     const result = await runScmCommand({
@@ -252,7 +253,8 @@ async function resolveSourceTipRemote(input: Readonly<{
             // repository reached through that configured remote name.
             seenRemotes.add(remoteName);
             const fetchUrl = record.slice(sepIndex + 1).trim();
-            if (fetchUrl && sameGitRemoteTarget(fetchUrl, input.sourceTip.cloneUrl)) {
+            if (sameGitRemoteTarget(fetchUrl, input.cloneUrl)
+                || (input.canonicalPublicUrl && sameGitRemoteTarget(fetchUrl, input.canonicalPublicUrl))) {
                 return remoteName;
             }
         }
@@ -286,21 +288,23 @@ export async function fetchVerifiedGitCommitRef(input: Readonly<{
 
 /** Fetch one ref's objects through the configured remote of `cloneUrl`; no ref or checkout of the repository moves. */
 export async function fetchGitSourceRef(input: Readonly<{
-    repoRoot: string; cloneUrl: string; ref: string; useConnectedAccount?: boolean; signal?: AbortSignal;
+    repoRoot: string; cloneUrl: string; ref: string; useConnectedAccount?: boolean; completeHistory?: boolean; signal?: AbortSignal;
 }>): Promise<Readonly<{ remote: string; commitSha: string | null }>> {
-    const remote = await resolveSourceTipRemote({ ...input, sourceTip: { cloneUrl: input.cloneUrl } });
+    const shallow = input.completeHistory && await runGitOrThrow({ cwd: input.repoRoot,
+        args: ['rev-parse', '--is-shallow-repository'], signal: input.signal }) === 'true';
     // FETCH_HEAD is shared by every fetch in this repository. An invocation-owned
     // ref keeps unrelated concurrent fetches out of this approval comparison.
     const fetchedRef = `refs/happier/source-fetch/${randomUUID()}`;
     try {
-        const fetched = await runVerifiedGitFetch({
-            remote,
+        const { remote, result: fetched } = await runVerifiedGitFetch({
+            resolveRemote: canonicalPublicUrl => resolveSourceTipRemote({ ...input, canonicalPublicUrl }),
             cloneUrl: input.cloneUrl,
             useConnectedAccount: input.useConnectedAccount,
             commandFor: (destination) => ({
                 bin: 'git',
                 cwd: input.repoRoot,
-                args: ['fetch', '--no-tags', '--no-write-fetch-head', '--refmap=', '--', destination, `${input.ref}:${fetchedRef}`],
+                args: ['fetch', '--no-tags', '--no-write-fetch-head', '--refmap=', ...(shallow ? ['--unshallow'] : []),
+                    '--', destination, `${input.ref}:${fetchedRef}`],
                 signal: input.signal,
                 timeoutMs: 30_000,
                 env: buildScmNonInteractiveEnv(),

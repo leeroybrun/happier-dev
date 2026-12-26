@@ -43,7 +43,7 @@ export const resolveGitCommitRef: NonNullable<WorkspaceIntegrationHandlers['reso
     });
     // A commit id names the same commit everywhere; only a branch can have moved at the remote.
     if (typeof local === 'string' && input.ref.length >= 7 && local.startsWith(input.ref.toLowerCase())) return local;
-    const pushed = await fetchGitSourceRef({ repoRoot: cwd, cloneUrl, signal: input.signal,
+    const pushed = await fetchGitSourceRef({ repoRoot: cwd, cloneUrl, completeHistory: published, signal: input.signal,
         ref: input.ref.startsWith('refs/') ? input.ref : `refs/heads/${input.ref}` })
         .then(fetched => fetched.commitSha, async error => {
             input.signal?.throwIfAborted();

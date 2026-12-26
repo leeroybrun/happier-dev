@@ -333,8 +333,16 @@ export async function readDeploymentSourceIntentForHost(input: DeploymentSourceR
             if (!cloneUrl) return refuse('deployment_source_unavailable');
             try {
                 const { rootPath: sourcePath } = checkoutMissingCommit;
-                await runRepositoryGit(() => fetchWorkspaceCommitRef({ sourcePath, cloneUrl,
-                    ref: fetchableCommitSha, expectedCommitSha: fetchableCommitSha, signal }));
+                const fetchCommit = () => fetchWorkspaceCommitRef({ sourcePath, cloneUrl,
+                    ref: fetchableCommitSha, expectedCommitSha: fetchableCommitSha, signal });
+                await runRepositoryGit(fetchCommit).catch(async error => {
+                    if (!authorization || sourceRepository?.provider.kind !== 'github' || sourceRepository.protocol !== 'https'
+                        || !(error instanceof Error && 'code' in error && error.code === SCM_OPERATION_ERROR_CODES.REMOTE_NOT_FOUND)) throw error;
+                    await runWithPublicScmRepositoryRead(fetchCommit).catch(failure => {
+                        if (failure instanceof Error && 'code' in failure && failure.code === SCM_OPERATION_ERROR_CODES.REMOTE_AUTH_REQUIRED) throw error;
+                        throw failure;
+                    });
+                });
                 workspace = checkoutMissingCommit;
             } catch (error) {
                 if (!(error instanceof Error && 'code' in error && error.code === SCM_OPERATION_ERROR_CODES.REMOTE_NOT_FOUND)) {
@@ -373,7 +381,7 @@ export async function readDeploymentSourceIntentForHost(input: DeploymentSourceR
         const sourcePath = workspace.rootPath;
         const cloneUrl = repository.protocol === 'ssh' ? repository.repository.sshUrl : repository.repository.cloneUrl;
         const publication = await host.resolveRepositoryRef(repository, branch, request.context)
-            .then(sha => ({ sha, runGit: runRepositoryGit }))
+            .then(sha => ({ sha, runGit: runRepositoryGit, branchFetched: false }))
             .catch(async error => {
                 const code = error instanceof Error && 'code' in error ? error.code : undefined;
                 if (code === 'github_not_found') return refuse('deployment_source_unpushed');
@@ -382,19 +390,16 @@ export async function readDeploymentSourceIntentForHost(input: DeploymentSourceR
                     && repository.provider.kind === 'github' && repository.protocol === 'https';
                 if (!cloneUrl || (!anonymous && (code !== 'plugin_connected_account_native_unavailable' || withRepositoryCredentials))) throw error;
                 const runGit = anonymous ? runWithPublicScmRepositoryRead : runRepositoryGit;
-                const sha = await runWithAdmittedDaemonScmRunner(signal, () => runGit(async () => {
-                    const head = await resolveWorkspaceCommitRef({ sourcePath, ref: branch, cloneUrl, published: true, signal });
-                    await fetchWorkspaceCommitRef({ sourcePath, cloneUrl, ref: branch, expectedCommitSha: head, signal });
-                    return head;
-                })).catch(failure => {
+                const sha = await runWithAdmittedDaemonScmRunner(signal, () => runGit(() =>
+                    resolveWorkspaceCommitRef({ sourcePath, ref: branch, cloneUrl, published: true, signal }))).catch(failure => {
                     const reason = failure instanceof Error && 'code' in failure ? failure.code : undefined;
                     if (anonymous && reason === SCM_OPERATION_ERROR_CODES.REMOTE_AUTH_REQUIRED) throw error;
                     if (reason === 'approval_stale' || reason === SCM_OPERATION_ERROR_CODES.REMOTE_NOT_FOUND) return refuse('deployment_source_unpushed');
                     return rethrowDeploymentSourceAcquisitionFailure(failure);
                 });
-                return { sha, runGit };
+                return { sha, runGit, branchFetched: true };
             });
-        const { sha: publishedSha, runGit } = publication;
+        const { sha: publishedSha, runGit, branchFetched } = publication;
         signal?.throwIfAborted();
         if (publishedSha !== reviewedSha) {
             await runWithAdmittedDaemonScmRunner(signal, async () => {
@@ -403,13 +408,18 @@ export async function readDeploymentSourceIntentForHost(input: DeploymentSourceR
                     args: ['--no-replace-objects', 'merge-base', '--is-ancestor', reviewedSha, publishedSha] }));
                 let ancestry = await compare();
                 signal?.throwIfAborted();
-                if (!ancestry.success && ancestry.exitCode !== 1) {
-                    if (!cloneUrl) return refuse('deployment_source_unavailable');
-                    await runGit(() => fetchWorkspaceCommitRef({ sourcePath, cloneUrl,
-                        ref: branch,
-                        expectedCommitSha: publishedSha, signal })).catch(rethrowDeploymentSourceAcquisitionFailure);
-                    ancestry = await compare();
-                    signal?.throwIfAborted();
+                if (!ancestry.success && !branchFetched) {
+                    // Git also reports a non-ancestor when a shallow boundary hides the parent chain.
+                    const shallow = ancestry.exitCode === 1 && await runGit(() => runScmCommand({ bin: 'git', cwd: sourcePath,
+                        signal, args: ['rev-parse', '--is-shallow-repository'] })).then(result => result.stdout.trim() === 'true');
+                    if (ancestry.exitCode !== 1 || shallow) {
+                        if (!cloneUrl) return refuse('deployment_source_unavailable');
+                        const fetchedHead = await runGit(() => resolveWorkspaceCommitRef({ sourcePath, ref: branch,
+                            cloneUrl, published: true, signal })).catch(rethrowDeploymentSourceAcquisitionFailure);
+                        if (fetchedHead !== publishedSha) return refuse('approval_stale');
+                        ancestry = await compare();
+                        signal?.throwIfAborted();
+                    }
                 }
                 if (!ancestry.success) return refuse(ancestry.exitCode === 1 ? 'deployment_source_unpushed' : 'deployment_source_unavailable');
             });

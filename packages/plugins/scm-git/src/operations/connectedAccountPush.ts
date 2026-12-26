@@ -34,7 +34,10 @@ const authRequired = (): ScmExecResult => ({ success: false, exitCode: 128, stdo
     stderr: 'fatal: Authentication failed: connect a Git account with repository access and use HTTPS.' });
 
 /** `publicWithoutSignIn`: someone with no account for this host may read (fetch, pull) a repository the provider sees as public. */
-async function resolveRemoteAccess(remote: string, url: string, publicWithoutSignIn = false): Promise<Readonly<{ authorizationHeader?: string }> | null> {
+async function resolveRemoteAccess(remote: string | null, url: string, publicWithoutSignIn = false): Promise<Readonly<{
+    authorizationHeader?: string;
+    canonicalPublicUrl?: string;
+}> | null> {
     const registry = await resolveDefaultPullRequestStatusProjectionRegistry();
     const runtimeServices = readCurrentHostingProviderRuntimeServices();
     const detected = registry.detectRemote({ remoteName: remote, remoteUrl: url });
@@ -60,7 +63,8 @@ async function resolveRemoteAccess(remote: string, url: string, publicWithoutSig
             if (classifyHostingProviderError(error).code === SCM_OPERATION_ERROR_CODES.REMOTE_AUTH_REQUIRED) return undefined;
             throw error;
         });
-    return description?.auth?.profileKind === 'no_auth' ? {} : null;
+    if (description?.auth?.profileKind !== 'no_auth') return null;
+    return { canonicalPublicUrl: description.targets.find(target => target.protocol === 'https')?.url };
 }
 
 type RepositoryTransport = NonNullable<NonNullable<ReturnType<typeof readCurrentBackendRuntimeServices>>['repositoryTransport']>;
@@ -71,26 +75,32 @@ async function runGitWithRepositoryAccess(input: Readonly<{
     if (!input.url.startsWith('https://')) return authRequired();
     const access = await resolveRemoteAccess(input.remote, input.url, input.publicWithoutSignIn);
     if (!access) return authRequired();
-    return transport.run({ repositories: [{ url: input.url, ...access }],
+    return transport.run({ repositories: [{ url: input.url, authorizationHeader: access.authorizationHeader }],
         command: { ...input.command, command: 'git', installableKey: GIT_INSTALLABLE_DEP_ID } });
 }
 
-/** Fetch the already matched source tip through the selected account or the requester's own transport. */
+/** Fetch a source tip after matching its saved or provider-confirmed URL to the checkout. */
 export async function runVerifiedGitFetch(input: Readonly<{
-    remote: string;
     cloneUrl: string;
     useConnectedAccount?: boolean;
+    resolveRemote: (canonicalPublicUrl?: string) => Promise<string>;
     commandFor: (remoteOrUrl: string) => Parameters<typeof runScmCommand>[0];
-}>): Promise<ScmExecResult> {
+}>): Promise<Readonly<{ remote: string; result: ScmExecResult }>> {
     const transport = readCurrentBackendRuntimeServices()?.repositoryTransport;
     if (!input.useConnectedAccount && (!transport?.requesterAccountOnly || isLocalRepositoryUrl(input.cloneUrl))) {
-        return runScmCommand(input.commandFor(input.remote));
+        const remote = await input.resolveRemote();
+        return { remote, result: await runScmCommand(input.commandFor(remote)) };
     }
-    if (!transport) return authRequired();
-    // The verified fetch writes only its private ref. Use the approved URL
-    // directly so the repository-scoped relay has one exact destination.
-    return runGitWithRepositoryAccess({ remote: input.remote, url: input.cloneUrl,
-        publicWithoutSignIn: !input.useConnectedAccount, command: input.commandFor(input.cloneUrl) }, transport);
+    const connectedRemote = input.useConnectedAccount ? await input.resolveRemote() : undefined;
+    const access = transport && input.cloneUrl.startsWith('https://')
+        ? await resolveRemoteAccess(connectedRemote ?? null, input.cloneUrl, !input.useConnectedAccount) : null;
+    const remote = connectedRemote ?? await input.resolveRemote(access?.canonicalPublicUrl);
+    if (!transport || !access) return { remote, result: authRequired() };
+    // A rename can redirect the saved URL. Bind the relay to the provider's canonical endpoint.
+    const url = access.canonicalPublicUrl ?? input.cloneUrl;
+    const result = await transport.run({ repositories: [{ url, authorizationHeader: access.authorizationHeader }],
+        command: { ...input.commandFor(url), command: 'git', installableKey: GIT_INSTALLABLE_DEP_ID } });
+    return { remote, result };
 }
 
 /**
@@ -163,6 +173,6 @@ export async function runGitPushWithConnectedAccount(input: Readonly<{
     if (!access) return authRequired();
     // Preserve the remote name so Git updates refs/remotes/<name>; the host transport supplies
     // the credential and rewrites only the matching source URL for the admitted command.
-    return transport.run({ repositories: [{ url: pushUrl, ...access }],
+    return transport.run({ repositories: [{ url: pushUrl, authorizationHeader: access.authorizationHeader }],
         command: { ...input.command, args: input.command.args, command: 'git', installableKey: GIT_INSTALLABLE_DEP_ID } });
 }

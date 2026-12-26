@@ -229,32 +229,40 @@ it.each(['published', 'older published commit', 'published commit beside unpushe
     });
 });
 
-it.each(['public', 'private'] as const)('checks an older %s GitHub commit in a CI deploy with no requester executor', async visibility => {
+it.each(['public', 'renamed', 'shallow', 'native renamed shallow', 'unpushed', 'unrelated remote', 'private'] as const)('checks publication for a CI GitHub deploy with a %s source', async source => {
     const runtime = await createAdmittedPluginRuntimeFixture({ controller: pluginReloadController,
         runtimeOptions: { pluginIds: ['happier.scm.backend.git', GITHUB_PLUGIN.manifest.id] } });
     onTestFinished(() => runtime.dispose());
-    const forge = await startGitSmartHttpFixture({ ...(visibility === 'private' ? { authorization: 'Basic private-fixture' } : {}) });
+    const forge = await startGitSmartHttpFixture({ ...(source === 'private' ? { authorization: 'Basic private-fixture' } : {}) });
     onTestFinished(() => forge.close());
     const realFetch = globalThis.fetch;
     const cloneUrl = 'https://github.com/example/app.git';
+    const native = source === 'native renamed shallow';
+    const shallow = source === 'shallow' || native;
+    const canonicalName = source === 'renamed' || native ? 'example/renamed-app' : 'example/app';
+    const canonicalUrl = `https://github.com/${canonicalName}.git`;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (resource, init) => {
         const url = String(resource instanceof Request ? resource.url : resource);
         if (url === 'https://api.github.com/repos/example/app') {
             expect(new Headers(init?.headers).get('authorization')).toBeNull();
-            return visibility === 'private' ? new Response(null, { status: 404 }) : Response.json({
-                full_name: 'example/app', html_url: cloneUrl.slice(0, -4), clone_url: cloneUrl,
-                visibility, default_branch: forge.branch,
+            return source === 'private' ? new Response(null, { status: 404 }) : Response.json({
+                full_name: canonicalName, html_url: canonicalUrl.slice(0, -4), clone_url: canonicalUrl,
+                visibility: 'public', default_branch: forge.branch,
             });
         }
-        if (url.startsWith(`${cloneUrl}/`)) return realFetch(`${forge.url}${url.slice(cloneUrl.length)}`, init);
+        if (url.startsWith(`${canonicalUrl}/`)) return realFetch(`${forge.url}${url.slice(canonicalUrl.length)}`, init);
         throw new Error('Unexpected fetch in GitHub transport fixture');
     });
     const checkout = join(forge.rootDirectory, 'checkout');
     const git = (args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' }).trim();
     await mkdir(checkout);
-    git(['clone', '--quiet', '--single-branch', '--branch', 'main', pathToFileURL(forge.bareRepositoryPath).href, '.']);
-    git(['remote', 'set-url', 'origin', cloneUrl]);
-    const sha = git(['rev-parse', 'HEAD']);
+    git(['clone', '--quiet', '--single-branch', ...(shallow ? ['--depth=1', '--branch', forge.branch] : ['--branch', 'main']),
+        pathToFileURL(forge.bareRepositoryPath).href, '.']);
+    git(['remote', 'set-url', 'origin', source === 'unrelated remote' ? 'https://github.com/example/unrelated.git' : canonicalUrl]);
+    if (source === 'unpushed') {
+        git(['-c', 'user.name=Source Fixture', '-c', 'user.email=source@example.test', 'commit', '--quiet', '--allow-empty', '-m', 'local only']);
+    }
+    const sha = shallow ? git(['--git-dir', forge.bareRepositoryPath, 'rev-parse', 'main']) : git(['rev-parse', 'HEAD']);
     const environment = createDeploymentEnvironmentDetailV1();
     environment.content.definition = { kind: 'repository', ref: forge.branch };
     const sourceId = environment.environment.projectSourceId;
@@ -280,7 +288,7 @@ it.each(['public', 'private'] as const)('checks an older %s GitHub commit in a C
         GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'http:file' } });
     const read = (selection: { sha: string } | { sourceIntent: DeploymentSourceIntentV1 }) =>
         runWithRequesterScmCommandRunner(runGit, () => readDeploymentSourceIntentForHost({ request: { environment, ...selection,
-        context: { externalActionExecutionAuthorization: authorization }, publishedGitProviders: ['github'] },
+        context: { externalActionExecutionAuthorization: authorization }, ...(native ? {} : { publishedGitProviders: ['github'] }) },
         host: { credentials: { token: 'fixture', encryption: null }, serverId: 'home', serverHttpBaseUrl: 'https://home.test',
             machineId: 'controller', async assertAuthority() {}, async resolveRepositoryRef(_repository, ref, context) {
                 const result = await executeScmSourceReadForRequester(undefined, { pluginId: GITHUB_PLUGIN.manifest.id, localId: 'resolve-ref' }, { ref }, context);
@@ -290,9 +298,11 @@ it.each(['public', 'private'] as const)('checks an older %s GitHub commit in a C
                 return { kind: 'owner_person' as const, requester: { serverId: 'home', accountId: 'owner',
                     machineId: 'controller', installationId: 'installation' } };
             } } }));
-    if (visibility === 'private') {
+    if (source === 'private') {
         await expect(read({ sha })).rejects.toMatchObject({ code: 'scm_ref_credential_unavailable' });
         expect(forge.requests).toHaveLength(0);
+    } else if (source === 'unpushed' || source === 'unrelated remote') {
+        await expect(read({ sha })).rejects.toMatchObject({ code: 'deployment_source_unpushed' });
     } else {
         const { sourceIntent } = await read({ sha });
         expect(sourceIntent).toMatchObject({ kind: 'repository', sha });
