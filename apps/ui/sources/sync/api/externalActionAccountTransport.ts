@@ -68,6 +68,7 @@ import { ReviewReviewerChangeV1Schema } from '@happier-dev/protocol/reviews/revi
 import { readRequestPluginWorkV1 } from '@happier-dev/protocol/plugins/data/requestPluginWorkV1';
 import type { RequestPluginDataExchange } from '@/sync/api/plugins/data/requestPluginData';
 import { readWorkflowRunLaunchSelectionsV1 } from '@happier-dev/protocol/workflows/workflowRunLaunchProfilesV1';
+import { buildBackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { readWorkflowRunSignInNeedsV1, sealWorkflowStartEnvironmentsV1 } from '@happier-dev/protocol/workflows/workflowRunSignInsV1';
 import { readReviewRunRequestV1 } from '@happier-dev/protocol/reviews/reviewRoundBindingV1';
 import { deriveExecutionRunIdFromActionRequestId, startsSessionRunOnPersonsAccountV1 } from '@happier-dev/protocol/execution/runs/runPrimitives';
@@ -1416,7 +1417,7 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                         const contentRoot = await readRunStartChoicesContentRoot(account, params.signal);
                         const choices = contentRoot ? openRunStartChoicesReceiptV1(contentRoot, { ...root, runId: resumeRunId }, resumeReceipt) : null;
                         const choice = choices?.length === 1 ? choices[0] : undefined;
-                        if (choice) {
+                        if (choice && 'selector' in choice) {
                             const launch = await prepareForeignRunLaunch(account, choice.selector, params.signal, undefined, choice.sources);
                             if (!launch.ok) return launch;
                             runSignIns = { defaultsByAgentTargetKey: {}, accounts: [], ...runSignIns,
@@ -1481,12 +1482,23 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                     const cache = new Map<string, ReturnType<typeof readForeignRunLaunchProfile>>();
                     const replacements = replaySource && replay?.intent === 'another_round' && replay.reviewers
                         ? Object.values(replay.reviewers).map(reviewer => ReviewReviewerChangeV1Schema.parse(reviewer)) : [];
+                    const originalChoices = replay?.intent === 'another_round' && !replacements.length
+                        && reviewDiscussionId && replaySource?.startChoicesReceipt
+                        ? openRunStartChoicesReceiptV1(contentRoot, { ...root, runId: replay.runId }, replaySource.startChoicesReceipt)
+                        : null;
+                    const receivedReview = originalChoices?.find(choice => 'reviewId' in choice);
+                    const originalReview = receivedReview?.reviewId === reviewDiscussionId ? receivedReview : undefined;
                     const selections = replay ? replacements.flatMap(({ launchProfileId, secretReferenceOverlay }) =>
                         launchProfileId || secretReferenceOverlay ? [{ profileId: launchProfileId, secretReferenceOverlay }] : [])
                         : readWorkflowRunLaunchSelectionsV1(sources);
-                    for (const selection of selections) {
-                        const launch = await prepareForeignRunLaunch(account, selection, params.signal, cache);
+                    const launchChoices: RunStartChoiceV1[] = [];
+                    const selectedLaunches = originalReview
+                        ? (originalChoices ?? []).filter(choice => 'selector' in choice)
+                        : selections.map(selector => ({ selector, sources: undefined }));
+                    for (const { selector, sources: expectedSources } of selectedLaunches) {
+                        const launch = await prepareForeignRunLaunch(account, selector, params.signal, cache, expectedSources);
                         if (!launch.ok) return launch;
+                        launchChoices.push({ selector: launch.selection, sources: launch.sources });
                         if (launch.launchProfile) launchProfiles.set(launch.launchProfile.id, launch.launchProfile);
                         if (Object.keys(launch.values).length) startEnvironments.push({ selection: launch.selection, values: launch.values });
                     }
@@ -1494,10 +1506,17 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                     const { readWorkflowRunSignInsInContext } = await import('@/sync/ops/connectedAccounts/lendConnectedAccounts');
                     const selectedProfiles = [...launchProfiles.values()];
                     const choices = { ...sources, request: replay ? { source: replacements } : sources.request, launchProfiles: selectedProfiles };
-                    const roles = await readUiRequesterRoles(account, params.signal, readWorkflowRunSignInNeedsV1(choices).roleIds);
-                    const signInChoices = replay ? choices : { ...choices, roles };
-                    const lentSignIns = !replay || replacements.length
-                        ? await readWorkflowRunSignInsInContext(account, signInChoices,
+                    const selectedNeeds = readWorkflowRunSignInNeedsV1(choices);
+                    const replayNeeds = originalReview ? {
+                        agentTargets: new Map(originalReview.agentTargets.map(target => [buildBackendTargetKeyV2(target), target])),
+                        connectedServices: originalReview.connectedServices,
+                        providerConnectionIds: new Set(originalReview.providerConnectionIds),
+                        roleIds: new Set(originalReview.roleIds),
+                    } : undefined;
+                    const roles = await readUiRequesterRoles(account, params.signal, (replayNeeds ?? selectedNeeds).roleIds);
+                    const needs = replayNeeds ?? (replay ? selectedNeeds : readWorkflowRunSignInNeedsV1({ ...choices, roles }));
+                    const lentSignIns = !replay || originalReview || replacements.length
+                        ? await readWorkflowRunSignInsInContext(account, needs,
                             { machineId: root.machineId, custodianAccountId: root.custodianAccountId }, params.signal)
                         : undefined;
                     const signIns = startEnvironments.length
@@ -1521,7 +1540,7 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                     const projectFolder = project?.machineId === root.machineId ? { machineId: root.machineId, path: project.directory } : undefined;
                     const { readUiStartSkillRules } = await import('@/sync/ops/actions/readUiStartSkillRules');
                     const skillRules = readUiStartSkillRules(account, root.machineId, params.signal);
-                    const { agentTargets } = readWorkflowRunSignInNeedsV1({ ...choices, roles });
+                    const { agentTargets } = replay && !replayNeeds ? readWorkflowRunSignInNeedsV1({ ...choices, roles }) : needs;
                     const [skills, promptsIncomplete] = await Promise.all([
                         Promise.all((agentTargets.size ? [...agentTargets.values()] : [undefined]).map(agentTarget => selectStartSkills({
                             spawnInput: { agentTarget, ...(projectFolder ? { directory: { kind: 'path', path: projectFolder.path } } : {}) },
@@ -1531,7 +1550,14 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                             .then(prompts => prompts !== undefined, () => true),
                     ]);
                     params.signal?.throwIfAborted();
+                    const startChoicesReceipt = reviewDiscussionId && (!replay || originalReview)
+                        ? sealRunStartChoicesReceiptV1(contentRoot, { ...root, runId: confirmedRun.data.runId }, [...launchChoices, {
+                            reviewId: reviewDiscussionId, agentTargets: [...agentTargets.values()], connectedServices: [...needs.connectedServices],
+                            providerConnectionIds: [...needs.providerConnectionIds], roleIds: [...needs.roleIds],
+                        }], getRandomBytes)
+                        : undefined;
                     workflowRunBirth = { runDataKey: encodeBase64(dataKey), dataEncryptionKey,
+                        ...(startChoicesReceipt ? { startChoicesReceipt } : {}),
                         launchFacts: { ...projectWorkflowMaterializationLaunchFacts(requesterSettings),
                             ...(skills.some(result => result.incomplete || result.selected.some(({ skillId }) =>
                                 !FIRST_PARTY_SKILLS_V1.some(bundled => bundled.skillId === skillId))) ? { skillsIncomplete: true } : {}),

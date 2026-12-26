@@ -607,6 +607,13 @@ the Session reads and removes it. At the end of the call, the daemon removes any
 the Session left behind. The Run holds the key in memory until its round is written,
 and the next round brings its own.
 
+When the Review starts, the App seals the person's start choices in
+`sealRunStartChoicesReceiptV1`, bound to their Home, Account, the target installation,
+and the Run. The Workflow stores the opaque receipt with its accepted snapshot. When
+the person starts a new round with unchanged reviewers, their App opens the receipt
+for the original Run and Discussion and resolves those choices against their current
+Saved Secrets and sign-ins. The new Run receives only the material needed for its start.
+
 A Run the person starts in their Session there on an account they name, on the Agent's
 own default, or with one of their own Agents, goes the same way
 (`startsSessionRunOnPersonsAccountV1`), because that Machine can't open their Account. Their

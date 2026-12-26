@@ -555,6 +555,7 @@ const WorkflowAcceptedSnapshotDirectV1Schema = lazyZodSchema(() => z.strictObjec
   authorization: WorkflowAcceptedAuthorizationV1Schema,
   resultDelivery: z.optional(WorkflowResultDeliveryV1Schema),
   executionSeed: z.optional(WorkflowRunExecutionSeedV1Schema),
+  startChoicesReceipt: z.optional(z.string().check(z.base64())),
 }).check(z.superRefine((value, context) => {
   if (value.workspaceTarget.project.machineId !== value.machineId) {
     context.addIssue({

@@ -2425,7 +2425,8 @@ describe('captured Account Action response decoding', () => {
         const standalone = variant === 'Workflow with an own saved secret only';
         const deleted = variant === 'Workflow with a deleted secret Preset';
         const borrowed = variant === 'Workflow with a borrowed secret Preset';
-        const usesSaved = standalone || deleted || borrowed || variant === 'Workflow with an own saved secret Preset';
+        const reviewWithReceipt = variant === 'Review child with a chosen Preset';
+        const usesSaved = standalone || deleted || borrowed || reviewWithReceipt || variant === 'Workflow with an own saved secret Preset';
         const savedRef = formatSharedSavedSecretRefV1('preset-launch-secret');
         const savedValue = 'fixture-saved-start-token';
         const reviewId = 'guest-review-discussion';
@@ -2601,13 +2602,15 @@ describe('captured Account Action response decoding', () => {
         homes.answer(serverId, 'GET /v4/connect/qualified/group', { select: ownCodexPoolAnswer });
         const ownAgents = await answerOwnAgents({ material: { type: 'contentRoot', contentRoot: deriveAccountContentRootV2(secret) },
             randomBytes: getRandomBytes, writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: 1 }) }, custodian.accountId);
-        if (usesSaved) homes.answer(serverId, 'GET /v1/account/saved-secrets/resources/materials', { body: { resources: deleted ? [] : [{
+        let savedSecretVersion = { value: savedValue, revision: 2 };
+        if (usesSaved) homes.answer(serverId, 'GET /v1/account/saved-secrets/resources/materials', { select: () => ({ body: { resources: deleted ? [] : [{
             resourceId: 'preset-launch-secret', encryptionMode: 'plain', recipientEnvelope: null,
-            storedContent: { t: 'plain', v: { v: 1, name: 'Start', kind: 'token', value: savedValue } },
+            storedContent: { t: 'plain', v: { v: 1, name: 'Start', kind: 'token', value: savedSecretVersion.value } },
             entry: { ref: savedRef, source: 'shared_resource', relationship: borrowed ? 'recipient' : 'owner',
-                ownerAccountId: borrowed ? 'other-account' : captured.accountId, name: 'Start', kind: 'token', revision: 2, materialStatus: 'ready',
+                ownerAccountId: borrowed ? 'other-account' : captured.accountId, name: 'Start', kind: 'token',
+                revision: savedSecretVersion.revision, materialStatus: 'ready',
                 capabilities: { use: true, rename: !borrowed, rotate: !borrowed, manageAccess: !borrowed, delete: !borrowed } },
-        }] } });
+        }] } }) });
         // This person has not saved a default account for any Agent yet.
         homes.answer(serverId, 'GET /v1/account/entity-rows/connected-accounts/purposes', { body: { status: 'absent' } });
         homes.answer(serverId, 'POST /v1/account/entity-rows/connected-accounts/purposes', { body: { status: 'updated', revision: 1, cursor: 1 } });
@@ -2753,7 +2756,21 @@ describe('captured Account Action response decoding', () => {
             }
             expect(birth).toMatchObject(reviewChild ? { reviewKey: { discussionId: reviewId,
                 reviewDataKey: encodeBase64(reviewDataKey), dataEncryptionKey: reviewDataEncryptionKey } } : {});
-            if (!reviewChild) expect(birth).not.toHaveProperty('reviewKey');
+            if (reviewChild) {
+                const { openRunStartChoicesReceiptV1 } = await import('@happier-dev/protocol/execution/runs/runStartChoicesReceiptV1');
+                const receipt = birth.startChoicesReceipt;
+                if (!receipt) throw new Error('Review start did not carry its start choices receipt');
+                const receiptScope = { serverIdentityId: root.serverIdentityId, accountId: captured.accountId, installationId, runId: input.runId };
+                const contentRoot = deriveAccountContentRootV2(secret);
+                expect(openRunStartChoicesReceiptV1(contentRoot, receiptScope, receipt)).toEqual(expect.arrayContaining([
+                    expect.objectContaining({ selector: { profileId: presetId } }),
+                    expect.objectContaining({ reviewId }),
+                ]));
+                expect(openRunStartChoicesReceiptV1(contentRoot, { ...receiptScope, accountId: custodian.accountId }, receipt)).toBeNull();
+                expect(openRunStartChoicesReceiptV1(contentRoot, { ...receiptScope, runId: sourceRunId }, receipt)).toBeNull();
+                expect(openRunStartChoicesReceiptV1(contentRoot, { ...receiptScope, installationId: 'other-installation' }, receipt)).toBeNull();
+                expect(openRunStartChoicesReceiptV1(contentRoot, { ...receiptScope, serverIdentityId: 'other-home' }, receipt)).toBeNull();
+            } else expect(birth).not.toHaveProperty('reviewKey');
             expect(birth.launchProfiles?.map(({ id }) => id)).toEqual([presetId]);
             const carried = JSON.stringify(opened);
             expect([secret, deriveAccountContentRootV2(secret)].some(key =>
@@ -2776,6 +2793,44 @@ describe('captured Account Action response decoding', () => {
             expect(selectWorkflowStepSignInGrantsV1(birth.signIns, ownCodex.selection)).toMatchObject({
                 ok: true, selected: [{ credential: { service: ownCodex.service, accountId: 'own-account' } }],
             });
+            if (reviewWithReceipt) {
+                const { createWorkflowRunSummaryFixture } = await import('@/dev/testkit/fixtures/workflowRunFixtures');
+                const { sealWorkflowAcceptedSnapshotStoredEnvelopeV1, serializeWorkflowStoredContentEnvelopeV1 } =
+                    await import('@happier-dev/protocol/workflows/workflowStoredContentV1');
+                if (!accepted.ok || !('origin' in accepted.snapshot) || !birth.startChoicesReceipt) throw new Error('Review start was not accepted');
+                const runId = input.runId;
+                const currentness = createAccountEncryptionCurrentnessFixtureForCredentials(captured.credentials);
+                const acceptedEnvelope = serializeWorkflowStoredContentEnvelopeV1(sealWorkflowAcceptedSnapshotStoredEnvelopeV1({
+                    mode: 'e2ee', runDataKey: decodeBase64(birth.runDataKey, 'base64'), randomBytes: getRandomBytes,
+                    acceptedSnapshot: { ...accepted.snapshot, startChoicesReceipt: birth.startChoicesReceipt },
+                    binding: { v: 1, purpose: 'accepted_snapshot', accountId: captured.accountId, runId },
+                }));
+                homes.answer(serverId, workflowStoragePath, { body: {
+                    run: createWorkflowRunSummaryFixture({ id: runId, ownerAccountId: captured.accountId, machineId }),
+                    acceptedEnvelope, checkpointEnvelope: null, resultEnvelope: null, keyCensus: {
+                        runId, ownerAccountId: captured.accountId, visibleTeamId: null, encryptionMode: 'e2ee', access: 'owner',
+                        ownerAccountCurrentness: { mode: 'e2ee', version: 1, contentKeyFingerprint: currentness.contentKeyFingerprint },
+                        dataEncryptionKey: birth.dataEncryptionKey, callerDataEncryptionKey: birth.dataEncryptionKey, recipients: [],
+                    },
+                } });
+                savedSecretVersion = { value: 'fixture-rotated-token', revision: 3 };
+                const nextRunId = 'ada793c2-d4ee-4ee9-8938-d4619c526ee0';
+                await executeOriginalAccountActionTransport({ account: captured, accountMode: 'e2ee', binding: root,
+                    input: { runId: nextRunId, source: { kind: 'inline', definition: { blocks: ['replay'] },
+                        replay: { runId, intent: 'another_round' } } },
+                    authority: 'present_user', reviewDiscussionId: reviewId, workflowRequesterDisclosure: requesterDisclosure,
+                    machineCustody: { accountMode: 'e2ee', installationId, installationPublicKey: installation.publicKey, custodian },
+                });
+                expect(received).toHaveBeenCalledTimes(2);
+                const nextBirth = openExternalActionRequesterAccountContextV1({ ...address,
+                    authorization: received.mock.calls[1]![0] })?.workflowRunBirth;
+                const nextEnvironment = nextBirth?.signIns?.startEnvironments;
+                const nextEnvironments = typeof nextEnvironment === 'string' ? await openWorkflowStartEnvironmentsV1({
+                    sealedContent: nextEnvironment, scope: { ...scope, runId: nextRunId }, recipientXWingSeed,
+                }) : undefined;
+                expect(nextEnvironments?.length).toBe(1);
+                expect(nextEnvironments?.[0]?.values.START_TOKEN === savedSecretVersion.value).toBe(true);
+            }
             return;
         }
         expect(opened.credentials.token === createOtherComputerSignInTokenForTests(captured.accountId, machineId)).toBe(true);

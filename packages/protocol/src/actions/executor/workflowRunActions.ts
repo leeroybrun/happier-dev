@@ -465,7 +465,8 @@ export async function prepareOwnedWorkflowReplaySourceV1(params: Readonly<{
   const namedSessionIds = changedReview
     ? readNamedSessionIdsV1(changedReview.inputs, [changedReview.definition, changedReview.inputs])
     : readNamedSessionIdsV1(inputs, [definition, ...Object.values(frozenChildren), inputs]);
-  return { key: { runId, runDataKey: encodeBase64(enc.runCrypto.runDataKey) }, namedSessionIds };
+  return { key: { runId, runDataKey: encodeBase64(enc.runCrypto.runDataKey) }, namedSessionIds,
+    startChoicesReceipt: 'startChoicesReceipt' in accepted ? accepted.startChoicesReceipt : undefined };
 }
 
 function principal(args: RunArgs) {
@@ -2427,6 +2428,9 @@ export function createWorkflowAccountRunActionOwner(deps: WorkflowAccountRunActi
       }
       const discussionRound = readWorkflowDiscussionRoundBindingV1(accepted);
       if (!('origin' in accepted)) throw workflowError('invalid_input');
+      const startChoicesReceipt = 'heldRun' in enc && enc.heldRun.runId === input.runId
+        ? enc.heldRun.birth.startChoicesReceipt : undefined;
+      if (startChoicesReceipt) accepted = { ...accepted, startChoicesReceipt };
       if (!assertNonEscalatingPermissionMode({ requestedMode: accepted.authorization.admittedPermissionCeiling,
         callerMode: admittedCallerMode }).ok) throw workflowError('run_access_denied');
       if (reviewedSources && !requesterConfirmation) await deps.approveRepositoryReview?.(reviewedSources, context);

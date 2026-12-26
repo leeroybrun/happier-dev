@@ -516,6 +516,7 @@ export const WorkflowRunBirthV1Schema = lazyZodSchema(() => z.strictObject({
   launchProfiles: z.optional(z.array(RestrictedStartLaunchProfileV1Schema)),
   /** Only the existing Discussion this composed Review uses. */
   reviewKey: z.optional(ReviewRunKeyV1Schema),
+  startChoicesReceipt: z.optional(z.string().check(z.base64())),
   /** The Roles its steps name; the other computer can't open this Account. */
   roles: z.optional(RequesterRolesV1Schema),
   /** The guest's own rules before and after a Session starts. Their conditions are sealed for the guest's devices only. */

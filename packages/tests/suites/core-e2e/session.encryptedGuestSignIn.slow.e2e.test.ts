@@ -1053,7 +1053,7 @@ async function printReviewWorkflowDiagnostics({ machine, agent }: Awaited<Return
   console.info('Review daemon process output', await readDaemonDiagnostics(machine.daemon));
 }
 
-it.each(['Preset', 'several reviewers', 'steps', 'Fix in this Session', 'grant removal'] as const)(
+it.each(['Preset', 'unchanged Preset with a Saved Secret', 'several reviewers', 'steps', 'Fix in this Session', 'grant removal'] as const)(
   "starts a composed Review for an encrypted guest: %s", async scenario => {
   const workspaceDir = createRunDirs({ runLabel: 'core' }).testDir(`encrypted-guest-review-workflow-${randomUUID()}`);
   await initGitRepo({ repoDir: workspaceDir });
@@ -1095,16 +1095,37 @@ it.each(['Preset', 'several reviewers', 'steps', 'Fix in this Session', 'grant r
     const input = { sessionId, reviewers: [engine], instructions: 'Review the changed line.',
       changeType: 'uncommitted', reviewCommentAuthorIntent: 'open' } as const;
 
+    const secretName = 'SHOP_TOKEN';
+    const secretId = randomUUID();
+    const [initialSecret, currentSecret] = [randomUUID(), randomUUID()];
+    let secretRevision: number | undefined;
     const startReview = async () => {
-      if (scenario === 'Preset') {
+      if (scenario === 'Preset' || scenario === 'unchanged Preset with a Saved Secret') {
         const accountId = connectedServices.bindingsByServiceId[buildQualifiedPluginContributionKey(SERVICE)]?.profileId;
         if (!accountId) throw new Error('The guest reviewer has no personal sign-in');
         const profile = LaunchProfileV2Schema.parse({ v: SESSION_PRESET_BODY_VERSION, id: randomUUID(), name: 'My guest reviewer',
           preferredAgentTargetKey: buildBackendTargetKeyV2(agentTarget), createdAt: Date.now(), updatedAt: Date.now(),
+          ...(scenario === 'unchanged Preset with a Saved Secret'
+            ? { envVarRequirements: [{ name: secretName, kind: 'secret', required: true }] } : {}),
           connectedAccounts: [{ purpose: { consumer: agentTarget.identity, purpose: 'model_upstream_api_key' },
             choice: { account: 'personal', target: { kind: 'account', account: { service: SERVICE, accountId } } } }],
         });
-        expect(await act('launch_profiles.create', { profile, expectedRevision: 'absent' })).toMatchObject({ status: 'updated', id: profile.id });
+        const created = await act('launch_profiles.create', { profile, expectedRevision: 'absent' });
+        expect(created).toMatchObject({ status: 'updated', id: profile.id });
+        if (scenario === 'unchanged Preset with a Saved Secret') {
+          if (!created || typeof created !== 'object' || !('revision' in created) || typeof created.revision !== 'number') {
+            throw new Error('Preset creation omitted its revision');
+          }
+          const makeSecret = async (resourceId: string, value: string) =>
+            await prepareSavedSecretResourceCreateForOperation({
+              credentials: guest.credentials, accountId: accountIdOf(guest), accountMode: 'e2ee',
+              resourceId, displayName: 'Reviewer token', kind: 'token', value, serverHttpBaseUrl: shared.fixture.server.baseUrl,
+            });
+          const saved = SharedSavedSecretMutationOutputV1Schema.parse(await act('secrets.shared.create', await makeSecret(secretId, initialSecret)));
+          secretRevision = saved.revision;
+          await act('launch_profiles.save', { id: profile.id, expectedRevision: created.revision, profile,
+            secretBindings: { [secretName]: formatSharedSavedSecretRefV1(secretId) } });
+        }
         const placement = { executionTarget: machine.target, directory: { kind: 'path', path: workspaceDir }, terminal: { mode: 'plain' } } as const;
         return { ...input, reviewers: [{ kind: 'agent', choice: { kind: 'preset', presetId: profile.id, presetName: profile.name }, placement }] };
       }
@@ -1171,6 +1192,31 @@ it.each(['Preset', 'several reviewers', 'steps', 'Fix in this Session', 'grant r
       expect(applied).toMatchObject({ status: 'accepted' });
     };
     if (scenario === 'Fix in this Session') await fixInThisSession();
+    if (scenario === 'unchanged Preset with a Saved Secret') {
+      const expectedDigest = (value: string) => createHash('sha256').update(value).digest('hex');
+      const startedWithSecret = async () => {
+        const events = await readFakeClaudeLogEvents(agent.logPath);
+        const prompts = events.filter(event => event.type === 'sdk_stdin' && String(event.userText).includes(input.instructions));
+        return prompts.map(prompt => events.find(event => event.type === 'invocation' && event.invocationId === prompt.invocationId)
+          ?.environmentAttestation?.[secretName]?.sha256);
+      };
+      expect(await startedWithSecret()).toEqual([expectedDigest(initialSecret)]);
+      if (secretRevision === undefined) throw new Error('Saved Secret creation omitted its revision');
+      const changed = await execute('secrets.update', { secretId, expectedUpdatedAt: secretRevision, value: currentSecret, storage: 'encrypted' });
+      expect(changed.ok, 'The requester changed the original Saved Secret').toBe(true);
+      const round = await execute('review.new_round', { runId, continuedReviewId: started.reviewRound.reviewId },
+        { externalActionTarget: { kind: 'machine', machineId: machine.target.machineId } });
+      if (!round.ok) throw new Error(`The New round press was refused: ${JSON.stringify(round)}`);
+      const { run: next } = WorkflowRunStartResultV1Schema.parse(round.result);
+      const settled = WorkflowRunWaitResultV1Schema.parse(await act('workflow.run.wait', {
+        runId: next.id, conditions: ['terminal', 'attention', 'paused'], timeoutSeconds: 120,
+      }));
+      expect(settled, JSON.stringify(settled)).toMatchObject({ observation: 'terminal', run: { state: 'succeeded' } });
+      expect(await startedWithSecret()).toEqual([expectedDigest(initialSecret), expectedDigest(currentSecret)]);
+      const transcript = JSON.stringify(await act('session.transcript.get', { sessionId }));
+      expect([initialSecret, currentSecret].some(value => transcript.includes(value))).toBe(false);
+      expect(await filesContaining(machine.homeDir, [initialSecret, currentSecret])).toEqual([]);
+    }
     if (scenario === 'Preset') {
       const round = await execute('review.new_round', {
         runId, continuedReviewId: started.reviewRound.reviewId,
