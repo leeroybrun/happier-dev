@@ -175,10 +175,11 @@ function ScopedDocumentShareSheet(props: DocumentShareSheetProps & Readonly<{ sc
         readOnly: !controller.loading && !controller.issue && !controller.model.editable,
         retryContent: controller.retryContent,
     });
-    // Who can open it: the owner and every direct grant, people and Teams (a Team group counts with the Teams).
-    const teamGrants = controller.model.grants.filter(row => row.principal.ref.kind !== 'account').length;
+    // Who can open it: the owner and every direct grant with somebody who holds a key, people and Teams (a Team group counts with the Teams).
+    const openGrants = controller.grants.filter(grant => !grant.readiness || grant.readiness.readyCount > 0);
+    const teamGrants = openGrants.filter(grant => grant.principal.kind !== 'account').length;
     const audienceFact = t('shareSheet.documents.audience', {
-        people: (controller.model.owner ? 1 : 0) + controller.model.grants.length - teamGrants, teams: teamGrants });
+        people: (controller.model.owner ? 1 : 0) + openGrants.length - teamGrants, teams: teamGrants });
     const settled = !controller.loading && !controller.issue;
     // The public link adds everyone who holds it, which no count of people covers. Until it is read, nothing is claimed.
     const publicLinkOn = canManagePublicLink && publicLinkActive;

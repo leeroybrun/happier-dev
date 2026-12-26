@@ -2193,6 +2193,20 @@ describe('DocumentShareSheet', () => {
         }
     });
 
+    it('counts only people and Teams with somebody who can open the document', async () => {
+        const nobody = { readyCount: 0, pendingCount: 0,
+            unavailableCounts: { plain_account: 1, encryption_setup_required: 0, encryption_inconsistent: 0 } };
+        host.grants = [{ ...ana, readiness: nobody }, studio];
+        const screen = await renderScreen(<DocumentShareSheet artifactId="wf-1" kind="workflow-definition.v1" />);
+        try {
+            await settle();
+            expect(screen.getTextContent()).toContain(t('shareSheet.tasks.readiness.homeManaged'));
+            expect(screen.getTextContent()).toContain(t('shareSheet.documents.audience', { people: 1, teams: 1 }));
+        } finally {
+            await screen.unmount();
+        }
+    });
+
     it('names nothing to wait for once this app has passed on the key to a new recipient', async () => {
         host.receiptPredatesKeys = true;
         const screen = await renderScreen(<DocumentShareSheet artifactId="wf-1" kind="workflow-definition.v1" />);

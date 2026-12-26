@@ -206,6 +206,20 @@ describe('fetchAndApplyArtifactsList', () => {
         await expect(open(refusal)).rejects.toMatchObject({ code: 'artifact_content_unavailable' });
     });
 
+    it('opens an encrypted item shared directly with a Home-managed account as its locked row, with that reason', async () => {
+        const { fetchArtifactForViewFromApi } = await import('./syncArtifacts');
+        const { header: _header, dataEncryptionKey: _key, provenance: _provenance, provenanceDataEncryptionKey: _provenanceKey, ...facts } = teamOwnedHead(2);
+        const locked = { ...facts, access: 'view', kindHint: null, encryptionMode: 'e2ee', availability: { kind: 'locked', reason: 'encryption_material_unavailable' } };
+        const open = (header: unknown) => fetchArtifactForViewFromApi({ credentials: { token: createAccountTokenForTests('plain-direct') }, artifactId: locked.id,
+            encryption: null, artifactDataKeys: new Map(), request: async (path, init) => init?.method === 'POST'
+                ? json({ projection: 'headers', items: [header] })
+                : path.includes(locked.id) ? Response.json({ error: 'recipient_key_unavailable', reason: 'plain_account' }, { status: 409 }) : json({ mode: 'plain', updatedAt: 1 }) });
+        await expect(open({ artifactId: locked.id, ok: true, artifact: locked })).resolves.toMatchObject({ artifact: { id: locked.id,
+            isDecrypted: false, availability: { kind: 'locked', reason: 'plain_account' } } });
+        await expect(open({ artifactId: locked.id, ok: false, error: 'artifact_not_found', status: 404, retryable: false }))
+            .rejects.toMatchObject({ code: 'recipient_key_unavailable' });
+    });
+
     it('preserves a concurrent Session receipt when a pending-state census observes settlement and proves true deletion by exact id', async () => {
         const { fetchAndApplyArtifactsList, decryptArtifactListItems } = await import('./syncArtifacts');
         const approval = ApprovalRequestV1Schema.parse({ v: 1, status: 'open', createdAtMs: 1, updatedAtMs: 1,

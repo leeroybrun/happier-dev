@@ -1456,9 +1456,13 @@ export async function fetchArtifactDetailFromApi(params: ArtifactBodyReadParams)
     throw result.reason;
 }
 
-/** Home refuses content it holds no key for with the same code as other unreadable content; only its header row tells them apart. */
+/**
+ * Home refuses content it holds no key for with the same code as other unreadable content; only its header row tells them
+ * apart. To an Account with Home-managed storage it names the missing key itself.
+ */
 async function readKeylessArtifact(params: ArtifactBodyReadParams, refusal: unknown): Promise<DecryptedArtifact | null> {
-    if (!(refusal instanceof HappyError) || refusal.code !== 'artifact_content_unavailable' || refusal.canTryAgain || params.projectSourceId) return null;
+    if (!(refusal instanceof HappyError) || refusal.canTryAgain || params.projectSourceId
+        || refusal.code !== 'artifact_content_unavailable' && refusal.code !== 'recipient_key_unavailable') return null;
     const [read] = await fetchArtifactReadBatch(params.credentials, [params.artifactId], { request: params.request,
         readTransport: params.readTransport, signal: params.signal, projection: 'headers' }).catch(() => []);
     throwIfAborted(params.signal);
