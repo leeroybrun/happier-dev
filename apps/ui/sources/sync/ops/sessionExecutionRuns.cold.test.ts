@@ -18,12 +18,56 @@ const homes = createHomeGovernanceHarness();
 const boundary = { ...homes, request: createSessionReadBatchFetchBoundary(homes.request) };
 installHomeGovernanceBoundaries(boundary);
 installDisconnectedServerSocketBoundary();
-const { sessionExecutionRunStart } = await import('./sessionExecutionRuns');
+const { sessionExecutionRunGet, sessionExecutionRunStart } = await import('./sessionExecutionRuns');
+const { readRunningExecutionRunRosterSnapshot, refreshRunningExecutionRunRoster, subscribeRunningExecutionRunRoster } = await import('@/sync/runtime/executionRuns/executionRunActivityBus');
 const { createUiExecutionRunActionDeps } = await import('./actions/executionRunActionDeps');
 const { getStorage } = await import('@/sync/domains/state/storage');
 const initial = getStorage().getState();
 beforeEach(async () => { await homes.reset(); installHomeGovernanceBoundaries(boundary); rpc.mockReset(); });
 afterEach(() => { getStorage().setState(initial, true); standardCleanup(); });
+
+it.each([false, true])('settles the Agents roster when an exact retained Run read discovers its lost host (List in flight: %s)', async (inFlight) => {
+    const serverId = await homes.addHome({ name: 'Run Home', serverUrl: 'https://run-home.test', accountId: 'alice', currentAccount: true });
+    const address = { serverId, sessionId: 'run-session' };
+    const running = {
+        runId: 'kept-run', callId: 'run-call', sidechainId: 'run-thread', intent: 'agent',
+        backendTarget: { kind: 'builtInAgent', agentId: 'codex' }, permissionMode: 'read_only',
+        retentionPolicy: 'resumable', runClass: 'long_lived', ioMode: 'streaming',
+        status: 'running', startedAtMs: 1, turnInFlight: true,
+    } as const;
+    const lost = { ...running, status: 'failed', finishedAtMs: 2, turnInFlight: false,
+        error: { code: 'execution_run_host_lost', message: 'Execution host lost' } } as const;
+    let finishStaleList: (rows: [typeof running]) => void = () => {};
+    const staleList = new Promise<[typeof running]>((resolve) => { finishStaleList = resolve; });
+    const list = vi.fn<() => Promise<Array<typeof running | typeof lost>>>()
+        .mockResolvedValueOnce([running])
+        .mockReturnValueOnce(staleList)
+        .mockResolvedValue([lost]);
+    const observed: string[] = [];
+    const unsubscribe = subscribeRunningExecutionRunRoster(address, () => {
+        const snapshot = readRunningExecutionRunRosterSnapshot(address);
+        observed.push(snapshot.runs.length ? 'running' : snapshot.finishedRuns[0]?.status ?? 'unknown');
+    }, list, () => true);
+    try {
+        await vi.waitFor(() => expect(readRunningExecutionRunRosterSnapshot(address).runs).toEqual([running]));
+        if (inFlight) refreshRunningExecutionRunRoster(address);
+        rpc.mockResolvedValue({ run: lost });
+        const details = await sessionExecutionRunGet(address.sessionId, { runId: running.runId, includeStructured: true }, { serverId });
+        expect(details).toMatchObject({ run: lost });
+        expect(readRunningExecutionRunRosterSnapshot(address)).toMatchObject({
+            runs: [], finishedRuns: [{ runId: running.runId, status: 'failed', finishedAtMs: 2 }],
+        });
+        if (inFlight) {
+            finishStaleList([running]);
+            await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+            const firstFailed = observed.indexOf('failed');
+            expect(firstFailed).toBeGreaterThan(-1);
+            expect(observed.slice(firstFailed)).not.toContain('running');
+        } else {
+            expect(list).toHaveBeenCalledOnce();
+        }
+    } finally { unsubscribe(); }
+});
 
 it.each([
     { expectedMachineId: 'machine-1', active: true },

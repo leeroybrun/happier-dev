@@ -99,6 +99,24 @@ function publishRoster(roster: Roster, status: Readonly<{ loading: boolean; fail
     for (const listener of [...roster.listeners]) listener();
 }
 
+function applyRunState(roster: Roster, state: ExecutionRunPublicState): void {
+    const previous = roster.snapshot.runs;
+    const index = previous.findIndex(run => run.runId === state.runId);
+    const runs = previous.slice();
+    if (state.status !== 'running') {
+        if (index >= 0) runs.splice(index, 1);
+    } else if (index >= 0 && previous[index]?.startedAtMs === state.startedAtMs) {
+        runs[index] = state;
+    } else {
+        if (index >= 0) runs.splice(index, 1);
+        runs.push(state);
+        runs.sort((left, right) => right.startedAtMs - left.startedAtMs || left.runId.localeCompare(right.runId));
+    }
+    const otherFinished = roster.snapshot.finishedRuns.filter(run => run.runId !== state.runId);
+    publishRoster(roster, { loading: false, failed: false }, runs, true,
+        state.status !== 'running' ? [state, ...otherFinished] : otherFinished);
+}
+
 function refreshRoster(key: string, roster: Roster): void {
     if (rostersBySessionAddress.get(key) !== roster) return;
     if (roster.request) {
@@ -108,10 +126,13 @@ function refreshRoster(key: string, roster: Roster): void {
     const request = {};
     roster.request = request;
     roster.invalidated = false;
+    const snapshotBeforeRead = roster.snapshot;
+    const wasSuperseded = () => roster.invalidated && roster.snapshot !== snapshotBeforeRead;
     void (async () => {
         try {
             const listed = await roster.read();
             if (rostersBySessionAddress.get(key) !== roster || roster.request !== request) return;
+            if (wasSuperseded()) return;
             if (listed === 'unreachable') {
                 publishRoster(roster, { loading: false, failed: false, unreachable: true }, EMPTY_RUNNING_RUNS, false);
                 return;
@@ -123,7 +144,7 @@ function refreshRoster(key: string, roster: Roster): void {
                 listed === null ? roster.snapshot.hasRuns : listed.length > 0,
                 listed === null ? roster.snapshot.finishedRuns : listed.filter(run => run.status !== 'running'));
         } catch {
-            if (rostersBySessionAddress.get(key) === roster && roster.request === request) {
+            if (rostersBySessionAddress.get(key) === roster && roster.request === request && !wasSuperseded()) {
                 publishRoster(roster, { loading: false, failed: true });
             }
         } finally {
@@ -147,6 +168,15 @@ export function refreshRunningExecutionRunRoster(address: SessionAddress): void 
     const key = sessionAddressKey(address);
     const roster = rostersBySessionAddress.get(key);
     if (roster) refreshRoster(key, roster);
+}
+
+/** A retained read can discover a lost host after its last Session socket update. */
+export function settleObservedLostRunHost(address: SessionAddress, state: ExecutionRunPublicState): void {
+    const roster = rostersBySessionAddress.get(sessionAddressKey(address));
+    if (!roster || !roster.snapshot.runs.some(run => run.runId === state.runId && run.startedAtMs === state.startedAtMs
+        && run.callId === state.callId)) return;
+    if (roster.request) roster.invalidated = true;
+    applyRunState(roster, state);
 }
 
 export function subscribeRunningExecutionRunRoster(
@@ -177,21 +207,7 @@ export function subscribeRunningExecutionRunRoster(
                 refreshRoster(key, created);
                 return;
             }
-            const previous = created.snapshot.runs;
-            const index = previous.findIndex(run => run.runId === state.runId);
-            const runs = previous.slice();
-            if (state.status !== 'running') {
-                if (index >= 0) runs.splice(index, 1);
-            } else if (index >= 0 && previous[index]?.startedAtMs === state.startedAtMs) {
-                runs[index] = state;
-            } else {
-                if (index >= 0) runs.splice(index, 1);
-                runs.push(state);
-                runs.sort((left, right) => right.startedAtMs - left.startedAtMs || left.runId.localeCompare(right.runId));
-            }
-            const otherFinished = created.snapshot.finishedRuns.filter(run => run.runId !== state.runId);
-            publishRoster(created, { loading: false, failed: false }, runs, true,
-                state.status !== 'running' ? [state, ...otherFinished] : otherFinished);
+            applyRunState(created, state);
         });
         const unsubscribeCatchUp = subscribeHomeAccountChange((event) => {
             // Exact unrelated pages cannot change this Session's admission.

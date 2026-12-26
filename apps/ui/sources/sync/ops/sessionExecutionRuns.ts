@@ -44,7 +44,7 @@ import { readSessionSnapshotForAuthority, SessionSnapshotReadError } from '@/syn
 import { resolveMachineControlTargetForSessionFromState } from '@/sync/domains/session/resolveMachineTargetForSessionFromState';
 import { readSessionOwnerMetadataView } from '@/sync/domains/session/readSessionOwnerMetadataView';
 import { isActionAccountScopeChangedError } from '@/sync/domains/scope/actionAccountScopeError';
-import { notifyExecutionRunActivity } from '@/sync/runtime/executionRuns/executionRunActivityBus';
+import { notifyExecutionRunActivity, settleObservedLostRunHost } from '@/sync/runtime/executionRuns/executionRunActivityBus';
 import { readMachineControlTargetForSession } from '@/sync/ops/sessionMachineTarget';
 import { storage } from '@/sync/domains/state/storage';
 import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
@@ -477,6 +477,13 @@ export async function sessionExecutionRunGet(
         const parsed = ExecutionRunGetResponseSchema.safeParse(response);
         if (!parsed.success) {
             return { ok: false, error: 'Unsupported response from session RPC' };
+        }
+        const { run } = parsed.data;
+        if (run.runId === request.runId && run.status === 'failed' && run.error?.code === 'execution_run_host_lost'
+            && !opts?.signal?.aborted && !opts?.context?.externalActionCredential
+            && !opts?.context?.externalActionExecutionAuthorization && !opts?.context?.rpcSessionAuthorization) {
+            opts?.account?.assertCurrent();
+            settleObservedLostRunHost({ serverId, sessionId }, run);
         }
         return parsed.data;
     } catch (error) {
