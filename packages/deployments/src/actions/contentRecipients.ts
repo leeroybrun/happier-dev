@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import type {
   ActionExecutorContext,
   ActionExecutorDeps,
@@ -57,7 +58,7 @@ async function collectEnvironmentDomains(ports: DeploymentContentRecipientPortsV
     const page = readResult(DeploymentDomainListResultV1Schema, await ports.deploymentAction('deployments.domains.list',
       { serverId, environmentId, ...(cursor ? { cursor } : {}) }, context));
     if (!page?.ok) break;
-    domainHeads.push(...page.domains.map(domain => domain.contentArtifactId));
+    domainHeads.push(...page.domains.filter(hasDeploymentArtifactContentV1).map(domain => domain.contentArtifactId));
     cursor = page.nextCursor ?? undefined;
   } while (cursor);
   return domainHeads;
@@ -92,7 +93,8 @@ async function collectEnvironmentAndLinkHeads(ports: DeploymentContentRecipientP
   const detail = readResult(DeploymentEnvironmentGetResultV1Schema,
     await ports.deploymentAction('deployments.environments.get', { serverId, environmentId }, context));
   if (!detail?.ok) return null;
-  heads.push(detail.environment.contentArtifactId, ...detail.targetLinks.map(link => link.contentArtifactId));
+  if (detail.environment.contentArtifactId !== null) heads.push(detail.environment.contentArtifactId);
+  heads.push(...detail.targetLinks.filter(hasDeploymentArtifactContentV1).map(link => link.contentArtifactId));
   return detail;
 }
 
@@ -160,7 +162,7 @@ export function prepareProjectSourceDeploymentRecipientsV1(ports: DeploymentCont
           const environmentIds = new Set(page.items.map(item => item.id));
           for (const id of environmentIds) completeDomainInventory.add(id);
           for (const domain of page.liveAddressDomains) {
-            if (environmentIds.has(domain.environmentId)) heads.push(domain.contentArtifactId);
+            if (environmentIds.has(domain.environmentId) && hasDeploymentArtifactContentV1(domain)) heads.push(domain.contentArtifactId);
           }
         }
         if (page.runtimeTargetLinks === undefined) {
@@ -190,7 +192,8 @@ export function prepareProjectSourceDeploymentRecipientsV1(ports: DeploymentCont
               continue;
             }
             const links = [...runtimeLinks, ...dataLinks];
-            heads.push(item.contentArtifactId, ...links.map(link => link.contentArtifactId));
+            if (item.contentArtifactId !== null) heads.push(item.contentArtifactId);
+            heads.push(...links.filter(hasDeploymentArtifactContentV1).map(link => link.contentArtifactId));
             listedEnvironments.push({
               environmentId: item.id,
               activeDeploymentIds: links.flatMap(link => link.activeDeploymentId ? [link.activeDeploymentId] : []),
@@ -236,10 +239,10 @@ async function collectRotatedEnvironmentHeads(
     context,
   ));
   if (!detail?.ok) return;
-  heads.push(detail.environment.contentArtifactId);
+  if (detail.environment.contentArtifactId !== null) heads.push(detail.environment.contentArtifactId);
   if (includeRuntimeLink && detail.environment.runtimeTargetLinkId) {
     const runtimeLink = detail.targetLinks.find(link => link.id === detail.environment.runtimeTargetLinkId);
-    if (runtimeLink) heads.push(runtimeLink.contentArtifactId);
+    if (runtimeLink && hasDeploymentArtifactContentV1(runtimeLink)) heads.push(runtimeLink.contentArtifactId);
   }
 }
 
@@ -284,7 +287,7 @@ export function withDeploymentEnvironmentRecipientDeliveryV1(route: DeploymentAc
           context,
         ));
         const linked = detail?.ok ? detail.targetLinks.find(link => link.id === targetLinkId) : undefined;
-        if (linked) heads.push(linked.contentArtifactId);
+        if (linked && hasDeploymentArtifactContentV1(linked)) heads.push(linked.contentArtifactId);
       });
       return result;
     }

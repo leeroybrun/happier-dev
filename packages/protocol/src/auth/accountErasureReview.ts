@@ -1,6 +1,6 @@
 import { DEPLOYMENT_ENVIRONMENT_ARTIFACT_KIND_V1, DEPLOYMENT_TARGET_LINK_ARTIFACT_KIND_V1 } from '../artifacts/deploymentArtifactKindsV1.js';
-import { DeploymentArtifactContentReferenceV1Schema, readDeploymentArtifactHeaderV1,
-  type DeploymentArtifactContentReferenceV1, type OpenedDeploymentArtifactV1 } from '../deployments/deploymentArtifactContentReferenceV1.js';
+import { DeploymentArtifactContentReferenceV1Schema, hasDeploymentArtifactContentV1, readDeploymentArtifactHeaderV1,
+  RetainedDeploymentArtifactContentReferenceV1Schema, type RetainedDeploymentArtifactContentReferenceV1, type OpenedDeploymentArtifactV1 } from '../deployments/deploymentArtifactContentReferenceV1.js';
 import { lazyZodSchema } from '../lazyZodSchema.js';
 import { ManagedResourceDependencyV1Schema } from '../machines/managed/managedResourceDependencyV1.js';
 import { z } from '../zodRuntimePolicy.js';
@@ -21,7 +21,7 @@ export const AccountErasurePreviewResponseV1Schema = lazyZodSchema(() => z.stric
   remainingDeployments: z.optional(z.array(z.strictObject({ ...accountErasureRemainingDeploymentFieldsV1,
     /** The Home already stores Project names in plain text; the titles below stay in their Artifacts. */
     projectName: z.string(),
-    environmentContent: DeploymentArtifactContentReferenceV1Schema, targetContent: DeploymentArtifactContentReferenceV1Schema }))),
+    environmentContent: DeploymentArtifactContentReferenceV1Schema, targetContent: RetainedDeploymentArtifactContentReferenceV1Schema }))),
 }));
 export type AccountErasurePreviewResponseV1 = z.infer<typeof AccountErasurePreviewResponseV1Schema>;
 
@@ -30,9 +30,10 @@ export async function openAccountErasureReviewV1(preview: AccountErasurePreviewR
 ): Promise<AccountErasureReviewV1 | ReturnType<typeof accountErasureReviewUnavailable>> {
   const remaining = preview.remainingDeployments ?? [];
   const ids = [...new Set([...preview.sharedEnvironments, ...remaining.flatMap(row => [row.environmentContent, row.targetContent])]
-    .map(content => content.contentArtifactId))];
+    .filter(hasDeploymentArtifactContentV1).map(content => content.contentArtifactId))];
   const headers = new Map((ids.length ? await readHeaders(ids) : []).map(artifact => [artifact.artifactId, artifact]));
-  const readTitle = (content: DeploymentArtifactContentReferenceV1, kind: string) => {
+  const readTitle = (content: RetainedDeploymentArtifactContentReferenceV1, kind: string) => {
+    if (!hasDeploymentArtifactContentV1(content)) return '';
     const opened = readDeploymentArtifactHeaderV1(content, headers.get(content.contentArtifactId) ?? null, kind);
     return opened.ok ? opened.title.trim() : '';
   };

@@ -7,7 +7,7 @@ import { canonicalMachineInstallationKeySchema, MachineInstallationIdentifierSch
 import { DeploymentRetainPreviousDeploymentsV1Schema } from '../projects/deploymentCreationDefaultsV1.js';
 import { WorkflowRunIdV1Schema } from '../workflows/workflowIdsV1.js';
 import { z } from '../zodRuntimePolicy.js';
-import { readDeploymentArtifactContentV1, readDeploymentArtifactHeaderV1, type DeploymentArtifactContentReferenceV1,
+import { readDeploymentArtifactContentV1, readDeploymentArtifactHeaderV1, type RetainedDeploymentArtifactContentReferenceV1,
     type DeploymentArtifactDocumentV1, type DeploymentArtifactHeaderV1, type DeploymentArtifactReadResultV1 } from './deploymentArtifactContentReferenceV1.js';
 import { EnvironmentSecretAnchorV1Schema } from './environmentSecretAnchorV1.js';
 import { DeploymentEnvironmentHeaderV1Schema, hasCompleteDeploymentPreviewRelationV1 } from './deploymentHeadersV1.js';
@@ -85,12 +85,12 @@ export const DeploymentEnvironmentContentStoredReadV1Schema = lazyZodSchema(() =
     bindings: z.array(EnvironmentSecretBindingStoredReadV1Schema) }).check(uniqueBindings, uniqueGrantRefs));
 export type DeploymentEnvironmentContentV1 = z.infer<typeof DeploymentEnvironmentContentStoredReadV1Schema>;
 
-export function readDeploymentEnvironmentArtifactHeaderV1(reference: DeploymentArtifactContentReferenceV1,
+export function readDeploymentEnvironmentArtifactHeaderV1(reference: RetainedDeploymentArtifactContentReferenceV1,
     artifact: DeploymentArtifactHeaderV1 | null) {
     return readDeploymentArtifactHeaderV1(reference, artifact, DEPLOYMENT_ENVIRONMENT_ARTIFACT_KIND_V1);
 }
 
-export function readDeploymentEnvironmentArtifactV1(reference: DeploymentArtifactContentReferenceV1,
+export function readDeploymentEnvironmentArtifactV1(reference: RetainedDeploymentArtifactContentReferenceV1,
     artifact: DeploymentArtifactDocumentV1 | null): DeploymentArtifactReadResultV1<DeploymentEnvironmentContentV1> {
     return readDeploymentArtifactContentV1(reference, artifact, DEPLOYMENT_ENVIRONMENT_ARTIFACT_KIND_V1, DeploymentEnvironmentContentStoredReadV1Schema);
 }

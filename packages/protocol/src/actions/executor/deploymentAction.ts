@@ -1,5 +1,5 @@
 import { DeploymentEnvironmentListResultV1Schema, projectDeploymentTargetLinkFailureV1, type DeploymentActionInputV1, type DeploymentActionOutputV1, type DeploymentEnvironmentCreationReviewV1, type DeploymentReceiptHeaderV1 } from '../../deployments/deploymentActionsV1.js';
-import { readDeploymentArtifactHeaderV1 } from '../../deployments/deploymentArtifactContentReferenceV1.js';
+import { hasDeploymentArtifactContentV1, readDeploymentArtifactHeaderV1 } from '../../deployments/deploymentArtifactContentReferenceV1.js';
 import { DEPLOYMENT_ENVIRONMENT_ARTIFACT_KIND_V1 } from '../../artifacts/deploymentArtifactKindsV1.js';
 import { DEPLOYMENT_ENVIRONMENT_LIST_ACTION_ID_V1, DEPLOYMENT_RECEIPT_LIST_ACTION_ID_V1, type DeploymentTransportActionIdV1 } from '../../deployments/deploymentActionIdsV1.js';
 import { projectDeploymentFailureRecoveryV1 } from '../../deployments/deploymentFailureRecoveryV1.js';
@@ -30,7 +30,7 @@ export async function executeEnvironmentMaintenance(
   const { controllerMachineId } = detail.environment;
   if (!controllerMachineId) return { ok: false, errorCode: 'unsupported_action', error: 'unsupported_action' };
   const links = new Map(detail.targetLinks.filter(link => link.targetKind === 'ownServer').map(link => [link.id, link]));
-  const domains: DeploymentDomainHeaderV1[] = [];
+  const domains: (DeploymentDomainHeaderV1 & { contentArtifactId: string })[] = [];
   let cursor: string | null = null;
   do {
     const result = await executeDeploymentAction(DEPLOYMENT_DOMAIN_LIST_ACTION_ID_V1,
@@ -38,7 +38,8 @@ export async function executeEnvironmentMaintenance(
     if (!result.ok) return result;
     const page = DeploymentDomainListResultV1Schema.parse(result.result);
     if (!page.ok) return { ok: false, errorCode: page.error, error: page.error, details: page };
-    domains.push(...page.domains.filter(domain => !domain.provider && domain.deletedAtMs === undefined && links.has(domain.targetLinkId)));
+    domains.push(...page.domains.filter(hasDeploymentArtifactContentV1)
+      .filter(domain => !domain.provider && domain.deletedAtMs === undefined && links.has(domain.targetLinkId)));
     cursor = page.nextCursor;
   } while (cursor);
 
@@ -116,12 +117,13 @@ export async function executeDeploymentAction(
     && deps.deploymentReadArtifactHeaders) {
     const page = DeploymentEnvironmentListResultV1Schema.parse(result);
     if (!page.ok) return { ok: false, errorCode: page.error, error: page.error };
-    const artifactIds = [...new Set(page.items.flatMap(row => row.contentRedacted ? [] : [row.contentArtifactId]))];
+    const artifactIds = [...new Set(page.items.filter(hasDeploymentArtifactContentV1)
+      .filter(row => !row.contentRedacted).map(row => row.contentArtifactId))];
     const headers = await deps.deploymentReadArtifactHeaders(artifactIds, context);
     const headersByArtifactId = new Map(artifactIds.map((id, index) => [id, headers[index]]));
     let coverage = page.coverage;
     const items = page.items.map(row => {
-      const read = row.contentRedacted ? undefined : headersByArtifactId.get(row.contentArtifactId);
+      const read = row.contentRedacted || row.contentArtifactId === null ? undefined : headersByArtifactId.get(row.contentArtifactId);
       const label = readDeploymentArtifactHeaderV1(row, read?.status === 'fulfilled' ? read.value : null,
         DEPLOYMENT_ENVIRONMENT_ARTIFACT_KIND_V1);
       const { name: _name, ...environment } = row;

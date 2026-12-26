@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { PROJECT_SOURCE_MOVE_TO_TEAM_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { withoutClientActionInput } from '@happier-dev/protocol/actions/clientDispatchV1';
 import type { ActionExecutorContext, ActionExecutorDeps, HostReviewedChildrenPlanV1 } from '@happier-dev/protocol/actions/executor/types';
@@ -138,9 +139,9 @@ async function readProjectSourceTeamMoveInventory(account: ProjectSourceTeamMove
     if ('errorCode' in defaults) throw new ProjectSourceTeamMoveReadFailure(defaults);
     if (!defaults.ok) refuse(defaults.error);
     if (defaults.sourceRevision !== source.revision || defaults.projectSourceId !== source.id) refuse('source_conflict');
-    const environmentArtifactIds = [...new Set(environments.map(({ environment }) => environment.contentArtifactId))];
+    const environmentArtifactIds = [...new Set(environments.flatMap(({ environment }) => environment.contentArtifactId ?? []))];
     const artifacts = [...new Set([...environments.flatMap(detail => [
-        detail.environment.contentArtifactId, ...detail.domainArtifactIds, ...detail.targetLinks.map(link => link.contentArtifactId),
+        ...(detail.environment.contentArtifactId ?? []), ...detail.domainArtifactIds, ...detail.targetLinks.filter(hasDeploymentArtifactContentV1).map(link => link.contentArtifactId),
         ...detail.receipts.flatMap(receipt => receipt.contentArtifactId ?? []),
     ]), ...(defaults.content ? [defaults.content.contentArtifactId] : [])])];
     const documents = environmentArtifactIds.length ? await ports.readArtifactContents(environmentArtifactIds, context) : [];
@@ -160,17 +161,19 @@ async function readProjectSourceTeamMoveInventory(account: ProjectSourceTeamMove
     };
     const details = environments.map(detail => {
         const environment = detail.environment;
-        const content = readDeploymentEnvironmentArtifactV1(environment, opened.get(environment.contentArtifactId) ?? null);
-        if (!content.ok) throw new ProjectSourceTeamMoveReadFailure({ ...content, errorCode: content.error });
-        if (environment.deletedAtMs === undefined) {
+        const decoded = environment.contentArtifactId === null && environment.deletedAtMs !== undefined ? null
+            : readDeploymentEnvironmentArtifactV1(environment, environment.contentArtifactId === null ? null : opened.get(environment.contentArtifactId) ?? null);
+        if (decoded && !decoded.ok) throw new ProjectSourceTeamMoveReadFailure({ ...decoded, errorCode: decoded.error });
+        const content = decoded?.content ?? null;
+        if (environment.deletedAtMs === undefined && content) {
             addMachine(environment.controllerMachineId, 'controller');
             addMachine(environment.buildMachineId, 'build');
             addMachine(environment.telemetryMachineId, 'telemetry');
             if (environment.ingress?.kind === 'edgeCaddy') addMachine(environment.ingress.edgeMachineId, 'edge');
             // Backup executes on this Environment's existing controller/runtime placement;
             // destination configuration is opaque provider data, never a Machine selector.
-            if (content.content.backup && !('notNeeded' in content.content.backup)) addMachine(environment.controllerMachineId, 'backup');
-            for (const binding of content.content.bindings) if (binding.source.kind === 'secret') {
+            if (content.backup && !('notNeeded' in content.backup)) addMachine(environment.controllerMachineId, 'backup');
+            for (const binding of content.bindings) if (binding.source.kind === 'secret') {
                 const reference = { ref: binding.source.ref, resourceRevision: binding.source.resourceRevision };
                 usedSecrets.set(JSON.stringify([reference.ref, reference.resourceRevision]), reference);
             }
@@ -188,7 +191,7 @@ async function readProjectSourceTeamMoveInventory(account: ProjectSourceTeamMove
             addMachine(receipt.acceptedExecution?.controller.machineId, 'controller');
             addMachine(receipt.acceptedExecution?.builder?.machineId, 'build');
         }
-        return { ...detail, content: content.content };
+        return { ...detail, content };
     });
     for (const detail of details) if (detail.environment.purpose === 'preview' && detail.environment.deletedAtMs === undefined) {
         const template = details.find(candidate => candidate.environment.id === detail.environment.previewTemplateEnvironmentId);
@@ -241,7 +244,7 @@ async function readSourceMoveDomainArtifacts(ports: ProjectSourceTeamMoveReadPor
         const page = DeploymentDomainListResultV1Schema.parse(response);
         if (!page.ok) refuse(page.error);
         if (page.environmentId !== address.environmentId) refuse('deployment_invalid');
-        artifactIds.push(...page.domains.map(domain => domain.contentArtifactId));
+        artifactIds.push(...page.domains.filter(hasDeploymentArtifactContentV1).map(domain => domain.contentArtifactId));
         cursor = page.nextCursor;
     } while (cursor);
     return artifactIds;
@@ -290,7 +293,7 @@ export function createProjectSourceTeamMovePreparationV1(account: ProjectSourceT
         for (const artifactId of inventory.artifacts) children.push({ action: 'artifact.access.grants.set', role: role('artifact', artifactId),
             input: { artifactId, principal: teamPrincipal(input.teamId), accessLevel: 'admin' } });
         for (const detail of inventory.environments) if (detail.environment.deletedAtMs === undefined
-            && detail.content.bindings.some(binding => binding.source.kind === 'secret')) {
+            && detail.content?.bindings.some(binding => binding.source.kind === 'secret')) {
             children.push({ action: 'deployments.bindings.set', role: role('bindings', detail.environment.id),
                 scopeInput: { serverId: input.serverId, environmentId: detail.environment.id } },
                 { action: 'artifact.access.grants.set', role: role('binding-artifact', detail.environment.id) });
@@ -326,7 +329,7 @@ export function createProjectSourceTeamMovePreparationV1(account: ProjectSourceT
                 return { ...(defaultPreview && typeof defaultPreview === 'object' ? defaultPreview : {}), moveToTeam: {
                     teamId: inventory.input.teamId, source: inventory.source,
                     environments: inventory.environments.map(({ environment, content, targetLinks, receipts }) => ({
-                        environmentId: environment.id, name: content.name, revision: environment.revision, purpose: environment.purpose,
+                        environmentId: environment.id, name: content?.name ?? environment.id, revision: environment.revision, purpose: environment.purpose,
                         ...(environment.deletedAtMs === undefined ? {} : { deletedAtMs: environment.deletedAtMs }),
                         ...(environment.previewTemplateEnvironmentId ? { previewTemplateEnvironmentId: environment.previewTemplateEnvironmentId } : {}),
                         targetLinkIds: targetLinks.map(link => link.id), receiptIds: receipts.map(receipt => receipt.id),

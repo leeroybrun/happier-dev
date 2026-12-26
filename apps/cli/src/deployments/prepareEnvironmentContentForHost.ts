@@ -147,12 +147,13 @@ export function createPrepareEnvironmentContentForHost(host: Readonly<{
                 environment: Awaited<ReturnType<typeof readMetadata>>['environment'] }> | undefined;
             if (loadedUpdate && 'environmentId' in request.input) {
                 const loaded = loadedUpdate;
-                const currentReference = request.input.contentArtifactId === loaded.environment.contentArtifactId
+                const { contentArtifactId: currentArtifactId } = loaded.environment;
+                const currentReference = request.input.contentArtifactId === currentArtifactId
                     && request.input.contentHeaderVersion === loaded.environment.contentHeaderVersion
                     && request.input.contentBodyVersion === loaded.environment.contentBodyVersion;
                 const previous = currentReference ? candidate
-                    : readDeploymentEnvironmentContentForHost(loaded.environment, loaded.environment.contentArtifactId === request.input.contentArtifactId
-                        ? artifact : await open(loaded.environment.contentArtifactId), request.context);
+                    : readDeploymentEnvironmentContentForHost(loaded.environment, currentArtifactId === request.input.contentArtifactId
+                        ? artifact : currentArtifactId === null ? null : await open(currentArtifactId), request.context);
                 if (!previous.ok) return projectDeploymentFailure(previous.error, previous);
                 currentContent = previous.content;
                 previousDefinition = previous.content.definition;

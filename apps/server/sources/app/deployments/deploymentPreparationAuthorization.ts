@@ -384,7 +384,7 @@ export async function readAdmittedDeploymentScopeInTx(tx: Tx,
                     && !environment.deletedAt && deploymentOperationForRootActionV1(binding.actionId, binding.deploymentPreparationAdmission) !== 'teardown')))
             environmentIds.add(previewTemplateId);
         sourceIds.add(environment.projectSourceId);
-        artifactIds.add(environment.contentArtifactId);
+        if (environment.contentArtifactId !== null) artifactIds.add(environment.contentArtifactId);
         if (environment.controllerMachineId) machineIds.add(environment.controllerMachineId);
         if (environment.buildMachineId) machineIds.add(environment.buildMachineId);
         if (environment.edgeMachineId) machineIds.add(environment.edgeMachineId);
@@ -392,12 +392,15 @@ export async function readAdmittedDeploymentScopeInTx(tx: Tx,
         if (environment.telemetryMachineId) machineIds.add(environment.telemetryMachineId);
         for (const link of environment.targetLinks) {
             if (backup && !receiptTargets?.some(target => target.environmentId === environment.id && target.targetLinkId === link.id)) continue;
-            artifactIds.add(link.contentArtifactId);
+            if (link.contentArtifactId !== null) artifactIds.add(link.contentArtifactId);
             if (link.machineId) machineIds.add(link.machineId);
             for (const member of link.machines) machineIds.add(member.machineId);
         }
         for (const domain of environment.domains) {
-            if (!backup) { artifactIds.add(domain.contentArtifactId); continue; }
+            if (!backup) {
+                if (domain.contentArtifactId !== null) artifactIds.add(domain.contentArtifactId);
+                continue;
+            }
             if (domain.deletedAt || domain.state === 'removing') continue;
             const captures = DeploymentDomainCapturedPlacementsV1Schema.safeParse(domain.capturedPlacements);
             if (!captures.success) continue;
@@ -716,7 +719,7 @@ export async function readDeploymentMoveToRepositoryHttpPurpose(tx: Tx, binding:
     if (method === 'GET' && proof.body === undefined) {
         if (isAccountEncryptionCurrentnessHttpRead(proof)) return true;
         for (const id of [environment.contentArtifactId, candidateId]) {
-            if (proof.path === `/v1/artifacts/${encodeURIComponent(id)}`) return matches({ id });
+            if (id !== null && proof.path === `/v1/artifacts/${encodeURIComponent(id)}`) return matches({ id });
         }
     }
     const publication = await readDeploymentPrivateCandidatePublicationHttpPurpose(tx, environmentId, proof, candidateId,
@@ -1036,7 +1039,7 @@ async function readDeploymentCandidatePublicationHttpPurposeInTx(tx: Tx,
     }> => {
         const publicationGrants: Pick<ArtifactAccessGrantSetInputV1, 'principal' | 'accessLevel'>[] = [];
         publicationGrants.push({ principal: custody.owner, accessLevel: 'admin' });
-        if (artifactId === scope.contentArtifactId) {
+        if (artifactId === scope.contentArtifactId && row.contentArtifactId !== null) {
             const audience = await readArtifactAccessGrantsForAdmittedCustodyInTx(tx, row.contentArtifactId);
             for (const grant of audience) {
                 if (!sameStrictJsonValue(grant.principal, custody.owner)) {
@@ -1508,7 +1511,7 @@ export async function readDeploymentEnvironmentSetupHttpPurpose(tx: Tx, binding:
         if (bindings || effectActionId === admission.actionId) {
             if (isAccountEncryptionCurrentnessHttpRead(proof)) return true;
             if (proof.path === '/v1/account/encryption') return matches({});
-            if (proof.path === `/v1/artifacts/${encodeURIComponent(environment.contentArtifactId)}`) return matches({ id: environment.contentArtifactId });
+            if (environment.contentArtifactId !== null && proof.path === `/v1/artifacts/${encodeURIComponent(environment.contentArtifactId)}`) return matches({ id: environment.contentArtifactId });
             // Telemetry setup and its bindings writer open the current runtime Link (equal-Off check or rewrite).
             const runtimeLinkArtifactId = telemetry ? environment.runtimeTargetLink?.contentArtifactId : undefined;
             if (runtimeLinkArtifactId && proof.path === `/v1/artifacts/${encodeURIComponent(runtimeLinkArtifactId)}`)
@@ -1677,12 +1680,12 @@ export async function readDeploymentEnvironmentContentPreparationHttpPurpose(tx:
         }, select: { contentArtifactId: true } });
         if (!environment) return false;
         const isSelectedArtifact = (id: string) => artifact[1] === encodeURIComponent(id) && matches({ id });
-        if (isSelectedArtifact(environment.contentArtifactId)) return true;
+        if (environment.contentArtifactId !== null && isSelectedArtifact(environment.contentArtifactId)) return true;
         const link = await tx.deploymentTargetLink.findFirst({ where: {
             id: targetLinkId, environmentId: native.environmentId, revision: expectedTargetLinkRevision,
             deletedAt: null, detachedAt: null,
         }, select: { contentArtifactId: true } });
-        return link !== null && isSelectedArtifact(link.contentArtifactId);
+        return link?.contentArtifactId != null && isSelectedArtifact(link.contentArtifactId);
     }
     if (binding.actionId === DEPLOYMENT_ENVIRONMENT_UPDATE_ACTION_ID_V1
         && isDeploymentPreviewPreparationReadEffect(binding, effectActionId)

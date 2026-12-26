@@ -257,7 +257,7 @@ export async function restoreOwnServerTemporaryDomainsForHost(host: NativeHost, 
             if (current.stopped) reopen(current);
             continue;
         }
-        const read = readDeploymentDomainArtifactV1(domain, await input.open(domain.contentArtifactId));
+        const read = readDeploymentDomainArtifactV1(domain, domain.contentArtifactId === null ? null : await input.open(domain.contentArtifactId));
         if (!read.ok) {
             logger.warnLocalFile('[Deployment] A saved address could not be read', { domainId: domain.id, failureCause: read.failureCause });
             continue;

@@ -1569,6 +1569,22 @@ describe('deployment scoped read transport', () => {
         } });
         expect(homes.requests.filter(request => request.path === '/v1/artifacts/read').slice(beforeDetail).map(request => request.input))
             .toEqual([{ artifactIds: [environmentHeader.contentArtifactId] }]);
+        const retired = createDeploymentTargetLinkHeaderV1({
+            id: 'erased-target-content', environmentId: environmentHeader.id, contentArtifactId: null, deletedAtMs: 2000,
+        });
+        homes.answer(serverId, `${root}/${environmentHeader.id}`, { body: { ok: true, environment: environmentHeader,
+            targetLinks: [targetHeader, retired], controller: controllerAvailability } });
+        expect(await transport.readEnvironment(scope, environmentHeader.id, options)).toMatchObject({
+            ok: true, value: { content: detail.content, targetLinks: [{ targetLink: targetHeader }, { targetLink: retired }] },
+        });
+        const retiredEnvironment = { ...environmentHeader, contentArtifactId: null, deletedAtMs: 2000 };
+        homes.answer(serverId, `${root}/${environmentHeader.id}`, { body: { ok: true, environment: retiredEnvironment,
+            targetLinks: [retired] } });
+        expect(await transport.readEnvironment(scope, environmentHeader.id, options)).toEqual({
+            ok: true, value: { environment: retiredEnvironment, content: null, targetLinks: [{ targetLink: retired }] },
+        });
+        homes.answer(serverId, `${root}/${environmentHeader.id}`, { body: { ok: true, environment: environmentHeader,
+            targetLinks, controller: controllerAvailability } });
         // The account-erasure refusal names where a blocking Environment runs: a host target has no platform name, and its
         // raw kind ("ownServer") is never offered as one.
         expect(targetHeader.targetKind).toBe('ownServer');

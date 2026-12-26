@@ -44,7 +44,7 @@ export async function readPreviewDomainForHost(input: Readonly<{
     if (!result.ok) return refuse(result.error);
     if (result.domain.id !== input.selection.domainId || result.domain.environmentId !== input.templateEnvironmentId)
         return refuse('target_mismatch');
-    const opened = readDeploymentDomainArtifactV1(result.domain, await host.open(result.domain.contentArtifactId));
+    const opened = readDeploymentDomainArtifactV1(result.domain, result.domain.contentArtifactId === null ? null : await host.open(result.domain.contentArtifactId));
     if (!opened.ok) return refuseDeploymentArtifactRead(opened);
     return preparePreviewDomainForHost({ selection: input.selection, pullRequestNumber: input.pullRequestNumber, domain: opened.content });
 }

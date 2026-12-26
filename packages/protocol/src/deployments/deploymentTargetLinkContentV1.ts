@@ -5,7 +5,7 @@ import { DeploymentTargetLinkProviderContentV1Schema } from '../plugins/contribu
 import { DeploymentTargetLinkMetadataV1Schema } from './deploymentTargetLinkHeaderV1.js';
 import { deploymentStoredContentV1Schema } from './deploymentStoredContentV1.js';
 import { DeploymentIdentifierV1Schema as id } from './deploymentIdentifiersV1.js';
-import { readDeploymentArtifactContentV1, type DeploymentArtifactContentReferenceV1,
+import { readDeploymentArtifactContentV1, type RetainedDeploymentArtifactContentReferenceV1,
     type DeploymentArtifactDocumentV1, type DeploymentArtifactReadResultV1 } from './deploymentArtifactContentReferenceV1.js';
 
 /** Target-host capture only; Machine and installation identity stay on link membership. */
@@ -29,7 +29,7 @@ export const DeploymentTargetLinkContentV1Schema = z.extend(DeploymentOwnServerT
 { message: 'Operational platform links require the complete recorded principal, identity and native scope.' }));
 export type DeploymentTargetLinkContentV1 = z.infer<typeof DeploymentTargetLinkContentV1Schema>;
 
-export function readDeploymentTargetLinkArtifactV1(reference: DeploymentArtifactContentReferenceV1, artifact: DeploymentArtifactDocumentV1 | null): DeploymentArtifactReadResultV1<z.infer<typeof DeploymentTargetLinkContentV1Schema>> {
+export function readDeploymentTargetLinkArtifactV1(reference: RetainedDeploymentArtifactContentReferenceV1, artifact: DeploymentArtifactDocumentV1 | null): DeploymentArtifactReadResultV1<z.infer<typeof DeploymentTargetLinkContentV1Schema>> {
     return readDeploymentArtifactContentV1(reference, artifact, DEPLOYMENT_TARGET_LINK_ARTIFACT_KIND_V1, DeploymentTargetLinkContentV1Schema);
 }
 

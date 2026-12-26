@@ -334,6 +334,7 @@ export function DeploymentDomainsPanel(
         expectedTargetLinkRevision: targetLink.revision };
       // Prepared content already owns the connector facts; the host resumes that exact tunnel.
       if (item.content.cloudflarePreparation) {
+        if (item.domain.contentArtifactId === null) return Promise.resolve({ ok: false as const, error: 'deployment_content_unavailable' });
         return editing.actions.addDomain({ ...input, contentArtifactId: item.domain.contentArtifactId,
           contentHeaderVersion: item.domain.contentHeaderVersion, contentBodyVersion: item.domain.contentBodyVersion });
       }

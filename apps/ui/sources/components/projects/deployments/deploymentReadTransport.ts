@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { requestHomeDomain } from '@/sync/api/home/homeServerActionTransport';
 import { homeDomainFailureCode } from '@/sync/api/home/homeDomainActions';
 import { AutomationDatabaseSubjectV1Schema } from '@happier-dev/protocol/automations/automationSubjectV1';
@@ -536,7 +537,7 @@ export function createDeploymentReadTransport(lifetime: ServerAccountScopeLifeti
         const items: NamedEnvironment[] = [];
         let coverage = page.coverage;
         for (const [index, environment] of page.items.entries()) {
-            if (environment.contentRedacted === true) {
+            if (environment.contentRedacted === true || environment.contentArtifactId === null) {
                 items.push({ ...environment, name: SHARED_ENVIRONMENT_FALLBACK_TITLE });
                 continue;
             }
@@ -699,10 +700,10 @@ export function createDeploymentReadTransport(lifetime: ServerAccountScopeLifeti
             const items = [];
             let coverage = page.coverage;
             for (const { domain, environment } of page.items) {
-                const artifact = byId.get(domain.contentArtifactId);
+                const artifact = domain.contentArtifactId === null ? undefined : byId.get(domain.contentArtifactId);
                 const row = readDeploymentDomainArtifactV1(domain, artifact?.status === 'fulfilled' ? artifact.value : null);
                 if (!row.ok) { coverage = 'partial'; continue; }
-                const environmentArtifact = byId.get(environment.contentArtifactId);
+                const environmentArtifact = environment.contentArtifactId === null ? undefined : byId.get(environment.contentArtifactId);
                 const presentation = readEnvironmentPresentation(environment,
                     environmentArtifact?.status === 'fulfilled' ? environmentArtifact.value : null, sourceNames);
                 if (!presentation.label.ok) { coverage = 'partial'; continue; }
@@ -747,15 +748,15 @@ export function createDeploymentReadTransport(lifetime: ServerAccountScopeLifeti
                     const environment = selectedMetadata.environment;
                     const matchedDataTarget = query.database !== undefined
                         ? findSelectedDataTargetLink(query.database, selectedMetadata.targetLinks) : null;
-                    if (environment.contentRedacted === true) {
-                        if (matchedDataTarget) {
+                    if (environment.contentRedacted === true || environment.contentArtifactId === null) {
+                        if (matchedDataTarget && matchedDataTarget.target.contentArtifactId !== null) {
                             const [targetLinkArtifact] = await readAccountArtifactContents(account, [matchedDataTarget.target.contentArtifactId], { signal: options.signal });
                             selectedDataTargetBatch = { targetLinkId: matchedDataTarget.target.id, artifact: targetLinkArtifact };
                         }
                         page = { items: [{ environment }], nextCursor: null };
                         byId = new Map();
                     } else {
-                        const artifactIds = matchedDataTarget
+                        const artifactIds = matchedDataTarget && matchedDataTarget.target.contentArtifactId !== null
                             ? [environment.contentArtifactId, matchedDataTarget.target.contentArtifactId]
                             : [environment.contentArtifactId];
                         const [artifact, targetLinkArtifact] = await readAccountArtifactContents(account, artifactIds, { signal: options.signal });
@@ -792,10 +793,10 @@ export function createDeploymentReadTransport(lifetime: ServerAccountScopeLifeti
             const sourceNames = new Map(page.projectSources?.map(source => [source.id, source.name]));
             const previousById = new Map(options.previousItems?.map(item => [item.environment.id, item]));
             const rows = page.items.flatMap<DeploymentDataServiceReadItemV1>(({ environment }) => {
-                if (environment.contentRedacted === true) {
+                if (environment.contentRedacted === true || environment.contentArtifactId === null) {
                     return [{ environment, title: SHARED_ENVIRONMENT_FALLBACK_TITLE, content: null, projectSourceName: null }];
                 }
-                const artifact = byId.get(environment.contentArtifactId);
+                const artifact = environment.contentArtifactId === null ? undefined : byId.get(environment.contentArtifactId);
                 const row = selectedContent ?? readDeploymentEnvironmentArtifactV1(environment,
                     artifact?.status === 'fulfilled' ? artifact.value : null);
                 if (!row.ok) { coverage = 'partial'; return []; }
@@ -1178,7 +1179,7 @@ export function createDeploymentReadTransport(lifetime: ServerAccountScopeLifeti
                 runtimeTargetLink: Parameters<typeof isDeploymentDatabaseMoveCandidateV1>[1];
             }> = [];
             for (const [index, environment] of page.items.entries()) {
-                const isRedacted = environment.contentRedacted === true;
+                const isRedacted = environment.contentRedacted === true || environment.contentArtifactId === null;
                 let opened: ReturnType<typeof readDeploymentEnvironmentArtifactV1> | undefined;
                 let title: string;
                 let projectSourceName: string | null;
@@ -1299,8 +1300,13 @@ export function createDeploymentReadTransport(lifetime: ServerAccountScopeLifeti
             const metadata = await readEnvironmentMetadata(scope, environmentId, options, admitted => { inlineArtifacts = admitted; });
             if (!metadata.ok) return metadata;
             const detail = metadata.value;
+            if (detail.environment.contentArtifactId === null) {
+                return { ok: true, value: { environment: detail.environment, content: null,
+                    targetLinks: detail.targetLinks.map(targetLink => ({ targetLink })),
+                    ...(detail.controller ? { controller: detail.controller } : {}) } };
+            }
             if (detail.environment.contentRedacted === true) {
-                const openedLinks = await openTargetLinks(account, detail.targetLinks, options.signal, inlineArtifacts);
+                const openedLinks = await openTargetLinks(account, detail.targetLinks.filter(hasDeploymentArtifactContentV1), options.signal, inlineArtifacts);
                 if (!openedLinks.ok) return openedLinks;
                 const openedById = new Map(openedLinks.value.map(row => [row.targetLink.id, row]));
                 const hydratedTargetLinks: DeploymentEnvironmentDetailV1['targetLinks'] = detail.targetLinks.map(targetLink => {
@@ -1312,12 +1318,12 @@ export function createDeploymentReadTransport(lifetime: ServerAccountScopeLifeti
             }
             const targetLinks: DeploymentEnvironmentDetailV1['targetLinks'] = detail.targetLinks.map(targetLink => ({ targetLink }));
             const runtime = selectDeploymentRuntimeTargetLinkV1({ environment: detail.environment, targetLinks });
-            const platformLink = runtime?.source.kind === 'plugin' ? runtime : undefined;
+            const platformLink = runtime?.source.kind === 'plugin' && runtime.contentArtifactId !== null ? runtime : undefined;
             // Send consumes its selected platform's authored method. Open that
             // link in the Environment batch, leaving retained link bodies closed.
-            const [artifact, linkArtifact] = await openOrReadAccountArtifactContents(account, [detail.environment.contentArtifactId,
-                ...(platformLink ? [platformLink.contentArtifactId] : [])], inlineArtifacts, { signal: options.signal,
-                ...(detail.pendingDeploy ? { includeAssociatedContentOpener: true } : {}) });
+            const [artifact, linkArtifact] = await readArtifactsByRow([detail.environment.contentArtifactId, platformLink?.contentArtifactId ?? null],
+                ids => openOrReadAccountArtifactContents(account, ids, inlineArtifacts, { signal: options.signal,
+                    ...(detail.pendingDeploy ? { includeAssociatedContentOpener: true } : {}) }));
             if (!artifact || artifact.status === 'rejected') return failure('deployment_content_unavailable');
             const environment = readDeploymentEnvironmentArtifactV1(detail.environment, artifact.value);
             if (!environment.ok) return failure(environment.error);
@@ -1406,8 +1412,8 @@ export function createDeploymentReadTransport(lifetime: ServerAccountScopeLifeti
             const source = link?.source;
             const declarations = readPluginAccountAvailability(account.accountLifetime.scope);
             const [[header], [artifact], manifest] = await Promise.all([
-                account.readArtifactHeaders([environment.contentArtifactId], { signal: options.signal }),
-                link ? readAccountArtifactContents(account, [link.contentArtifactId], { signal: options.signal }) : [],
+                environment.contentArtifactId === null ? [] : account.readArtifactHeaders([environment.contentArtifactId], { signal: options.signal }),
+                link?.contentArtifactId != null ? readAccountArtifactContents(account, [link.contentArtifactId], { signal: options.signal }) : [],
                 source?.kind === 'plugin' ? declarations.ensureAccountTargetDeclarations(source.contribution.pluginId)
                     .then(() => declarations.readCurrentAccountExecutionDeclarations()
                         .find(entry => entry.manifest.id === source.contribution.pluginId), () => undefined) : undefined,

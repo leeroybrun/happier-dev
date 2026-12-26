@@ -3,7 +3,7 @@ import { ApprovalProfileIdV1Schema } from '../actions/approvalProfileIdV1.js';
 import { projectZodProtocolSchema } from '../plugins/actions/internalProtocolZodAdapter.js';
 import { z } from '../zodRuntimePolicy.js';
 import { DeploymentAcceptedExecutionV1Schema } from './deploymentAcceptedExecutionV1.js';
-import { DeploymentArtifactContentReferenceV1Schema } from './deploymentArtifactContentReferenceV1.js';
+import { DeploymentArtifactContentReferenceV1Schema, hasDeploymentContentUnlessRemovedV1, RetainedDeploymentArtifactContentReferenceV1Schema } from './deploymentArtifactContentReferenceV1.js';
 import { DatabaseAgentLevelV1Schema, DeploymentEnvironmentDataEditorModeV1Schema,
   DeploymentEnvironmentPeopleModeV1Schema, DeploymentEnvironmentPrincipalsV1Schema } from './deploymentEnvironmentDeployerV1.js';
 import { DeploymentIdentifierV1Schema, DeploymentRevisionV1Schema, DeploymentTimestampV1Schema } from './deploymentIdentifiersV1.js';
@@ -51,7 +51,7 @@ export const DeploymentEnvironmentHeaderV1Schema = lazyZodSchema(() => z.strictO
   previewPullRequestId: z.optional(DeploymentPreviewPullRequestIdV1Schema),
   previewTargetLinkId: z.optional(DeploymentIdentifierV1Schema),
   previewCompanionOfEnvironmentId: z.optional(DeploymentIdentifierV1Schema),
-  ...DeploymentArtifactContentReferenceV1Schema.shape,
+  ...RetainedDeploymentArtifactContentReferenceV1Schema.shape,
   /** Sealed collector pins admitted through the owning Source. */
   telemetryCollectorGrant: z.optional(DeploymentArtifactContentReferenceV1Schema),
   /** True when admitted solely via a Link grant (M1): private Environment content is withheld. */
@@ -61,7 +61,8 @@ export const DeploymentEnvironmentHeaderV1Schema = lazyZodSchema(() => z.strictO
   createdAtMs: DeploymentTimestampV1Schema, updatedAtMs: DeploymentTimestampV1Schema,
   deletedAtMs: z.optional(DeploymentTimestampV1Schema),
 }).check(z.refine(hasCompleteDeploymentPreviewRelationV1,
-  { message: 'Preview relationships identify a preview or its named standard companion.' })));
+  { message: 'Preview relationships identify a preview or its named standard companion.' }),
+  z.refine(hasDeploymentContentUnlessRemovedV1, { message: 'Live Environments require content.' })));
 /** Portable projection of the receipt owner's exact operation vocabulary. */
 export const DeploymentReceiptOperationV1ProtocolSchema = projectZodProtocolSchema(DeploymentReceiptOperationV1Schema);
 export const DeploymentReceiptMetadataV1Schema = lazyZodSchema(() => z.strictObject({
@@ -86,12 +87,8 @@ export const DeploymentReceiptMetadataV1Schema = lazyZodSchema(() => z.strictObj
       .every(parentId => parentId !== receipt.id),
   { message: 'Receipt chronology and lineage must refer to earlier work.' })));
 export const DeploymentReceiptHeaderV1Schema = lazyZodSchema(() => z.extend(DeploymentReceiptMetadataV1Schema,
-  { ...DeploymentArtifactContentReferenceV1Schema.shape, contentArtifactId: z.nullable(DeploymentIdentifierV1Schema) }));
+  RetainedDeploymentArtifactContentReferenceV1Schema.shape));
 export type DeploymentEnvironmentHeaderV1 = z.infer<typeof DeploymentEnvironmentHeaderV1Schema>;
 export type DeploymentReceiptHeaderV1 = z.infer<typeof DeploymentReceiptHeaderV1Schema>;
 /** Retained history can outlive the Account that owned the private Receipt Artifact. */
-export function hasDeploymentReceiptContentV1<T extends { contentArtifactId: string | null }>(
-  receipt: T,
-): receipt is T & { contentArtifactId: string } {
-  return receipt.contentArtifactId !== null;
-}
+export { hasDeploymentArtifactContentV1 as hasDeploymentReceiptContentV1 } from './deploymentArtifactContentReferenceV1.js';

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe } from 'vitest';
 import { db, initDbMysql } from '@/storage/db';
+import { initEncrypt } from '@/modules/encrypt';
 import { deploymentAccountPurgeCases } from './deploymentAccountPurge.testkit';
 
 describe('Account deployment purge (MySQL)', () => {
@@ -10,6 +11,8 @@ describe('Account deployment purge (MySQL)', () => {
         }
         await initDbMysql();
         await db.$connect();
+        process.env.HANDY_MASTER_SECRET ??= 'deployment-purge-disposable-contract';
+        await initEncrypt();
     });
     afterAll(async () => { await db.$disconnect(); });
     deploymentAccountPurgeCases();

@@ -14,6 +14,22 @@ export const DeploymentArtifactContentReferenceV1Schema = lazyZodSchema(() => z.
 }));
 export type DeploymentArtifactContentReferenceV1 = z.infer<typeof DeploymentArtifactContentReferenceV1Schema>;
 
+/** A retained deployment header can outlive the Account that owned its private Artifact. */
+export const RetainedDeploymentArtifactContentReferenceV1Schema = lazyZodSchema(() => z.extend(
+  DeploymentArtifactContentReferenceV1Schema, { contentArtifactId: z.nullable(DeploymentIdentifierV1Schema) },
+));
+export type RetainedDeploymentArtifactContentReferenceV1 = z.infer<typeof RetainedDeploymentArtifactContentReferenceV1Schema>;
+
+export function hasDeploymentArtifactContentV1<T extends { contentArtifactId: string | null }>(
+  row: T,
+): row is T & { contentArtifactId: string } {
+  return typeof row.contentArtifactId === 'string';
+}
+
+export function hasDeploymentContentUnlessRemovedV1(row: RetainedDeploymentArtifactContentReferenceV1 & { deletedAtMs?: number | undefined }): boolean {
+  return row.deletedAtMs !== undefined || hasDeploymentArtifactContentV1(row);
+}
+
 /** Exact Environment content CAS, shared without initializing the Action catalog. */
 export const DeploymentEnvironmentContentCasV1Schema = lazyZodSchema(() => z.strictObject({
   serverId: DeploymentIdentifierV1Schema.check(z.describe('Home ID that owns the Environment.')),
@@ -45,11 +61,11 @@ export function deploymentArtifactReadFailureV1(
 
 /** Exact identity/revisions and private kind are shared by header and full-content readers. */
 export function readDeploymentArtifactHeaderV1(
-  reference: DeploymentArtifactContentReferenceV1,
+  reference: RetainedDeploymentArtifactContentReferenceV1,
   artifact: OpenedDeploymentArtifactV1 | null,
   expectedKind: string,
 ): Readonly<{ ok: true; title: string }> | DeploymentArtifactReadFailureV1 {
-  if (!artifact) return deploymentArtifactReadFailureV1('missing');
+  if (!hasDeploymentArtifactContentV1(reference) || !artifact) return deploymentArtifactReadFailureV1('missing');
   if (artifact.artifactId !== reference.contentArtifactId
     || artifact.revision.headerVersion !== reference.contentHeaderVersion
     || artifact.revision.bodyVersion !== reference.contentBodyVersion)
@@ -64,7 +80,7 @@ export function readDeploymentArtifactHeaderV1(
 
 /** Domain callers must still parse the full body or the exact leaf they consume. */
 export function readDeploymentArtifactJsonBodyV1(
-  reference: DeploymentArtifactContentReferenceV1,
+  reference: RetainedDeploymentArtifactContentReferenceV1,
   artifact: OpenedDeploymentArtifactV1 | null,
   expectedKind: string,
 ): Readonly<{ ok: true; title: string; body: unknown }> | DeploymentArtifactReadFailureV1 {
@@ -82,7 +98,7 @@ export type DeploymentArtifactDocumentV1 = Pick<z.infer<typeof ArtifactDocumentV
 export type DeploymentArtifactHeaderV1 = Omit<DeploymentArtifactDocumentV1, 'body'>;
 export type DeploymentArtifactReadResultV1<T> = { ok: true; content: T; title: string } | DeploymentArtifactReadFailureV1;
 
-export function readDeploymentArtifactContentV1<T>(reference: DeploymentArtifactContentReferenceV1, artifact: DeploymentArtifactDocumentV1 | null,
+export function readDeploymentArtifactContentV1<T>(reference: RetainedDeploymentArtifactContentReferenceV1, artifact: DeploymentArtifactDocumentV1 | null,
     expectedKind: string, contentSchema: z.ZodMiniType<T>): DeploymentArtifactReadResultV1<T> {
     const opened = readDeploymentArtifactJsonBodyV1(reference, artifact, expectedKind);
     if (!opened.ok) return opened;

@@ -410,10 +410,11 @@ export function createDaemonDeploymentActionDeps(host: Readonly<{
         return { artifactId };
     };
     type ReadAdmission = Parameters<typeof openEnvironmentArtifactWithCustodianFallback>[0]['admitOpened'];
-    const open = async (id: string, context: ActionExecutorContext,
+    const open = async (id: string | null, context: ActionExecutorContext,
         authorizationHeaders: ArtifactRequestAuthorizationHeaders = artifactAuthorization(context), expectedOwner?: ArtifactOwnerV1,
         admitOpened?: ReadAdmission) => {
         await assertCurrent(context);
+        if (id === null) return null;
         const artifact = await atHome(() => artifacts.read(id, { signal: context.signal, prepareRecipients: false,
             includeSharedAudience: false, authorizationHeaders, admitOpened, ...(expectedOwner ? { expectedOwner } : {}),
             allowHostedDeploymentRead: context.authority !== 'account_automation' })).catch((error: unknown) => {
@@ -467,8 +468,8 @@ export function createDaemonDeploymentActionDeps(host: Readonly<{
         }));
         return sizeAdmissions.get(context);
     };
-    const openDatabaseContent = (artifactId: string, context: ActionExecutorContext, admitOpened?: ReadAdmission) =>
-        openEnvironmentArtifactWithCustodianFallback({
+    const openDatabaseContent = (artifactId: string | null, context: ActionExecutorContext, admitOpened?: ReadAdmission) =>
+        artifactId === null ? Promise.resolve(null) : openEnvironmentArtifactWithCustodianFallback({
             artifactId, serverId: host.serverId, serverHttpBaseUrl: host.serverHttpBaseUrl, context, admitOpened, custodian,
             openAsRequester: () => open(artifactId, context, undefined, undefined,
                 readAccountIdFromToken(host.credentials.token) === context.externalActionExecutionAuthorization?.binding.custodianAccountId
@@ -509,7 +510,7 @@ export function createDaemonDeploymentActionDeps(host: Readonly<{
         if (targetLinks.length === 1 || context.externalActionExecutionAuthorization) {
             return Promise.all(targetLinks.map(link => readTargetLink(link, context, environment)));
         }
-        const artifactIds = [...new Set(targetLinks.map(link => link.contentArtifactId))];
+        const artifactIds = [...new Set(targetLinks.flatMap(link => link.contentArtifactId ?? []))];
         const documentsById = new Map<string, Awaited<ReturnType<typeof open>>>();
         for (let offset = 0; offset < artifactIds.length; offset += ARTIFACT_LIST_PAGE_MAX_ITEMS_V1) {
             const pageIds = artifactIds.slice(offset, offset + ARTIFACT_LIST_PAGE_MAX_ITEMS_V1);
@@ -524,7 +525,7 @@ export function createDaemonDeploymentActionDeps(host: Readonly<{
         }
         await assertCurrent(context);
         return targetLinks.map(targetLink => {
-            const content = readDeploymentTargetLinkForHost(targetLink, documentsById.get(targetLink.contentArtifactId) ?? null, context, environment);
+            const content = readDeploymentTargetLinkForHost(targetLink, targetLink.contentArtifactId === null ? null : documentsById.get(targetLink.contentArtifactId) ?? null, context, environment);
             if (!content.ok) return refuse(failure(content.error, content));
             return { targetLink, content: content.content, ...(content.savedFor ? { savedFor: content.savedFor } : {}) };
         });
@@ -575,8 +576,8 @@ export function createDaemonDeploymentActionDeps(host: Readonly<{
             if (resolvedMetadata.environment.id !== environmentId || !resolvedMetadata.environment.capabilities.read) {
                 return refuse('deployment_access_denied');
             }
-            // Some native deployment operations consume retained predecessor proofs.
-            // Domain readers consume only the target link admitted for that Domain.
+            // Native deployment operations can use the proofs of a removed predecessor. One whose author
+            // deleted their Account has no content left; only an operation on exactly that Link refuses.
             const selected = resolvedMetadata.targetLinks.find(link => link.id === (targetLinkId ?? resolvedMetadata.environment.runtimeTargetLinkId));
             const databaseRead = sizeAdmission(context);
             const lineage = selected?.role === 'runtime' && targetLinkScope !== 'selected' && !databaseRead
@@ -591,8 +592,11 @@ export function createDaemonDeploymentActionDeps(host: Readonly<{
                     assertCurrent,
                 }),
                 Promise.all(resolvedMetadata.targetLinks.filter(link => lineage.has(link.id))
-                    .map(link => readTargetLink(link, context, resolvedMetadata.environment,
-                        databaseRead?.forContent(resolvedMetadata.environment, resolvedMetadata.targetLinks, link.id)))),
+                    .map(async link => {
+                        if (link.id !== selected?.id && link.contentArtifactId === null) return { targetLink: link };
+                        return readTargetLink(link, context, resolvedMetadata.environment,
+                            databaseRead?.forContent(resolvedMetadata.environment, resolvedMetadata.targetLinks, link.id));
+                    })),
             ]);
             if (detailOutcome.status === 'rejected') throw detailOutcome.reason;
             if (linksOutcome.status === 'rejected') throw linksOutcome.reason;
@@ -1182,8 +1186,9 @@ export function createDaemonDeploymentActionDeps(host: Readonly<{
         } catch (error) { return failure(request.context.signal?.aborted ? 'cancelled' : errorCode(error), error); }
     };
     /** What a receipt belongs to. Whose Project it is comes from the opened Environment, never from the Home alone. */
-    const readReceiptOf = async ({ owner, contentArtifactId }: DeploymentEnvironmentDetailV1['environment'], targetLinkArtifactId: string,
+    const readReceiptOf = async ({ owner, contentArtifactId }: DeploymentEnvironmentDetailV1['environment'], targetLinkArtifactId: string | null,
         context: ActionExecutorContext) => {
+        if (targetLinkArtifactId === null) return refuse('deployment_content_unavailable');
         const accountId = context.externalActionExecutionAuthorization?.binding.accountId ?? readAccountIdFromToken(host.credentials.token);
         if (owner.kind === 'team' || owner.accountId === accountId) return { targetLinkArtifactId };
         const opened = await open(contentArtifactId, context);

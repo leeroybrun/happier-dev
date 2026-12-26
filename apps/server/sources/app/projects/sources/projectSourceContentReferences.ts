@@ -100,8 +100,8 @@ export async function readProjectSourceContentReferencesInTx(tx: Tx,
                 contentHeaderVersion: row.contentHeaderVersion, contentBodyVersion: row.contentBodyVersion,
                 expectedStoredKind: PROJECT_DEPLOYMENT_DEFAULTS_ARTIFACT_STORED_KIND_V1 });
         }
-        for (const { id, createdByAccountId, ...row } of environments) {
-            references.push({ ...row, environmentId: id, expectedStoredKind: DEPLOYMENT_ENVIRONMENT_ARTIFACT_STORED_KIND_V1,
+        for (const { id, createdByAccountId, ...row } of environments) if (row.contentArtifactId !== null) {
+            references.push({ ...row, contentArtifactId: row.contentArtifactId, environmentId: id, expectedStoredKind: DEPLOYMENT_ENVIRONMENT_ARTIFACT_STORED_KIND_V1,
                 hostedDeploymentAuthorAccountId: createdByAccountId });
         }
         for (const { environment, targetLinkId, requestedByAccountId, ...content } of receipts) if (content.contentArtifactId !== null) {

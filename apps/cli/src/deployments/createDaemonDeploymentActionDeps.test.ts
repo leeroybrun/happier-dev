@@ -4242,10 +4242,18 @@ describe('installed deployment storage and target composition', () => {
         expect(result).not.toMatchObject({ errorCode: 'action_outcome_unknown' });
     });
 
-    it.each(['compact', 'prepared'] as const)('refuses unresolved template secret readiness before %s Deploy native effects', async entry => {
+    it.each(['compact', 'prepared', 'replacement'] as const)('refuses unresolved template secret readiness before %s Deploy native effects', async entry => {
         const environment = createDeploymentEnvironmentDetailV1();
         environment.environment.buildMachineId = 'machine-a';
         const receipt = createDeploymentReceiptDetailV1();
+        const headers = environment.targetLinks.map(row => row.targetLink);
+        if (entry === 'replacement') {
+            const live = headers[0]!;
+            const predecessor = { ...live, id: 'erased-predecessor', contentArtifactId: null,
+                state: 'detached' as const, deletedAtMs: 2, detachedAtMs: 2 };
+            live.predecessorTargetLinkId = predecessor.id;
+            headers.push(predecessor);
+        }
         const documents = new Map<string, { kind: string; content: unknown }>();
         documents.set(environment.environment.contentArtifactId, { kind: DEPLOYMENT_ENVIRONMENT_ARTIFACT_KIND_V1, content: environment.content });
         for (const row of environment.targetLinks) documents.set(row.targetLink.contentArtifactId,
@@ -4276,7 +4284,7 @@ describe('installed deployment storage and target composition', () => {
             if (path.endsWith('/deployments')) return { status: 200, data: { ok: true, items: [], nextCursor: null } };
             if (path.endsWith(`/receipts/${receipt.deployment.id}`)) return { status: 200, data: { ok: true, deployment: receipt.deployment } };
             return { status: 200, data: { ok: true, environment: environment.environment,
-                targetLinks: environment.targetLinks.map(row => row.targetLink), ...(omitScope ? {} : { secretScope: scope }) } };
+                targetLinks: headers, ...(omitScope ? {} : { secretScope: scope }) } };
         });
         let acquisitions = 0;
         const acquire = async (): Promise<never> => {
@@ -4292,6 +4300,14 @@ describe('installed deployment storage and target composition', () => {
                     expectedTargetLinkRevision: environment.targetLinks[0]!.targetLink.revision,
                     contentArtifactId: receipt.deployment.contentArtifactId, contentHeaderVersion: 1, contentBodyVersion: 1 } : {}),
                 requestKey: 'template-readiness' } });
+        if (entry === 'replacement') {
+            omitScope = false;
+            scope = { ...scope, status: 'ready', reason: 'secret_scope_current', missingGrantCount: 0 };
+            // The Home retains the previous Link's identity, but the live Deploy reaches native acquisition.
+            expect(await execute()).toMatchObject({ ok: false, errorCode: 'native_acquisition_reached' });
+            expect(acquisitions).toBe(1);
+            return;
+        }
         expect(await execute()).toMatchObject({ ok: false, errorCode: 'secret_scope_requirements_unavailable' });
         expect(acquisitions).toBe(0);
         omitScope = false;

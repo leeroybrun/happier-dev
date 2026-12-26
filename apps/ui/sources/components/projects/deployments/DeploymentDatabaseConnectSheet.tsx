@@ -333,17 +333,19 @@ export function DeploymentDatabaseConnectSheet(props: DeploymentDatabaseConnectS
 
   const buildInput = React.useCallback((): Omit<DeploymentConnectWorkflowInputV1, 'requestId'> | null => {
     if (!selectedId || destinationRevision === null || plainPasswordVariable !== null) return null;
+    const sourceContentId = source.environment.contentArtifactId;
+    if (privateSharePatch && sourceContentId === null) return null;
     const dataTargetLinkId = source.runtimeTargetLink?.id;
     const consumerTargetLinkId = destinationDetail?.runtimeTargetLink?.id;
     return {
       serverId,
       ...(repositoryUpdate ? { repositoryUpdate } : {}),
-      ...(privateSharePatch ? {
+      ...(privateSharePatch && sourceContentId !== null ? {
         dataUpdate: {
           serverId,
           environmentId: source.environment.id,
           expectedRevision: source.environment.revision,
-          contentArtifactId: source.environment.contentArtifactId,
+          contentArtifactId: sourceContentId,
           contentHeaderVersion: source.environment.contentHeaderVersion,
           contentBodyVersion: source.environment.contentBodyVersion,
           patch: privateSharePatch,

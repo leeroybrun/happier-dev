@@ -545,15 +545,17 @@ function createTeam(nowMs: number): {
     return { summary, members, connections: [connection] };
 }
 
+type DemoDeploymentEnvironment = Extract<DeploymentEnvironmentGetResultV1, { ok: true }>;
+
 function createDeployment(nowMs: number, serverId: string): {
-    environment: Extract<DeploymentEnvironmentGetResultV1, { ok: true }>;
+    environment: DemoDeploymentEnvironment & { environment: { contentArtifactId: string } };
     environmentContent: {
         name: string;
         retainPreviousDeployments: number;
         definition: z.infer<typeof DeploymentFolderDefinitionV1Schema>;
         bindings: never[];
     };
-    targetLink: DeploymentTargetLinkHeaderV1;
+    targetLink: DeploymentTargetLinkHeaderV1 & { contentArtifactId: string };
     targetContent: DeploymentTargetLinkContentV1;
     receipt: { ok: true; deployment: DeploymentReceiptHeaderV1 & { contentArtifactId: string } };
     receiptContent: DeploymentOwnServerContentV1;

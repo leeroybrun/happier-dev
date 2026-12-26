@@ -189,7 +189,7 @@ async function readReceiptLinkGranteesWithEnvironmentsInTx(tx: Tx,
             },
         },
     });
-    type DirectLinkArtifact = Awaited<ReturnType<typeof readDirectLinks>>[number]['contentArtifact'];
+    type DirectLinkArtifact = NonNullable<Awaited<ReturnType<typeof readDirectLinks>>[number]['contentArtifact']>;
     const fetchedRows: Array<{
         id: string;
         environmentId: string;
@@ -198,14 +198,14 @@ async function readReceiptLinkGranteesWithEnvironmentsInTx(tx: Tx,
     }> = [];
     for (const ids of portableQueryChunks({ values: [...neededDirectIds], bindingsPerValue: 1, fixedBindings: 6 })) {
         for (const row of await readDirectLinks(ids)) {
-            const { accountId } = row.contentArtifact;
+            const artifact = row.contentArtifact;
             // Link custody is Account-owned; a Team-owned Artifact adds no Link readers.
-            if (row.contentArtifact._count.deploymentTargetLinks !== 1 || accountId === null) continue;
+            if (!artifact || artifact._count.deploymentTargetLinks !== 1 || artifact.accountId === null) continue;
             fetchedRows.push({
                 id: row.id,
                 environmentId: row.environmentId,
                 projectSourceId: row.environment.projectSourceId,
-                contentArtifact: { ...row.contentArtifact, accountId },
+                contentArtifact: { ...artifact, accountId: artifact.accountId },
             });
         }
     }

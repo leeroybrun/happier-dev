@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { sameStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue';
 import { createActionExecuteFailureError } from '@happier-dev/protocol/actions/actionExecutionResult';
 import {
@@ -335,7 +336,8 @@ export async function createDeploymentTargetRoleAdmissionHost(context: ActionExe
                 },
                 async open(artifactId, current) {
                     const needed = metadata
-                        ? metadata.targetLinks.filter(targetLink => isNeededTargetLink(metadata!.environment, targetLink))
+                        ? metadata.targetLinks.filter(hasDeploymentArtifactContentV1)
+                            .filter(targetLink => isNeededTargetLink(metadata!.environment, targetLink))
                         : [];
                     const selected = metadata;
                     const admitOpened = selected && databaseRead?.forContent(selected.environment, selected.targetLinks);

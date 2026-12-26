@@ -89,8 +89,11 @@ The purge deletes the Account’s own deployment records and their access grants
 On Team Sources, delete the Environments you created before erasure. Their history
 and analytics go with them. On surviving Environments, the creator takes over
 your retired Targets, removed Domains and chosen deployers, preserving receipts,
-Target lineage and selections. Live Targets and Domains you added to a live Environment still block erasure,
-as do required Artifacts or Machines you own.
+Target lineage and selections. Erasure clears references to your private Artifacts
+on removed Environments, Targets and Domains, leaving their history readable
+without those details. Live records still block erasure if they need your Artifact.
+Live Targets and Domains you added to a live Environment also block erasure.
+A removed Target can still block erasure if it references your Machine.
 
 A Team admin can replace setup and defaults backed by your Artifacts. Erasure
 returns `source_sharing` unless the Team is archived with no other Source reader,

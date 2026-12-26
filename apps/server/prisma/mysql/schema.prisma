@@ -4786,8 +4786,8 @@ model DeploymentEnvironment {
     runtimeTargetLink DeploymentTargetLink? @relation("SelectedDeploymentRuntime", fields: [runtimeTargetLinkId], references: [id], onDelete: Restrict)
     pendingDeployContent Json?
     referencedSavedSecretRevisions Json?
-    contentArtifactId String
-    contentArtifact Artifact @relation(fields: [contentArtifactId], references: [id], onDelete: Restrict)
+    contentArtifactId String?
+    contentArtifact Artifact? @relation(fields: [contentArtifactId], references: [id], onDelete: Restrict)
     contentHeaderVersion Int
     contentBodyVersion Int
     createdAt DateTime @default(now())
@@ -4846,8 +4846,8 @@ model DeploymentTargetLink {
     predecessorTargetLink DeploymentTargetLink? @relation("DeploymentTargetLinkPredecessor", fields: [predecessorTargetLinkId], references: [id], onDelete: Restrict)
     successorTargetLinks DeploymentTargetLink[] @relation("DeploymentTargetLinkPredecessor")
     detachedAt DateTime?
-    contentArtifactId String
-    contentArtifact Artifact @relation(fields: [contentArtifactId], references: [id], onDelete: Restrict)
+    contentArtifactId String?
+    contentArtifact Artifact? @relation(fields: [contentArtifactId], references: [id], onDelete: Restrict)
     contentHeaderVersion Int
     contentBodyVersion Int
     createdByAccountId String
@@ -4874,8 +4874,8 @@ model DeploymentDomain {
     state String
     /// Exact admitted native custody; null legacy rows cannot prove absence.
     capturedPlacements Json?
-    contentArtifactId String
-    contentArtifact Artifact @relation(fields: [contentArtifactId], references: [id], onDelete: Restrict)
+    contentArtifactId String?
+    contentArtifact Artifact? @relation(fields: [contentArtifactId], references: [id], onDelete: Restrict)
     contentHeaderVersion Int
     contentBodyVersion Int
     createdByAccountId String

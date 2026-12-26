@@ -31,6 +31,65 @@ async function seedDeployment(provider: DeploymentStorageProvider, db: Deploymen
     ]) await execute(sql);
 }
 
+/** Exercise the new step against a graph populated at the preceding migration. */
+export async function assertRetiredDeploymentContentUpgrade(provider: DeploymentStorageProvider, db: DeploymentStorageDatabase,
+    deploy: () => Promise<unknown>) {
+    const q = (name: string) => provider === 'mysql' ? `\`${name}\`` : `"${name}"`;
+    const run = (sql: string) => db.execute(sql.replace(/"([^"\n]+)"/g, (_match, name: string) => q(name)));
+    await seedDeployment(provider, db);
+    await run(`INSERT INTO "Artifact" ("id","accountId","header","body","dataEncryptionKey","updatedAt")
+        VALUES ('retired-private','owner','','','',CURRENT_TIMESTAMP)`);
+    await run(`INSERT INTO "DeploymentEnvironment" ("id","projectSourceId","createdByAccountId","protection","purpose",
+        "deployerMode","contentArtifactId","contentHeaderVersion","contentBodyVersion","updatedAt","deletedAt")
+        VALUES ('retired-environment','source','owner','nonProduction','standard','managers','retired-private',1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`);
+    await run(`INSERT INTO "DeploymentEnvironmentDeployer" ("environmentId","purpose","principalKind","principalId","createdByAccountId")
+        VALUES ('retired-environment','deploy','account','owner','owner')`);
+    await run(`INSERT INTO "DeploymentTargetLink" ("id","environmentId","role","sourceKind","hostTargetId","targetKind","state",
+        "predecessorTargetLinkId","contentArtifactId","contentHeaderVersion","contentBodyVersion","createdByAccountId","updatedAt","deletedAt")
+        VALUES ('retired-link','environment','runtime','host','own-server','ownServer','detached',
+            'runtime','retired-private',2,3,'owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`);
+    await run(`INSERT INTO "DeploymentDomain" ("id","environmentId","targetLinkId","state","contentArtifactId",
+        "contentHeaderVersion","contentBodyVersion","createdByAccountId","updatedAt","deletedAt")
+        VALUES ('retired-domain','environment','retired-link','removing','retired-private',3,4,'owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`);
+
+    const tables = ['DeploymentEnvironment', 'DeploymentTargetLink', 'DeploymentDomain', 'DeploymentTargetLinkMachine', 'DeploymentEnvironmentDeployer', 'Deployment'];
+    const readGraph = () => Promise.all(tables.map(table => db.query(
+        `SELECT * FROM ${q(table)} ORDER BY ${table === 'DeploymentTargetLinkMachine' ? '1, 2' : '1'}`)));
+    const graph = await readGraph();
+    if (provider === 'sqlite') {
+        // Compare the entire catalogue of indexes and outgoing foreign keys, including inbound
+        // links from tables that the migration never rewrites.
+        const list = (pragma: string) => Promise.all(tables.map(table => db.query(`PRAGMA ${pragma}(${q(table)})`)));
+        const indexes = await list('index_list');
+        const foreignKeys = await list('foreign_key_list');
+        await deploy();
+        expect((await list('index_list')).map(rows => rows.map(row => row.name).sort())).toEqual(
+            indexes.map(rows => rows.map(row => row.name).sort()));
+        const withoutSequence = (rows: Record<string, unknown>[][]) => rows.map(links => links.map(
+            ({ id: _id, ...fk }) => JSON.stringify(fk, (_key, value: unknown) => typeof value === 'bigint' ? String(value) : value)).sort());
+        expect(withoutSequence(await list('foreign_key_list'))).toEqual(withoutSequence(foreignKeys));
+        expect(await db.query('PRAGMA foreign_key_check')).toEqual([]);
+    } else {
+        await deploy();
+    }
+    expect(await readGraph()).toEqual(graph);
+    await expect(run(`UPDATE "DeploymentTargetLink" SET "state"='invalid' WHERE "id"='retired-link'`)).rejects.toThrow();
+    await expect(run(`UPDATE "DeploymentDomain" SET "state"='invalid' WHERE "id"='retired-domain'`)).rejects.toThrow();
+    await expect(run(`DELETE FROM "DeploymentTargetLink" WHERE "id"='retired-link'`)).rejects.toThrow();
+    await expect(run(`DELETE FROM "DeploymentTargetLink" WHERE "id"='runtime'`)).rejects.toThrow();
+    await expect(run(`DELETE FROM "Artifact" WHERE "id"='retired-private'`)).rejects.toThrow();
+    await run(`UPDATE "DeploymentTargetLink" SET "contentArtifactId"=NULL WHERE "id"='retired-link'`);
+    await expect(run(`DELETE FROM "Artifact" WHERE "id"='retired-private'`)).rejects.toThrow();
+    await run(`UPDATE "DeploymentDomain" SET "contentArtifactId"=NULL WHERE "id"='retired-domain'`);
+    await expect(run(`DELETE FROM "Artifact" WHERE "id"='retired-private'`)).rejects.toThrow();
+    await run(`UPDATE "DeploymentEnvironment" SET "contentArtifactId"=NULL WHERE "id"='retired-environment'`);
+    await run(`DELETE FROM "Artifact" WHERE "id"='retired-private'`);
+    await expect(run(`DELETE FROM "Artifact" WHERE "id"='private-link'`)).rejects.toThrow();
+    await run(`UPDATE "Artifact" SET "id"='updated-link' WHERE "id"='private-link'`);
+    expect(await db.query(`SELECT ${q('contentArtifactId')} FROM ${q('DeploymentTargetLink')} WHERE ${q('id')}='runtime'`))
+        .toEqual([{ contentArtifactId: 'updated-link' }]);
+}
+
 const acceptedExecutionColumns = ['acceptedControllerMachineId', 'acceptedControllerInstallationId', 'acceptedBuildMachineId',
     'acceptedBuildInstallationId'] as const;
 

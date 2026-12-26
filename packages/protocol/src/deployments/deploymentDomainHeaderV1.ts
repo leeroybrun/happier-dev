@@ -2,7 +2,8 @@ import { z } from '../zodRuntimePolicy.js';
 import { ActionOperationAddressV1Schema } from '../actions/operations/addressV1.js';
 import { CanonicalHttpOriginSchema } from '../http/canonicalHttpOrigin.js';
 import { lazyZodSchema } from '../lazyZodSchema.js';
-import { DeploymentArtifactContentReferenceV1Schema } from './deploymentArtifactContentReferenceV1.js';
+import { DeploymentArtifactContentReferenceV1Schema, hasDeploymentContentUnlessRemovedV1,
+    RetainedDeploymentArtifactContentReferenceV1Schema } from './deploymentArtifactContentReferenceV1.js';
 import { DeploymentDomainNativeRequiredFactV1Schema } from './deploymentDomainRequiredFactV1.js';
 import { DeploymentIdentifierV1Schema as id, DeploymentRevisionV1Schema as revision,
     DeploymentTimestampV1Schema as timestamp } from './deploymentIdentifiersV1.js';
@@ -58,7 +59,7 @@ export const DeploymentDomainProviderPlacementV1Schema = lazyZodSchema(() => z.s
 /** Source-admitted metadata records a reference, not current private-body access. */
 export const DeploymentDomainHeaderV1Schema = lazyZodSchema(() => z.strictObject({
     v: z.literal(1), id, environmentId: id, targetLinkId: id, revision,
-    state: DeploymentDomainStateV1Schema, ...DeploymentArtifactContentReferenceV1Schema.shape,
+    state: DeploymentDomainStateV1Schema, ...RetainedDeploymentArtifactContentReferenceV1Schema.shape,
     createdByAccountId: id, observedAtMs: z.optional(timestamp),
     placements: z.optional(z.array(DeploymentDomainPlacementV1Schema)),
     provider: z.optional(z.literal(true)), providerPlacement: z.optional(DeploymentDomainProviderPlacementV1Schema),
@@ -73,5 +74,5 @@ export const DeploymentDomainHeaderV1Schema = lazyZodSchema(() => z.strictObject
     networkExposure: z.optional(z.array(z.strictObject({ machineId: id, installationId: id, nativeServer: id,
         listener: z.enum(['privateOrigin', 'public']), observation: DeploymentDomainNetworkExposureV1Schema }))),
     createdAtMs: timestamp, updatedAtMs: timestamp, deletedAtMs: z.optional(timestamp),
-}));
+}).check(z.refine(hasDeploymentContentUnlessRemovedV1, { message: 'A live Domain requires content.' })));
 export type DeploymentDomainHeaderV1 = z.infer<typeof DeploymentDomainHeaderV1Schema>;

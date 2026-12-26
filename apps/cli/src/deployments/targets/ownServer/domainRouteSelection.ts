@@ -217,7 +217,7 @@ export async function readDeploymentDomainInventoryForHost(input: Pick<DomainInv
 }
 
 async function createDomainContentReader(input: DomainInventoryInput, references: readonly DomainContentReference[]) {
-    const ids = [...new Set(references.map(reference => reference.contentArtifactId))];
+    const ids = [...new Set(references.flatMap(reference => reference.contentArtifactId ?? []))];
     input.signal?.throwIfAborted();
     const batch = ids.length && input.openMany ? await input.openMany(ids, input.signal) : undefined;
     const documents = new Map(ids.flatMap((id, index) => batch?.[index] ? [[id, batch[index]] as const] : []));
@@ -225,6 +225,7 @@ async function createDomainContentReader(input: DomainInventoryInput, references
     return async (reference: DomainContentReference) => {
         input.signal?.throwIfAborted();
         const id = reference.contentArtifactId;
+        if (id === null) return readDeploymentDomainArtifactV1(reference, null);
         const key = JSON.stringify([id, reference.contentHeaderVersion, reference.contentBodyVersion]);
         const retained = content.get(key);
         if (retained) return retained;

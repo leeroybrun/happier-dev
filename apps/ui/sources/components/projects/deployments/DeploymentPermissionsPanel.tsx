@@ -392,6 +392,8 @@ function DeploymentTargetLinkSharingRows(props: Readonly<{
   return (
     <ItemGroup testID={prefix} title={t('common.share')} description={shareDescription}>
       {props.links.map((row) => {
+        const artifactId = row.targetLink.contentArtifactId;
+        if (artifactId === null) return null;
         const content = row.content ?? openedById.get(row.targetLink.id)?.content;
         const targetPlatform = row.targetLink.source.kind === 'plugin' ? platformTitle(row.targetLink.source) : null;
         const name = targetLinkDisplayName(row, content, targetPlatform, environmentName, props.machineName);
@@ -411,7 +413,7 @@ function DeploymentTargetLinkSharingRows(props: Readonly<{
               const anchor = resolvePressTriggerAnchor(event);
               showDocumentShareSheet({
                 ...(anchor ? { anchor } : {}),
-                artifactId: row.targetLink.contentArtifactId,
+                artifactId,
                 kind: DEPLOYMENT_TARGET_LINK_ARTIFACT_KIND_V1,
                 name,
                 kindLabel,

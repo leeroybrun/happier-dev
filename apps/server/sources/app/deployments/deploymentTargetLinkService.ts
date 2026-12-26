@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { readHostedDeploymentGitTargetInTx } from './deploymentHostedOperation';
 import { readDeploymentTargetLinkSelectionConflictV1 } from '@happier-dev/protocol/deployments/targetLinkInput';
 import { admitHostedDeploymentCredentialPinInTx } from '@/app/account/savedSecrets/savedSecretResourceService';
@@ -339,7 +340,7 @@ export async function migrateTargetLinkArtifactGrantsInTx(
 }
 
 function selectUnlinkedRuntimePredecessor(rows: readonly Readonly<{
-    id: string; role: string; contentArtifactId: string; predecessorTargetLinkId: string | null;
+    id: string; role: string; contentArtifactId: string | null; predecessorTargetLinkId: string | null;
     deletedAt: Date | null; detachedAt: Date | null; createdAt: Date;
 }>[]) {
     return selectUnlinkedRuntimePredecessorV1(rows.map(row => ({
@@ -385,10 +386,11 @@ export async function linkDeploymentTargetForAdmittedEnvironmentInTx(tx: Tx, act
     preparation?: Readonly<{
         creatingEnvironment?: true;
         activeLinks?: readonly Prisma.DeploymentTargetLinkGetPayload<{ include: { machines: true } }>[];
-        unlinkedRuntimePredecessor?: Readonly<{ id: string; contentArtifactId: string }> | null;
+        unlinkedRuntimePredecessor?: Readonly<{ id: string; contentArtifactId: string | null }> | null;
     }>,
 ) {
     const plugin = input.source?.kind === 'plugin' ? input.source : null;
+    if (!('hostedProvider' in input) && !hasDeploymentArtifactContentV1(input)) return deploymentFailure('deployment_content_unavailable');
     const authored = 'hostedProvider' in input ? input : null;
     if (loaded.row.controllerMachineId && authored) return deploymentFailure('unsupported_action');
     if (!loaded.row.controllerMachineId) {
@@ -491,6 +493,7 @@ export async function linkDeploymentTargetForAdmittedEnvironmentInTx(tx: Tx, act
             })) ?? null
         : null;
     const predecessorForLineage = previous ?? unlinkedPredecessor;
+    const predecessorArtifactId = predecessorForLineage?.contentArtifactId;
     const content = 'hostedProvider' in input
         ? await createHostedDeploymentStoredContentInTx(tx, actorAccountId, DEPLOYMENT_TARGET_LINK_ARTIFACT_KIND_V1,
             input.hostedProvider.v, input.title ?? input.targetId, input.environmentId)
@@ -520,15 +523,15 @@ export async function linkDeploymentTargetForAdmittedEnvironmentInTx(tx: Tx, act
     const telemetryAudiences = willPublishTelemetry
         ? await readDeploymentTelemetryMachineAudiencesInTx(tx, [loaded.row.telemetryMachineId])
         : undefined;
-    if (!replacesPreviewData && predecessorForLineage) {
+    if (!replacesPreviewData && predecessorArtifactId != null) {
         const additionalPublicationAccountIds = [
             ...(sourcePublicationAccountIds ?? []),
             ...(telemetryAudiences ? [...telemetryAudiences.values()].flat() : []),
         ];
         await migrateTargetLinkArtifactGrantsInTx(tx, {
             actorAccountId,
-            fromArtifactId: predecessorForLineage.contentArtifactId,
-            toArtifactId: link.contentArtifactId,
+            fromArtifactId: predecessorArtifactId,
+            toArtifactId: content.contentArtifactId,
             toLinkId: link.id,
             owner: loaded.admission.owner,
             additionalPublicationAccountIds,

@@ -617,9 +617,11 @@ export function createOwnServerTeardownForHost(host: Host) {
                     onFailure: 'keepPartial', images: [], machineResults: [], steps: [], teardown: { reason: input.reason,
                         targetLinkRevision: link.revision, machines: members.map(({ machineId, installationId }) => ({ machineId, installationId })),
                         resources, proofs: [] } });
+                const artifactId = link.contentArtifactId;
                 const reference = prior ? { contentArtifactId: prior.deployment.contentArtifactId,
                     contentHeaderVersion: prior.deployment.contentHeaderVersion, contentBodyVersion: prior.deployment.contentBodyVersion }
-                    : await host.createCandidate(environment, content, context, link.contentArtifactId);
+                    : artifactId === null ? null : await host.createCandidate(environment, content, context, artifactId);
+                if (!reference) return failure('deployment_content_unavailable');
                 const servingFacts = serving?.content.ownServer;
                 const basis = servingFacts?.approvedInputBasis;
                 const placements = members.map(({ machineId, installationId }) => {

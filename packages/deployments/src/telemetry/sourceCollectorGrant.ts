@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { z } from '@happier-dev/protocol/zodRuntimePolicy';
 import { SOURCE_TELEMETRY_COLLECTOR_PINS_ARTIFACT_KIND_V1 } from '@happier-dev/protocol/artifacts/deploymentArtifactKindsV1';
 import {
@@ -63,7 +64,7 @@ export async function prepareSourceTelemetryCollectorGrantV1(
     if (refusal) throw createActionExecuteFailureError(refusal);
     const page = DeploymentEnvironmentListResultV1Schema.safeParse(response);
     if (!page.success || !page.data.ok || page.data.coverage === 'partial') throw unavailable();
-    const collectors = page.data.items.filter(environment => environment.telemetryMachineId);
+    const collectors = page.data.items.filter(hasDeploymentArtifactContentV1).filter(environment => environment.telemetryMachineId);
     if (collectors.length) {
       const artifacts = await ports.readArtifacts(collectors.map(environment => environment.contentArtifactId));
       for (const [index, environment] of collectors.entries()) {

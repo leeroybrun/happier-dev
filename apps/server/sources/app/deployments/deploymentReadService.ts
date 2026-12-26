@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { openArtifactStoredContentBytes } from '@/app/artifacts/artifactStoredContent';
 import { readDeploymentDomainArtifactV1, readDeploymentDomainAddressV1 } from '@happier-dev/protocol/deployments/deploymentDomainContentV1';
 import { DEPLOYMENT_DOMAIN_ARTIFACT_STORED_KIND_V1 } from '@happier-dev/protocol/artifacts/deploymentArtifactKindsV1';
@@ -230,7 +231,7 @@ function rememberPlainDomainOrigin(cacheKey: string, origin: string | null) {
 /** Reads verified Plain origins and opaque E2EE Domain references for active Environments. */
 export async function readDeploymentDomainAnalyticsOrigins(tx: Tx, environmentIds: readonly string[]) {
     const origins = new Map<string, Set<string>>();
-    const encryptedDomains = new Map<string, ReturnType<typeof deploymentContentReference>[]>();
+    const encryptedDomains = new Map<string, ReturnType<typeof deploymentContentReference<string>>[]>();
     const addOrigins = (environmentId: string, values: readonly string[]) => {
         const environmentOrigins = origins.get(environmentId) ?? new Set<string>();
         values.forEach(origin => environmentOrigins.add(origin));
@@ -245,14 +246,15 @@ export async function readDeploymentDomainAnalyticsOrigins(tx: Tx, environmentId
                 contentArtifact: { select: { id: true, headerVersion: true, bodyVersion: true,
                     account: { select: { encryptionMode: true } } } } },
         });
-        const uncachedPlainDomains: Array<{ domain: typeof active[number]; cacheKey: string }> = [];
+        const uncachedPlainDomains: Array<{ domain: typeof active[number] & { contentArtifactId: string }; artifactId: string; cacheKey: string }> = [];
         for (const domain of active) {
-            if (domain.contentArtifact.account?.encryptionMode === 'plain') {
+            const artifact = domain.contentArtifact;
+            if (!artifact || !hasDeploymentArtifactContentV1(domain)) continue;
+            if (artifact.account?.encryptionMode === 'plain') {
                 const legacy = readLegacyPlainDeploymentDomainOrigins(domain);
                 if (legacy.length) {
                     addOrigins(domain.environmentId, legacy);
                 } else {
-                    const artifact = domain.contentArtifact;
                     if (domain.contentHeaderVersion !== artifact.headerVersion
                         || domain.contentBodyVersion !== artifact.bodyVersion) continue;
                     const cacheKey = `${artifact.id}:${artifact.headerVersion}:${artifact.bodyVersion}`;
@@ -260,25 +262,25 @@ export async function readDeploymentDomainAnalyticsOrigins(tx: Tx, environmentId
                         const cached = plainDomainOriginCache.get(cacheKey);
                         if (cached) addOrigins(domain.environmentId, [cached]);
                     } else {
-                        uncachedPlainDomains.push({ domain, cacheKey });
+                        uncachedPlainDomains.push({ domain, artifactId: artifact.id, cacheKey });
                     }
                 }
-            } else if (domain.contentArtifact.account?.encryptionMode === 'e2ee' && hasDeploymentDomainVerifiedPublicHttps(domain)) {
+            } else if (artifact.account?.encryptionMode === 'e2ee' && hasDeploymentDomainVerifiedPublicHttps(domain)) {
                 const refs = encryptedDomains.get(domain.environmentId) ?? [];
                 refs.push(deploymentContentReference(domain));
                 encryptedDomains.set(domain.environmentId, refs);
             }
         }
         if (uncachedPlainDomains.length > 0) {
-            const artifactIds = [...new Set(uncachedPlainDomains.map(item => item.domain.contentArtifact.id))];
+            const artifactIds = [...new Set(uncachedPlainDomains.map(item => item.artifactId))];
             const artifacts = await tx.artifact.findMany({
                 where: { id: { in: artifactIds } },
                 select: { id: true, accountId: true, header: true, headerVersion: true,
                     body: true, bodyVersion: true, dataEncryptionKey: true },
             });
             const artifactsById = new Map(artifacts.map(artifact => [artifact.id, artifact]));
-            for (const { domain, cacheKey } of uncachedPlainDomains) {
-                const artifact = artifactsById.get(domain.contentArtifact.id);
+            for (const { domain, artifactId, cacheKey } of uncachedPlainDomains) {
+                const artifact = artifactsById.get(artifactId);
                 if (!artifact || artifact.accountId === null || artifact.headerVersion !== domain.contentHeaderVersion
                     || artifact.bodyVersion !== domain.contentBodyVersion) continue;
                 const mode = 'plain' as const;
@@ -348,7 +350,7 @@ export async function readDeploymentEnvironmentInTx(tx: Tx, actorAccountId: stri
     // One Environment read includes runtime, data and retained link custody.
     // A standalone Link View grant sees ONLY the Links granted to the actor.
     const acceptedOrRegistryRead = Boolean(acceptedEnvironment || registryEnvironment);
-    const includeReadinessProjection = !loaded.linkGrantOnly && (!acceptedOrRegistryRead || acceptedRead?.readinessFacts === true);
+    const includeReadinessProjection = hasDeploymentArtifactContentV1(loaded.row) && !loaded.linkGrantOnly && (!acceptedOrRegistryRead || acceptedRead?.readinessFacts === true);
     const includeRuntimeReinstall = !acceptedOrRegistryRead && !loaded.linkGrantOnly;
     const captures = loaded.linkGrantOnly ? null : readDeploymentBindingSavedSecretRevisionsV1(loaded.row.referencedSavedSecretRevisions);
     const resourceIds = captures?.map(capture => capture.resourceId);
@@ -378,8 +380,8 @@ export async function readDeploymentEnvironmentInTx(tx: Tx, actorAccountId: stri
     // artifact; admit only their granted TargetLink artifacts.
     const admittedArtifactHeaders = new Map<string, ArtifactListItemForCaller>();
     const storedContentInputs = [
-        ...(loaded.linkGrantOnly ? [] : [{ reference: loaded.row, expectedStoredKind: DEPLOYMENT_ENVIRONMENT_ARTIFACT_STORED_KIND_V1, access: 'read' as const, pendingDeploy: pending.pendingDeploy }]),
-        ...targetLinks.map(reference => ({ reference, expectedStoredKind: DEPLOYMENT_TARGET_LINK_ARTIFACT_STORED_KIND_V1, access: 'read' as const })),
+        ...(loaded.linkGrantOnly || !hasDeploymentArtifactContentV1(loaded.row) ? [] : [{ reference: loaded.row, expectedStoredKind: DEPLOYMENT_ENVIRONMENT_ARTIFACT_STORED_KIND_V1, access: 'read' as const, pendingDeploy: pending.pendingDeploy }]),
+        ...targetLinks.filter(hasDeploymentArtifactContentV1).map(reference => ({ reference, expectedStoredKind: DEPLOYMENT_TARGET_LINK_ARTIFACT_STORED_KIND_V1, access: 'read' as const })),
     ];
     const [failures, retainedTargetLinkCleanupCompleteIds, environmentMachines] = await Promise.all([
         registryEnvironment || acceptedRead?.contentCustody && acceptedEnvironment
@@ -514,6 +516,7 @@ export async function readDeploymentEnvironmentInTx(tx: Tx, actorAccountId: stri
                 ...(runtimeTargetHeader?.source.kind === 'plugin' ? [runtimeTargetHeader.contentArtifactId] : [])];
         const selectedHeaders = new Map<string, ArtifactListItemForCaller>();
         for (const artifactId of artifactIds) {
+            if (artifactId === null) continue;
             const header = admittedArtifactHeaders.get(artifactId);
             if (header) selectedHeaders.set(artifactId, header);
         }
@@ -746,18 +749,20 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
             },
         });
         if (standardEnvs.length === 0) return false;
-        const capable: typeof standardEnvs = [];
+        const capable: { environmentArtifactId: string; targetArtifactId: string }[] = [];
         for (const env of standardEnvs) {
             const link = env.runtimeTargetLink;
-            if (!link) continue;
+            if (!hasDeploymentArtifactContentV1(env) || !link || !hasDeploymentArtifactContentV1(link)) continue;
             const key = readPlatformDeploymentTargetKey(link.pluginId, link.targetKind);
-            if (key && await platformTargetSupportsRole(key, 'findPreview')) capable.push(env);
+            if (key && await platformTargetSupportsRole(key, 'findPreview')) capable.push({
+                environmentArtifactId: env.contentArtifactId, targetArtifactId: link.contentArtifactId,
+            });
         }
         if (capable.length === 0) return false;
-        const artifactIds = [...new Set(capable.flatMap(env => [env.contentArtifactId, env.runtimeTargetLink!.contentArtifactId]))];
+        const artifactIds = [...new Set(capable.flatMap(env => [env.environmentArtifactId, env.targetArtifactId]))];
         const reads = new Map((await readArtifactHeadersForCallerInTx(tx, { actorAccountId, artifactIds }))
             .map(item => [item.artifactId, item.read]));
-        return capable.some(env => reads.get(env.contentArtifactId)?.ok && reads.get(env.runtimeTargetLink!.contentArtifactId)?.ok);
+        return capable.some(env => reads.get(env.environmentArtifactId)?.ok && reads.get(env.targetArtifactId)?.ok);
     };
     const hydratedSelect = {
         ...DEPLOYMENT_ENVIRONMENT_HEADER_SELECT,
@@ -789,7 +794,7 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
     const admittedEnvironmentArtifacts = new Map<string, ArtifactListItemForCaller>();
     const admissionForRow = (row: Readonly<{ id: string; projectSourceId: string }>) =>
         sources.get(row.projectSourceId) ?? linkGrantAdmissions.get(row.id) ?? null;
-    const admitRows = async <T extends Readonly<{ id: string; projectSourceId: string; contentArtifactId: string; previewTargetLinkId?: string | null }>>(candidates: readonly T[], admittedArtifactIds?: ReadonlySet<string>) => {
+    const admitRows = async <T extends Readonly<{ id: string; projectSourceId: string; contentArtifactId: string | null; previewTargetLinkId?: string | null }>>(candidates: readonly T[], admittedArtifactIds?: ReadonlySet<string>) => {
         const sourceIds = [...new Set(candidates.map(row => row.projectSourceId))].filter(id => !sources.has(id));
         if (sourceIds.length) {
             for (const [id, source] of await resolveProjectSourcesAccessInTx(tx, actorAccountId, sourceIds, authentication, { includeDeleted: true })) {
@@ -826,11 +831,11 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
         const sourceArtifactIds: string[] = [];
         const linkOnlyGrantedIds = new Set<string>();
         for (const row of admitted) {
-            if (admittedArtifactIds?.has(row.contentArtifactId)) continue;
+            if (hasDeploymentArtifactContentV1(row) && admittedArtifactIds?.has(row.contentArtifactId)) continue;
             const grantedLinkIds = grantedLinkIdsByEnvironment.get(row.id);
             if (grantedLinkIds) {
                 for (const linkId of grantedLinkIds) linkOnlyGrantedIds.add(linkId);
-            } else {
+            } else if (hasDeploymentArtifactContentV1(row)) {
                 sourceArtifactIds.push(row.contentArtifactId);
             }
         }
@@ -844,7 +849,7 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
                 });
                 for (const link of links) {
                     const granted = grantedLinkIdsByEnvironment.get(link.environmentId);
-                    if (!granted?.has(link.id)) continue;
+                    if (!granted?.has(link.id) || !hasDeploymentArtifactContentV1(link)) continue;
                     const list = linkArtifactIdsByEnvironment.get(link.environmentId);
                     if (list) list.push(link.contentArtifactId);
                     else linkArtifactIdsByEnvironment.set(link.environmentId, [link.contentArtifactId]);
@@ -859,11 +864,11 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
             })).map(item => [item.artifactId, item.read]))
             : undefined;
         return admitted.filter(row => {
-            if (!admittedArtifactIds?.has(row.contentArtifactId)) {
+            if (!hasDeploymentArtifactContentV1(row) || !admittedArtifactIds?.has(row.contentArtifactId)) {
                 if (grantedLinkIdsByEnvironment.has(row.id)) {
                     const linkArtifacts = linkArtifactIdsByEnvironment.get(row.id) ?? [];
                     if (!linkArtifacts.some(artifactId => headers?.get(artifactId)?.ok)) return false;
-                } else {
+                } else if (hasDeploymentArtifactContentV1(row)) {
                     const read = headers?.get(row.contentArtifactId);
                     if (!read?.ok) return false;
                     if (includeArtifacts && admittedArtifactIds === undefined) admittedEnvironmentArtifacts.set(row.contentArtifactId, read.artifact);
@@ -1030,7 +1035,7 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
                             where: {
                                 AND: [
                                     selectionWhere(undefined),
-                                    { contentArtifact: { accountId: actorAccountId, ...artifactVisibleWhere } },
+                                    { OR: [{ contentArtifactId: null }, { contentArtifact: { accountId: actorAccountId, ...artifactVisibleWhere } }] },
                                 ],
                             },
                         });
@@ -1038,7 +1043,7 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
                     }
                     // Lightweight admission-only count for Team / Link-grant / previewRepository scopes:
                     // no joins, no receipts/Domains/members, and zero Zod header parses.
-                    const admittedPageArtifactIds = new Set(hydratedRows.map(row => row.contentArtifactId));
+                    const admittedPageArtifactIds = new Set(hydratedRows.filter(hasDeploymentArtifactContentV1).map(row => row.contentArtifactId));
                     // Reuse the prefix admitted in this snapshot. The last raw candidate
                     // can differ from the last visible row or the response cursor.
                     if (canReuseTotalPrefix) totalCount += page.admittedCount;
@@ -1165,7 +1170,7 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
         }
     }
     if (dataLinkEntries.length > 0) {
-        const artifactIds = [...new Set(dataLinkEntries.map(entry => entry.link.contentArtifactId))];
+        const artifactIds = [...new Set(dataLinkEntries.map(entry => entry.link).filter(hasDeploymentArtifactContentV1).map(link => link.contentArtifactId))];
         const reads = new Map((await readArtifactHeadersForCallerInTx(tx, { actorAccountId, artifactIds }))
             .map(item => [item.artifactId, item.read]));
         const failures = await admitDeploymentStoredContentReadsInTx(tx, reads, dataLinkEntries.map(({ owner, link }) => ({
@@ -1189,7 +1194,7 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
     if (includeArtifacts) {
         const selectedHeaders = new Map<string, ArtifactListItemForCaller>();
         for (const item of items) {
-            if (item.contentRedacted) continue;
+            if (item.contentRedacted || !hasDeploymentArtifactContentV1(item)) continue;
             const header = admittedEnvironmentArtifacts.get(item.contentArtifactId);
             if (header) selectedHeaders.set(item.contentArtifactId, header);
         }
@@ -1197,7 +1202,7 @@ export async function listDeploymentEnvironmentsInTx(tx: Tx, actorAccountId: str
         const otherIds = [...new Set([
             ...[...currentDeployments, ...servingDeployments]
                 .filter(hasDeploymentReceiptContentV1).map(receipt => receipt.contentArtifactId),
-            ...liveAddressDomains.filter(domain => addresses.has(domain.environmentId)).map(domain => domain.contentArtifactId),
+            ...liveAddressDomains.filter(hasDeploymentArtifactContentV1).filter(domain => addresses.has(domain.environmentId)).map(domain => domain.contentArtifactId),
         ])].filter(id => !selectedHeaders.has(id));
         const [environmentArtifacts, otherReads] = await Promise.all([
             readBodiesForAdmittedArtifactHeadersInTx(tx, selectedHeaders),

@@ -3,7 +3,7 @@ import { DEPLOYMENT_RECEIPT_ARTIFACT_STORED_KIND_V1,
     PROJECT_DEPLOYMENT_DEFAULTS_ARTIFACT_STORED_KIND_V1 } from '@happier-dev/protocol/artifacts/deploymentArtifactKindsV1';
 import type { AccountErasureDeploymentBlockerV1 } from '@happier-dev/protocol/home/governance';
 import type { AccountErasurePreviewResponseV1 } from '@happier-dev/protocol/auth/accountErasureReview';
-import type { DeploymentArtifactContentReferenceV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
+import { deploymentContentReference } from './deploymentStoredContent';
 import type { Tx } from '@/storage/inTx';
 import { publishAutomationAssignmentResidencyChangesInTx } from '@/app/automations/automationChangePublisher';
 import { portableQueryChunks } from '@/storage/portableQueryChunks';
@@ -59,9 +59,6 @@ type PurgeDecision = ReturnType<typeof refused> | Readonly<{
     retiringEnvironmentControllerIds: readonly string[];
     retiringSetups: ReadonlyMap<string, string>;
 }>;
-
-const contentReference = ({ contentArtifactId, contentHeaderVersion, contentBodyVersion }: DeploymentArtifactContentReferenceV1) =>
-    ({ contentArtifactId, contentHeaderVersion, contentBodyVersion });
 
 const clearedPreview = { purpose: 'standard', previewTemplateEnvironmentId: null, previewRepositoryId: null,
     previewPullRequestId: null, previewTargetLinkId: null } as const;
@@ -149,6 +146,9 @@ export async function purgeRetiredAccountDeploymentGraphInTx(tx: Tx, input: Read
     }
     const environments: (typeof sources)[number]['deploymentEnvironments'] = [];
     const handoffs = new Map<string, string>();
+    const retiredEnvironmentContent: string[] = [];
+    const retiredLinks: string[] = [];
+    const retiredDomains: string[] = [];
     const retiringSetups = new Map<string, string>();
     const retainedTeamContent = [];
     for (const source of sources) {
@@ -174,16 +174,26 @@ export async function purgeRetiredAccountDeploymentGraphInTx(tx: Tx, input: Read
                 environments.push(environment);
                 continue;
             }
-            if (requiredEnvironmentIds.has(environment.id) || artifactIds.has(environment.contentArtifactId)) {
-                return refused('source_sharing', scope);
+            if (requiredEnvironmentIds.has(environment.id)) return refused('source_sharing', scope);
+            if (environment.contentArtifactId !== null && artifactIds.has(environment.contentArtifactId)) {
+                if (!environment.deletedAt) return refused('source_sharing', scope);
+                retiredEnvironmentContent.push(environment.id);
             }
             if (environment.targetLinks.some(link => (link.machineId && ownedMachines.has(link.machineId))
                 || link.machines.some(member => ownedMachines.has(member.machineId)))) return refused('source_sharing', scope);
-            for (const child of [...environment.targetLinks, ...environment.domains]) {
-                if (artifactIds.has(child.contentArtifactId)) return refused('source_sharing', scope);
-                if (child.createdByAccountId !== accountId) continue;
-                if (!environment.deletedAt && !child.deletedAt) return refused('source_sharing', scope);
-                handoffs.set(environment.id, environment.createdByAccountId);
+            for (const { children, retired } of [
+                { children: environment.targetLinks, retired: retiredLinks },
+                { children: environment.domains, retired: retiredDomains },
+            ]) {
+                for (const child of children) {
+                    if (child.contentArtifactId !== null && artifactIds.has(child.contentArtifactId)) {
+                        if (!child.deletedAt) return refused('source_sharing', scope);
+                        retired.push(child.id);
+                    }
+                    if (child.createdByAccountId !== accountId) continue;
+                    if (!environment.deletedAt && !child.deletedAt) return refused('source_sharing', scope);
+                    handoffs.set(environment.id, environment.createdByAccountId);
+                }
             }
             if (environment.deployments.some(receipt => busy.includes(receipt.state) && environment.targetLinks.some(link =>
                 link.id === receipt.targetLinkId && link.createdByAccountId === accountId))) {
@@ -275,7 +285,7 @@ export async function purgeRetiredAccountDeploymentGraphInTx(tx: Tx, input: Read
                 ...(isOwnServerDeploymentTarget(link)
                     ? { place: 'computer' as const, machineIds: link.machines.map(member => member.machineId) } : { place: 'platform' as const }),
                 projectName: projectNames.get(row.projectSourceId) ?? '',
-                environmentContent: contentReference(row), targetContent: contentReference(link) });
+                environmentContent: deploymentContentReference(row), targetContent: deploymentContentReference(link) });
         }
         if (row.automations.some(automation => automation.accountId !== accountId && !automation.deletedAt)) {
             return refuseGraph('foreign_automation', scope);
@@ -338,6 +348,18 @@ export async function purgeRetiredAccountDeploymentGraphInTx(tx: Tx, input: Read
     const admitted = { status: 'ok' as const, retiringEnvironmentControllerIds, remainingDeployments: remaining, retiringSetups,
         retiringEnvironments: environments.map(({ id, projectSourceId }) => ({ id, projectSourceId })) };
     if (input.preflight) return admitted;
+    const retiredContentWhere = (ids: string[]) => ({
+        id: { in: ids }, deletedAt: { not: null }, contentArtifact: { is: { accountId } },
+    });
+    await forIds(retiredEnvironmentContent, ids => tx.deploymentEnvironment.updateMany({
+        where: retiredContentWhere(ids), data: { contentArtifactId: null },
+    }), 1);
+    await forIds(retiredLinks, ids => tx.deploymentTargetLink.updateMany({
+        where: retiredContentWhere(ids), data: { contentArtifactId: null },
+    }), 1);
+    await forIds(retiredDomains, ids => tx.deploymentDomain.updateMany({
+        where: retiredContentWhere(ids), data: { contentArtifactId: null },
+    }), 1);
     // Chosen principals have no Artifact or placement dependency of their own.
     for (const { id, createdByAccountId } of await tx.deploymentEnvironment.findMany({
         where: { createdByAccountId: { not: accountId }, principals: { some: { createdByAccountId: accountId } } },

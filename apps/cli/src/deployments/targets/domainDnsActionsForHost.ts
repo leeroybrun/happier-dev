@@ -29,7 +29,7 @@ export function createDomainDnsActionsForHost(host: Host) {
         if (!parsed.ok) return projectDeploymentFailure(parsed.error);
         if (parsed.domain.revision !== input.expectedDomainRevision || parsed.domain.deletedAtMs !== undefined)
             return projectDeploymentFailure('deployment_conflict');
-        const opened = readDeploymentDomainArtifactV1(parsed.domain, await host.open(parsed.domain.contentArtifactId, request.context));
+        const opened = readDeploymentDomainArtifactV1(parsed.domain, parsed.domain.contentArtifactId === null ? null : await host.open(parsed.domain.contentArtifactId, request.context));
         if (!opened.ok) return projectDeploymentFailure(opened.error, opened);
         return buildDomainDnsRecordChildren(input, opened.content);
     }

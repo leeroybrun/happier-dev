@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe } from 'vitest';
 import { db, initDbPostgres } from '@/storage/db';
+import { initEncrypt } from '@/modules/encrypt';
 import { deploymentAccountPurgeCases } from './deploymentAccountPurge.testkit';
 
 describe('Account deployment purge (PostgreSQL)', () => {
@@ -10,6 +11,8 @@ describe('Account deployment purge (PostgreSQL)', () => {
         }
         initDbPostgres();
         await db.$connect();
+        process.env.HANDY_MASTER_SECRET ??= 'deployment-purge-disposable-contract';
+        await initEncrypt();
     });
     afterAll(async () => { await db.$disconnect(); });
     deploymentAccountPurgeCases();

@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import type { DeploymentEnvironmentHeaderV1 } from '@happier-dev/protocol/deployments/deploymentActionsV1';
 import { createActionExecuteFailureError, type ActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import type { SavedHealthWatcherKeyPinV1, TelemetryCollectorKeyPinV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
@@ -108,11 +109,12 @@ async function readEnvironmentKeyPinContents(
   const selected = environmentIds.map((environmentId) =>
     headers.get(environmentId),
   );
-  if (selected.some((header) => !header)) throw unavailable(pinPhase(listPhase));
+  const readable = selected.flatMap(header => header && hasDeploymentArtifactContentV1(header) ? [header] : []);
+  if (readable.length !== selected.length) throw unavailable(pinPhase(listPhase));
   const artifacts = await ports.readArtifacts(
-    selected.map((header) => header!.contentArtifactId),
+    readable.map(header => header.contentArtifactId),
   );
-  return selected.map((header, index) => ({
-    header: header!, content: readDeploymentEnvironmentArtifactV1(header!, artifacts[index] ?? null),
+  return readable.map((header, index) => ({
+    header, content: readDeploymentEnvironmentArtifactV1(header, artifacts[index] ?? null),
   }));
 }

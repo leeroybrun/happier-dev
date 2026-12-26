@@ -239,7 +239,7 @@ export function createSavedHealthChecksHost(input: Readonly<{
                     matched.push({ key, domain, targetLink: entry.targetLink });
                 }
 
-                const artifactIds = [...new Set(matched.map(entry => entry.domain.contentArtifactId))];
+                const artifactIds = [...new Set(matched.flatMap(entry => entry.domain.contentArtifactId ?? []))];
                 const documentsById = new Map<string, DeploymentArtifactDocumentV1 | null>();
                 const unopened = new Map<string, unknown>();
                 if (input.openDomainArtifacts) {
@@ -267,13 +267,13 @@ export function createSavedHealthChecksHost(input: Readonly<{
 
                 for (const entry of matched) {
                     const { contentArtifactId } = entry.domain;
-                    if (unopened.has(contentArtifactId)) {
+                    if (contentArtifactId !== null && unopened.has(contentArtifactId)) {
                         const error = unopened.get(contentArtifactId);
                         results.set(entry.key, { reason: readUnexpectedActionErrorDiagnosticV1(error).errorCode ?? 'deployment_content_unavailable',
                             refuse: () => { throw error; } });
                         continue;
                     }
-                    const opened = readDeploymentDomainArtifactV1(entry.domain, documentsById.get(contentArtifactId) ?? null);
+                    const opened = readDeploymentDomainArtifactV1(entry.domain, contentArtifactId === null ? null : documentsById.get(contentArtifactId) ?? null);
                     results.set(entry.key, opened.ok ? { domain: entry.domain, targetLink: entry.targetLink, content: opened.content }
                         : { reason: opened.error, refuse: () => refuseDeploymentArtifactRead(opened) });
                 }

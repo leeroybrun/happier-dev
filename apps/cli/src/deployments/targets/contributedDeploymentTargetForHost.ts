@@ -288,6 +288,7 @@ export function createContributedDeploymentTargetForHost(host: Host) {
         const sourceMethod = resolveDeploymentSourceMethodV1({ explicit: request.sourceMethod, recorded: link?.content?.sourceMethod });
         return withRole(request, environment, deployRole(sourceMethod), async scope => {
             if (!link) return failure('target_mismatch');
+            if (link.targetLink.contentArtifactId === null) return failure('deployment_content_unavailable');
             await scope.admit(scope.common, 'preparation');
             const assertCurrent = scope.assertCurrent;
             const source = await readSource({ environment, context: request.context, sourceIntent: request.sourceIntent,
@@ -426,6 +427,7 @@ export function createContributedDeploymentTargetForHost(host: Host) {
                             ...(scope.common.repositoryAccess ? { repositoryAccess: scope.common.repositoryAccess } : {}),
                             ...(scope.common.preparedNative ? { preparedNative: scope.common.preparedNative } : {}),
                             observation: { v: 1, state: 'queued', observedAtMs: Date.now() } } });
+                    if (link.contentArtifactId === null) return failure('deployment_content_unavailable');
                     const reference = await host.createCandidate({ environment, content, context: request.context, targetLinkArtifactId: link.contentArtifactId,
                         assertCurrent: scope.assertCurrent });
                     const { providerRemoval: _providerRemoval, mode: _mode, context: _context, ...intent } = request;

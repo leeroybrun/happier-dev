@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import * as deploymentActionIds from '@happier-dev/protocol/deployments/deploymentActionIdsV1';
 import * as registryIds from '@happier-dev/protocol/registries/registryActionIdsV1';
 import type { ExternalActionExecutionAuthorizationBindingV1 } from '@happier-dev/protocol/actions/externalActionApi';
@@ -108,7 +109,7 @@ export async function readRegistryAppUpdateAuthorizationInTx(tx: Tx, binding: Ex
         for (const row of await tx.deploymentEnvironment.findMany({
             where: { id: { in: [...ids] }, deletedAt: null },
             select: { id: true, projectSourceId: true, revision: true, contentArtifactId: true },
-        })) rows.set(row.id, row);
+        })) if (hasDeploymentArtifactContentV1(row)) rows.set(row.id, row);
     }
     if (admission.environments.some(demand => rows.get(demand.environmentId)?.revision !== demand.expectedRevision)) return null;
     const sources = await resolveProjectSourcesAccessInTx(tx, binding.accountId,
@@ -127,8 +128,9 @@ export async function readAdmittedRegistryAppUpdateScopeInTx(tx: Tx,
     const environmentIds = admission.environments.map(demand => demand.environmentId);
     const artifactContents: DeploymentContentReference[] = [];
     for (const ids of portableQueryChunks({ values: environmentIds, bindingsPerValue: 1 })) {
-        artifactContents.push(...await tx.deploymentEnvironment.findMany({ where: { id: { in: [...ids] } },
-            select: { contentArtifactId: true, contentHeaderVersion: true, contentBodyVersion: true } }));
+        const environments = await tx.deploymentEnvironment.findMany({ where: { id: { in: [...ids] } },
+            select: { contentArtifactId: true, contentHeaderVersion: true, contentBodyVersion: true } });
+        artifactContents.push(...environments.filter(hasDeploymentArtifactContentV1));
     }
     return { environmentIds, artifactContents };
 }
@@ -138,10 +140,10 @@ export async function readAdmittedDeploymentReadScopeInTx(tx: Tx,
     admission: Readonly<{ environmentId: string; deploymentId: string; targetLinkId?: string }>
         | Extract<DeploymentReadAdmissionV1, { databaseTarget: unknown }>,
     preloadedEnvironment?: Readonly<{ id: string; deletedAt: Date | null; projectSourceId: string;
-        contentArtifactId: string; contentHeaderVersion: number; contentBodyVersion: number;
+        contentArtifactId: string | null; contentHeaderVersion: number; contentBodyVersion: number;
         controllerMachineId?: string | null }>,
 ): Promise<Readonly<{ artifactContents: readonly DeploymentContentReference[]; managedControllerMachineId?: string; receiptTargetLinkId?: string;
-    environment: Readonly<{ id: string; deletedAt: Date | null; projectSourceId: string; contentArtifactId: string }> }> | null> {
+    environment: Readonly<{ id: string; deletedAt: Date | null; projectSourceId: string; contentArtifactId: string | null }> }> | null> {
     const select = { contentArtifactId: true, contentHeaderVersion: true, contentBodyVersion: true } as const;
     const environmentSelect = { ...select, id: true, deletedAt: true, projectSourceId: true } as const;
     const databaseTarget = 'databaseTarget' in admission ? admission.databaseTarget : undefined;
@@ -156,7 +158,7 @@ export async function readAdmittedDeploymentReadScopeInTx(tx: Tx,
         const links = environment ? await readCurrentManagedDataTargetLinksInTx(tx, { environmentId: admission.environmentId,
             targetLinkIds: [admission.targetLinkId] }) : null;
         const link = links?.[0];
-        if (!environment || !link || link.pluginId !== databaseTarget.contribution.pluginId
+        if (!environment || !hasDeploymentArtifactContentV1(environment) || !link || !hasDeploymentArtifactContentV1(link) || link.pluginId !== databaseTarget.contribution.pluginId
             || link.contributionLocalId !== databaseTarget.contribution.contributionId) return null;
         return environment.controllerMachineId
             ? { environment, artifactContents: [environment, link], managedControllerMachineId: environment.controllerMachineId } : null;
@@ -176,7 +178,7 @@ export async function readAdmittedDeploymentReadScopeInTx(tx: Tx,
     if (!environment || !receipt || !hasDeploymentReceiptContentV1(receipt)
         || admission.targetLinkId !== undefined && receipt.targetLinkId !== admission.targetLinkId) return null;
     const link = receipt.targetLink && receipt.targetLink.environmentId === admission.environmentId ? receipt.targetLink : null;
-    return link ? { environment, artifactContents: [environment, link, receipt], receiptTargetLinkId: receipt.targetLinkId } : null;
+    return link ? { environment, artifactContents: [environment, link, receipt].filter(hasDeploymentArtifactContentV1), receiptTargetLinkId: receipt.targetLinkId } : null;
 }
 
 /** Admits listing on the exact Environment controller before exposing installed carrier facts. */
@@ -262,7 +264,9 @@ export async function readDeploymentReadAuthorizationInTx(tx: Tx, binding: Exter
                 if (!loaded.ok || loaded.row.deletedAt || !loaded.admission.canManage) return { ok: false, code: 'source_access_denied' };
                 const row = loaded.row;
                 if (lacksTelemetryCollector(row)) return { ok: false, placement: projectDeploymentTelemetryNotSetUpFailure() };
-                if (row.telemetryMachineId !== binding.machineId) return { ok: false, code: 'source_access_denied' };
+                if (row.telemetryMachineId !== binding.machineId || !hasDeploymentArtifactContentV1(row)) {
+                    return { ok: false, code: 'source_access_denied' };
+                }
                 return { ok: true, artifactIds: [], deploymentTelemetryRead: [{
                     environmentId, revision: row.revision, capabilities: projectDeploymentTelemetryCapabilities(row),
                     environmentContent: { contentArtifactId: row.contentArtifactId, contentHeaderVersion: row.contentHeaderVersion,
@@ -404,7 +408,7 @@ export async function readDeploymentReadAuthorizationInTx(tx: Tx, binding: Exter
                     controllerMachineId: admission.machineId },
                 select: { id: true, revision: true, runtimeTargetLinkId: true,
                     contentArtifactId: true, contentHeaderVersion: true, contentBodyVersion: true },
-            })) environments.set(row.id, row);
+            })) if (hasDeploymentArtifactContentV1(row)) environments.set(row.id, row);
         }
         if (admission.environments.some(demand => environments.get(demand.environmentId)?.revision !== demand.expectedRevision)) return null;
         const linksByEnvironment = new Map<string, Array<{ id: string; activeDeploymentId: string | null;
@@ -416,6 +420,7 @@ export async function readDeploymentReadAuthorizationInTx(tx: Tx, binding: Exter
                     contentArtifactId: true, contentHeaderVersion: true, contentBodyVersion: true },
                 orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             })) {
+                if (!hasDeploymentArtifactContentV1(link)) continue;
                 const list = linksByEnvironment.get(link.environmentId);
                 if (list) list.push(link);
                 else linksByEnvironment.set(link.environmentId, [link]);
@@ -472,7 +477,7 @@ export async function readDeploymentReadAuthorizationInTx(tx: Tx, binding: Exter
 
 function stripLinkOnlyEnvironmentArtifactId(
     artifactIds: readonly string[],
-    loaded: Readonly<{ linkGrantOnly: boolean; row: Readonly<{ contentArtifactId: string }> }>,
+    loaded: Readonly<{ linkGrantOnly: boolean; row: Readonly<{ contentArtifactId: string | null }> }>,
 ): readonly string[] {
     return loaded.linkGrantOnly
         ? artifactIds.filter(id => id !== loaded.row.contentArtifactId)
@@ -505,7 +510,7 @@ type DeploymentTargetAuthReceiptRow = Readonly<{
 /** One metadata selector serves read roots and native member admission after Source authority is decided. */
 export async function readDeploymentTargetAuthorizationInTx(tx: Tx,
     environment: Readonly<{ id: string; deletedAt: Date | null; runtimeTargetLinkId: string | null;
-        controllerMachineId: string | null; revision: number; contentArtifactId: string;
+        controllerMachineId: string | null; revision: number; contentArtifactId: string | null;
         contentHeaderVersion: number; contentBodyVersion: number }>,
     admission: Exclude<DeploymentReadAdmissionV1, { actionId: ProjectReadinessActionIdV1 | typeof ACTION_INVOKE_ACTION_ID_V1 }> | DeploymentRestartNativeAdmissionV1
         | DeploymentRestoreNativeAdmissionV1 | Omit<DeploymentRestoreNativeAdmissionV1, 'expectedRevision'> | DeploymentBackupNativeAdmissionV1
@@ -536,7 +541,8 @@ export async function readDeploymentTargetAuthorizationInTx(tx: Tx,
         const [link] = await readCurrentManagedDataTargetLinksInTx(tx, {
             environmentId: environment.id, targetLinkIds: [admission.targetLinkId],
         }) ?? [];
-        if (!link || environment.deletedAt || !installedMachine
+        if (!link || !hasDeploymentArtifactContentV1(link) || environment.deletedAt
+            || !hasDeploymentArtifactContentV1(environment) || !installedMachine
             || environment.controllerMachineId !== admission.machineId
             || installedMachine.machineId !== admission.machineId
             || installedMachine.installationId !== admission.installationId
@@ -585,7 +591,8 @@ export async function readDeploymentTargetAuthorizationInTx(tx: Tx,
             return null;
         }
     }
-    let artifactIds = [environment.contentArtifactId, link.contentArtifactId, ...receiptContents.map(row => row.contentArtifactId)];
+    const artifactIds = [environment, link, ...receiptContents].filter(hasDeploymentArtifactContentV1)
+        .map(row => row.contentArtifactId);
     if (scope.target === 'restore_receipt') {
         const active = link.activeDeploymentId ? await tx.deployment.findFirst({ where: { id: link.activeDeploymentId,
             environmentId: environment.id, targetLinkId: link.id },
@@ -619,11 +626,11 @@ export async function readAdmittedProjectReadinessScopeInTx(tx: Tx,
         const environments = await tx.deploymentEnvironment.findMany({ where: { id: { in: [...ids] }, projectSourceId: admission.projectId },
             select: { id: true, runtimeTargetLinkId: true, contentArtifactId: true, contentHeaderVersion: true, contentBodyVersion: true } });
         if (environments.length === 0) continue;
-        artifactContents.push(...environments);
+        artifactContents.push(...environments.filter(hasDeploymentArtifactContentV1));
         const runtimeLinkIds = new Set(environments.flatMap(environment => environment.runtimeTargetLinkId ? [environment.runtimeTargetLinkId] : []));
         const links = await tx.deploymentTargetLink.findMany({ where: { environmentId: { in: environments.map(environment => environment.id) } },
             select: { id: true, activeDeploymentId: true, contentArtifactId: true, contentHeaderVersion: true, contentBodyVersion: true } });
-        artifactContents.push(...links);
+        artifactContents.push(...links.filter(hasDeploymentArtifactContentV1));
         const chunkServingIds = [...new Set(links.flatMap(link =>
             runtimeLinkIds.has(link.id) && link.activeDeploymentId ? [link.activeDeploymentId] : []))];
         if (chunkServingIds.length > 0) {

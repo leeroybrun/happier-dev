@@ -15,6 +15,7 @@ import { runMysqlMigrationDeployMain } from '../migrate.mysql.deploy';
 import { runSqliteMigrationDeploy } from '../migrate.sqlite.deploy';
 import { applySqliteMigrations } from '../prismaMigrations';
 import { runPrismaMigrateCli } from '../prismaMigrateCli';
+import { assertRetiredDeploymentContentUpgrade } from './deploymentStorage.testkit';
 import released from '../migrationsConsistency.released.json';
 
 type Provider = keyof typeof released.providers;
@@ -29,16 +30,18 @@ async function listMigrations(provider: Provider): Promise<string[]> {
         .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
 }
 
+async function copyMigration(provider: Provider, stage: string, name: string): Promise<void> {
+    await mkdir(join(stage, 'migrations', name));
+    await copyFile(join(providerRoot(provider), 'migrations', name, 'migration.sql'), join(stage, 'migrations', name, 'migration.sql'));
+}
+
 async function stageMigrations(provider: Provider, stage: string, names: readonly string[]): Promise<void> {
     const source = providerRoot(provider);
     const migrations = join(stage, 'migrations');
     await mkdir(migrations);
     await copyFile(join(source, 'schema.prisma'), join(stage, 'schema.prisma'));
     await copyFile(join(source, 'migrations', 'migration_lock.toml'), join(migrations, 'migration_lock.toml'));
-    for (const name of names) {
-        await mkdir(join(migrations, name));
-        await copyFile(join(source, 'migrations', name, 'migration.sql'), join(migrations, name, 'migration.sql'));
-    }
+    for (const name of names) await copyMigration(provider, stage, name);
 }
 
 async function proveUpgrade(provider: Provider, client: PrismaClientType, deploy: () => Promise<unknown>): Promise<void> {
@@ -333,7 +336,8 @@ it('upgrades a populated released Home through SQLite deploy and preserves its d
 async function withReleasedDatabase(
     provider: 'postgres' | 'mysql',
     databaseUrl: string,
-    run: (client: PrismaClientType, env: NodeJS.ProcessEnv) => Promise<void>,
+    run: (client: PrismaClientType, env: NodeJS.ProcessEnv, stage: string) => Promise<void>,
+    beforeNames: readonly string[] = Object.keys(released.providers[provider]),
 ): Promise<void> {
     const stage = await mkdtemp(join(tmpdir(), 'happier-released-home-' + provider + '-'));
     const name = 'released_home_' + randomUUID().replaceAll('-', '');
@@ -353,9 +357,9 @@ async function withReleasedDatabase(
         await admin.$executeRawUnsafe(provider === 'postgres' ? `CREATE SCHEMA "${name}"`
             : `CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
         created = true;
-        await stageMigrations(provider, stage, Object.keys(released.providers[provider]));
+        await stageMigrations(provider, stage, beforeNames);
         await runPrismaMigrateCli({ serverRoot, schemaPath: join(stage, 'schema.prisma'), args: ['deploy'], env, quiet: true });
-        await run(client, env);
+        await run(client, env, stage);
     } finally {
         await client.$disconnect();
         if (created) await admin.$executeRawUnsafe(provider === 'postgres' ? `DROP SCHEMA "${name}" CASCADE`
@@ -377,6 +381,44 @@ for (const provider of ['postgres', 'mysql'] as const) {
                 vi.unstubAllEnvs();
             }
         })), provider === 'mysql' ? 300_000 : 120_000);
+}
+
+const retiredContentStep = '20261226150300_deployment_retired_content';
+
+for (const provider of ['sqlite', 'postgres', 'mysql'] as const) {
+    const url = provider === 'sqlite' ? undefined
+        : process.env[provider === 'postgres' ? 'HAPPIER_TEST_POSTGRES_DATABASE_URL' : 'HAPPIER_TEST_MYSQL_DATABASE_URL'];
+    (provider === 'sqlite' || url ? it : it.skip)(`preserves the populated Target and Domain graph through the ${provider} retirement migration`, async () => {
+        const previous = (await listMigrations(provider)).filter(name => name < retiredContentStep);
+        const stepOnly = (stage: string) => copyMigration(provider, stage, retiredContentStep);
+        const storage = (client: PrismaClientType) => ({
+            execute: (sql: string) => client.$executeRawUnsafe(sql),
+            query: (sql: string) => client.$queryRawUnsafe<Record<string, unknown>[]>(sql),
+        });
+        if (provider === 'sqlite') {
+            const stage = await mkdtemp(join(tmpdir(), 'happier-retired-content-'));
+            const databasePath = join(stage, 'home.sqlite');
+            const migrate = () => applySqliteMigrations({ databasePath, migrationsDir: join(stage, 'migrations') });
+            const client = await createDbMaintenanceClient('sqlite', 'file:' + databasePath);
+            try {
+                await stageMigrations(provider, stage, previous);
+                await migrate();
+                await assertRetiredDeploymentContentUpgrade(provider, storage(client), async () => {
+                    await stepOnly(stage);
+                    await migrate();
+                });
+            } finally {
+                await client.$disconnect();
+                await rm(stage, { recursive: true, force: true });
+            }
+        } else {
+            await withReleasedDatabase(provider, url!, (client, env, stage) =>
+                assertRetiredDeploymentContentUpgrade(provider, storage(client), async () => {
+                    await stepOnly(stage);
+                    await runPrismaMigrateCli({ serverRoot, schemaPath: join(stage, 'schema.prisma'), args: ['deploy'], env, quiet: true });
+                }), previous);
+        }
+    }, provider === 'mysql' ? 300_000 : 120_000);
 }
 
 const postgresUrl = process.env.HAPPIER_TEST_POSTGRES_DATABASE_URL;

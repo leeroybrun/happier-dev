@@ -8,7 +8,7 @@ import { readPluginActionCredentialPurposeV1 } from './deploymentTargetCatalog.j
 import { sameStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue';
 import { type DeploymentTargetCheckInputV1, type DeploymentTargetCheckResultV1, type DeploymentEnvironmentGetResultV1, type DeploymentTargetLinkAlreadyLinkedResultV1, type DeploymentTargetLinkProviderIntentInputV1, type DeploymentTargetLinkHeaderV1, type DeploymentTargetLinksListInputV1, type DeploymentTargetLinksListResultV1 } from '@happier-dev/protocol/deployments/deploymentActionsV1';
 import { readDeploymentTargetLinkArtifactV1 } from '@happier-dev/protocol/deployments/deploymentTargetLinkContentV1';
-import type { DeploymentArtifactDocumentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
+import { hasDeploymentArtifactContentV1, type DeploymentArtifactDocumentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import type { DeploymentNativeComposeOriginV1 } from '@happier-dev/deployments/contracts/v1';
 
 /** A Create review asks Inspect about the source choice before it has provider resource coordinates. */
@@ -25,10 +25,11 @@ export function buildDeploymentTargetDraftInspectInputV1(
 }
 
 type TargetLinkSelection = NonNullable<DeploymentTargetLinksListInputV1['selection']>;
+type TargetLinkWithContent = DeploymentTargetLinkHeaderV1 & { contentArtifactId: string };
 type TargetLinkReads = Readonly<{
     list(selection: TargetLinkSelection, cursor?: string): Promise<DeploymentTargetLinksListResultV1>;
-    artifact(link: DeploymentTargetLinkHeaderV1): Promise<DeploymentArtifactDocumentV1 | null>;
-    artifacts?(links: readonly DeploymentTargetLinkHeaderV1[]): Promise<readonly PromiseSettledResult<DeploymentArtifactDocumentV1 | null>[]>;
+    artifact(link: TargetLinkWithContent): Promise<DeploymentArtifactDocumentV1 | null>;
+    artifacts?(links: readonly TargetLinkWithContent[]): Promise<readonly PromiseSettledResult<DeploymentArtifactDocumentV1 | null>[]>;
 }>;
 
 async function readTargetLinkArtifacts(
@@ -36,18 +37,18 @@ async function readTargetLinkArtifacts(
     reads: Pick<TargetLinkReads, 'artifact' | 'artifacts'>,
 ): Promise<readonly PromiseSettledResult<DeploymentArtifactDocumentV1 | null>[]> {
     if (links.length === 0) return [];
-    if (!reads.artifacts) return Promise.allSettled(links.map(link => reads.artifact(link)));
-    const uniqueLinks: DeploymentTargetLinkHeaderV1[] = [];
+    if (!reads.artifacts) return Promise.allSettled(links.map(link => hasDeploymentArtifactContentV1(link) ? reads.artifact(link) : Promise.resolve(null)));
+    const uniqueLinks: TargetLinkWithContent[] = [];
     const seen = new Set<string>();
     for (const link of links) {
-        if (seen.has(link.contentArtifactId)) continue;
+        if (!hasDeploymentArtifactContentV1(link) || seen.has(link.contentArtifactId)) continue;
         seen.add(link.contentArtifactId);
         uniqueLinks.push(link);
     }
-    const outcomes = await reads.artifacts(uniqueLinks);
+    const outcomes = uniqueLinks.length ? await reads.artifacts(uniqueLinks) : [];
     if (uniqueLinks.length === links.length) return outcomes;
     const byId = new Map(uniqueLinks.map((link, index) => [link.contentArtifactId, outcomes[index]!]));
-    return links.map(link => byId.get(link.contentArtifactId)!);
+    return links.map(link => hasDeploymentArtifactContentV1(link) ? byId.get(link.contentArtifactId)! : { status: 'fulfilled', value: null });
 }
 
 async function* readableTargetLinks(selection: TargetLinkSelection, reads: Pick<TargetLinkReads, 'list'>) {

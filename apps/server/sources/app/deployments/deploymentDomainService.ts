@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { isDeepStrictEqual } from 'node:util';
 import { DeploymentDomainCapturedPlacementsV1Schema,
     type DeploymentDomainHeaderV1,
@@ -360,8 +361,9 @@ export function projectDeploymentDomainHeader(
     row: DeploymentDomainRow,
     precomputed?: Readonly<{ captures: Captures | null }>,
 ): DeploymentDomainHeaderV1 {
-    const rawCaptures = precomputed !== undefined ? precomputed.captures : readCaptures(row);
-    const provider = rawCaptures === null ? readProviderCapture(row) : null;
+    const hasContent = hasDeploymentArtifactContentV1(row);
+    const rawCaptures = !hasContent ? null : precomputed !== undefined ? precomputed.captures : readCaptures(row);
+    const provider = hasContent && rawCaptures === null ? readProviderCapture(row) : null;
     const captures = rawCaptures ?? [];
     const desired = row.deletedAt ? [] : captures.filter(capture => capture.desired);
     const replicas = desired.length > 0 && desired.every(capture => capture.routedReplicas !== undefined)
@@ -495,6 +497,7 @@ export async function createDeploymentDomainInTx(tx: Tx, actorAccountId: string,
     executionBinding?: ExternalActionExecutionAuthorizationBindingV1,
     admittedEffectActionId?: string,
 ) {
+    if (!hasDeploymentArtifactContentV1(input)) return deploymentFailure('deployment_content_unavailable');
     await lockDeploymentEnvironmentInTx(tx, input.environmentId);
     const membership = input.membershipDeploymentId && executionBinding
         ? await readDeploymentMembershipAdmissionInTx(tx, executionBinding, input) : null;
@@ -514,6 +517,9 @@ export async function createDeploymentDomainInTx(tx: Tx, actorAccountId: string,
     const previous = membership ? membership.domain : await tx.deploymentDomain.findUnique({ where: { id: input.domainId } });
     if (repeated) return repeated === digest && previous?.environmentId === loaded.row.id
         ? domainResult(previous, loaded.row.revision) : deploymentFailure('deployment_conflict');
+    if (previous?.environmentId === loaded.row.id && !hasDeploymentArtifactContentV1(previous)) {
+        return deploymentFailure('deployment_content_unavailable');
+    }
     if (loaded.row.revision !== input.expectedRevision || loaded.row.runtimeTargetLinkId !== input.targetLinkId)
         return deploymentFailure('deployment_conflict');
     if (previous && previous.environmentId !== loaded.row.id) {
@@ -528,6 +534,9 @@ export async function createDeploymentDomainInTx(tx: Tx, actorAccountId: string,
         role: 'runtime', deletedAt: null, detachedAt: null }, include: { machines: true } });
     if (!link || link.revision !== input.expectedTargetLinkRevision) {
         return deploymentFailure('deployment_conflict');
+    }
+    if (!hasDeploymentArtifactContentV1(link) || !hasDeploymentArtifactContentV1(loaded.row)) {
+        return deploymentFailure('deployment_content_unavailable');
     }
     if (input.provider === true) {
         const workload = input.temporaryOrigin;
@@ -689,14 +698,18 @@ async function captureDeploymentDomainRemovalContentInTx(tx: Tx, loaded: Admitte
 ) {
     const targetLinkIds = [...new Set(jobs.flatMap(job => job.captures
         .filter(capture => !capture.targetLinkContent).map(capture => capture.placement.targetLinkId)))];
-    const targetContents = new Map<string, ReturnType<typeof deploymentContentReference>>();
+    const targetContents = new Map<string, NonNullable<Captures[number]['targetLinkContent']>>();
     for (const ids of portableQueryChunks({ values: targetLinkIds, bindingsPerValue: 1, fixedBindings: 1 })) {
         const links = await tx.deploymentTargetLink.findMany({ where: { environmentId: loaded.row.id, id: { in: [...ids] } } });
-        for (const link of links) targetContents.set(link.id, deploymentContentReference(link));
+        for (const link of links.filter(hasDeploymentArtifactContentV1)) {
+            targetContents.set(link.id, deploymentContentReference(link));
+        }
     }
-    if (targetLinkIds.some(id => !targetContents.has(id))) return null;
+    const environmentContent = hasDeploymentArtifactContentV1(loaded.row) ? deploymentContentReference(loaded.row) : undefined;
+    if (targetLinkIds.some(id => !targetContents.has(id))
+        || !environmentContent && jobs.some(job => job.captures.some(capture => !capture.environmentContent))) return null;
     return jobs.map(job => ({ ...job, captures: job.captures.map(capture => ({ ...capture,
-        environmentContent: capture.environmentContent ?? deploymentContentReference(loaded.row),
+        environmentContent: capture.environmentContent ?? environmentContent,
         targetLinkContent: capture.targetLinkContent ?? targetContents.get(capture.placement.targetLinkId)!,
     })) }));
 }
@@ -777,7 +790,7 @@ export async function prepareDeploymentTeardownDomainsInTx(tx: Tx, actorAccountI
     if (captured.some(job => !job.captures && !job.provider)) return deploymentFailure('deployment_conflict');
     const jobs = await captureDeploymentDomainRemovalContentInTx(tx, loaded,
         captured.flatMap(job => job.captures ? [{ row: job.row, captures: job.captures }] : []));
-    if (!jobs) return deploymentFailure('deployment_conflict');
+    if (!jobs) return deploymentFailure('deployment_content_unavailable');
     const updates: Array<{ id: string; capturedPlacements: unknown }> = [];
     const providers = captured.flatMap(job => job.provider ? [{ row: job.row, capture: job.provider }] : []);
     if (providers.length) {
@@ -868,7 +881,7 @@ export async function removeDeploymentDomainInTx(tx: Tx, actorAccountId: string,
         return deploymentFailure('deployment_conflict');
     }
     const jobs = await captureDeploymentDomainRemovalContentInTx(tx, loaded, [{ row, captures }]);
-    if (!jobs) return deploymentFailure('deployment_conflict');
+    if (!jobs) return deploymentFailure('deployment_content_unavailable');
     // Plan 21 selects one shared tunnel per Environment. Retained and removing
     // Domains still consume it while they hold a Tunnel placement.
     const retireSharedTunnel = usesSharedTunnel(captures)
@@ -929,7 +942,7 @@ export async function prepareDeploymentDomainContentInTx(tx: Tx, actorAccountId:
         input.capture.content, input.contentUpdate, DEPLOYMENT_DOMAIN_ARTIFACT_STORED_KIND_V1, [], accountIds);
     if (!updated.ok) return updated;
     let revision = environment.revision;
-    let refreshedEnvironmentReference: typeof environmentReference | undefined;
+    let refreshedEnvironmentReference: NonNullable<Captures[number]['environmentContent']> | undefined;
     if (input.environmentContentUpdate) {
         const shared = await updateDeploymentStoredContentInTx(tx, actorAccountId, custody,
             environmentReference, input.environmentContentUpdate, DEPLOYMENT_ENVIRONMENT_ARTIFACT_STORED_KIND_V1, [], accountIds);
@@ -978,6 +991,7 @@ export async function transitionDeploymentDomainInTx(tx: Tx, input: DeploymentDo
         const { analyticsOrigin: legacyOrigin, publicHttpsVerified: previousVerification, ...retainedProvider } = provider;
         const publicHttpsVerified = body.state === 'active' && observedPublicHttps(body);
         const originChanged = publicHttpsVerified !== (previousVerification === true);
+        if (!hasDeploymentArtifactContentV1(row)) return deploymentFailure('deployment_content_unavailable');
         let reference = deploymentContentReference(row);
         if (!custody) return deploymentFailure('deployment_unavailable', { phase: 'deployment.domain.transition.source_custody', causeKind: 'binding_missing' });
         const accountIds = body.contentUpdate ? await resolveProjectSourceAudienceInTx(tx, [custody.source]) : undefined;

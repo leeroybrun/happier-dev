@@ -1,3 +1,4 @@
+import { hasDeploymentArtifactContentV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { DeploymentDomainHeaderV1Schema, DeploymentEnvironmentHeaderV1Schema, DeploymentTargetLinkHeaderV1Schema } from '@happier-dev/protocol';
 import type { Prisma } from '@prisma/client';
 import { ARTIFACT_LIST_PAGE_MAX_ITEMS_V1 } from '@happier-dev/protocol/artifacts/artifactListSelectionV1';
@@ -240,6 +241,13 @@ async function listAccountPage(tx: Tx, actorAccountId: string, input: Input, kin
         admission: ReturnType<typeof projectDeploymentSourceAdmission>;
         selected: { reference: DeploymentContentReference; kind: string }[];
     };
+    function selectContent({ environment, domain }: AdmittedRow['row']): AdmittedRow['selected'] | null {
+        if (!hasDeploymentArtifactContentV1(environment) || (domain && !hasDeploymentArtifactContentV1(domain))) return null;
+        return [
+            { reference: environment, kind: DEPLOYMENT_ENVIRONMENT_ARTIFACT_STORED_KIND_V1 },
+            ...(domain ? [{ reference: domain, kind: DEPLOYMENT_DOMAIN_ARTIFACT_STORED_KIND_V1 }] : []),
+        ];
+    }
     let pageRows: AdmittedRow[];
     let nextCursorKey: string | null = null;
     if (scopedDomains) {
@@ -260,12 +268,12 @@ async function listAccountPage(tx: Tx, actorAccountId: string, input: Input, kin
                     if (source?.failure.error === 'source_invalid' && admitted.length < limit) partial = true;
                     continue;
                 }
-                const admission = projectDeploymentSourceAdmission(source);
-                const selected: { reference: DeploymentContentReference; kind: string }[] = [
-                    { reference: row.environment, kind: DEPLOYMENT_ENVIRONMENT_ARTIFACT_STORED_KIND_V1 },
-                    ...(row.domain ? [{ reference: row.domain, kind: DEPLOYMENT_DOMAIN_ARTIFACT_STORED_KIND_V1 }] : []),
-                ];
-                admitted.push({ row, source, admission, selected });
+                const selected = selectContent(row);
+                if (!selected) {
+                    if (admitted.length < limit) partial = true;
+                    continue;
+                }
+                admitted.push({ row, source, admission: projectDeploymentSourceAdmission(source), selected });
                 if (admitted.length > limit) break;
             }
             if (admitted.length > limit || window.candidates.length <= limit) break;
@@ -284,12 +292,9 @@ async function listAccountPage(tx: Tx, actorAccountId: string, input: Input, kin
                 if (source?.failure.error === 'source_invalid') partial = true;
                 return [];
             }
-            const admission = projectDeploymentSourceAdmission(source);
-            const selected: { reference: DeploymentContentReference; kind: string }[] = [
-                { reference: row.environment, kind: DEPLOYMENT_ENVIRONMENT_ARTIFACT_STORED_KIND_V1 },
-                ...(row.domain ? [{ reference: row.domain, kind: DEPLOYMENT_DOMAIN_ARTIFACT_STORED_KIND_V1 }] : []),
-            ];
-            return [{ row, source, admission, selected }];
+            const selected = selectContent(row);
+            if (!selected) { partial = true; return []; }
+            return [{ row, source, admission: projectDeploymentSourceAdmission(source), selected }];
         });
         nextCursorKey = window.candidates.length > limit ? window.candidates[limit - 1]!.key : null;
     }

@@ -85,7 +85,8 @@ export async function readDeploymentEnvironmentForHost(
     }
     if (request.expectedOwner && !sameArtifactOwnerV1(request.expectedOwner, detail.environment.owner))
         throw createActionExecuteFailureError({ ok: false, errorCode: 'source_unavailable', error: 'source_unavailable' });
-    const opened = await host.open(detail.environment.contentArtifactId, request.context).catch((error: unknown) => {
+    const { contentArtifactId } = detail.environment;
+    const opened = contentArtifactId === null ? null : await host.open(contentArtifactId, request.context).catch((error: unknown) => {
         throw explainLockedEnvironmentToItsOwner(error, request.context, detail.environment.owner);
     });
     const content = readDeploymentEnvironmentContentForHost(detail.environment, opened, request.context);

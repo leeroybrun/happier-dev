@@ -1068,7 +1068,7 @@ export const DeploymentEnvironmentListResultV1Schema: z.ZodMiniUnion<readonly [
     }, z.core.$strict>,
     typeof DeploymentActionFailureV1Schema,
 ]> = lazyZodSchema(() => z.union([
-  z.strictObject({ ok: z.literal(true), items: z.array(z.extend(DeploymentEnvironmentHeaderV1Schema, {
+  z.strictObject({ ok: z.literal(true), items: z.array(z.safeExtend(DeploymentEnvironmentHeaderV1Schema, {
     /** Private display title opened by the Action host; never plaintext Home metadata. */
     name: z.optional(z.string()),
     insights: z.optional(DeploymentEnvironmentInsightsV1Schema),

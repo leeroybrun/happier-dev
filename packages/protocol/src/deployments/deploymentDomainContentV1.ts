@@ -2,7 +2,7 @@ import { z } from '../zodRuntimePolicy.js';
 import type { ActionFailureCauseV1 } from '../actions/actionExecutionResult.js';
 import { DEPLOYMENT_DOMAIN_ARTIFACT_KIND_V1 } from '../artifacts/deploymentArtifactKindsV1.js';
 import type { DeploymentAppMachineAssociationV1 } from '../machines/enrollmentV1.js';
-import { readDeploymentArtifactContentV1, type DeploymentArtifactContentReferenceV1, type DeploymentArtifactDocumentV1,
+import { readDeploymentArtifactContentV1, type RetainedDeploymentArtifactContentReferenceV1, type DeploymentArtifactDocumentV1,
     type DeploymentArtifactReadResultV1 } from './deploymentArtifactContentReferenceV1.js';
 import type { DeploymentDomainHeaderV1 } from './deploymentDomainHeaderV1.js';
 import { CloudflareTunnelConnectorsPerMachineV1Schema } from './cloudflareTunnelConnectorsV1.js';
@@ -167,7 +167,7 @@ export function readDeploymentDomainServingUrlV1(content: unknown): string | nul
     } catch { return null; }
 }
 
-export function readDeploymentDomainArtifactV1(reference: DeploymentArtifactContentReferenceV1, artifact: DeploymentArtifactDocumentV1 | null):
+export function readDeploymentDomainArtifactV1(reference: RetainedDeploymentArtifactContentReferenceV1, artifact: DeploymentArtifactDocumentV1 | null):
     DeploymentArtifactReadResultV1<DeploymentDomainContentV1> {
     return readDeploymentArtifactContentV1(reference, artifact, DEPLOYMENT_DOMAIN_ARTIFACT_KIND_V1, DeploymentDomainContentV1Schema);
 }

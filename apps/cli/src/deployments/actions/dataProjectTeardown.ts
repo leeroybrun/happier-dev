@@ -139,12 +139,14 @@ export function createDataProjectTeardownForHost(host: DataTeardownHost) {
                     const volumePreview = reviewed?.ok ? DeploymentTargetTeardownVolumePreviewV1Schema.safeParse(reviewed.result) : null;
                     const providerScope = volumePreview?.success ? volumePreview.data.providerScope : undefined;
                     const volumeRemoval = volumePreview?.success ? volumePreview.data.volumeRemoval : !isBranchDelete && preview ? { kind: 'unchecked' } : undefined;
+                    const targetArtifactId = row.targetLink.contentArtifactId;
+                    if (targetArtifactId === null) return failure('deployment_content_unavailable');
                     const prepared = 'contentArtifactId' in input ? DeploymentTeardownInputV1Schema.parse(input)
                         : DeploymentTeardownInputV1Schema.parse({ ...custody, reason: input.reason,
                             requestKey: input.requestKey ?? randomUUID(), ...(input.removeEnvironment ? { removeEnvironment: true } : {}),
                             ...(prior ? { contentArtifactId: prior.deployment.contentArtifactId,
                                 contentHeaderVersion: prior.deployment.contentHeaderVersion, contentBodyVersion: prior.deployment.contentBodyVersion }
-                                : await host.createCandidate(environment, content, context, row.targetLink.contentArtifactId)) });
+                                : await host.createCandidate(environment, content, context, targetArtifactId)) });
                     const openedEnvironment = requireOpenedDeploymentEnvironmentForHost(environment);
                     const platform = readDeploymentTargetDisplayNameV1(target);
                     return { input: prepared, preview: normalizeStrictJsonValue({

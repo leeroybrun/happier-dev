@@ -138,10 +138,12 @@ export function createDataTeardownForHost(host: DataTeardownHost) {
                         readEnvironment: async () => environment });
                 } finally { await settleDeploymentCleanup('plugin_runtime_registry_lease', () => lease.release(), 'deployment.data_teardown.cleanup'); }
                 if (existing?.success && !sameStrictJsonValue(existing.data, content)) return failure('deployment_conflict');
-                const prepared = supplied ? await (async () => {
+                const targetArtifactId = row.targetLink.contentArtifactId;
+                if (supplied && targetArtifactId === null) return failure('deployment_content_unavailable');
+                const prepared = supplied && targetArtifactId !== null ? await (async () => {
                     const { dataCreation: _reference, ...intent } = input;
                     return DeploymentTeardownInputV1Schema.parse({ ...intent, ...(prior ? { contentArtifactId: prior.deployment.contentArtifactId, contentHeaderVersion: prior.deployment.contentHeaderVersion,
-                        contentBodyVersion: prior.deployment.contentBodyVersion } : await host.createCandidate(environment, content, context, row.targetLink.contentArtifactId)) });
+                        contentBodyVersion: prior.deployment.contentBodyVersion } : await host.createCandidate(environment, content, context, targetArtifactId)) });
                 })() : DeploymentTeardownInputV1Schema.parse(input);
                 return { input: prepared, preview: normalizeStrictJsonValue({ dataCreation: reference,
                     providerIdentity: retained.result.providerIdentity, providerEnvironment: retained.result.providerEnvironment }),

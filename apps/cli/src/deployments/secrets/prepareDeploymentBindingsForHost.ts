@@ -182,6 +182,7 @@ export function createPrepareDeploymentBindingsForHost(host: Readonly<{
             const open = (id: string) => artifacts.read(id, { signal: context.signal, prepareRecipients: false,
                 includeSharedAudience: false, authorizationHeaders: headers,
                 allowHostedDeploymentRead: context.authority !== 'account_automation' });
+            if (loaded.environment.contentArtifactId === null) return refuse('deployment_content_unavailable');
             if ('copyRestoreSeal' in input) {
                 // A cross-Machine Data Move: seal the source's existing backup credential for the destination's data
                 // installation through the same seal owner. Content, captures and every other grant stay unchanged.
@@ -239,7 +240,7 @@ export function createPrepareDeploymentBindingsForHost(host: Readonly<{
                 ? input.contentArtifactId === loaded.environment.contentArtifactId ? currentArtifact : open(input.contentArtifactId)
                 : null;
             const platformLinkArtifact = platformBindingWrite && !managedPlatformBindings && host.preparePlatformBindings
-                ? open(platformLink.contentArtifactId)
+                ? platformLink.contentArtifactId === null ? null : open(platformLink.contentArtifactId)
                 : null;
             const [currentSettled, candidateSettled, platformLinkSettled] = await Promise.allSettled([
                 currentArtifact, candidateArtifact, platformLinkArtifact,

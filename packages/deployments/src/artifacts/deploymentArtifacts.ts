@@ -2,7 +2,7 @@ import { z } from '@happier-dev/protocol/zodRuntimePolicy';
 import type { AccountSettingsSavedSecretReference } from '@happier-dev/protocol/account/settings/savedSecretReferenceV1';
 import { DeploymentEnvironmentListResultV1Schema } from '@happier-dev/protocol/deployments/deploymentActionsV1';
 import { DeploymentArtifactContentReferenceV1Schema, readDeploymentArtifactHeaderV1,
-    deploymentArtifactReadFailureV1, type DeploymentArtifactReadFailureV1,
+    deploymentArtifactReadFailureV1, hasDeploymentArtifactContentV1, type DeploymentArtifactReadFailureV1,
     type DeploymentArtifactDocumentV1, type DeploymentArtifactHeaderV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { DEPLOYMENT_ENVIRONMENT_ARTIFACT_KIND_V1, DEPLOYMENT_TARGET_LINK_ARTIFACT_KIND_V1, DEPLOYMENT_RECEIPT_ARTIFACT_KIND_V1 } from '@happier-dev/protocol/artifacts/deploymentArtifactKindsV1';
 import { readDeploymentEnvironmentArtifactV1 } from '@happier-dev/protocol/deployments/deploymentEnvironmentContentV1';
@@ -52,7 +52,7 @@ export async function resolveSavedSecretEnvironmentLabelsV1(
     do {
         const page = DeploymentEnvironmentListResultV1Schema.safeParse(await port.listEnvironments(cursor));
         if (!page.success || !page.data.ok) break;
-        const readable = page.data.items.filter(row => row.contentRedacted !== true);
+        const readable = page.data.items.filter(row => row.contentRedacted !== true).filter(hasDeploymentArtifactContentV1);
         const ids = [...new Set(readable.map(row => row.contentArtifactId))];
         const artifacts = ids.length ? await port.readArtifacts(ids) : [];
         const byId = new Map(ids.map((id, index) => [id, artifacts[index]]));

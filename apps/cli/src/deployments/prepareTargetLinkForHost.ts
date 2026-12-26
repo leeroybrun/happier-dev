@@ -117,9 +117,10 @@ export async function prepareTargetLinkForHost(request: Readonly<{ input: LinkIn
             ? current.targetLinks.find(link => link.id === runtimeTargetLinkId) ?? selectUnlinkedRuntimePredecessorV1(current.targetLinks)
             : undefined;
         // The Home moves the guests of the Link this replaces. Carry their entry to the new content item.
-        const carryShares = (toArtifactId: string) => replaced && owner.kind === 'account'
+        const fromArtifactId = replaced?.contentArtifactId;
+        const carryShares = (toArtifactId: string) => fromArtifactId && owner.kind === 'account'
             ? runWithServerHttpBaseUrl(host.serverHttpBaseUrl, () => host.artifacts.copyShares({
-                fromArtifactId: replaced.contentArtifactId, toArtifactId, environmentId: input.environmentId,
+                fromArtifactId, toArtifactId, environmentId: input.environmentId,
                 ownerAccountId: owner.accountId, signal: context.signal,
             }))
             : undefined;
@@ -152,7 +153,7 @@ export async function prepareTargetLinkForHost(request: Readonly<{ input: LinkIn
             step = 'environment_read';
             const { contentArtifactId } = current.environment;
             const opened = readDeploymentEnvironmentContentForHost(current.environment, await runWithServerHttpBaseUrl(host.serverHttpBaseUrl, () =>
-                host.artifacts.read(contentArtifactId, { signal: context.signal, prepareRecipients: false, includeSharedAudience: false,
+                contentArtifactId === null ? Promise.resolve(null) : host.artifacts.read(contentArtifactId, { signal: context.signal, prepareRecipients: false, includeSharedAudience: false,
                     allowHostedDeploymentRead: context.authority !== 'account_automation', authorizationHeaders: host.artifactAuthorization(context) })), context);
             if (opened.ok && opened.content.secretAnchor) secretMark = environmentSecretMarkV1(opened.content.secretAnchor, 'target');
         }

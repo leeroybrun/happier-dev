@@ -1065,7 +1065,7 @@ export async function setDeploymentHostedTelemetryInTx(tx: Tx, actorAccountId: s
 async function setDeploymentEnvironmentCopyRestoreSealInTx(tx: Tx, actorAccountId: string,
     input: DeploymentBindingsSetStorageInputV1 & { copyRestoreSeal: NonNullable<DeploymentBindingsSetStorageInputV1['copyRestoreSeal']> },
     row: Readonly<{ id: string; revision: number; referencedSavedSecretRevisions: unknown;
-        contentArtifactId: string; contentHeaderVersion: number; contentBodyVersion: number }>,
+        contentArtifactId: string | null; contentHeaderVersion: number; contentBodyVersion: number }>,
 ) {
     const captures = readDeploymentBindingSavedSecretRevisionsV1(row.referencedSavedSecretRevisions);
     const unchanged = captures !== null && isDeepStrictEqual(deploymentContentReference(row), deploymentContentReference(input))

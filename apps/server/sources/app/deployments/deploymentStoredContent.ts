@@ -4,7 +4,8 @@ import { ARTIFACT_PLAIN_DATA_KEY_MARKER, DEPLOYMENT_RECEIPT_ARTIFACT_STORED_KIND
     type ArtifactJsonUpdateHttpInputV1, type DeploymentEnvironmentCreateInputV1, type DeploymentPendingDeployV1 } from '@happier-dev/protocol';
 import * as privacyKit from 'privacy-kit';
 import { withActionFailureCauseDiagnostic } from '@happier-dev/protocol/actions/executor/actionFailureDiagnostic';
-import { deploymentArtifactReadFailureV1, type DeploymentArtifactReadFailureV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
+import { deploymentArtifactReadFailureV1,
+    hasDeploymentArtifactContentV1, type DeploymentArtifactReadFailureV1, type RetainedDeploymentArtifactContentReferenceV1 } from '@happier-dev/protocol/deployments/deploymentArtifactContentReferenceV1';
 import { readArtifactForCallerInTx, readArtifactHeadersForCallerInTx, readArtifactsForCallerInTx, type ArtifactForCaller } from '@/app/artifacts/artifactAccessService';
 import { resolveProjectSourceAudienceInTx } from '@/app/projects/sources/projectSourceService';
 import { createArtifactTx, updateArtifactTx } from '@/app/artifacts/artifactWriteService';
@@ -64,7 +65,7 @@ export async function admitDeploymentCandidateContentInTx(tx: Tx, actorAccountId
 
 /** Bind the existing Artifact head atomically without opening a private body or writing another content store. */
 export async function admitDeploymentStoredContentInTx(tx: Tx, actorAccountId: string, owner: ProjectSourceOwnerV1,
-    reference: DeploymentContentReference, expectedStoredKind: string, access: 'read' | 'write' = 'write',
+    reference: RetainedDeploymentArtifactContentReferenceV1, expectedStoredKind: string, access: 'read' | 'write' = 'write',
     pendingDeploy?: DeploymentPendingDeployV1,
     preserveOwnerMode?: true,
 ): Promise<DeploymentFailure | null> {
@@ -72,14 +73,14 @@ export async function admitDeploymentStoredContentInTx(tx: Tx, actorAccountId: s
         [{ reference, expectedStoredKind, access, pendingDeploy, preserveOwnerMode }]))[0]!;
 }
 
-type DeploymentStoredContentInput = Readonly<{ reference: DeploymentContentReference; expectedStoredKind: string;
+type DeploymentStoredContentInput = Readonly<{ reference: RetainedDeploymentArtifactContentReferenceV1; expectedStoredKind: string;
     access?: 'read' | 'write'; pendingDeploy?: DeploymentPendingDeployV1; preserveOwnerMode?: true }>;
 
 /** One finite parent read admits its exact Artifact heads together, retaining each reference's failure. */
 export async function admitDeploymentStoredContentsInTx(tx: Tx, actorAccountId: string, owner: ProjectSourceOwnerV1,
     inputs: readonly DeploymentStoredContentInput[],
 ): Promise<(DeploymentFailure | null)[]> {
-    const ids = [...new Set(inputs.map(input => input.reference.contentArtifactId))];
+    const ids = [...new Set(inputs.map(input => input.reference).filter(hasDeploymentArtifactContentV1).map(ref => ref.contentArtifactId))];
     const reads = new Map((await readArtifactHeadersForCallerInTx(tx, { actorAccountId, artifactIds: ids }))
         .map(item => [item.artifactId, item.read]));
     return admitDeploymentStoredContentReadsInTx(tx, reads, inputs.map(input => ({ ...input, owner })));
@@ -94,6 +95,7 @@ export async function admitDeploymentStoredContentReadsInTx(tx: Tx,
     const teamGrants = new Map<string, { artifactId: string; teamId: string }>();
     const accountGrants = new Map<string, { artifactId: string; accountId: string }>();
     for (const { reference, owner, expectedStoredKind } of inputs) {
+        if (!hasDeploymentArtifactContentV1(reference)) continue;
         const artifactId = reference.contentArtifactId;
         const read = reads.get(artifactId);
         if (!read?.ok) continue;
@@ -121,6 +123,7 @@ export async function admitDeploymentStoredContentReadsInTx(tx: Tx,
         }
     }
     return inputs.map(({ reference, owner, expectedStoredKind, access = 'write', pendingDeploy, preserveOwnerMode }) => {
+        if (!hasDeploymentArtifactContentV1(reference)) return deploymentFailure('deployment_content_unavailable');
         const read = reads.get(reference.contentArtifactId);
         if (!read?.ok) return deploymentFailure('deployment_content_unavailable');
         const authorityFailure = projectDeploymentStoredContentAuthority(read.artifact, owner, expectedStoredKind, access,
@@ -137,13 +140,15 @@ export async function admitDeploymentStoredContentReadsInTx(tx: Tx,
     });
 }
 
-export function deploymentContentReference(input: DeploymentContentReference): DeploymentContentReference {
+export function deploymentContentReference<T extends string | null>(
+    input: Omit<DeploymentContentReference, 'contentArtifactId'> & { contentArtifactId: T },
+) {
     return { contentArtifactId: input.contentArtifactId, contentHeaderVersion: input.contentHeaderVersion, contentBodyVersion: input.contentBodyVersion };
 }
 
 /** Current-head references share one exact revision decision across admission and projection. */
 function projectDeploymentStoredContentRevision(artifact: Readonly<{ headerVersion: number; bodyVersion: number }>,
-    reference: DeploymentContentReference,
+    reference: RetainedDeploymentArtifactContentReferenceV1,
 ): DeploymentFailure | null {
     return artifact.headerVersion !== reference.contentHeaderVersion || artifact.bodyVersion !== reference.contentBodyVersion
         ? deploymentFailure('deployment_conflict') : null;
@@ -151,7 +156,7 @@ function projectDeploymentStoredContentRevision(artifact: Readonly<{ headerVersi
 
 export type PlainDeploymentContentReadInput<T = unknown> = Readonly<{
     owner: ProjectSourceOwnerV1;
-    reference: DeploymentContentReference;
+    reference: RetainedDeploymentArtifactContentReferenceV1;
     expectedStoredKind: string;
     access?: 'read' | 'write';
     pendingDeploy?: DeploymentPendingDeployV1;
@@ -168,7 +173,7 @@ export async function readPlainDeploymentContentsInTx<const TInputs extends read
     inputs: TInputs,
 ): Promise<{ [K in keyof TInputs]: TInputs[K] extends PlainDeploymentContentReadInput<infer T> ? PlainDeploymentContentReadResult<T> : never }> {
     if (inputs.length === 0) return [] as never;
-    const ids = [...new Set(inputs.map(input => input.reference.contentArtifactId))];
+    const ids = [...new Set(inputs.map(input => input.reference).filter(hasDeploymentArtifactContentV1).map(ref => ref.contentArtifactId))];
     const reads = await readArtifactsForCallerInTx(tx, actorAccountId, ids);
     const admissions = await admitDeploymentStoredContentReadsInTx(tx, reads, inputs.map(input => ({
         reference: input.reference,
@@ -181,6 +186,7 @@ export async function readPlainDeploymentContentsInTx<const TInputs extends read
     return inputs.map((input, index) => {
         const failure = admissions[index];
         if (failure) return failure;
+        if (!hasDeploymentArtifactContentV1(input.reference)) return deploymentFailure('deployment_content_unavailable');
         const read = reads.get(input.reference.contentArtifactId);
         if (!read?.ok) return deploymentFailure('deployment_content_unavailable');
         return projectPlainDeploymentStoredContent(read.artifact, input.reference, input.open);
@@ -189,7 +195,7 @@ export async function readPlainDeploymentContentsInTx<const TInputs extends read
 
 /** Plain content is inspectable through the incumbent Artifact envelopes; E2EE stays opaque. */
 async function readPlainDeploymentContentInTx<T>(tx: Tx, actorAccountId: string, owner: ProjectSourceOwnerV1,
-    reference: DeploymentContentReference, expectedStoredKind: string,
+    reference: RetainedDeploymentArtifactContentReferenceV1, expectedStoredKind: string,
     open: (reference: DeploymentContentReference, artifact: DeploymentArtifactDocumentV1) => DeploymentArtifactReadResultV1<T>,
     preserveOwnerMode?: true,
 ): Promise<Readonly<{ ok: true; content: T | null }> | DeploymentFailure> {
@@ -223,12 +229,12 @@ export function projectPlainDeploymentStoredContent<T>(
 }
 
 export function readPlainDeploymentEnvironmentContentInTx(tx: Tx, actorAccountId: string, owner: ProjectSourceOwnerV1,
-    reference: DeploymentContentReference, preserveOwnerMode?: true,
+    reference: RetainedDeploymentArtifactContentReferenceV1, preserveOwnerMode?: true,
 ) {
     return readPlainDeploymentContentInTx(tx, actorAccountId, owner, reference,
         DEPLOYMENT_ENVIRONMENT_ARTIFACT_STORED_KIND_V1, readDeploymentEnvironmentArtifactV1, preserveOwnerMode);
 }
-export function plainDeploymentTargetLinkReadInput(owner: ProjectSourceOwnerV1, reference: DeploymentContentReference,
+export function plainDeploymentTargetLinkReadInput(owner: ProjectSourceOwnerV1, reference: RetainedDeploymentArtifactContentReferenceV1,
     access: 'read' | 'write' = 'write',
 ) {
     return { owner, reference, expectedStoredKind: DEPLOYMENT_TARGET_LINK_ARTIFACT_STORED_KIND_V1,
@@ -236,7 +242,7 @@ export function plainDeploymentTargetLinkReadInput(owner: ProjectSourceOwnerV1, 
 }
 
 export async function readPlainDeploymentTargetLinkContentInTx(tx: Tx, actorAccountId: string, owner: ProjectSourceOwnerV1,
-    reference: DeploymentContentReference,
+    reference: RetainedDeploymentArtifactContentReferenceV1,
 ) {
     return (await readPlainDeploymentContentsInTx(tx, actorAccountId, [plainDeploymentTargetLinkReadInput(owner, reference)]))[0]!;
 }
@@ -262,11 +268,12 @@ export async function createHostedDeploymentStoredContentInTx(tx: Tx, ownerAccou
 /** The Artifact owner writes prepared bytes in the same transaction as the owning record CAS. */
 export async function updateDeploymentStoredContentInTx(tx: Tx, actorAccountId: string,
     custody: Pick<DeploymentSourceAdmission, 'owner' | 'source'>,
-    reference: DeploymentContentReference, input: ArtifactJsonUpdateHttpInputV1, expectedStoredKind: string,
+    reference: RetainedDeploymentArtifactContentReferenceV1, input: ArtifactJsonUpdateHttpInputV1, expectedStoredKind: string,
     otherPublicationAccountIds: readonly string[] = [],
     knownSourceAccountIds?: readonly string[],
     hostedDeploymentContent?: true,
 ) {
+    if (!hasDeploymentArtifactContentV1(reference)) return deploymentFailure('deployment_content_unavailable');
     const failure = await admitDeploymentStoredContentInTx(tx, actorAccountId, custody.owner, reference, expectedStoredKind);
     if (failure) return failure;
     if ((input.kind !== undefined && input.kind !== expectedStoredKind)

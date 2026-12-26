@@ -137,7 +137,8 @@ function DeploymentDatabaseMoveSheet(props: Input & CustomModalInjectedProps) {
       if (!sourceTarget || !destinationTarget || !controllerMachineId || !destinationDeploymentId) {
         setRefusal({ code: 'machine_unavailable' }); return;
       }
-      if (!props.source.content || !destination.content) {
+      const environment = props.source.environment;
+      if (!props.source.content || !destination.content || environment.contentArtifactId === null) {
         setRefusal({ code: 'deployment_content_unavailable' }); return;
       }
       const configuration = props.source.content.backup;
@@ -161,7 +162,6 @@ function DeploymentDatabaseMoveSheet(props: Input & CustomModalInjectedProps) {
       const serverId = props.lifetime.scope.serverId;
       const primary = prepared.patch.definition.primaryService;
       const composeService = primary && writers.runningServices.includes(primary) ? primary : writers.runningServices[0]!;
-      const environment = props.source.environment;
       const input: MoveInput = { kind: 'stateful', serverId,
         writers: writers.writers.map(({ machineId, serviceId, expectedGeneration }) => ({ machineId, serviceId, expectedGeneration })),
         backupTarget: { ...sourceTarget, serverId }, sourceId: dump.sourceId,

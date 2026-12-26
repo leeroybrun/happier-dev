@@ -48,6 +48,7 @@ export async function readDeploymentObservationForHost(
         || receipt.targetLinkId !== input.targetLinkId)) return mismatch();
     const targetFailure = readDeploymentObservationTargetFailure(targetLink.targetKind);
     if (targetFailure) return targetFailure;
+    if (targetLink.contentArtifactId === null) return { ok: false, error: 'deployment_content_unavailable' };
     const [linkOutcome, receiptArtifactOutcome] = receipt && hasDeploymentReceiptContentV1(receipt)
         ? host.openMany
             ? await host.openMany([targetLink.contentArtifactId, receipt.contentArtifactId], context)
