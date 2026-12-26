@@ -26,6 +26,42 @@ it('shows the provider capacity preview for a Claude 529', () => withClaudeEngin
   } finally { await conversation.dispose(); }
 }));
 
+it.each([
+  ['Session', openSession, true],
+  ['kept Run', startRun, true],
+  ['one-off Run', (engine: Parameters<typeof startRun>[0], text: string) => startRun(engine, text, { bounded: true }), false],
+] as const)('reports an upstream cancellation message as a failure in a %s', async (_surface, start, canContinue) => {
+  await withClaudeEngine(async engine => {
+    const { vendor } = engine;
+    const conversation = await start(engine, 'First message');
+    try {
+      await vi.waitFor(() => expect(vendor.prompts).toHaveLength(1));
+      if (canContinue) {
+        await conversation.stop();
+        expect(await conversation.outcome()).toMatchObject({ status: 'cancelled' });
+        await conversation.send('Trigger the upstream failure');
+        await vi.waitFor(() => expect(vendor.prompts).toHaveLength(2));
+      }
+      const reason = 'API Error: 500 context canceled';
+      await vendor.replay!([{
+        session_id: '$conversation', uuid: '$id', type: 'result', subtype: 'success',
+        is_error: true, num_turns: 1, result: reason, queued_turn_count: 0,
+      }]);
+      expect(await conversation.outcome()).toEqual({ status: 'failed', reason: expect.stringContaining(reason) });
+      if (canContinue) {
+        await conversation.send('Message after the failure');
+        await vi.waitFor(() => expect(vendor.prompts.at(-1)?.text).toContain('Message after the failure'));
+        await vendor.say('The next reply');
+        await vendor.finishTurn();
+        expect(await conversation.outcome()).toMatchObject({ status: 'completed' });
+        expect(conversation.shown()).toContain('The next reply');
+      }
+    } finally {
+      await conversation.dispose();
+    }
+  });
+});
+
 it('shows the applied effort from a running Session until a later choice takes effect', async () => {
   await withClaudeEngine(async engine => {
     const model = 'claude-sonnet-5-5';

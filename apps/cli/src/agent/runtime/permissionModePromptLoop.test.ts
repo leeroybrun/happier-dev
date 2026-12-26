@@ -376,7 +376,7 @@ describe('runPermissionModePromptLoop', () => {
       if (meta?.localId) providerAcceptance.accept(meta.localId);
     });
     runtime.waitForTurnCompletion = vi.fn(async () => {
-      throw new Error('Cancelled by user');
+      throw new DOMException('Cancelled by user', 'AbortError');
     });
 
     queue.push({ text: 'hello', localId: 'local-1' }, { permissionMode: 'default' });
@@ -456,7 +456,7 @@ describe('runPermissionModePromptLoop', () => {
       }
       // The send only settles when the turn does, so the abort arrives here rather than
       // through waitForTurnCompletion.
-      throw new Error('Cancelled by user');
+      throw new DOMException('Cancelled by user', 'AbortError');
     });
 
     queue.push({ text: 'hello', localId: 'local-1' }, { permissionMode: 'default' });
@@ -3037,7 +3037,7 @@ describe('runPermissionModePromptLoop', () => {
     const queue = createModeQueue();
     const runtime = createRuntime();
     runtime.sendTurnPrompt = vi.fn(async () => {
-      throw new Error('OpenCode session aborted');
+      throw new DOMException('OpenCode session aborted', 'AbortError');
     });
     const messageBuffer = new MessageBuffer();
     const permissionHandler = {

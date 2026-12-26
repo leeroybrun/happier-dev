@@ -2188,8 +2188,9 @@ export function createNativeAgentSessionOperations(params: Readonly<{
                         !== pendingCorrelation
                 ) {
                     throw admissionAbortController.signal.reason
-                        ?? new Error(
+                        ?? new DOMException(
                             'Native Agent runtime delivery was cancelled before admission',
+                            'AbortError',
                         );
                 }
                 let requestAttribution = usagePublisher?.captureRequestAttribution?.(correlation.turnId);
@@ -2591,8 +2592,9 @@ export function createNativeAgentSessionOperations(params: Readonly<{
             if (pendingAdmission?.admissionAbortController) {
                 inputCorrelations.delete(pendingAdmission.inputId);
                 pendingAdmission.admissionAbortController.abort(
-                    new Error(
+                    new DOMException(
                         'Native Agent runtime delivery was cancelled before admission',
+                        'AbortError',
                     ),
                 );
                 emitDeliveryOutcome({

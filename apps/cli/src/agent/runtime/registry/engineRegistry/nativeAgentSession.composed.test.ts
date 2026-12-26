@@ -16369,9 +16369,7 @@ describe('native Agent session host adapter', () => {
 
         await vi.waitFor(() => expect(admissionSignal).not.toBeNull());
         await expect(runtime.cancelTurn()).resolves.toBeUndefined();
-        await expect(sending).rejects.toThrow(
-            'cancelled before admission',
-        );
+        await expect(sending).rejects.toMatchObject({ name: 'AbortError' });
         expect((admissionSignal as AbortSignal | null)?.aborted)
             .toBe(true);
         expect(send).not.toHaveBeenCalled();

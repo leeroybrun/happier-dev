@@ -20,9 +20,9 @@ describe('turnDelivery', () => {
     expect(resolveInFlightDeliveryAction({ delivery: 'interrupt', hasSteer: true })).toBe('cancel_and_send');
   });
 
-  it('detects abort-like errors', () => {
-    expect(isAbortLikeError(new Error('aborted'))).toBe(true);
-    expect(isAbortLikeError(new Error('Cancelled by user'))).toBe(true);
+  it('detects typed cancellation independently of the message', () => {
+    expect(isAbortLikeError(new Error('Request was aborted.'))).toBe(false);
+    expect(isAbortLikeError('API Error: 500 context canceled')).toBe(false);
     expect(isAbortLikeError(new Error('boom'))).toBe(false);
 
     const abortErr = Object.assign(new Error('anything'), { name: 'AbortError' });
