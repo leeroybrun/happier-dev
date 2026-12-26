@@ -1,3 +1,4 @@
+// Release QA runs this CLI integration with HAPPIER_RUN_SESSION_AGENT_CANARY=1 and registry access for the managed author runtimes.
 import { cp, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

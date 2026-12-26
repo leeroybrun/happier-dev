@@ -1,3 +1,4 @@
+// Home transport QA runs this core test with HAPPIER_TEST_IROH_NODE_ADDON_PATH pointing at the built feature-enabled test addon.
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';

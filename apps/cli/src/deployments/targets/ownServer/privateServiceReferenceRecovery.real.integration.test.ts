@@ -1,3 +1,4 @@
+// Home transport QA runs this CLI integration with HAPPIER_RUN_HOME_IROH_REAL_INTEGRATION=1 and the native test addon selected by HAPPIER_TEST_IROH_NODE_ADDON_PATH.
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { connect, createServer } from 'node:net';

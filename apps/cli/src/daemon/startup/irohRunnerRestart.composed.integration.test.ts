@@ -1,3 +1,4 @@
+// Home transport QA runs this CLI integration with HAPPIER_RUN_HOME_IROH_REAL_INTEGRATION=1 and a prepared CLI child entry point.
 import { randomUUID } from 'node:crypto';
 import type { ExternalActionRequesterInvocationV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { spawn, type ChildProcess } from 'node:child_process';

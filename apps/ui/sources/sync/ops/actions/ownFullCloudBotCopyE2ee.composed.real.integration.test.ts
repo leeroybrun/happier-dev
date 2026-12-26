@@ -1,3 +1,4 @@
+// App release QA runs this test with vitest.cloud-bot-copy.config.ts on a worker that can prepare and start the real daemon.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { redactBugReportSensitiveText } from '@happier-dev/protocol/bugs/reports/redaction';
 import { expect, it, onTestFinished, vi } from 'vitest';

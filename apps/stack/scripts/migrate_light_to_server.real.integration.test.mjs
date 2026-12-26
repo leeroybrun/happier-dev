@@ -1,4 +1,5 @@
 // @happier-test-preparation source-condition
+// Self-host release QA runs this file with Node source resolution, HAPPIER_STACK_RUN_REAL_INTEGRATION_TESTS=1 and Docker for disposable PostgreSQL.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
