@@ -55,7 +55,7 @@ for (const kind of ['agent-box', 'linux-computer']) {
       }
       if (url.pathname === root) {
         assert.equal(url.searchParams.get(isBox ? 'externalId' : 'externalUserId'), managedId);
-        const entries = created ? [native()] : [];
+        const entries = created && present ? [native()] : [];
         return Response.json(isBox ? entries : { computers: entries });
       }
       if (req.method === 'DELETE') { present = false; return new Response(null, { status: 204 }); }
@@ -67,7 +67,8 @@ for (const kind of ['agent-box', 'linux-computer']) {
         effects.push('exec');
         const body = await req.json();
         if (isBox) assert.equal(body.detached, true);
-        const output = { exitCode: 0, stdout: 'done', stderr: '' };
+        const stdout = JSON.stringify({ exitCode: 0, stdoutBase64: Buffer.from('done').toString('base64'), stderrBase64: '' });
+        const output = { exitCode: 0, stdout, stderr: '' };
         return Response.json(isBox ? { ...output, executionId: 'exec-one', status: 'completed' } : output);
       }
       return present ? Response.json(native()) : new Response(null, { status: 404 });
@@ -79,7 +80,8 @@ for (const kind of ['agent-box', 'linux-computer']) {
     assert.equal(posts, 1);
     const resource = recovered.resource.value;
     assert.equal((await client.inspect(resource)).power, 'suspended');
-    await client.exec({ resource, argv: ['true'] });
+    const execution = await client.exec({ resource, argv: ['true'] });
+    assert.equal(Buffer.from(execution.stdoutBase64, 'base64').toString(), 'done');
     assert.deepEqual(effects, ['resume', 'exec']);
     assert.equal((await client.power(resource, 'suspend')).kind, 'confirmed');
     assert.equal((await client.power(resource, 'resume')).kind, 'confirmed');

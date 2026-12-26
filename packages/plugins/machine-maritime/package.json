@@ -35,6 +35,7 @@
   "scripts": {
     "build": "node ../../../scripts/workspaces/buildTypeScriptPackageDist.mjs -p tsconfig.json",
     "test": "../../../apps/stack/bin/hstack-exec -- pnpm exec vitest run",
+    "test:unit:checks": "node --conditions=happier-source --import ../../cli-common/registerSourceRuntime.mjs --test test/index.test.mjs",
     "typecheck": "../../../apps/stack/bin/hstack-exec -- node ../../../scripts/workspaces/runTypeScriptCli.mjs --noEmit -p tsconfig.json"
   },
   "dependencies": {
