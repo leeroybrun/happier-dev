@@ -423,6 +423,13 @@ test('a run that names its test files does not wait for a large one', { skip }, 
     const own = run('--target=w', '--base=HEAD', '--', 'sh', '-c', `pwd; : --dir ${folder} typecheck`);
     assert.match(own.stdout, new RegExp(`/runs/${size}-1\n`), own.stderr);
   }
+  // The checks of the documentation take less than 3 GB; an open checkout is no reason for a large place.
+  for (const command of ['pnpm --dir apps/docs run types:check', 'pnpm --dir apps/docs run check:content', 'pnpm run tsc -p packages/b/tsconfig.json --noEmit']) {
+    const docs = run('--target=w', '--', 'sh', '-c', `pwd; : ${command}`);
+    assert.match(docs.stdout, /\/runs\/small-\d\n/, docs.stderr);
+  }
+  const all = run('--target=w', '--', 'sh', '-c', 'pwd; : pnpm run tsc -p packages/tests/tsconfig.json');
+  assert.match(all.stdout, /\/runs\/large-\d\n/, all.stderr);
   // A journey starts a Server, a daemon and an Agent.
   const journey = run('--target=w', '--base=HEAD', '--', 'node', '-p', 'process.cwd()', 'suites/a.slow.e2e.test.ts');
   assert.match(journey.stdout, /\/runs\/large-1\n/, journey.stderr);

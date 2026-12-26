@@ -608,7 +608,7 @@ function limited(name, newest) {
 const STEPS = ['types', 'generated', 'tests'];
 const MARK = '\t';
 /** One line of a complete list: the failure, how sure the commit is, the commit, its Lane. */
-const row = ({ text, by: commit, known, times = 1 }) => [`${text}${times > 1 ? ` (${times} times)` : ''}`, known ? 'new' : 'first look', commit?.sha ? `${commit.sha.slice(0, 11)} ${commit.subject} [${commit.why}]` : commit?.why ?? 'no commit found', commit?.lane || 'no Lane'].join(MARK);
+export const row = ({ file, text, by: commit, known, times = 1 }) => [`${text}${times > 1 ? ` (${times} times)` : ''}`, !known ? 'first look' : inTests({ file }) ? 'new in a test' : 'new', commit?.sha ? `${commit.sha.slice(0, 11)} ${commit.subject} [${commit.why}]` : commit?.why ?? 'no commit found', commit?.lane || 'no Lane'].join(MARK);
 const clock = time => `${new Date(time).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 
 const standsStill = ({ since, reason }) => `standing still since ${clock(since)}, ${reason.replace(/\s*\n\s*/gu, ' | ')}`;

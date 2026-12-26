@@ -545,9 +545,10 @@ run_there() {
     # Starts a Server, a daemon and an Agent, often with a database in Docker.
     *.slow.e2e.test.*) size=large needs=docker ;;
     *.test.[cmjt]*|*.spec.[cmjt]*) size=small ;;
+    *apps/docs*types:check*|*apps/docs*typecheck*|*apps/docs*check:content*) size=small ;;
     # The types of one package take 2 GB of memory; those of an app and of the test package, which reads the apps, more.
-    *apps/*typecheck*|*apps/*runTypeScriptCli*|*packages/tests*typecheck*) size=large ;;
-    *packages/*typecheck*|*packages/*runTypeScriptCli*) size=small ;;
+    *apps/*typecheck*|*apps/*runTypeScriptCli*|*packages/tests*typecheck*|*tsc\ -p\ packages/tests*) size=large ;;
+    *packages/*typecheck*|*packages/*runTypeScriptCli*|*tsc\ -p\ packages/*) size=small ;;
     *typecheck*|*runTypeScriptCli*) size=large ;;
   esac
   [ -z "$large" ] || size=large

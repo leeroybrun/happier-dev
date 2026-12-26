@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { row } from '../landed/check.mjs';
 import { catchUp, land } from './commitFromPrivateIndex.mjs';
 
 const tool = fileURLToPath(new URL('./commitFromPrivateIndex.mjs', import.meta.url));
@@ -55,6 +56,20 @@ test('lands only the named files, with additions and deletions, and leaves every
   assert.equal(landed('two.txt'), 'two\n');
   assert.equal(a.git('status', '--short'), 'M  staged.txt\n M two.txt\n');
   assert.deepEqual(a.git('show', '--format=', '--name-status', 'HEAD').trim().split('\n'), ['D\tgone.txt', 'A\tnew/file.txt', 'M\tone.txt']);
+});
+
+test('a landing names the new type errors that its Lane has open in product code', t => {
+  const { a } = setup(t, { 'one.txt': 'one\n' });
+  const said = [];
+  t.mock.method(console, 'error', line => said.push(line));
+  const change = text => { a.write('one.txt', text); a.land(['one.txt']); return said.splice(0).join('\n'); };
+  assert.doesNotMatch(change('no list yet\n'), /type error/u);
+  a.write('.project/tmp/P03-ASSESS-1223/LANDED-types.txt', [
+    ['src/mine.ts', 'TEST', true], ['src/old.ts', 'TEST', false], ['src/theirs.ts', 'OTHERS', true], ['src/a.test.ts', 'TEST', true],
+  ].map(([file, lane, known]) => `${row({ file, text: `${file}(1): TS1: Wrong.`, known, by: { sha: 'abc', subject: 'fix: a', why: 'changed this file', lane } })}\n`).join(''));
+  const told = change('changed\n');
+  assert.match(told, /src\/mine\.ts\(1\): TS1: Wrong\. <- abc fix: a/u);
+  assert.doesNotMatch(told, /old\.ts|theirs\.ts|a\.test\.ts/u);
 });
 
 test('merges with changes landed elsewhere and keeps open edits in both checkouts', t => {

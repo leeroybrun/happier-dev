@@ -14,6 +14,8 @@ const ORIGIN = 'refs/remotes/origin/v0.3';
 const usage = `Usage: node scripts/git/commitFromPrivateIndex.mjs --message-file FILE [--dry-run] [--merged FILE@COMMIT]... (--patch-file PATCH | -- <files>)
        node scripts/git/commitFromPrivateIndex.mjs --catch-up`;
 
+const LANE = /^Lane:\s*(.+?)\s*$/mu;
+
 /** What is at a path, if anything. */
 function statOf(path) {
   try { return lstatSync(path); }
@@ -175,7 +177,7 @@ function changedLines(patch) {
 function undoneLandings(repo, base, tree, names, message, merged) {
   const { git } = repo;
   if (!names.length) return [];
-  const lane = message.match(/^Lane:\s*(.+?)\s*$/mu)?.[1];
+  const lane = message.match(LANE)?.[1];
   const landings = new Map();
   const last = new Map(names.map(name => [name, new Set()]));
   const log = git(['log', '--first-parent', '--since=2.days', '-z', '--name-only', '--no-renames',
@@ -524,6 +526,16 @@ function mergedWith(repo, entries, base) {
   }));
 }
 
+/** The check after landing reads an app's types about every two hours; the Lane hears of its new errors at its next landing. */
+function tellTypeErrors({ common }, message) {
+  const found = join(dirname(common), '.project/tmp/P03-ASSESS-1223/LANDED-types.txt');
+  const lane = message.match(LANE)?.[1];
+  if (!lane || !existsSync(found)) return;
+  const own = readFileSync(found, 'utf8').split('\n').map(row => row.split('\t')).filter(([, since, , by]) => since === 'new' && by === lane);
+  if (own.length) console.error([`${lane} has ${own.length} new type error(s) in product code as last read. Repair them first, unless a later landing did:`,
+    ...own.slice(0, 5).map(([text, , commit]) => `  ${text.slice(0, 200)} <- ${commit}`), ...own.length > 5 ? [`  All: ${found}`] : []].join('\n'));
+}
+
 export function land({ cwd = process.cwd(), paths = [], patchFile, messageFile, merged: mergedFiles = [], dry = false }) {
   const repo = openRepo(cwd);
   const { git, rev } = repo;
@@ -592,6 +604,7 @@ export function land({ cwd = process.cwd(), paths = [], patchFile, messageFile, 
       git(['update-ref', ORIGIN, commit]);
       console.error(`Landed ${commit.slice(0, 11)}: ${rows.length} file(s)`);
       if (follows(repo)) advance(repo, commit, scratch, patchFile ? undefined : merged);
+      tellTypeErrors(repo, message);
       return commit;
     }
   });
