@@ -1,8 +1,15 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+
+import { resolveTypeScriptCliInvocation } from '../../../../../../scripts/workspaces/resolveTypeScriptCliInvocation.mjs';
 
 import { buildEmbedSnippetsV1, type EmbedSnippetsInput } from './snippets';
 
@@ -27,41 +34,48 @@ declare const requireSignedInUser: (req: HostRequest, res: HostResponse, next?: 
 export {};
 `;
 
-/** Compiles one snippet against the real SDK and embed sources; returns the diagnostic messages. */
-function compile(fileName: string, source: string): string[] {
-    const files = new Map<string, string>([[path.join(REPO_ROOT, '.snippet-check', fileName), `${HOST_PRELUDE}\n${source}`]]);
-    const options: ts.CompilerOptions = {
-        strict: true,
-        noEmit: true,
-        skipLibCheck: true,
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ESNext,
-        moduleResolution: ts.ModuleResolutionKind.Bundler,
-        jsx: ts.JsxEmit.ReactJSX,
-        lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
-        baseUrl: REPO_ROOT,
-        paths: {
-            '@happier-dev/sdk': ['packages/sdk/src/index.public.ts'],
-            '@happier-dev/embed/react': ['packages/embed/src/react/index.tsx'],
-            // React's types are installed for the UI workspace, not at the repository root.
-            react: ['apps/ui/node_modules/@types/react/index.d.ts'],
-            'react/jsx-runtime': ['apps/ui/node_modules/@types/react/jsx-runtime.d.ts'],
-        },
-    };
-    const host = ts.createCompilerHost(options);
-    const readFile = host.readFile.bind(host);
-    const fileExists = host.fileExists.bind(host);
-    host.readFile = (name) => files.get(name) ?? readFile(name);
-    host.fileExists = (name) => files.has(name) || fileExists(name);
-    const getSourceFile = host.getSourceFile.bind(host);
-    host.getSourceFile = (name, languageVersion) => {
-        const text = files.get(name);
-        return text !== undefined ? ts.createSourceFile(name, text, languageVersion, true) : getSourceFile(name, languageVersion);
-    };
-    const program = ts.createProgram([...files.keys()], options, host);
-    const [snippetFile] = [...files.keys()];
-    return ts.getPreEmitDiagnostics(program, program.getSourceFile(snippetFile!))
-        .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
+/** Check all examples in one native compiler invocation, outside the Vitest worker's heap. */
+async function compile(snippets: Record<string, string>): Promise<void> {
+    const dir = await mkdtemp(path.join(tmpdir(), 'happier-embed-snippets-'));
+    try {
+        const packageRequire = createRequire(path.join(REPO_ROOT, 'apps/ui/package.json'));
+        const reactTypes = path.dirname(packageRequire.resolve('@types/react/package.json'));
+        const project = path.join(dir, 'tsconfig.json');
+        await Promise.all([
+            ...Object.entries(snippets).map(([name, source]) =>
+                writeFile(path.join(dir, name), `${HOST_PRELUDE}\n${source}`)),
+            writeFile(project, JSON.stringify({
+                compilerOptions: {
+                    strict: true,
+                    noEmit: true,
+                    skipLibCheck: true,
+                    target: 'ES2022',
+                    module: 'ESNext',
+                    moduleResolution: 'Bundler',
+                    jsx: 'react-jsx',
+                    lib: ['ES2022', 'DOM'],
+                    types: [],
+                    paths: {
+                        '@happier-dev/sdk': [path.join(REPO_ROOT, 'packages/sdk/src/index.public.ts')],
+                        '@happier-dev/embed/react': [path.join(REPO_ROOT, 'packages/embed/src/react/index.tsx')],
+                        react: [path.join(reactTypes, 'index.d.ts')],
+                        'react/jsx-runtime': [path.join(reactTypes, 'jsx-runtime.d.ts')],
+                    },
+                },
+                files: Object.keys(snippets),
+            })),
+        ]);
+        const args = ['-p', project, '--pretty', 'false'];
+        const invocation = resolveTypeScriptCliInvocation({ args, workspaceDir: REPO_ROOT });
+        await promisify(execFile)(invocation.command,
+            [...invocation.argsPrefix, ...args, ...(invocation.argsSuffix ?? []), ...(invocation.compilerThreadArgs ?? [])],
+            { env: { ...process.env, ...invocation.compilerThreadEnv } },
+        ).catch((error: Error & { stdout?: string; stderr?: string }) => {
+            throw new Error([error.message, error.stdout, error.stderr].filter(Boolean).join('\n'), { cause: error });
+        });
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
 }
 
 describe('embed snippets', () => {
@@ -123,17 +137,24 @@ describe('embed snippets', () => {
         expect(buildEmbedSnippetsV1({ ...baseInput, createAllowed: false }).backend).not.toContain('createSession(');
     });
 
-    it('compiles against the SDK and embed types, and needs the host’s canOpenSession', { timeout: 240_000 }, () => {
-        for (const input of [baseInput, { ...baseInput, newChat: false, hasListingOrganization: false, organizationLabel: null }]) {
-            const snippets = buildEmbedSnippetsV1(input);
-            expect(compile('backend.ts', snippets.backend)).toEqual([]);
-            expect(compile('chat.tsx', snippets.react)).toEqual([]);
-        }
-
-        const withoutRule = buildEmbedSnippetsV1(baseInput).backend
+    it('compiles against the SDK and embed types, and needs the host’s canOpenSession', { timeout: 240_000 }, async () => {
+        const snippets = buildEmbedSnippetsV1(baseInput);
+        const returningOnly = buildEmbedSnippetsV1({
+            ...baseInput, newChat: false, hasListingOrganization: false, organizationLabel: null,
+        });
+        const withoutRule = snippets.backend
             .split('\n')
             .filter((line) => !line.includes('declare function canOpenSession'))
+            .map((line) => line.includes('await canOpenSession(')
+                ? `// @ts-expect-error The host must supply canOpenSession.\n${line}`
+                : line)
             .join('\n');
-        expect(compile('backend.ts', withoutRule).some((message) => message.includes('canOpenSession'))).toBe(true);
+        await compile({
+            'backend.ts': snippets.backend,
+            'chat.tsx': snippets.react,
+            'returning-backend.ts': returningOnly.backend,
+            'returning-chat.tsx': returningOnly.react,
+            'without-rule.ts': withoutRule,
+        });
     });
 });
