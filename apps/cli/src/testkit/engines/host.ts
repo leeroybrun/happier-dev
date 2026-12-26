@@ -637,6 +637,7 @@ export async function startRun(
   return Object.assign(converse(host, written), { readRun: () => host.getPublic(runId),
     readUsage: async () => (await projectExecutionRunGetResponse(host.get(runId)!, {}, host)).usage,
     stopRun: () => host.stop(runId),
+    waitForRunTerminal: () => host.waitForTerminal(runId),
     reopenAfterHostExit: async (message: string) => {
       await host.dispose();
       const rows: unknown[] = [];
