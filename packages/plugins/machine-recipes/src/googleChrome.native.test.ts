@@ -47,9 +47,16 @@ it.skipIf(process.platform === 'win32').each(['amd64', 'arm64'])('installs Chrom
         stdout: wanted.filter(name => installed.has(name)).map(name => name + '\tinstall ok installed\t142.0.1\t' + architecture + '\n').join(''), stderr: '' };
     }
     if (command.executable === 'apt-cache') {
-      const name = command.args.at(-1)!.split('=')[0]!;
-      return ok(!available && name === 'google-chrome-stable' ? 'Candidate: (none)\n' : command.args[0] === 'policy'
-        ? 'Candidate: 142.0.1\n  142.0.1 500\n' : 'Package: ' + name + '\nVersion: 142.0.1\nArchitecture: ' + architecture + '\n');
+      const wanted = command.args.slice(command.args.indexOf('--') + 1);
+      if (command.args[0] === 'policy') {
+        return ok(wanted.map(name => !available && name === 'google-chrome-stable'
+          ? `${name}:\n  Candidate: (none)\n`
+          : `${name}:\n  Candidate: 142.0.1\n  142.0.1 500\n`).join(''));
+      }
+      return ok(wanted.map(spec => {
+        const [name, version] = spec.split('=');
+        return `Package: ${name}\nVersion: ${version}\nArchitecture: ${architecture}\n`;
+      }).join('\n'));
     }
     if (command.executable === 'apt-get' && command.args[0] === '--version') return ok('apt 3.2');
     if (command.executable === 'apt-get' && command.args[0] === 'update') {

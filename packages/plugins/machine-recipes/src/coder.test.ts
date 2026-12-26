@@ -1,46 +1,85 @@
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { expect, it, onTestFinished } from 'vitest';
-import { coder as recipe } from './coder.js';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createServer, request as httpRequest, type IncomingMessage, type RequestOptions } from 'node:http';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { createMachineSetupNativeBackend, checkMachineSetupEffectPlan, applyMachineSetupEffectPlan } from '@happier-dev/cli-common/machineSetup';
-import { MachineRecipeStepV1Schema, resolveMachineRecipeStepInputsV1 } from '@happier-dev/protocol/machines/setup/machineRecipeV1';
+import { resolveMachineRecipeStepInputsV1 } from '@happier-dev/protocol/machines/setup/machineRecipeV1';
 
-it.skipIf(process.platform === 'win32').each([false, true])('installs Coder idempotently and preserves installer failures (failure=%s)', async fail => {
-  expect(recipe).toBeDefined();
-  const authored = recipe?.steps.find(step => step.id === 'install');
-  if (!authored || authored.kind !== 'script') throw new Error('Missing Coder installer');
-  const root = mkdtempSync(join(tmpdir(), 'coder-recipe-'));
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const calls = join(root, 'calls');
-  const installed = join(root, 'installed');
-  writeFileSync(calls, '');
-  const executable = (name: string, body: string) => writeFileSync(join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  executable('apt-get', 'exit 0');
-  executable('coder', `test -f '${installed}' || exit 1; echo 'Coder v2.39.0'`);
-  executable('curl', `printf 'download\n' >> '${calls}'
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = -o ]; then shift; target=$1; fi
-  shift
-done
-printf '%s\n' 'exit ${fail ? 42 : 0}' > "$target"
-${fail ? '' : `printf installed > '${installed}'`}`);
-  const step = MachineRecipeStepV1Schema.parse(authored);
-  // Run the real shell and interpreter, substituting only network/process binaries.
-  const backend = createMachineSetupNativeBackend({ platform: 'linux', readNativeInit: async () => 'systemd', run: async command => {
-    const result = spawnSync(command.executable, command.args, { input: command.inputBytes, encoding: 'utf8',
-      env: { ...process.env, PATH: `${root}:${process.env.PATH}` } });
-    return { code: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
+import { createCoderPackageEffects } from '../../../../apps/cli/src/machines/setup/coderPackageEffects.js';
+import { coder as recipe } from './coder.js';
+
+const network = vi.hoisted(() => ({ origin: '' }));
+vi.mock('node:https', async importOriginal => ({
+  ...await importOriginal<typeof import('node:https')>(),
+  request(url: URL, options: RequestOptions, callback: (response: IncomingMessage) => void) {
+    if (url.hostname !== 'github.com' || !network.origin) throw new Error('Unexpected release asset transport');
+    return httpRequest(new URL(url.pathname, network.origin), options, callback);
+  },
+}));
+
+it.each([false, true])('installs the stable Coder package idempotently and preserves dpkg failures (failure=%s)', async fail => {
+  const step = recipe.steps.find(step => step.id === 'install');
+  if (step?.kind !== 'coderPackage') throw new Error('Missing Coder package step');
+  const version = '2.39.0';
+  const name = `coder_${version}_linux_amd64.deb`;
+  const assetPath = `/coder/coder/releases/download/v${version}/${name}`;
+  const bytes = 'signed-release-fixture';
+  let downloads = 0;
+  let installed = false;
+  const server = createServer((request, response) => {
+    if (request.url !== assetPath) { response.writeHead(404).end(); return; }
+    downloads++;
+    response.end(bytes);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  onTestFinished(async () => {
+    network.origin = '';
+    vi.unstubAllGlobals();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Missing release fixture address');
+  network.origin = `http://127.0.0.1:${address.port}`;
+  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+    expect(String(input)).toBe('https://api.github.com/repos/coder/coder/releases/latest');
+    return Response.json({ tag_name: `v${version}`, draft: false, prerelease: false, assets: [{
+      name, browser_download_url: `https://github.com${assetPath}`,
+      digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+    }] });
+  });
+  const coderPackage = createCoderPackageEffects({ platform: 'linux', async run(command) {
+    const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
+    if (command.executable === '/usr/bin/dpkg-query') {
+      return installed ? ok(`ii \t${version}`) : { code: 1, stdout: '', stderr: '' };
+    }
+    if (command.executable === '/usr/bin/dpkg' && command.args[0] === '--print-architecture') return ok('amd64');
+    if (command.executable === '/usr/bin/dpkg-deb') {
+      expect(await readFile(command.args[1]!, 'utf8')).toBe(bytes);
+      return ok(version);
+    }
+    if (command.executable === '/usr/bin/dpkg' && command.args.includes('-i')) {
+      if (fail) return { code: 42, stdout: '', stderr: '' };
+      installed = true;
+      return ok();
+    }
+    throw new Error(`Unexpected package command ${command.executable}`);
   } });
+  const backend = createMachineSetupNativeBackend({
+    platform: 'linux', readNativeInit: async () => 'systemd', coderPackage,
+  });
   const basis = { kind: 'setup' as const, machineId: 'coder-fixture', desiredRevision: 0 };
-  for (let attempt = 0; attempt < (fail ? 1 : 2); attempt++) {
-    const plan = await checkMachineSetupEffectPlan({ basis, steps: [step], backend });
-    const result = await applyMachineSetupEffectPlan({ plan, backend });
-    expect(result).toMatchObject({ status: fail ? 'failed' : 'applied' });
-    if (fail) expect(result).toMatchObject({ reason: 'native_effect_failed' });
+  const apply = async () => applyMachineSetupEffectPlan({
+    plan: await checkMachineSetupEffectPlan({ basis, steps: [step], backend }), backend,
+  });
+  if (fail) {
+    expect(await apply()).toMatchObject({ status: 'failed', reason: 'native_effect_failed' });
+  } else {
+    expect(await apply()).toMatchObject({ status: 'applied' });
+    expect(installed).toBe(true);
+    expect(await apply()).toMatchObject({ status: 'applied' });
   }
-  expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual(['download']);
+  expect(downloads).toBe(1);
 });
 
 it('renders the external URL through the recipe input owner', () => {

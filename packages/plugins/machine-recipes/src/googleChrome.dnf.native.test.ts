@@ -42,13 +42,14 @@ it.skipIf(process.platform === 'win32').each(['x86_64', 'aarch64'])('installs an
     if (command.executable === 'dnf') {
       if (command.args[0] === '--version') return ok('4.22.0\n');
       if (command.args.includes('repoquery-n')) {
-        const name = command.args.at(-1)!;
-        if (name === 'google-chrome-stable') {
+        const wanted = command.args.slice(command.args.indexOf('--') + 1);
+        if (wanted.includes('google-chrome-stable')) {
           const source = await readFile(sourcePath, 'utf8').catch(() => '');
           available = source.includes(`baseurl=https://dl.google.com/linux/chrome/rpm/stable/${architecture}`)
             && source.includes('gpgcheck=1') && imported;
         }
-        return ok(name === 'google-chrome-stable' && !available ? '' : `${name}\t0:1-1\t${architecture}\n`);
+        return ok(wanted.filter(name => name !== 'google-chrome-stable' || available)
+          .map(name => `${name}\t0:1-1\t${architecture}\n`).join(''));
       }
       if (command.args.includes('install-nevra')) {
         const wanted = command.args.slice(command.args.indexOf('--') + 1).map(value => value.split('-0:')[0]!);
