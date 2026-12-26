@@ -29,7 +29,7 @@ function toolInput(params: NativeRecord): Record<string, JsonValue> {
     }
     return {};
 }
-function approvalPresentation(params: NativeRecord) {
+function approvalPresentation(params: NativeRecord): Readonly<{ label: string; description?: string; networkDestination?: string }> | undefined {
     const subject = readMuseRecord(params.subject);
     if (params.toolName === 'network') {
         const localRule = Array.isArray(params.availableChoices)
