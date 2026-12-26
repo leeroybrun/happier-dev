@@ -259,6 +259,14 @@ describe('classifyPrimarySessionRuntimeIssue', () => {
     expect(published).toEqual(issue);
     expect(JSON.stringify(issue)).not.toContain('PRIVATE_');
   });
+  it('retains the lost native conversation cause during startup', () => {
+    const error = new PluginError({ code: 'codex_continuation_unreachable', retryable: false,
+      message: 'The saved conversation no longer exists.' });
+    expect(readSessionPreparationFailureDiagnostic(error)).toMatchObject({
+      originalCode: 'codex_continuation_unreachable',
+      reason: 'codex_continuation_unreachable',
+    });
+  });
   it('retains the closed isolation refusal as the startup cause with visible owner remediation', () => {
     const error = new PluginError({ code: 'agent_isolation_unavailable', retryable: false,
       message: 'PRIVATE_MACHINE_DETAILS' });

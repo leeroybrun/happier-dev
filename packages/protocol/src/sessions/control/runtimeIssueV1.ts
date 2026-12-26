@@ -63,6 +63,7 @@ export const AGENT_STARTUP_FAILURE_PREVIEWS = {
   native_adapter_invocation_unavailable: 'Agent native runtime invocation is unavailable',
   AGENT_RESUME_PROVIDER_STATE_MISSING: 'The native agent state needed to resume is missing. Start a new Session to continue.',
   agent_resume_session_in_use: 'This conversation is still open in another program. Close it there and try again.',
+  codex_continuation_unreachable: 'The saved conversation is unavailable. Continue from this Session’s history.',
   cursor_workspace_trust_required: 'Cursor needs you to trust this folder first. On the machine, run cursor-agent in the folder and trust it, then start the session again.',
   gemini_workspace_trust_required: 'Gemini can’t approve edits by itself in a folder you haven’t trusted. On the machine, run gemini in the folder and trust it, then start the session again. Or choose a permission mode that asks first.',
   codex_refresh_free_auth_unsupported: 'Agent startup authentication is unavailable',

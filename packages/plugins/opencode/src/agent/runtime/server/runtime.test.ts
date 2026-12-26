@@ -1419,6 +1419,40 @@ describe('createOpenCodeServerRuntime', () => {
   });
 
   it.each([
+    { missingId: 'ses-saved', status: 404, code: 'codex_continuation_unreachable' },
+    { missingId: 'ses-other', status: 404, code: 'opencode_server_request_failed' },
+    { missingId: null, status: 404, code: 'opencode_server_request_failed' },
+    { missingId: null, status: 503, code: 'opencode_server_request_failed' },
+  ])('keeps the native resume outcome for HTTP $status with missing id $missingId', async ({ missingId, status, code }) => {
+    const body = missingId ? { name: 'NotFoundError', data: { message: 'Session not found: ' + missingId } } : null;
+    const client = createOpenCodeServerClient({
+      dialect: 'v1',
+      transport: {
+        fetch: async () => { throw new Error('SSE is outside this failed resume'); },
+        request: async () => ({
+          ok: false,
+          status,
+          headers: {},
+          text: async () => body ? JSON.stringify(body) : 'Not found',
+          json: async () => body,
+          arrayBuffer: async () => new ArrayBuffer(0),
+        }),
+      },
+    });
+    const runtime = createOpenCodeServerRuntime({
+      ctx: createContextFixture().ctx,
+      directory: '/repo',
+      happierSessionId: 'happy-session',
+      baseUrl: 'http://127.0.0.1:49196',
+      client,
+      mcpRegistration: readyMcpRegistration,
+      mcpProjection: emptyMcpProjection,
+    });
+    await expect(runtime.openSession({ kind: 'resume', providerSessionId: 'ses-saved' }))
+      .rejects.toMatchObject({ code });
+  });
+
+  it.each([
     { status: 404, code: 'agent_session_fork_unavailable' },
     { status: 503, code: 'opencode_server_request_failed' },
   ])('preserves the historical source lookup outcome before a fork effect (HTTP $status)', async ({ status, code }) => {

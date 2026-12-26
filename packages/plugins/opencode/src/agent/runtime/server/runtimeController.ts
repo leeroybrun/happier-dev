@@ -2923,9 +2923,17 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
         // OpenCode minted this id: resume the exact session, never a re-minted one.
         state.providerSessionId = readNonBlankOpaqueIdentifier(request.providerSessionId);
         if (state.providerSessionId) {
-          await client.sessionUpdatePermissions({
-            sessionId: state.providerSessionId,
-            permissions: sessionPermissions,
+          const sessionId = state.providerSessionId;
+          await client.sessionUpdatePermissions({ sessionId, permissions: sessionPermissions }).catch((error: unknown) => {
+            if (error instanceof OpenCodeServerHttpError && error.missingSessionId === sessionId) {
+              // The host and the App use this existing recovery cause for any confirmed lost conversation.
+              throw new PluginError({
+                code: 'codex_continuation_unreachable',
+                message: 'The saved conversation is unavailable.',
+                effectAttempted: false,
+              }, { cause: error });
+            }
+            throw error;
           });
         }
       } else if (request.kind === 'fork') {

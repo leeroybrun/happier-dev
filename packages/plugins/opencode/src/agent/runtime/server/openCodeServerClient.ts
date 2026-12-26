@@ -254,6 +254,7 @@ export class OpenCodeServerHttpError extends Error {
   readonly statusText: string;
   readonly responseBodyPreview: string | null;
   readonly missingMessage?: Readonly<{ sessionId: string; messageId: string }>;
+  readonly missingSessionId?: string;
 
   constructor(params: Readonly<{
     message: string;
@@ -262,6 +263,7 @@ export class OpenCodeServerHttpError extends Error {
     statusText?: string | null;
     responseBodyPreview?: string | null;
     missingMessage?: OpenCodeServerHttpError['missingMessage'];
+    missingSessionId?: string;
   }>) {
     super(params.message);
     this.name = 'OpenCodeServerHttpError';
@@ -270,6 +272,7 @@ export class OpenCodeServerHttpError extends Error {
     this.statusText = params.statusText ?? '';
     this.responseBodyPreview = params.responseBodyPreview ?? null;
     this.missingMessage = params.missingMessage;
+    this.missingSessionId = params.missingSessionId;
     this.code = isAuthFailureStatus(params.status)
       ? 'opencode_server_auth_failed'
       : 'opencode_server_request_failed';
@@ -339,11 +342,17 @@ async function readOpenCodeServerHttpError(response: OpenCodeRuntimeFetchRespons
 }>): Promise<OpenCodeServerHttpError> {
   const body = normalizeString(await response.text().catch(() => ''));
   let missingMessage: OpenCodeServerHttpError['missingMessage'];
+  let missingSessionId: string | null = null;
   if (response.status === 404 && body) {
     try {
       const error = asRecord(JSON.parse(body) as unknown);
       const sessionId = readNonBlankOpaqueIdentifier(error?.sessionID);
       const messageId = readNonBlankOpaqueIdentifier(error?.messageID);
+      const message = asRecord(error?.data)?.message;
+      const missingSessionPrefix = 'Session not found: ';
+      if (error?.name === 'NotFoundError' && typeof message === 'string' && message.startsWith(missingSessionPrefix)) {
+        missingSessionId = readNonBlankOpaqueIdentifier(message.slice(missingSessionPrefix.length));
+      }
       if (error?._tag === 'MessageNotFoundError' && sessionId && messageId) {
         missingMessage = { sessionId, messageId };
       }
@@ -360,6 +369,7 @@ async function readOpenCodeServerHttpError(response: OpenCodeRuntimeFetchRespons
     statusText: response.statusText,
     responseBodyPreview: bodyPreview,
     ...(missingMessage ? { missingMessage } : {}),
+    ...(missingSessionId ? { missingSessionId } : {}),
     message: bodyPreview ? `${statusLine}\n${bodyPreview}` : statusLine,
   });
 }
