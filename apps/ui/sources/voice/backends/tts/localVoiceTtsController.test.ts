@@ -266,7 +266,6 @@ describe('localVoiceTtsController', () => {
                 ),
             );
         }
-        const presence = await renderScreen(React.createElement(Presence));
         const rowRenders = { target: 0, sibling: 0, foreignHome: 0 };
         function RowProbe(props: { row: keyof typeof rowRenders; serverId: string; routeMessageId: string }) {
             rowRenders[props.row] += 1;
@@ -297,10 +296,13 @@ describe('localVoiceTtsController', () => {
             }),
         }), createTestSessionTranscriptSource({ sessionId: 's1', serverId: account.homes.voice!.id }));
         // Enter through the web app's actual platform composition, not a manually mounted producer.
-        const appContent = platform === 'web'
-            ? React.createElement((await import('@/realtime/RealtimeProvider.web')).RealtimeProvider, null, messageContent)
-            : messageContent;
-        const messageActions = await renderScreen(React.createElement(InjectedAuthProvider, { credentials, children: appContent }));
+        const RealtimeProvider = platform === 'web'
+            ? (await import('@/realtime/RealtimeProvider.web')).RealtimeProvider
+            : React.Fragment;
+        const app = (routeContent: React.ReactElement) => React.createElement(InjectedAuthProvider, { credentials,
+            children: React.createElement(RealtimeProvider, null, React.createElement(Presence), routeContent),
+        });
+        const messageActions = await renderScreen(app(messageContent));
         const readAloudButton = () => messageActions.findAllByType(IconButton)
             .find(button => button.props.testID === 'transcript-message-readAloud:answer');
         // The rendered message control enters the real default executor; only speech/OS and network are substituted.
@@ -321,17 +323,22 @@ describe('localVoiceTtsController', () => {
             expect(rowRenders.target).toBeGreaterThan(initialRowRenders.target);
             expect(rowRenders.sibling).toBe(initialRowRenders.sibling);
             expect(rowRenders.foreignHome).toBe(initialRowRenders.foreignHome);
-            await vi.waitFor(() => expect(presence.getTextContent()).toContain(t('voicePresence.readAloud.speaking')));
-            expect(presence.findByTestId('public-reading-status')?.props.children).toBe(t('voicePresence.readAloud.speaking'));
-            expect(presence.findByType('PublicReadingPhase').props.phase).toBe('speaking');
-            await presence.pressByTestIdAsync('public-reading-transport-read-aloud-stop');
+            if (platform === 'web') {
+                await messageActions.update(app(React.createElement('SettingsRoute')));
+                expect(readAloudButton()).toBeUndefined();
+            }
+            await vi.waitFor(() => expect(messageActions.findByTestId('public-reading-status')?.props.children)
+                .toBe(t('voicePresence.readAloud.speaking')));
+            expect(messageActions.findByType('PublicReadingPhase').props.phase).toBe('speaking');
+            await messageActions.pressByTestIdAsync('public-reading-transport-read-aloud-stop');
             if (provider === 'device') expect(speechBoundary.expoSpeechStop).toHaveBeenCalledTimes(1);
             else if (platform === 'web') expect(browserAudio.pause).toHaveBeenCalledTimes(1);
             else expect(encodedAudio.stop).toHaveBeenCalledTimes(1);
             expect(localVoiceTtsController.readSay()).toBe('idle');
-            expect(presence.findByType('PublicReadingPhase').props.phase).toBe('idle');
+            expect(messageActions.findByType('PublicReadingPhase').props.phase).toBe('idle');
+            if (platform === 'web') await messageActions.update(app(messageContent));
             expect(messageActions.findAllHostsByTestId('transcript-read-aloud-highlight')).toHaveLength(0);
-            await presence.pressByTestIdAsync('voice-top-bar-transport-dismiss');
+            await messageActions.pressByTestIdAsync('voice-top-bar-transport-dismiss');
             expect(dismiss).toHaveBeenCalledTimes(1);
             expoSpeechSpeak.mockImplementation((_text, options) => { options.onStart?.(); options.onDone?.(); });
             browserAudio.play.mockImplementation(async () => { queueMicrotask(() => browserAudio.onended?.()); });
@@ -353,7 +360,6 @@ describe('localVoiceTtsController', () => {
         } finally {
             localVoiceTtsController.stopSay();
             await probes.unmount();
-            await presence.unmount();
             await messageActions.unmount();
         }
     });
