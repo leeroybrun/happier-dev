@@ -754,6 +754,34 @@ function beginEndpointDrivenStopAndSend(
   fireAndForget(operation, { tag: 'localVoiceEngine.endpointTurn' });
 }
 
+async function takeOverSharedWork(
+  admission: LocalVoiceCaptureAdmission,
+  captureAttempt: LocalVoiceCaptureAttempt,
+): Promise<boolean> {
+  const scope = storage.getState().profileScope;
+  if (!scope || captureAttempt.controlSessionId !== VOICE_AGENT_GLOBAL_SESSION_ID) return false;
+  const { captureVisualTools } = await import('@/voice/visual/voiceVisualTurn');
+  const held = await captureVisualTools(scope);
+  if (!held || (held.computer ?? held.browser)?.access !== 'use'
+    || !isCaptureInputEnabled(admission, captureAttempt) || isPrivateEntryOpen()) return false;
+  fireAndForget(held.feature.controlSharedWork('take_over'), { tag: 'localVoiceEngine.takeOverSharedWork' });
+  return true;
+}
+
+async function discardAndRestartEndpointCapture(
+  admission: LocalVoiceCaptureAdmission,
+  captureAttempt: LocalVoiceCaptureAttempt,
+  provider: EndpointDrivenCaptureProvider,
+): Promise<void> {
+  // Capture owns one utterance per endpoint. Discard these words without moving the pending turn.
+  await localVoiceCaptureOwner.stopEndpointDrivenCapture({
+    adaptiveConfig: resolveAdaptiveInterruptionConfig(), provider, sessionId: captureAttempt.controlSessionId,
+  });
+  if (!isCaptureInputEnabled(admission, captureAttempt)
+    || voiceConversationRuntimeMachine.getSnapshot().error) return;
+  await startCaptureForAdmission(admission, captureAttempt, admission.captureAbortController.signal);
+}
+
 function handleRuntimeOwnedEndpointSignal(signal: TurnEndpointSignal): boolean {
   const current = getCurrentLocalRuntimeCompatState();
   const admission = readCaptureAdmission(signal.sessionId);
@@ -778,9 +806,11 @@ function handleRuntimeOwnedEndpointSignal(signal: TurnEndpointSignal): boolean {
           confidence: signal.confidence,
           speakingElapsedMs: resolveBargeInSpeakingElapsedMs(signal.detectedAt),
           bargeInEnabled: isVoiceBargeInEnabled(settings),
+          onTakeOver: () => !captureAttempt.toComposer && !activeNativePermissionInput?.canAccept()
+            ? takeOverSharedWork(admission, captureAttempt) : Promise.resolve(false),
         });
         if (!isCaptureInputEnabled(admission, captureAttempt)) return;
-        if (playbackInput !== 'ignored') {
+        if (playbackInput === 'submit' || playbackInput === 'stop_only') {
           // Playback settles the preceding send. Keep the recognizer which
           // produced this utterance; manual input remains buffered for Send.
           await precedingTurn?.catch(() => {});
@@ -789,18 +819,22 @@ function handleRuntimeOwnedEndpointSignal(signal: TurnEndpointSignal): boolean {
             beginEndpointDrivenStopAndSend(admission, captureAttempt, provider, playbackInput);
           }
         } else {
-          // Endpoint controllers consume one utterance. Discard a suppressed
-          // echo/backchannel and rearm the same admitted producer for the next.
-          await localVoiceCaptureOwner.stopEndpointDrivenCapture({
-            adaptiveConfig: resolveAdaptiveInterruptionConfig(), provider, sessionId: signal.sessionId,
-          });
-          if (!isCaptureInputEnabled(admission, captureAttempt)
-            || voiceConversationRuntimeMachine.getSnapshot().error) return;
-          await startCaptureForAdmission(admission, captureAttempt, admission.captureAbortController.signal);
+          await discardAndRestartEndpointCapture(admission, captureAttempt, provider);
         }
       })(),
       { tag: 'localVoiceEngine.bargeIn.handleUserSpeechDuringPlayback' },
     );
+    return true;
+  }
+
+  if (current.status === 'sending' && current.sessionId === signal.sessionId
+    && isEndpointDrivenCaptureProvider(provider) && !captureAttempt.toComposer && !activeNativePermissionInput?.canAccept()
+    && resolveDirectedVoicePlaybackControl(signal.transcript ?? '') === 'take_over') {
+    fireAndForget((async () => {
+      if (await takeOverSharedWork(admission, captureAttempt)) {
+        await discardAndRestartEndpointCapture(admission, captureAttempt, provider);
+      }
+    })(), { tag: 'localVoiceEngine.endpointTakeOver' });
     return true;
   }
 
@@ -1318,6 +1352,13 @@ async function stopAndSendRecordedTurn(
       return;
     }
     if (await deliverTranscriptToComposer(admission, captureAttempt, text)) return;
+    if (resolveDirectedVoicePlaybackControl(text) === 'take_over' && await takeOverSharedWork(admission, captureAttempt)) {
+      if (isCaptureInputEnabled(admission, captureAttempt)) {
+        transitionVoiceRuntimeToIdle({ controlSessionId: sessionId });
+        await resumeNativeVoiceListening(admission, captureAttempt);
+      }
+      return;
+    }
     const currentUiContext = admission.currentUiContext;
     await runVoiceTurnWithSendFailureHandling(sessionId, (signal) =>
       dispatch({
@@ -1404,7 +1445,8 @@ async function stopSttAndSend(
   const control = playbackInput === undefined
     ? resolveDirectedVoicePlaybackControl(endpointDecision.transcript)
     : null;
-  if (playbackInput === 'stop_only' || control === 'stop' || control === 'stop_speaking') {
+  if (playbackInput === 'stop_only' || control === 'stop' || control === 'stop_speaking'
+    || (control === 'take_over' && await takeOverSharedWork(admission, captureAttempt))) {
     if (!await maybeRearmHandsFreeCapture(admission, endpointDecision.followUp)
       && isCaptureAttemptCurrent(admission, captureAttempt)) {
       transitionVoiceRuntimeToIdle({ controlSessionId: sessionId });

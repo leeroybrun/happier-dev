@@ -138,6 +138,7 @@ function setValueExpression(selector: string | ParsedLocator, value: string): st
   return `(() => {
     const el = ${synthesizeLocatorElementExpression(parseLocator(selector))};
     if (!el) return false;
+    if (el.value === ${safeValue}) return true;
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const desc = Object.getOwnPropertyDescriptor(proto, 'value');
     if (desc && desc.set) { desc.set.call(el, ${safeValue}); } else { el.value = ${safeValue}; }
@@ -152,6 +153,7 @@ function selectOptionExpression(selector: string | ParsedLocator, value: string)
   return `(() => {
     const el = ${synthesizeLocatorElementExpression(parseLocator(selector))};
     if (!el || !(el instanceof HTMLSelectElement)) return false;
+    if (!el.multiple && el.value === ${safeValue}) return true;
     el.value = ${safeValue};
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));

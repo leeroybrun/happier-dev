@@ -149,6 +149,38 @@ async function inputSettlementBoundary(
   return { state, effects, cdpMethods, dialogResponses, service, routes, execute, readGeneration, dispose() { service.dispose(); adapter.dispose(); transport.dispose(); } };
 }
 
+it.each([['setValue', 'input'], ['select', 'select']] as const)(
+  'applies %s to a changed field and leaves an already-correct field quiet',
+  async (action, tagName) => {
+    class Field extends EventTarget {
+      value = 'before';
+      getBoundingClientRect() { return { left: 0, top: 0, width: 30, height: 20 }; }
+      getClientRects() { return [this.getBoundingClientRect()]; }
+      getAttribute() { return null; }
+    }
+    const field = new Field();
+    const events: string[] = [];
+    for (const event of ['input', 'change']) {
+      field.addEventListener(event, () => events.push(`${event}:${field.value}`));
+    }
+    const boundary = await inputSettlementBoundary(expression => runInNewContext(expression, {
+      document: { querySelectorAll: (selector: string) => selector === tagName ? [field] : [] },
+      HTMLInputElement: Field, HTMLSelectElement: Field, HTMLTextAreaElement: class {}, Event,
+    }));
+    try {
+      await expect(boundary.execute('snapshot')).resolves.toMatchObject({ status: 'succeeded' });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(boundary.execute(action, { selector: tagName, value: 'after' }))
+          .resolves.toMatchObject({ status: 'succeeded' });
+      }
+      expect(field.value).toBe('after');
+      expect(events).toEqual(['input:after', 'change:after']);
+    } finally {
+      boundary.dispose();
+    }
+  },
+);
+
 it('activates only the unique submit control on the reviewed Browser generation and with the reviewed field', async () => {
   const form = {};
   const delivered: string[] = [];

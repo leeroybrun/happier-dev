@@ -1661,6 +1661,91 @@ describe('local voice engine agent behavior', () => {
         }
     });
 
+    it('gives the person the shared Browser while a local Voice turn and Browser input are pending', async () => {
+        const { createLocalConversationVoiceAdapter } = await import('@/voice/adapters/localConversation/localConversationAdapter');
+        const { registerVoiceAdapters, resetVoiceAdapterRegistryForTests } = await import('@/voice/session/voiceAdapterRegistry');
+        const { createVoiceSessionLifecycleController } = await import('@/voice/session/voiceSessionLifecycleController');
+        const { getRegisteredVoiceVisualFeature, getVoiceSessionAttemptId, setVoiceSessionSnapshot } = await import('@/voice/session/voiceSessionStore');
+        const storage = await getStorage();
+        const { profileScope: scope, settings } = storage.getState();
+        if (!scope) throw new Error('Expected the signed-in Voice Account');
+        const voice = settings.voice;
+        const local = readLocalConversationVoiceSettings(voice);
+        storage.__setState({ settings: { ...settings, voice: {
+            ...voice, providerId: 'local_conversation', welcome: { ...voice.welcome, enabled: false },
+            providers: { ...voice.providers, local_conversation: { schemaVersion: 1, config: {
+                ...local, conversationMode: 'agent', stt: { ...local.stt, provider: 'device' },
+                handsFree: { ...local.handsFree, enabled: true, endpointing: { silenceMs: 0, minSpeechMs: 0 } },
+                tts: { ...local.tts, autoSpeakReplies: true, bargeInEnabled: true },
+                streaming: { ...local.streaming, enabled: true },
+            } } },
+        } } });
+        speechRecStart.mockImplementation(() => { emitSpeechRecEvent('start'); emitSpeechRecEvent('audiostart'); });
+        speechRecStop.mockImplementation(() => emitSpeechRecEvent('end'));
+
+        const adapter = createLocalConversationVoiceAdapter();
+        registerVoiceAdapters([adapter]);
+        const lifecycle = createVoiceSessionLifecycleController();
+        lifecycle.setConfiguredProviderId(adapter.id);
+        const unsubscribe = lifecycle.subscribe(() => setVoiceSessionSnapshot(
+            lifecycle.getSnapshot(), null, { accountScope: scope, conversationScope: null }));
+        const control = VOICE_AGENT_GLOBAL_SESSION_ID;
+        const mounted = new AbortController();
+        const modelReply = createDeferred<ReturnType<typeof createTurnReadReply>>();
+        const browserReply = createDeferred<{ ok: false; errorCode: 'human_interrupted'; error: 'human_interrupted' }>();
+        const reachedModel = createDeferred<void>();
+        const reachedBrowser = createDeferred<void>();
+        let browserInput: Promise<unknown> | undefined;
+        try {
+            await lifecycle.toggle(null);
+            const feature = await getRegisteredVoiceVisualFeature();
+            if (!feature?.available) throw new Error('Expected the installed visual feature');
+            const view = { key: 'tab', title: 'Draft', url: null, browserSessionId: 'browser', viewId: 'draft', navigationGeneration: 1 };
+            const picker = feature.mountVoiceBrowserPicker({
+                accountLifetime: { scope, isCurrent: () => true, onRetire: () => ({ dispose() {} }) },
+                machineId: 'machine', processingDestination: 'Local conversation',
+                listViews: () => [view], readView: () => view,
+            }, mounted.signal);
+            expect(picker?.disclose({ key: view.key, access: 'use' })?.share()).toBe(true);
+            const selection = feature.readVoiceVisualSelection(getVoiceSessionAttemptId()!);
+            if (!selection) throw new Error('Expected the shared Browser');
+            const holds: Array<'paused' | 'taken' | null> = [];
+            const unsubscribeWork = feature.browserWork.subscribe(() => holds.push(feature.browserWork.read()?.hold ?? null));
+            try {
+                startTurnRpc.mockResolvedValueOnce({ streamId: 'stream-1' });
+                readTurnRpc.mockImplementationOnce(() => {
+                    reachedModel.resolve();
+                    return modelReply.promise;
+                });
+                emitSpeechRecEvent('result', { isFinal: true, results: [{ transcript: 'Fill in the date field', confidence: 0.9 }] });
+                await reachedModel.promise;
+                await vi.waitFor(() => expect(speechRecStart.mock.calls.length).toBeGreaterThan(1));
+
+                const execute = feature.bindMountedBrowserTools(selection, async () => {
+                    reachedBrowser.resolve();
+                    return browserReply.promise;
+                });
+                browserInput = execute('browser.automation.setValue', { payload: { locator: '#date', value: 'Monday' }, timeoutMs: 1000 }, 'edit');
+                await reachedBrowser.promise;
+                expect(feature.browserWork.read()?.steps[0]?.status).toBe('running');
+                emitSpeechRecEvent('result', { isFinal: true, results: [{ transcript: 'Take control', confidence: 0.9 }] });
+
+                await vi.waitFor(() => expect(holds).toContain('paused'));
+                expect(startTurnRpc).toHaveBeenCalledOnce();
+            } finally {
+                unsubscribeWork();
+            }
+        } finally {
+            modelReply.resolve(createTurnReadReply({ assistantText: '' }));
+            browserReply.resolve({ ok: false, errorCode: 'human_interrupted', error: 'human_interrupted' });
+            await browserInput;
+            mounted.abort();
+            await lifecycle.stop(control);
+            unsubscribe();
+            resetVoiceAdapterRegistryForTests();
+        }
+    });
+
     it.each([{ stops: false }, { stops: true }])('goes on after an approved request only while the person has not stopped the work: $stops', async ({ stops }) => {
         const [{ createLocalConversationVoiceAdapter }, { registerVoiceAdapters, resetVoiceAdapterRegistryForTests },
             { getRegisteredVoiceVisualFeature, resetVoiceSessionStoreForTests, setVoiceSessionSnapshot }] = await Promise.all([

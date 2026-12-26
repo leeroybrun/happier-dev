@@ -62,6 +62,8 @@ export type VoiceBargeInSignal = Readonly<{
     confidence?: number | null;
     /** Defaults to enabled; pass false to short-circuit (settings-driven). */
     bargeInEnabled?: boolean;
+    /** A directed command for the shared controls, after rejecting playback echo. */
+    onTakeOver?: () => Promise<boolean>;
 }>;
 
 export type VoiceBargeInController = Readonly<{
@@ -82,7 +84,7 @@ export type VoiceBargeInController = Readonly<{
      * barge-in, abort playback + interrupt + rearm. Returns once any rearm has
      * settled so callers can sequence follow-up work.
      */
-    handleUserSpeechDuringPlayback: (signal: VoiceBargeInSignal) => Promise<'ignored' | 'stop_only' | 'submit'>;
+    handleUserSpeechDuringPlayback: (signal: VoiceBargeInSignal) => Promise<'ignored' | 'taken_over' | 'stop_only' | 'submit'>;
 }>;
 
 type VoiceBargeInControllerDeps = Readonly<{
@@ -207,6 +209,10 @@ export function createVoiceBargeInController(deps: VoiceBargeInControllerDeps): 
             }
 
             const control = resolveDirectedVoicePlaybackControl(signal.transcript ?? '');
+            if (control === 'take_over' && await signal.onTakeOver?.()) {
+                clearCandidate('false_alarm', sessionId);
+                return 'taken_over';
+            }
             const stopOnly = control === 'stop' || control === 'stop_speaking';
             // Directed stops bypass the protected head after echo rejection.
             // Ordinary speech still uses the protected head and backchannel rules.

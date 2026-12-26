@@ -152,32 +152,50 @@ type RegisteredVoiceVisualFeature = Omit<VoiceVisualFeatureModule,
         Promise<VoiceVisualGuidancePresentationResult>;
 }>;
 
+function readSharedBrowserDraft(selection: VoiceVisualSelection) {
+    return readRegisteredBrowserContextAnnotationAdapter({ ...selection.target, scope: selection.accountScope })
+        ?.readFrozenDraft?.();
+}
+
 function readSharedBrowserObservation(
-    selection: VoiceVisualSelection, label: string, hasConcealedBrowserDraft: (selection: VoiceVisualSelection) => boolean,
-): VoiceVisualMediaSource {
+    selection: VoiceVisualSelection, label: string, snapshot: boolean,
+    hasConcealedBrowserDraft: (selection: VoiceVisualSelection) => boolean,
+): VoiceVisualMediaSource | null {
     const { accountScope, machineId, signal: shareSignal } = selection;
     const privateEntry = readPrivateEntryMediaSignal();
+    const draft = readSharedBrowserDraft(selection);
+    const marked = draft?.document.marks.length ? draft : null;
+    if (!marked && !snapshot) return null;
     let isCapturedPageCurrent: (() => boolean) | undefined;
     const isCurrent = () => !privateEntry.aborted && !shareSignal.aborted && !hasConcealedBrowserDraft(selection)
-        && (isCapturedPageCurrent?.() ?? true);
+        && (isCapturedPageCurrent?.() ?? true)
+        && (readSharedBrowserDraft(selection)?.document ?? null) === (draft?.document ?? null);
     return {
         label,
         signal: shareSignal,
         isCurrent,
         async readImage(signal) {
-            const [{ readSharedBrowserView }, { createManagedChromiumBrowserAnnotationCaptureProvider }, { storage }] =
-                await Promise.all([
-                    import('./sharedBrowserView'),
-                    import('@/sync/domains/browser/context/managedChromiumAnnotationProvider'),
-                    import('@/sync/domains/state/storage'),
-                ]);
+            const { readSharedBrowserView } = await import('./sharedBrowserView');
             const { browserSessionId, viewId } = selection.target;
             const readView = () => readSharedBrowserView(selection);
             const view = readView();
             if (signal.aborted || !isCurrent() || !view) return null;
             // The page this shared tab shows now, and still shows when the picture is ready.
-            const target = { browserSessionId, viewId, navigationGeneration: view.navigationGeneration };
+            const target = { browserSessionId, viewId, navigationGeneration: marked?.navigationGeneration ?? view.navigationGeneration };
             isCapturedPageCurrent ??= () => readView()?.navigationGeneration === target.navigationGeneration;
+            if (marked) {
+                if (!isCurrent()) return null;
+                const { flattenAnnotatedImage } = await import('@/components/ui/media/annotation/flattenImage');
+                const result = await flattenAnnotatedImage(marked.source, marked.document);
+                if (!result.ok || signal.aborted || !isCurrent()) return null;
+                const picture = await prepareVoicePicture({ kind: 'image', mimeType: 'image/png', bytes: result.png });
+                return signal.aborted || !isCurrent() ? null : picture;
+            }
+            const [{ createManagedChromiumBrowserAnnotationCaptureProvider }, { storage }] = await Promise.all([
+                import('@/sync/domains/browser/context/managedChromiumAnnotationProvider'),
+                import('@/sync/domains/state/storage'),
+            ]);
+            if (signal.aborted || !isCurrent()) return null;
             const { serverId } = accountScope;
             const state = storage.getState();
             const machine = state.machineRecordsByServerId?.[serverId]?.[machineId]
@@ -335,8 +353,7 @@ export async function registerVoiceVisualFeature(
     let regionReports = {};
     let browserReports = {};
     const hasConcealedBrowserDraft = (selection: VoiceVisualSelection) => {
-        const draft = readRegisteredBrowserContextAnnotationAdapter({ ...selection.target, scope: selection.accountScope })
-            ?.readFrozenDraft?.();
+        const draft = readSharedBrowserDraft(selection);
         return !!draft && !!feature.readComputerPictureConcealment(draft.document);
     };
     const registered = feature.createVoiceVisualFeature({
@@ -669,7 +686,7 @@ export async function registerVoiceVisualFeature(
             if (!scope) return null;
             const { observationMode } = readVoiceVisualPreferences(scope);
             const snapshot = observationMode === 'turn_snapshot' || observationMode === 'auto';
-            if (!computer) return browser && snapshot ? readSharedBrowserObservation(browser, label, hasConcealedBrowserDraft) : null;
+            if (!computer) return browser ? readSharedBrowserObservation(browser, label, snapshot, hasConcealedBrowserDraft) : null;
             return mounted.readHeldComputerObservation(label, snapshot ? async (selection, signal) => {
                 const result = await registered.executeComputerAction('computer.capture', {}, scope,
                     (input, { account, machineId, signal: captureSignal }) => executeSharedComputerAction('computer.capture', input, {

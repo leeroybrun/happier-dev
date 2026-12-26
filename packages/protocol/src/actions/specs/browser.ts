@@ -329,13 +329,16 @@ export const BROWSER_RUNTIME_ACTION_TITLES: Readonly<Partial<Record<RuntimeActio
   ...browserRecording.titles,
 });
 
+const BROWSER_POINTED_TARGET_GUIDANCE = 'When the person says "this" or "that", use the control they showed you. If what they showed does not identify a control, ask which one they mean before acting.';
+
 /** How an agent calls these Actions; people read only the descriptions above in Settings and forms. */
 export const BROWSER_RUNTIME_ACTION_AGENT_GUIDANCE: Readonly<Partial<Record<RuntimeActionIdV1, string>>> = Object.freeze({
   'browser.view.open': 'Set browserSessionId to this Session’s own ID and make up a new viewId for each page. Follow the person’s browser choice. Otherwise, when the task needs an existing sign-in, choose Your Chrome tab group with engineOverride="userBrowser". For other tasks choose Managed browser with engineOverride="managed". Say which browser you chose in the Session transcript. If the selected browser is unavailable, report the reason.',
   'browser.context.attachToComposer': 'source="activePage" captures and attaches the exact mounted page, qualified by browserSessionId, viewId and navigationGeneration.',
   'browser.automation.semanticSnapshot': 'Read the page before acting on it. Each entry in elements has a role, the name a person reads, and a selector. Address it in payload.locator by role and name, as in role=textbox[name="To"], or by its selector when it has no name of its own. Read again after the page changes.',
   'browser.automation.setValue': 'Fill one field per call: payload is {locator, value}. For a list to choose from, use browser.automation.select.',
-  'browser.automation.click': 'To send a form, fill its fields first, then put the send button and one filled field in payload.reviewedClick. For any other button or link, use browser.automation.tap.',
+  'browser.automation.click': `To send a form, fill its fields first, then put the send button and one filled field in payload.reviewedClick. For any other button or link, use browser.automation.tap. ${BROWSER_POINTED_TARGET_GUIDANCE}`,
+  'browser.automation.tap': BROWSER_POINTED_TARGET_GUIDANCE,
 });
 
 export const BROWSER_RUNTIME_ACTION_DESCRIPTIONS: Readonly<Partial<Record<RuntimeActionIdV1, string>>> = Object.freeze({

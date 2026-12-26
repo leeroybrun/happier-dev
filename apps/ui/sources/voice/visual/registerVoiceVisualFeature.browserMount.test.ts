@@ -67,6 +67,35 @@ async function mountBrowserControl(selection: Awaited<ReturnType<typeof mountedB
     };
 }
 
+async function mountBrowserDraft(
+    selection: Awaited<ReturnType<typeof mountedBrowser>>['selection'],
+    readView: Awaited<ReturnType<typeof mountBrowserControl>>['readView'],
+) {
+    const { browserSessionId, viewId, navigationGeneration } = selection.target;
+    const { createBrowserContextAnnotationAdapter } = await import('@/sync/domains/browser/context/annotationAdapter');
+    const { registerBrowserContextAnnotationAdapter } = await import('@/sync/domains/browser/context/runtimeAnnotationRegistry');
+    const { startBrowserAnnotationDraft } = await import('@/sync/domains/browser/context/annotationDraft');
+    const { createBrowserContextState } = await import('@/sync/domains/browser/context/state');
+    const captured = BrowserContextItemV1Schema.parse({ v: 1, kind: 'browserScreenshot', contextId: 'screenshot',
+        sourceViewId: viewId, sourceAdapterKind: 'chromiumSidecar', fidelity: 'cdp', navigationGeneration,
+        lifecycleState: 'available', redactionLevel: 'none', capturedAtMs: 3,
+        media: { mediaId: 'image', mediaKind: 'image', width: 1, height: 1, sizeBytes: 1 }, viewport: { width: 1, height: 1 },
+    });
+    if (captured.kind !== 'browserScreenshot') throw new Error('Expected screenshot fixture');
+    let context = startBrowserAnnotationDraft(createBrowserContextState(), { browserSessionId, viewId, navigationGeneration,
+        source: { uri: 'data:image/png;base64,CQ==', width: 1, height: 1, scale: 1 }, capture: captured.media, nowMs: 3,
+    });
+    const adapter = createBrowserContextAnnotationAdapter({
+        resolveBinding: () => ({ state: context, view: readView(), browserContextEnabled: true,
+            contextCapabilities: { enabled: true, available: true, supportedContextKinds: ['browserAnnotation'],
+                supportedAdapterKinds: ['chromiumSidecar'], screenshot: { supported: true, requiresAttachmentUploads: true },
+                text: { maxSelectionChars: 20, maxSummaryChars: 20 }, disabledReasons: [], policyDeniedReasons: [] } }),
+        onStateChange: next => { context = next; },
+    });
+    const stopAnnotation = registerBrowserContextAnnotationAdapter({ browserSessionId, viewId, scope, adapter });
+    return { adapter, stopAnnotation };
+}
+
 describe.runIf(existsSync(new URL('../../../../../packages/voice-visual', import.meta.url)))('mounted Browser Voice', () => {
     it('retires a prepared picture when the same shared tab changes page', async () => {
         const { feature, selection, attempt } = await mountedBrowser('see');
@@ -111,31 +140,51 @@ describe.runIf(existsSync(new URL('../../../../../packages/voice-visual', import
         }
     });
 
+    it('sends the open Browser drawing with a spoken turn and retires it when the drawing changes', async () => {
+        const { feature, selection, attempt } = await mountedBrowser('see');
+        const { stopControl, readView } = await mountBrowserControl(selection);
+        const { adapter, stopAnnotation } = await mountBrowserDraft(selection, readView);
+        const pngWithMark = Uint8Array.of(1, 2, 3);
+        const stroke = vi.fn();
+        vi.stubGlobal('Path2D', class {});
+        vi.stubGlobal('Image', class {
+            onload?: () => void;
+            set src(_uri: string) { this.onload?.(); }
+        });
+        vi.stubGlobal('OffscreenCanvas', class {
+            getContext() {
+                return { drawImage() {}, translate() {}, save() {}, restore() {}, stroke };
+            }
+            async convertToBlob() {
+                return new Blob([stroke.mock.calls.length ? pngWithMark : Uint8Array.of(9)], { type: 'image/png' });
+            }
+        });
+        try {
+            await adapter.applyOperations?.({ operations: [{ kind: 'mark.add', mark: {
+                id: 'target', kind: 'ellipse', rect: { x: 0, y: 0, width: 1, height: 1 }, color: 'blue', size: 'm',
+            } }] });
+            const observation = await feature.prepareSharedSpokenTurn('press-this', 'Happier Voice', attempt.signal);
+            expect(observation).toMatchObject({
+                status: 'sent', result: { images: [{ kind: 'image', mimeType: 'image/png', bytes: pngWithMark }] },
+            });
+            if (observation?.status !== 'sent') throw new Error('Expected the marked Browser picture');
+            expect(machineRpc).not.toHaveBeenCalled();
+            expect(observation.result.source.isCurrent?.()).toBe(true);
+            await adapter.applyOperations?.({ reset: true });
+            expect(observation.result.source.isCurrent?.()).toBe(false);
+        } finally {
+            vi.unstubAllGlobals();
+            stopAnnotation();
+            stopControl();
+            attempt.abort();
+            machineRpc.mockReset();
+        }
+    });
+
     it('never requests fresh Browser pixels while the shared view has a concealed draft', async () => {
         const { feature, selection, attempt } = await mountedBrowser('see');
-        const { browserSessionId, viewId, navigationGeneration } = selection.target;
-        const { createBrowserContextAnnotationAdapter } = await import('@/sync/domains/browser/context/annotationAdapter');
-        const { registerBrowserContextAnnotationAdapter } = await import('@/sync/domains/browser/context/runtimeAnnotationRegistry');
-        const { startBrowserAnnotationDraft } = await import('@/sync/domains/browser/context/annotationDraft');
-        const { createBrowserContextState } = await import('@/sync/domains/browser/context/state');
         const { stopControl, readView } = await mountBrowserControl(selection);
-        const captured = BrowserContextItemV1Schema.parse({ v: 1, kind: 'browserScreenshot', contextId: 'screenshot',
-            sourceViewId: viewId, sourceAdapterKind: 'chromiumSidecar', fidelity: 'cdp', navigationGeneration,
-            lifecycleState: 'available', redactionLevel: 'none', capturedAtMs: 3,
-            media: { mediaId: 'image', mediaKind: 'image', width: 1, height: 1, sizeBytes: 1 }, viewport: { width: 1, height: 1 },
-        });
-        if (captured.kind !== 'browserScreenshot') throw new Error('Expected screenshot fixture');
-        let context = startBrowserAnnotationDraft(createBrowserContextState(), { browserSessionId, viewId, navigationGeneration,
-            source: { uri: 'data:image/png;base64,CQ==', width: 1, height: 1, scale: 1 }, capture: captured.media, nowMs: 3,
-        });
-        const adapter = createBrowserContextAnnotationAdapter({
-            resolveBinding: () => ({ state: context, view: readView(), browserContextEnabled: true,
-                contextCapabilities: { enabled: true, available: true, supportedContextKinds: ['browserAnnotation'],
-                    supportedAdapterKinds: ['chromiumSidecar'], screenshot: { supported: true, requiresAttachmentUploads: true },
-                    text: { maxSelectionChars: 20, maxSummaryChars: 20 }, disabledReasons: [], policyDeniedReasons: [] } }),
-            onStateChange: next => { context = next; },
-        });
-        const stopAnnotation = registerBrowserContextAnnotationAdapter({ browserSessionId, viewId, scope, adapter });
+        const { adapter, stopAnnotation } = await mountBrowserDraft(selection, readView);
         machineRpc.mockResolvedValue(machineRefusal);
         try {
             const source = feature.readSharedObservation('Browser');

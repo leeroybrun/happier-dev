@@ -38,7 +38,11 @@ export type BrowserAnnotationAdapterResult =
  */
 export type BrowserContextAnnotationAdapter = Readonly<{
     dispatch(request: BrowserAnnotationAdapterRequest, target?: BrowserAnnotationDispatchTarget): Promise<BrowserAnnotationAdapterResult> | BrowserAnnotationAdapterResult;
-    readFrozenDraft?: () => Readonly<{ source: ImageAnnotationSource; document: ImageMarksDocumentV1 }> | null;
+    readFrozenDraft?: () => Readonly<{
+        source: ImageAnnotationSource;
+        document: ImageMarksDocumentV1;
+        navigationGeneration: number;
+    }> | null;
     applyOperations?: (input: Readonly<{ operations?: readonly ImageMarksOperationV1[]; reset?: boolean }>) => Promise<boolean>;
     captureSelectedElement?: (pickerResult: BrowserDiagnosticsElementPickerResultV1) => Extract<BrowserAnnotationAdapterResult, { status: 'captured' | 'unavailable' }> | Promise<Extract<BrowserAnnotationAdapterResult, { status: 'captured' | 'unavailable' }>>;
 }>;

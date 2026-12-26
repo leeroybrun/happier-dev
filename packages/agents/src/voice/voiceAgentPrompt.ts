@@ -137,6 +137,7 @@ function buildVoiceAgentBaseText(params?: Readonly<{
     brevityRule.trimEnd(),
     `- ${VOICE_AGENT_DIRECT_IDENTITY_RULE}`,
     ...VOICE_AGENT_SPOKEN_RESULT_RULES.map(rule => `- ${rule}`),
+    '- If the person asks another question before you answer an earlier one, answer both in your next reply. Use tool results you already have. Drop an earlier question only if the person withdraws or replaces it.',
     '- For codebase questions or actions, use tools first before answering when inspection is needed.',
     '- Ask one clarifying question if the user request is ambiguous.',
     ...(hasTool('sendSessionMessage')

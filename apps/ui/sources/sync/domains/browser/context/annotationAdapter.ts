@@ -96,7 +96,7 @@ export function createBrowserContextAnnotationAdapter(input: Readonly<{
         readFrozenDraft() {
             const binding = input.resolveBinding();
             const draft = binding.view ? readFrozenBrowserAnnotationDraft(binding.state, binding.view.viewId) : null;
-            return draft ? { source: draft.source, document: draft.document } : null;
+            return draft ? { source: draft.source, document: draft.document, navigationGeneration: draft.navigationGeneration } : null;
         },
         async applyOperations(request) {
             const binding = input.resolveBinding();
