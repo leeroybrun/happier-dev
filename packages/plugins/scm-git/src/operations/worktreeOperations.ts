@@ -238,7 +238,7 @@ export async function gitWorktreeRemove(input: {
         const refuseUnacceptedChanges = async (): Promise<ScmWorktreeRemoveResponse | null> => {
             if (!checksChanges) return null;
             const status = await runScmCommand({ bin: 'git', cwd: path, env: buildScmNonInteractiveEnv(),
-                args: ['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=normal', '--ignore-submodules=none'] });
+                args: ['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none'] });
             if (!status.success) return { success: false, stderr: status.stderr, errorCode: mapGitErrorCode(status.stderr),
                 error: status.stderr || 'Failed to read the uncommitted changes of the worktree' };
             const uncommittedChangeCount = status.stdout.split('\0').length - 1;

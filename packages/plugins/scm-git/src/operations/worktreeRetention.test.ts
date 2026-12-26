@@ -266,7 +266,7 @@ describe('worktree retention through the Git backend', () => {
     });
     it('keeps a worktree with uncommitted files until their loss is accepted, also when more appear meanwhile', async () => {
         const f = await fixture();
-        await writeFile(join(f.path, 'file'), 'changed'); await writeFile(join(f.path, 'new file'), 'untracked');
+        await writeFile(join(f.path, 'file'), 'changed'); await mkdir(join(f.path, 'new folder')); await writeFile(join(f.path, 'new folder', 'new file'), 'untracked');
         let prepared = 0;
         const remove = (accepted?: number | 'all', beforeFilesystemMutation = async () => { prepared += 1; }) => f.backend.worktreeRemove({
             context: { ...f.context, beforeFilesystemMutation }, request: { worktreePath: f.path, confirmed: true,
@@ -276,11 +276,11 @@ describe('worktree retention through the Git backend', () => {
                 expect(await remove(accepted)).toMatchObject({ success: false, errorCode: 'CONFLICTING_WORKTREE', uncommittedChangeCount: 2 });
             }
             expect(prepared).toBe(0);
-            expect(await remove(2, async () => { await writeFile(join(f.path, 'late'), 'saved during cleanup'); }))
+            expect(await remove(2, async () => { await writeFile(join(f.path, 'new folder', 'late'), 'saved during cleanup'); }))
                 .toMatchObject({ success: false, errorCode: 'CONFLICTING_WORKTREE', uncommittedChangeCount: 3 });
             expect(await readFile(join(f.path, 'file'), 'utf8')).toBe('changed');
-            expect(await readFile(join(f.path, 'new file'), 'utf8')).toBe('untracked');
-            expect(await readFile(join(f.path, 'late'), 'utf8')).toBe('saved during cleanup');
+            expect(await readFile(join(f.path, 'new folder', 'new file'), 'utf8')).toBe('untracked');
+            expect(await readFile(join(f.path, 'new folder', 'late'), 'utf8')).toBe('saved during cleanup');
             expect(await remove(3)).toMatchObject({ success: true });
             await expect(lstat(f.path)).rejects.toMatchObject({ code: 'ENOENT' });
             expect(git(f.root, 'show-ref', '--verify', 'refs/heads/feature')).toContain('refs/heads/feature');
