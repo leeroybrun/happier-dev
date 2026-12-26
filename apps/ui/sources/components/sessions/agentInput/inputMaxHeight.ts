@@ -12,7 +12,7 @@ export function computeAvailableHeight(screenHeight: number, keyboardHeight: num
 
 export type AgentInputPanelMaxHeightMode = 'native-floating' | 'host-constrained';
 
-export function resolveAgentInputHostPanelMaxHeight(params: {
+export function resolveAgentInputHostPanelHeights(params: {
     platform: string;
     maxPanelHeight?: number | null;
     /** The host's own cap for the card alone: what stands outside the card doesn't count against it. */
@@ -24,18 +24,26 @@ export function resolveAgentInputHostPanelMaxHeight(params: {
      * page above (an expanded Session composer under the page tabs, 2026-11-10).
      */
     outsidePanelHeight?: number | null;
-}): number | undefined {
+    /** A field line and essential card chrome that take priority over the optional status area. */
+    minimumCardHeight?: number;
+}): { cardMaxHeight?: number; outsidePanelMaxHeight?: number } {
     if (typeof params.maxPanelHeight !== 'number' || !Number.isFinite(params.maxPanelHeight)) {
-        return undefined;
+        return {};
     }
     if (params.platform === 'web' && params.mode !== 'host-constrained') {
-        return undefined;
+        return {};
     }
+    const outsidePanelMaxHeight = params.minimumCardHeight === undefined
+        ? undefined
+        : Math.max(0, params.maxPanelHeight - params.minimumCardHeight);
     const outside = typeof params.outsidePanelHeight === 'number' && Number.isFinite(params.outsidePanelHeight)
         ? Math.max(0, params.outsidePanelHeight)
         : 0;
-    const room = Math.max(0, params.maxPanelHeight - outside);
-    return typeof params.maxCardHeight === 'number' ? Math.min(room, params.maxCardHeight) : room;
+    const room = Math.max(0, params.maxPanelHeight - Math.min(outside, outsidePanelMaxHeight ?? outside));
+    return {
+        outsidePanelMaxHeight,
+        cardMaxHeight: typeof params.maxCardHeight === 'number' ? Math.min(room, params.maxCardHeight) : room,
+    };
 }
 
 export function computeMeasuredPanelInputMaxHeight(params: {

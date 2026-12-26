@@ -14,6 +14,7 @@ import * as React from 'react';
 import { Image } from 'expo-image';
 import {
     View,
+    Dimensions,
     Platform,
     useWindowDimensions,
     ViewStyle,
@@ -167,7 +168,7 @@ import {
     clampNumber,
     computeAgentInputKeyboardOpenVariableSectionMaxHeight,
     computeMeasuredPanelInputMaxHeight,
-    resolveAgentInputHostPanelMaxHeight,
+    resolveAgentInputHostPanelHeights,
     type AgentInputPanelMaxHeightMode,
 } from './inputMaxHeight';
 import { useAgentInputDefaultMaxHeight } from './useAgentInputDefaultMaxHeight';
@@ -794,6 +795,7 @@ interface AgentInputProps {
     referenceStates?: ReadonlyMap<string, NonNullable<ComposerEditorReference['state']>>;
     onStructuredInputMentionsChange?: (mentions: readonly ComposerStructuredInputMention[]) => void;
     maxPanelHeight?: number;
+    sessionKeyboardHeight?: number;
     /** A cap for the card alone; `maxPanelHeight` is the room of the whole composer, notices above the card included. */
     maxCardHeight?: number;
     /**
@@ -1403,6 +1405,14 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         ? themeSurfaceStyles.surface({ surface: 'composer', part: 'input', state: composerSurfaceState })
         : undefined;
     const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+    const phoneHardware = isPhoneHardware();
+    const display = Platform.OS === 'android' && phoneHardware && (props.sessionKeyboardHeight ?? 0) > 0
+        ? Dimensions.get('screen')
+        : null;
+    const fullScreenLandscapeKeyboard = screenWidth > screenHeight
+        && display !== null
+        && screenWidth === Math.max(display.width, display.height)
+        && screenHeight === Math.min(display.width, display.height);
     const surfacePresentation = props.surfacePresentation ?? ALWAYS_PRESENTED_SURFACE;
     const surfacePresented = React.useSyncExternalStore(surfacePresentation.subscribe, surfacePresentation.get, surfacePresentation.get);
     const transcriptSource = useOptionalSessionTranscriptSource();
@@ -1459,13 +1469,6 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     const [panelHeightPx, setPanelHeightPx] = React.useState<number | null>(null);
     // The whole composer block (status row, padding and card): what it holds besides the card shares the host's room.
     const [composerBlockHeightPx, setComposerBlockHeightPx] = React.useState<number | null>(null);
-    const hostPanelMaxHeight = resolveAgentInputHostPanelMaxHeight({
-        platform: Platform.OS,
-        maxPanelHeight: props.maxPanelHeight,
-        maxCardHeight: props.maxCardHeight,
-        mode: props.panelMaxHeightMode,
-        outsidePanelHeight: composerBlockHeightPx !== null && panelHeightPx !== null ? composerBlockHeightPx - panelHeightPx : null,
-    });
     const [inputContainerHeightPx, setInputContainerHeightPx] = React.useState<number | null>(null);
     const [inputContentHeightPx, setInputContentHeightPx] = React.useState<number | null>(null);
     const [inputExpansionToggleVisible, setInputExpansionToggleVisible] = React.useState(false);
@@ -1474,13 +1477,6 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     // The web rail's natural height (kept while the rail is folded) and the presentation notices above it.
     const [variableContentBeforeInputHeightPx, setVariableContentBeforeInputHeightPx] = React.useState(0);
     const [presentationFeedbackHeightPx, setPresentationFeedbackHeightPx] = React.useState(0);
-    const panelVariableSectionMaxHeight = React.useMemo(() => {
-        if (typeof hostPanelMaxHeight !== 'number') return undefined;
-        return computeAgentInputKeyboardOpenVariableSectionMaxHeight({
-            panelMaxHeight: hostPanelMaxHeight,
-            footerHeight: actionFooterHeightPx + composerAttentionHeightPx,
-        });
-    }, [actionFooterHeightPx, composerAttentionHeightPx, hostPanelMaxHeight]);
     const fallbackInputMaxHeight = props.inputMaxHeight ?? defaultInputMaxHeight;
     // The field row's rhythm for this pointer: compact on the desktop, roomy under a finger (owner, 2026-12-01).
     const fieldRhythm = useAgentInputFieldRhythm();
@@ -1514,6 +1510,25 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
             line + AGENT_INPUT_FIELD_PADDING_Y * 2 + fieldContainerChromeHeightPx,
         );
     }, [embeddedPanel, fieldContainerChromeHeightPx, fieldRhythm, fieldTextStyle, props.minHeight, uiFontScale]);
+    // The keyboard scaffold already supplies the rotated window's available room.
+    const { cardMaxHeight: hostPanelMaxHeight, outsidePanelMaxHeight } = resolveAgentInputHostPanelHeights({
+        platform: Platform.OS,
+        maxPanelHeight: props.maxPanelHeight,
+        maxCardHeight: props.maxCardHeight,
+        mode: props.panelMaxHeightMode,
+        outsidePanelHeight: composerBlockHeightPx !== null && panelHeightPx !== null ? composerBlockHeightPx - panelHeightPx : null,
+        minimumCardHeight: fullScreenLandscapeKeyboard ? panelChromeOutsideTextSection + oneLineInputContainerHeightPx : undefined,
+    });
+    const panelVariableSectionMaxHeight = React.useMemo(() => {
+        if (typeof hostPanelMaxHeight !== 'number') return undefined;
+        return computeAgentInputKeyboardOpenVariableSectionMaxHeight({
+            panelMaxHeight: hostPanelMaxHeight,
+            footerHeight: actionFooterHeightPx + composerAttentionHeightPx,
+        });
+    }, [actionFooterHeightPx, composerAttentionHeightPx, hostPanelMaxHeight]);
+    const nativeAttachmentMaxHeight = fullScreenLandscapeKeyboard && typeof hostPanelMaxHeight === 'number'
+        ? Math.max(0, hostPanelMaxHeight - panelChromeOutsideTextSection - oneLineInputContainerHeightPx)
+        : panelVariableSectionMaxHeight;
     // The rail never shows part of a chip (DESIGN-ACCEPT-4 R1 follow-up). When the host's room cannot hold the whole
     // rail and one line of the prompt, the rail folds to one summary chip in the prompt's row. Decided here, once, from
     // the rail's natural height (kept while folded), so folding never frees room that would unfold it again.
@@ -3863,7 +3878,6 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         dictationHoldsTrailing: Boolean(dictationPressHandler) || dictationActive,
     });
 
-    const phoneHardware = isPhoneHardware();
     const promptLibraryControlAvailable = promptLibraryAvailable && dictationEditable && !controlsOnly;
     const expressionControlAvailable = dictationEditable && !controlsOnly && !compactControls;
     const accessoryPlacements = React.useMemo(() => ({
@@ -4458,8 +4472,8 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                     onRequestComposerFocus={requestComposerFocus}
                     style={[
                         styles.nativeKeyboardVariableSection,
-                        typeof panelVariableSectionMaxHeight === 'number'
-                            ? { maxHeight: panelVariableSectionMaxHeight }
+                        typeof nativeAttachmentMaxHeight === 'number'
+                            ? { maxHeight: nativeAttachmentMaxHeight }
                             : null,
                     ]}
                     contentContainerStyle={styles.nativeKeyboardVariableSectionContent}
@@ -4616,6 +4630,13 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
             collapseWhenEmpty={documentPanel || compactControls || props.collapseEmptyStatusRow === true}
             contentInsetX={resolveComposerCardContentInsetX(theme, screenWidth)}
         />
+    );
+
+    const statusArea = (
+        <>
+            {instrumentStrip}
+            {props.statusCard ? <View style={styles.statusCard}>{props.statusCard}</View> : null}
+        </>
     );
 
     if (readOnly) {
@@ -5063,8 +5084,17 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                     />
                 ) : null}
 
-                {instrumentStrip}
-                {props.statusCard ? <View style={styles.statusCard}>{props.statusCard}</View> : null}
+                {outsidePanelMaxHeight === undefined ? statusArea : (
+                    <ScrollView
+                        style={{
+                            flexGrow: 0,
+                            maxHeight: Math.max(0, outsidePanelMaxHeight - styles.container.paddingTop - styles.container.paddingBottom),
+                        }}
+                        keyboardShouldPersistTaps="handled"
+                    >
+                        {statusArea}
+                    </ScrollView>
+                )}
 
                 {/* Box 2: Action Area (Input + Send) */}
                 <WebDropTargetView

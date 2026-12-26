@@ -9,23 +9,35 @@ import {
     computeNewSessionComposerCardMaxHeight,
     computeNewSessionComposerPanelMaxHeight,
     computeNewSessionInputMaxHeight,
-    resolveAgentInputHostPanelMaxHeight,
+    resolveAgentInputHostPanelHeights,
 } from './inputMaxHeight';
 
-describe('resolveAgentInputHostPanelMaxHeight', () => {
+describe('resolveAgentInputHostPanelHeights', () => {
+    it('keeps a draft line and Send visible beside the landscape Android keyboard', () => {
+        // The rotated window left 150 dp: optional status and band used 125 dp,
+        // while the input's one line took 40 dp and its surrounding controls took 55 dp.
+        const params = {
+            platform: 'android',
+            maxPanelHeight: 150,
+            outsidePanelHeight: 125,
+            minimumCardHeight: 40 + 55,
+        };
+        expect(resolveAgentInputHostPanelHeights(params)).toEqual({ cardMaxHeight: 95, outsidePanelMaxHeight: 55 });
+    });
+
     it('keeps the whole composer, status row included, inside the host room on native', () => {
         // The host's room is for the composer block; the card shares it with the status row and padding.
-        expect(resolveAgentInputHostPanelMaxHeight({ platform: 'ios', maxPanelHeight: 400, outsidePanelHeight: 52 })).toBe(348);
-        expect(resolveAgentInputHostPanelMaxHeight({ platform: 'ios', maxPanelHeight: 40, outsidePanelHeight: 52 })).toBe(0);
+        expect(resolveAgentInputHostPanelHeights({ platform: 'ios', maxPanelHeight: 400, outsidePanelHeight: 52 }).cardMaxHeight).toBe(348);
+        expect(resolveAgentInputHostPanelHeights({ platform: 'ios', maxPanelHeight: 40, outsidePanelHeight: 52 }).cardMaxHeight).toBe(0);
         // Before the block is measured the card keeps the host's room.
-        expect(resolveAgentInputHostPanelMaxHeight({ platform: 'ios', maxPanelHeight: 400, outsidePanelHeight: null })).toBe(400);
+        expect(resolveAgentInputHostPanelHeights({ platform: 'ios', maxPanelHeight: 400, outsidePanelHeight: null }).cardMaxHeight).toBe(400);
     });
 
     it('leaves the card its own cap when a tall notice stands above it', () => {
         // A failed start put 262 px of notice above the card of a new Session: the text line lost its room.
         const params = { platform: 'web', mode: 'host-constrained', maxPanelHeight: 780, maxCardHeight: 360 } as const;
-        expect(resolveAgentInputHostPanelMaxHeight({ ...params, outsidePanelHeight: 262 })).toBe(360);
-        expect(resolveAgentInputHostPanelMaxHeight({ ...params, outsidePanelHeight: 500 })).toBe(280);
+        expect(resolveAgentInputHostPanelHeights({ ...params, outsidePanelHeight: 262 }).cardMaxHeight).toBe(360);
+        expect(resolveAgentInputHostPanelHeights({ ...params, outsidePanelHeight: 500 }).cardMaxHeight).toBe(280);
     });
 });
 

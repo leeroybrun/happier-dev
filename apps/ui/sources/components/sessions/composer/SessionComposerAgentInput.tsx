@@ -10,7 +10,7 @@ import { useSessionComposerColumn } from './SessionComposerColumn';
 export function SessionComposerAgentInput({
     structuredInputPersistence,
     ...props
-}: Omit<React.ComponentPropsWithoutRef<typeof AgentInput>, 'maxPanelHeight' | 'inputMaxHeight' | 'inputExpansion'> & Readonly<{
+}: Omit<React.ComponentPropsWithoutRef<typeof AgentInput>, 'maxPanelHeight' | 'inputMaxHeight' | 'inputExpansion' | 'sessionKeyboardHeight'> & Readonly<{
     structuredInputPersistence: SessionAgentInputComposerPersistence['structuredInputPersistence'];
 }>) {
     const mentions = useSessionComposerStructuredInputMentions(structuredInputPersistence);
@@ -19,6 +19,7 @@ export function SessionComposerAgentInput({
     const caps = column?.caps;
     return <AgentInput {...props}
         maxPanelHeight={caps?.maxPanelHeight}
+        sessionKeyboardHeight={caps?.keyboardHeight}
         inputMaxHeight={caps?.inputMaxHeight}
         inputExpansion={caps?.inputExpansion}
         onTextlessHeightChange={column?.reportTextlessHeight}
