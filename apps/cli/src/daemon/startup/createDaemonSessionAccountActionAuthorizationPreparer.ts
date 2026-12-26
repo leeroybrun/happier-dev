@@ -339,7 +339,7 @@ export function createDaemonSessionAccountActionAuthorizationPreparer(
         ...(authority.signal ? { signal: authority.signal } : {}),
       });
     if ('ok' in preparedAuthorization)
-      return projectSessionActionIssuerRefusal(preparedAuthorization, params.machineId, authority.signal);
+      return projectSessionActionIssuerRefusal(preparedAuthorization, params.machineId, authority.signal, operation.actionId);
     let authorization: ExternalActionExecutionAuthorizationV1 | null = preparedAuthorization.authorization;
     if (authorization && requesterRuntime)
       authorization = keyless ? await projectRequesterAccountActionAuthorization({ authorization, serverIdentityId: origin.serverIdentityId,

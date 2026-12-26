@@ -19,6 +19,7 @@ import type { ActionOperationSnapshotV1 } from '@happier-dev/protocol/actions/op
 import { createCliProjectAdmission } from '@/session/actions/cliActionDeps/projectAdmission';
 import { SessionReadBatchRequestV1Schema } from '@happier-dev/protocol/sessions/read/sessionReadBatchV1';
 import { encodePlainMachineStoredContent } from '@happier-dev/protocol/machines/machineStoredContent';
+import { admitAccountWritePolicy } from '@happier-dev/protocol/crypto/accountScopedCipher';
 import {
   accountSettingsParse, normalizeActionsSettingsV1, SessionListQueryV1Schema,
   FeaturesResponseSchema, type ActionsSettingsV1,
@@ -2954,6 +2955,54 @@ it.each(['installed Account', 'independently admitted requester'] as const)(
     storage.state.sessionOwners.delete(foreignId);
     await f.close();
   }
+});
+
+it('preserves the encryption refusal for an Agent Session start on a Full shared computer', async () => {
+  const f = await fixture();
+  const source = await storage.db.machine.findUnique({ where: { id: storage.state.machineId } });
+  if (!source) throw new Error('Missing source installation fixture');
+  const guest = { ...storage.account, encryptionMode: 'e2ee', accountScopedWriteV2At: new Date(1) };
+  const machineId = 'owners-computer';
+  const destination = { ...source, id: machineId, accountId: storage.otherAccount.id, account: storage.otherAccount,
+    installationId: 'owner-installation', accessClass: 'full',
+    metadata: encodePlainMachineStoredContent({ host: 'Owner’s computer', platform: 'linux', happyCliVersion: 'test',
+      homeDir: '/home/owner', happyHomeDir: '/home/owner/.happier' }),
+    grants: [{ id: 'guest-share', principalKind: 'account', accountId: guest.id, accessLevel: 'admin' as const,
+      accessClass: 'full', account: guest, teamId: null, teamGroupId: null, team: null, teamGroup: null }],
+  };
+  const readAccount = storage.db.account.findUnique;
+  vi.spyOn(storage.db.account, 'findUnique').mockImplementation(args => args.where.id === guest.id ? Promise.resolve(guest) : readAccount(args));
+  vi.spyOn(storage.db.account, 'findUniqueOrThrow').mockImplementation(async args => {
+    const account = await storage.db.account.findUnique(args);
+    if (!account) throw new Error('Missing Account fixture');
+    return account;
+  });
+  const readMachines = storage.db.machine.findMany;
+  vi.spyOn(storage.db.machine, 'findMany').mockImplementation(async args => [
+    ...await readMachines(args), ...(args.where.id.in.includes(machineId) ? [destination] : []),
+  ]);
+  try {
+    const op = f.operation('session.spawn_new', { executionTarget: { serverId, machineId },
+      directory: { kind: 'path', path: '/work' } });
+    const result = await prepareExternalActionRequesterAccountAuthorizationResult({ ...op,
+      target: { kind: 'machine', machineId }, machineId, sourceMachineId: storage.state.machineId,
+      accountId: guest.id, accountEncryptionMode: 'e2ee', tokenEpochHint: 1, token: f.credentials.token,
+      actionCrypto: { material: { type: 'contentRoot', contentRoot: new Uint8Array(32).fill(39) },
+        writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: 1 }) },
+      serverId, serverIdentityId: storage.state.homeId, serverHttpBaseUrl,
+      installationId: storage.state.installationId, privateKey: installation.secretKey,
+      sessionActionOrigin: { v: 1, caller: op.witness.agentStartCaller, sourceTurnId: 'turn',
+        callerPermissionMode: null, requestId: op.requestId },
+    });
+    expect(result, JSON.stringify(f.observations.slice(-6))).toMatchObject({ ok: false, phase: 'mint', code: 'pq_account_foreign_machine' });
+    if ('authorization' in result) throw new Error('Home admitted the encrypted Account envelope');
+    const failure = projectSessionActionIssuerRefusal(result, storage.state.machineId, undefined, op.actionId);
+    expect(failure).toMatchObject({
+      ok: false, errorCode: 'pq_account_foreign_machine',
+      details: { reason: 'pq_account_foreign_machine', phase: 'session.authorization.mint' },
+    });
+    expect(failure.details).not.toHaveProperty('remedy');
+  } finally { await f.close(); }
 });
 
 it('keeps the original custody refusal when the Agent requester uses an installed Account’s Machine', async () => {
