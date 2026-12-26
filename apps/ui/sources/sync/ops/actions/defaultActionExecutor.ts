@@ -166,7 +166,7 @@ import { executeActionOperationActionV1 } from '@happier-dev/protocol/actions/ex
 import { SessionSpawnNewMachineActionInputV2Schema, admitSessionSpawnNewActionInputV2, projectSessionSpawnNewActionAuthoringInputV2, projectSessionSpawnNewActionInputV2, type SessionSpawnNewActionInputV2 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2';
 import type { SessionSpawnNewActionAuthoringInputV2 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2';
 import { materializeSessionCreationActionInput } from '@happier-dev/protocol/actions/executor/sessionSpawn';
-import { SessionSpawnNewMachineActionResultV1Schema, readSessionSpawnNewActionResultV1 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
+import { SessionSpawnNewMachineActionResultV1Schema, projectSessionSpawnNewRefusalFailureV1, readSessionSpawnNewActionResultV1 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
 import { createUiSessionCapabilityActionDeps } from './sessionCapabilityActionDeps';
 import { createUiMachineRecipesRead } from './machineRecipeActionDeps';
 import { setSessionCapabilityV1 } from '@happier-dev/protocol/actions/executor/sessionCapabilities';
