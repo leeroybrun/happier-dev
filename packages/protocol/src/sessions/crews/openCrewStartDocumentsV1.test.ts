@@ -115,12 +115,13 @@ it('names each member by its Role, reading only the Roles this start has not ope
 });
 
 it('says that it is the lead’s Role that is gone when the crew can’t start', async () => {
+  const roleLeftOut = { roleId: 'deleted-role', name: 'Lead', reason: 'provider_connection' } as const;
   const result = await openCrewStartDocumentsV1({ kind: 'session', crewId: 'delivery' }, {
     roles: {},
     openCrew: async () => ({ ok: true, revision: { headerVersion: 1, bodyVersion: 1 }, crew: CrewArtifactV1Schema.parse({ name: 'Delivery',
       lead: { rowId: 'lead', as: 'session', roleId: 'deleted-role', job: '' }, members: [] }) }),
-    openRole: async roleId => ({ ok: false, errorCode: 'role_target_unavailable', error: 'role_target_unavailable', details: { roleId } }),
+    openRole: async roleId => ({ ok: false, errorCode: 'role_target_unavailable', error: 'role_target_unavailable', details: { roleId, roleLeftOut } }),
     openPreset: async () => { throw new Error('No row uses a Preset'); },
   });
-  expect(result).toMatchObject({ ok: false, errorCode: 'role_target_unavailable', details: { roleId: 'deleted-role', crewId: 'delivery' } });
+  expect(result).toMatchObject({ ok: false, errorCode: 'role_target_unavailable', details: { roleId: 'deleted-role', crewId: 'delivery', roleLeftOut } });
 });

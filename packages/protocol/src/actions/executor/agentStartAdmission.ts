@@ -392,6 +392,7 @@ export async function openCrewRunStartV1(
     const opened = await openCrewStartDocumentsV1({ kind: 'subagent', crewRowId, roleId, retainedSessionOnly,
         parent: { sessionId, crew } }, {
         roles: agent?.roles ?? {},
+        rolesLeftOut: agent?.rolesLeftOut,
         isSessionEngine: agent ? engine => isCallerEngineV1(engine, agent.baseline) : undefined,
         openRole: person ? id => openStartRoleV1(id, deps, context) : undefined,
         ...createCrewStartDocumentPortsV1(deps, context),

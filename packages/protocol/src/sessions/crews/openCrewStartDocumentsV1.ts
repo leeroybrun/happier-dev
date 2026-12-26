@@ -7,6 +7,7 @@ import { isLaunchProfileV2 } from '../../profiles/read.js';
 import type { LaunchProfileV2 } from '../../profiles/v2/schema.js';
 import { BUILT_IN_ROLES_V1 } from '../../prompts/roles/builtInRolesV1.js';
 import type { RoleEngineV1 } from '../../prompts/roles/roleArtifactV1.js';
+import { createRoleLeftOutFailureV1, type RoleLeftOutV1 } from '../../prompts/roles/roleLeftOutV1.js';
 import type { ResolvedRoleV1, ResolvedRolesSnapshotV1 } from '../../prompts/roles/rolesV1.js';
 import {
   inheritSessionCrewV1, readSessionCrewRowTitleV1, resolveSessionCrewRowStartKindV1, selectSessionCrewRowsV1,
@@ -78,6 +79,7 @@ export async function openCrewStartDocumentsV1(
   }>,
   ports: Readonly<{
     roles: ResolvedRolesSnapshotV1;
+    rolesLeftOut?: readonly RoleLeftOutV1[];
     /** The Session's own engine, which its Roles snapshot gives to a Role that names no Agent. */
     isSessionEngine?: (engine: RoleEngineV1) => boolean;
     openRole?: (roleId: string) => Promise<Readonly<{ ok: true; role: ResolvedRoleV1 }> | ActionExecuteFailure>;
@@ -114,7 +116,10 @@ export async function openCrewStartDocumentsV1(
     const opened = ports.openRole && !input.retainedSessionOnly
       ? await ports.openRole(target) : { ok: true as const, role: ports.roles[target] };
     if (!opened.ok) return { ...opened, effectAttempted: false };
-    if (!opened.role?.enabled) return refuse('role_target_unavailable', { roleId: target });
+    if (!opened.role?.enabled) {
+      const leftOut = ports.rolesLeftOut?.find(entry => entry.roleId === target);
+      return leftOut ? createRoleLeftOutFailureV1(leftOut) : refuse('role_target_unavailable', { roleId: target });
+    }
     return opened;
   };
 
@@ -147,8 +152,10 @@ export async function openCrewStartDocumentsV1(
   if (leadRole.status === 'rejected') throw leadRole.reason;
   if (!leadRole.value.ok) {
     // The crew's own lead lost its Role: naming the crew says where to repair it.
+    const { details } = leadRole.value;
     return lead && leadRole.value.errorCode === 'role_target_unavailable'
-      ? refuse('role_target_unavailable', { roleId: lead.roleId, crewId: launchCrewId }) : leadRole.value;
+      ? { ...leadRole.value, details: { ...(details && typeof details === 'object' ? details : {}), roleId: lead.roleId, crewId: launchCrewId } }
+      : leadRole.value;
   }
   const openedRole = leadRole.value.role;
   // The row says how its member runs (checked above); the Role only suggested it. A Role made for a Session names no kind

@@ -486,12 +486,14 @@ describe('Machine reach through existing Session Action targets', () => {
         ...agent, retainedSessionCrewRowsAsRuns: true, machineDriveReach: { kind: 'own_machine' },
         agentStartContext: {
           ...agentStartContext,
+          rolesLeftOut: [{ roleId: 'with-provider', name: 'With Provider', reason: 'provider_connection' }],
           baseline: { ...agentStartContext.baseline, configuration: { agentTarget: startHere.agentTarget } },
           crew: { source: { kind: 'session_edit', sessionId: source }, rows: [
             { rowId: 'build', label: 'Builder', as: 'session', job: 'Read the diff', instructions: 'Verify the changed behavior',
               setup: { kind: 'custom', setup: SessionSetupBodyV1Schema.parse({
                 preferredAgentTargetKey: buildBackendTargetKeyV2(startHere.agentTarget),
               }) } },
+            { rowId: 'missing-role', as: 'session', roleId: 'with-provider', job: 'Read the diff' },
           ] },
         },
       };
@@ -501,6 +503,8 @@ describe('Machine reach through existing Session Action targets', () => {
 
       expect(await executor.execute(actionId, { ...input, crewRowId: 'another-row' }, context))
         .toMatchObject({ ok: false, errorCode: 'crew_row_unavailable' });
+      expect(await executor.execute(actionId, { ...input, crewRowId: 'missing-role' }, context))
+        .toMatchObject({ ok: false, errorCode: 'role_target_unavailable', details: { roleLeftOut: { reason: 'provider_connection' } } });
       expect(await executor.execute(actionId, { ...input, sessionId: target }, context)).toMatchObject({ ok: false });
       expect(await executor.execute(actionId, input, { ...context, expectedSessionMachineId: 'other' }))
         .toMatchObject({ ok: false, errorCode: 'machine_reach_denied' });
