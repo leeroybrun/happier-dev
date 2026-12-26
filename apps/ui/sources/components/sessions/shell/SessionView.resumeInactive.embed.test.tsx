@@ -344,7 +344,9 @@ describe('inactive Session in the admitted frame realm', () => {
         expect(getPendingDeliveryBlockedReasonPresentation(rejected).message).toBeUndefined();
         const needsAccount = { ...message, pendingDeliveryBlockedReason: 'runtime_config_blocked' as const, pendingDeliveryRuntimeIssue: runtimeIssueV1 };
         expect(resolveSessionDeliveryFailure([needsAccount], sourceSession, false)).toBeNull();
-        expect(getPendingDeliveryBlockedReasonPresentation(needsAccount)).toMatchObject({ message: 'session.embedded.messageWaits' });
+        expect(getPendingDeliveryBlockedReasonPresentation(needsAccount)).toMatchObject({
+            message: 'session.embedded.messageWaits', waitsForOwner: true,
+        });
         const notStarted = { ...message, pendingDeliveryBlockedReason: 'session_input_target_unavailable' as const };
         expect(getPendingDeliveryBlockedReasonPresentation(notStarted, false, { ...sourceSession, active: false }))
             .toMatchObject({ message: 'session.embedded.messageWaits' });
@@ -374,6 +376,21 @@ describe('inactive Session in the admitted frame realm', () => {
             const binding = resolveAdmittedEmbedServerCredentialAccountScope(endpointUrl);
             if (binding.kind !== 'bound' || !binding.lifetime) throw new Error('Frame admission has no current lifetime');
             const lifetime = binding.lifetime;
+            const waiting = queue.pop()!;
+            const rawRecord = { role: 'user' as const, content: { type: 'text' as const, text: 'Keep my message' }, meta: {} };
+            storage.getState().upsertPendingMessage('s1', {
+                id: 'held-input', localId: 'held-input', source: 'local_outbound', createdAt: 200, updatedAt: 200,
+                text: 'Keep my message', rawRecord,
+            });
+            const { savePendingOutboxMessage } = await import('@/sync/domains/state/pendingOutboxPersistence');
+            await savePendingOutboxMessage({
+                sessionId: 's1', localId: 'held-input', createdAt: 200, text: 'Keep my message', rawRecord,
+                request: { v: 1, body: JSON.stringify({ localId: 'held-input', content: { t: 'plain', v: rawRecord },
+                    messageRole: 'user', requestedAction: { v: 1, kind: 'send_now' } }) },
+            }, lifetime.scope);
+            await sync.fetchPendingMessages('s1', undefined, undefined, { accountLifetime: lifetime });
+            const rowsWhileHomeIsEmpty = storage.getState().sessionPending.s1?.messages;
+            queue.push(waiting);
             screen = await renderScreen(<DestinationInstanceHost tabId="frame-session" ref={{ kind: 'session', params: { id: 's1' } }}
                 pathname="/session/s1" focused visible navigation={{ push: vi.fn(), pushRetainingCurrent: vi.fn(), replace: vi.fn(), back: vi.fn() }}>
                 <SessionView id="s1" routeServerId={endpointUrl} presentation={{ kind: 'embedded', composer: 'auto', attachments: false, navigation: 'none' }} />
@@ -383,16 +400,20 @@ describe('inactive Session in the admitted frame realm', () => {
             await flushHookEffects();
             await act(async () => { await sync.fetchPendingMessages('s1'); });
             expect(storage.getState().sessions.s1?.pendingActivationAuthorization).toEqual(failedActivation);
-            expect(storage.getState().sessionPending.s1?.messages).toEqual([
+            const pendingMessages = storage.getState().sessionPending.s1?.messages ?? [];
+            expect(pendingMessages).toEqual([
                 expect.objectContaining({ localId: 'held-input', pendingDeliveryStatus: status === 'blocked' ? 'blocked' : 'server_queued' }),
             ]);
             const composer = screen.tree.findByType('AgentInput' as never);
             if (status === 'blocked') {
-                expect(composer.props.connectionStatus?.text).not.toMatch(/pendingActivation|messageWaits/);
+                expect(composer.props.connectionStatus).toMatchObject({ text: 'session.pendingMessages.indicator', isPulsing: false });
             } else {
                 expect(composer.props.connectionStatus).toMatchObject({ text: 'session.embedded.messageWaits' });
                 expect(composer.props.connectionStatus.action).toBeUndefined();
             }
+            expect(rowsWhileHomeIsEmpty).toEqual([
+                expect.objectContaining({ localId: 'held-input', source: 'local_outbound', pendingOutboxScope: lifetime.scope }),
+            ]);
         } finally {
             await screen?.unmount();
             sync.disposeEmbedSession();

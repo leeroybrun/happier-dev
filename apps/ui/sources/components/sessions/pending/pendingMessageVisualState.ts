@@ -92,6 +92,7 @@ export type PendingDeliveryBlockedReasonPresentation = Readonly<{
     isUnknown: boolean;
     /** An owner-localized cause that replaces the generic delivery label. */
     message?: string;
+    waitsForOwner?: true;
     /**
      * The block is the Session's account, not this message: the Session says it once with this
      * recovery (`resolveSessionDeliveryFailure`), and the row does not repeat the reason.
@@ -317,6 +318,12 @@ const reasonsWaitingForOwner: ReadonlySet<NonNullable<PendingMessage['pendingDel
     'terminal_host_unreachable', 'terminal_composer_draft', 'capture_style_unavailable',
 ]);
 
+export function pendingDeliveryWaitsForOwnerInEmbed(
+    message: Pick<PendingMessage, 'pendingDeliveryBlockedReason'>,
+): boolean {
+    return isEmbedWindowContext() && reasonsWaitingForOwner.has(message.pendingDeliveryBlockedReason ?? 'unknown');
+}
+
 /** The label of a message its sender took back before any Agent took it, with the reason it had waited. */
 export function presentNotDeliveredMessage(message: Pick<UserTextMessage, 'id' | 'localId' | 'notDelivered'>): string | null {
     const facts = message.notDelivered;
@@ -393,7 +400,9 @@ export function getPendingDeliveryBlockedReasonPresentation(
                 ? 'session.pendingMessages.discarded.failedTitle'
                 : blockedReasonLabelKeys[reason] ?? blockedReasonLabelKeys.unknown,
         // An Embed's visitor reads the kind of refusal only: its cause can name the owner's Provider or account, and its repair is theirs.
-        ...(isEmbedWindowContext() ? reasonsWaitingForOwner.has(reason) ? { message: t('session.embedded.messageWaits') } : {} : {
+        ...(isEmbedWindowContext() ? pendingDeliveryWaitsForOwnerInEmbed(message)
+            ? { message: t('session.embedded.messageWaits'), waitsForOwner: true as const }
+            : {} : {
             ...(cause ? { message: cause, heldByWithdrawal: true as const } : {}),
             ...(requesterSignIn ? { message: requesterSignIn } : {}),
             ...(providerMessage ? { message: providerMessage } : {}),

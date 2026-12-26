@@ -43,7 +43,7 @@ import { NO_PERMISSION_COMPOSER, NO_PERMISSION_REDIRECT_TARGETS, type Permission
 import { resolveSessionComposerSendActions } from '@/sync/domains/session/control/submitMode';
 import { resendNewSessionFirstTurn } from '@/components/sessions/pending/resendNewSessionFirstTurn';
 import { readWaitingMessagesForNewSession } from '@/components/sessions/pending/waitingMessagesForNewSession';
-import { canDeliverHeldInputByResume, canUseDirectPendingDeliveryActions, findUneditedFirstTurn, isLaunchOwnedPendingMessage, isPendingMessageBlockedUntilRestart, offersPendingDeliverAndResume, readQueuedInputDeliverable, resolvePendingMessageContentPresentation } from '@/components/sessions/pending/pendingMessageVisualState';
+import { canDeliverHeldInputByResume, canUseDirectPendingDeliveryActions, findUneditedFirstTurn, isLaunchOwnedPendingMessage, isPendingMessageBlockedUntilRestart, offersPendingDeliverAndResume, pendingDeliveryWaitsForOwnerInEmbed, readQueuedInputDeliverable, resolvePendingMessageContentPresentation } from '@/components/sessions/pending/pendingMessageVisualState';
 import { isPendingMessageInDelivery } from '@/sync/domains/pending/pendingTranscriptProjection';
 import { sendPendingMessageWithIntent } from '@/components/sessions/pending/pendingMessageSendActions';
 import { useComposerTextStore, type ComposerTextSource } from "@/components/sessions/agentInput/composerTextStore";
@@ -6251,7 +6251,24 @@ export function useSessionComposerController({
         // producer (`resolvePendingActivationBanner`) keeps the fact; the line states it with one recovery.
         // A managed wake keeps its own badge and popover, which own its observed stages.
         const pendingQueueMachineName = getMachineSentenceName(sessionMachineRecord);
+        // The main transcript's queue size, said once on the line instead of a header over the queue.
+        // A first message still owned by the New Session launch is not queued input, and neither is
+        // one already being delivered (its transcript slot is its committed row).
+        const mainQueuedMessages = React.useMemo(
+            () => pendingMessages.filter((message) => isPendingMessageForRecipient(message, undefined)
+                && !isLaunchOwnedPendingMessage(message) && !isPendingMessageInDelivery(message)),
+            [pendingMessages],
+        );
+        const mainPendingCount = mainQueuedMessages.length;
         const pendingQueueLine = React.useMemo<SessionViewPendingQueueLine | null>(() => {
+            if (mainQueuedMessages.some(message =>
+                message.pendingDeliveryStatus === 'blocked' && pendingDeliveryWaitsForOwnerInEmbed(message))) {
+                return {
+                    text: t('session.pendingMessages.indicator', { count: mainPendingCount }),
+                    action: null,
+                    color: theme.colors.text.tertiary,
+                };
+            }
             if (pendingActivationPresentation?.holdReason === 'waits_for_person') {
                 return { text: t('session.embedded.messageWaits'), wrapText: true, action: null, color: sessionStatus.statusColor };
             }
@@ -6301,18 +6318,9 @@ export function useSessionComposerController({
                 color: presentation.kind === 'failed' || presentation.detailKey
                     ? theme.colors.state.attention.textForeground : sessionStatus.statusColor,
             };
-        }, [canOpenSession, connectedServicesAuthRecoveryChip, hasWriteAccess, isMachineReachable, isRuntimeFreshActiveTurn, pendingActivationPresentation, pendingMessages, pendingQueueMachineName, providerLaunchBinding, session.active, sessionDeliveryFailure, sessionMachineRecord, sessionStartApprovalId, sessionStatus.statusColor, theme.colors.state.attention.textForeground, waitingForOwnerName]);
+        }, [canOpenSession, connectedServicesAuthRecoveryChip, hasWriteAccess, isMachineReachable, isRuntimeFreshActiveTurn, mainPendingCount, mainQueuedMessages, pendingActivationPresentation, pendingMessages, pendingQueueMachineName, providerLaunchBinding, session.active, sessionDeliveryFailure, sessionMachineRecord, sessionStartApprovalId, sessionStatus.statusColor, theme.colors.state.attention.textForeground, theme.colors.text.tertiary, waitingForOwnerName]);
         // An agent exchange paused for the person (lab T1): the held input carries its exact original root.
         const exchangeCheckInRoot = React.useMemo(() => findExchangeCheckInRoot(pendingMessages), [pendingMessages]);
-        // The main transcript's queue size, said once on the line instead of a header over the queue.
-        // A first message still owned by the New Session launch is not queued input, and neither is
-        // one already being delivered (its transcript slot is its committed row).
-        const mainQueuedMessages = React.useMemo(
-            () => pendingMessages.filter((message) => isPendingMessageForRecipient(message, undefined)
-                && !isLaunchOwnedPendingMessage(message) && !isPendingMessageInDelivery(message)),
-            [pendingMessages],
-        );
-        const mainPendingCount = mainQueuedMessages.length;
         // Its first message states the launch outcome (a Bot's quiet first-run seed does not).
         const launchOutcomeShown = React.useMemo(
             () => pendingMessages.some((message) => isLaunchOwnedPendingMessage(message)

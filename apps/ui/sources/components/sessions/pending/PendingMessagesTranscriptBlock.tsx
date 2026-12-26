@@ -723,8 +723,9 @@ export function PendingMessagesTranscriptBlock(props: Readonly<{
                     wireMode: pendingInputServerWireMode,
                 })
                 : null;
-        const deliveryStateLabel =
-            visualState.kind === 'starting'
+        const deliveryStateLabel = deliveryBlockedPresentation?.waitsForOwner
+            ? null
+            : visualState.kind === 'starting'
                 ? t('newSession.startingSession')
             : visualState.kind === 'launch_failed'
                 ? t('session.pendingMessages.deliveryStatus.notStarted')
@@ -1158,9 +1159,9 @@ export function PendingMessagesTranscriptBlock(props: Readonly<{
                                 </View>
                                 {/* One text, so the reason follows its state and wraps with it. */}
                                 <Text style={[styles.pendingAffordanceText, { color: theme.colors.text.secondary }]}>
-                                    <Text testID={`pendingMessages.pendingAffordanceLabel:${message.id}`}>{deliveryStateLabel}</Text>
+                                    {deliveryStateLabel && <Text testID={`pendingMessages.pendingAffordanceLabel:${message.id}`}>{deliveryStateLabel}</Text>}
                                     {blockedDeliveryLabel ? <>
-                                        {' · '}
+                                        {deliveryStateLabel ? ' · ' : null}
                                         <Text testID={blockedDeliveryTestID}>{blockedDeliveryLabel}</Text>
                                     </> : null}
                                 </Text>
