@@ -366,6 +366,12 @@ jobs:
           export HAPPIER_DB_CONTRACT_TEMPLATE_URL="$DATABASE_URL"
           pnpm --dir apps/server run test:db-contract
 
+      - name: Run Database Workbench MySQL statistics contract
+        env:
+          HAPPIER_TEST_MYSQL_URL: "mysql://root:happier@127.0.0.1:${{ job.services.mysql.ports[3306] }}/happier?allowPublicKeyRetrieval=true"
+          HAPPIER_TEST_MYSQL_OWNED_FIXTURE: "1"
+        run: pnpm --dir packages/plugins/database-workbench exec vitest run src/mysql.stats.integration.test.ts
+
   upgrade-from-02:
     name: Upgrade released 0.2 Homes (${{ matrix.db }})
     if: ${{ inputs.upgrade_databases != '[]' }}
