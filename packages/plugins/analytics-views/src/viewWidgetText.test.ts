@@ -1,3 +1,4 @@
+import { PluginActionContributionV2Schema } from '@happier-dev/protocol/plugins/actions/v2';
 import { describe, expect, it } from 'vitest';
 import { parseQualifiedPluginActionId, type ActionsService } from '@happier-dev/plugin-sdk/actions';
 import {
@@ -88,7 +89,7 @@ describe('Analytics View widget documents and the text they show', () => {
         for (const id of [ANALYTICS_VIEW_ACTION_IDS.create, ANALYTICS_VIEW_ACTION_IDS.update]) {
             const action = plugin.manifest.contributes.actions?.find(candidate => candidate.id === id);
             const asks = (invocationSurface: 'ui' | 'agent') => pluginActionRequiresPresentUserIntent(
-                action!, invocationSurface, {}, invocationSurface === 'ui' ? 'present_user' : 'account_automation');
+                PluginActionContributionV2Schema.parse(action), invocationSurface, {}, invocationSurface === 'ui' ? 'present_user' : 'account_automation');
             expect([asks('ui'), asks('agent')]).toEqual([false, true]);
         }
     });

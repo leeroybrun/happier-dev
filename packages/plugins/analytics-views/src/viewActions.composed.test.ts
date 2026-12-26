@@ -1,3 +1,4 @@
+import { normalizePluginActionInputHintsV2 } from '@happier-dev/protocol/plugins/actions/v2';
 import { describe, expect, it, vi } from 'vitest';
 import {
     DatabaseStatementReadSavedQueryInputV1Schema, encodeAnalyticsViewArtifact,
@@ -384,7 +385,7 @@ describe('analytics view through declared Actions and the WorkBoard owner', () =
         const widget = registeredPlugin.manifest.contributes?.ui?.views?.find(view => view.id === ANALYTICS_VIEW_WIDGET_ID);
         const resource = kit.registration('resources', ANALYTICS_VIEW_DOCUMENT_ID);
         if (widget?.container !== 'widget' || !widget.inputs || !resource) throw new Error('The saved-view definition is unavailable');
-        const descriptor = { inputs: widget.inputs, inputSchema: widget.inputSchema };
+        const descriptor = { inputs: normalizePluginActionInputHintsV2(widget.inputs), inputSchema: widget.inputSchema };
         const bucketMs = 3_600_000;
         const query = { operation: 'trend', input: { serverId: 'home', environmentId: 'prod', since: 0, until: 1.5 * bucketMs, bucketMs } } as const;
         const productSource = { kind: 'product-analytics', query } as const;
@@ -527,7 +528,7 @@ describe('analytics view through declared Actions and the WorkBoard owner', () =
         const widget = plugin.manifest.contributes?.ui?.views?.find(view => view.id === ANALYTICS_VIEW_WIDGET_ID);
         const resource = kit.registration('resources', ANALYTICS_VIEW_DOCUMENT_ID);
         if (widget?.container !== 'widget' || !widget.inputs || !resource) throw new Error('The saved-view definition is unavailable');
-        const descriptor = { inputs: widget.inputs, inputSchema: widget.inputSchema };
+        const descriptor = { inputs: normalizePluginActionInputHintsV2(widget.inputs), inputSchema: widget.inputSchema };
         let saved: { header: Record<string, unknown>; body: string } | undefined;
         const statementRequests: Array<{ accountId: string; sessionId?: string; input: unknown }> = [];
         const definitionRequests: string[] = [];
