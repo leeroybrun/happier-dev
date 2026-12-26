@@ -311,7 +311,7 @@ function hasEnrollmentPolicyHomeFailure(machine: ManagedMachineFullV1): boolean 
 /** Native Running does not confirm enrollment, guest service readiness or policy completion. */
 function withManagedBootstrapObservation(machine: ManagedMachineFullV1, observation: ProviderObservationV1,
     provisioner?: MachineProvisionerContributionV1): ProviderObservationV1 {
-    if (observation.availability === 'absent') return observation;
+    if (machine.workspaceAttachment || observation.availability === 'absent') return observation;
     const stopped = readManagedBootstrapRetryRefusalV1(machine.observation);
     if (stopped && observation.power !== 'running') {
         const nativeCause = machine.observation?.nativeCause;

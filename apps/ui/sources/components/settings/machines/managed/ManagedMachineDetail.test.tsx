@@ -1794,6 +1794,58 @@ describe('managed Machine detail', () => {
             expect(screen.tree.findByType(ManagedCreationProgress).props.machine.resource).toEqual(machine.resource);
         } finally { await screen.unmount(); }
     });
+    it('shows a refused workspace check beside Check now, before the managing computer', async () => {
+        const target = await upsertAndActivateServer({ serverUrl: 'https://managed-workspace-check.test', scope: 'tab' });
+        const homeId = 'srv_managed_workspace_check';
+        await setServerProfileIdentityForUrl(target.serverUrl, homeId);
+        await TokenStorage.setCredentialsForServerUrl(target.serverUrl, { serverId: target.id }, { token: createAccountTokenForTests('owner', { currentAccount: true }) });
+        const controller = { machineId: 'workspace-controller', installationId: 'workspace-installation' };
+        const serverId = resolveServerProfileScopeIdForIdentifier(target.id) || target.id;
+        await publishMachineInventoryForTest({ serverId, accountId: 'owner' }, [createMachineFixture({ id: controller.machineId,
+            installationId: controller.installationId, active: true, activeAt: Date.now(), updatedAt: Date.now(),
+            access: { custodian: { accountId: 'owner', displayName: 'Owner' }, role: 'manage', resourceMode: 'plain', accessState: 'ready' } })]);
+        const provider = { pluginId: 'custom.provisioner', localId: 'native' };
+        const machine = ManagedMachineFullV1Schema.parse({ id: 'checked-workspace', homeId, custodianAccountId: 'owner', controller,
+            launch: { provider, schemaVersion: 1, name: 'Attached workspace', choices: {} }, allocation: 'bound', creationState: 'active',
+            resource: { contributionRef: provider, schemaVersion: 1, value: { resourceId: 'native-id' } },
+            workspaceAttachment: { os: 'linux', arch: 'x64', home: '/home/dev' },
+            desired: 'start', desiredWhen: 'now', intentRevision: 1,
+            retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false,
+            observation: { availability: 'present', power: 'running', observedAt: 1 } });
+        setRuntimeFetch(async (input, init) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/account/encryption') return Response.json({ mode: 'plain', updatedAt: 1 });
+            if (url.pathname === '/v2/account/settings') return Response.json({ content: { t: 'plain', v: {} }, version: 1 });
+            if (url.pathname === '/v1/machines/managed/actions/get') return Response.json(machine);
+            if (url.pathname === '/v1/machines/managed/actions/list') return Response.json({ machines: [machine] });
+            if (url.pathname === '/v1/actions/machines.managed.inspect') {
+                const request = readNativeControllerRequest(init);
+                return Response.json({ v: 1, requestId: request.requestId, actionId: 'machines.managed.inspect',
+                    execution: { ok: false, errorCode: 'native_ssh_key_authentication_failed', error: 'native_ssh_key_authentication_failed' } });
+            }
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        });
+        const screen = await renderScreen(<ManagedMachineDetail managedId={machine.id} serverId={target.id}
+            executeAction={createFrontDoorActionExecute(createDefaultActionExecutor())} />);
+        try {
+            const checkIds = ['managed-machine.progress:checkNow', 'managed-machine.observation-check', 'managed-machine.installation-check'];
+            const checkId = await waitForHomeGovernance(async () => {
+                await flushHookEffects();
+                const availableCheck = checkIds.find(id => screen.findByTestId(id));
+                if (!availableCheck) throw new Error(screen.getTextContent());
+                return availableCheck;
+            });
+            await screen.pressByTestIdAsync(checkId);
+            await waitForHomeGovernance(async () => {
+                await flushHookEffects();
+                expect(screen.findByTestId('managed-machine.control-error')).not.toBeNull();
+            });
+            const words = screen.getTextContent();
+            const reason = words.indexOf(t('settings.accessEndpoints.limitation.authentication-failed'));
+            expect(reason).toBeGreaterThan(words.indexOf(t('managedMachines.inspect.checkNow')));
+            expect(reason).toBeLessThan(words.indexOf(t('managedMachines.config.managedFrom')));
+        } finally { await screen.unmount(); }
+    });
     it('offers Remove, never Delete or Rebuild, on a computer made elsewhere that Happier only works on', async () => {
         const target = await upsertAndActivateServer({ serverUrl: 'https://managed-attached.test', scope: 'tab' });
         await setServerProfileIdentityForUrl(target.serverUrl, 'srv_managed_attached');

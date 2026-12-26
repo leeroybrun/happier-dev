@@ -761,6 +761,15 @@ describe('portable managed reconciliation', () => {
         expect(run.roles).toEqual(['inspect']);
     });
 
+    it('clears stale bootstrap failure when Check now reaches an attached workspace without enrollment', async () => {
+        const run = boundary({ ...machine, allocation: 'bound', resource,
+            workspaceAttachment: { os: 'linux', arch: 'x64', home: '/home/dev' },
+            observation: { observedAt: 0, availability: 'present', power: 'running', reason: 'bootstrap.incomplete' },
+        });
+        const observed = await reconcileManagedMachine({ ...run.input, action: 'machines.managed.inspect' });
+        expect(observed.observation).toEqual({ observedAt: 1, availability: 'present', power: 'running' });
+    });
+
     it('keeps the exact native absence observed during bootstrap readiness', async () => {
         const run = boundary();
         await expect(reconcileManagedMachine({ ...run.input,
