@@ -16506,6 +16506,12 @@ retains the producer's turn id without reopening that turn; Session identity,
 event ordering and runtime-end fencing still apply. Generic ACP publishes prompt
 response usage even when separate completion evidence settled the turn first.
 Session-cumulative ACP usage updates also publish while no prompt turn is active.
+Home reconciles a prompt result with an earlier measured ACP cumulative increment
+when the observations identify the same Agent, Session, runtime counter and turn.
+The prompt result owns its tokens and money. The earlier increment retains only
+its uncovered measurements, and the next checkpoint settles only the remainder
+of the result that the earlier checkpoint did not cover.
+Unattributed updates retain the existing cumulative accounting rules.
 
 Session and finite-Run usage carriers consume the shared payload in
 `@happier-dev/protocol/runtime/agentUsageObservedPayloadV1`; the SDK derives its

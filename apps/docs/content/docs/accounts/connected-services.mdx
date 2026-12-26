@@ -1017,6 +1017,11 @@ matching reply ID, such as some Claude replies, appear only after history
 import. On someone else's machine, your direct Run receipts go to your
 Account and the machine owner's history imports go to theirs.
 
+Some Agents report a running token total while answering and send token counts
+again with the finished reply. When Usage can match both reports to the same
+reply and counter, it counts the shared usage once under the finished reply.
+The reply keeps its model and any price or cost the reply can establish.
+
 ### Views, widget inputs and copies
 
 When Overview includes recorded tokens used outside Happier and their share is

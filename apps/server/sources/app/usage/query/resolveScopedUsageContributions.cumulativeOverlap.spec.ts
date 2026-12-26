@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveUsageMeasuredTokens } from '@happier-dev/protocol/usage/usageAggregation';
+import { addUsageMeasuredTokens, aggregateUsageContributionCosts, resolveUsageMeasuredTokens } from '@happier-dev/protocol/usage/usageAggregation';
+import { estimateUsageModelCost, repriceUsageObservationCost } from '@happier-dev/protocol/usage/usageCost';
+import { bundledUsageModelPriceCatalog } from '@happier-dev/protocol/usage/usageModelPriceCatalog';
 
 import { createEmptyUsageCost, createEmptyUsageTokens } from '../usageMetrics';
 import { buildUsageActivity } from './buildUsagePremiumSections';
+import { projectScopedUsageContribution } from './buildUsageResultProjection';
 import { resolveScopedUsageContributions, type ScopedUsageEventRow } from './resolveScopedUsageContributions';
+import { matchesUsageFilters } from './usageQueryFilters';
 
 function checkpoint(id: string, time: number, input: number, cacheRead: number | null,
     counterEpoch: string, inputIncludesCache?: boolean): ScopedUsageEventRow {
@@ -20,6 +24,131 @@ function checkpoint(id: string, time: number, input: number, cacheRead: number |
 }
 
 describe('cumulative overlap accounting', () => {
+    describe('ACP checkpoints emitted during a prompt', () => {
+        function acp(id: string, sequence: number, turnId: string | null, kind: 'checkpoint' | 'result',
+            tokens: Partial<ScopedUsageEventRow['tokens']>, runtime = 'first-runtime'): ScopedUsageEventRow {
+            return {
+                ...checkpoint(id, sequence, 0, null, runtime),
+                agentId: 'fx', turnId, source: kind === 'checkpoint' ? 'acp-usage-update' : 'acp-prompt-usage',
+                scope: kind === 'checkpoint' ? 'session_cumulative' : 'turn_delta',
+                isCumulative: kind === 'checkpoint',
+                tokens: { ...createEmptyUsageTokens(), ...tokens },
+                metadata: { usageAccounting: { path: 'runtime', runtimeEventOrder: { runtimeIncarnationId: runtime, sequence } } },
+            };
+        }
+
+        const whole = { input: 10, output: 4, total: 14, cacheRead: 3, reasoning: 2 };
+        const total = (rows: ScopedUsageEventRow[]) => resolveScopedUsageContributions(rows).totalContributions
+            .reduce((sum, row) => addUsageMeasuredTokens(sum, row.tokens), createEmptyUsageTokens());
+        const result = acp('result', 2, 'one', 'result', whole);
+        const before = acp('before', 1, 'one', 'checkpoint', whole);
+
+        it('counts an earlier in-turn checkpoint and its prompt result once', () => {
+            expect(total([before, result])).toEqual({ ...createEmptyUsageTokens(), ...whole });
+        });
+
+        it('attributes the whole reply to its priced model and turn', () => {
+            const modelId = 'gpt-5.4-mini';
+            const tokens = { ...whole, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+            const checkpoint = acp('update', 1, 'one', 'checkpoint', tokens);
+            const reply = { ...acp('reply', 2, 'one', 'result', tokens), modelId };
+            const { totalContributions } = resolveScopedUsageContributions([checkpoint, reply]);
+            const model = totalContributions.filter(row => matchesUsageFilters(row, { modelIds: [modelId] }))
+                .map(projectScopedUsageContribution);
+            const expected = estimateUsageModelCost(modelId, tokens)?.total;
+            expect(expected).toBeGreaterThan(0);
+            expect(model.map(row => ({ turn: row.turnId, tokens: row.tokens.total,
+                estimate: repriceUsageObservationCost(row.cost, row.modelId, row.tokenCategories ?? null,
+                    bundledUsageModelPriceCatalog, {}, 'api_equivalent').effectiveUsd,
+            }))).toEqual([{ turn: 'one', tokens: 14, estimate: expected }]);
+        });
+
+        it.each([
+            ['reportedUsd', 'provider_reported', 'reported'],
+            ['estimatedUsd', 'pricing_estimate', 'estimated'],
+        ] as const)('counts %s once and keeps the full reply amount for a partial checkpoint', (field, costSource, mode) => {
+            const withAmount = (row: ScopedUsageEventRow, amount: number) => ({
+                ...row, cost: { ...row.cost, [field]: amount, costSource },
+            });
+            const checkpoint = withAmount(acp('partial', 1, 'one', 'checkpoint', { input: 6, total: 6 }), 0.06);
+            const reply = withAmount(result, 0.14);
+            const next = withAmount(acp('next', 3, 'two', 'checkpoint', { input: 20, output: 8, total: 28 }), 0.28);
+            const settled = resolveScopedUsageContributions([checkpoint, reply]).totalContributions;
+            expect(aggregateUsageContributionCosts(settled, mode)[field]).toBe(0.14);
+            expect(settled.find(row => row.turnId === 'one')).toMatchObject({ tokens: { total: 14 }, cost: { [field]: 0.14 } });
+            const continued = resolveScopedUsageContributions([checkpoint, reply, next]).totalContributions;
+            expect(aggregateUsageContributionCosts(continued, mode)[field]).toBe(0.28);
+        });
+
+        it('keeps the reply estimate when it covers only part of the checkpoint', () => {
+            const checkpoint = acp('larger', 1, 'one', 'checkpoint', { input: 16, output: 4, total: 20 });
+            const priced = (row: ScopedUsageEventRow, amount: number) => ({
+                ...row, cost: { ...row.cost, estimatedUsd: amount, costSource: 'pricing_estimate' },
+            });
+            const { totalContributions } = resolveScopedUsageContributions([priced(checkpoint, 0.20), priced(result, 0.14)]);
+            expect(totalContributions.map(({ turnId, tokens, cost }) => [turnId, tokens.total, cost.estimatedUsd]))
+                .toEqual([[null, 6, 0.06], ['one', 14, 0.14]]);
+            expect(aggregateUsageContributionCosts(totalContributions, 'estimated').estimatedUsd).toBe(0.20);
+        });
+
+        it('counts either observation by itself and a checkpoint after the result', () => {
+            const after = acp('after', 3, 'one', 'checkpoint', whole);
+            for (const rows of [[before], [result], [result, after]]) {
+                expect(total(rows).total).toBe(14);
+            }
+        });
+
+        it('counts a second turn after the first turn and its checkpoint', () => {
+            expect(total([before, result, acp('second', 3, 'two', 'result', whole)]).total).toBe(28);
+            const duringSecond = acp('during-second', 3, 'two', 'checkpoint', { input: 14, output: 6, total: 20 });
+            expect(total([result, duringSecond, acp('second', 4, 'two', 'result', whole)]).total).toBe(28);
+        });
+
+        it('counts only the uncovered part and settles it at the next checkpoint', () => {
+            const partial = acp('partial', 1, 'one', 'checkpoint', { input: 6, output: 1, total: 7, cacheRead: 2 });
+            expect(total([partial, result])).toEqual({ ...createEmptyUsageTokens(), ...whole });
+            const next = acp('next', 3, 'two', 'checkpoint', { input: 20, output: 8, total: 28, cacheRead: 6, reasoning: 4 });
+            expect(total([partial, result, next])).toMatchObject({ input: 20, output: 8, total: 28, cacheRead: 6, reasoning: 4 });
+        });
+
+        it('keeps equal counters from other turns, runtimes, or an unattributed update', () => {
+            expect(total([{ ...before, turnId: 'other' }, result]).total).toBe(28);
+            expect(total([before, acp('restart-result', 2, 'one', 'result', whole, 'restarted')]).total).toBe(28);
+            expect(total([{ ...before, turnId: null }, result]).total).toBe(28);
+            expect(total([{ ...before, metadata: undefined }, result]).total).toBe(28);
+            expect(total([acp('unordered-result', 0, 'one', 'result', whole), before]).total).toBe(14);
+        });
+
+        it('adds successive increments and preserves facets absent from a checkpoint', () => {
+            const first = acp('input', 1, 'one', 'checkpoint', { input: 6, total: 6 });
+            const second = acp('input-complete', 2, 'one', 'checkpoint', { input: 10, total: 10 });
+            const reply = acp('reply', 3, 'one', 'result', whole);
+            expect(total([first, second, reply])).toEqual({ ...createEmptyUsageTokens(), ...whole });
+        });
+
+        it('keeps a measured whole separate from overlapping cache and reasoning details', () => {
+            const declareOverlap = (row: ScopedUsageEventRow) => ({
+                ...row,
+                metadata: { usageAccounting: {
+                    ...(row.metadata as { usageAccounting: object }).usageAccounting,
+                    inputIncludesCache: true, outputIncludesReasoning: true,
+                } },
+            });
+            const update = declareOverlap(acp('parts', 1, 'one', 'checkpoint', { input: 4, cacheRead: 2 }));
+            const reply = declareOverlap(acp('reply', 2, 'one', 'result', { input: 10, output: 4, cacheRead: 3, reasoning: 2 }));
+            const counted = total([update, reply]);
+            expect(counted).toMatchObject({ input: 10, output: 4, cacheRead: 3, reasoning: 2, total: null });
+            expect(resolveUsageMeasuredTokens(counted).total).toBe(14);
+        });
+
+        it('counts a reset from zero in a new runtime', () => {
+            const start = acp('reset', 3, null, 'checkpoint', { input: 0, output: 0, total: 0 }, 'restarted');
+            const update = acp('new', 4, 'two', 'checkpoint', whole, 'restarted');
+            const second = acp('second', 5, 'two', 'result', whole, 'restarted');
+            expect(total([before, result, start, update, second]).total).toBe(28);
+        });
+    });
+
     it('reconciles daily native totals after a refused checkpoint arrives late', () => {
         const day = 86_400_000;
         const first = { ...checkpoint('first', day, 100, null, 'same'), agentId: 'codex', modelId: 'gpt-5.3-codex' };

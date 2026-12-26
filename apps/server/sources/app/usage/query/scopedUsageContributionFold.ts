@@ -1,3 +1,5 @@
+import { ACP_USAGE_UPDATE_SOURCE } from '@happier-dev/agent-session-host/runtimeUsageObservation';
+import { areSameAgentRoutingIdentity } from '@happier-dev/agents/runtime/identity/routing';
 import { estimateUsageModelCost } from '@happier-dev/protocol/usage/usageCost';
 import { resolveUsageTokenCategories } from '@happier-dev/protocol/usage/usageTokenCategories';
 import { UsageObservationTokensSchema, type UsageObservationTokens, type UsageAccountingCoverageReason, type UsageAnalyticsTokens } from '@happier-dev/protocol/usage/usageAnalyticsContracts';
@@ -282,6 +284,32 @@ function complete<Result>(steps: FoldSteps<Result>): Result {
 
 const never = () => false;
 
+function readAcpTurnCounter(row: ScopedUsageEventRow) {
+    const accounting = row.accountingEvidence?.accounting;
+    if (!row.turnId || !row.sessionId || !row.agentId || accounting?.path !== 'runtime' || !accounting.runtimeEventOrder) return;
+    const { runtimeIncarnationId, sequence } = accounting.runtimeEventOrder;
+    return { sessionId: row.sessionId, agentId: row.agentId, runtimeIncarnationId, sequence, epoch: accounting.counterEpoch };
+}
+
+type AcpTurnCounter = NonNullable<ReturnType<typeof readAcpTurnCounter>>;
+
+function precedesOnAcpTurnCounter(before: AcpTurnCounter, after: AcpTurnCounter): boolean {
+    return before.runtimeIncarnationId === after.runtimeIncarnationId
+        && before.epoch === after.epoch && before.sequence < after.sequence
+        && before.sessionId === after.sessionId && areSameAgentRoutingIdentity(before.agentId, after.agentId);
+}
+
+function subtractAcpTurnMeasurements(current: UsageMeasurements, covered: UsageMeasurements): UsageMeasurements {
+    const tokens = withThreadTokenIncrease(subtractUsageTokens(current.tokens, covered.tokens), current.tokens, covered.tokens);
+    const comparableCost = comparableScopedUsageCost(current.cost, covered.cost);
+    if (!comparableCost) return { tokens, cost: current.cost };
+    const cost = uncoveredCostMeasurements(current.cost, undefined, comparableCost, acpCounterCostFields);
+    if (cost.breakdown && cost.costSource === comparableCost.costSource) {
+        cost.breakdown = uncoveredCostMeasurements(cost.breakdown, undefined, comparableCost.breakdown, Object.keys(cost.breakdown));
+    }
+    return { tokens, cost };
+}
+
 /** The canonical one-shot accounting fold shared by scalar and batch reads. */
 function* foldRetainedUsageContributions(rows: readonly ScopedUsageEventRow[],
     ranks: Map<string, number>, shouldYield: () => boolean, sessionMembership?: UsageSessionMembership): FoldSteps<ResolvedScopedUsageContributions> {
@@ -324,6 +352,7 @@ function* foldRetainedUsageContributions(rows: readonly ScopedUsageEventRow[],
     let pendingTokenDeltas: UsageAnalyticsTokens = createEmptyUsageTokens();
     let checkpointCost: ReturnType<typeof createScopedUsageCheckpointCost> | undefined;
     let pending: ScopedUsageEventRow[] = [];
+    let acpTurnCheckpoints: Map<string, { counter: AcpTurnCounter; contributionIndexes: number[] }> | undefined;
     let intervalStartIndex = 0;
     let reportedCoverageStartIndex = 0;
     const snapshotReasons = new Set<UsageAccountingCoverageReason>();
@@ -333,8 +362,26 @@ function* foldRetainedUsageContributions(rows: readonly ScopedUsageEventRow[],
         if (shouldYield()) yield;
         if (isScopedUsageTurnDelta(row)) {
             const item = contribution(row);
+            let unsettled = row;
+            if (row.source === 'acp-prompt-usage' && row.turnId && acpTurnCheckpoints) {
+                const earlier = acpTurnCheckpoints.get(row.turnId);
+                const counter = earlier && readAcpTurnCounter(row);
+                if (earlier && counter && precedesOnAcpTurnCounter(earlier.counter, counter)) {
+                    // Attribute the overlap to the reply. Only its uncovered part can settle a later checkpoint.
+                    unsettled = item;
+                    for (const index of earlier.contributionIndexes) {
+                        const checkpoint = base[index]!;
+                        const remainder = subtractAcpTurnMeasurements(checkpoint, unsettled);
+                        const repeats = repeatsCountedUsage(true, remainder.tokens, checkpoint.tokens, undefined, unsettled.tokens, false);
+                        base[index] = { ...checkpoint, ...remainder, ...repeats };
+                        unsettled = { ...unsettled, ...subtractAcpTurnMeasurements(unsettled, checkpoint) };
+                        if (shouldYield()) yield;
+                    }
+                    acpTurnCheckpoints.delete(row.turnId);
+                }
+            }
             base.push(item);
-            pending.push(row);
+            pending.push(unsettled);
             if (!row.accountingEvidence?.accounting?.inferenceId) {
                 uncorrelatedSources.add(row.source);
                 hasInScopeUncorrelatedTurn ||= isInScope(row);
@@ -374,6 +421,7 @@ function* foldRetainedUsageContributions(rows: readonly ScopedUsageEventRow[],
             // A new epoch cannot settle deltas retained across older snapshots.
             // Keep only this interval, as with an ordinary counter reset.
             pendingTokenDeltas = intervalTokens;
+            acpTurnCheckpoints?.clear();
         }
         if (reset) reportedCoverageStartIndex = intervalStartIndex;
         if (reset && !witnessedReset && isInScope(row)) snapshotReasons.add('counter_discontinuity');
@@ -444,6 +492,7 @@ function* foldRetainedUsageContributions(rows: readonly ScopedUsageEventRow[],
         // counters and final summaries may carry merely the current/last model.
         const residualModelId = row.scope === 'session_cumulative'
             && row.accountingEvidence?.accounting?.historyComplete === true ? row.modelId : null;
+        const checkpointStart = base.length;
         if (coveredIds.length > 0) {
             if (hasResidual) {
                 coveredIds.push(row.id);
@@ -468,6 +517,17 @@ function* foldRetainedUsageContributions(rows: readonly ScopedUsageEventRow[],
             const residual = contribution({ ...row, modelId: residualModelId, turnId: null }, tokens, cost);
             const item = { ...residual, ...repeats, coverageReasons };
             base.push(item);
+        }
+        if (hasTokenSnapshot && base.length > checkpointStart
+            && row.scope === 'session_cumulative' && row.source === ACP_USAGE_UPDATE_SOURCE && row.turnId) {
+            const counter = readAcpTurnCounter(row);
+            if (counter) {
+                const earlier = acpTurnCheckpoints?.get(row.turnId);
+                const contributionIndexes = earlier && precedesOnAcpTurnCounter(earlier.counter, counter)
+                    ? earlier.contributionIndexes : [];
+                for (let index = checkpointStart; index < base.length; index++) contributionIndexes.push(index);
+                (acpTurnCheckpoints ??= new Map()).set(row.turnId, { counter, contributionIndexes });
+            }
         }
         if (hasReportedTotal) reportedCoverageStartIndex = base.length;
         if (hasTokenSnapshot || witnessedReset) {
@@ -505,6 +565,7 @@ function* foldRetainedUsageContributions(rows: readonly ScopedUsageEventRow[],
 
 const tokenFacets = Object.keys(UsageObservationTokensSchema.shape) as (keyof ScopedUsageEventRow['tokens'])[];
 const costFacets = ['reportedUsd', 'invoiceUsd'] as const;
+const acpCounterCostFields = [...costFacets, 'estimatedUsd'] as const;
 
 type UsageMeasurements = Pick<ScopedUsageContribution, 'tokens' | 'cost'>;
 type ThreadUsageObservation = ScopedUsageEventRow & Pick<UsageMeasurements, 'tokens'>;

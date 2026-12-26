@@ -5,9 +5,12 @@ import { TestInteractions } from '../../../../apps/cli/src/agent/acp/testkit/int
 import { writeAcpTestAgentScript } from '../../../../apps/cli/src/agent/acp/testkit/subprocessHarness';
 import { withTempDir } from '../../../../apps/cli/src/testkit/fs/tempDir';
 import { createAgentSessionTurnInvariant } from '../../../agent-session-host/src/agentSessionTurnInvariant.js';
+import { FX_PROMPT_USAGE } from '../../../plugins/fx/src/agent/acp/usage';
 import { handleGrokPromptComplete } from '../../../plugins/grok/src/agent/acp/completion';
 import { GROK_PROMPT_USAGE } from '../../../plugins/grok/src/agent/acp/usage';
 import { createPublicAcpSession, type PublicAcpComposerDependencies } from '../../../../apps/cli/src/agent/acp/runtime/publicSession/createPublicAcpSession';
+import { createNativeAgentSessionUsageObserver } from '../../../../apps/cli/src/agent/runtime/registry/engineRegistry/nativeAgentSession';
+import { buildUsageEventIngestRequest } from '../../../../apps/cli/src/usage/buildUsageEventIngestRequest';
 import { addUsageCost, addUsageTokens, createEmptyUsageCost, createEmptyUsageTokens } from '@happier-dev/protocol/usage/usageAggregation';
 
 // The Server keeps its own compiler alias program; only this structural port crosses it.
@@ -24,6 +27,71 @@ const { resolveScopedUsageContributions } = await import(usageQueryPath) as {
 };
 
 describe('public ACP prompt usage', () => {
+  it('counts an FX checkpoint emitted before its prompt result once', async () => {
+    await withTempDir('public-acp-fx-checkpoint-', async cwd => {
+      const script = writeAcpTestAgentScript({ dir: cwd, fileName: 'fx-checkpoint.mjs', source: `
+        import { createInterface } from 'node:readline';
+        const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
+        for await (const line of createInterface({ input: process.stdin })) {
+          const request = JSON.parse(line);
+          if (request.id === undefined) continue;
+          let result = {};
+          if (request.method === 'initialize') result = { protocolVersion: 1, agentCapabilities: {} };
+          if (request.method === 'session/new') result = { sessionId: 'native-session' };
+          if (request.method === 'session/prompt') {
+            const usage = { inputTokens: 10, outputTokens: 4, cachedReadTokens: 3, reasoningTokens: 2, totalTokens: 14 };
+            send({ method: 'session/update', params: { sessionId: request.params.sessionId, update: {
+              sessionUpdate: 'usage_update', used: 14, size: 100, ...usage,
+            } } });
+            result = { stopReason: 'end_turn', usage };
+          }
+          send({ id: request.id, result });
+        }
+      ` });
+      const runtime = await createPublicAcpSession({ kind: 'create', sessionId: 'host', cwd }, {
+        transport: { kind: 'stdio', executable: { kind: 'systemTool', id: 'fixture' } },
+        definition: { usage: FX_PROMPT_USAGE, mcp: { policy: 'pass_through' } },
+      }, {
+        pluginId: 'fx', agentId: 'fx', signal: new AbortController().signal, isCurrent: () => true,
+        systemTools: { resolve: async () => ({ toolId: 'fixture', launch: {
+          kind: 'binary', executablePath: process.execPath, args: [script],
+        } }) },
+        interactions: new TestInteractions(async () => { throw new Error('Unexpected interaction'); }),
+        media: { async registerSourceRoot() { throw new Error('Unexpected media'); } },
+        models: { bind: () => ({ dispose() {} }) }, modes: { bind: () => ({ dispose() {} }) },
+      });
+      const rows: ScopedUsageEventRow[] = [];
+      const publishUsage = createNativeAgentSessionUsageObserver({
+        provider: 'fx',
+        publish(input) {
+          const request = buildUsageEventIngestRequest({ sessionId: 'host', ...input });
+          if (!request) return;
+          const observedAt = new Date(request.observedAt);
+          rows.push({
+            ...request, id: input.externalKey, sessionId: request.sessionId ?? null, observedAt, createdAt: observedAt,
+            turnId: request.turnId ?? null, modelId: request.modelId ?? null, backendMode: request.backendMode ?? null,
+            projectKey: request.projectKey ?? null, workspaceId: request.workspaceId ?? null,
+            contextUsedTokens: request.context?.usedTokens ?? null, contextWindowTokens: request.context?.windowTokens ?? null,
+          });
+        },
+      }, () => true);
+      const subscription = runtime.watch(event => {
+        if (event.kind === 'usage-observed') publishUsage(event);
+      });
+      try {
+        await runtime.send({ inputIds: ['input'], input: { text: 'fixture' }, delivery: { kind: 'newTurn', turnId: 'turn' } });
+        await expect.poll(() => rows.map(({ turnId, scope }) => [turnId, scope]))
+          .toEqual([['turn', 'session_cumulative'], ['turn', 'turn_delta']]);
+        const recorded = resolveScopedUsageContributions(rows).totalContributions;
+        expect(recorded.reduce((sum, event) => addUsageTokens(sum, event.tokens), createEmptyUsageTokens()))
+          .toEqual({ input: 10, output: 4, total: 14, cacheRead: 3, cacheWrite: null, reasoning: 2 });
+      } finally {
+        subscription.dispose();
+        await runtime.dispose();
+      }
+    });
+  });
+
   it.each(['prompt response', 'usage_update', 'both'] as const)('records %s accounting once after completion has settled the turn', async source => {
     await withTempDir('public-acp-late-usage-', async cwd => {
       // Captured QA-MUSE-GATEWAY-1116 prompt response, numeric metadata only.
