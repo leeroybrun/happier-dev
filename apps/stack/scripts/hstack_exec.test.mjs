@@ -155,6 +155,13 @@ test('a run leaves no temporary folder when its whole process group is killed, a
   assert.equal(await removed(join(own, folder)), true, 'sending');
 });
 
+test('a Stack test run keeps the temporary folder that its runner protects', { skip }, t => {
+  const { run, repo, base, env } = checkout(t);
+  execFileSync('git', ['config', 'happier.directTests', 'true'], { cwd: repo });
+  Object.assign(env, { HAPPIER_STACK_TEST_ISOLATED_ROOT: base, TMPDIR: base });
+  assert.equal(run('--', 'sh', '-c', 'echo "$TMPDIR"', '--test').stdout.trim(), base);
+});
+
 test('a run ends the programs left in its folders, also those in a scope of their own, and no others', { skip }, async t => {
   const { run, base, repo } = checkout(t);
   const leave = (name, folder, ignore = '') => `(mkdir -p "${folder}" && cd "${folder}" && $own sh -c '${ignore} echo $$ >${base}/${name}; exec sleep 300' &) >/dev/null 2>&1 </dev/null; while [ ! -s ${base}/${name} ]; do sleep 0.1; done; `;
@@ -291,7 +298,9 @@ test('a checkout without packages of its own runs with those of the main one, an
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
+  mkdirSync(join(repo, 'packages/a/node_modules'), { recursive: true });
   assert.equal(show(), 'edited in the lane,linked,missing');
+  assert.deepEqual(readdirSync(join(path, 'packages/a/node_modules')), [], 'nothing is linked from an empty folder');
   assert.equal(execFileSync('git', ['status', '--short'], { cwd: path, encoding: 'utf8' }), ' M packages/a/src/index.js\n');
   // An installation in the main checkout.
   mkdirSync(join(repo, 'node_modules/later'));
@@ -630,6 +639,28 @@ test('a run with --queue-first gets the next place, also before one that asks mo
   holder.kill();
   assert.deepEqual(await Promise.all(runs), [0, 0]);
   assert.deepEqual(order, ['first', 'other']);
+});
+
+test('small runs go in the order they came, also those with --queue-first', { skip, timeout: 60_000 }, async t => {
+  const { base, start, worker } = checkout(t);
+  writeFileSync(join(base, 'workers.json'), JSON.stringify({ targets: [{ name: 'w', ssh: 'w', places: 1, smallPlaces: 1 }] }));
+  mkdirSync(join(worker, '.happier-stack/run/places'), { recursive: true });
+  const holder = spawn('flock', ['-F', join(worker, '.happier-stack/run/places/small-1'), 'sleep', '50'], { stdio: 'ignore' });
+  t.after(() => holder.kill());
+  const order = [];
+  const small = (word, ...options) => {
+    const child = start('--worker', ...options, '--', 'echo', word, 'x.test.mjs');
+    t.after(() => child.kill());
+    child.stdout.on('data', data => order.push(String(data).split(' ')[0]));
+    return new Promise(resolve => child.once('close', resolve));
+  };
+  const runs = [small('earlier')];
+  await sleep(1500);
+  runs.push(small('later', '--queue-first'));
+  await sleep(3000);
+  holder.kill();
+  assert.deepEqual(await Promise.all(runs), [0, 0]);
+  assert.deepEqual(order, ['earlier', 'later']);
 });
 
 test('launchers that wait for the same worker share its answers, and one of them takes a free place', { skip, timeout: 90_000 }, async t => {

@@ -11,7 +11,7 @@
 # --large gives it 16 here and 20 on a worker.
 # --arch=x64 or --arch=arm64 leaves out the workers of another type, for what is compiled there and used elsewhere.
 # --required-tools=docker leaves out the workers without Docker. It knows no other tool.
-# --queue-first takes the next place on a worker before all runs of its size that wait without it.
+# --queue-first gives a large run the next place on a worker, before all large ones that wait without it.
 # --repo=CHECKOUT runs it in another checkout. One without node_modules uses the packages of the main checkout. 0.2,
 # installed with yarn, runs only here.
 # A worker gets the files as they are now, open edits included, in a folder of its own that is deleted afterwards.
@@ -82,7 +82,8 @@ link_modules() { # installed folder name...
   mkdir -p "$to"
   copied="$* $(cd "$from" && find . -maxdepth 1 -type l | sed 's,^./,,')"
   for own in $copied; do rm -rf "${to:?}/$own"; done
-  ln -sfn "$from/"* "$to/"
+  set -- "$from/"*
+  [ "$1" = "$from/*" ] || ln -sfn "$@" "$to/"
   for own in $copied; do
     [ ! -e "$from/$own" ] && [ ! -L "$from/$own" ] || { rm -f "$to/$own"; cp -RpP "$from/$own" "$to/"; }
   done
@@ -254,9 +255,10 @@ run_here() {
       nice find "$state/cache" -type f -exec chmod u+rw {} +) </dev/null >/dev/null 2>&1 &
   fi
   # Tests leave folders behind when they are stopped; they go with this one. Node's compile cache stays.
+  # The runner of the Stack tests has a folder of its own, outside which they may change nothing.
   export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$state/cache/node}"
   temporary=''
-  case "$*" in *vitest*|*--test*) temporary=$(mktemp -d /tmp/hs.XXXXXX) && export TMPDIR="$temporary" ;; esac
+  case "${HAPPIER_STACK_TEST_ISOLATED_ROOT:+own }$*" in "own "*) ;; *vitest*|*--test*) temporary=$(mktemp -d /tmp/hs.XXXXXX) && export TMPDIR="$temporary" ;; esac
   run_scoped "$limit" "$temporary" "$@"
 }
 
@@ -552,6 +554,8 @@ run_there() {
     *typecheck*|*runTypeScriptCli*) size=large ;;
   esac
   [ -z "$large" ] || size=large
+  # With a priority that everybody asks for, those who don't would never get a turn.
+  [ -z "$first" ] || [ "$size" = large ] || { first=''; say 'a small run goes in the order it came, also with --queue-first'; }
   needs=${docker:-$needs}${arch:+,$arch}
   # A worker chosen by name was not asked before; a file name alone does not make it refuse.
   insist=-; [ -z "$target" ] || insist=${docker:--}${arch:+,$arch}
