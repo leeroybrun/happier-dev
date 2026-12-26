@@ -8286,6 +8286,7 @@ encryptedUnavailable: "Détails chiffrés indisponibles",
     theme: "Thème",
     themeDescription: "Choisis ton schéma de couleurs préféré",
     themeOptions: {
+      adaptiveShort: 'Auto',
       adaptive: "Adaptatif",
       light: "Clair",
       dark: "Sombre",

@@ -49,6 +49,8 @@ import { useOptionalPluginUiScrollActivityTracker, type PluginUiScrollActivityTr
 export type HappierSelectionTileOption<T extends string, I extends string = string> = Readonly<{
   id: T;
   title: string;
+  /** Short caption for a visual tile. The accessible name keeps the full title. */
+  visualLabel?: string;
   subtitle?: string;
   icon?: I;
   /** Bare identity art in the icon slot; no synthetic glyph vocabulary. */
@@ -559,7 +561,7 @@ function VisualSelectionTiles<T extends string, I extends string>(props: Happier
         const action = option.action;
         const selected = action === undefined && isSelected(props, option.id);
         const disabled = option.disabled === true;
-        const label = props.renderText({ role: 'visualLabel', text: option.title, selected, compact: false, numberOfLines: props.labelLines ?? 2 });
+        const label = props.renderText({ role: 'visualLabel', text: option.visualLabel ?? option.title, selected, compact: false, numberOfLines: props.labelLines ?? 2 });
         const tileFrame = [styles.visualTile, fill ? styles.visualTileFill : null, columnBasis];
         const accessory = props.renderOptionAccessory;
         const tile = (

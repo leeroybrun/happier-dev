@@ -8215,6 +8215,7 @@ export const ru: TranslationStructure = {
     theme: "Тема",
     themeDescription: "Выберите предпочтительную цветовую схему",
     themeOptions: {
+      adaptiveShort: 'Авто',
       adaptive: "Адаптивная",
       light: "Светлая",
       dark: "Тёмная",

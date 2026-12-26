@@ -8470,6 +8470,7 @@ encryptedUnavailable: "Verschlüsselte Details nicht verfügbar",
         theme: 'Theme',
         themeDescription: 'Wähle dein bevorzugtes Farbschema',
         themeOptions: {
+            adaptiveShort: 'Auto',
             adaptive: 'Automatisch',
             light: 'Hell',
             dark: 'Dunkel',

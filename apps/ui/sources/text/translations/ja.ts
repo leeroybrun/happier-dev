@@ -8790,6 +8790,7 @@ localTailscale: {
     theme: "テーマ",
     themeDescription: "お好みの配色を選択",
     themeOptions: {
+      adaptiveShort: '自動',
       adaptive: "自動",
       light: "ライト",
       dark: "ダーク",

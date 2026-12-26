@@ -8314,6 +8314,7 @@ encryptedUnavailable: "Zaszyfrowane dane niedostępne",
     theme: "Motyw",
     themeDescription: "Wybierz preferowaną kolorystykę",
     themeOptions: {
+      adaptiveShort: 'Auto',
       adaptive: "Adaptacyjny",
       light: "Jasny",
       dark: "Ciemny",

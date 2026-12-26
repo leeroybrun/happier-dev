@@ -38,6 +38,8 @@ const WEB_VISUAL_TEXT_WRAPPING: TextStyle & { overflowWrap: 'normal'; wordBreak:
 export interface SelectionTile<T extends string> {
     id: T;
     title: string;
+    /** Short caption for a visual tile. The accessible name keeps the full title. */
+    visualLabel?: string;
     subtitle?: string;
     icon?: IconName;
     /**

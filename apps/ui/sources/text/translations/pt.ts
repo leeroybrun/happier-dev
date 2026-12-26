@@ -8575,6 +8575,7 @@ encryptedUnavailable: "Detalhes encriptados indisponíveis",
     theme: "Tema",
     themeDescription: "Escolha seu esquema de cores preferido",
     themeOptions: {
+      adaptiveShort: 'Auto',
       adaptive: "Adaptativo",
       light: "Claro",
       dark: "Escuro",

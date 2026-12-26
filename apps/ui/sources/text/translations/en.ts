@@ -8790,6 +8790,7 @@ const enSettingsAppearance = {
   theme: REGISTRY_KIND_WORDS_EN.theme,
   themeDescription: 'Choose your preferred color scheme',
   themeOptions: {
+    adaptiveShort: 'Auto',
     adaptive: 'Adaptive',
     light: 'Light',
     dark: 'Dark',

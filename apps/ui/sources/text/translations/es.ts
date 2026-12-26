@@ -8463,6 +8463,7 @@ encryptedUnavailable: "Detalles cifrados no disponibles",
     theme: "Tema",
     themeDescription: "Elige tu esquema de colores preferido",
     themeOptions: {
+      adaptiveShort: 'Auto',
       adaptive: "Adaptativo",
       light: "Claro",
       dark: "Oscuro",

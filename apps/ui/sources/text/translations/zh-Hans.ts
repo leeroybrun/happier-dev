@@ -8219,6 +8219,7 @@ export const zhHans: TranslationStructure = {
     theme: "主题",
     themeDescription: "选择您喜欢的配色方案",
     themeOptions: {
+      adaptiveShort: '自动',
       adaptive: "自适应",
       light: "浅色",
       dark: "深色",

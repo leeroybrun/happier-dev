@@ -8010,6 +8010,7 @@ encryptedUnavailable: "Detalls xifrats no disponibles",
         theme: 'Tema actual',
         themeDescription: 'Tria el teu esquema de colors preferit',
         themeOptions: {
+            adaptiveShort: 'Auto',
             adaptive: 'Adaptatiu',
             light: 'Clar',
             dark: 'Fosc',

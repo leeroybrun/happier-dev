@@ -345,7 +345,12 @@ export const WorkspaceRouteBody = React.memo(function AppearanceSettingsScreen()
                             }
                         }}
                         options={[
-                            { id: 'adaptive', title: t('settingsAppearance.themeOptions.adaptive'), preview: <ThemeModePreview mode="adaptive" /> },
+                            {
+                                id: 'adaptive',
+                                title: t('settingsAppearance.themeOptions.adaptive'),
+                                visualLabel: deviceType === 'phone' ? t('settingsAppearance.themeOptions.adaptiveShort') : undefined,
+                                preview: <ThemeModePreview mode="adaptive" />,
+                            },
                             { id: 'light', title: t('settingsAppearance.themeOptions.light'), preview: <ThemeModePreview mode="light" /> },
                             { id: 'dark', title: t('settingsAppearance.themeOptions.dark'), preview: <ThemeModePreview mode="dark" /> },
                         ]}

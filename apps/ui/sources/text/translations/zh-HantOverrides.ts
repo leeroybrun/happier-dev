@@ -7374,6 +7374,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         theme: '目前主題',
         themeDescription: '選擇您喜歡的配色方案',
         themeOptions: {
+            adaptiveShort: '自動',
             adaptive: '自適應',
             light: '淺色',
             dark: '深色',

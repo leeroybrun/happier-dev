@@ -8694,6 +8694,7 @@ encryptedUnavailable: "Dettagli crittografati non disponibili",
     theme: "Tema",
     themeDescription: "Scegli lo schema di colori preferito",
     themeOptions: {
+      adaptiveShort: 'Auto',
       adaptive: "Adattivo",
       light: "Chiaro",
       dark: "Scuro",
