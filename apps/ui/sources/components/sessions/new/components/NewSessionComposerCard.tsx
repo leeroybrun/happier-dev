@@ -22,7 +22,7 @@ import { describeSessionIsolationOutcome } from '@/components/sessions/new/place
 import { NewSessionRequesterFolderHint } from '@/components/sessions/new/components/NewSessionRequesterFolderHint';
 import { NewSessionCreationReviewLine } from '@/components/sessions/new/components/NewSessionCreationReviewLine';
 import { NewSessionLaunchApprovalNotice } from '@/components/sessions/new/components/NewSessionLaunchApprovalNotice';
-import { useComposerTextSelector } from '@/components/sessions/agentInput/composerTextStore';
+import { isEmptyComposerText, useComposerTextSelector } from '@/components/sessions/agentInput/composerTextStore';
 import { isNewSessionComposerEditable } from '@/components/sessions/new/hooks/screenModel/useNewSessionComposerDocument';
 import type { NewSessionSimplePanelProps } from '@/components/sessions/new/components/NewSessionSimplePanel';
 import { useNewSessionWorkflowStart } from '../hooks/useNewSessionWorkflowStart';
@@ -35,7 +35,6 @@ import type { GlassSurfaceGroup } from '@/components/ui/glass/glassMaterial';
 import { HomeJoiningMachine } from '@/components/hub/composer/HomeJoiningMachinePlacement';
 import { resolveServerProfileScopeIdForIdentifier } from '@/sync/domains/server/serverProfiles';
 
-const isEmptyComposerText = (text: string): boolean => text.length === 0;
 const EMPTY_COMPOSER_DECORATIONS: ReadonlyArray<never> = [];
 
 /**

@@ -29,6 +29,8 @@ export type ComposerTextStore = Readonly<{
 /** The read side of a composer's text: what a consumer needs to render or react to it. */
 export type ComposerTextSource = Pick<ComposerTextStore, 'getPrompt' | 'subscribe'>;
 
+export const isEmptyComposerText = (text: string): boolean => text.length === 0;
+
 export function createComposerTextStore(initialText: string): ComposerTextStore {
     let text = initialText;
     let hasText: boolean | undefined;

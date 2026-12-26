@@ -253,6 +253,7 @@ import { SessionBotFace } from "@/components/sessions/bots/face/SessionBotFace";
 import { useSessionFilePaneNavigation } from "@/components/sessions/panes/useSessionFileDetailsOpener";
 import { Platform, View } from "react-native";
 import { SessionSupporterAsk, touchSessionSupporterAsk } from "@/components/sessions/shell/view/SessionSupporterAsk";
+import { StoppedSessionStartIntent } from "@/components/sessions/composer/StoppedSessionStartIntent";
 import { SessionComposerCardStack, SessionComposerColumn } from "@/components/sessions/composer/SessionComposerColumn";
 import { useUnistyles } from "react-native-unistyles";
 import { shouldRequestRemoteControlAfterPendingEnqueue } from "@/sync/domains/session/control/localControlSwitch";
@@ -3453,6 +3454,8 @@ export function useSessionComposerController({
         });
         return next;
     }, [sessionId]);
+    const stoppedStartIntentEdit = React.useRef<((text: string) => void) | null>(null);
+    const onUserTextEdit = React.useCallback((text: string) => stoppedStartIntentEdit.current?.(text), []);
     const [voiceSendRefusal, setVoiceSendRefusal] = React.useState<{
         address: typeof sessionComposerAddress; scopeKey: string; message: string;
     } | null>(null);
@@ -7654,6 +7657,7 @@ export function useSessionComposerController({
                 submitAccessibilityLabel={externalSendUnavailableReason}
                 submitDisabledReason={isReadOnly ? t('session.sharing.viewOnlyMode') : externalSendUnavailableReason}
                 onChangeText={setVisibleComposerDraftValue}
+                onUserTextEdit={onUserTextEdit}
                 onComposerFocusChange={onComposerFocusChange}
                 onComposerFocusRequestChange={onComposerFocusRequestChange}
                 onPromptPickerOpenRequestChange={onPromptPickerOpenRequestChange}
@@ -9689,6 +9693,15 @@ export function useSessionComposerController({
                 />
             ) : null}
             </SessionComposerColumn>
+            {hasComposerInput && !isSessionActive && !isReadOnly && !embedded && !pendingComposerDocument
+                && !walkthroughRecipient && !recipientState.recipient && !recipientState.scmDiffSummaryDiscussion
+                && offersResume && messageStartsSession && isMachineReachable
+                && sessionMachineRecord && sessionMachineRecord.managedInputRuntime?.state !== 'asleep'
+                && sessionAccountLifetime ? (
+                <StoppedSessionStartIntent key={`${sessionAccountScopeKey}:${sessionId}:${sessionMachineRecord.id}`}
+                    textStore={composerTextStore} machineId={sessionMachineRecord.id} binding={sessionAccountLifetime}
+                    onEdit={stoppedStartIntentEdit} presentation={surfacePresentationSignal} />
+            ) : null}
             </View>
         </PluginContextualResourceStoreProvider>
     ) : null;

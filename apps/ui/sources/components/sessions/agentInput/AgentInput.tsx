@@ -459,6 +459,7 @@ interface AgentInputProps {
     inputAccessibilityHint?: string;
     /** Absent: full selectable document, with no editing, voice or submission. */
     onChangeText?: (text: string) => void;
+    onUserTextEdit?: (text: string) => void;
     /** Scope-local observer for the incumbent input's real focus transitions. */
     onComposerFocusChange?: (focused: boolean) => void;
     /** Scope-local access to this mounted input's existing imperative focus method. */
@@ -2415,7 +2416,8 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         composerEditedSinceOpenRef.current = true;
         setHasAutocompleteTextInteraction(true);
         props.onChangeText?.(text);
-    }, [props.onChangeText]);
+        props.onUserTextEdit?.(text);
+    }, [props.onChangeText, props.onUserTextEdit]);
 
     React.useEffect(() => {
         const selection = props.inputPersistence?.initialSelection;

@@ -4,7 +4,7 @@ import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { renderScreen } from '@/dev/testkit/render/renderScreen';
 import { createReactNavigationNativeMock } from '@/dev/testkit/mocks/reactNavigation';
-import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
+import { createSessionAccessFixture, createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import { createMachineFixture, createPlainMachineReadHttpResponseFixture, createPlainMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
 import { publishMachineInventoryForTest } from '@/dev/testkit/harness/machinePresence';
@@ -13,6 +13,7 @@ import { createDeferred } from '@/dev/testkit/hooks/createDeferred';
 import { MINIMUM_CLI_PENDING_QUEUE_V2_VERSION } from '@/utils/system/versionUtils';
 import { PENDING_INPUT_PROTOCOL_VERSION_V3 } from '@happier-dev/protocol/clientCompatibility/primitives';
 import { createSessionDraftPrivatePayloadV2 } from '@happier-dev/protocol/drafts/sessionDraftsV2';
+import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 import { RpcError, RPC_ERROR_CODES } from '@happier-dev/protocol/rpcErrors';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -48,6 +49,24 @@ vi.mock('@/components/ui/code/editor/CodeEditor', () => ({ CodeEditor: () => nul
 vi.mock('@/components/sessions/agentInput', () => ({
     AgentInput: (props: Record<string, unknown>) => React.createElement('AgentInput', props),
 }));
+
+const startIntents = vi.hoisted(() => [] as AbortSignal[]);
+vi.mock('@/sync/runtime/orchestration/serverScopedRpc/serverScopedMachineRpc', async (importOriginal) => {
+    const original = await importOriginal<typeof import('@/sync/runtime/orchestration/serverScopedRpc/serverScopedMachineRpc')>();
+    return {
+        ...original,
+        machineRpcWithServerScope: (request: Parameters<typeof original.machineRpcWithServerScope>[0]) => {
+            if (request.method !== RPC_METHODS.DAEMON_SESSION_CREATION_INTENT || !request.signal) {
+                return original.machineRpcWithServerScope(request);
+            }
+            const signal = request.signal;
+            startIntents.push(signal);
+            return new Promise((_resolve, reject) => {
+                signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+            });
+        },
+    };
+});
 
 const { installSessionPaneRuntimeTestHarness } = await import('../panes/sessionPaneRuntimeTestHarness');
 const admitted = createDeferred<void>();
@@ -101,6 +120,79 @@ const { createSessionDraftPersistenceStorage } = await import('@/sync/ops/sessio
 const { createSessionDraftRepository, flushSessionDraftLocally, getSessionDraftSnapshot } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
 
 describe('mounted composer Send with a browser draft conflict', () => {
+    it('holds one Machine intent during an eligible stopped draft and ends it on clear, start, or departure', async () => {
+        const scope = runtime.accountScope;
+        if (!scope) throw new Error('Expected the restored Account');
+        const stopped = createSessionFixture({ id: 's1', serverId: runtime.serverId, active: false,
+            pendingVersion: 1, pendingCount: 0, agentState: { controlledByUser: true },
+            metadata: { machineId: 'm1', host: 'test-home', flavor: 'codex', path: '/tmp', homeDir: '/tmp',
+                version: MINIMUM_CLI_PENDING_QUEUE_V2_VERSION } });
+        const publishSession = async (change: Partial<typeof stopped>) => {
+            await act(async () => { storage.getState().applySessions([{ ...stopped, ...change }]); });
+        };
+        storage.getState().applyMachines([createMachineFixture({ id: 'm1', active: true, activeAt: Date.now(),
+            access: createPlainMachineRowFixture({ id: 'm1', accountId: 'account-a' }).access })], true, { sourceServerId: runtime.serverId });
+        await publishMachineInventoryForTest(scope, [storage.getState().machines.m1!]);
+        await publishSession({});
+        expect((await sync.ensureSessionVisibleForMessageRoute('s1', {
+            serverId: runtime.serverId, forceRefresh: true, hydrateMessages: false,
+        })).kind).toBe('available');
+
+        const view = (visible = true) => <SessionView id="s1" routeServerId={runtime.serverId}
+            surfaceFocusedOverride={visible} surfaceVisibleOverride={visible} />;
+        const screen = await renderScreen(view(), { wrapper: runtime.Wrapper });
+        const input = () => screen.tree.findAllByType('AgentInput' as React.ElementType).at(-1)!;
+        const frame = () => new Promise(resolve => setTimeout(resolve, 30));
+        const edit = async (value: string, manual = true) => {
+            await act(async () => {
+                input().props.onChangeText(value);
+                if (manual) input().props.onUserTextEdit?.(value);
+                await frame();
+            });
+            await act(frame);
+        };
+        try {
+            await edit('restored', false);
+            expect(startIntents).toHaveLength(0);
+            await edit('restored!');
+            expect(startIntents).toHaveLength(1);
+            expect(startIntents[0]!.aborted).toBe(false);
+            await edit('restored!!');
+            expect(startIntents).toHaveLength(1);
+            await edit('');
+            expect(startIntents[0]!.aborted).toBe(true);
+            await edit('a later draft', false);
+            expect(startIntents).toHaveLength(1);
+            await edit('a later draft!');
+            expect(startIntents).toHaveLength(2);
+            await publishSession({ active: true });
+            expect(startIntents[1]!.aborted).toBe(true);
+            await edit('already active');
+            expect(startIntents).toHaveLength(2);
+            await publishSession({});
+            await edit('trying again');
+            expect(startIntents).toHaveLength(3);
+            await screen.update(view(false));
+            expect(startIntents[2]!.aborted).toBe(true);
+            await screen.update(view());
+            await edit('retained draft', false);
+            expect(startIntents).toHaveLength(3);
+            await edit('retained draft!');
+            expect(startIntents).toHaveLength(4);
+            await publishSession({ archivedAt: Date.now() });
+            expect(startIntents[3]!.aborted).toBe(true);
+            await publishSession({ access: createSessionAccessFixture('view'), accessLevel: 'view' });
+            await act(frame);
+            expect(startIntents).toHaveLength(4);
+            await publishSession({});
+            await edit('draft before departure');
+            expect(startIntents).toHaveLength(5);
+        } finally {
+            await screen.unmount();
+        }
+        expect(startIntents[4]!.aborted).toBe(true);
+    });
+
     it('sends what this tab shows and retains the other tab draft through accepted and archived-refused Sends', async () => {
         const scope = runtime.accountScope;
         if (!scope) throw new Error('Expected the restored Account');
