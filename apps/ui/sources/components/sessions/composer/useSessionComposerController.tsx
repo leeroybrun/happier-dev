@@ -43,7 +43,7 @@ import { NO_PERMISSION_COMPOSER, NO_PERMISSION_REDIRECT_TARGETS, type Permission
 import { resolveSessionComposerSendActions } from '@/sync/domains/session/control/submitMode';
 import { resendNewSessionFirstTurn } from '@/components/sessions/pending/resendNewSessionFirstTurn';
 import { readWaitingMessagesForNewSession } from '@/components/sessions/pending/waitingMessagesForNewSession';
-import { canDeliverHeldInputByResume, canUseDirectPendingDeliveryActions, findUneditedFirstTurn, isLaunchOwnedPendingMessage, isPendingMessageBlockedUntilRestart, offersPendingDeliverAndResume, pendingDeliveryWaitsForOwnerInEmbed, readQueuedInputDeliverable, resolvePendingMessageContentPresentation } from '@/components/sessions/pending/pendingMessageVisualState';
+import { canDeliverHeldInputByResume, canUseDirectPendingDeliveryActions, findUneditedFirstTurn, isLaunchOwnedPendingMessage, isPendingMessageBlockedUntilRestart, isUnacknowledgedLocalPendingMessage, offersPendingDeliverAndResume, pendingDeliveryWaitsForOwnerInEmbed, readQueuedInputDeliverable, resolvePendingMessageContentPresentation } from '@/components/sessions/pending/pendingMessageVisualState';
 import { isPendingMessageInDelivery } from '@/sync/domains/pending/pendingTranscriptProjection';
 import { sendPendingMessageWithIntent } from '@/components/sessions/pending/pendingMessageSendActions';
 import { useComposerTextStore, type ComposerTextSource } from "@/components/sessions/agentInput/composerTextStore";
@@ -6253,10 +6253,11 @@ export function useSessionComposerController({
         // A managed wake keeps its own badge and popover, which own its observed stages.
         const pendingQueueMachineName = getMachineSentenceName(sessionMachineRecord);
         // The main transcript's queue size, said once on the line instead of a header over the queue.
-        // A first message still owned by the New Session launch is not queued input, and neither is
-        // one already being delivered (its transcript slot is its committed row).
+        // Count acknowledged input that is still in the queue. A launch owns its first message
+        // and a message already being delivered has a committed transcript slot.
         const mainQueuedMessages = React.useMemo(
             () => pendingMessages.filter((message) => isPendingMessageForRecipient(message, undefined)
+                && !isUnacknowledgedLocalPendingMessage(message)
                 && !isLaunchOwnedPendingMessage(message) && !isPendingMessageInDelivery(message)),
             [pendingMessages],
         );

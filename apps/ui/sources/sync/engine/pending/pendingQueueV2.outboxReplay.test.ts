@@ -1,4 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPendingMessageVisualState } from '@/components/sessions/pending/pendingMessageVisualState';
+import { createDeferred } from '@/dev/testkit/hooks/createDeferred';
 import { loadSyncSingletonForTests } from '@/dev/testkit/harness/syncSingletonLoader';
 
 beforeAll(loadSyncSingletonForTests);
@@ -54,6 +56,43 @@ describe('pendingQueueV2 requested-action replay', () => {
   const outboxScope = { serverId: 'server-1', accountId: 'account-1' } as const;
 
   beforeEach(async () => await resetPendingQueueState(outboxScope));
+
+  it('only presents a pending send as queued once Home acknowledges it', async () => {
+    const sessionId = 'pending-visible-acknowledgement';
+    const localId = 'visitor-message';
+    storage.getState().applySessions([buildSession({ sessionId, overrides: { encryptionMode: 'plain' } })]);
+    const requestStarted = createDeferred<void>();
+    const homeResponse = createDeferred<Response>();
+    const readVisualState = () => {
+      const row = storage.getState().sessionPending[sessionId]?.messages.find(message => message.localId === localId);
+      if (!row) throw new Error('Expected the outgoing row');
+      return getPendingMessageVisualState(row);
+    };
+    const send = enqueuePendingMessageV2({
+      sessionId, localId, text: 'visitor input', encryption: null, outboxScope, serverWireMode: 'pending_input_v1',
+      request: async () => {
+        requestStarted.resolve(undefined);
+        return await homeResponse.promise;
+      },
+    });
+    try {
+      await requestStarted.promise;
+      expect(readVisualState()).toMatchObject({ kind: 'saving', statusLabelKey: 'runs.send.sendingLabel' });
+    } finally {
+      homeResponse.reject(new TypeError('Failed to fetch'));
+      await send;
+    }
+    await expect(send).resolves.toMatchObject({ accepted: false });
+    expect(readVisualState()).toMatchObject({ kind: 'send_unconfirmed',
+      statusLabelKey: 'session.pendingMessages.deliveryBlockedReasons.deliveryOutcomeUncertain' });
+
+    await expect(retryPendingOutboxOperationV2({ sessionId, localId, outboxScope, serverWireMode: 'pending_input_v1',
+      request: async () => currentPendingAck('enqueue', { localId }),
+    })).resolves.toEqual({ accepted: true });
+    expect(readVisualState()).toMatchObject({ kind: 'queued' });
+    expect(readVisualState()).not.toHaveProperty('statusLabelKey');
+    expect(await loadPendingOutboxForSession(sessionId, outboxScope)).toEqual([]);
+  });
 
   it.each(['external_handoff', 'blocked', 'discarded'] as const)(
     'reconciles durable external handoff recovery with a %s server snapshot', async (status) => {

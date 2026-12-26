@@ -52,6 +52,7 @@ export type PendingMessageVisualState = Readonly<{
     kind: PendingMessageVisualStateKind;
     showSpinner: boolean;
     iconName: 'cloud-arrow-up' | 'clock' | 'navigation-arrow' | 'warning-circle';
+    statusLabelKey?: TranslationKeyNoParams;
     deliveryBlockedPresentation?: PendingDeliveryBlockedReasonPresentation;
     deliveryMutationPolicy?: 'effect_possible';
     queuedRequestedAction?: NonNullable<PendingMessage['pendingRequestedAction']>['kind'];
@@ -247,7 +248,7 @@ export function resolvePendingMessagesPresentation(
             canMutate: !folded && !aggregate,
             canReorder: !folded && !aggregate && row.visualState.deliveryMutationPolicy !== 'effect_possible'
                 && !isLaunchOwnedPendingMessage(row.message) };
-        hasEarlierRow ||= row.message.source !== 'local_outbound' || row.message.deliveryStatus === 'accepted';
+        hasEarlierRow ||= !isUnacknowledgedLocalPendingMessage(row.message);
         return presentation;
     });
     const visibleRows = options?.visibleMessageIds ? rows.filter(row => options.visibleMessageIds!.has(row.message.id)) : rows;
@@ -537,15 +538,17 @@ export function getPendingMessageVisualState(
     if (!hasDurableServerPendingTruth && message.sendState === 'unconfirmed') {
         return {
             kind: 'send_unconfirmed',
+            statusLabelKey: 'session.pendingMessages.deliveryBlockedReasons.deliveryOutcomeUncertain',
             showSpinner: true,
             iconName: 'cloud-arrow-up',
             ...(message.source === 'local_outbound' && !message.pendingOutboxOperation ? { deliveryMutationPolicy: 'effect_possible' } : {}),
         };
     }
 
-    if (message.source === 'local_outbound' && message.deliveryStatus !== 'accepted') {
+    if (isUnacknowledgedLocalPendingMessage(message)) {
         return {
             kind: 'saving',
+            statusLabelKey: 'runs.send.sendingLabel',
             showSpinner: true,
             iconName: 'cloud-arrow-up',
         };
@@ -718,6 +721,10 @@ export function isReadablePendingMessage(message: PendingMessage, messages: read
 export function findUneditedFirstTurn(messages: readonly PendingMessage[], viewer: ServerAccountScope, composerText: string): RetryableNewSessionFirstTurn | null {
     return messages.find((message): message is RetryableNewSessionFirstTurn => isRetryableNewSessionFirstTurn(message)
         && message.text.trim() === composerText.trim() && isReadablePendingMessage(message, messages, viewer)) ?? null;
+}
+
+export function isUnacknowledgedLocalPendingMessage(message: PendingMessage): boolean {
+    return message.source === 'local_outbound' && !isAcceptedLocalPendingProjection(message);
 }
 
 export function isAcceptedLocalPendingProjection(message: PendingMessage): boolean {
