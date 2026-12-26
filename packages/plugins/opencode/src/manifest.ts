@@ -16,9 +16,6 @@ import {
   OPEN_CODE_CONNECTED_ACCOUNT_SERVICE_IDS,
   OPEN_CODE_REQUEST_AUTH_USES,
 } from './agent/auth/services/purposes.js';
-import {
-  OPEN_CODE_REQUEST_AUTH_CAPABILITY_PATH_ENV,
-} from './agent/auth/services/requestAuth/env.js';
 import { OPEN_CODE_AUTH_SERVICE_SHARING_DESCRIPTOR } from './agent/auth/services/stateSharing.js';
 import { verifyOpenCodeResumeReachable } from './agent/auth/services/resumeReachability.js';
 import {
@@ -28,6 +25,7 @@ import {
 } from './agent/providerBinding/adapter.js';
 import { resolveOpenCodeSessionRuntimePreferences } from './agent/preferences/session.js';
 import { createOpenCodeAgentRuntime } from './agent/runtime/nativeRuntime.js';
+import { OPENCODE_CHILD_LAUNCH_ENV_KEYS } from './agent/runtime/server/spawnSpec.js';
 import {
   resolveOpenCodeAttachReachability,
   createOpenCodeAttachArgs,
@@ -75,11 +73,8 @@ export const OPENCODE_PLUGIN = definePlugin({
           { kind: 'systemTool', id: OPEN_CODE_V2_SYSTEM_TOOL_ID },
         ],
         envKeys: [
-          ...OPENCODE_PROVIDER_OWNED_ENV_KEYS,
-          'PATH',
-          'XDG_CONFIG_HOME',
+          ...OPENCODE_CHILD_LAUNCH_ENV_KEYS,
           'XDG_DATA_HOME',
-          OPEN_CODE_REQUEST_AUTH_CAPABILITY_PATH_ENV,
           'OPENCODE_PERMISSION',
           'OPENCODE_DISABLE_PRUNE',
           'OPENCODE_SERVER_PASSWORD',

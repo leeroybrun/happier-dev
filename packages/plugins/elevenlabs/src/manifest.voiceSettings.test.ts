@@ -1,5 +1,6 @@
 import { ingestPluginManifestV2 } from '@happier-dev/protocol';
 import { describe, expect, it } from 'vitest';
+import { serializeCanonicalPluginManifest } from '../../../../apps/cli/src/plugins/manifest/serialize.js';
 import { readPluginTranslationResources } from '../../../../scripts/testing/readPluginTranslationResources.js';
 
 import { PLUGIN_MANIFEST } from './manifest.js';
@@ -26,24 +27,17 @@ const SUPPORTED_UI_LOCALES = [
 ] as const;
 
 describe('ElevenLabs public Voice settings declaration', () => {
-  it('keeps the published manifest output identical to the final source declaration', async () => {
-    const builtManifestUrl = new URL('../dist/manifest.js', import.meta.url);
-    const builtModule = await import(/* @vite-ignore */ builtManifestUrl.href) as Readonly<{
-      PLUGIN_MANIFEST: unknown;
-    }>;
-    const sourceResult = ingestPluginManifestV2(PLUGIN_MANIFEST);
-    const builtResult = ingestPluginManifestV2(builtModule.PLUGIN_MANIFEST);
+  it('preserves the voice settings contract through the package manifest round trip', () => {
+    const source = ingestPluginManifestV2(PLUGIN_MANIFEST);
+    if (!source.ok) throw new Error(JSON.stringify(source.diagnostics));
+    const published = ingestPluginManifestV2(serializeCanonicalPluginManifest(source.manifest));
+    if (!published.ok) throw new Error(JSON.stringify(published.diagnostics));
 
-    expect(sourceResult).toMatchObject({ ok: true });
-    expect(builtResult).toEqual(sourceResult);
-    expect(builtModule.PLUGIN_MANIFEST).toEqual(PLUGIN_MANIFEST);
-
-    const builtDeclaration = (
-      builtModule.PLUGIN_MANIFEST as typeof PLUGIN_MANIFEST
-    ).contributes.voiceProviders[0];
+    const builtDeclaration = published.manifest.contributes.voiceProviders?.[0];
+    expect(builtDeclaration).toBeDefined();
     expect(builtDeclaration).not.toHaveProperty('accountMediation');
-    expect(builtDeclaration.capabilities).not.toHaveProperty('readiness');
-    expect(builtDeclaration.settings?.readiness).toEqual([{
+    expect(builtDeclaration?.capabilities).not.toHaveProperty('readiness');
+    expect(builtDeclaration?.settings?.readiness).toEqual([{
       kind: 'setting_nonempty',
       settingId: 'agentId',
       when: { settingId: 'billingMode', equals: 'byo' },

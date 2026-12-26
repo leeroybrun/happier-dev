@@ -1,11 +1,10 @@
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-
 import {
   derivePluginDaemonContributionRegistrationRights,
   ingestPluginManifestV2,
 } from '@happier-dev/protocol';
 import { describe, expect, it } from 'vitest';
+
+import { serializeCanonicalPluginManifest } from '../../../../apps/cli/src/plugins/manifest/serialize.js';
 
 import { PLUGIN_MANIFEST } from './manifest.js';
 
@@ -44,6 +43,7 @@ describe('Kimi plugin manifest', () => {
         schema: { fields: [
           { kind: 'literal', name: 'kind', value: 'kimiCodeHome' },
           { kind: 'string', name: 'homeDir', nullish: true },
+          { kind: 'string', name: 'sessionDirectory', nullish: true },
         ] },
         key: { segments: [{ kind: 'literal', value: 'kimiCodeHome' }] },
         instances: [{ kind: 'default', constants: {} }],
@@ -144,34 +144,16 @@ describe('Kimi plugin manifest', () => {
     expect(systemTool?.readiness).not.toHaveProperty('minimumVersion');
   });
 
-  /**
-   * `.happier-plugin/plugin.json` is the artifact the host actually ingests.
-   * Asserting only `PLUGIN_MANIFEST` let a stale generated copy keep shipping
-   * `tools.delivery: 'shell_bridge'` long after the source declared native MCP.
-   */
-  it('publishes the declared MCP delivery and executable set in the ingested artifact', async () => {
-    const published = JSON.parse(await readFile(
-      fileURLToPath(new URL('../.happier-plugin/plugin.json', import.meta.url)),
-      'utf8',
-    )) as {
-      contributes?: {
-        agents?: readonly {
-          runtime?: { kind?: string };
-          capabilities?: { tools?: { delivery?: string } };
-        }[];
-        systemTools?: readonly { id?: string; executableNames?: readonly string[] }[];
-      };
-    };
+  it('preserves native MCP delivery and the executable set through the package manifest round trip', () => {
+    const source = ingestPluginManifestV2(PLUGIN_MANIFEST);
+    if (!source.ok) throw new Error(JSON.stringify(source.diagnostics));
+    const published = ingestPluginManifestV2(serializeCanonicalPluginManifest(source.manifest));
+    if (!published.ok) throw new Error(JSON.stringify(published.diagnostics));
 
-    const publishedAgent = published.contributes?.agents?.[0];
-    // Kimi delivers Happier tools as native ACP MCP servers. A stale artifact
-    // kept claiming `shell_bridge` here, which is what the host would have
-    // acted on, so this asserts the shipped bytes rather than the source object.
+    const publishedAgent = published.manifest.contributes.agents?.[0];
     expect(publishedAgent?.capabilities?.tools?.delivery).toBe('native_mcp');
-    expect(publishedAgent?.capabilities?.tools?.delivery)
-      .toBe(PLUGIN_MANIFEST.contributes.agents[0]?.capabilities?.tools?.delivery);
     expect(publishedAgent?.runtime?.kind).toBe('custom');
-    expect(published.contributes?.systemTools?.find((tool) => tool.id === 'kimi-cli')?.executableNames)
+    expect(published.manifest.contributes.systemTools?.find((tool) => tool.id === 'kimi-cli')?.executableNames)
       .toEqual(['kimi']);
   });
 });

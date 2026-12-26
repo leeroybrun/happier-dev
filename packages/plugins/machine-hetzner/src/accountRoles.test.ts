@@ -113,15 +113,16 @@ describe('Hetzner Account SSH roles without an execution Machine', () => {
     } finally { await host.dispose(); }
   });
 
-  it('refuses a browser before admission or vendor allocation', async () => {
+  it('refuses a browser without the required home CLI payload before admission or vendor allocation', async () => {
     const host = await accountHost();
     let admissions = 0;
     try {
       const provisioner = plugin.PLUGIN_MANIFEST.contributes.machineProvisioners![0]!;
       await expect(executeManagedMachineAcquire({ host: 'browser', provisioner,
+        guestCli: { source: 'home-payload' },
         admit: async () => { admissions++; throw new Error('Unexpected admission'); }, onAccepted: () => {},
         run: async () => host.invoke('acquire', { managedId: 'row-1', launch, bootstrapPublicKey: 'ssh-ed25519 AQIDBA==' }),
-      })).rejects.toMatchObject({ code: 'provider_unavailable' });
+      })).rejects.toMatchObject({ code: 'guest_payload_missing' });
       expect(admissions).toBe(0);
       expect(host.requests).toHaveLength(0);
       expect(host.custody()).toEqual({ leases: 0, disposed: 0 });

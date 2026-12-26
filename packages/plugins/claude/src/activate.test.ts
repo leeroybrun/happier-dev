@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPluginTestkit } from '@happier-dev/plugin-sdk/testing';
 
+import { createUnavailablePluginServices } from '../../../agent-session-host/src/pluginServices.js';
+
 import { activate } from './activate.js';
 import { PLUGIN_MANIFEST } from './manifest.js';
 import { CLAUDE_PROVIDER_BINDING_ADAPTER_V1 } from './agent/providerBinding/adapter.js';
@@ -139,6 +141,7 @@ describe('activate', () => {
         expect(Object.keys(
             agent?.externalSessions ?? {},
         ).sort()).toEqual([
+            'hydrateCandidates',
             'listCandidates',
             'localHistory',
             'materializeTranscriptMedia',
@@ -218,10 +221,18 @@ describe('activate', () => {
 
         const envHook = activation.registration('hooks', 'augment-spawn-env');
 
-        await expect(Promise.resolve(envHook?.({
+        if (!envHook) throw new Error('Missing Claude spawn environment hook');
+        await expect(Promise.resolve(envHook({
             runtimeSelection: {
                 env: { HAPPIER_CLAUDE_CONFIG_DIR: '/tmp/claude-direct' },
             },
+        }, {
+            plugin: { id: PLUGIN_MANIFEST.id, version: PLUGIN_MANIFEST.version },
+            contribution: { id: 'augment-spawn-env', qualifiedId: `${PLUGIN_MANIFEST.id}/augment-spawn-env` },
+            surface: 'cli',
+            invokedAtMs: 0,
+            signal: new AbortController().signal,
+            services: createUnavailablePluginServices(),
         }))).resolves.toEqual({
             CLAUDE_CONFIG_DIR: '/tmp/claude-direct',
             // The Session looks for its own history in the folder its Claude starts in.
@@ -246,7 +257,7 @@ describe('activate', () => {
     });
 
     it('declares qualified Claude, Anthropic and Kimi connected-account purposes', () => {
-        expect(PLUGIN_MANIFEST.contributes.agents[0]?.connectedAccounts).toEqual([
+        expect(PLUGIN_MANIFEST.contributes.agents?.[0]?.connectedAccounts).toEqual([
             {
                 purpose: 'model_upstream',
                 exclusiveGroup: 'model',

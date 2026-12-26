@@ -59,10 +59,11 @@ describe('activate', () => {
         },
       },
     }));
-    const confirm = vi.fn(async () => ({
-      requestId: 'cursor-confirm-request',
-      kind: 'confirmation' as const,
+    const requestApproval = vi.fn(async () => ({
+      requestId: 'cursor-approval-request',
+      kind: 'approval' as const,
       status: 'approved' as const,
+      persistence: 'once' as const,
     }));
     const publish = vi.fn(async () => ({
       status: 'applied' as const,
@@ -104,7 +105,7 @@ describe('activate', () => {
       session: { id: request.sessionId, services: { subagents: { observe: vi.fn() } } },
       workState: { publisher },
       services: {
-        interactions: { askQuestions, confirm },
+        interactions: { askQuestions, requestApproval },
         logger: { debug: vi.fn() },
         settings,
         sessions: {
@@ -174,8 +175,8 @@ describe('activate', () => {
         prompt: 'Pick one',
         type: 'singleChoice',
         choices: [
-          { id: 'alpha-id', label: 'Alpha', description: 'Alpha' },
-          { id: 'beta-id', label: 'Beta', description: 'Beta' },
+          { id: 'alpha-id', label: 'Alpha' },
+          { id: 'beta-id', label: 'Beta' },
         ],
       }],
     }, { signal: extensionContext.signal });
@@ -198,12 +199,13 @@ describe('activate', () => {
         title: 'Migrate Cursor',
       })],
     }), { signal: extensionContext.signal });
-    expect(confirm).toHaveBeenCalledWith({
-      kind: 'confirmation',
+    expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'approval',
       title: 'Native migration',
-      message: '# Plan',
-    }, { signal: extensionContext.signal });
+      subject: { kind: 'tool', name: 'ExitPlanMode', input: { plan: '# Plan' } },
+    }), { signal: extensionContext.signal, requireExplicitApproval: true });
 
+    expect(publish.mock.invocationCallOrder[0]).toBeLessThan(requestApproval.mock.invocationCallOrder[0]!);
     expect(session).toBe(composedSession);
     await activation.dispose();
   });
