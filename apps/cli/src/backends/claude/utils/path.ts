@@ -41,7 +41,8 @@ export function resolveClaudeProjectId(workingDirectory: string): string {
 }
 
 /** Claude keeps one memory folder per repository, so subfolders and worktrees use the main checkout. */
-function resolveClaudeMemoryProjectRoot(workingDirectory: string): string {
+export function resolveClaudeMemoryProjectRoot(cwd: string): string {
+  const workingDirectory = realpathSync(resolve(cwd));
   for (let directory = workingDirectory; ; directory = dirname(directory)) {
     const gitPath = join(directory, '.git');
     const git = statSync(gitPath, { throwIfNoEntry: false });
@@ -59,9 +60,8 @@ function resolveClaudeMemoryProjectRoot(workingDirectory: string): string {
 }
 
 /** The folder below `projects` that holds Claude's memory, or null when Claude shortens the name with its own hash. */
-export function resolveClaudeMemoryProjectId(workingDirectory: string): string | null {
-  const root = resolveClaudeMemoryProjectRoot(realpathSync(resolve(workingDirectory)));
-  const projectId = sanitizeClaudeProjectId(root);
+export function resolveClaudeMemoryProjectId(projectRoot: string): string | null {
+  const projectId = sanitizeClaudeProjectId(projectRoot);
   return projectId.length <= CLAUDE_MEMORY_PROJECT_ID_MAX_LENGTH ? projectId : null;
 }
 

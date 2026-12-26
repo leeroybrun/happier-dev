@@ -6,7 +6,7 @@ import { findConnectedServiceChildSelection } from '@/daemon/connectedServices/c
 import { CLAUDE_DEFAULT_CLEANUP_PERIOD_DAYS, readClaudeCleanupPeriodDays } from '../settings/claudeSessionRetentionSettings';
 import { readSessionClaudeEndpointEnv } from '../auth/claudeProfileEndpoint';
 import { logger } from '@/ui/logger';
-import { resolveClaudeMemoryProjectId } from './path';
+import { resolveClaudeMemoryProjectId, resolveClaudeMemoryProjectRoot } from './path';
 import { resolveConfiguredClaudeConfigDir } from './resolveConfiguredClaudeConfigDir';
 
 export const CLAUDE_AUTO_CONTINUE_AT_USAGE_LIMIT_ENV_KEY = 'HAPPIER_CLAUDE_AUTO_CONTINUE_AT_USAGE_LIMIT';
@@ -60,14 +60,17 @@ function resolveSharedNativeMemoryDirectory(env: NodeJS.ProcessEnv, cwd: string 
     if (!cwd || CLAUDE_MEMORY_LOCATION_ENV_KEYS.some((key) => env[key])) return undefined;
     const shared = resolveSharedNativeProjects(env);
     if (!shared) return undefined;
-    const settingsPaths = [
-        join(shared.activeHome, 'settings.json'),
-        join(cwd, '.claude', 'settings.json'),
-        join(cwd, '.claude', 'settings.local.json'),
-    ];
-    if (settingsPaths.some(maySelectMemoryDirectory)) return undefined;
     try {
-        const projectId = resolveClaudeMemoryProjectId(cwd);
+        const projectRoot = resolveClaudeMemoryProjectRoot(cwd);
+        const settingsPaths = [
+            join(shared.activeHome, 'settings.json'),
+            join(cwd, '.claude', 'settings.json'),
+            join(cwd, '.claude', 'settings.local.json'),
+            // From a subfolder or worktree Claude reads the local settings of the main checkout.
+            join(projectRoot, '.claude', 'settings.local.json'),
+        ];
+        if (settingsPaths.some(maySelectMemoryDirectory)) return undefined;
+        const projectId = resolveClaudeMemoryProjectId(projectRoot);
         if (projectId) return join(shared.projectsPath, projectId, 'memory');
         logger.warnFile('[claude] Memory folder name is too long to predict; Claude will ask before memory edits');
     } catch (error) {

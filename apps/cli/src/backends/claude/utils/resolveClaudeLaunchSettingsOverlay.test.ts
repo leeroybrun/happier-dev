@@ -169,7 +169,7 @@ describe('Claude pool launch settings', () => {
     });
 
     it('leaves the memory folder to Claude when the home is not linked or another choice exists', () => {
-        const { root, native, active, repo, launch } = linkedHomes();
+        const { root, native, active, repo, worktree, launch } = linkedHomes();
         expect(launch(repo, [], { CLAUDE_CONFIG_DIR: native })).toEqual({});
         expect(launch(repo, [], { CLAUDE_CODE_REMOTE_MEMORY_DIR: root })).toEqual({});
         expect(launch(join(root, 'missing'))).toEqual({});
@@ -180,6 +180,12 @@ describe('Claude pool launch settings', () => {
             env: { CLAUDE_CONFIG_DIR: active, HAPPIER_CLAUDE_NATIVE_CONFIG_DIR: native } })).toBe(join(root, 'private.json'));
         const long = join(root, 'a'.repeat(100), 'b'.repeat(100)); mkdirSync(long, { recursive: true });
         expect(launch(long)).toEqual({});
+        // From a subfolder or worktree Claude reads the local settings of the main checkout.
+        mkdirSync(join(repo, '.claude'));
+        writeFileSync(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ autoMemoryDirectory: '~/notes' }));
+        expect(launch(join(repo, 'src'))).toEqual({});
+        expect(launch(worktree)).toEqual({});
+        rmSync(join(repo, '.claude'), { recursive: true });
         for (const settings of ['{"autoMemoryDirectory":"~/notes"}', '{"autoMemory\\u0044irectory":"~/notes"}', '{']) {
             writeFileSync(join(active, 'settings.json'), settings);
             expect(launch(repo)).toEqual({});
