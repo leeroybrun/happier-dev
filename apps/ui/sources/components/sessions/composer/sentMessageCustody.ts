@@ -63,6 +63,18 @@ export function selectCanonicalOutboundHandoffForLocalId(
     )) ? 'delivered' : 'absent';
 }
 
+/** Home can publish custody while the sender is still waiting for its reply. */
+export function observeSentMessageAtHome({ lifetime, sessionId, localId }: SentMessageAddress, onAccepted: () => void): () => void {
+    const check = (state: StorageState) => {
+        if (!lifetime.isCurrent() || selectCanonicalOutboundHandoffForLocalId(state, sessionId, localId) === 'absent') return;
+        unsubscribe();
+        onAccepted();
+    };
+    const unsubscribe = storage.subscribe(check, { sessionMessages: [sessionId], sessionPending: [sessionId] });
+    check(storage.getState());
+    return unsubscribe;
+}
+
 /** The message stands in the conversation from Send on, as its ordinary outgoing row. */
 export function showSentMessage({ lifetime, sessionId, localId, recipient }: SentMessageAddress, message: Readonly<{
     text: string; displayText?: string; metaOverrides?: Record<string, unknown>;

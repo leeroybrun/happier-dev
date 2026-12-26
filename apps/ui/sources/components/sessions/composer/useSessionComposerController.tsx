@@ -159,7 +159,7 @@ import { PROVIDER_REASONING_EFFORT_OPTION_ID } from "@happier-dev/protocol/provi
 import { readServerAccountScopeOwnerLifetime, serverAccountScopeKeySuffix } from "@/sync/domains/scope/serverAccountScope";
 import type { SubmitSessionUserMessageResult } from '@/sync/domains/session/input/types';
 import { readMessageDisplayText } from "@happier-dev/session-core/messages";
-import { returnUnarrivedSend, selectCanonicalOutboundHandoffForLocalId, settleSentMessageRow, showSentMessage, useAbandonedSends, type SentMessageAddress } from "@/components/sessions/composer/sentMessageCustody";
+import { observeSentMessageAtHome, returnUnarrivedSend, selectCanonicalOutboundHandoffForLocalId, settleSentMessageRow, showSentMessage, useAbandonedSends, type SentMessageAddress } from "@/components/sessions/composer/sentMessageCustody";
 import { useWorkspaceScopeForSession } from "@/sync/domains/session/resolveWorkspaceScopeForSession";
 import { resolveSessionResumeEligibility } from "@/agents/runtime/resumeCapabilities";
 import { resolveConnectedServiceProfileActionRoute } from "@/sync/domains/connectedServices/resolveConnectedServiceProfileActionRoute";
@@ -8971,6 +8971,8 @@ export function useSessionComposerController({
                                 };
                                 let attachmentDraftsForRestore: readonly AttachmentDraft[] = readSubmittedAttachmentDraftsFromCurrent();
                                 let uploaded: readonly IssuedUploadedAttachment[] | undefined;
+                                let didObserveHomeHandoff = false;
+                                let stopObservingHomeHandoff: (() => void) | undefined;
                                 const recoverAttachmentDraftsAfterRejection = (failure: unknown) => {
                                     if (!uploaded) return;
                                     const recover = recoverRejectedAttachmentDrafts(failure, submittedAttachmentDrafts, uploaded);
@@ -9063,14 +9065,12 @@ export function useSessionComposerController({
 
                                     attachmentDraftsForRestore = readSubmittedAttachmentDraftsFromCurrent();
                                     let didClearForAttachmentHandoff = false;
-                                    const removeSubmittedAttachmentDraftsFromCurrent = () => {
-                                        attachmentDraftManager.removeSubmittedDrafts(submittedAttachmentDrafts);
-                                    };
                                     const clearAttachmentsAfterProjectionHandoff = () => {
                                         if (!acceptedOutboundAccountLifetime.isCurrent()) return;
                                         if (didClearForAttachmentHandoff) return;
-                                        removeSubmittedAttachmentDraftsFromCurrent();
-                                        didClearForAttachmentHandoff = handoff.accept();
+                                        didClearForAttachmentHandoff = true;
+                                        attachmentDraftManager.removeSubmittedDrafts(submittedAttachmentDrafts);
+                                        handoff.accept();
                                     };
                                     if (attachmentSendDestination.kind === 'armedAgentContinuation') {
                                         return await dispatchArmedContinuation(
@@ -9106,6 +9106,14 @@ export function useSessionComposerController({
                                     if (redirectTargets && !await declineRedirectTargets()) return { status: 'rejected' };
                                     submissionStarted = true;
                                     const sessionForSubmit = readLatestSessionForSubmit();
+                                    stopObservingHomeHandoff = observeSentMessageAtHome(sentMessage, () => {
+                                        didObserveHomeHandoff = true;
+                                        outboundHandoffLocalId = sentMessage.localId;
+                                        clearAttachmentsAfterProjectionHandoff();
+                                        if (composerPresentationMountedRef.current) setIsUploadingAttachments(false);
+                                        if (shouldSendReviewComments) clearSentReviewCommentDrafts();
+                                        recordOutboundAccepted();
+                                    });
                                     const result = await submitAppSessionComposerMessage(sessionSubmitPort, {
                                         ...(redirectActionContext ? { actionContext: { surface: 'ui', ...redirectActionContext } } : {}),
                                         sessionId,
@@ -9175,7 +9183,8 @@ export function useSessionComposerController({
                                     if (result.type === 'send_failed' || result.type === 'rejected') {
                                         // An unavailable ACK does not revoke custody already
                                         // published by canonical Pending or the transcript.
-                                        if (acceptCanonicalOutboundHandoff(submittedLocalId, clearAttachmentsAfterProjectionHandoff)) {
+                                        if (didObserveHomeHandoff
+                                            || acceptCanonicalOutboundHandoff(submittedLocalId, clearAttachmentsAfterProjectionHandoff)) {
                                             if (!isActionOutcomeUnknownErrorCodeV1(result.errorCode) && !isEmbedWindowContext()) alertComposerActionResultFailure(result);
                                             return { status: 'accepted' };
                                         }
@@ -9197,12 +9206,16 @@ export function useSessionComposerController({
                                             },
                                         };
                                     }
-                                    if (!didClearForAttachmentHandoff) {
-                                        clearAttachmentsAfterProjectionHandoff();
-                                    }
+                                    clearAttachmentsAfterProjectionHandoff();
                                     recordOutboundAccepted(result.localId ?? undefined);
                                     return { status: 'accepted' };
                                 } catch (e) {
+                                    if (didObserveHomeHandoff) {
+                                        if (!(e instanceof AttachmentUploadCancelled)) {
+                                            presentSessionActionOutcome(e, outboundAccountLifetime, undefined, readRefusedSessionMachine());
+                                        }
+                                        return { status: 'accepted' };
+                                    }
                                     if (e instanceof AttachmentUploadCancelled) return { status: 'rejected' };
                                     if (outboundAccountLifetime.isCurrent()
                                         && !hasCanonicalOutboundHandoffForLocalId(sessionId, outboundHandoffLocalId)) {
@@ -9217,8 +9230,11 @@ export function useSessionComposerController({
                                     if (code) submissionResult = { ok: false, errorCode: code, error: code };
                                     return { status: 'rejected' };
                                 } finally {
-                                    setIsUploadingAttachments(false);
-                                    setIsComposerSending(false);
+                                    stopObservingHomeHandoff?.();
+                                    if (!didObserveHomeHandoff) {
+                                        setIsUploadingAttachments(false);
+                                        setIsComposerSending(false);
+                                    }
                                 }
                             };
                             const sessionAdmissionResult = await startSessionComposerAdmission(admit);

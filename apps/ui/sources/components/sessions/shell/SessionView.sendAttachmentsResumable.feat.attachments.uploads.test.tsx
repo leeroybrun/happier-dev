@@ -3561,7 +3561,7 @@ describe('SessionView (attachments.uploads resumable send)', () => {
         }
     });
 
-    it('empties the box at Send and hands its message with the file to the daemon', async () => {
+    it.each(['', 'Next prompt'])('clears the submitted attachment draft when Home takes the message before the daemon answers (newer text: "%s")', async (newerText) => {
         featureEnabledState.reviewComments = false;
         sendMessageSpy.mockClear();
         resumeSessionSpy.mockClear();
@@ -3645,6 +3645,31 @@ describe('SessionView (attachments.uploads resumable send)', () => {
             expect(enqueuePendingMessageSpy).not.toHaveBeenCalled();
             expect(sendMessageSpy).not.toHaveBeenCalled();
             expect(readComposerText(agentInput)).toBe('');
+            expect(agentInput.props.attachmentRowItems).toHaveLength(1);
+            expect(agentInput.props.isSending).toBe(true);
+
+            const { localId } = relayedSends[0]!;
+            if (!localId || !originalStorageModule) throw new Error('Expected the dispatched message and its store');
+            if (newerText) {
+                await act(async () => {
+                    invokeTestInstanceHandler(agentInput, 'onChangeText', newerText, 'AgentInput');
+                });
+            }
+            await act(async () => {
+                originalStorageModule.storage.getState().upsertPendingMessage('s1', {
+                    id: `pending-${localId}`,
+                    localId,
+                    createdAt: 1,
+                    updatedAt: 1,
+                    source: 'server_pending',
+                    text: 'Describe this image',
+                    rawRecord: {},
+                });
+            });
+            const acceptedInput = findTestInstanceByTypeWithProps(renderedTree, 'AgentInput', {})!;
+            expect(readSessionShellDraftTextForTest('s1') ?? '').toBe(newerText);
+            expect(acceptedInput.props.attachmentRowItems).toEqual([]);
+            expect(acceptedInput.props.isSending).toBe(false);
 
             await act(async () => {
                 if (!resolveSend) throw new Error('send did not start');
@@ -3652,7 +3677,7 @@ describe('SessionView (attachments.uploads resumable send)', () => {
                 await pendingFireAndForget[0];
             });
             agentInput = findTestInstanceByTypeWithProps(renderedTree, 'AgentInput' as any, {}) as any;
-            expect(readComposerText(agentInput)).toBe('');
+            expect(readComposerText(agentInput)).toBe(newerText);
         } finally {
             releaseDeferredResponse(resolveUpload);
             releaseDeferredResponse(resolveSend);
