@@ -162,7 +162,10 @@ it('witnesses native MCP calls only in a completed Pi window', async () => {
     }
     const usage = events.filter(event => event.kind === 'mcp-tool-usage');
     expect(usage).toHaveLength(2);
-    expect(usage).toMatchObject([0, 1].map(() => ({ coverage: 'complete',
+    // Both peers discover independently and can report in either order.
+    const orderedUsage = usage.map(event => ({ ...event,
+      servers: [...event.servers].sort((left, right) => left.serverName.localeCompare(right.serverName)) }));
+    expect(orderedUsage).toMatchObject([0, 1].map(() => ({ coverage: 'complete',
       servers: [{ serverName: 'a', toolCallCount: 1, schemaBytes: null },
         { serverName: 'b', toolCallCount: 0, schemaBytes: null }] })));
     expect(new Set(usage.map(event => event.turnId)).size).toBe(2);

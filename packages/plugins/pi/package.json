@@ -70,7 +70,7 @@
     "project:finite": "node --experimental-strip-types ../../../apps/cli/scripts/build-owned/checkBundledPluginWorkspace.mjs",
     "test": "../../../apps/stack/bin/hstack-exec --script=test:local",
     "test:local": "vitest run && vitest run --config vitest.mcpApproval.config.ts",
-    "test:unit:checks": "vitest run --config vitest.mcpApproval.config.ts src/agent/runtime/rpc/gatewayFailure.native.test.ts",
+    "test:unit:checks": "vitest run --config vitest.mcpApproval.config.ts",
     "test:request-auth-composed": "vitest run src/agent/auth/services/requestAuth/source.composed.test.ts",
     "test:request-auth-real-owners": "vitest run --config vitest.realOwners.config.ts",
     "test:request-auth-spawned-real-owners": "vitest run --config vitest.spawnedRealOwners.config.ts",
