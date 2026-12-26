@@ -1,5 +1,5 @@
 import { workflowTriggerAdmissionSlotWhere } from '@/app/workflows/workflowTriggerAdmission';
-import type { Prisma } from "@prisma/client";
+import type { AutomationRun, Prisma } from "@prisma/client";
 
 import { AUTOMATION_V3_RUN_DETAIL_MAX_EVENTS } from '@happier-dev/protocol/automations/automationApiV3';
 import { automationActionTriggerConfigurationSelect } from './automationActionTriggerConfiguration';
@@ -211,7 +211,7 @@ export const automationRunWithAutomationSelect = {
  * answer it without sorting the trigger's history.
  */
 export function latestSucceededTriggerRunQuery(run: Readonly<{
-    accountId: string; triggerId: string; causeTriggerKind: string | null;
+    accountId: string; triggerId: string; causeTriggerKind: AutomationRun["causeTriggerKind"];
 }>) {
     return {
         where: { accountId: run.accountId, triggerId: run.triggerId, causeKind: "trigger",
