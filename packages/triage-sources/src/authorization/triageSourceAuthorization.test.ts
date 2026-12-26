@@ -51,7 +51,7 @@ describe('materializeTriageSourceAuthorizationV1', () => {
     });
     expect(outcome).toEqual({ ok: false, reason: 'materializationFailed', failure: {
       class: 'transient', code,
-      detail: 'Happier Request ID: catalog-request-1',
+      detail: 'Happier Request ID: catalog-request-1', requestId: 'catalog-request-1',
     } });
   });
 
@@ -63,11 +63,12 @@ describe('materializeTriageSourceAuthorizationV1', () => {
           details: { ...(hostId ? { requestId: 'host-request-1' } : {}), credential: 'private-value' },
         });
       }),
-      purpose: PURPOSE, account: ACCOUNT, origin: ORIGIN, invocationId: 'invocation-request-1',
+      purpose: PURPOSE, account: ACCOUNT, origin: ORIGIN, requestId: 'caller-request-1',
     });
+    const requestId = hostId ? 'host-request-1' : 'caller-request-1';
     expect(outcome).toEqual({ ok: false, reason: 'materializationFailed', failure: {
       class: 'authentication', code: 'connected_service_credential_reconnect_required',
-      detail: `Happier Request ID: ${hostId ? 'host-request-1' : 'invocation-request-1'}`,
+      detail: `Happier Request ID: ${requestId}`, requestId,
     } });
     expect(JSON.stringify(outcome)).not.toContain('private');
   });
