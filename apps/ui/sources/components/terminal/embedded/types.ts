@@ -49,6 +49,7 @@ export type EmbeddedTerminalPaneController = Readonly<{
     onInput: (data: string) => void;
     onPaste: (data: string) => void | Promise<unknown>;
     onLink?: (url: string) => void;
+    onOpenUrl?: (url: string) => void;
     onTitle?: (title: string) => void;
     onBell?: (label: string) => void;
     terminalTitle?: string | null;

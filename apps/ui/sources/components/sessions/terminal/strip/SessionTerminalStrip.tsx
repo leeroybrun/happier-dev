@@ -70,7 +70,7 @@ export type SessionTerminalStripProps = Readonly<{
     paneMenuItems: readonly DropdownMenuItem[];
     onPaneMenuSelect: (itemId: string) => void;
     onHide: () => void;
-    onOpenUrl: (url: string) => void;
+    onOpenUrl: (url: string, terminalId: string) => void;
     /** The pane's one quiet trust line (a shared Machine's terminal runs as its operating-system user). */
     notice?: SessionTerminalTrustNoticeContent;
     /** A pane too narrow for the list view: the trust line keeps only its mark, so the tabs keep their room. */
@@ -97,7 +97,8 @@ export const SessionTerminalStrip = React.memo(function SessionTerminalStrip(pro
     const glyphColor = theme.colors.text.secondary;
     const active = props.activeTerminal;
     // The list is an overview: retain a running service's address while another shell is focused.
-    const url = active?.url ?? (props.listShowing ? props.tabs.flatMap((tab) => tab.members).find((member) => member.status === 'running' && member.url)?.url : null);
+    const urlSource = active?.url ? active : props.listShowing
+        ? props.tabs.flatMap(tab => tab.members).find(member => member.status === 'running' && member.url) : null;
     // The strip names a place only when it differs from the session's own folder and machine (lab B1/A1).
     const meta = !props.listShowing && active?.place ? active.place : null;
 
@@ -137,7 +138,8 @@ export const SessionTerminalStrip = React.memo(function SessionTerminalStrip(pro
             {/* The tabs take the room the actions leave; the list view's title row needs a spacer instead. */}
             {props.listShowing ? <View style={styles.grow} /> : null}
             {props.notice ? <SessionTerminalTrustNotice notice={props.notice} compact={props.narrow === true} testID={testId('notice')} /> : null}
-            {url ? <SessionTerminalLivePill url={url} onOpen={props.onOpenUrl} testID={testId('live-pill')} /> : null}
+            {urlSource?.url ? <SessionTerminalLivePill url={urlSource.url}
+                onOpen={url => props.onOpenUrl(url, urlSource.terminalId)} testID={testId('live-pill')} /> : null}
             {meta ? <Text style={styles.meta} numberOfLines={1}>{meta}</Text> : null}
             {props.canOpenNewShell !== false ? <View style={[styles.splitButton, props.newMenuOpen ? styles.splitButtonOpen : null]}>
                 <IconButton

@@ -209,8 +209,9 @@ export const EmbeddedTerminalPaneFrame = React.memo(function EmbeddedTerminalPan
     const onOpenUrl = React.useCallback(() => {
         const url = props.controller.detectedUrl?.url ?? '';
         if (!url) return;
-        void openExternalUrl(url);
-    }, [props.controller.detectedUrl?.url, props.platformOS]);
+        if (props.controller.onOpenUrl && props.controller.detectedUrl?.kind !== 'auth') props.controller.onOpenUrl(url);
+        else void openExternalUrl(url);
+    }, [props.controller.detectedUrl, props.controller.onOpenUrl]);
 
     const frameState = resolveTerminalFrameState(props);
     const approvalAction = frameState.kind === 'line' && frameState.action?.onPress === props.controller.onOpenApproval

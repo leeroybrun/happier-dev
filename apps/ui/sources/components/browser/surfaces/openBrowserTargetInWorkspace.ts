@@ -151,7 +151,7 @@ export type OpenBrowserViewTarget = (
 
 export type BrowserWorkspaceTargetOpener = ((
     target: BrowserViewTargetV1,
-    options?: BrowserLaunchpadOpenTargetOptions,
+    options?: BrowserLaunchpadOpenTargetOptions & Readonly<{ machineId?: string }>,
 ) => Promise<ActionExecuteResult>) & Readonly<{
     runtimeAdapter: BrowserRuntimeWorkspaceOpeningAdapter;
 }>;
@@ -390,7 +390,7 @@ export function createOpenBrowserTargetInWorkspace(
             // Launchpad policy/URL options are presentation hints, not authority. UI and Agent
             // resolve the same current workspace facts after approval, at this one selector.
             const openOptions = resolveOpenOptions(facts, target, undefined, resolved.browserSessionId);
-            const route = facts.localServiceAddressScope;
+            const route = presentation?.localServiceAddressScope;
             const selection = selectBrowserTargetAdapter({
                 target,
                 engineOverride: request.engineOverride,
@@ -480,24 +480,42 @@ export function createOpenBrowserTargetInWorkspace(
                 outcome: selection.outcome === 'openExternalTab' ? 'externalTab' : 'workspaceTab' });
         },
     };
-    const open = async (target: BrowserViewTargetV1, options?: BrowserLaunchpadOpenTargetOptions): Promise<ActionExecuteResult> => {
+    const open: (target: BrowserViewTargetV1, options?: Parameters<BrowserWorkspaceTargetOpener>[1]) => Promise<ActionExecuteResult> = async (target, options) => {
         if (!deps.accountLifetime?.isCurrent() || deps.isCurrent?.() === false || deps.signal?.aborted) return unavailable();
-        const execute = deps.actionExecute ?? (await import('@/sync/ops/actions/frontDoorRuntimeActionExecutor')).createFrontDoorActionExecute();
-        const commandId = `workspace-open:${Date.now()}:${++workspaceOpenSequence}`;
-        // The scope's opener decides the open; Details still learns which column it came from.
-        const region = deps.readOpenerRegion?.() ?? null;
-        const releaseClaim = region ? claimBrowserRuntimeWorkspaceOpenRegion({ scope: deps.accountLifetime.scope,
-            scopeId: runtimeAdapter.scopeId, commandId, region }) : () => {};
-        try {
-            return await execute('browser.workspace.open', { scopeId: runtimeAdapter.scopeId, commandId, target,
-                ...(options?.engineOverride ? { engineOverride: options.engineOverride } : {}) },
-                { surface: 'ui', authority: 'present_user', serverId: deps.accountLifetime?.scope.serverId,
-                    expectedAccountId: deps.accountLifetime?.scope.accountId, signal: deps.signal });
-        } finally {
-            releaseClaim();
-        }
+        return await requestWorkspaceBrowserOpen({
+            scopeId: deps.scopeId, accountLifetime: deps.accountLifetime, target, engineOverride: options?.engineOverride,
+            machineId: options?.machineId, region: deps.readOpenerRegion?.(), signal: deps.signal, actionExecute: deps.actionExecute,
+        });
     };
     return Object.assign(open, { runtimeAdapter });
+}
+
+/** Submit an open to the mounted workspace owner, preserving the caller's pane and Machine. */
+export async function requestWorkspaceBrowserOpen(input: Readonly<{
+    scopeId: string;
+    accountLifetime: ServerAccountScopeLifetime;
+    target: BrowserViewTargetV1;
+    engineOverride?: BrowserOpenEngineOverride;
+    machineId?: string;
+    region?: BrowserWorkspaceOpenerRegion | null;
+    signal?: AbortSignal;
+    actionExecute?: CreateOpenBrowserTargetInWorkspaceDeps['actionExecute'];
+}>): Promise<ActionExecuteResult> {
+    const execute = input.actionExecute ?? (await import('@/sync/ops/actions/frontDoorRuntimeActionExecutor')).createFrontDoorActionExecute();
+    const commandId = `workspace-open:${Date.now()}:${++workspaceOpenSequence}`;
+    const { scope } = input.accountLifetime;
+    const releaseClaim = input.region ? claimBrowserRuntimeWorkspaceOpenRegion({
+        scope, scopeId: input.scopeId, commandId, region: input.region,
+    }) : () => {};
+    try {
+        return await execute('browser.workspace.open', { scopeId: input.scopeId, commandId, target: input.target,
+            ...(input.engineOverride ? { engineOverride: input.engineOverride } : {}) },
+            { surface: 'ui', authority: 'present_user', serverId: scope.serverId,
+                expectedAccountId: scope.accountId, signal: input.signal,
+                ...(input.machineId ? { externalActionTarget: { kind: 'machine', machineId: input.machineId } } : {}) });
+    } finally {
+        releaseClaim();
+    }
 }
 
 /**

@@ -26,7 +26,7 @@ import { useMachineDisplayNamesById, useServerScopedMachine } from '@/sync/domai
 import { useShallow } from 'zustand/react/shallow';
 import { useLayoutPresentationActive } from '@/components/ui/presentation/PluginSurfaceFocusEligibility';
 import { useDeviceType } from '@/utils/platform/responsive';
-import { requestOpenExternalUrl as openExternalUrl } from '@/utils/url/requestOpenExternalUrl';
+import { useOpenTerminalUrl } from '@/components/terminal/embedded/useOpenTerminalUrl';
 import { presentTerminalActionFailure } from '@/components/sessions/terminal/terminalActionFailure';
 import { t } from '@/text';
 import { buildProjectMemberTerminalKey, buildProjectTerminalKey, resolveProjectTerminalScope, useProjectTerminalScope } from '../projectTerminalScope';
@@ -62,6 +62,7 @@ export const ProjectTerminalSurface = React.memo((props: Readonly<{
         || selectSessionTerminalWorkspaceHost(value.state, props.scopeId, props.terminalInstanceId) === props.presentation);
     const requestHide = props.onHideWorkspace ?? hideWorkspace;
     const authority = useProjectTerminalScope(props.scopeId, props.workspace ?? undefined);
+    const openTerminalUrl = useOpenTerminalUrl(props.scopeId, authority?.lifetime ?? null);
     const [retired, setRetired] = React.useState(false);
     const dispatch = useAppPaneContext(value => value.dispatch);
     const managed = authority !== null && isManagedWorkspaceRefV2(authority.workspace);
@@ -154,23 +155,28 @@ export const ProjectTerminalSurface = React.memo((props: Readonly<{
     const hideToward = props.presentation === 'right' ? 'end' as const : 'bottom' as const;
     const paneMenuItems = React.useMemo(() => [...buildSessionTerminalPaneMenuItems({ showList: workspace.showList,
         canJump: false, canOpenSettings: false, hideToward }, glyph), ...openActions.presentationItems], [glyph, hideToward, openActions.presentationItems, workspace.showList]);
-    const renderLeaf = React.useCallback((member: SessionTerminalMemberV1, state: Readonly<{ focused: boolean; descriptor: SessionTerminalDescriptor | null }>) => {
+    const resolveLeafCheckout = React.useCallback((member: SessionTerminalMemberV1) => {
         if (!authority) return null;
         const selected = member.target.kind === 'workspace_shell' || member.target.kind === 'terminal_view'
             ? member.target.workspace ?? authority.workspace : authority.workspace;
         const checkout = resolveProjectTerminalScope(props.scopeId, selected);
-        const captured = checkout?.workspace;
-        if (!checkout || !captured || member.target.kind === 'terminal_view' && (member.target.machineId !== checkout.machineId
-            || !isWorkspacePathWithinRootV1(member.target.cwd, captured.rootPath))) return null;
+        if (!checkout || member.target.kind === 'terminal_view' && (member.target.machineId !== checkout.machineId
+            || !isWorkspacePathWithinRootV1(member.target.cwd, checkout.workspace.rootPath))) return null;
+        return checkout;
+    }, [authority, props.scopeId]);
+    const renderLeaf = React.useCallback((member: SessionTerminalMemberV1, state: Readonly<{ focused: boolean; descriptor: SessionTerminalDescriptor | null }>) => {
+        const checkout = resolveLeafCheckout(member);
+        if (!checkout) return null;
+        const captured = checkout.workspace;
         return <WorkspaceEmbeddedTerminalPane scopeId={props.scopeId} workspaceRefId={captured.workspaceId}
             presentationId={tabMenu.presentationId}
             machineId={checkout.machineId}
             rootPath={member.target.kind === 'terminal_view' ? member.target.cwd : captured.rootPath} serverId={captured.serverId}
-            workspace={captured} terminalInstanceId={member.id} terminalKey={buildProjectTerminalKey(authority.scope, captured, member.id)}
+            workspace={captured} terminalInstanceId={member.id} terminalKey={buildProjectTerminalKey(checkout.scope, captured, member.id)}
             {...(member.target.kind === 'terminal_view' ? { attachedTerminalId: member.target.terminalId,
                 readOnly: isTerminalTargetReadOnly(member.target) } : {})}
             title={state.descriptor?.title} focused={state.focused} chrome="none" />;
-    }, [authority, props.scopeId, tabMenu.presentationId]);
+    }, [props.scopeId, resolveLeafCheckout, tabMenu.presentationId]);
     const terminalMachine = context.sessionMachineName ?? props.machineId;
     const parentAnnouncesMachine = useCheckoutReachabilityAnnouncement(props.serverId, authority?.machineId);
     // Only the Machine's own shell needs Manage. A guest opens one in the folder of their own Project, as in their Session.
@@ -232,7 +238,10 @@ export const ProjectTerminalSurface = React.memo((props: Readonly<{
                 onSplit={() => { void run('session.terminals.split', { target: { kind: 'workspace_shell' } }); }}
                 tabMenuItems={tabMenu.items} onTabMenuSelect={tabMenu.select} paneMenuItems={paneMenuItems}
                 onPaneMenuSelect={id => { if (openActions.select(id)) return; if (id === 'hide') requestHide(); if (id === 'showList') void run('session.terminals.list_view', { showList: !workspace.showList }); }}
-                onHide={requestHide} hideToward={hideToward} onOpenUrl={url => { void openExternalUrl(url); }}
+                onHide={requestHide} hideToward={hideToward} onOpenUrl={(url, terminalId) => {
+                    const member = presentedWorkspace.tabs.flatMap(tab => tab.terminals).find(candidate => candidate.id === terminalId);
+                    void openTerminalUrl(url, member ? resolveLeafCheckout(member)?.machineId : null);
+                }}
                 canOpenNewShell={canOpenNewShell} emptyAction={canOpenNewShell ? openShell : undefined} testIdPrefix="project-terminal-workspace" />}
     </View>;
 });

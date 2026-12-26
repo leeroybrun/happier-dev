@@ -9,6 +9,10 @@ import { useMachineTerminalSession } from '@/hooks/machine/useMachineTerminalSes
 import type { SessionTerminalMode } from './sessionTerminalMode';
 import { isTerminalTargetReadOnly } from './terminalAttachment';
 
+export function readExplicitSessionTerminalMachineId(target?: SessionTerminalTargetV1): string | null {
+    return target?.kind === 'machine_shell' || target?.kind === 'terminal_view' ? target.machineId : null;
+}
+
 export function useSessionEmbeddedTerminalPty(params: Readonly<{
     sessionId: string;
     serverId?: string | null;
@@ -21,7 +25,7 @@ export function useSessionEmbeddedTerminalPty(params: Readonly<{
     terminalRef: React.MutableRefObject<EmbeddedTerminalRendererHandle | null>;
 }>) {
     const target = params.terminalTarget;
-    const explicitMachineId = target?.kind === 'machine_shell' || target?.kind === 'terminal_view' ? target.machineId : null;
+    const explicitMachineId = readExplicitSessionTerminalMachineId(target);
     const needsSessionTarget = explicitMachineId === null;
     const sessionTargetSessionId = needsSessionTarget ? params.sessionId : '';
     const machineTarget = useSessionMachineTarget(needsSessionTarget ? params.sessionId : null, params.serverId);
@@ -37,9 +41,10 @@ export function useSessionEmbeddedTerminalPty(params: Readonly<{
         [params.sessionId, kind, target],
     );
 
-    return useMachineTerminalSession({
+    const machineId = params.available === false ? null : explicitMachineId ?? sessionTarget?.machineId ?? null;
+    const controller = useMachineTerminalSession({
         serverId: params.serverId,
-        machineId: params.available === false ? null : explicitMachineId ?? sessionTarget?.machineId ?? null,
+        machineId,
         cwd: target?.kind === 'machine_shell' || target?.kind === 'terminal_view' ? target.cwd : kind === 'workspace_shell' ? sessionTarget?.basePath ?? null : null,
         launch,
         attachedTerminalId: target?.kind === 'terminal_view' ? target.terminalId : undefined,
@@ -56,4 +61,5 @@ export function useSessionEmbeddedTerminalPty(params: Readonly<{
         memberId: params.memberId,
         terminalRef: params.terminalRef,
     });
+    return { ...controller, machineId };
 }

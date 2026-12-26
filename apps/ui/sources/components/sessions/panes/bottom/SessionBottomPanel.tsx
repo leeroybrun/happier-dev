@@ -8,7 +8,7 @@ import { useAppPaneScope } from '@/components/appShell/panes/hooks/useAppPaneSco
 import { usePaneDestinationWindowActions } from '@/components/appShell/panes/useOpenPaneDestinationWindow';
 import { PANE_SIZING_DEFAULTS } from '@/components/appShell/panes/layout/paneSizing';
 import { AgentIcon } from '@/agents/registry/AgentIcon';
-import { useSessionMachineTarget } from '@/components/sessions/model/useSessionMachineTarget';
+import { useSessionMachineDisplayTarget, useSessionMachineTarget } from '@/components/sessions/model/useSessionMachineTarget';
 import { parseSessionPaneScopeId } from '@/components/sessions/panes/sessionPaneScopeId';
 import { useSessionProjectCheckout } from '@/components/sessions/panes/scripts/SessionRightPanelScriptsView';
 import { useSessionViewShellSession } from '@/components/sessions/shell/sessionViewStableSession';
@@ -37,7 +37,9 @@ import { selectLocalServiceLaunchTargets, useLocalServiceLauncherState } from '@
 import { getMachineDisplayName } from '@/utils/sessions/machineDisplayNames';
 import { useMachinePresenceMembership } from '@/sync/domains/machines/reachability/useMachinePresenceSummary';
 import { t } from '@/text';
-import { requestOpenExternalUrl as openExternalUrl } from '@/utils/url/requestOpenExternalUrl';
+import { useOpenTerminalUrl } from '@/components/terminal/embedded/useOpenTerminalUrl';
+import { useSessionViewerSourceAccountLifetime } from '@/components/sessions/viewer/SessionViewerSourceAccountScope';
+import { readExplicitSessionTerminalMachineId } from '@/components/sessions/terminal/useSessionEmbeddedTerminalPty';
 import { resolveOptionalSessionScreenTestId, useSessionScreenTestIdsEnabled } from '../../shell/sessionScreenTestIds';
 
 /** A terminal narrower than the session's own minimum content width is too narrow to read; a split stops there. */
@@ -62,6 +64,8 @@ export const SessionBottomPanel = React.memo((props: Readonly<{ sessionId: strin
     const context = useSessionTerminalDescribeContext(props.sessionId, serverId);
     const tabs = useSessionTerminalTabDescriptors({ sessionId: props.sessionId, scopeId: props.scopeId, workspace, context });
     const machineTarget = useSessionMachineTarget(props.sessionId, serverId);
+    const displayTarget = useSessionMachineDisplayTarget(machineTarget ? '' : props.sessionId, serverId);
+    const openTerminalUrl = useOpenTerminalUrl(props.scopeId, useSessionViewerSourceAccountLifetime());
     // The side panel shows its Scripts page under the same condition.
     const hasScriptsPage = useSessionProjectCheckout(useSessionViewShellSession(props.sessionId, serverId), serverId) !== null;
     const attach = useOpenAttachedSessionTerminal(props.sessionId, serverId);
@@ -243,7 +247,12 @@ export const SessionBottomPanel = React.memo((props: Readonly<{ sessionId: strin
                             paneMenuItems={paneMenuItems}
                             onPaneMenuSelect={onPaneMenuSelect}
                             onHide={requestClose}
-                            onOpenUrl={(url) => { void openExternalUrl(url); }}
+                            onOpenUrl={(url, terminalId) => {
+                                const member = workspace.tabs.flatMap(tab => tab.terminals).find(candidate => candidate.id === terminalId);
+                                const machineId = member ? readExplicitSessionTerminalMachineId(member.target)
+                                    ?? (machineTarget ?? displayTarget)?.machineId : null;
+                                void openTerminalUrl(url, machineId);
+                            }}
                             emptyAction={openShell}
                             testIdPrefix={sessionScreenTestIdsEnabled ? 'session-bottompanel-terminals' : undefined}
                         />

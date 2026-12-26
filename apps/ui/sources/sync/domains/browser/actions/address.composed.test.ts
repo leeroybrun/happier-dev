@@ -106,12 +106,18 @@ it.each(['sessionDetails', 'workspaceDetails'] as const)('opens a managed page f
     homes.answer(account.serverId, '/v1/features/authenticated', { body: features });
     primeServerFeaturesSnapshot({ serverId: account.serverId, snapshot: { status: 'ready', features } });
     const target = scope === 'sessionDetails' ? { ...external, url: 'https://example.com/docs' } : external;
+    const terminalMachineId = scope === 'workspaceDetails' ? 'terminal_machine' : service.machineId;
     const sessionId = scope === 'sessionDetails' ? service.sessionId : undefined;
     const facts = { scope, platform: 'web' as const, browserFeatureDecision, localServiceTargets: [],
         localServiceAddressScope: { machineId: service.machineId, ...(sessionId ? { sessionId } : {}) } };
     const resolved = resolveBrowserViewTargetOpen({ ...facts, accountId: lifetime.scope.accountId }, target);
     const dispatches: unknown[] = [];
-    machineRpc.mockImplementation(async ({ payload }) => {
+    machineRpc.mockImplementation(async ({ method, machineId, payload }) => {
+        expect(machineId).toBe(terminalMachineId);
+        if (method === RPC_METHODS.DAEMON_LOCAL_SERVICES_LAUNCHER_SNAPSHOT) {
+            return { protocolVersion: 1, snapshot: { v: 1, machineId, updatedAt: 1_000, targets: [] } };
+        }
+        expect(method).toBe(RPC_METHODS.DAEMON_BROWSER_VIEW_LIST);
         const dispatch = dispatches.at(-1);
         expect(dispatch).toMatchObject({ browserSessionId: payload.browserSessionId, viewId: resolved.viewId });
         return { protocolVersion: 1, views: [{ browserSessionId: payload.browserSessionId,
@@ -120,7 +126,7 @@ it.each(['sessionDetails', 'workspaceDetails'] as const)('opens a managed page f
                 supportedCodecs: ['image.mjpeg'], inputMode: 'shared', health: { status: 'available' } },
         }] };
     });
-    await answerExternalActionAccountForHome(homes, account.serverId, { machineId: service.machineId,
+    await answerExternalActionAccountForHome(homes, account.serverId, { machineId: terminalMachineId,
         actionId: 'browser.view.open', tokenEpoch: 0, requesterInvocation: 'none',
         execute: input => {
             dispatches.push(input);
@@ -133,11 +139,14 @@ it.each(['sessionDetails', 'workspaceDetails'] as const)('opens a managed page f
         openDetailsTab, actionExecute: (id, input, context) => executor.execute(id, input, context) });
     const dispose = registerBrowserRuntimeWorkspaceOpeningAdapter(open.runtimeAdapter);
     try {
-        const result = await open(target, { engineOverride: 'managed' });
+        const result = await open(target, { platform: 'web', engineOverride: 'managed', ...(scope === 'workspaceDetails' ? { machineId: terminalMachineId } : {}) });
         expect(result, JSON.stringify(result)).toMatchObject({ ok: true, result: { outcome: 'workspaceTab' } });
         const browserSessionId = sessionId ?? resolved.browserSessionId;
         expect(dispatches).toEqual([expect.objectContaining({ browserSessionId, engineOverride: 'managed', target })]);
-        expect(machineRpc).toHaveBeenCalledOnce();
+        expect(machineRpc.mock.calls.map(([request]) => request.method)).toEqual([
+            ...(scope === 'workspaceDetails' ? [RPC_METHODS.DAEMON_LOCAL_SERVICES_LAUNCHER_SNAPSHOT] : []),
+            RPC_METHODS.DAEMON_BROWSER_VIEW_LIST,
+        ]);
         expect(openDetailsTab.mock.calls[0]?.[0]).toMatchObject({ resource: { browserSessionId,
             target: { kind: 'streamedBrowser' } } });
     } finally { dispose(); }

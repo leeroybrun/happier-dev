@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
 describe('browser address normalization', () => {
-    it('keeps IPv6 Machine loopback links eligible for in-app address resolution', async () => {
-        const { resolveExternalUrlTargetFromInput } = await import('./address');
-        expect(resolveExternalUrlTargetFromInput('http://[::1]:5173/docs?tab=1#intro'))
-            .toMatchObject({ kind: 'externalUrl', url: 'http://[::1]:5173/docs?tab=1#intro' });
+    it.each([
+        ['localhost', 'localhost'],
+        ['127.0.0.1', '127.0.0.1'],
+        ['[::1]', '[::1]'],
+        ['0.0.0.0', '127.0.0.1'],
+    ])('resolves %s as a Machine-local endpoint', async (host, connectHost) => {
+        const { readBrowserLoopbackAddressPort, resolveExternalUrlTargetFromInput } = await import('./address');
+        const address = `http://${host}:5173/docs?tab=1#intro`;
+        expect(readBrowserLoopbackAddressPort(address)).toBe('5173');
+        expect(resolveExternalUrlTargetFromInput(address))
+            .toMatchObject({ kind: 'externalUrl', url: `http://${connectHost}:5173/docs?tab=1#intro` });
     });
     it('reads the page a streamed tab shows as the address another browser can open, and none for a surface with no page', async () => {
         const { resolveBrowserViewPageTarget } = await import('./address');

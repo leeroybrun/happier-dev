@@ -101,7 +101,8 @@ export type BrowserRuntimeWorkspaceOpeningAdapter = Readonly<{
         input: PublicActionInputById['browser.workspace.open'],
         context: ActionExecutorContext,
         presentation?: Readonly<{ openerRegion?: BrowserWorkspaceOpenerRegion; sessionAddressed?: boolean;
-            executeControl: RuntimeActionExecute; managedBrowserAvailable: boolean }>,
+            executeControl: RuntimeActionExecute; managedBrowserAvailable: boolean;
+            localServiceAddressScope?: BrowserAddressFacts['localServiceAddressScope'] }>,
     ) => Promise<unknown>;
 }>;
 
@@ -313,12 +314,20 @@ async function executeBrowserControlAction(
             return browserRuntimeActionDisabledResult('browser_view_unavailable');
         }
         const openerRegion = readClaimedBrowserRuntimeWorkspaceOpenRegion(lifetime.scope, request.scopeId, request.commandId);
+        const ownerFacts = owner.readAddressFacts?.();
+        const machine = args.context.externalActionTarget;
+        // A UI open can name the Machine that owns the address, even in a different workspace.
+        const facts: BrowserAddressFacts | undefined = request.engineOverride === 'managed' && request.target.kind === 'externalUrl'
+            && args.context.surface === 'ui' && machine?.kind === 'machine'
+            && machine.machineId !== ownerFacts?.localServiceAddressScope?.machineId
+            ? { localServiceAddressScope: { machineId: machine.machineId } } : ownerFacts;
         const resolved = await resolveBrowserAddressTarget({ target: request.target,
-            facts: owner.readAddressFacts?.(), accountLifetime: lifetime, context: args.context,
+            facts, accountLifetime: lifetime, context: args.context,
             execute: input.fallback ?? createUnavailableRuntimeActionExecutor() });
         if (resolved.status === 'failed') return resolved.result;
         return await owner.open({ ...request, target: resolved.target }, args.context, {
             sessionAddressed: owner.scopeId !== request.scopeId,
+            localServiceAddressScope: facts?.localServiceAddressScope,
             ...(openerRegion ? { openerRegion } : {}),
             executeControl: controlArgs => executeBrowserControlAction(controlArgs, { ...input,
                 resolveControl: input.resolveControl ?? (view => readRegisteredBrowserRuntimeControlAdapter(

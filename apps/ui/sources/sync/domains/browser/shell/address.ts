@@ -14,7 +14,7 @@ export function readBrowserLoopbackAddressPort(address: string | null | undefine
     if (!address) return null;
     try {
         const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(address) ? address : `http://${address}`);
-        if (!isLoopbackHostname(parsed.hostname)) return null;
+        if (!isLoopbackHostname(parsed.hostname) && parsed.hostname !== '0.0.0.0') return null;
         return parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
     } catch {
         return null;
@@ -86,6 +86,8 @@ export function resolveExternalUrlTargetFromInput(value: string): BrowserViewTar
         if (!parsed.hostname.includes('.') && !isLoopbackHostname(parsed.hostname)) {
             return null;
         }
+        // A server may print its bind address. Navigate to the connectable address on that Machine.
+        if (parsed.hostname === '0.0.0.0') parsed.hostname = '127.0.0.1';
         normalizedUrl = parsed.toString();
         host = parsed.host;
     } catch {

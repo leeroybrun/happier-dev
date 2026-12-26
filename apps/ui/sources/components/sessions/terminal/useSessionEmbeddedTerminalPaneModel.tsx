@@ -6,6 +6,8 @@ import type { EmbeddedTerminalRendererHandle } from '@/components/terminal/embed
 import { IconButton } from '@/components/ui/buttons/IconButton';
 import { t } from '@/text';
 import { useEmbeddedTerminalPresentation } from '@/components/terminal/embedded/useEmbeddedTerminalPresentation';
+import { useOpenTerminalUrl } from '@/components/terminal/embedded/useOpenTerminalUrl';
+import { useSessionViewerSourceAccountLifetime } from '@/components/sessions/viewer/SessionViewerSourceAccountScope';
 import { createFrontDoorActionExecute } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
 
 import type { EmbeddedTerminalDockLocation } from './embeddedTerminalDocking';
@@ -72,7 +74,11 @@ export function useSessionEmbeddedTerminalPaneModel(props: SessionEmbeddedTermin
         });
     }, [execute, props.scopeId, props.sessionId, serverId, terminalId]);
     // Keep the registered worker handle raw; the toolbar is an Action caller, not another restart owner.
-    const surfaceController = React.useMemo(() => ({ ...controller, requestRestart: restartFromSurface, onOpenApproval }), [controller, restartFromSurface, onOpenApproval]);
+    const openTerminalUrl = useOpenTerminalUrl(props.scopeId, useSessionViewerSourceAccountLifetime());
+    const machineId = controller.machineId;
+    const onOpenUrl = React.useCallback((url: string) => { void openTerminalUrl(url, machineId); }, [machineId, openTerminalUrl]);
+    const surfaceController = React.useMemo(() => ({ ...controller, requestRestart: restartFromSurface, onOpenApproval, onOpenUrl }),
+        [controller, restartFromSurface, onOpenApproval, onOpenUrl]);
 
     const toolbarActionsStart = React.useMemo(() => (props.onOpenNewTerminalTab ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
