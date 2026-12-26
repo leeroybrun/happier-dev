@@ -5,12 +5,24 @@ import type { ServerFetch } from '@/sync/http/client';
 import { resolveTodoAccountStorageContext } from './todoOps';
 import { openUiAccountKvJsonRow, sealUiAccountKvJsonValue } from '@/sync/ops/account/accountKvJsonTransport';
 import { parseTodoStoredContent, toTodoStoredContentUnavailableError } from './todoStoredContent';
+import type { TaskResourceEncryption } from '@/sync/encryption/taskResourceCrypto';
 
 /** Reuses Todo's released envelope and authoritative Account-mode admission. */
 export function createTodoAccountKvTransport(args: Readonly<{
   credentials: AuthCredentials; request: ServerFetch; requireCurrent: () => void;
+  serverId?: string; signal?: AbortSignal; resolveEncryption?: () => Promise<TaskResourceEncryption | null>;
 }>): AccountJsonKvCollectionPort {
-  const context = async (usage: 'identity' | 'fresh-authority') => { args.requireCurrent(); const value = await resolveTodoAccountStorageContext(args.credentials, { request: args.request, usage }); args.requireCurrent(); return value; };
+  const context = async (usage: 'identity' | 'fresh-authority') => {
+    args.requireCurrent();
+    const encryption = await args.resolveEncryption?.();
+    args.requireCurrent();
+    const value = await resolveTodoAccountStorageContext(args.credentials, {
+      request: args.request, usage, serverId: args.serverId, signal: args.signal,
+      ...(args.resolveEncryption ? { encryption: encryption ?? null } : {}),
+    });
+    args.requireCurrent();
+    return value;
+  };
   const openRow = async (key: string, row: KvItem | null | undefined, admitted: Awaited<ReturnType<typeof context>>) => {
     if (!row) return { value: null, version: -1 };
     const opened = await openUiAccountKvJsonRow({ credentials: args.credentials, row, context: admitted, requireCurrent: args.requireCurrent });

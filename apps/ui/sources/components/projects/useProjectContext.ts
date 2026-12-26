@@ -1,7 +1,9 @@
 import * as React from 'react';
 import type { WorkspaceRefV1 } from '@happier-dev/protocol/workspaces/workspaceRefV1';
-import { useActiveServerAccountScopeLifetime, useSessionAcceptedWorkspaceRef, useWorkspaceScmSummarySnapshot } from '@/sync/domains/state/storage';
+import { useActiveServerAccountScope, useActiveServerAccountScopeLifetime, useSessionAcceptedWorkspaceRef, useWorkspaceScmSummarySnapshot } from '@/sync/domains/state/storage';
 import { selectActiveServerAccountScopeForServer } from '@/sync/domains/scope/activeServerAccountScope';
+import type { ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAccountScope';
+import { useServerCredentialAccountScopeBinding } from '@/sync/domains/scope/useServerCredentialAccountScopes';
 import { readProjectWidgetAreaContextV1, type ProjectWidgetAreaContextV1 } from '@/sync/domains/widgets/projectWidgetAreaContext';
 import { useProjectSource } from './sources/useProjectSources';
 import { projectWorkspaceRefV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
@@ -11,6 +13,16 @@ import { workspaceScopeFromProject } from '@/sync/domains/workspaces/workspaceSc
 const ProjectContext = React.createContext<ProjectWidgetAreaContextV1 | null>(null);
 export const ProjectContextProvider = ProjectContext.Provider;
 
+/** Use the applied account on the active Home and the exact credential on an addressed Home. */
+export function useProjectAccountLifetime(serverId: string) {
+    const activeScope = useActiveServerAccountScope();
+    const activeHome = !!selectActiveServerAccountScopeForServer(activeScope, serverId);
+    const activeLifetime = useActiveServerAccountScopeLifetime(activeHome);
+    const addressed = useServerCredentialAccountScopeBinding(activeHome ? null : serverId);
+    return { lifetime: activeHome ? activeLifetime : addressed.binding,
+        resolving: !activeHome && addressed.resolution.kind === 'resolving' };
+}
+
 /** The mounted Project/Account owns its baseline; reads never probe SCM or write accepted refs. */
 export function useProjectContext(input: Readonly<{
     serverId: string;
@@ -18,10 +30,13 @@ export function useProjectContext(input: Readonly<{
     projectRef?: WorkspaceRefV1 | null;
     activeCheckout?: WorkspaceRefV1 | null;
     authority?: Readonly<{ isCurrent(): boolean }> | null;
+    accountLifetime?: ServerAccountScopeLifetime | null;
 }>): ProjectWidgetAreaContextV1 {
     const inherited = React.useContext(ProjectContext);
-    const lifetime = useActiveServerAccountScopeLifetime();
-    const scopedLifetime = lifetime?.isCurrent() && selectActiveServerAccountScopeForServer(lifetime.scope, input.serverId) ? lifetime : null;
+    const activeLifetime = useActiveServerAccountScopeLifetime(input.accountLifetime === undefined);
+    const scopedLifetime = input.accountLifetime === undefined
+        ? activeLifetime?.isCurrent() && selectActiveServerAccountScopeForServer(activeLifetime.scope, input.serverId) ? activeLifetime : null
+        : input.accountLifetime;
     const sessionRef = useSessionAcceptedWorkspaceRef(input.sessionId ?? null, scopedLifetime?.scope ?? null);
     const anchor = input.projectRef === undefined ? input.activeCheckout ?? sessionRef : input.projectRef;
     const selected = input.activeCheckout === undefined ? sessionRef : input.activeCheckout;

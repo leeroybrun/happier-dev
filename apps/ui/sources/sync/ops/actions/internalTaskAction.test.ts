@@ -30,6 +30,29 @@ async function restoreHome(serverId: string, serverUrl: string) {
 }
 
 describe('internal Task Action captured Account authority', () => {
+    it('lists tasks using the admitted Home and Account while another Home is active', async () => {
+        const activeServerId = await homes.addHome({ name: 'Active Home', serverUrl: 'https://task-active.test', accountId: 'owner', currentAccount: true });
+        await restoreHome(activeServerId, 'https://task-active.test');
+        const serverId = await homes.addHome({ name: 'Addressed Home', serverUrl: 'https://task-addressed.test', accountId: 'addressed', currentAccount: true, active: false });
+        for (const [homeId, accountId, title] of [
+            [activeServerId, 'owner', 'Active task'], [serverId, 'addressed', 'Addressed task'],
+        ] as const) {
+            homes.answer(homeId, 'GET /v1/tasks', { body: TaskResourcesListResponseV1Schema.parse({ tasks: [{
+                ownerAccountId: accountId, taskId: 'same', access: 'owner', encryptionMode: 'plain', encryptedDataKey: null, version: 1,
+                content: { t: 'plain', v: { id: 'same', title, done: false, createdAt: 1, updatedAt: 1 } },
+            }] }) });
+            homes.answer(homeId, 'POST /v1/kv/bulk', { body: { values: [] } });
+        }
+        const { scopedHomeActionExecutor } = await import('./scopedHomeActionExecutor');
+        const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
+        const scope = { serverId, accountId: 'addressed' };
+        const execute = scopedHomeActionExecutor(scope);
+        await expect(execute('tasks.internal.list', {}, { surface: 'ui', authority: 'present_user' })).resolves.toMatchObject({
+            ok: true, result: { status: 'ok', scope, todos: [{ ownerAccountId: 'addressed', title: 'Addressed task' }] },
+        });
+        expect(captureActiveServerAccountScopeLifetime()?.scope).toEqual({ serverId: activeServerId, accountId: 'owner' });
+    });
+
     it('lists shared tasks, edits their owner row, and keeps the legacy own TodoState free of collaborator rows', async () => {
         const serverId = await homes.addHome({ name: 'Shared Task Home', serverUrl: 'https://task-shared.test', accountId: 'owner', currentAccount: true });
         await restoreHome(serverId, 'https://task-shared.test');

@@ -9,11 +9,9 @@ import type { WorkspaceRefV1 } from '@happier-dev/protocol/workspaces/workspaceR
 
 import type { WidgetSurfaceContext, WidgetSurfaceContextSlot } from '@/components/widgets/surface/widgetSurfaceSetup';
 import { widgetProvidedContext } from '@/components/widgets/surface/widgetSurfaceSetup';
-import { useProjectContext } from '@/components/projects/useProjectContext';
-import { useActiveServerAccountScopeLifetime } from '@/sync/domains/state/storage';
+import { useProjectAccountLifetime, useProjectContext } from '@/components/projects/useProjectContext';
 import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
 import type { ProjectAttachedDashboardSelection } from '@/components/projects/detail/projectRouteState';
-import { selectActiveServerAccountScopeForServer } from '@/sync/domains/scope/activeServerAccountScope';
 import { areServerAccountScopesEqual } from '@/sync/domains/scope/serverAccountScope';
 import { executeWidgetEntityMovement, widgetMovementRefused } from '@/sync/ops/actions/widgetEntityMovement';
 import { t } from '@/text';
@@ -78,9 +76,9 @@ function hasDashboardAttachment(source: ProjectSourceV1 | null | undefined, sele
 
 /** One captured Project layout binding; the Action and Artifact owners retain all access policy. */
 export function useProjectWidgetAreaBinding(props: ProjectWidgetAreaBindingInput): ProjectWidgetAreaBinding {
-    const lifetime = useActiveServerAccountScopeLifetime();
-    const viewer = lifetime?.scope ?? null;
-    const read = useProjectContext({ serverId: props.serverId, projectRef: props.projectRef, activeCheckout: props.activeCheckout });
+    const { lifetime, resolving } = useProjectAccountLifetime(props.serverId);
+    const read = useProjectContext({ serverId: props.serverId, projectRef: props.projectRef, activeCheckout: props.activeCheckout,
+        accountLifetime: lifetime });
     const selectionKey = JSON.stringify([lifetime?.scope, read.projectIdentity?.projectKey]);
     const [selection, setSelection] = React.useState<Readonly<{ key: string; initial?: string; layoutId?: string }> | null>(null);
     const locallySelected = !props.onSelectLayout && selection?.key === selectionKey && selection.initial === props.layoutId;
@@ -98,10 +96,10 @@ export function useProjectWidgetAreaBinding(props: ProjectWidgetAreaBindingInput
     const attached = props.attachedDashboard;
     const attachmentEligible = attached !== undefined && read.sourceId === attached.sourceId
         && hasDashboardAttachment(read.target?.source?.source, attached, props.serverId);
-    const attachedRead = useProjectDashboardDocument(attachmentEligible ? attached! : null, props.serverId);
+    const attachedRead = useProjectDashboardDocument(attachmentEligible ? attached! : null, props.serverId, false, lifetime);
     const sharedDashboard = attachmentEligible ? attachedRead.document ?? undefined : undefined;
     const surface = React.useMemo((): WidgetSurfaceRefV1 | null => {
-        if (!lifetime?.isCurrent() || !selectActiveServerAccountScopeForServer(viewer, props.serverId) || !read.projectIdentity) return null;
+        if (!lifetime?.isCurrent() || !read.projectIdentity) return null;
         if (attached) return sharedDashboard?.surface ?? null;
         const parsed = WidgetSurfaceRefV1Schema.safeParse({
             serverId: lifetime.scope.serverId, accountId: locallySelected ? lifetime.scope.accountId : props.ownerAccountId ?? lifetime.scope.accountId,
@@ -110,7 +108,7 @@ export function useProjectWidgetAreaBinding(props: ProjectWidgetAreaBindingInput
                 ...(layoutId === undefined ? {} : { layoutId }) },
         });
         return parsed.success ? parsed.data : null;
-    }, [attached?.sourceId, attached?.artifactId, attached?.serverId, lifetime, locallySelected, props.artifactId, layoutId, props.ownerAccountId, props.serverId, read.projectIdentity, sharedDashboard, viewer]);
+    }, [attached?.sourceId, attached?.artifactId, attached?.serverId, lifetime, locallySelected, props.artifactId, layoutId, props.ownerAccountId, read.projectIdentity, sharedDashboard]);
     const mounted = React.useRef(true);
     const [readHandoff] = React.useState(() => createWidgetAreaSelectionReadHandoff<ActionExecuteResult>());
     const handoffBinding = React.useMemo(() => ({}), [lifetime, read.providedContext]);
@@ -166,6 +164,8 @@ export function useProjectWidgetAreaBinding(props: ProjectWidgetAreaBindingInput
             return { ok: true, context: { surface: admitted.data.surface, values: read.providedContext } } as const;
         };
         return {
+            surface,
+            accountLifetime: lifetime,
             execute,
             movement: {
                 readAdmission: async (ref, destination, signal) => {
@@ -190,7 +190,7 @@ export function useProjectWidgetAreaBinding(props: ProjectWidgetAreaBindingInput
         };
     }, [attached?.sourceId, attached?.artifactId, attached?.serverId, handoffBinding, lifetime, readHandoff, read.providedContext, sharedDashboard?.viewerScope, surface]);
     const selectionOwner = React.useMemo((): WidgetAreaLayoutSelectionOwner | null => {
-        if (!lifetime?.isCurrent() || !selectActiveServerAccountScopeForServer(viewer, props.serverId) || !read.projectIdentity) return null;
+        if (!lifetime?.isCurrent() || !read.projectIdentity) return null;
         // The mounted Project is the viewer's destination even while displaying an attached document.
         const destination: WidgetSurfaceRefV1 = { ...lifetime.scope, owner: { kind: 'project', projectId: read.projectIdentity.projectKey } };
         const isCurrent = () => mounted.current && lifetime.isCurrent() && currentBinding.current.selectionKey === selectionKey
@@ -216,10 +216,11 @@ export function useProjectWidgetAreaBinding(props: ProjectWidgetAreaBindingInput
                 else setSelection({ key: selectionKey, initial: props.layoutId, layoutId: target.owner.layoutId });
             },
         };
-    }, [attached, handoffBinding, lifetime, props.layoutId, props.onSelectLayout, props.serverId, read.projectIdentity, read.providedContext, readHandoff, selectionKey, surface, viewer]);
+    }, [attached, handoffBinding, lifetime, props.layoutId, props.onSelectLayout, read.projectIdentity, read.providedContext, readHandoff, selectionKey, surface]);
     useWidgetAreaLayoutSelectionOwner(selectionOwner);
     const unavailableReasonCode = port ? undefined
-        : !lifetime?.isCurrent() || !selectActiveServerAccountScopeForServer(viewer, props.serverId) ? 'widget_area_scope_unavailable'
+        : resolving ? 'widget_area_loading'
+        : !lifetime?.isCurrent() ? 'widget_area_scope_unavailable'
         : attached ? !attachmentEligible ? 'widget_project_source_unavailable' : attachedRead.loaded ? 'widget_area_unavailable' : 'widget_area_loading'
         : 'widget_project_identity_unavailable';
     return React.useMemo(() => ({ port, context, ...(sharedDashboard ? { sharedDashboard } : {}), ...(unavailableReasonCode ? { unavailableReasonCode } : {}) }),

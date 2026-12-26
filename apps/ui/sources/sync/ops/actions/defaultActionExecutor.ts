@@ -3818,7 +3818,7 @@ function deferActionPort<T>(create: () => T): () => T {
     },
     listReorder: executeListReorderAction,
     todoSessionLink: executeTodoSessionLinkAction,
-    internalTaskAction: executeInternalTaskHostAction,
+    internalTaskAction: args => executeInternalTaskHostAction(args, accountContext),
     sessionTerminalAction: invokeSessionTerminalAction,
     actionOperationAction: async ({ actionId, input, context, signal }) => {
       try {

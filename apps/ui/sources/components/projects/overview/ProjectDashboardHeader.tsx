@@ -9,9 +9,6 @@ import { AttentionBanner } from '@/components/ui/lists/AttentionBanner';
 import { Modal } from '@/modal';
 import { projectWorkspaceRefV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 import type { WorkspaceRefV1 } from '@/sync/domains/workspaces/workspaceRefModel';
-import { useActiveServerAccountScope } from '@/sync/domains/state/storage';
-import { captureActiveServerAccountScopeLifetime } from '@/sync/domains/scope/activeServerAccountScope';
-import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
 import { t } from '@/text';
 
 import { useProjectSources } from '../sources/useProjectSources';
@@ -77,11 +74,12 @@ export const ProjectDashboardHeader = React.memo(function ProjectDashboardHeader
   );
   // The mounted area owns selection; this bar sends its canonical Action only.
     const phone = useDeviceType() === 'phone';
-    const scope = useActiveServerAccountScope(serverId);
     const dashboards = useProjectDashboards({
       serverId: serverId,
       projectKey,
     });
+    const { lifetime } = dashboards;
+    const scope = lifetime?.scope ?? null;
     const destination = React.useMemo(() => ({}), [scope?.accountId, scope?.serverId, projectKey,
       props.workspaceRef.id, props.workspaceRef.serverId, props.workspaceRef.machineId,
       props.activeRootPath, props.activeWorktreeId, props.layoutId,
@@ -94,12 +92,10 @@ export const ProjectDashboardHeader = React.memo(function ProjectDashboardHeader
       return () => { mounted.current = false; };
     }, []);
     const captureDestination = React.useCallback(() => {
-      const lifetime = captureActiveServerAccountScopeLifetime();
-      if (!scope || !lifetime?.isCurrent() || lifetime.scope.accountId !== scope.accountId
-        || !areServerProfileIdentifiersEquivalent(lifetime.scope.serverId, scope.serverId)) return null;
+      if (!lifetime?.isCurrent()) return null;
       const isCurrent = () => mounted.current && currentDestination.current === destination && lifetime.isCurrent();
       return isCurrent() ? { isCurrent } : null;
-    }, [destination, scope]);
+    }, [destination, lifetime]);
     const [unconfirmedDelete, setUnconfirmedDelete] = React.useState<
       Readonly<{ name: string; destination: object }> | null
     >(null);
@@ -109,7 +105,7 @@ export const ProjectDashboardHeader = React.memo(function ProjectDashboardHeader
     const [sourcesDemanded, setSourcesDemanded] = React.useState(false);
     const sources = useProjectSources(
       scope ?? { serverId: serverId, accountId: '' },
-      { enabled: sourcesDemanded && scope !== null },
+      { enabled: sourcesDemanded && scope !== null, lifetime },
     );
     const list = dashboards.state.dashboards;
     const selected = props.attachedDashboard ? null :

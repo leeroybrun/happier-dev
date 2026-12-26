@@ -4,15 +4,17 @@ import { ArtifactCallerAccessV1Schema, type ArtifactCallerAccessV1, type Artifac
 import { useActiveServerAccountScopeLifetime, useArtifact } from '@/sync/domains/state/storage';
 import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
 import { isArtifactOnlyHomeAccountChange, subscribeHomeAccountChange, subscribeHomeCredentialChange } from '@/sync/runtime/orchestration/homeAccountChange';
-import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
+import type { ServerAccountScope, ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAccountScope';
 import { t } from '@/text';
 
 export type ProjectDashboardDocumentRead = Readonly<{ artifactId: string; surface: WidgetSurfaceRefV1; name: string;
     access: ArtifactCallerAccessV1; revision: WidgetAreaLayoutSummaryV1['revision']; viewerScope: ServerAccountScope }>;
 
 /** Summary and mounted binding share the exact Artifact read, codec and viewer authority. */
-export function useProjectDashboardDocument(reference: Readonly<{ artifactId: string; serverId?: string }> | null, defaultServerId: string, includeGrants = false) {
-    const lifetime = useActiveServerAccountScopeLifetime();
+export function useProjectDashboardDocument(reference: Readonly<{ artifactId: string; serverId?: string }> | null, defaultServerId: string,
+    includeGrants = false, projectLifetime?: ServerAccountScopeLifetime | null) {
+    const activeLifetime = useActiveServerAccountScopeLifetime(projectLifetime === undefined);
+    const lifetime = projectLifetime === undefined ? activeLifetime : projectLifetime;
     const viewer = lifetime?.scope ?? null;
     const serverId = reference?.serverId ?? defaultServerId;
     const publication = useArtifact(reference?.artifactId ?? '');
@@ -49,7 +51,9 @@ export function useProjectDashboardDocument(reference: Readonly<{ artifactId: st
         void (async () => {
             try {
                 const { captureLazyActionAccountContext } = await import('@/sync/ops/actions/actionAccountContext');
-                const account = await captureLazyActionAccountContext(serverId, controller.signal);
+                const expectedScope = projectLifetime && areServerProfileIdentifiersEquivalent(serverId, projectLifetime.scope.serverId)
+                    ? projectLifetime.scope : undefined;
+                const account = await captureLazyActionAccountContext(serverId, controller.signal, undefined, expectedScope);
                 try {
                     const row = await account.readArtifactContent(reference.artifactId, { signal: controller.signal, includeGrants });
                     const layout = row ? readWidgetSurfaceArtifactV1(row) : null;
@@ -66,7 +70,7 @@ export function useProjectDashboardDocument(reference: Readonly<{ artifactId: st
             }
         })();
         return () => controller.abort();
-    }, [key, lifetime, localPublication, serverId, wake, includeGrants]);
+    }, [key, lifetime, localPublication, projectLifetime, serverId, wake, includeGrants]);
     const loaded = !!reference && lifetime?.isCurrent() === true && read.key === key && read.publication === localPublication;
     return { loaded, document: loaded ? read.document : null, grants: loaded && includeGrants ? read.grants : null };
 }

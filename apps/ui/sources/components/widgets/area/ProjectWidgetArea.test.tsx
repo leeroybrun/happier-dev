@@ -222,6 +222,51 @@ it('opens a foreign-Home Source dashboard as that Home viewer and refuses its re
   } finally { await disconnect(); await homes.dispose(); }
 });
 
+it('loads the addressed Project layout and dashboard list while another Home is active', async () => {
+  let document: ReturnType<typeof createLayoutArtifactHttpBoundary<WidgetAreaLayoutV1>> | undefined;
+  const homes = await serveActionHomes({ homes: [
+    { key: 'project', serverUrl: 'https://addressed-project-layout.test', accountId: 'project-viewer' },
+    { key: 'active', serverUrl: 'https://active-project-layout.test', accountId: 'active-viewer' },
+  ], route: request => {
+    if (request.home !== 'project' || request.accountId !== 'project-viewer'
+      || !request.path.startsWith('/v1/artifacts')) return undefined;
+    return document?.request(request.url, { method: request.method, headers: request.headers,
+      ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }) });
+  } });
+  const disconnect = await homes.restoreActiveConnection();
+  const restoreLoader = await installRealActionExecutorModuleLoader();
+  try {
+    const serverId = homes.homes.project!.id;
+    const projectRef = { id: 'foreign-project-checkout', serverId, machineId: 'project-machine',
+      rootPath: '/repo', projectKey: 'foreign-project', createdAtMs: 1 };
+    const surface: WidgetSurfaceRefV1 = { serverId, accountId: 'project-viewer',
+      owner: { kind: 'project', projectId: projectRef.projectKey, layoutId: 'named' } };
+    const layout: WidgetAreaLayoutV1 = { v: 1, surface, name: 'Addressed dashboard', items: [] };
+    document = createLayoutArtifactHttpBoundary('project-viewer', {
+      artifactId: buildWidgetSurfaceArtifactIdV1(surface), kind: 'widget-area-layout.v1',
+      defaultLayout: layout, parseLayout: value => WidgetAreaLayoutV1Schema.parse(value),
+      buildHeader: buildWidgetSurfaceArtifactHeaderV1,
+    });
+    document.seed(layout);
+    const { useProjectWidgetAreaBinding } = await import('./useProjectWidgetAreaBinding');
+    const { useProjectDashboards } = await import('@/components/projects/overview/useProjectDashboards');
+    const hook = await renderHook(() => ({
+      binding: useProjectWidgetAreaBinding({ serverId, projectName: 'Project', projectRef, layoutId: 'named' }),
+      dashboards: useProjectDashboards({ serverId, projectKey: projectRef.projectKey }),
+    }));
+    await vi.waitFor(() => expect(hook.getCurrent().binding.unavailableReasonCode).toBeUndefined());
+    expect(await hook.getCurrent().binding.port!.execute({ actionId: 'widgets.item.list' })).toMatchObject({
+      ok: true, result: { surface, state: 'present', dashboard: { name: 'Addressed dashboard' } },
+    });
+    await vi.waitFor(() => expect(hook.getCurrent().dashboards.state).toMatchObject({
+      status: 'ready', dashboards: expect.arrayContaining([expect.objectContaining({ name: 'Addressed dashboard', surface })]),
+    }));
+    expect(captureActiveServerAccountScopeLifetime()?.scope.accountId).toBe('active-viewer');
+    expect(document.writes).toEqual([]);
+    await hook.unmount();
+  } finally { restoreLoader(); await disconnect(); await homes.dispose(); }
+});
+
 it.each([false, true])(
   'agent selection changes the mounted Project document with route ownership=%s',
   async (routeOwned) => {

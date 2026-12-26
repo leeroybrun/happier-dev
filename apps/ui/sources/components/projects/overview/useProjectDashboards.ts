@@ -12,7 +12,8 @@ import { getActionSpec } from '@happier-dev/protocol/actions/actionSpecs';
 import { isPluginUiResourceReadAuthorityLost } from '@happier-dev/plugin-ui/advanced';
 
 import { randomUUID } from '@/platform/randomUUID';
-import { useStorage, useActiveServerAccountScope, useActiveServerAccountScopeLifetime } from '@/sync/domains/state/storage';
+import { useStorage, useActiveServerAccountScopeLifetime } from '@/sync/domains/state/storage';
+import { useProjectAccountLifetime } from '@/components/projects/useProjectContext';
 import { createFrontDoorActionExecute } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
 import type { ActionExecutorContext } from '@happier-dev/protocol/actions/executor/types';
 import { sameStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue';
@@ -22,7 +23,7 @@ import { resumeActionExecutionResult } from '@/components/approvals/actionApprov
 import { useActionApprovalContinuation } from '@/components/approvals/useActionApprovalContinuation';
 import { resolveActionExecutionFailureMessage } from '@/sync/ops/actions/resolveActionExecutionFailureMessage';
 import { t } from '@/text';
-import { areServerAccountScopesEqual, type ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAccountScope';
+import { areServerAccountScopesEqual, readServerAccountScopeOwnerLifetime, type ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAccountScope';
 import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
 import { subscribeHomeAccountChange } from '@/sync/runtime/orchestration/homeAccountChange';
 import { isAbortError } from '@/sync/http/abortError';
@@ -71,7 +72,8 @@ export function isWidgetAreaLayoutOutcomeUnknown(errorCode: string | undefined):
 export function useProjectDashboards(
   input: Readonly<{ serverId: string; projectKey: string | null }>,
 ) {
-  const scope = useActiveServerAccountScope(input.serverId);
+  const { lifetime } = useProjectAccountLifetime(input.serverId);
+  const scope = lifetime?.scope;
   const surface = React.useMemo(
     (): WidgetSurfaceRefV1 | null =>
       scope && input.projectKey
@@ -83,7 +85,8 @@ export function useProjectDashboards(
         : null,
     [input.projectKey, scope],
   );
-  return useWidgetAreaLayouts({ surface });
+  const layouts = useWidgetAreaLayouts({ surface, accountLifetime: lifetime });
+  return React.useMemo(() => ({ ...layouts, lifetime }), [layouts, lifetime]);
 }
 
 /** Executes one admitted layout Action; a core page lends its preset-aware area port. */
@@ -99,7 +102,7 @@ export type WidgetAreaLayoutsExecute = (
  * are listed beside the viewer's own views.
  */
 export function useWidgetAreaLayouts(
-  input: Readonly<{ surface: WidgetSurfaceRefV1 | null; execute?: WidgetAreaLayoutsExecute }>,
+  input: Readonly<{ surface: WidgetSurfaceRefV1 | null; execute?: WidgetAreaLayoutsExecute; accountLifetime?: ServerAccountScopeLifetime | null }>,
 ) {
   const surface = input.surface;
   const scope = React.useMemo(() => surface ? { serverId: surface.serverId, accountId: surface.accountId } : null,
@@ -113,14 +116,17 @@ export function useWidgetAreaLayouts(
   const surfaceKey = surface ? JSON.stringify([
     surface.serverId, surface.accountId, buildWidgetSurfaceArtifactIdV1(surface), surface.artifactId ?? null,
   ]) : null;
-  const activeLifetime = useActiveServerAccountScopeLifetime();
-  const lifetime = activeLifetime && areServerAccountScopesEqual(activeLifetime.scope, scope) ? activeLifetime : null;
+  const activeLifetime = useActiveServerAccountScopeLifetime(input.accountLifetime === undefined);
+  const lifetime = input.accountLifetime === undefined
+    ? activeLifetime && areServerAccountScopesEqual(activeLifetime.scope, scope) ? activeLifetime : null
+    : input.accountLifetime;
+  const ownerLifetime = lifetime ? readServerAccountScopeOwnerLifetime(lifetime) : null;
   const retained = React.useMemo(() => {
-    if (!lifetime) return null;
-    let inventories = accountInventories.get(lifetime);
-    if (!inventories) { inventories = new Map(); accountInventories.set(lifetime, inventories); }
+    if (!ownerLifetime) return null;
+    let inventories = accountInventories.get(ownerLifetime);
+    if (!inventories) { inventories = new Map(); accountInventories.set(ownerLifetime, inventories); }
     return inventories;
-  }, [lifetime]);
+  }, [ownerLifetime]);
   const observation = React.useMemo(() => ({ surfaceKey, lifetime }), [surfaceKey, lifetime]);
   const currentObservation = React.useRef(observation);
   currentObservation.current = observation;
