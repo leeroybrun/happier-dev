@@ -4,11 +4,11 @@ import { createDecodedJsonValidationParseContext } from '../../json/strictJsonVa
 import { createStoredReadSchema } from '../../json/storedReadSchema.js';
 
 import { forEachJsonSchemaChild, zodSchemaToJsonSchemaObject, type JsonSchemaObject } from '../../actions/actionInputJsonSchema.js';
-import { SessionRunStreamReadEnvelopeSchema } from '../../sessions/control/contract.js';
+import { ExecutionRunResultContractV1Schema } from '../../execution/runs/resultContractV1.js';
 
-describe('Plugin JSON Schema projection in the Run stream', () => {
+describe('Plugin JSON Schema projection in the Run result contract', () => {
   it.each(['draft-7', 'draft-2020-12'] as const)('projects the constraint declaration in %s', (target) => {
-    const projection = zodSchemaToJsonSchemaObject(SessionRunStreamReadEnvelopeSchema, { target });
+    const projection = zodSchemaToJsonSchemaObject(ExecutionRunResultContractV1Schema, { target });
     const constraints: unknown[] = [];
     const visit = (node: unknown): void => {
       if (!node || typeof node !== 'object' || Array.isArray(node)) return;
