@@ -48,7 +48,7 @@ vi.mock('expo-router', async () => (await import('@/dev/testkit/mocks/router')).
 await loadSyncSingletonForTests();
 
 describe('bundled conversation runtime host current UI lifecycle', () => {
-  it('delivers privacy-filtered current UI only after real provider connection and retires delivery with the exact voice attempt', async () => {
+  it('delivers privacy-filtered current UI for the connected attempt without naming a different Session', async () => {
     const previousState = storage.getState();
     const previousAdapters = getVoiceAdapterRegistry().list();
     const previousLifecycle = getVoiceSessionLifecycleController();
@@ -68,10 +68,13 @@ describe('bundled conversation runtime host current UI lifecycle', () => {
     sdk.startSession.mockReset().mockImplementation(() => new Promise<typeof conversation>(resolve => { connect = () => resolve(conversation); sdkEntered.resolve(); }));
     const history = createSessionFixture({ id: 'ui-voice-history', active: false, metadata: { path: '/voice', host: 'test', ...buildVoiceTranscriptHistorySessionMetadata() } });
     const target = createSessionFixture({ id: 'ui-context-target', metadata: { path: '/private', host: 'test', name: 'private session title' } });
-    const sessionHttp = createSessionMetadataHttpBoundary(() => ({ [history.id]: history, [target.id]: target }));
+    const bound = createSessionFixture({ id: 'bound-session', metadata: { path: '/bound', host: 'test', name: 'Bound Session' } });
+    const sessionHttp = createSessionMetadataHttpBoundary(() => ({ [history.id]: history, [target.id]: target, [bound.id]: bound }));
     // The Home lists an owned Session with its display projection, so its name is readable before the documents are.
     sessionHttp.replaceSession(target.id, SessionCurrentProjectionRecordV1Schema.parse({
       ...createPlainV2SessionRecordFixture({ id: target.id, metadata: target.metadata }), responsibleAccountId: null, responsibleAccount: null }));
+    sessionHttp.replaceSession(bound.id, SessionCurrentProjectionRecordV1Schema.parse({
+      ...createPlainV2SessionRecordFixture({ id: bound.id, metadata: bound.metadata }), responsibleAccountId: null, responsibleAccount: null }));
     const readSession = createSessionReadBatchFetchBoundary(async (input, init) => sessionHttp.handle(input, init));
     // Seed the existing server-owned history with its canonical current tuple
     // before Sync lists it; a legacy projection cannot answer current create/load.
@@ -138,7 +141,7 @@ describe('bundled conversation runtime host current UI lifecycle', () => {
     const { sync } = await import('@/sync/sync');
     await sync.refreshAccountSettingsFromServer(settingsVersion + 1, storage.getState().settingsScope);
     storage.getState().applySessions([
-      { ...history, serverId: home.id }, { ...target, serverId: home.id },
+      { ...history, serverId: home.id }, { ...target, serverId: home.id }, { ...bound, serverId: home.id },
     ]);
     setFocusedSessionId(target.id, home.id);
     let reader: CurrentUiContextReader | null = null;
@@ -175,7 +178,7 @@ describe('bundled conversation runtime host current UI lifecycle', () => {
     lifecycle.setConfiguredProviderId(entry.providerId);
     try {
       expect(lifecycle.getConfiguredProviderId()).toBe(entry.providerId);
-      const starting = lifecycle.toggle(null);
+      const starting = lifecycle.toggle({ serverId: home.id, sessionId: bound.id });
       await sdkEntered.promise;
       expect(connect).toBeTypeOf('function');
       expect(subscribe).not.toHaveBeenCalled();
@@ -185,7 +188,12 @@ describe('bundled conversation runtime host current UI lifecycle', () => {
       expect(lifecycle.getSnapshot().status).toBe('connected');
       expect(lifecycle.getSnapshot().adapterId).toBe(entry.providerId);
       const received = () => sdk.sendContextualUpdate.mock.calls.map(([value]) => value);
-      await waitForTestEvent(subscribeContext, () => expect(received().at(-1)).toBe(`CURRENT UI CONTEXT\n\n{"navigation":{"area":"session","screen":"session/:id","presentation":"screen"},"session":{"sessionId":"${target.id}","title":"private session title"}}`));
+      await waitForTestEvent(subscribeContext, () => Boolean(received().find(text => text.startsWith('CURRENT UI CONTEXT'))), Boolean);
+      const automatic = received().find(text => text.startsWith('CURRENT UI CONTEXT'))!;
+      expect(JSON.parse(automatic.slice('CURRENT UI CONTEXT\n\n'.length))).toEqual({
+        navigation: { area: 'session', screen: 'session/:id', presentation: 'screen' },
+        session: { sessionId: target.id },
+      });
       route.segments = ['(app)', 'settings', 'voice'];
       route.pathname = '/settings/voice';
       const firstListener = subscribe.mock.calls[0]?.[0];

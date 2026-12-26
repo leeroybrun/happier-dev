@@ -3,7 +3,7 @@ import { storage } from '@/sync/domains/state/storage';
 import * as voiceSettings from '@/sync/domains/settings/voiceSettings';
 import { createSessionFixture } from '@/dev/testkit';
 import { registerVoiceAdapters, resetVoiceAdapterRegistryForTests } from '@/voice/session/voiceAdapterRegistry';
-import { setVoiceSessionSnapshot } from '@/voice/session/voiceSessionStore';
+import { getVoiceSessionAttemptStartedAt, setVoiceSessionSnapshot } from '@/voice/session/voiceSessionStore';
 import { voiceSessionBindingStore } from '@/voice/binding/voiceConversationBindingStore';
 import { createLocalConversationVoiceAdapter } from '@/voice/adapters/localConversation/localConversationAdapter';
 import { useVoiceTargetStore } from '@/voice/runtime/voiceTargetStore';
@@ -45,17 +45,21 @@ it.each(['realtime', 'local'] as const)('announces each native request once per 
             ...(engineKind === 'local' ? { announceAssistantText: (text: string) => { spoken.push(text); } } : {}),
         }) }]);
     setVoiceSessionSnapshot(snapshot);
-    const pending = { ...session, agentState: { requests: {
-        'native-request-1': { tool: 'Bash', kind: 'permission', arguments: { command: 'pwd' } },
-    } } };
+    const request = () => ({
+        tool: 'Bash', kind: 'permission' as const, arguments: { command: 'pwd' },
+        createdAt: getVoiceSessionAttemptStartedAt()! + 1,
+    });
+    const pending = { ...session, agentState: { requests: { 'native-request-1': request() } } };
     for (let echo = 0; echo < 18; echo++) reportNewAgentRequestsFromSessionTransition(session, pending);
     expect(spoken).toHaveLength(1);
     reportNewAgentRequestsFromSessionTransition(session, { ...pending, agentState: { requests: {
-        'native-request-2': { tool: 'Bash', kind: 'permission', arguments: { command: 'pwd' } },
+        'native-request-2': request(),
     } } });
     expect(spoken).toHaveLength(2);
     voiceHooks.onVoiceStopped();
-    reportNewAgentRequestsFromSessionTransition(session, pending);
+    setVoiceSessionSnapshot({ ...snapshot, status: 'disconnected', canStop: false });
+    setVoiceSessionSnapshot(snapshot);
+    reportNewAgentRequestsFromSessionTransition(session, { ...pending, agentState: { requests: { 'native-request-1': request() } } });
     expect(spoken).toHaveLength(3);
 });
 

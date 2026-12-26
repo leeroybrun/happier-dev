@@ -379,7 +379,6 @@ export const voiceHooks = {
       if (voiceAttemptAnnouncedPermissionRequests.has(announcementKey)) return;
       voiceAttemptAnnouncedPermissionRequests.add(announcementKey);
     }
-    reportSession(sink, address);
     // Only a reply that starts after Voice got the words can have read them out.
     const observe = () => {
       recordActiveVoiceSpokenRequestObserved(

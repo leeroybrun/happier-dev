@@ -63,7 +63,9 @@ export const SessionOpenInputSchema = lazyZodSchema(() => z.strictObject({
   presentation: z.optional(z.enum(['main', 'overlay', 'window'])),
   tabId: z.optional(z.string().check(z.trim(), z.minLength(1))),
   sessionId: z.optional(SessionTargetV1Schema),
-  sessionTitle: z.optional(z.string().check(z.trim(), z.minLength(1))),
+  sessionTitle: z.optional(z.string().check(z.trim(), z.minLength(1))).check(z.describe(
+    'The Session name the person said. Include it even when you have its sessionId. If the name does not match, use listSessions to check how it is written.',
+  )),
   serverId: z.optional(z.string().check(z.trim(), z.minLength(1))),
   approvedNewDirectoryCreation: z.optional(z.boolean()),
   intent: z.optional(z.literal('resume')),
@@ -313,14 +315,14 @@ function createSessionLifecycleActionSpecs() {
     executionPlacementForInput: (input: unknown) => isHeadlessSessionOpenResumeInputV1(input) ? 'session' : 'client',
     titleKey: "runs.openSession",
     title: 'Open Session',
-    description: 'Show a Session on the person\'s screen, or resume it. A destination shows one Run, one message or an SCM comparison (Files, Walkthrough or pending-only Commits). It is open only once this succeeds. When the person named the Session, give that name as sessionTitle, also beside an id: only a Session with that title opens. If none or several fit, ask which one they mean. Explicit fresh-folder consent lets the daemon recover a missing managed folder.',
+    description: 'Show a Session on the person\'s screen, or resume it. When the person names a Session, include their name as sessionTitle, even alongside sessionId. A destination shows one Run, one message or an SCM comparison (Files, Walkthrough or pending-only Commits). It is open only once this succeeds. If the name does not match, use listSessions to check how it is written. If several fit, ask which one they mean. Explicit fresh-folder consent lets the daemon recover a missing managed folder.',
     sideEffectClass: 'external', changesAccount: false,
     safety: 'safe',
     placements: ['command_palette', 'session_info', 'voice_panel'],
     prompting: { voiceHotPath: true },
     bindings: { voiceClientToolName: 'openSession', mcpToolName: 'session_open' },
     examples: {
-      voice: { argsExample: '{"serverId":"{{serverId}}","sessionId":"{{sessionId}}"}' },
+      voice: { argsExample: '{"sessionTitle":"{{sessionTitle}}"}' },
     },
     surfaces: {
       ui: true,

@@ -514,7 +514,7 @@ import {
 } from '@/sync/domains/server/serverProfiles';
 import type { ArtifactHeader } from '@/sync/domains/artifacts/artifactTypes';
 import { openSessionForVoiceTool } from '@/voice/tools/actionImpl/openSession';
-import { resolveVoiceActionSessionReference } from '@/voice/tools/actionImpl/resolveVoiceActionSessionReference';
+import { resolveVoiceActionSessionReferenceFromAdmittedCorpus } from '@/voice/tools/actionImpl/resolveVoiceActionSessionReference';
 import { acquireAdmittedSessionReferenceCorpusOptions } from '@/voice/tools/actionImpl/admittedSessionReferenceCorpus';
 import { normalizeSessionAddress } from '@/sync/domains/session/sessionAddress';
 import { setPrimaryActionSessionId, setTrackedSessionIds } from '@/voice/tools/actionImpl/sessionTargets';
@@ -3137,10 +3137,13 @@ function deferActionPort<T>(create: () => T): () => T {
           // The Home answered with this Session; a newer version only overtook its content, as while it starts.
           if (hydration.kind === 'available' || hydration.kind === 'awaiting_push'
             || hydration.kind === 'retryable_failure' && hydration.cause === 'decrypting') {
-            return await resolveVoiceActionSessionReference({ ...exact, ...(sessionTitle ? { sessionTitle } : {}) },
-              { state: storage.getState(), options: { coverage: 'incomplete' } });
+            if (!sessionTitle) return { kind: 'unique', address: exact };
+          } else if (hydration.kind === 'missing' && hydration.cause === 'not_found') {
+            if (!sessionTitle) return { kind: 'none' };
+            sessionId = undefined;
+          } else {
+            return { kind: 'incomplete' };
           }
-          return hydration.kind === 'missing' && hydration.cause === 'not_found' ? { kind: 'none' } : { kind: 'incomplete' };
         } catch {
           throwIfAborted(signal);
           return { kind: 'incomplete' };
@@ -3148,18 +3151,9 @@ function deferActionPort<T>(create: () => T): () => T {
       }
       // Natural references use the one admitted corpus: mounted membership or
       // the canonical row-only Session listing, with its original coverage.
-      const currentState = storage.getState();
-      const options = await acquireAdmittedSessionReferenceCorpusOptions(
-        currentState,
-        signal ? { signal } : undefined,
-      );
-      return await resolveVoiceActionSessionReference({
-        ...(sessionId ? { sessionId } : {}),
-        ...(sessionTitle ? { sessionTitle } : {}),
-        ...(context.serverId ? { serverId: context.serverId } : {}),
-        ...(signal ? { signal } : {}),
-        // The acquisition hydrated the admitted rows; resolve on the store after it.
-      }, options ? { state: storage.getState(), options } : null);
+      return await resolveVoiceActionSessionReferenceFromAdmittedCorpus({
+        sessionId, sessionTitle, serverId: context.serverId, signal,
+      });
     }),
     prepareApprovalExecutionOriginContext: createUiActionExecutionOriginContextPreparer(accountContext),
     isApprovalExecutionOriginCurrent: async ({ origin, request, signal, reportStale }) => {
@@ -7867,8 +7861,10 @@ function readActionInvocationSessionId(actionId: ActionId, input: unknown, conte
         : defaultsToSession ? 'sessionId' : undefined;
     if (!field) return null;
     const record = readRecord(input);
+    // A name can resolve on a different Home from an unqualified id.
+    if (readNonEmptyString(record.sessionTitle)) return null;
     const operand = readActionSessionTargetField(record, field);
-    return readNonEmptyString(operand === undefined && field === 'sessionId' && defaultsToSession && !readNonEmptyString(record.sessionTitle)
+    return readNonEmptyString(operand === undefined && field === 'sessionId' && defaultsToSession
         ? context?.defaultSessionId : operand) ?? null;
 }
 

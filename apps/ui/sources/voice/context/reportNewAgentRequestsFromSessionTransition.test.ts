@@ -8,7 +8,7 @@ import { getActiveServerSnapshot } from '@/sync/domains/server/serverRuntime';
 import { settingsParse } from '@/sync/domains/settings/settings';
 import { useVoiceTargetStore } from '@/voice/runtime/voiceTargetStore';
 import { commitExternalVoiceProviderRegistration, removeExternalVoiceProviderRegistration } from '@/voice/registry/externalVoiceProviderRegistrations';
-import { setVoiceSessionSnapshot } from '@/voice/session/voiceSessionStore';
+import { getVoiceSessionAttemptStartedAt, setVoiceSessionSnapshot } from '@/voice/session/voiceSessionStore';
 import { voiceHooks } from './voiceHooks';
 import { reportNewAgentRequestsFromSessionTransition } from './reportNewAgentRequestsFromSessionTransition';
 
@@ -42,7 +42,7 @@ it('discloses a request only for its qualified Home without the active duplicate
     metadata: { ...createSessionFixture().metadata!, name: 'ACTIVE PRIVATE TITLE' } });
   const remoteSession = createSessionFixture({ id: remote.sessionId, serverId: remote.serverId,
     metadata: { ...createSessionFixture().metadata!, name: 'REMOTE TITLE' },
-    agentState: { requests: { request: { tool: 'AskUserQuestion', kind: 'user_action', arguments: { questions: [{ question: 'REMOTE REQUEST SECRET', options: [{ label: 'Continue' }] }] }, createdAt: 1 } } },
+    agentState: { requests: { request: { tool: 'AskUserQuestion', kind: 'user_action', arguments: { questions: [{ question: 'REMOTE REQUEST SECRET', options: [{ label: 'Continue' }] }] }, createdAt: getVoiceSessionAttemptStartedAt()! + 1 } } },
   });
   storage.setState({ settings: settingsParse({ voice: { providerId,
     privacy: { sharePermissionRequests: true, shareToolArgs: true, shareToolNames: true, shareSessionSummary: true, shareRecentMessages: true },
@@ -72,7 +72,9 @@ it('discloses a request only for its qualified Home without the active duplicate
       }),
     } },
   } }));
-  reportNewAgentRequestsFromSessionTransition(null, remoteSession);
+  reportNewAgentRequestsFromSessionTransition(null, { ...remoteSession, agentState: { requests: {
+    request: { ...remoteSession.agentState!.requests!.request!, createdAt: 1 },
+  } } });
   expect(received).toEqual([]);
   reportNewAgentRequestsFromSessionTransition({ ...remoteSession, agentState: null }, remoteSession);
   expect(received.join('\n')).toContain('REMOTE REQUEST SECRET');

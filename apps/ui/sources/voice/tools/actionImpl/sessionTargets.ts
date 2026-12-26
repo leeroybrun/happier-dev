@@ -123,7 +123,7 @@ export async function setPrimaryActionSessionId(params: Readonly<{
 
   if (params.sessionTitle) {
     const resolution = resolveVoiceSessionReference(
-      { serverId: params.serverId, sessionTitle: params.sessionTitle },
+      { serverId: params.serverId, sessionId: params.sessionId, sessionTitle: params.sessionTitle },
       state,
       params.corpus ?? { coverage: 'incomplete' },
     );

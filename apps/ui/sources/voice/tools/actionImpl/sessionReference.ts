@@ -103,35 +103,29 @@ export function resolveVoiceSessionReference(
   const sessionId = normalizeNonEmptyString(input.sessionId);
   const serverId = normalizeNonEmptyString(input.serverId);
   const normalizedTitle = normalizeVoiceSessionLookupTitle(input.sessionTitle);
-  // An id is the caller's choice and the name is what was asked for: when they differ, which one is meant is open.
-  const settle = (candidate: VoiceSessionCandidate): VoiceSessionReferenceResolution => (
-    !normalizedTitle || normalizeVoiceSessionLookupTitle(candidate.title) === normalizedTitle
-      ? { kind: 'unique', address: candidate.address, candidate }
-      : { kind: 'ambiguous', candidates: [candidate] }
-  );
+  const hasTitle = normalizeNonEmptyString(input.sessionTitle) !== null;
+  if (hasTitle && !normalizedTitle) return { kind: 'none' };
+
   if (sessionId && serverId) {
     const address = normalizeSessionAddress(serverId, sessionId)!;
-    const candidate = resolveVoiceSessionRef(address, state) ?? {
-      address,
-      id: address.sessionId,
-      serverId: address.serverId,
-    };
-    return settle(candidate);
+    const candidate = resolveVoiceSessionRef(address, state);
+    if (!hasTitle || normalizeVoiceSessionLookupTitle(candidate?.title) === normalizedTitle) {
+      return { kind: 'unique', address, candidate: candidate ?? { address, id: sessionId, serverId } };
+    }
   }
 
-  if (!sessionId && !normalizedTitle) return { kind: 'none' };
+  if (!sessionId && !hasTitle) return { kind: 'none' };
   const corpus = collectVoiceSessionCorpus(state, options);
-  const matches = corpus.rows.filter((row) => {
-    if (serverId && row.serverId !== serverId) return false;
-    return sessionId
-      ? row.id === sessionId
-      : normalizeVoiceSessionLookupTitle(row.title) === normalizedTitle;
-  });
-  const candidates = matches.map(rowToCandidate);
+  const matches = corpus.rows.filter((row) => (
+    (!serverId || row.serverId === serverId)
+    && (hasTitle ? normalizeVoiceSessionLookupTitle(row.title) === normalizedTitle : row.id === sessionId)
+  ));
+  const matchingId = hasTitle && sessionId ? matches.filter(row => row.id === sessionId) : [];
+  const candidates = (matchingId.length ? matchingId : matches).map(rowToCandidate);
   if (candidates.length > 1) return { kind: 'ambiguous', candidates };
   if (!corpus.coverage.complete) return { kind: 'incomplete' };
-  if (candidates.length === 0) return { kind: 'none' };
-  return settle(candidates[0]);
+  const candidate = candidates[0];
+  return candidate ? { kind: 'unique', address: candidate.address, candidate } : { kind: 'none' };
 }
 
 export function resolveVoiceSessionReferenceFromTitle(

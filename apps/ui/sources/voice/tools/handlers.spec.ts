@@ -2443,13 +2443,22 @@ describe('voice tool handlers', () => {
   it.each([
     ['with its Home', () => ({ serverId: homeA })],
     ['without its Home', () => ({})],
-  ])('opens a chosen Session %s only if it has the name the person said', async (_case, home) => {
-    retainVoiceSessionReferenceCorpus({ addresses: [{ serverId: homeA, sessionId: 's_matrix' }], complete: true });
+  ])('resolves the spoken name when an id %s points somewhere else', async (_case, home) => {
+    const ledger = createSessionFixture({ id: 'red-ledger', serverId: homeA, active: true, encryptionMode: 'plain',
+      metadata: { summaryText: 'Red Ledger', path: '/work/ledger', host: 'm1', machineId: 'm1' } });
+    state.sessionListRowsByServerId[homeA][ledger.id] = createSessionListRenderableSessionFixture({
+      id: ledger.id, metadata: { summaryText: 'Red Ledger' },
+    });
+    retainVoiceSessionReferenceCorpus({ addresses: ['s_matrix', ledger.id].map(sessionId => ({ serverId: homeA, sessionId })), complete: true });
     const tools = createVoiceToolHandlers({ resolveSessionId: () => null });
 
-    const other = JSON.parse(await tools.openSession({ ...home(), sessionId: 's_matrix', sessionTitle: 'Shared delivery' }));
-    expect(other).toMatchObject({ ok: false, errorCode: 'session_id_ambiguous' });
+    const missing = JSON.parse(await tools.openSession({ ...home(), sessionId: 's_matrix', sessionTitle: 'Missing ledger' }));
+    expect(missing).toMatchObject({ ok: false, errorCode: 'session_not_found' });
+    expect(missing.details.candidates).toBeUndefined();
     expect(routerNavigate).not.toHaveBeenCalled();
+
+    const opened = JSON.parse(await tools.openSession({ ...home(), sessionId: 's_matrix', sessionTitle: 'Red Ledger' }));
+    expect(opened).toMatchObject({ ok: true, sessionId: ledger.id });
 
     for (const chosen of [{ sessionId: 's_matrix' }, {}]) {
       const named = JSON.parse(await tools.openSession({ ...home(), ...chosen, sessionTitle: 'session qa voice matrix' }));
@@ -2581,7 +2590,7 @@ describe('voice tool handlers', () => {
     }));
 
     const tools = createVoiceToolHandlers({ resolveSessionId: () => null });
-    const refused = JSON.parse(await tools.openSession({ sessionTitle: title }));
+    const refused = JSON.parse(await tools.openSession({ sessionId: 's_matrix', sessionTitle: title }));
     expect(refused).toMatchObject({ ok: false, errorCode: 'session_id_ambiguous', details: { candidates: [
       expect.objectContaining({ sessionId: newer.id }), expect.objectContaining({ sessionId: older.id }),
     ] } });
@@ -2598,7 +2607,39 @@ describe('voice tool handlers', () => {
         { target: { sessionId, serverId }, result: { ok: true } },
       ] });
       expectVoicePendingInput(older.id, 'Please run the checks.');
+
+      const finished = JSON.parse(await tools.sendSessionMessage({ sessionId: 's_matrix', sessionTitle: title,
+        message: 'Please run these too.', reply: 'none' }, { effectId: 'winter-named-send' }));
+      expect(finished).toMatchObject({ ok: false, errorCode: 'session_id_ambiguous', details: { candidates: [
+        expect.objectContaining({ sessionId: newer.id }), expect.objectContaining({ sessionId: older.id }),
+      ] } });
+
+      pendingEnqueue.mockClear();
+      const sentByName = JSON.parse(await tools.sendSessionMessage({ sessionId: older.id, sessionTitle: title,
+        message: 'Please run these too.', reply: 'none' }, { effectId: 'winter-matching-send' }));
+      expect(sentByName, JSON.stringify(sentByName)).toMatchObject({ ok: true });
+      expectVoicePendingInput(older.id, 'Please run these too.');
     }
+  });
+
+  it('sends through the generic Voice Action to the spoken title when the id points to a different Home', async () => {
+    const target = createSessionFixture({ id: 'named-checks', serverId: homeA, active: true, encryptionMode: 'plain',
+      metadata: { summaryText: 'Named checks', path: '/work/checks', host: 'm1', machineId: 'm1' } });
+    sessionDetailReplies.set(target.id, target);
+    state.sessionListRowsByServerId[homeA][target.id] = createSessionListRenderableSessionFixture({
+      id: target.id, metadata: { summaryText: 'Named checks' },
+    });
+    retainVoiceSessionReferenceCorpus({ addresses: [
+      { serverId: homeA, sessionId: target.id }, { serverId: homeB, sessionId: 's_other' },
+    ], complete: true });
+    const tools = createVoiceToolHandlers({ resolveSessionId: () => null });
+    const result = JSON.parse(await tools.action_execute({
+      actionId: SESSION_MESSAGE_SEND_ACTION_ID_V1,
+      input: { sessionId: 's_other', sessionTitle: 'named checks.', message: 'Please run the checks.', reply: 'none' },
+    }, { effectId: 'named-checks-send' }));
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    expectVoicePendingInput(target.id, 'Please run the checks.');
+    expect(pendingEnqueue).toHaveBeenCalledTimes(1);
   });
 
   it('acquires an absent Session title corpus while preserving known absence and incomplete coverage', async () => {

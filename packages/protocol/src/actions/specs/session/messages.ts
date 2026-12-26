@@ -202,8 +202,17 @@ const VOICE_HELD_ITEM_DESCRIPTION = 'Attaches what this call holds of the shared
 /** What the App's Composer attaches. The Voice model has none: a held item put there would be dropped, and the words alone sent. */
 const composerSendFields = { structuredInput: true, messageMeta: true, forgeEvidence: true } as const;
 const sessionSendMessageVoiceInputSchema = lazyZodSchema(() => z.union([
-  z.extend(z.omit(SessionSendUserTextInputFieldsSchema, { ...pluginOnlySendFields, ...composerSendFields }), { heldItem: z.optional(VoiceHeldItemV1Schema).check(z.describe(VOICE_HELD_ITEM_DESCRIPTION)) })
-    .check(z.superRefine(requireSessionInputContent), z.superRefine(validateSessionSendProviderSelection)),
+  z.extend(z.omit(SessionSendUserTextInputFieldsSchema, { ...pluginOnlySendFields, ...composerSendFields }), {
+    heldItem: z.optional(VoiceHeldItemV1Schema).check(z.describe(VOICE_HELD_ITEM_DESCRIPTION)),
+    sessionTitle: z.optional(z.string().check(z.trim(), z.minLength(1))).check(z.describe(
+      'The Session name the person said. Include it even when you have its sessionId, or send only the name. If the name does not match, use listSessions to check how it is written.',
+    )),
+  }).check(z.superRefine(requireSessionInputContent), z.superRefine(validateSessionSendProviderSelection),
+    z.superRefine((value, ctx) => {
+      if (value.sessionTitle && value.sessionId !== undefined && typeof value.sessionId !== 'string') {
+        ctx.addIssue({ code: 'custom', input: value.sessionId, path: ['sessionId'], message: 'A Session title names one Session.' });
+      }
+    })),
   SessionSendSubagentLaunchPluginInputV1Schema,
   SessionSendSubagentCommandInputSchema,
 ]));
@@ -309,7 +318,7 @@ function createSessionMessageActionSpecs(): readonly [
     approvalPresentation: { technicalInputPaths: ['reply', 'timeoutSeconds'] },
     title: 'Send a message to a Session',
     sideEffectClass: 'external', changesAccount: false,
-    description: 'Send or ask a Session. "Show me" is never a message: open the Session at that Run or message instead. Voice sends only what the person wants a Session to hear or do, and can omit sessionId for a follow-up. reply: none sends, wait observes the answer or outcome, return delivers the answer later to the admitted source Session. Check status and outcome after acceptance. Timeouts stop waiting. Selectors grant no access.',
+    description: 'Send or ask a Session. "Show me" is never a message: open the Session at that Run or message instead. When the person names a Session, include their name as sessionTitle, even alongside sessionId. For an unnamed follow-up, omit both. Voice sends only what the person wants a Session to hear or do. reply: none sends, wait observes the answer or outcome, return delivers the answer later to the admitted source Session. Check status and outcome after acceptance. Timeouts stop waiting. Selectors grant no access.',
     safety: 'safe',
     placements: ['voice_panel'],
     prompting: { voiceHotPath: true },

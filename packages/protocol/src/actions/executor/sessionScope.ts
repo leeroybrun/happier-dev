@@ -65,8 +65,8 @@ export function withoutExecutionRunScope(input: unknown): Record<string, unknown
 
 /** Which Session is meant is the person's to say, so neither refusal leaves room for a guess or another Action. */
 const sessionReferenceNextStep = {
-  ambiguous: 'Nothing was done, because these Sessions all fit, or the name and the id belong to different ones. Ask the person which one they mean, naming what differs, such as the project or when it was last used, and wait for their answer. Then use its sessionId and serverId without a name.',
-  none: 'Nothing was done, because no Session fits. If the name held more than the name itself, try once with only the name. Otherwise ask the person which Session they mean. Do not start one they did not ask for.',
+  ambiguous: 'Nothing was done, because these Sessions all fit. Ask the person which one they mean, naming what differs, such as the project or when it was last used, and wait for their answer. Then use its sessionId and serverId without a name.',
+  none: 'Nothing was done, because no Session fits. If the person named it, use listSessions to check how the name is written, then ask which Session they mean if it is still unclear. Do not start one they did not ask for.',
 };
 
 export function projectSessionReferenceFailure(

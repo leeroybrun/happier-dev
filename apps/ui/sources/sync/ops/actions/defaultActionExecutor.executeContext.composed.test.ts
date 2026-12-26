@@ -1867,8 +1867,8 @@ describe('withDefaultActionExecuteContext', () => {
 
     it.each([
         { sessionTitle: 'shared delivery', expected: { ok: true } },
-        { sessionTitle: 'Harbour list', expected: { ok: false, errorCode: 'session_id_ambiguous' } },
-    ])('opens a Session by id under the name $sessionTitle only when it is its title', async ({ sessionTitle, expected }) => {
+        { sessionTitle: 'Harbour list', expected: { ok: false, errorCode: 'session_lookup_incomplete' } },
+    ])('opens a Session by id under the name $sessionTitle only when its title matches or the list resolves it', async ({ sessionTitle, expected }) => {
         const serverId = await addHome({ collaboration: true });
         harness.answer(serverId, '/v2/sessions/session-a?accessProjectionVersion=1', { body: { session: {
             id: 'session-a', createdAt: 1, updatedAt: 2, seq: 1, active: false, activeAt: 2,

@@ -31,7 +31,7 @@ export async function openSessionForVoiceTool(params: Readonly<{
   const active = getActiveServerSnapshot();
   const titleResolution = params.sessionTitle
     ? resolveVoiceSessionReference(
-        { serverId: params.serverId, sessionTitle: params.sessionTitle },
+        { serverId: params.serverId, sessionId: params.sessionId, sessionTitle: params.sessionTitle },
         state,
         params.corpus ?? { coverage: 'incomplete' },
       )

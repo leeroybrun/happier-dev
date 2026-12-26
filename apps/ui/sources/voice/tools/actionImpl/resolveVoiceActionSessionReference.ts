@@ -1,5 +1,8 @@
 import type { ActionSessionReferenceResolution } from '@happier-dev/protocol/actions/executor/types';
 
+import { storage } from '@/sync/domains/state/storage';
+
+import { acquireAdmittedSessionReferenceCorpusOptions } from './admittedSessionReferenceCorpus';
 import { resolveVoiceSessionReference } from './sessionReference';
 import type { VoiceSessionCorpusOptions } from './voiceSessionRows';
 
@@ -13,18 +16,20 @@ export type VoiceActionSessionReferenceCorpus = Readonly<{
   options: VoiceSessionCorpusOptions;
 }>;
 
+type VoiceActionSessionReferenceInput = Readonly<{
+  sessionId?: string;
+  sessionTitle?: string;
+  serverId?: string | null;
+  signal?: AbortSignal;
+}>;
+
 /**
  * Adapts one explicitly supplied, authorized selected-Home corpus to the
  * canonical Voice reference resolver. It never fetches, paginates, reads focus,
  * or promotes retained rows to completeness.
  */
 export async function resolveVoiceActionSessionReference(
-  input: Readonly<{
-    sessionId?: string;
-    sessionTitle?: string;
-    serverId?: string | null;
-    signal?: AbortSignal;
-  }>,
+  input: VoiceActionSessionReferenceInput,
   corpus?: VoiceActionSessionReferenceCorpus | null,
 ): Promise<ActionSessionReferenceResolution> {
   const sessionId = normalizeId(input.sessionId);
@@ -56,4 +61,18 @@ export async function resolveVoiceActionSessionReference(
     };
   }
   return resolution;
+}
+
+export async function resolveVoiceActionSessionReferenceFromAdmittedCorpus(
+  input: VoiceActionSessionReferenceInput,
+): Promise<ActionSessionReferenceResolution> {
+  const state = storage.getState();
+  if (normalizeId(input.serverId) && normalizeId(input.sessionId)) {
+    const exact = await resolveVoiceActionSessionReference(input, {
+      state, options: { coverage: 'incomplete', addresses: [] },
+    });
+    if (exact.kind !== 'incomplete') return exact;
+  }
+  const options = await acquireAdmittedSessionReferenceCorpusOptions(state, { signal: input.signal });
+  return await resolveVoiceActionSessionReference(input, options ? { state: storage.getState(), options } : null);
 }

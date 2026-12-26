@@ -1547,6 +1547,69 @@ describe('realtime_openai source-composed WebRTC gate', () => {
     }
   });
 
+  it('starts on Home without introducing a waiting Session and still reports a new request', async () => {
+    const { getVoiceSessionAttemptStartedAt, getVoiceSessionPresentedBinding } = await import('@/voice/session/voiceSessionStore');
+    const { useVoiceTargetStore } = await import('@/voice/runtime/voiceTargetStore');
+    const browser = installVoiceWebRtcBrowserBoundary({
+      createAudioContext: () => new TestVoiceAudioContext() as unknown as AudioContext,
+    });
+    const capture = vi.spyOn(realtimeMicSession, 'createRealtimeMicSession').mockImplementation(browser.createMicSession);
+    serveHostedVoiceCalls();
+    const voice = voiceSettingsParse(environment.persistedAccountSettings.voiceSettingsV1);
+    await environment.configureVoice({ ...acceptHostedVoiceProcessing(voice), providerId: HAPPIER_HOSTED_VOICE_PROVIDER_ID });
+    storage.setState(current => ({ settings: { ...current.settings, voice: { ...current.settings.voice,
+      privacy: { ...current.settings.voice.privacy, sharePermissionRequests: true, shareSessionSummary: true, shareToolArgs: true },
+      ui: { ...current.settings.voice.ui, updates: { ...current.settings.voice.ui.updates, otherSessions: 'summaries' } },
+    } } }));
+    const address = { serverId: getActiveServerSnapshot().serverId, sessionId: 'earlier-session' };
+    const previous = createSessionFixture({ id: address.sessionId, serverId: address.serverId, active: true, encryptionMode: 'plain',
+      metadata: { path: '/work', host: 'test', name: 'An earlier Session' } });
+    const row = createPlainSessionCurrentProjectionRecordFixture({
+      id: previous.id, active: true, metadata: previous.metadata, metadataVersion: previous.metadataVersion,
+    });
+    const hydrateRequests = async (version: number, requests: NonNullable<NonNullable<typeof previous.agentState>['requests']>) => {
+      environment.sessionHttp.replaceSession(address.sessionId, { ...row,
+        agentStateVersion: version, agentState: JSON.stringify({ requests }),
+      });
+      await act(async () => {
+        await sync.ensureSessionVisibleForMessageRoute(address.sessionId, {
+          serverId: address.serverId, forceRefresh: true, hydrateMessages: false,
+        });
+      });
+      expect(storage.getState().sessions[address.sessionId]?.agentState?.requests).toEqual(requests);
+    };
+    storage.getState().applySessions([previous]);
+    const oldRequest = { tool: 'AskUserQuestion', kind: 'user_action' as const,
+      arguments: { questions: [{ question: 'An old question', options: [{ label: 'Continue' }] }] }, createdAt: Date.now() - 10_000 };
+    useVoiceTargetStore.getState().setLastFocusedSessionAddress(address);
+    const screen = await renderScreen(React.createElement(VoiceSessionRuntime));
+    try {
+      const lifecycle = getVoiceSessionLifecycleController();
+      if (!lifecycle) throw new Error('Expected the mounted Voice lifecycle');
+      await act(async () => { await lifecycle.toggle(null); });
+      expect(getVoiceSessionSnapshot()).toMatchObject({ status: 'connected', adapterId: HAPPIER_HOSTED_VOICE_PROVIDER_ID });
+      expect(getVoiceSessionPresentedBinding()?.targetSessionAddress).toBeNull();
+      const socket = XaiVoiceWebSocket.instances.at(-1)!;
+      await hydrateRequests(previous.agentStateVersion + 1, { waiting: oldRequest });
+      const sent = () => socket.sent.join('\n');
+      expect(sent()).not.toContain(address.sessionId);
+      expect(sent()).not.toContain('An earlier Session');
+      expect(sent()).not.toContain('An old question');
+
+      await hydrateRequests(previous.agentStateVersion + 2, { waiting: oldRequest, newRequest: {
+        ...oldRequest, createdAt: getVoiceSessionAttemptStartedAt()! + 1,
+      } });
+      expect(sent()).toContain('newRequest');
+    } finally {
+      const lifecycle = getVoiceSessionLifecycleController();
+      await screen.unmount();
+      await lifecycle?.dispose();
+      setVoiceSessionLifecycleController(null);
+      capture.mockRestore();
+      browser.restore();
+    }
+  });
+
   it('answers everything the person said when they go on before a reply is heard', async () => {
     const browser = installVoiceWebRtcBrowserBoundary({
       createAudioContext: () => new TestVoiceAudioContext() as unknown as AudioContext,

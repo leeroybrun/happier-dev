@@ -3,7 +3,7 @@ import { CurrentUiContextCommandInvokeInputSchema, CurrentUiContextReadInputSche
 import { SETTINGS_LIST_ACTION_ID_V1 } from '@happier-dev/protocol/actions/settingsDeclarationActionIdsV1';
 import { parseSessionAwarenessListResultV1 } from '@happier-dev/protocol/sessions/awareness/action';
 import { PluginContributionIdentityV1Schema } from '@happier-dev/protocol/plugins/contribution-identity';
-import { ACTION_ID_FAMILIES_V1, APPROVAL_REQUEST_DECIDE_ACTION_ID_V1, COMPUTER_CAPTURE_ACTION_ID, COMPUTER_INPUT_ACTION_ID, COMPUTER_RECORDING_ACTION_IDS_V1, CURRENT_UI_CONTEXT_COMMAND_INVOKE_ACTION_ID, CURRENT_UI_CONTEXT_READ_ACTION_ID, CURRENT_UI_CONTEXT_REVEAL_ACTION_ID, SESSION_USER_ACTION_ANSWER_ACTION_ID_V1, isComputerVoiceShareActionId, isCurrentUiContextActionId, isScmActionIdV1, type ActionId, type ComputerVoiceShareActionId } from '@happier-dev/protocol/actions/actionIds';
+import { ACTION_ID_FAMILIES_V1, APPROVAL_REQUEST_DECIDE_ACTION_ID_V1, COMPUTER_CAPTURE_ACTION_ID, COMPUTER_INPUT_ACTION_ID, COMPUTER_RECORDING_ACTION_IDS_V1, CURRENT_UI_CONTEXT_COMMAND_INVOKE_ACTION_ID, CURRENT_UI_CONTEXT_READ_ACTION_ID, CURRENT_UI_CONTEXT_REVEAL_ACTION_ID, SESSION_MESSAGE_SEND_ACTION_ID_V1, SESSION_USER_ACTION_ANSWER_ACTION_ID_V1, isComputerVoiceShareActionId, isCurrentUiContextActionId, isScmActionIdV1, type ActionId, type ComputerVoiceShareActionId } from '@happier-dev/protocol/actions/actionIds';
 import { EXECUTION_RUN_ID_INPUT_OPTIONS_SOURCE_ID } from '@happier-dev/protocol/inputs/inputTypes';
 import type { ExecutionRunOptionDetailV1 } from '@happier-dev/protocol/inputs/executionRunOptionDetailsV1';
 import { MemorySearchResultV1Schema } from '@happier-dev/protocol/memory/memorySearch';
@@ -15,6 +15,7 @@ import { readSessionMemoryEnabledV1 } from '@happier-dev/protocol/sessions/conte
 import type { VoiceAgentHandle } from '@/voice/agent/types';
 import { executeCurrentUiContextAction, projectCurrentUiContextActionOutcome, readCurrentUiContextActionReader } from '@/components/appShell/currentUiContext/currentUiContextActionRuntime';
 import { actionInputIssueFailure, actionInputValidationFailure } from '@happier-dev/protocol/actions/executor/actionInputValidation';
+import { projectSessionReferenceFailure } from '@happier-dev/protocol/actions/executor/sessionScope';
 import type { projectSessionSpawnNewActionResultV1 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
 import type { SessionExecutionTargetV1 } from '@happier-dev/protocol/sessions/creation/sessionExecutionTargetV1';
 import type { AgentExecutionTargetV1 } from '@happier-dev/protocol/agents/executionTargetV1';
@@ -55,8 +56,7 @@ import type { VoiceSessionBinding } from '@/voice/binding/voiceConversationBindi
 import { isVoiceConversationSystemSessionMetadata } from '@happier-dev/protocol/voice/sessionBinding';
 import { readVoiceSessionOwnerMetadataFromState } from '@/voice/shared/readVoiceSessionOwnerMetadata';
 import { resolveVoiceContextSessionFromState } from '@/voice/context/resolveVoiceContextSession';
-import { resolveVoiceActionSessionReference } from './actionImpl/resolveVoiceActionSessionReference';
-import { acquireAdmittedSessionReferenceCorpusOptions } from './actionImpl/admittedSessionReferenceCorpus';
+import { resolveVoiceActionSessionReferenceFromAdmittedCorpus } from './actionImpl/resolveVoiceActionSessionReference';
 import { describeVoiceCurrentUi, type VoiceCurrentUiToolPort } from './currentUiContextToolPort';
 import { resolveVoiceActionExecution, resolveVoiceExecutionSpec, VOICE_ACTION_EXECUTE_TOOL_NAME } from './voiceActionExecution';
 import { isVoiceActionAvailableInState } from './resolveDisabledVoiceActionIds';
@@ -426,23 +426,8 @@ export function createVoiceToolHandlers(
       ) ? { ok: false, errorCode: 'voice_conversation_target_forbidden',
         error: 'This Voice conversation cannot receive coding requests. Choose a coding Session.' } : null;
     },
-    resolveSessionReference: async ({ sessionId, sessionTitle, context, signal }) => {
-      const currentState = storage.getState();
-      const exactAddress = normalizeSessionAddress(context.serverId, sessionId);
-      // An exact tuple needs no corpus. Anything else is resolved against the
-      // authorized `session.list` corpus, acquired when no pane owns one, so a
-      // spoken Session resolves from every screen and not only the list.
-      const options = exactAddress
-        ? null
-        : await acquireAdmittedSessionReferenceCorpusOptions(currentState, signal ? { signal } : undefined);
-      return await resolveVoiceActionSessionReference({
-        ...(sessionId ? { sessionId } : {}),
-        ...(sessionTitle ? { sessionTitle } : {}),
-        ...(context.serverId ? { serverId: context.serverId } : {}),
-        ...(signal ? { signal } : {}),
-        // The acquisition hydrated the admitted rows; resolve on the store after it.
-      }, { state: storage.getState(), options: options ?? { coverage: 'incomplete' } });
-    },
+    resolveSessionReference: ({ sessionId, sessionTitle, context, signal }) =>
+      resolveVoiceActionSessionReferenceFromAdmittedCorpus({ sessionId, sessionTitle, serverId: context.serverId, signal }),
     resolveServerIdForSessionId: (sessionId: string) => resolvePreferredServerIdForSessionId(sessionId) ?? null,
     resolveServerNameForSessionId: (sessionId: string) => resolveSessionListLookupSessionServerScopeFromState(storage.getState(), sessionId)?.serverName ?? null,
     listContributedActionDefinitions: selection => (
@@ -488,7 +473,7 @@ export function createVoiceToolHandlers(
     canonicalResult = false,
     invocationExecute = actionExecute,
   ): Promise<string> => {
-    const input = asPlainObject(parameters ?? {});
+    let input = asPlainObject(parameters ?? {});
     if (isBrowserVoiceActionIdV1(actionId)) {
       if (ctx?.signal?.aborted) return jsonError('tool_cancelled');
       const held = await readTurnVisualTools(ctx);
@@ -624,6 +609,25 @@ export function createVoiceToolHandlers(
         return jsonError('server_target_mismatch', 'server_target_mismatch');
       }
     }
+    if (actionId === SESSION_MESSAGE_SEND_ACTION_ID_V1 && input?.sessionTitle !== undefined) {
+      const parsed = getActionSpec(SESSION_MESSAGE_SEND_ACTION_ID_V1).surfaceBindings?.voice?.inputSchema?.safeParse(input);
+      if (parsed?.success === false) {
+        return serializeVoiceActionExecuteResult(actionId, actionInputValidationFailure(parsed.error), { canonicalResult });
+      }
+      const sessionTitle = normalizeId(input.sessionTitle);
+      const resolution = await resolveVoiceActionSessionReferenceFromAdmittedCorpus({
+        sessionTitle, sessionId: normalizeId(input.sessionId),
+        serverId: boundAddress?.serverId ?? ctx?.serverId, signal: ctx?.signal,
+      });
+      if (ctx?.signal?.aborted) return jsonError('tool_cancelled');
+      if (resolution.kind !== 'unique') {
+        return serializeVoiceActionExecuteResult(actionId, projectSessionReferenceFailure(resolution), { canonicalResult });
+      }
+      const { sessionTitle: _title, ...message } = input;
+      input = { ...message, sessionId: resolution.address.sessionId };
+      parameters = input;
+      ctx = { ...ctx, serverId: resolution.address.serverId };
+    }
     const hasNaturalSessionReference = Boolean(
       normalizeId(input?.sessionId) || normalizeId(input?.sessionTitle),
     );
@@ -638,7 +642,7 @@ export function createVoiceToolHandlers(
     const gitSessionId = isGit && !getActionSpec(actionId).sessionTarget ? normalizeId(input?.sessionId) || null : null;
     const memoryQuery = actionId === 'memory.search' ? asPlainObject(input?.query) : null;
     const serverId = boundAddress?.serverId ?? defaultTarget?.serverId
-      ?? ctx?.serverId ?? capturedTargetServerId ?? (
+      ?? ctx?.serverId ?? (normalizeId(input?.sessionTitle) ? null : capturedTargetServerId) ?? (
       !hasNaturalSessionReference ? currentAddress?.serverId ?? deps.currentServerId : null
     ) ?? (actionId === 'session.list' ? getActiveServerSnapshot().serverId : null)
       // A send that asks first asks on one Home: the named Session's own, as the send itself resolves it. So does Git.
