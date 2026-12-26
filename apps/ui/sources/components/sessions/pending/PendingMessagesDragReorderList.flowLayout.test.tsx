@@ -72,16 +72,37 @@ describe('PendingMessagesDragReorderList · shared reorder and flow layout', () 
         await screen.unmount();
     });
 
-    it('gives simultaneous composer and outbox projections of the same Embed send distinct list keys', async () => {
-        const composer = { ...message('embed-send'), id: 'embed-send', source: 'local_outbound' as const, deliveryStatus: 'queued' as const };
+    it('keeps the mounted message across composer, outbox, and Home projections', async () => {
+        const composer = { ...message('embed-send'), id: 'embed-send', source: 'local_outbound' as const };
         const outbox = { ...composer, id: 'pending-outbox:embed-send', pendingOutboxScope: scope };
-        const screen = await renderScreen(<PendingMessagesDragReorderList scope={null} sessionId="session"
-            recipient={recipient} messages={[composer, outbox]}
+        const home = { ...outbox, id: 'home:embed-send', source: 'server_pending' as const };
+        const queue = (row: PendingMessage) => <PendingMessagesDragReorderList scope={scope} sessionId="session"
+            recipient={recipient} messages={[row]}
+            renderItem={args => <StatefulPendingRow id={args.message.localId!} renderDragHandle={args.renderDragHandle} />} />;
+        const screen = await renderScreen(queue(composer));
+        await screen.pressByTestIdAsync('change-embed-send');
+        for (const row of [outbox, home]) {
+            await screen.update(queue(row));
+            expect(screen.findHostByTestId('stable-embed-send')?.props.accessibilityLabel).toBe('1');
+        }
+        await screen.unmount();
+    });
+
+    it('keeps an independent quarantine diagnostic alongside the Home message with the same local ID', async () => {
+        const home = { ...message('send'), source: 'server_pending' as const };
+        const quarantine = {
+            ...home, id: 'quarantine:send', source: 'local_outbound' as const, deliveryStatus: 'accepted' as const,
+            pendingDeliveryStatus: 'blocked' as const, pendingDeliveryBlockedReasonRaw: 'invalid_persisted_request',
+            pendingOutboxScope: scope,
+        };
+        const screen = await renderScreen(<PendingMessagesDragReorderList scope={scope} sessionId="session"
+            recipient={recipient} messages={[home, quarantine]}
             renderItem={({ message: row }) => <View testID={row.id} />} />);
         const list = screen.findHostByTestId('pendingMessages.scroll')!;
-        expect(list.props.data.map(list.props.keyExtractor)).toEqual([composer.id, outbox.id]);
-        expect(screen.findHostByTestId(composer.id)).not.toBeNull();
-        expect(screen.findHostByTestId(outbox.id)).not.toBeNull();
+        expect(new Set(list.props.data.map(list.props.keyExtractor)).size).toBe(2);
+        expect(screen.findHostByTestId(home.id)).not.toBeNull();
+        expect(screen.findHostByTestId(quarantine.id)).not.toBeNull();
+        await screen.unmount();
     });
 
     it('mounts only viewport rows while keeping offscreen reorder destinations addressable', async () => {

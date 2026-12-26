@@ -5,6 +5,15 @@ import {
 } from '@/sync/domains/scope/serverAccountScope';
 import type { PendingMessage } from '@/sync/domains/state/storageTypes';
 
+export function isPendingOutboxQuarantineDiagnostic(message: PendingMessage): boolean {
+    return message.source === 'local_outbound'
+        && message.deliveryStatus === 'accepted'
+        && message.pendingDeliveryStatus === 'blocked'
+        && typeof message.pendingDeliveryBlockedReasonRaw === 'string'
+        && message.pendingOutboxOperation === undefined
+        && message.sendState === undefined;
+}
+
 export type PendingOutboxProjectionIdentity = Readonly<{
     sessionId: string;
     localId: string;

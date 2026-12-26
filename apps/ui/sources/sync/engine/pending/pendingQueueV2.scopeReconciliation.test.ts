@@ -609,6 +609,42 @@ describe('pendingQueueV2 scoped refresh reconciliation', () => {
         ]);
     });
 
+    it.each(['snapshot', 'replay'] as const)('hands the composer row to durable custody during %s', async (entry) => {
+        const sessionId = 'outbox-takeover';
+        const localId = 'composer-input';
+        const scope = { serverId: 'takeover-server', accountId: 'takeover-account' };
+        const text = 'Keep this input visible';
+        const rawRecord = { role: 'user' as const, content: { type: 'text' as const, text }, meta: {} };
+        const store = storage.getState();
+        store.upsertPendingMessage(sessionId, {
+            id: localId, localId, createdAt: 1, updatedAt: 1, source: 'local_outbound', text, rawRecord,
+        });
+        store.upsertPendingMessage(sessionId, {
+            id: 'kept-first', localId: 'kept-first', createdAt: 1, updatedAt: 1, source: 'local_outbound',
+            text: 'Kept first message', rawRecord, pendingLaunch: { state: 'unresolved' },
+        });
+        await savePendingOutboxMessage({
+            sessionId, localId, createdAt: 1, text, rawRecord, request: { v: 1, body: body(localId, text) },
+        }, scope);
+
+        const read = (request: () => Promise<Response>) => fetchAndApplyPendingMessagesV2({
+            sessionId, encryption: null, request, outboxScope: scope, isOutboxScopeCurrent: () => true,
+        });
+        if (entry === 'snapshot') await read(async () => Response.json({ pending: [] }));
+        else await replayPersistedPendingOutboxForSession(sessionId, scope);
+
+        const rows = () => storage.getState().sessionPending[sessionId]?.messages ?? [];
+        expect(rows().filter(row => row.localId === localId)).toEqual([
+            expect.objectContaining({ source: 'local_outbound', pendingOutboxScope: scope, text }),
+        ]);
+        expect(rows().find(row => row.localId === 'kept-first')?.pendingLaunch).toEqual({ state: 'unresolved' });
+
+        await read(async () => response(localId, 'queued', { text }));
+        expect(rows().filter(row => row.localId === localId)).toEqual([
+            expect.objectContaining({ source: 'server_pending', text }),
+        ]);
+    });
+
     it('lets a same-localId server Pending row win and retires the local projection', async () => {
         const sessionId = 'pending-collision-session';
         const localId = 'pending-collision-local';

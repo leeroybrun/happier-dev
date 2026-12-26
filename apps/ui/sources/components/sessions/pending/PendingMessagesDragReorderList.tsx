@@ -7,6 +7,7 @@ import type { PendingReorderInputV1 } from '@happier-dev/protocol/actions/listRe
 import { entityDragScopesEqualV1, type EntityDragScopeV1 } from '@happier-dev/protocol/plugins/ui';
 
 import type { PendingMessage } from '@/sync/domains/state/storageTypes';
+import { isPendingOutboxQuarantineDiagnostic } from '@/sync/engine/pending/pendingOutboxProjectionIdentity';
 import { resolvePendingReorderIds } from '@/sync/domains/pending/pendingReorder';
 import { resolvePendingMessagesPresentation, type PendingMessagePresentation } from './pendingMessageVisualState';
 import { t } from '@/text';
@@ -34,7 +35,8 @@ export type PendingMessagesDragReorderListProps = Readonly<{
 }>;
 
 function durableId(message: PendingMessage): string { return message.localId ?? message.id; }
-const pendingRowKey = (row: PendingMessagePresentation) => row.message.id;
+const pendingRowKey = ({ message }: PendingMessagePresentation) =>
+    isPendingOutboxQuarantineDiagnostic(message) ? message.id : durableId(message);
 const ORGANIZE_CONTROL_STYLE = Object.freeze({ alignSelf: 'flex-end' } as const);
 
 const PendingMessagesVirtualizedBody = React.memo(function PendingMessagesVirtualizedBody(props: Readonly<{
@@ -58,11 +60,6 @@ const PendingMessagesVirtualizedBody = React.memo(function PendingMessagesVirtua
             ? order.map(id => rowsByDurableId.get(id)!) : rows),
         [rowsByDurableId, order, rows],
     );
-    const retainedRowKeys = React.useMemo(() =>
-        props.retainedItemKeys.flatMap(id => {
-            const row = rowsByDurableId.get(id);
-            return row ? [pendingRowKey(row)] : [];
-        }), [props.retainedItemKeys, rowsByDurableId]);
     const listFooter = React.useMemo(
         () => (organizeControl || footer
             ? <>{organizeControl && <View style={ORGANIZE_CONTROL_STYLE}>{organizeControl}</View>}{footer}</>
@@ -78,7 +75,7 @@ const PendingMessagesVirtualizedBody = React.memo(function PendingMessagesVirtua
             scrollEventThrottle={16}
             data={data}
             keyExtractor={pendingRowKey}
-            retainedItemKeys={retainedRowKeys}
+            retainedItemKeys={props.retainedItemKeys}
             recycleItems={false}
             onScroll={props.onScroll}
             onContentSizeChange={props.onContentSizeChange}
