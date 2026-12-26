@@ -6255,6 +6255,11 @@ export function useSessionComposerController({
             if (pendingActivationPresentation?.holdReason === 'waits_for_person') {
                 return { text: t('session.embedded.messageWaits'), wrapText: true, action: null, color: sessionStatus.statusColor };
             }
+            // A visitor can't repair a failed start. The message's own row says it when it carries the refusal.
+            if (isEmbedWindowContext() && pendingActivationPresentation?.kind === 'failed') {
+                return pendingMessages.some(message => message.pendingDeliveryStatus === 'blocked') ? null
+                    : { text: t('session.embedded.messageWaits'), wrapText: true, action: null, color: sessionStatus.statusColor };
+            }
             // A queued message blocked by the Session's account is the one cause: the presenter's words,
             // with the account chooser as its next action, instead of the activation's own failure title.
             if (sessionDeliveryFailure && !pendingActivationPresentation?.managedWakeProjection) {
@@ -6296,7 +6301,7 @@ export function useSessionComposerController({
                 color: presentation.kind === 'failed' || presentation.detailKey
                     ? theme.colors.state.attention.textForeground : sessionStatus.statusColor,
             };
-        }, [canOpenSession, connectedServicesAuthRecoveryChip, hasWriteAccess, isMachineReachable, isRuntimeFreshActiveTurn, pendingActivationPresentation, pendingQueueMachineName, providerLaunchBinding, session.active, sessionDeliveryFailure, sessionMachineRecord, sessionStartApprovalId, sessionStatus.statusColor, theme.colors.state.attention.textForeground, waitingForOwnerName]);
+        }, [canOpenSession, connectedServicesAuthRecoveryChip, hasWriteAccess, isMachineReachable, isRuntimeFreshActiveTurn, pendingActivationPresentation, pendingMessages, pendingQueueMachineName, providerLaunchBinding, session.active, sessionDeliveryFailure, sessionMachineRecord, sessionStartApprovalId, sessionStatus.statusColor, theme.colors.state.attention.textForeground, waitingForOwnerName]);
         // An agent exchange paused for the person (lab T1): the held input carries its exact original root.
         const exchangeCheckInRoot = React.useMemo(() => findExchangeCheckInRoot(pendingMessages), [pendingMessages]);
         // The main transcript's queue size, said once on the line instead of a header over the queue.

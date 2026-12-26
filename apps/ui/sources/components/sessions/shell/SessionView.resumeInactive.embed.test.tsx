@@ -100,6 +100,7 @@ const queue: Array<Record<string, unknown>> = [];
 let encryptedDetail: Record<string, unknown> | null = null;
 /** The last turn's failure, as Home sends it. */
 let failedTurn: Pick<typeof sourceSession, 'lastRuntimeIssue' | 'latestTurnStatus' | 'latestTurnStatusObservedAt'> | null = null;
+let failedActivation: typeof sourceSession.pendingActivationAuthorization;
 let admittedGrant: ApiTokenGrantV1 = API_TOKEN_FULL_GRANT_V1;
 const endpointUrl = 'https://session-pane.test';
 const { setRuntimeFetch, resetRuntimeFetch } = await import('@/sync/http/client');
@@ -119,7 +120,7 @@ const request: Parameters<typeof setRuntimeFetch>[0] = async (input, init) => {
             return Response.json({ ...features, capabilities: { ...features.capabilities, session: { pendingInput: { protocolVersion: 5 } } } });
         }
         if (path === '/v2/cursor') return Response.json({ cursor: 0, changesFloor: 0 });
-        if (path === '/v2/sessions/s1') return Response.json(encryptedDetail ? { session: encryptedDetail } : createPlainSessionByIdResponseFixture({ ...sourceSession, ...failedTurn }));
+        if (path === '/v2/sessions/s1') return Response.json(encryptedDetail ? { session: encryptedDetail } : createPlainSessionByIdResponseFixture({ ...sourceSession, ...failedTurn, pendingActivationAuthorization: failedActivation }));
         if (path === '/v1/sessions/s1/turns') return Response.json(buildSessionTurnsProjectionV1({ sessionId: 's1', updatedAt: 1, turns: [] }));
         if (path === '/v1/sessions/s1/messages') return Response.json({ messages: [], hasMore: false, nextBeforeSeq: null });
         if (path === '/v2/sessions/s1/pending' && init?.method === 'POST') {
@@ -209,6 +210,7 @@ describe('inactive Session in the admitted frame realm', () => {
         queue.length = 0;
         encryptedDetail = null;
         failedTurn = null;
+        failedActivation = undefined;
         modalState.current?.spies.alert.mockReset();
         storage.setState({ machines: {}, machineListByServerId: {} });
     });
@@ -342,6 +344,60 @@ describe('inactive Session in the admitted frame realm', () => {
         expect(getPendingDeliveryBlockedReasonPresentation(rejected).message).toBeUndefined();
         const needsAccount = { ...message, pendingDeliveryBlockedReason: 'runtime_config_blocked' as const, pendingDeliveryRuntimeIssue: runtimeIssueV1 };
         expect(resolveSessionDeliveryFailure([needsAccount], sourceSession, false)).toBeNull();
+        expect(getPendingDeliveryBlockedReasonPresentation(needsAccount)).toMatchObject({ message: 'session.embedded.messageWaits' });
+        const notStarted = { ...message, pendingDeliveryBlockedReason: 'session_input_target_unavailable' as const };
+        expect(getPendingDeliveryBlockedReasonPresentation(notStarted, false, { ...sourceSession, active: false }))
+            .toMatchObject({ message: 'session.embedded.messageWaits' });
+    });
+
+    it.each(['queued', 'blocked'] as const)('shows a failed start once for the visitor with a %s message', async status => {
+        failedActivation = { requestId: 'held-input', requestedAt: 200, status: 'failed', failureCode: 'runtime_start_failed' };
+        queue.push({
+            localId: 'held-input', position: 0, createdAt: 200, updatedAt: 201, status: 'queued', messageRole: 'user',
+            requestedAction: { v: 1, kind: 'send_now' },
+            content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'Keep my message' } } },
+            deliveryStatus: status === 'blocked' ? { status, reason: 'runtime_config_blocked' } : { status },
+        });
+        const encryption = await createEmbedEncryption();
+        const credentials = { token: `hap_v1_11111111-1111-4111-8111-111111111111_${'A'.repeat(43)}` };
+        const grant: ApiTokenGrantV1 = { ...buildEmbedParentGrantV1({ send: true, approve: false, changeModel: false, models: null, permissionModes: null,
+            sites: [], create: null }, { v: 1, ui: { attachments: false }, newChat: null, organization: { folderId: null, tagIds: [] }, style: null }),
+            actions: { families: [], ids: ['session.open', 'session.message.send'] },
+            targets: { sessions: ['s1'], machines: [] } };
+        admittedGrant = grant;
+        let screen: Awaited<ReturnType<typeof renderScreen>> | undefined;
+        try {
+            await sync.create(credentials, encryption.encryption, undefined, {
+                scope: { kind: 'embedSession', sessionId: 's1' }, endpointUrl, accountId: 'account-a', accountMode: 'plain', approvalGranted: false,
+                composerOptionsGrant: grant, isCurrent: () => true,
+            });
+            const binding = resolveAdmittedEmbedServerCredentialAccountScope(endpointUrl);
+            if (binding.kind !== 'bound' || !binding.lifetime) throw new Error('Frame admission has no current lifetime');
+            const lifetime = binding.lifetime;
+            screen = await renderScreen(<DestinationInstanceHost tabId="frame-session" ref={{ kind: 'session', params: { id: 's1' } }}
+                pathname="/session/s1" focused visible navigation={{ push: vi.fn(), pushRetainingCurrent: vi.fn(), replace: vi.fn(), back: vi.fn() }}>
+                <SessionView id="s1" routeServerId={endpointUrl} presentation={{ kind: 'embedded', composer: 'auto', attachments: false, navigation: 'none' }} />
+            </DestinationInstanceHost>, { wrapper: ({ children }: React.PropsWithChildren) => <InjectedAuthProvider credentials={credentials}>
+                <SessionViewerSourceAccountScopeProvider accountLifetime={lifetime}><AppPaneProvider>{children}</AppPaneProvider></SessionViewerSourceAccountScopeProvider>
+            </InjectedAuthProvider> });
+            await flushHookEffects();
+            await act(async () => { await sync.fetchPendingMessages('s1'); });
+            expect(storage.getState().sessions.s1?.pendingActivationAuthorization).toEqual(failedActivation);
+            expect(storage.getState().sessionPending.s1?.messages).toEqual([
+                expect.objectContaining({ localId: 'held-input', pendingDeliveryStatus: status === 'blocked' ? 'blocked' : 'server_queued' }),
+            ]);
+            const composer = screen.tree.findByType('AgentInput' as never);
+            if (status === 'blocked') {
+                expect(composer.props.connectionStatus?.text).not.toMatch(/pendingActivation|messageWaits/);
+            } else {
+                expect(composer.props.connectionStatus).toMatchObject({ text: 'session.embedded.messageWaits' });
+                expect(composer.props.connectionStatus.action).toBeUndefined();
+            }
+        } finally {
+            await screen?.unmount();
+            sync.disposeEmbedSession();
+            encryption.dispose();
+        }
     });
 
     it.each(['usage_limit', 'agent_startup_failed'] as const)('says of a failed turn only that it failed, with no card, cause or repair (%s)', async code => {

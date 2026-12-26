@@ -311,6 +311,12 @@ const blockedReasonLabelKeys = {
     unknown: 'session.pendingMessages.deliveryBlockedReasons.unknown',
 } satisfies Record<NonNullable<PendingMessage['pendingDeliveryBlockedReason']>, TranslationKeyNoParams>;
 
+/** Refusals only the Session's owner can repair: to an Embed's visitor their message just waits. */
+const reasonsWaitingForOwner: ReadonlySet<NonNullable<PendingMessage['pendingDeliveryBlockedReason']>> = new Set([
+    'runtime_config_blocked', 'provider_unavailable_before_acceptance', 'session_input_target_unavailable',
+    'terminal_host_unreachable', 'terminal_composer_draft', 'capture_style_unavailable',
+]);
+
 /** The label of a message its sender took back before any Agent took it, with the reason it had waited. */
 export function presentNotDeliveredMessage(message: Pick<UserTextMessage, 'id' | 'localId' | 'notDelivered'>): string | null {
     const facts = message.notDelivered;
@@ -384,7 +390,7 @@ export function getPendingDeliveryBlockedReasonPresentation(
                 ? 'session.pendingMessages.discarded.failedTitle'
                 : blockedReasonLabelKeys[reason] ?? blockedReasonLabelKeys.unknown,
         // An Embed's visitor reads the kind of refusal only: its cause can name the owner's Provider or account, and its repair is theirs.
-        ...(isEmbedWindowContext() ? {} : {
+        ...(isEmbedWindowContext() ? reasonsWaitingForOwner.has(reason) ? { message: t('session.embedded.messageWaits') } : {} : {
             ...(cause ? { message: cause, heldByWithdrawal: true as const } : {}),
             ...(providerMessage ? { message: providerMessage } : {}),
             ...(startFailure ? { message: startFailure.message, statedByStartFailure: true as const } : {}),
