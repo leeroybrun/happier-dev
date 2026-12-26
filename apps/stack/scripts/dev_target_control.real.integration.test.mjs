@@ -1,3 +1,4 @@
+// Stack release operators run `node --test apps/stack/scripts/dev_target_control.real.integration.test.mjs` with the stock Mutagen CLI on PATH.
 // @happier-test-preparation source
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
