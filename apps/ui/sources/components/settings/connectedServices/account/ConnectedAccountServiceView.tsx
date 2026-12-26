@@ -54,6 +54,7 @@ import { useFeatureEnabled } from '@/hooks/server/useFeatureEnabled';
 import { useServerFeaturesSnapshotForServerId } from '@/sync/domains/features/featureDecisionRuntime';
 import { useConnectedAccountHomeFeatures } from '@/hooks/server/connectedServices/useConnectedAccountHomeFeatures';
 import { resolveConnectedAccountOAuthCallbackUrlV1 } from '@happier-dev/protocol/connect/oauthAuthorizationResponse';
+import type { PluginDiagnosticDataV1 } from '@happier-dev/protocol/daemon/pluginContributionIntrospection';
 import { Modal } from '@/modal';
 import { getPreferredLanguage, t } from '@/text';
 import {
@@ -519,12 +520,14 @@ const ConnectedAccountServiceController = React.memo(
     const accountDirectIdRef = React.useRef<string | null>(null);
     const [busy, setBusy] = React.useState(false);
     // Presentation reads which step failed so it can explain what the person can safely do next.
-    const [{ code: errorCode, phase: errorPhase, requestId: errorRequestId, detailsCode: errorDetailsCode }, setError] = React.useState<{
+    const [{ code: errorCode, phase: errorPhase, requestId: errorRequestId, detailsCode: errorDetailsCode, diagnostic: errorDiagnostic }, setError] = React.useState<{
         code: string | null; phase: 'load' | 'change' | 'oauthCompletion'; requestId?: string; detailsCode?: string;
+        diagnostic?: PluginDiagnosticDataV1;
     }>({ code: null, phase: 'change' });
-    const setErrorCode = React.useCallback((code: string | null, phase: 'load' | 'change' | 'oauthCompletion' = 'change', requestId?: string, detailsCode?: string) => {
+    const setErrorCode = React.useCallback((code: string | null, phase: 'load' | 'change' | 'oauthCompletion' = 'change', requestId?: string,
+        detailsCode?: string, diagnostic?: PluginDiagnosticDataV1) => {
         setError(previous => phase === 'load' && code !== null && previous.code !== null && previous.phase !== 'load'
-            ? previous : { code, phase, requestId, detailsCode });
+            ? previous : { code, phase, requestId, detailsCode, diagnostic });
     }, []);
     const panelRef = React.useRef(controllerProps.panel);
     panelRef.current = controllerProps.panel;
@@ -656,7 +659,10 @@ const ConnectedAccountServiceController = React.memo(
     }, [controllerProps.onMachineRequirementChange, controllerProps.panel?.onMachineRequirementChange, machineRequired, machineInstallationPending, browserMachineAvailability]);
     React.useEffect(() => {
         if (accountDirectMode || !accountServiceDescription.current) return;
-        if (accountAuthenticationModes?.status === 'unavailable') {
+        if (accountDescriptionResponse?.status === 'unavailable' && accountDescriptionResponse.diagnostic) {
+            setErrorCode(accountDescriptionResponse.code, 'load', readConnectedServiceSettingsErrorRequestId(accountDescriptionResponse),
+                accountDescriptionResponse.diagnostic.code, accountDescriptionResponse.diagnostic);
+        } else if (accountAuthenticationModes?.status === 'unavailable') {
             setErrorCode(accountAuthenticationModes.code, 'load');
         } else if (accountDescriptionResponse && accountDescriptionResponse.status !== 'described') {
             setErrorCode(readControlFailureCode(accountDescriptionResponse, 'connected_account_service_description_unavailable'), 'load',
@@ -915,7 +921,8 @@ const ConnectedAccountServiceController = React.memo(
             setErrorCode(readControlFailureCode(
                 result,
                 'connected_account_service_description_unavailable',
-            ), 'load', requestId);
+            ), 'load', requestId, result.status === 'unavailable' ? result.diagnostic?.code : undefined,
+            result.status === 'unavailable' ? result.diagnostic : undefined);
             return;
         }
         setDescribedOperation({ description: result, signal: getLifecycleSignal() });
@@ -1912,9 +1919,9 @@ const ConnectedAccountServiceController = React.memo(
             : null;
     const setupError = errorCode ? {
         code: errorCode,
-        status: attempt && 'code' in attempt && attempt.code === errorCode ? attempt.status : undefined,
-        diagnostic: attempt && 'code' in attempt && attempt.code === errorCode && 'diagnostic' in attempt
-            ? attempt.diagnostic : undefined,
+        status: errorDiagnostic ? 'unavailable' : attempt && 'code' in attempt && attempt.code === errorCode ? attempt.status : undefined,
+        diagnostic: errorDiagnostic ?? (attempt && 'code' in attempt && attempt.code === errorCode && 'diagnostic' in attempt
+            ? attempt.diagnostic : undefined),
     } : null;
     const setupErrorRecovery = resolveConnectedServiceSettingsErrorRecovery(setupError);
     const existingAccountId = panelIntent?.kind === 'add' ? readAlreadyConnectedAccountId(setupError) : null;

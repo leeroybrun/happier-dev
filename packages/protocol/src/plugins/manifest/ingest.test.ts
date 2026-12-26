@@ -127,7 +127,7 @@ describe('optional connected-account reference admission', () => {
       connectedAccountDescriptors: [connectedAccountDescriptor('present')],
       agents: [{ id: 'consumer', title: 'Consumer', runtime: { kind: 'custom' }, primary: 'sessions', capabilities: { surfaces: ['terminal'], sessions: { open: ['create'], delivery: ['newTurn'], cancel: true } },
         connectedAccounts: [
-          { purpose: 'missing-one', service: service('missing-one'), required: false },
+          { purpose: 'missing-one', service: service('missing-one') },
           { purpose: 'present', service: 'present', required: true },
           { purpose: 'missing-two', service: service('missing-two'), required: false },
         ] }],
@@ -144,10 +144,10 @@ describe('optional connected-account reference admission', () => {
     expect(input).toMatchObject({ contributes: { agents: [{ connectedAccounts: [{ purpose: 'missing-one' }, { purpose: 'present' }, { purpose: 'missing-two' }] }] } });
   });
 
-  it.each([true, undefined])('withdraws the Agent for an absent required account (%s)', (required) => {
+  it('withdraws the Agent for an absent explicitly required account', () => {
     const result = ingestPluginManifestV2(manifest({ contributes: { agents: [{
       id: 'consumer', title: 'Consumer', runtime: { kind: 'custom' }, primary: 'sessions', capabilities: { surfaces: ['terminal'], sessions: { open: ['create'], delivery: ['newTurn'], cancel: true } },
-      connectedAccounts: [{ purpose: 'missing', service: { pluginId: 'com.acme.absent', localId: 'account' }, ...(required === undefined ? {} : { required }) }],
+      connectedAccounts: [{ purpose: 'missing', service: { pluginId: 'com.acme.absent', localId: 'account' }, required: true }],
     }] } }), { mode: 'load', referenceManifests: [] });
     expect(result).toMatchObject({ ok: true, manifest: { contributes: { agents: [] } },
       diagnostics: [{ code: 'plugin_contribution_skipped', reason: 'plugin_manifest_dangling_reference' }] });

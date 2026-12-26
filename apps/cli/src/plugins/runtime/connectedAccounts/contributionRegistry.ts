@@ -102,6 +102,7 @@ export function createConnectedAccountContributionRegistry(params: Readonly<{
     isPluginOccurrenceCurrent(pluginId: string, occurrenceId: PluginRuntimeOccurrenceId): boolean;
     /** The activation owner's failure, which distinguishes an unavailable plugin from a retired occurrence. */
     readPluginActivationFailure?(pluginId: string): PluginCompatibilityDiagnostic | undefined;
+    unavailablePlugins?: readonly Readonly<{ pluginId: string; code: string }>[];
     resolveRetirementSignal?(pluginId: string): AbortSignal;
     /**
      * Reports a descriptor this generation could not admit, so the host can tell
@@ -118,7 +119,7 @@ export function createConnectedAccountContributionRegistry(params: Readonly<{
      * this generation does not declare or could not admit — the same caller-visible fact
      * `resolve` reports for those cases.
      */
-    describe(ref: PluginContributionRef): ConnectedAccountContributionRegistryEntry | null;
+    describe(ref: PluginContributionRef, options?: { reportUnavailable: true }): ConnectedAccountContributionRegistryEntry | null;
     /**
      * Resolves the qualified service's runtime lease for this registry generation.
      *
@@ -197,20 +198,36 @@ export function createConnectedAccountContributionRegistry(params: Readonly<{
         return !disposed && params.isPluginOccurrenceCurrent(pluginId, occurrenceId);
     }
 
-    function assertCurrentOccurrence(pluginId: string, occurrenceId: PluginRuntimeOccurrenceId): void {
-        if (isCurrentOccurrence(pluginId, occurrenceId)) return;
-        // Failed activation fences this occurrence too, but restarting it cannot
-        // supply missing executable artifacts. Keep the owner's availability fact and its cause.
-        const activationFailure = disposed ? undefined : params.readPluginActivationFailure?.(pluginId);
+    function assertPluginAvailable(pluginId: string, operation?: 'describe'): void {
+        if (disposed) return;
+        const activationFailure = params.readPluginActivationFailure?.(pluginId);
         if (activationFailure) {
             if (activationFailure.code === 'plugin_account_execution_artifact_unavailable') {
                 throw new PluginError({ code: activationFailure.code,
                     message: activationFailure.message,
                     remediation: { kind: 'retry' } });
             }
+            if (operation === 'describe') {
+                throw new PluginError({ code: 'plugin_activation_failed',
+                    message: `The '${pluginId}' plugin did not load on this machine.` });
+            }
             throw new PluginError({ code: 'connected_account_service_unavailable',
                 message: describePluginModuleFailure(activationFailure.message, activationFailure.details) ?? activationFailure.message });
         }
+        const source = params.unavailablePlugins?.find(value => value.pluginId === pluginId);
+        if (!source) return;
+        const message = source.code === 'plugin_disabled' || source.code === 'organization_policy_plugin_blocked'
+            ? `The '${pluginId}' plugin is turned off on this machine.`
+            : `The '${pluginId}' plugin did not load on this machine.`;
+        throw new PluginError({
+            code: operation === 'describe' ? source.code : 'connected_account_service_unavailable',
+            message,
+        });
+    }
+
+    function assertCurrentOccurrence(pluginId: string, occurrenceId: PluginRuntimeOccurrenceId): void {
+        if (isCurrentOccurrence(pluginId, occurrenceId)) return;
+        assertPluginAvailable(pluginId);
         throw new ConnectedAccountRuntimeInvocationNotStartedError();
     }
 
@@ -248,7 +265,10 @@ export function createConnectedAccountContributionRegistry(params: Readonly<{
             assertCurrentOccurrence(qualifiedRef.pluginId, declared.occurrenceId);
             registration = readRegistration(qualifiedRef);
         }
-        if (!registration) return null;
+        if (!registration) {
+            assertPluginAvailable(qualifiedRef.pluginId);
+            return null;
+        }
         return {
             ref: declared.ref, occurrenceId: declared.occurrenceId, sourceCustody: declared.sourceCustody,
             descriptor: declared.descriptor, registration,
@@ -302,14 +322,20 @@ export function createConnectedAccountContributionRegistry(params: Readonly<{
         list() {
             return Object.freeze([...descriptorsByKey.values()].map(coldEntry));
         },
-        describe(ref) {
-            const declared = descriptorsByKey.get(qualifiedKey(snapshotQualifiedRef(ref)));
-            return declared ? coldEntry(declared) : null;
+        describe(ref, options) {
+            const qualifiedRef = snapshotQualifiedRef(ref);
+            const declared = descriptorsByKey.get(qualifiedKey(qualifiedRef));
+            const entry = declared ? coldEntry(declared) : null;
+            if (options?.reportUnavailable && declared?.owner !== 'host') assertPluginAvailable(qualifiedRef.pluginId, 'describe');
+            return entry;
         },
         async resolve(ref) {
             const qualifiedRef = snapshotQualifiedRef(ref);
             const declared = descriptorsByKey.get(qualifiedKey(qualifiedRef));
-            if (!declared) return null;
+            if (!declared) {
+                assertPluginAvailable(qualifiedRef.pluginId);
+                return null;
+            }
             if (declared.owner === 'host') {
                 if (!declared.isCurrent()) throw new ConnectedAccountRuntimeInvocationNotStartedError();
                 return declared;
@@ -323,7 +349,11 @@ export function createConnectedAccountContributionRegistry(params: Readonly<{
         async resolveAccount(ref) {
             const qualifiedRef = snapshotQualifiedRef(ref);
             const declared = descriptorsByKey.get(qualifiedKey(qualifiedRef));
-            if (!declared || declared.owner === 'host') return null;
+            if (!declared) {
+                assertPluginAvailable(qualifiedRef.pluginId);
+                return null;
+            }
+            if (declared.owner === 'host') return null;
             const resolved = await resolvePluginRegistration(qualifiedRef, declared);
             if (!resolved || resolved.registration.realm !== 'account') return null;
             return projectPortableLease(resolved, declared, resolved.registration.runtime);

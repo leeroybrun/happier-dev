@@ -12,6 +12,7 @@ type InvocationServiceOwners = ReturnType<typeof createProductionPluginInvocatio
 
 export function assembleConnectedAccountRuntime(input: Readonly<{
     descriptors: NonNullable<ResolvedContributionRegistry['connectedAccountDescriptors']>;
+    unavailablePlugins?: ResolvedContributionRegistry['unavailablePlugins'];
     hostRuntimes?: readonly HostConnectedAccountRuntimeRegistration[];
     readPluginOccurrenceId(pluginId: string): PluginRuntimeOccurrenceId | null;
     readPluginSourceCustody(pluginId: string): PluginSourceCustody | null;
@@ -37,6 +38,7 @@ export function assembleConnectedAccountRuntime(input: Readonly<{
         readPluginSourceCustody: input.readPluginSourceCustody,
         isPluginOccurrenceCurrent: input.isPluginOccurrenceCurrent,
         readPluginActivationFailure: input.readPluginActivationFailure,
+        unavailablePlugins: input.unavailablePlugins,
         resolveRetirementSignal: input.resolveRetirementSignal,
         descriptors: input.descriptors,
         onDescriptorUnavailable: input.onDescriptorUnavailable,

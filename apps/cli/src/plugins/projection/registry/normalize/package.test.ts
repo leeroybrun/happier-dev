@@ -255,7 +255,7 @@ describe('target package contribution projection', () => {
       },
     }] });
     const service = { pluginId: account.pluginId, localId: 'github' };
-    const agent = bundledAgentWithConnectedAccounts('com.acme.consumer', [{ purpose: 'api', required: false, service }]);
+    const agent = bundledAgentWithConnectedAccounts('com.acme.consumer', [{ purpose: 'api', service }]);
     const registry = buildPluginContributionRegistry({ loadedPlugins: [agent],
       referenceGraph: admitPluginContributionGraph({ loadedPlugins: [account] }),
       pluginEnablementById: { [account.pluginId]: { enabled, machineEnabled: enabled } },

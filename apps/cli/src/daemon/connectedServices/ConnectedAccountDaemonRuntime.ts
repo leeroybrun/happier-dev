@@ -606,7 +606,7 @@ export function createConnectedAccountDaemonRuntime(params: Readonly<{
                         // the generation identity and the currentness closure.
                         const contribution =
                             lease.registry.connectedAccountContributions?.describe(
-                                command.service,
+                                command.service, { reportUnavailable: true },
                             ) ?? null;
                         if (
                             !contribution

@@ -584,15 +584,21 @@ describe('ConnectedAccountSetupController real ownership', () => {
         } finally { await screen.unmount(); }
     });
 
-    it.each(['response', 'transport', 'unrecognized'] as const)('preserves a typed setup load refusal from %s on initial load and Retry', async failureSource => {
+    it.each(['response', 'transport', 'unrecognized', 'plugin_disabled', 'plugin_activation_failed'] as const)(
+        'preserves a typed setup load refusal from %s on initial load and Retry', async failureSource => {
+        const pluginReason = failureSource === 'plugin_disabled'
+            ? "The 'external.acme' plugin is turned off on this machine."
+            : failureSource === 'plugin_activation_failed' ? "The 'external.acme' plugin did not load on this machine." : undefined;
         handleControl = () => {
+            if (pluginReason) return { status: 'unavailable', code: failureSource,
+                diagnostic: { code: failureSource, severity: 'error', message: pluginReason } };
             if (failureSource === 'transport') throw new RpcError('private transport diagnostics', 'connected_account_service_unavailable');
             if (failureSource === 'unrecognized') throw new RpcError('private transport diagnostics', 'plugin_setup_unavailable');
             return { status: 'unavailable', code: 'connected_account_service_unavailable' };
         };
-        const expectedMessage = failureSource === 'unrecognized'
+        const expectedMessage = pluginReason ?? (failureSource === 'unrecognized'
             ? t('connectedServices.errors.signInLoadFailed', { service: 'Acme Work' })
-            : t('connectedServices.errors.accountServiceUnavailable');
+            : t('connectedServices.errors.accountServiceUnavailable'));
         const screen = await renderScreen(element());
         try {
             await vi.waitFor(() => expect(screen.findHostByTestId('connected-account:error:retry')).not.toBeNull());

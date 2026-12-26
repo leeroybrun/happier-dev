@@ -42,6 +42,17 @@ it.each(['initial adoption', 'recovery from a withdrawn census', 'cold initializ
                         id,
                         ...(index === 4 ? { entrypoints: {} } : {}),
                         contributes: {
+                            ...(index === 0 ? { connectedAccountDescriptors: [{
+                                id: 'api', title: 'API account', authentication: {
+                                    defaultModeId: 'manual', modes: [{ id: 'manual', kind: 'manual', outcomeReconciliation: 'none',
+                                        fields: [{ id: 'token', title: 'Token', schema: { type: 'string', minLength: 1 }, secret: true }] }],
+                                },
+                            }] } : {}),
+                            ...(index === 3 ? { agents: [{
+                                id: 'fixture', title: 'Fixture Agent', runtime: { kind: 'custom' }, primary: 'sessions',
+                                capabilities: { surfaces: ['terminal'], sessions: { open: ['create'], delivery: ['newTurn'], cancel: true } },
+                                connectedAccounts: [{ purpose: 'api', service: { pluginId: ids[0], localId: 'api' } }],
+                            }] } : {}),
                             ...(index === 4 ? {} : { actions: [{ id: 'read', title: 'Read', scopes: ['global'], surfaces: ['cli'],
                                 execution: { target: 'daemon' }, placementBindings: ['commandPalette'], dangerLevel: 'safe' }] }),
                             ...(index === 1 || index === 2 || index === 4 ? {
@@ -51,9 +62,21 @@ it.each(['initial adoption', 'recovery from a withdrawn census', 'cold initializ
                             } : {}),
                         },
                     }),
-                    files: index === 4 ? {} : { 'daemon.mjs': index === 0
-                        ? 'export function activate() { throw new Error("fixture activation failed"); }'
-                        : 'export function activate(api) { api.actions.register("read", async () => ({ healthy: true })); }' },
+                    files: index === 4 ? {} : index === 0 ? {
+                        'daemon.mjs': 'export function activate() { throw new Error("fixture activation failed"); }',
+                    } : {
+                        'daemon.mjs': `
+                            ${index === 3 ? 'import { createFixtureRuntime } from "./runner.mjs";' : ''}
+                            export function activate(api) {
+                                api.actions.register("read", async () => ({ healthy: true }));
+                                ${index === 3 ? `api.agents.register("fixture", createFixtureRuntime, {
+                                    sessionRunnerFactory: { module: "./runner.mjs", export: "createFixtureRuntime", runtimeApiVersion: 1 },
+                                });` : ''}
+                            }`,
+                        ...(index === 3 ? {
+                            'runner.mjs': 'export function createFixtureRuntime() { throw new Error("This test only acquires the Agent catalog entry"); }',
+                        } : {}),
+                    },
                 })),
                 resolveContributes: async (happyHomeDir) => createResolvedContributionRegistry(projectLoadedPluginContributes({
                     loadResult: await loadInstalledPlugins({ happyHomeDir }), provenance: 'external',
@@ -72,7 +95,7 @@ it.each(['initial adoption', 'recovery from a withdrawn census', 'cold initializ
                 await cold.release();
             }
             expect(controller.getState().lastResult).toMatchObject({ ok: true, registryStatus: 'active' });
-            expect([...registry.activatedPluginIds]).toEqual(['acme.healthy']);
+            expect([...registry.activatedPluginIds], JSON.stringify(registry.pluginDiagnosticsByPluginId['acme.healthy'])).toEqual(['acme.healthy']);
             for (const pluginId of ids.slice(0, 3)) {
                 const code = pluginId === 'acme.broken' ? 'plugin_activation_failed' : 'plugin_manifest_invalid';
                 expect(registry.pluginDiagnosticsByPluginId[pluginId]).toEqual(expect.arrayContaining([
@@ -101,6 +124,20 @@ it.each(['initial adoption', 'recovery from a withdrawn census', 'cold initializ
             }
             expect(registry.targetActivationFacts?.find(fact => fact.pluginId === 'acme.healthy'))
                 .toMatchObject({ status: 'active' });
+            const agent = registry.contributes.agents.find(entry => entry.pluginId === ids[3]);
+            expect(agent).toBeDefined();
+            expect(await registry.acquireAgentCatalogEntry?.(agent!.id)).toBeTruthy();
+            const failedService = { pluginId: ids[0]!, localId: 'api' };
+            const accountFailure = expect.objectContaining({
+                code: 'connected_account_service_unavailable',
+                message: expect.stringContaining('fixture activation failed'),
+            });
+            await expect(registry.resolveConnectedAccountRuntime?.(failedService)).rejects.toThrow(accountFailure);
+            expect(() => registry.connectedAccountContributions?.describe(failedService, { reportUnavailable: true }))
+                .toThrow(expect.objectContaining({
+                    code: 'plugin_activation_failed',
+                    message: expect.stringContaining("The 'acme.broken' plugin did not load on this machine."),
+                }));
             const executor = createActionExecutor({
                 ...createUnavailableActionTransportDeps(),
                 invokeContributedAction: createCommittedContributedActionInvoker({

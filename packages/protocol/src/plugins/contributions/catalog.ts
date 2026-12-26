@@ -679,7 +679,7 @@ function extractNestedReferences(family: string, value: Readonly<Record<string, 
     const accounts = Array.isArray(value.connectedAccounts) ? value.connectedAccounts : [];
     const accountReferences = accounts.flatMap((account, index) => account && typeof account === 'object'
       ? [{ targetFamily: 'connectedAccountDescriptors', allowQualifiedSamePlugin: true, reference: (account as Record<string, unknown>).service, path: ['connectedAccounts', index, 'service'],
-          ...((account as Readonly<Record<string, unknown>>).required === false
+          ...((account as Readonly<Record<string, unknown>>).required !== true
             ? { optionalEntryPath: ['connectedAccounts', index] } : {}) }]
       : []);
     const runtime = value.runtime && typeof value.runtime === 'object' ? value.runtime as Record<string, unknown> : null;
