@@ -64,6 +64,24 @@ describe('authorizeFilesystemPath', () => {
     ).toEqual({ valid: true, resolvedPath: resolve('/outside/project/file.txt') });
   });
 
+  it('resolves relative Files paths inside the exact space-suffixed checkout', async () => {
+    const defaultDirectory = '/home/alice/project ';
+    const input = {
+      defaultDirectory,
+      accessPolicy: { kind: 'restrictedRoots', roots: [defaultDirectory] } as const,
+      platform: 'linux' as const,
+    };
+    const authorizePath = await prepareFilesystemPathAuthorizer(input);
+    await expect(authorizePath('.')).resolves.toEqual({ valid: true, resolvedPath: defaultDirectory });
+    await expect(authorizePath('space.marker')).resolves.toEqual({
+      valid: true,
+      resolvedPath: '/home/alice/project /space.marker',
+    });
+    await expect(authorizePath('/home/alice/project/plain.marker')).resolves.toMatchObject({
+      valid: false, errorCode: 'access_denied',
+    });
+  });
+
   it('rejects sibling-prefix collisions in restricted mode', () => {
     const result = authorizeFilesystemPath({
       targetPath: '/home/alice2/project/file.txt',

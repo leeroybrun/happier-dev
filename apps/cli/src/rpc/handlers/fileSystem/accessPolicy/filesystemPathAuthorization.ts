@@ -2,6 +2,8 @@ import { readlinkSync, realpathSync } from 'node:fs';
 import { readlink, realpath } from 'node:fs/promises';
 import { basename, dirname, posix, win32 } from 'node:path';
 
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspacePathSpellingV1';
+
 import {
   filesystemPathComparisonKey,
   type FilesystemAccessPolicy,
@@ -207,8 +209,8 @@ export function resolveFilesystemTargetPath(input: Readonly<{
     return { valid: false, error: 'Access denied: Invalid working directory', errorCode: 'access_denied' };
   }
 
-  const defaultDirectory = input.defaultDirectory.trim();
-  if (!isFilesystemPathAbsolute(defaultDirectory, platform)) {
+  const defaultDirectory = readWorkspacePathSpellingV1(input.defaultDirectory, platform === 'win32' ? 'win32' : 'posix');
+  if (!defaultDirectory || !isFilesystemPathAbsolute(defaultDirectory, platform)) {
     return { valid: false, error: 'Access denied: Invalid working directory', errorCode: 'access_denied' };
   }
 
