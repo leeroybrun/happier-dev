@@ -2,6 +2,8 @@ import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushHookEffects, renderScreen } from '@/dev/testkit';
 import { SessionAccessEditor } from './SessionAccessEditor';
+import { HistoricalSessionSharingError } from '@/sync/api/session/sessionAccessHttpFailure';
+import { presentSessionAccessFailure } from './presentSessionAccessFailure';
 import { createSessionAccessQuery } from './sessionAccessQuery';
 import type { SessionAccessCandidateRowModel, SessionAccessEditorActions, SessionAccessEditorModel, SessionAccessGrantRowModel } from './sessionAccessEditorTypes';
 import { createSessionAccessFixture, createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
@@ -255,6 +257,27 @@ describe('SessionAccessEditor', () => {
         expect(screen.findByTestId('session-access-directory-retry:group')).toBeNull();
         await screen.pressByTestIdAsync('session-access-directory-retry:team');
         expect(vi.mocked(intent.retryDirectory).mock.calls.map(([kind]) => kind).sort()).toEqual(['group', 'team']);
+    });
+    it('shows the full recovery instruction when adding a person to an older encrypted session fails', async () => {
+        vi.useFakeTimers();
+        const error = presentSessionAccessFailure(new HistoricalSessionSharingError());
+        const person: SessionAccessCandidateRowModel = {
+            principal: { ref: { kind: 'account', accountId: 'bob' }, key: 'account:bob', displayName: 'Bob',
+                secondaryLabel: '@bob', accessibilityLabel: 'Bob, Account' },
+            addition: { kind: 'allowed' }, operation: { kind: 'error', error },
+        };
+        const directory = { sections: [{
+            kind: 'account' as const, title: 'People', candidates: [person], status: 'idle' as const, resolved: true,
+            cursor: null, hasMore: false, loadingMore: false, resolverKey: 'people', resolveCandidates: async () => [person],
+        }] };
+        const screen = await renderScreen(<SessionAccessEditor model={model({ directory })} actions={actions()}
+            query={createSessionAccessQuery('bob')} presentation="full" />);
+        await flushHookEffects({ runOnlyPendingTimers: true });
+        const subtitle = screen.findByTestId('session-access-candidate-account:bob')?.find(
+            node => typeof node.type === 'string' && typeof node.props.children === 'string' && node.props.children.includes(error.message),
+        );
+        expect(subtitle).toBeTruthy();
+        expect(subtitle!.props.numberOfLines).toBeUndefined();
     });
     it('says under a Team row which sign-in it needs and offers the way there instead of Add', async () => {
         vi.useFakeTimers();

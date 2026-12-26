@@ -177,8 +177,9 @@ export function buildShareSheetSelectionStep<TRow extends ShareGrantRowModel>(in
             // A refusal with its own way forward (the sign-in a Team needs) is said in full beneath the name
             // and offers that step where Add was: adding again could only be refused again. The Home can say it
             // before any Add (the row's own addition) or answer an Add with it (the row's operation).
-            const resolution = row.operation.kind === 'error' ? row.operation.error.action : reason?.action;
-            const details = row.operation.kind === 'error' ? adapter.renderCandidateDetails?.(row, context) : null;
+            const failure = row.operation.kind === 'error' ? row.operation.error : undefined;
+            const resolution = failure ? failure.action : reason?.action;
+            const details = failure ? adapter.renderCandidateDetails?.(row, context) : null;
             // A candidate the Home refuses reads as unavailable: a short state instead of Add, and pressing the row
             // explains it in full. The reason itself is not repeated on every row; a refusal shared by the whole
             // sheet (an archived context Team) is said once by the adapter, and a row's own reason is one press away.
@@ -187,14 +188,14 @@ export function buildShareSheetSelectionStep<TRow extends ShareGrantRowModel>(in
                 label: row.principal.displayName,
                 subtitle: subtitle(row.principal, undefined, [
                     reason?.action ? reason.message : reason ? host.text('shareSheet.cantAdd') : undefined,
-                    row.operation.kind === 'error' ? row.operation.error.message : undefined]),
+                    failure?.message]),
                 accessibilityLabel: reason ? `${row.principal.accessibilityLabel}, ${reason.message}` : row.principal.accessibilityLabel,
                 icon: visual(row.principal),
                 loading: row.operation.kind === 'saving',
                 disabled: row.operation.kind === 'saving',
                 ...(details != null ? { expandedContent: details, expandedContentInset: 'text' as const,
                     expandedContentVisibility: 'always' as const } : {}),
-                ...(resolution ? { subtitleLines: 0 } : {}),
+                ...(failure || resolution ? { subtitleLines: 0 } : {}),
                 onSelect: () => resolution ? resolution.onPress() : reason ? actions.explain(reason) : add(),
                 ...(resolution ? { rightAccessoryOutsidePressable: true,
                     rightAccessory: () => <ShareRowAction useHost={host.useGrantRowPresentation} label={resolution.label}
