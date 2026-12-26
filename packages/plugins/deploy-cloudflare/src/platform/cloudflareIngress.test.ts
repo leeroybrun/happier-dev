@@ -52,7 +52,7 @@ describe('Owned Cloudflare ingress', () => {
   });
 
   it('refuses a preceding foreign whole-host route that shadows an owned path', () => {
-    const config = { ingress: [{ hostname: 'app.example.test', service: 'http://foreign:8080' },
+    const config: Parameters<typeof prepareOwnedCloudflareIngress>[0]['config'] = { ingress: [{ hostname: 'app.example.test', service: 'http://foreign:8080' },
       { hostname: 'app.example.test', path: '/app/.*', service: 'http://caddy:8080' }, fallback] };
     expect(prepareOwnedCloudflareIngress({ config, owned: [{ ...owned[0]!, path: '/app/.*' }],
       desired: [{ hostname: 'app.example.test', path: '/app/.*', service: 'http://caddy-next:8080' }] }))

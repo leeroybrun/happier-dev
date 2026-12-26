@@ -37,7 +37,7 @@ it('activates a selected-zone Account read with one purpose-bound GET and no inf
     expect(state.requests[0]).toMatchObject({ method: 'GET', url: `https://api.cloudflare.com/client/v4/zones/${zoneId}`,
       credentialBinding: { kind: 'connectedAccountPurpose', purpose: 'tunnel.manage', origin: 'https://api.cloudflare.com', method: 'GET', headerNames: ['authorization'] } });
     expect(state.requests[0].headers ?? {}).not.toHaveProperty('authorization');
-    expect(entry.manifest.contributes.actions.find(row => row.id === action)).toMatchObject({ readOnly: true, hostAccess: ['tunnel.manage', 'cloudflare-api'] });
+    expect(entry.manifest.contributes.actions?.find(row => row.id === action)).toMatchObject({ readOnly: true, hostAccess: ['tunnel.manage', 'cloudflare-api'] });
   } finally { await state.kit.dispose(); }
 });
 

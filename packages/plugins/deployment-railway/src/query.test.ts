@@ -101,7 +101,15 @@ describe('Railway read-role endpoint', () => {
         title: 'Probe read endpoint', execution: { target: 'account', account: { artifactId: 'account-runtime', exportName: 'activateAccount' } },
         scopes: ['global'], surfaces: ['cli'], dangerLevel: 'safe', readOnly: true,
         async run(_input: JsonValue, context: PluginAccountActionContext): Promise<JsonValue> {
-          try { return { ok: true, endpoint: { ...await read({ preparation: scope(selection), target }, context) } }; }
+          try {
+            const endpoint = await read({ preparation: scope(selection), target }, context);
+            return { ok: true, endpoint: {
+              connectionString: endpoint.connectionString,
+              ...(endpoint.loginUsernameSuffix === undefined ? {} : { loginUsernameSuffix: endpoint.loginUsernameSuffix }),
+              ...(endpoint.trust === undefined ? {} : { trust: endpoint.trust }),
+              ...('ca' in endpoint && endpoint.ca !== undefined ? { ca: endpoint.ca } : {}),
+            } };
+          }
           catch (error) { return { ok: false, code: (error as { code?: string }).code ?? 'unknown', message: (error as Error).message,
             remediation: (error as { remediation?: JsonValue }).remediation ?? null }; }
         },

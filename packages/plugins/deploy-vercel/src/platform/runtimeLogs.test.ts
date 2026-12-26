@@ -20,7 +20,9 @@ const normalizedRow = { ...openApiTypedRuntimeLog, message: 'héllo' };
 const functionRow = { ...normalizedRow, source: 'function' as const };
 const row = { ...normalizedRow, privateVendorField: 'omitted' };
 
-function expectRuntimePage(value: unknown, expectedRow: typeof normalizedRow | typeof functionRow): void {
+type RuntimeLogRow = Omit<typeof normalizedRow | typeof functionRow, 'rowId'> & { rowId: string };
+
+function expectRuntimePage(value: unknown, expectedRow: RuntimeLogRow): void {
   const result = DeploymentTargetLogsResultV1ProtocolSchema.parse(value);
   expect(result).toEqual({ kind: 'page', page: { sourceRevision: 'dpl_exact', rowId: expectedRow.rowId,
     text: expect.any(String), nextCursor: null, truncated: true } });

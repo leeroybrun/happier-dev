@@ -135,7 +135,7 @@ it.each(['promote', 'rollback'] as const)('requests %s once and reports the prov
     ]);
     expect(requests.find(request => request.method === 'POST')?.body).toBeUndefined();
     expect(requests.every(request => new URL(request.url).searchParams.get('teamId') === 'team_exact')).toBe(true);
-    expect(entry.manifest.contributes.deploymentTargets[0]).toMatchObject({ actions: { promote: 'promote', rollback: 'rollback' } });
+    expect(entry.manifest.contributes.deploymentTargets?.[0]).toMatchObject({ actions: { promote: 'promote', rollback: 'rollback' } });
   } finally { await kit.dispose(); }
 });
 

@@ -86,9 +86,9 @@ describe('Vercel activated controller upload', () => {
   it('uploads the admitted exact source bytes without a Git grant or controller build and returns remote build progress', async () => {
     const h = await fixture();
     try {
-      expect(entry.manifest.contributes.deploymentTargets[0].actions.uploadDeploy).toBe('deploy-upload-v1');
-      const declaration = entry.manifest.contributes.actions.find(action => action.id === 'deploy-upload-v1');
-      expect(declaration?.execution.target).toBe('daemon');
+      expect(entry.manifest.contributes.deploymentTargets?.[0]).toMatchObject({ actions: { uploadDeploy: 'deploy-upload-v1' } });
+      const declaration = entry.manifest.contributes.actions?.find(action => action.id === 'deploy-upload-v1');
+      expect(declaration?.execution).toMatchObject({ target: 'daemon' });
       await writeFile(join(h.sourceRoot, 'public', 'build-copy.sh'), await readFile(join(h.sourceRoot, 'build.sh')));
       await chmod(join(h.sourceRoot, 'public', 'build-copy.sh'), 0o644);
       const outcome = await h.invoke();

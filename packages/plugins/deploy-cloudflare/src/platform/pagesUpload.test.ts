@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { DeploymentTargetRoleResultV1ProtocolSchema } from '@happier-dev/plugin-sdk';
 import { createPluginHttpFixture, createPluginTestkit } from '@happier-dev/plugin-sdk/testing';
 import type { HttpRequest } from '@happier-dev/plugin-sdk/http';
 import type { ExecService, PluginExecSpawnRequest, PluginProcessResult } from '@happier-dev/plugin-sdk/exec';
@@ -48,8 +49,7 @@ async function fixture(mode: 'success' | 'buildFailure' | 'cancel' | 'lostCreate
     const mount = request.args?.find(arg => arg.startsWith('type=bind,source='));
     const scratch = mount?.slice('type=bind,source='.length).split(',target=')[0];
     if (!scratch) throw new Error('Missing Docker source mount');
-    return { async waitForExit() { return (await this.wait()).termination; },
-    async wait() {
+    const wait = async () => {
       if (mode === 'cancel') { controller.abort(); throw controller.signal.reason; }
       if (mode === 'buildFailure') return result(1);
       if (mode === 'monorepo' && await readFile(join(scratch, 'project', 'packages', 'shared.txt'), 'utf8') !== 'approved-sibling-package') {
@@ -69,10 +69,11 @@ async function fixture(mode: 'success' | 'buildFailure' | 'cancel' | 'lostCreate
         multipartFiles: [{ name: '_worker.bundle', path: '_worker.bundle', contentType: 'multipart/form-data; boundary=vendor-bundle' }],
         multipartFields: { wrangler_config_hash: 'native-config-hash', pages_build_output_dir: 'public' } }));
       return result();
-    }, dispose: disposeProcess, write: async () => {}, closeStdin: async () => {}, onOutput: () => ({ dispose() {} }) };
+    };
+    return { async waitForExit() { return (await wait()).termination; }, wait, dispose: disposeProcess, write: async () => {}, closeStdin: async () => {}, onOutput: () => ({ dispose() {} }) };
   });
   const unsupported = async (): Promise<never> => { throw new Error('Unexpected process boundary'); };
-  const exec: ExecService = { spawn, run: unsupported, agentCli: { checkReadiness: unsupported },
+  const exec: ExecService = { spawn, run: unsupported, prepareNativeSocketDirectory: unsupported, withSpawnAdmission: unsupported, agentCli: { checkReadiness: unsupported },
     systemTools: { async resolve() { return { executable: { kind: 'systemTool', id: 'docker' }, executablePath: '/native/docker' }; } },
     clients: { spawn: unsupported, connectJsonRpc: unsupported } };
   const materialize = vi.fn(async () => ({ environmentId: 'environment', environmentInstanceId: 'instance', deploymentId: 'receipt',
@@ -311,8 +312,8 @@ it('records the same output fingerprint across provider asset-cache hits and cha
   const changed = await fixture('success', workerBundle + 'changed executable bytes');
   try {
     const fingerprint = async (h: typeof original) => {
-      const result = await h.invoke();
-      if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Expected upload evidence');
+      const result = DeploymentTargetRoleResultV1ProtocolSchema.parse(await h.invoke());
+      expect(result.uploadProvenance).toBeDefined();
       return JSON.stringify(result.uploadProvenance);
     };
     const first = await fingerprint(original);

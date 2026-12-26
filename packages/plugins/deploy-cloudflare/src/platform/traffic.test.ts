@@ -28,7 +28,7 @@ it('rolls Pages back to the exact retained production deployment through portabl
     expect(requests.map(request => [request.method, request.url])).toEqual([
       ['POST', 'https://api.cloudflare.com/client/v4/accounts/account/pages/projects/existing-pages/deployments/prior-native/rollback'],
     ]);
-    expect(entry.manifest.contributes.deploymentTargets.find(target => target.targetKind === 'cloudflare-pages'))
+    expect(entry.manifest.contributes.deploymentTargets?.find(target => target.targetKind === 'cloudflare-pages'))
       .toMatchObject({ actions: { rollback: 'pages-rollback' } });
   } finally { await kit.dispose(); }
 });

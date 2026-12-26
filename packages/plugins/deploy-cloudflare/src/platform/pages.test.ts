@@ -298,7 +298,7 @@ describe('Cloudflare Pages findPreview role (PF-02)', () => {
   });
 
   it('exposes findPreview on the Cloudflare Pages manifest, action handler, and hosted deployment roles', async () => {
-    const target = entry.manifest.contributes.deploymentTargets.find(t => t.targetKind === 'cloudflare-pages');
+    const target = entry.manifest.contributes.deploymentTargets?.find(t => t.targetKind === 'cloudflare-pages');
     expect(target?.role === 'runtime' && target.actions.findPreview).toBe('pages-find-preview');
     expect(cloudflarePagesHostedDeploymentSupportsRole('findPreview')).toBe(true);
 

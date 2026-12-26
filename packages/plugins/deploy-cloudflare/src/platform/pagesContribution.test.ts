@@ -43,7 +43,7 @@ it('adopts the exact existing Pages project, discloses native mode/build configu
   } });
   const kit = await createPluginTestkit({ manifest: entry.manifest, module: entry, services: { http } });
   try {
-    const target = entry.manifest.contributes.deploymentTargets.find(value => value.targetKind === 'cloudflare-pages');
+    const target = entry.manifest.contributes.deploymentTargets?.find(value => value.targetKind === 'cloudflare-pages');
     expect(target).toMatchObject({ actions: { inspect: 'pages-inspect', link: 'pages-link', uploadDeploy: 'pages-upload', observe: 'pages-observe' } });
     expect(target?.role === 'runtime' && target.actions).not.toHaveProperty('cancel');
     const prepared = await kit.invokeAction('pages-inspect', { ...preparation, repository });

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { DeploymentTargetRoleResultV1ProtocolSchema } from '@happier-dev/plugin-sdk';
 import { createPluginHttpFixture, createPluginTestkit } from '@happier-dev/plugin-sdk/testing';
 import type { HttpRequest } from '@happier-dev/plugin-sdk/http';
 import type { ExecService, PluginExecSpawnRequest, PluginProcessResult } from '@happier-dev/plugin-sdk/exec';
@@ -51,7 +52,7 @@ async function fixture(mode: 'success' | 'buildFailure' | 'cancel' | 'lost' | 'd
     if (!scratch) throw new Error('Missing staged source mount');
     expect(await readFile(join(scratch, 'project', 'worker.ts'), 'utf8')).toContain('compiled');
     await expect(readFile(join(scratch, 'project', '.env'))).rejects.toMatchObject({ code: 'ENOENT' });
-    return { async waitForExit() { return (await this.wait()).termination; }, async wait() {
+    const wait = async () => {
       if (mode === 'cancel') { controller.abort(); throw controller.signal.reason; }
       if (mode === 'buildFailure') return result(1);
       if (runBuildProgram && request.stdin) await runBuildProgram(new TextDecoder().decode(request.stdin), scratch);
@@ -66,10 +67,11 @@ async function fixture(mode: 'success' | 'buildFailure' | 'cancel' | 'lost' | 'd
         ...(mode === 'preview' ? { preview: { compatibility_date: '2026-11-01', env: { PREVIEW_VALUE: { type: 'plain_text', text: 'preview-only' } } } } : {}),
       }));
       return result();
-    }, dispose: disposeProcess, write: async () => {}, closeStdin: async () => {}, onOutput: () => ({ dispose() {} }) };
+    };
+    return { async waitForExit() { return (await wait()).termination; }, wait, dispose: disposeProcess, write: async () => {}, closeStdin: async () => {}, onOutput: () => ({ dispose() {} }) };
   });
   const unsupported = async (): Promise<never> => { throw new Error('Unexpected process boundary'); };
-  const exec: ExecService = { spawn, run: unsupported, agentCli: { checkReadiness: unsupported },
+  const exec: ExecService = { spawn, run: unsupported, prepareNativeSocketDirectory: unsupported, withSpawnAdmission: unsupported, agentCli: { checkReadiness: unsupported },
     systemTools: { async resolve() { return { executable: { kind: 'systemTool', id: 'docker' }, executablePath: '/native/docker' }; } },
     clients: { spawn: unsupported, connectJsonRpc: unsupported } };
   const materialize = vi.fn(async () => ({ environmentId: 'environment', environmentInstanceId: 'instance', deploymentId: 'receipt',
@@ -191,9 +193,9 @@ it('builds exact source in the pinned container and uploads executable multipart
 it('observes the canonical version UUID after the legacy script upload returns a compact deployment id', async () => {
   const h = await fixture('compactVersion');
   try {
-    const accepted = await h.invoke();
+    const accepted = DeploymentTargetRoleResultV1ProtocolSchema.parse(await h.invoke());
     expect(accepted).toMatchObject({ state: 'succeeded', providerDeploymentId: providerReference });
-    if (!accepted || typeof accepted !== 'object' || Array.isArray(accepted)) throw new Error('Expected upload observation');
+    if (!accepted.providerDeploymentId) throw new Error('Expected accepted upload ID');
     expect(await h.invoke({ providerDeploymentId: accepted.providerDeploymentId }))
       .toMatchObject({ state: 'succeeded', providerDeploymentId: providerReference });
     expect(h.requests.map(request => request.method)).toEqual(['PUT', 'GET', 'GET', 'GET', 'GET']);

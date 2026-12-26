@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { PluginError } from '@happier-dev/plugin-sdk';
+import { PluginError, type JsonValue } from '@happier-dev/plugin-sdk';
 import { createPluginHttpFixture, createPluginTestkit } from '@happier-dev/plugin-sdk/testing';
 import type { HttpRequest } from '@happier-dev/plugin-sdk/http';
 import type { ActionsService } from '@happier-dev/plugin-sdk/actions';
@@ -66,7 +66,7 @@ async function fixture() {
   } });
   const kit = await createPluginTestkit({ manifest: entry.manifest, module: entry, services: { http, actions } });
   const controller = new AbortController();
-  return { kit, requests, metadataReads, providerAccount: (value: string | null) => { selectedProviderAccountId = value; }, controller, entered, invoke: (value: unknown = input) => kit.invokeAction(action, value, { signal: controller.signal }),
+  return { kit, requests, metadataReads, providerAccount: (value: string | null) => { selectedProviderAccountId = value; }, controller, entered, invoke: (value: JsonValue = input) => kit.invokeAction(action, value, { signal: controller.signal }),
     zone: (value: unknown, status = 200) => { zoneResult = value; zoneStatus = status; }, page: (page: number, value: unknown) => { pages.set(page, value); },
     status: (value: number) => { listStatus = value; }, fail: (value?: Error) => { listFailure = value; },
     hold: (value: Promise<void>) => { waitForList = value; } };
@@ -81,12 +81,10 @@ it('uses the selected connection and canonical connector defaults with only a ho
       defaults });
     expect(state.metadataReads).toEqual([{ id: 'connectedServices.accounts.list', value: { service: credentialRef.service } }]);
     expect(new URL(state.requests[0]!.url).searchParams.get('account.id')).toBe(accountId);
-    if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory) || !inventory.defaults
-      || typeof inventory.defaults !== 'object' || Array.isArray(inventory.defaults)) throw new Error('Missing producer defaults');
     state.page(1, { success: true, result: [tunnel], result_info: { page: 1, total_pages: 1 } });
     const selected = await state.invoke({ credentialRef, hostname: input.hostname, zoneId });
-    expect(selected).toMatchObject({ kind: 'ready', defaults: inventory.defaults,
-      options: [{ selection: { config: { controller: { accountId, connector: inventory.defaults.connector } } } }] });
+    expect(selected).toMatchObject({ kind: 'ready', defaults,
+      options: [{ selection: { config: { controller: { accountId, connector: defaults.connector } } } }] });
   } finally { await state.kit.dispose(); }
 });
 
@@ -119,10 +117,10 @@ it('registers one read-only Account Action producing complete deliberate selecti
     state.providerAccount('c'.repeat(32));
     expect(await state.invoke()).toEqual({ kind: 'ready', options: [{ label: tunnel.name, selection }], createOption,
       defaults: { ...defaults, accountId: 'c'.repeat(32) }, connectorDiscovery });
-    expect(entry.manifest.contributes.actions.find(row => row.id === action)).toMatchObject({ readOnly: true,
+    expect(entry.manifest.contributes.actions?.find(row => row.id === action)).toMatchObject({ readOnly: true,
       execution: { target: 'account' }, surfaces: expect.arrayContaining(['ui', 'agent', 'mcp']), hostAccess: ['tunnel.manage', 'cloudflare-api'] });
     for (const id of ['workers-domain-zones-read', 'cloudflare-named/selections-read', 'records-create', 'records-verify']) {
-      expect(entry.manifest.contributes.actions.find(row => row.id === id)?.surfaces).toEqual(expect.arrayContaining(['ui', 'agent', 'mcp']));
+      expect(entry.manifest.contributes.actions?.find(row => row.id === id)?.surfaces).toEqual(expect.arrayContaining(['ui', 'agent', 'mcp']));
     }
     expect(state.requests.map(request => new URL(request.url).pathname)).toEqual([
       `/client/v4/zones/${zoneId}`, `/client/v4/accounts/${accountId}/cfd_tunnel`]);

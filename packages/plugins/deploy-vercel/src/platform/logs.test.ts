@@ -39,7 +39,7 @@ it.each([
     expect(Object.fromEntries(new URL(request.url).searchParams)).toEqual({ teamId: 'team_exact', direction: 'forward', follow: '0', limit: '-1' });
     expect(request).toMatchObject({ method: 'GET', credentialBinding: {
       kind: 'connectedAccountPurpose', purpose: 'deploy.manage', origin: 'https://api.vercel.com', method: 'GET', headerNames: ['authorization'] } });
-    expect(entry.manifest.contributes.deploymentTargets[0]).toMatchObject({ actions: { logs: { build: 'build-logs-read' } } });
+    expect(entry.manifest.contributes.deploymentTargets?.[0]).toMatchObject({ actions: { logs: { build: 'build-logs-read' } } });
   } finally { await kit.dispose(); }
 });
 

@@ -74,7 +74,7 @@ it('settles an explicitly retried Add only when the exact Preview Domain already
   const methods: string[] = [];
   let branch: string | null = 'main';
   const http = createPluginHttpFixture({ async request(request) {
-    methods.push(request.method);
+    methods.push(request.method ?? 'GET');
     const config = new URL(request.url).pathname.endsWith('/config');
     const response = request.method === 'POST' ? { status: 409, data: { error: { code: 'domain_already_in_use' } } }
       : config ? { status: 200, data: { misconfigured: false } }
@@ -237,7 +237,7 @@ it('keeps a token denied domain access as a typed refusal rather than pending ow
 it('keeps the initial delete refusal when confirmation cannot read the Domain', async () => {
   const methods: string[] = [];
   const http = createPluginHttpFixture({ async request(request) {
-    methods.push(request.method);
+    methods.push(request.method ?? 'GET');
     const status = request.method === 'DELETE' ? 409 : methods.length === 1 ? 200 : 503;
     const body = status === 200 ? { name: input.domain.hostname, projectId: 'prj_exact', gitBranch: 'main', verified: true }
       : { error: { code: status === 409 ? 'domain_in_use' : 'unavailable' } };

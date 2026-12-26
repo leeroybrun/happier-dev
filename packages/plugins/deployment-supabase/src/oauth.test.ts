@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
+import { PluginConnectedAccountDescriptorContributionV2Schema } from '@happier-dev/protocol/connect/plugin-connected-account-authentication-v2';
 import {
   createPluginHttpFixture,
   createPluginTestkit,
@@ -445,7 +446,7 @@ it('declares browserReachability unreachable on oauth mode because Supabase DCR 
   const descriptor = entry.manifest.contributes.connectedAccountDescriptors?.find(
     (item) => item.id === 'supabase',
   );
-  const oauthMode = descriptor?.authentication.modes.find((mode) => mode.id === 'oauth');
+  const oauthMode = PluginConnectedAccountDescriptorContributionV2Schema.parse(descriptor).authentication.modes.find((mode) => mode.id === 'oauth');
   expect(oauthMode).toMatchObject({
     id: 'oauth',
     kind: 'oauthAuthorizationCode',

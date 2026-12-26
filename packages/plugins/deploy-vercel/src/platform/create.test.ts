@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { createPluginHttpFixture, createPluginTestkit } from '@happier-dev/plugin-sdk/testing';
 import { resolveEffectiveInputFields } from '@happier-dev/plugin-sdk/actions';
+import { normalizePluginActionInputHintsV2 } from '@happier-dev/protocol/plugins/actions/v2';
 import { projectCreateAction } from './create.js';
 import type { HttpRequest } from '@happier-dev/plugin-sdk/http';
 import * as entry from '../index.js';
@@ -166,8 +167,8 @@ it.each([
     http: createPluginHttpFixture({ async request() { requests++; throw new Error('unexpected provider mutation'); } }),
   } });
   try {
-    const { code, ...selection } = sample;
-    await expect(kit.invokeAction('project-create', { ...input, ...selection })).rejects.toMatchObject({ code });
+    const { code, sourceMethod, repository } = sample;
+    await expect(kit.invokeAction('project-create', { ...input, sourceMethod, ...(repository ? { repository } : {}) })).rejects.toMatchObject({ code });
     expect(requests).toBe(0);
   } finally { await kit.dispose(); }
 });
@@ -209,9 +210,10 @@ it.each(['default', 'set', 'refused', 'server', 'transport', 'missing-default', 
   });
 
 it('offers an optional production branch only in the Git Create form', () => {
-  const git = resolveEffectiveInputFields(projectCreateAction, { sourceMethod: 'gitIntegration' });
+  const descriptor = { inputHints: normalizePluginActionInputHintsV2(projectCreateAction.inputHints) };
+  const git = resolveEffectiveInputFields(descriptor, { sourceMethod: 'gitIntegration' });
   expect(git.find(field => field.path === 'productionBranch')).toMatchObject({ visible: true, required: false });
-  const upload = resolveEffectiveInputFields(projectCreateAction, { sourceMethod: 'upload' });
+  const upload = resolveEffectiveInputFields(descriptor, { sourceMethod: 'upload' });
   expect(upload.some(field => field.path === 'productionBranch')).toBe(false);
 });
 

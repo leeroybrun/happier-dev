@@ -480,6 +480,6 @@ it('overlaps Worker script tag resolution and preview list reads in one wave', a
     for (const release of gates) release();
     const result = await pending;
     expect(maxInFlight).toBe(2);
-    expect(result.options).toHaveLength(2);
+    expect(result).toHaveProperty('options.length', 2);
   } finally { await kit.dispose(); }
 });

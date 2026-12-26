@@ -8,15 +8,13 @@ describe('W72 cloudflareIngress O(R^2*D)->O(R*D) shadowing cost contract', () =>
         let foreignHostnameReads = 0;
         const foreignRules = Array.from({ length: foreignCount }, (_, i) => {
             const host = `foreign-${i}.other.test`;
-            const obj: Record<string, unknown> = { service: `http://foreign-${i}:8080` };
-            Object.defineProperty(obj, 'hostname', {
-                enumerable: true,
-                get() {
+            return {
+                service: `http://foreign-${i}:8080`,
+                get hostname() {
                     foreignHostnameReads += 1;
                     return host;
                 },
-            });
-            return obj;
+            };
         });
         const desired = Array.from({ length: desiredCount }, (_, i) => ({
             hostname: `app-${i}.owned.test`,

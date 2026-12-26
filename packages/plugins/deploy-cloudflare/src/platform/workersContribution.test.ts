@@ -5,9 +5,9 @@ import type { HttpRequest } from '@happier-dev/plugin-sdk/http';
 import * as entry from '../index.js';
 
 it('contributes the executable Cloudflare Workers runtime through the real public manifest', () => {
-  expect(entry.manifest.contributes.actions.find(action => action.id === 'workers-inspect'))
+  expect(entry.manifest.contributes.actions?.find(action => action.id === 'workers-inspect'))
     .toMatchObject({ readOnly: true, dangerLevel: 'safe', surfaces: expect.arrayContaining(['ui', 'agent']) });
-  expect(entry.manifest.contributes.actions.some(action => ['workers-prepare', 'pages-prepare'].includes(action.id))).toBe(false);
+  expect(entry.manifest.contributes.actions?.some(action => ['workers-prepare', 'pages-prepare'].includes(action.id))).toBe(false);
   expect(entry.manifest.contributes.deploymentTargets ?? []).toContainEqual(expect.objectContaining({
     role: 'runtime', targetKind: 'cloudflare-workers', actions: expect.objectContaining({
       inspect: 'workers-inspect', link: expect.any(String), deploy: expect.any(String), observe: expect.any(String), cancel: expect.any(String),

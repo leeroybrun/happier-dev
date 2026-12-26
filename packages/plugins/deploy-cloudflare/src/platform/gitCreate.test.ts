@@ -93,7 +93,7 @@ it.each(['github', 'gitlab'])('creates a %s Pages source and retains final mode 
 });
 
 it.each(['credential', 'git'] as const)('reports the Pages creation prerequisite for a %s refusal', async kind => {
-  const failureCause = { phase: 'connected_account.http.execute', errorClass: 'PluginError',
+  const failureCause = { phase: 'connected_account.http.execute', errorClass: 'Error',
     errorCode: 'credential_unavailable', httpStatus: null } as const;
   const kit = await createPluginTestkit({ manifest: entry.manifest, module: entry, services: {
     http: createPluginHttpFixture({ async request(request) {

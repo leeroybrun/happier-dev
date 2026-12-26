@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { createPluginHttpFixture, createPluginTestkit } from '@happier-dev/plugin-sdk/testing';
 import type { ConnectedAccountReadContext } from '@happier-dev/plugin-sdk/connected-accounts';
 import type { ExecService, PluginExecSpawnRequest, PluginProcessHandle, PluginProcessResult } from '@happier-dev/plugin-sdk/exec';
-import type { HttpRequest, HttpService } from '@happier-dev/plugin-sdk/http';
+import type { HttpRequest } from '@happier-dev/plugin-sdk/http';
 import * as entry from '../index.js';
 import { verifyCloudflareToken } from '../connectedAccounts/probe.js';
 import { reconcileOwnedCloudflareRoutes, type CloudflareRouteRequest } from './cloudflareRoutes.js';
@@ -254,7 +254,7 @@ it('runs preflight DNS reads and post-PUT DNS mutations concurrently and retains
   const mutationGate = new Promise<void>(resolve => { releaseMutation = resolve; });
 
   let putDone = false;
-  const http: Pick<HttpService, 'request'> = {
+  const http = createPluginHttpFixture({
     async request(req) {
       const method = req.method ?? 'GET';
       const url = new URL(req.url);
@@ -309,7 +309,7 @@ it('runs preflight DNS reads and post-PUT DNS mutations concurrently and retains
       }
       throw new Error(`Unexpected request: ${method} ${req.url}`);
     },
-  };
+  });
 
   const result = await reconcileOwnedCloudflareRoutes({
     http,
@@ -505,7 +505,7 @@ it('attributes malformed dnsRecords output to GET /zones/{zone_id}/dns_records e
   let releaseDnsGet!: () => void;
   const dnsGetGate = new Promise<void>(resolve => { releaseDnsGet = resolve; });
 
-  const http: Pick<HttpService, 'request'> = {
+  const http = createPluginHttpFixture({
     async request(req) {
       const method = req.method ?? 'GET';
       const url = new URL(req.url);
@@ -544,7 +544,7 @@ it('attributes malformed dnsRecords output to GET /zones/{zone_id}/dns_records e
       }
       throw new Error(`Unexpected request: ${method} ${req.url}`);
     },
-  };
+  });
 
   const result = await reconcileOwnedCloudflareRoutes({
     http,

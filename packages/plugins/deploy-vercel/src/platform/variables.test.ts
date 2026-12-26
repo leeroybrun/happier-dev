@@ -103,7 +103,7 @@ it('preserves retained ownership without contacting Vercel when a mixed sync can
     await expect(kit.invokeAction('variables-sync', { ...common, desiredRevision: 3,
       owned: retained, set: [], remove: retained.filter(row => row.key === 'FOREIGN').map(row => row.key),
       useOurs: [], keepTheirs: [] })).resolves.toMatchObject({ owned, failures: [] });
-    expect(entry.manifest.contributes.deploymentTargets[0]).toMatchObject({ actions: { variables: { read: 'variables-read', sync: 'variables-sync' } } });
+    expect(entry.manifest.contributes.deploymentTargets?.[0]).toMatchObject({ actions: { variables: { read: 'variables-read', sync: 'variables-sync' } } });
   } finally { await kit.dispose(); }
 });
 
@@ -130,7 +130,8 @@ it('requires the reviewed Use ours choice for drift and relinquishes Keep theirs
   } finally { await kit.dispose(); }
 });
 
-it.each([
+it.each<{ environment: { kind: 'production' } | { kind: 'custom'; id: string }; target: string[];
+  customEnvironmentIds: string[]; remainingTarget: string[]; remainingCustom: string[] }>([
   { environment: { kind: 'production' }, target: ['production', 'preview'], customEnvironmentIds: [],
     remainingTarget: ['preview'], remainingCustom: [] },
   { environment: { kind: 'custom', id: 'custom-here' }, target: ['preview'], customEnvironmentIds: ['custom-here', 'custom-other'],
@@ -160,7 +161,7 @@ it.each([
 it('retains only successful per-key provenance when the provider refuses another key', async () => {
   const methods: string[] = [];
   const http = createPluginHttpFixture({ async request(request) {
-    methods.push(request.method);
+    methods.push(request.method ?? 'GET');
     const body = request.body ? JSON.parse(new TextDecoder().decode(request.body)) : undefined;
     const key = body?.key;
     const good = { ...recordedVercelEnvironment, id: 'good', key: 'GOOD', type: 'plain', target: ['production'], updatedAt: 1, value: 'plain' };

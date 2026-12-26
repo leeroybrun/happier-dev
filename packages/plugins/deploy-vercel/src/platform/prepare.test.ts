@@ -208,9 +208,9 @@ it.each(['daemon-root', 'portable-account'] as const)('activates %s exact-projec
   try {
     const registered = kit.registration('actions', 'targets-inspect-v1');
     expect(registered, 'activated exact-project preparation').toBeDefined();
-    expect(entry.manifest.contributes.actions.find(action => action.id === 'targets-inspect-v1'))
+    expect(entry.manifest.contributes.actions?.find(action => action.id === 'targets-inspect-v1'))
       .toMatchObject({ readOnly: true, dangerLevel: 'safe', surfaces: expect.arrayContaining(['ui', 'agent']) });
-    expect(entry.manifest.contributes.actions.some(action => action.id === 'project-prepare')).toBe(false);
+    expect(entry.manifest.contributes.actions?.some(action => action.id === 'project-prepare')).toBe(false);
     if (!registered) return;
     const account = { service: { pluginId: 'happier.machine.vercel', localId: 'vercel-account' }, accountId: 'connected-project-pat' };
     const principal = { kind: 'account', accountId: 'owner', purpose: { consumer: { pluginId: entry.manifest.id,
@@ -230,7 +230,7 @@ it.each(['daemon-root', 'portable-account'] as const)('activates %s exact-projec
     expect(requests.map(request => request.method)).toEqual(['GET', 'GET']);
     expect(requests.every(request => request.credentialBinding?.kind === 'connectedAccountPurpose'
       && request.credentialBinding.purpose === 'deploy.manage')).toBe(true);
-    expect(entry.manifest.hostAccess.required).toContainEqual(expect.objectContaining({ id: 'vercel-api', capability: 'network' }));
+    expect(entry.manifest.hostAccess?.required).toContainEqual(expect.objectContaining({ id: 'vercel-api', capability: 'network' }));
   } finally { await kit.dispose(); }
 });
 

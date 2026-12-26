@@ -62,7 +62,7 @@ it.each([
     return { status, headers: {}, body: new TextEncoder().encode('internal proxy details') };
   } });
   await expect(request({ http, signal: new AbortController().signal, now: Date.now }, 'account', '/pages/projects/app/deployments', 'send', ['write', 'POST'])
-    .then(pagesResult)).rejects.toMatchObject({ code: 'outcome_unknown', data: {
+    .then(reply => 'value' in reply ? reply.value : pagesResult(reply))).rejects.toMatchObject({ code: 'outcome_unknown', data: {
     failureCause: { phase: 'deployment.provider.send', errorCode, httpStatus: status },
   } });
 });
@@ -76,7 +76,7 @@ it.each([
     return { status, headers: {}, body: new TextEncoder().encode('internal proxy details') };
   } });
   await expect(request({ http, signal: new AbortController().signal, now: Date.now }, 'account', '/pages/projects/app/deployments', 'observe')
-    .then(pagesResult)).rejects.toMatchObject({ code: 'provider_request_failed', data: {
+    .then(reply => 'value' in reply ? reply.value : pagesResult(reply))).rejects.toMatchObject({ code: 'provider_request_failed', data: {
     failureCause: { phase: 'deployment.provider.observe', errorCode, httpStatus: status },
   } });
 });
@@ -103,7 +103,7 @@ it.each([
 ] as const)('preserves oversized response semantics for a native %j', async (operation, code) => {
   const attempts: string[] = [];
   const http = createPluginHttpFixture({ async request(input) {
-    attempts.push(input.method);
+    attempts.push(input.method ?? 'GET');
     throw new PluginError({ code: 'plugin_fetch_response_too_large', message: 'private response contents' });
   } });
   await expect(request({ http, signal: new AbortController().signal, now: Date.now }, 'account', '/workers/scripts/app', 'teardown', operation))
