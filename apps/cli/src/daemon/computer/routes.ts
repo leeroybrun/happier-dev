@@ -318,10 +318,17 @@ export function createComputerRoutes(input: Readonly<{machineId: string; machine
       const sourceId = source.sourceId;
       if ((request.sourceId && request.sourceId !== sourceId)
         || (request.target && computerTargetKey(request.target) !== computerTargetKey(source.target))) return failure('computer_target_selection_changed');
-      if (source.access === 'see' && (actionId === 'computer.input'
-        || (actionId === 'computer.clipboard.write' && context.authority !== 'present_user'))) return clipboard
-          ? { ok: false, code: 'computer_access_read_only' }
-          : { target: source.target, sourceId, provider, status: 'failed', code: 'computer_access_read_only' };
+      if (source.access === 'see') {
+        if (actionId === 'computer.input') {
+          if (context.surface === 'agent' || context.surface === 'mcp') {
+            return failure('computer_access_read_only', 'The person shared this window for viewing only. Ask them to allow control.');
+          }
+          return { target: source.target, sourceId, provider, status: 'failed', code: 'computer_access_read_only' };
+        }
+        if (actionId === 'computer.clipboard.write' && context.authority !== 'present_user') {
+          return { ok: false, code: 'computer_access_read_only' };
+        }
+      }
       if (requiresConsent
         && context.authority !== 'present_user' && !source.consentGranted()) {
         if (!context.bypassApprovals) return failure('computer_consent_required');

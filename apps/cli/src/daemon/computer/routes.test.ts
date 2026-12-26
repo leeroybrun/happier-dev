@@ -357,6 +357,9 @@ describe('native computer route authority', () => {
         .toMatchObject({ ok: false, errorCode: 'computer_consent_required' });
       expect(await routes.dispatch('computer.clipboard.write', { machineId: 'machine', text: 'fixture' }, { ...context, bypassApprovals: true }))
         .toMatchObject({ ok: false, code: 'computer_access_read_only' });
+      expect(await routes.dispatch('computer.input', { machineId: 'machine', captureId: 'capture-1',
+        operation: { kind: 'click', x: 1, y: 1 } }, { ...context, bypassApprovals: true }))
+        .toMatchObject({ ok: false, errorCode: 'computer_access_read_only', error: expect.stringMatching(/allow control/i) });
       expect(native.tools).toEqual([]);
       await source.observe();
       expect(await routes.dispatch('computer.clipboard.read', { machineId: 'machine' }, { ...context, bypassApprovals: true }))
