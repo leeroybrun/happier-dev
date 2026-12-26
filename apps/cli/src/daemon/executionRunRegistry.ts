@@ -47,9 +47,11 @@ import { areServerProfileIdentifiersEquivalent } from '@happier-dev/protocol/fea
 import { notifyDaemonSessionActivityChanged } from './controlClient';
 import { resolveExecutionRunFollowOccurrenceV1 } from '@happier-dev/protocol/sessions/follow/sessionFollowInputV1';
 import { EXECUTION_RUN_KIND_BY_INTENT } from '@happier-dev/protocol/execution/runs/startRequest';
+import type { StoredCredentials } from '@/persistence';
 
 const retainedStateEntryPattern = /^state-[a-f0-9]{64}\.sealed$/;
 const workerUpdateEntryPattern = /^worker-update-[a-f0-9]{64}\.sealed$/;
+let settledHostLossOccurrences = new Set<string>();
 
 type RetainedExecutionRunExpiry = Pick<ExecutionRunState, 'runId' | 'status' | 'finishedAtMs' | 'retentionPolicy'>;
 const retainedRunExpiryListeners = new Set<(run: RetainedExecutionRunExpiry) => void>();
@@ -1466,6 +1468,7 @@ export async function gcExecutionRunMarkers(params: Readonly<{
   /** How long the marker of an ended Run that is kept stays, so that lists still name it. Same as above when left out. */
   keptRunMarkerTtlMs?: number;
   expiredEphemeralRunsOnly?: boolean;
+  sessionRequestCredentials?: StoredCredentials;
   isPidAlive: (pid: number) => boolean | Promise<boolean>;
   isPidSafeHappyProcess: (pid: number) => boolean | Promise<boolean>;
 }>): Promise<{ removedRunIds: string[] }> {
@@ -1535,8 +1538,39 @@ export async function gcExecutionRunMarkers(params: Readonly<{
   // which Run is safe to collect. Preserve custody until it can be opened.
   if (pendingCustodyUnavailable) return { removedRunIds: [] };
   const pendingRunIds = new Set(pending.map((entry) => entry.update.workerId));
+  const { sessionRequestCredentials } = params;
+  const settledThisSweep = new Set<string>();
+  const lostRunsBySession = new Map<string, { runId: string; terminalOccurrenceId: string }[]>();
   for (const record of retainedRecords) {
-    if (record.terminalEventId) pendingRunIds.add(record.state.runId);
+    const { runId, sessionId, status, error, terminalOccurrenceId, finishedAtMs, retentionPolicy } = record.state;
+    if (record.terminalEventId) pendingRunIds.add(runId);
+    if (!sessionRequestCredentials || !sessionId || status !== 'failed' || error?.code !== 'execution_run_host_lost'
+      || !terminalOccurrenceId || finishedAtMs === undefined) continue;
+    const ttlMs = retentionPolicy === 'resumable' ? params.keptRunMarkerTtlMs ?? params.terminalTtlMs : params.terminalTtlMs;
+    if (params.nowMs - finishedAtMs > ttlMs) continue;
+    if (settledHostLossOccurrences.has(terminalOccurrenceId)) {
+      settledThisSweep.add(terminalOccurrenceId);
+      continue;
+    }
+    const runs = lostRunsBySession.get(sessionId);
+    const lost = { runId, terminalOccurrenceId };
+    if (runs) runs.push(lost);
+    else lostRunsBySession.set(sessionId, [lost]);
+  }
+  if (sessionRequestCredentials) {
+    if (lostRunsBySession.size > 0) {
+      const { settleRecoveredRunRequests } = await import('@/agent/permissions/settleRecoveredRunRequests');
+      for (const [sessionId, runs] of lostRunsBySession) {
+        const runIds = runs.map(({ runId }) => runId);
+        try {
+          await settleRecoveredRunRequests(sessionRequestCredentials, sessionId, runIds);
+          for (const { terminalOccurrenceId } of runs) settledThisSweep.add(terminalOccurrenceId);
+        } catch {
+          logger.warn('[executionRunRegistry] Could not close requests for lost Runs', { sessionId, runIds });
+        }
+      }
+    }
+    settledHostLossOccurrences = settledThisSweep;
   }
   const markersWithCleanupReceipt = new Set<string>();
   for (const marker of markers) {

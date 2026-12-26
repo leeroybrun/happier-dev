@@ -175,6 +175,7 @@ type AdmittedSessionRunOptions = Readonly<{
   runtimePluginIds?: readonly string[];
   parentCapabilitySelection?: import('@happier-dev/protocol').SessionCapabilitySelectionV1;
   parentMetadata?: Partial<import('@/api/types').Metadata>;
+  parentAgentState?: import('@/api/types').AgentState;
   /** The Session's own permission mode, which its Runs never go beyond. */
   parentPermissionMode?: import('@/api/types').PermissionMode;
   /** The Account's checkouts and their Projects, read from the Home on each request. */
@@ -1119,6 +1120,7 @@ export async function runRequesterAttributionCase(source: 'protected child' | 'o
     latestTurnId: options.busyParentTurn.id, latestTurnStatus: 'in_progress' as const, latestTurnStatusObservedAt: Date.now(),
   } : {};
   const initialParentSession = { ...createPlainSessionFixture({ id: 'admitted-session',
+    ...(options?.parentAgentState ? { agentState: options.parentAgentState } : {}),
     metadata: options?.parentCapabilitySelection
       ? writeSessionCapabilitySelectionToMetadataV1(parentMetadata, options.parentCapabilitySelection, { sessionActive: false })
       : parentMetadata,

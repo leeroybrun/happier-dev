@@ -1,6 +1,6 @@
 import { isPidPresent } from '@happier-dev/cli-common/process';
 import type { ApiMachineClient } from '@/api/apiMachine';
-import type { DaemonLocallyPersistedState } from '@/persistence';
+import type { DaemonLocallyPersistedState, StoredCredentials } from '@/persistence';
 import { logger } from '@/ui/logger';
 import { gcExecutionRunMarkers } from '@/daemon/executionRunRegistry';
 import { findHappyProcessByPid } from '@/daemon/doctor';
@@ -52,12 +52,14 @@ const KEPT_RUN_MARKER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export async function collectEndedExecutionRunMarkers(
   trackedSessionsByKey: TrackedSessionMap,
   reason?: Parameters<RetireRunnerOwnedState>[0],
+  sessionRequestCredentials?: StoredCredentials,
 ): Promise<void> {
   await gcExecutionRunMarkers({
     nowMs: Date.now(),
     terminalTtlMs: readRunTerminalTtlMs(),
     keptRunMarkerTtlMs: KEPT_RUN_MARKER_TTL_MS,
     expiredEphemeralRunsOnly: reason === 'expired_ephemeral_runs',
+    sessionRequestCredentials,
     isPidAlive: isPidPresent,
     isPidSafeHappyProcess: async (pid) => {
       if (trackedSessionsForProcess(trackedSessionsByKey, pid).length > 0) return true;

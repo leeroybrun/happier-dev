@@ -12695,7 +12695,7 @@ export async function startDaemonSessionControlRuntime(
         const retiredPids = await managedServiceDurabilityOwner!.retireEndedSessionRunnerOwnedProjections({ processOwnership: processOwnershipRuntime });
         if (retiredPids.length) logger.infoFile('[DAEMON RUN] Retired retained managed services of ended owners', { retiredPids });
       }
-      await collectEndedExecutionRunMarkers(params.trackedSessionsByKey, reason);
+      await collectEndedExecutionRunMarkers(params.trackedSessionsByKey, reason, params.credentials);
     });
     endedRunnerStateRetirement = retirement.catch(() => undefined);
     return retirement;

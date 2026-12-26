@@ -8,8 +8,9 @@ import { resolveSocketRpcSameAccountSessionAuthorizationV1 } from '@happier-dev/
 import { sealExternalActionRequesterAccountContextV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { AcpCatalogRecordV1Schema } from '@happier-dev/protocol/acp/catalog/catalogRowsV1';
 import { readBackendTargetRefV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
+import { buildRunScopedExecutionPermissionRequestId } from '@happier-dev/protocol/execution/runs/runPrimitives';
 import { SessionCapabilitySelectionV1Schema } from '@happier-dev/protocol';
-import { retainExecutionRunState, readRetainedExecutionRunRecord } from '@/daemon/executionRunRegistry';
+import { reconcileRetainedExecutionRunRecord, retainExecutionRunState, readRetainedExecutionRunRecord } from '@/daemon/executionRunRegistry';
 import { indexAgentRoutingIdsByContributionIdentity, readAgentRoutingIdForContributionIdentity } from '@/plugins/projection/registry/agentRoutingIdentity';
 import { readOrCreateInstallationIdentity } from '@/daemon/identity/store';
 import { writeAcpTestAgentScript } from '@/agent/acp/testkit/subprocessHarness';
@@ -20,6 +21,43 @@ import { runRequesterAttributionCase } from './testkit/admittedSessionRun.compos
 const home = 'srv_admitted_home';
 const computerOwnerAccountId = 'computer-owner';
 const method = SESSION_RPC_METHODS.EXECUTION_RUN_START;
+
+it('settles a guest’s saved Run requests as their Session host opens', async () => {
+  const runId = 'guest-lost-run';
+  const requestId = (requestRunId: string, providerRequestId: string) => buildRunScopedExecutionPermissionRequestId({
+    runId: requestRunId, controllerOccurrenceId: 'original-controller', providerRequestId,
+  });
+  const approval = requestId(runId, 'approval');
+  const question = requestId(runId, 'question');
+  const sibling = requestId('guest-sibling-run', 'approval');
+  await runRequesterAttributionCase('protected child', false, {
+    parentRuntime: true,
+    computerOwnerAccountId,
+    parentAgentState: { requests: {
+      [approval]: { tool: 'Bash', arguments: { command: 'pwd' }, createdAt: 1 },
+      [question]: { tool: 'AskUserQuestion', arguments: { questions: [] }, createdAt: 1 },
+      [sibling]: { tool: 'Bash', arguments: { command: 'pwd' }, createdAt: 1 },
+    } },
+    async beforeHostStart() {
+      await retainExecutionRunState({
+        runId, callId: 'guest-lost-call', sidechainId: 'guest-lost-sidechain', sessionId: 'admitted-session',
+        depth: 0, intent: 'delegate', backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+        backendId: 'codex', instructions: 'Delegate', permissionMode: 'default',
+        retentionPolicy: 'ephemeral', runClass: 'bounded', ioMode: 'request_response', status: 'running', startedAtMs: 1,
+      });
+      await reconcileRetainedExecutionRunRecord(runId, { nowMs: Date.now(), isPidAlive: () => false });
+    },
+    async run(fixture) {
+      expect(fixture.requesterWorkAttributionV1.accountId).not.toBe(computerOwnerAccountId);
+      await vi.waitFor(() => {
+        expect(fixture.session.getAgentStateSnapshot()).toMatchObject({
+          completedRequests: { [approval]: { status: 'canceled' }, [question]: { status: 'canceled' } },
+        });
+        expect(Object.keys(fixture.session.getAgentStateSnapshot()?.requests ?? {})).toEqual([sibling]);
+      });
+    },
+  });
+});
 
 /**
  * A guest's Session on somebody else's computer that runs its guests' work without a separate
