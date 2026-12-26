@@ -10,6 +10,8 @@ import { Script, createContext } from 'node:vm';
 import { createServer } from 'node:http';
 import test from 'node:test';
 
+import { prepareExpoMetro } from './prepareExpoMetro.mjs';
+
 const uiRoot = fileURLToPath(new URL('..', import.meta.url));
 const require = createRequire(path.join(uiRoot, 'package.json'));
 
@@ -378,11 +380,10 @@ test('web translation lookup keeps unselected locales outside required productio
     let server;
     try {
         const { prepareLocaleAssets } = await import('./prepareLocaleAssets.mjs');
-        await prepareLocaleAssets({ uiPackageDir: uiRoot });
+        await prepareLocaleAssets({ uiPackageDir: uiRoot, projection: 'web' });
         writeFileSync(path.join(fixture, 'index.js'), `import * as text from ${JSON.stringify(path.join(uiRoot, 'sources/text/i18n.ts'))};
 globalThis.text = text;`);
-        delete require.cache[require.resolve(path.join(uiRoot, 'metro.config.js'))];
-        const config = require(path.join(uiRoot, 'metro.config.js'));
+        const { config, start } = await prepareExpoMetro(uiRoot, { isExporting: true });
         config.watchFolders = [...config.watchFolders, fixture];
         config.maxWorkers = 2;
         config.cacheStores = [new (require('metro-cache').FileStore)({ root: path.join(fixture, 'transforms') })];
@@ -391,7 +392,9 @@ globalThis.text = text;`);
         config.reporter = { update() {} };
         const originalSerializer = config.serializer.customSerializer;
         let artifacts;
+        let bundledAssets;
         config.serializer.customSerializer = async (entry, prepend, graph, options) => {
+            bundledAssets = [...graph.dependencies.keys()];
             const result = await originalSerializer(entry, prepend, graph, {
                 ...options,
                 serializerOptions: { output: 'static', splitChunks: true, exporting: true, includeSourceMaps: false },
@@ -400,7 +403,7 @@ globalThis.text = text;`);
             return { code: '', map: '{}' };
         };
         const Server = require('metro/private/Server').default;
-        server = new Server(config, { watch: false });
+        server = await start();
         await server.build({ ...Server.DEFAULT_BUNDLE_OPTIONS,
             entryFile: path.join(fixture, 'index.js'), platform: 'web', dev: false, minify: true, lazy: false,
         });
@@ -414,8 +417,8 @@ globalThis.text = text;`);
         })), unselected }));
         assert.deepEqual(unselected, [], 'startup must not download unselected host or aggregate plugin locales');
         assert.ok(paths.some(file => file.endsWith('/text/translations/en.ts')), 'English fallback remains synchronous');
-        assert.ok(paths.some(file => file.endsWith('.locale.bundle')),
-            'approved active-locale delivery retains Expo asset references for selected-language demand');
+        assert.ok(bundledAssets.some(file => file.endsWith('.web.locale.bundle')),
+            'the async locale loader retains its web asset references in the export graph');
     } finally {
         if (server) await server.end();
         rmSync(fixture, { recursive: true, force: true });
@@ -481,15 +484,14 @@ test('optional web renderers stay outside their entry static closures', async ()
     const cache = mkdtempSync(path.join(tmpdir(), 'happier-optional-renderers-'));
     let server;
     try {
-        delete require.cache[require.resolve(path.join(uiRoot, 'metro.config.js'))];
-        const config = require(path.join(uiRoot, 'metro.config.js'));
+        const { config, start } = await prepareExpoMetro(uiRoot, { isExporting: false });
         config.maxWorkers = 2;
         config.cacheStores = [new (require('metro-cache').FileStore)({ root: path.join(cache, 'transforms') })];
         config.fileMapCacheDirectory = path.join(cache, 'filemap');
         mkdirSync(config.fileMapCacheDirectory, { recursive: true });
         config.reporter = { update() {} };
         const Server = require('metro/private/Server').default;
-        server = new Server(config, { watch: false });
+        server = await start();
         const eagerlyLoaded = [];
         for (const [entry, packagePattern] of [
             ['sources/components/ui/markdown/editor/MarkdownEditor.web.tsx', /\/node_modules\/(?:@tiptap|prosemirror-[^/]+)\//],
@@ -693,15 +695,14 @@ test('sync consumers and lazy presence never pull the sync implementation into t
     const cache = mkdtempSync(path.join(tmpdir(), 'happier-sync-lazy-graph-'));
     let server;
     try {
-        delete require.cache[require.resolve(path.join(uiRoot, 'metro.config.js'))];
-        const config = require(path.join(uiRoot, 'metro.config.js'));
+        const { config, start } = await prepareExpoMetro(uiRoot, { isExporting: false });
         config.maxWorkers = 2;
         config.cacheStores = [new (require('metro-cache').FileStore)({ root: path.join(cache, 'transforms') })];
         config.fileMapCacheDirectory = path.join(cache, 'filemap');
         mkdirSync(config.fileMapCacheDirectory, { recursive: true });
         config.reporter = { update() {} };
         const Server = require('metro/private/Server').default;
-        server = new Server(config, { watch: false });
+        server = await start();
         for (const entry of [
             'sources/sync/domains/sessionHandoff/workspaceSyncStatusStore.ts',
             'sources/sync/runtime/getSyncSingleton.ts',
