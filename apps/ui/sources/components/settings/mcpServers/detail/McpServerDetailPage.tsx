@@ -52,7 +52,7 @@ export const McpServerDetailPage = React.memo(function McpServerDetailPage(
     secretAvailability: McpSavedSecretAvailability;
     scope: AccountSettingsScope | null | undefined;
     /** A Configuration value was committed (blur, a type or secret chosen): save it now. */
-    onCommitConfiguration: () => void;
+    onCommitConfiguration: () => Promise<boolean> | void;
     configurationSaveState: McpConfigurationSaveState;
     /** The open edit met another writer's change: this page presents Changed elsewhere · Review. */
     configurationConflict?: McpServerConflict | null;

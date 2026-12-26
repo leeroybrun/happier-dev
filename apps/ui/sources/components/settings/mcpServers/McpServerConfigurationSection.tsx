@@ -59,7 +59,7 @@ export const McpServerConfigurationSection = React.memo(function McpServerConfig
     title?: string;
     description?: string;
     /** A value was committed (field blur, a type or secret chosen, a row removed): save now. */
-    onCommit?: () => void;
+    onCommit?: () => Promise<boolean> | void;
     saveState?: McpConfigurationSaveState;
     /** Names whose value is missing (the banner's "Add key" lands here). */
     attentionKeys?: ReadonlySet<string>;
@@ -92,7 +92,7 @@ export const McpServerConfigurationSection = React.memo(function McpServerConfig
 
     const commitWith = React.useCallback((change: () => void) => {
         change();
-        onCommit?.();
+        return onCommit?.();
     }, [onCommit]);
 
     const folderItems = React.useMemo(() => [
@@ -163,7 +163,7 @@ export const McpServerConfigurationSection = React.memo(function McpServerConfig
                         onDraftChange={(command) => setStdio((stdio) => ({ ...stdio, command }))}
                         onCommit={(draft) => {
                             const command = draft.trim();
-                            commitWith(() => setStdio((stdio) => ({ ...stdio, command })));
+                            return commitWith(() => setStdio((stdio) => ({ ...stdio, command })));
                         }}
                     />
                     <Item
@@ -227,7 +227,7 @@ export const McpServerConfigurationSection = React.memo(function McpServerConfig
                             onCommit={(draft) => {
                                 const path = draft.trim();
                                 if (!path) return;
-                                commitWith(() => setStdio((stdio) => ({ ...stdio, cwd: { t: 'path', path } })));
+                                return commitWith(() => setStdio((stdio) => ({ ...stdio, cwd: { t: 'path', path } })));
                             }}
                         />
                     ) : null}
@@ -248,7 +248,7 @@ export const McpServerConfigurationSection = React.memo(function McpServerConfig
                     onDraftChange={(url) => onChangeServer((current) => ({ ...current, remote: { ...(current.remote ?? { headers: {} }), url }, updatedAt: Date.now() }))}
                     onCommit={(draft) => {
                         const url = draft.trim();
-                        commitWith(() => onChangeServer((current) => ({ ...current, remote: { ...(current.remote ?? { headers: {} }), url }, updatedAt: Date.now() })));
+                        return commitWith(() => onChangeServer((current) => ({ ...current, remote: { ...(current.remote ?? { headers: {} }), url }, updatedAt: Date.now() })));
                     }}
                 />
             )}

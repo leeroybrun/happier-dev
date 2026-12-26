@@ -140,6 +140,35 @@ describe('saved MCP detail recovery wiring', () => {
     } finally { dimensions.mockRestore(); }
   });
 
+  it('saves the same command on blur after the Home connection returns', async () => {
+    boundary.params = { serverId: base.id };
+    catalogServer = McpServerCatalogEntryV1Schema.parse({ ...base, transport: 'stdio', remote: undefined,
+      stdio: { command: 'old-command', args: [] } });
+    const scope = getStorage().getState().settingsScope!;
+    let offline = true;
+    vi.mocked(Modal.alert).mockClear();
+    harness.answer(scope.serverId, 'POST /v1/account/entity-rows/mcp', { select: input => {
+      if (offline) return { dispatchThenFail: true };
+      const mutation = McpServerCatalogRowMutationV1Schema.parse(input);
+      if (mutation.content?.t !== 'plain') throw new Error('Plain fixture received no plain content');
+      catalogServer = McpServerCatalogEntryV1Schema.parse(mutation.content.v.servers[0]);
+      catalogRevision += 1;
+      return { body: { status: 'updated', revision: catalogRevision, cursor: catalogRevision } };
+    } });
+    const screen = await renderScreen(<McpServerEditorScreen />);
+    const command = () => screen.findAllByType(FieldTextInput).find(field => field.props.testID === 'mcp.server.editor.command')!;
+    await waitForHomeGovernance(() => expect(command()?.props.value).toBe('old-command'));
+    await act(async () => { command().props.onChangeText('new-command'); });
+    await act(async () => { command().props.onBlur?.(); });
+    await waitForHomeGovernance(() => expect(Modal.alert).toHaveBeenCalled());
+    expect(command().props.value).toBe('new-command');
+    expect(catalogServer.stdio?.command).toBe('old-command');
+
+    offline = false;
+    await act(async () => { command().props.onBlur?.(); });
+    await waitForHomeGovernance(() => expect(catalogServer.stdio?.command).toBe('new-command'));
+  });
+
   it('excludes Agents without MCP delivery from the saved server availability sentence', async () => {
     const scope = getStorage().getState().settingsScope!;
     const machine = createMachineFixture({ id: 'mcp-machine', activeAt: Date.now(),

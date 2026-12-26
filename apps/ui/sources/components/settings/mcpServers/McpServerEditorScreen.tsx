@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/ui/layout/PageHeader';
 import { ItemGroup } from '@/components/ui/lists/ItemGroup';
 import { ItemList } from '@/components/ui/lists/ItemList';
 import { Modal } from '@/modal';
+import { createDeferredOnce, type DeferredOnce } from '@/modal/async/createDeferredOnce';
 import { useSavedSecretCatalog, useSavedSecretNames } from '@/components/secrets/useSavedSecretCatalog';
 import { t } from '@/text';
 import { promptUnsavedChangesAlert } from '@/utils/ui/promptUnsavedChangesAlert';
@@ -252,19 +253,30 @@ const McpServerSavedEditorScreen = React.memo(function McpServerSavedEditorScree
         }
     }, [configurationConflict, detectCatalogConflict, mutateMcpCatalog, writableMcpSettings]);
 
-    // A saved server's Configuration saves on blur (T5): a committed value asks for a save, which runs
-    // once the draft holding that value has rendered. Invalid drafts stay with their inline error.
-    const [configurationCommits, setConfigurationCommits] = React.useState(0);
+    const [configurationCommit, setConfigurationCommit] = React.useState<DeferredOnce<boolean> | null>(null);
+    const queuedConfigurationCommit = React.useRef<DeferredOnce<boolean> | null>(null);
     const [configurationSaveState, setConfigurationSaveState] = React.useState<McpConfigurationSaveState>('idle');
-    const requestConfigurationCommit = React.useCallback(() => setConfigurationCommits((count) => count + 1), []);
+    const requestConfigurationCommit = React.useCallback((): Promise<boolean> => {
+        if (queuedConfigurationCommit.current) return queuedConfigurationCommit.current.promise;
+        const commit = createDeferredOnce<boolean>();
+        queuedConfigurationCommit.current = commit;
+        setConfigurationCommit(commit);
+        return commit.promise;
+    }, []);
     React.useEffect(() => {
-        if (configurationCommits === 0 || !serverId || !dirtyFields.current.server || saveDisabled) return;
+        // Wait for this render's catalog rebase before saving, and settle the field's attempt from the save result.
+        if (!configurationCommit || queuedConfigurationCommit.current !== configurationCommit) return;
+        queuedConfigurationCommit.current = null;
+        if (!serverId || !dirtyFields.current.server || saveDisabled) {
+            configurationCommit.resolve(false);
+            return;
+        }
         setConfigurationSaveState('saving');
-        // A refused save says why in its alert and keeps the edit; the line only confirms a save.
-        void commitDraft().then((saved) => setConfigurationSaveState(saved ? 'saved' : 'idle'));
-        // Only a new commit request saves; draft changes alone wait for the next blur.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [configurationCommits]);
+        void commitDraft().then((saved) => {
+            setConfigurationSaveState(saved ? 'saved' : 'idle');
+            configurationCommit.resolve(saved);
+        });
+    }, [commitDraft, configurationCommit, saveDisabled, serverId]);
 
     const discardDraft = React.useCallback(() => {
         const next = existingServer ?? liveDraftRef.current.server;
