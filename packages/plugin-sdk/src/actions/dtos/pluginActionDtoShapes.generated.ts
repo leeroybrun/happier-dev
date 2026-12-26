@@ -7146,6 +7146,9 @@ export type ActionDtoShape_1d1b757160b0f8a2 = [
 export type ActionDtoShape_1d21a46f1b6ecd3b = [
     undefined | ActionDtoShape_94f935754ce42a7b
 ][0];
+export type ActionDtoShape_1d33b532d75d49bf = [
+    undefined | ActionDtoShape_479dcb75aed67630
+][0];
 export type ActionDtoShape_1d3e0eec9d38bb88 = [
     undefined | ActionDtoShape_0e04af767768c4da
 ][0];
@@ -13952,9 +13955,6 @@ export type ActionDtoShape_38601edd1c78d7b5 = [
         area?: 'both' | 'included' | 'pending';
     }
 ][0];
-export type ActionDtoShape_3862bf38bb7dc15d = [
-    undefined | ActionDtoShape_8f97013f9b27cbe1
-][0];
 export type ActionDtoShape_3869c8ec7ee53b66 = [
     {
         [x: string]: unknown;
@@ -17351,6 +17351,18 @@ export type ActionDtoShape_479985a2964da13c = [
     {
         occurrencePath: ActionDtoShape_0269b4fb99fe078f;
         output: unknown;
+    }
+][0];
+export type ActionDtoShape_479dcb75aed67630 = [
+    {
+        bodyVersions: Record<string, number>;
+        holder?: ActionDtoShape_ffabd1ed88a50111;
+        accounts?: ActionDtoShape_8ef93c48680c111d;
+        ownAgents?: ActionDtoShape_9848adf33d836ced;
+        rolesDigest?: string | undefined;
+        failingSteps?: ActionDtoShape_0f497c89b32a2a49;
+        providerConnections?: ActionDtoShape_01dea024cb03fea3;
+        actionChoices?: ActionDtoShape_759aad9a647d0b18;
     }
 ][0];
 export type ActionDtoShape_479df3122edc6ef3 = [
@@ -34507,17 +34519,6 @@ export type ActionDtoShape_8f90afd3acffa55b = [
     {
         kind: 'unavailable';
         reason: 'causal_set_requires_batch_review' | 'execution_not_admitted' | 'invocation_not_recoverable' | 'recovery_not_prepared' | 'run_not_interrupted' | 'stop_pending' | 'workspace_unavailable';
-    }
-][0];
-export type ActionDtoShape_8f97013f9b27cbe1 = [
-    {
-        bodyVersions: Record<string, number>;
-        holder?: ActionDtoShape_ffabd1ed88a50111;
-        accounts?: ActionDtoShape_8ef93c48680c111d;
-        ownAgents?: ActionDtoShape_9848adf33d836ced;
-        failingSteps?: ActionDtoShape_0f497c89b32a2a49;
-        providerConnections?: ActionDtoShape_01dea024cb03fea3;
-        actionChoices?: ActionDtoShape_759aad9a647d0b18;
     }
 ][0];
 export type ActionDtoShape_8f9c216e3f034df9 = [
