@@ -108,7 +108,7 @@ export async function flattenAnnotatedImage(source: ImageAnnotationSource, docum
       const geometry = getMarkGeometry(mark, source.scale, numbers[mark.id], (text, fontSize) => {
         context.font = markTextFont(fontSize);
         return context.measureText(text).width;
-      });
+      }, source.height);
       for (const path of geometry.paths) {
         context.save();
         context.globalAlpha = path.opacity ?? 1;

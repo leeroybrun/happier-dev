@@ -83,7 +83,7 @@ const VectorPicture = React.memo(function VectorPicture(props: Readonly<{
 }>) {
   const { mark, source, stepNumber } = props;
   const picture = React.useMemo(() => createPicture(canvas => {
-    drawMarkGeometry(canvas, getMarkGeometry(mark, source.scale, stepNumber, measureMarkText));
+    drawMarkGeometry(canvas, getMarkGeometry(mark, source.scale, stepNumber, measureMarkText, source.height));
   }, source), [mark, source, stepNumber]);
   React.useEffect(() => () => { picture.dispose?.(); }, [picture]);
   return <Group transform={props.movingTransform}><Picture picture={picture} /></Group>;

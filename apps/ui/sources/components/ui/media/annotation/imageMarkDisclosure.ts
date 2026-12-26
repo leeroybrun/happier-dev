@@ -17,8 +17,8 @@ export function clipImageRect(rect: ImageRectV1, image: Readonly<{ width: number
 type WordedMark = Extract<ImageMarkV1, { kind: 'text' | 'step' | 'element' }>;
 
 /** Every pixel a mark is drawn on, its name tag included. */
-function drawnRects(mark: ImageMarkV1, scale: number): ImageRectV1[] {
-    const { bounds, labelBounds, paths } = getMarkGeometry(mark, scale, 1, measureMarkText);
+function drawnRects(mark: ImageMarkV1, image: ImageMarksDocumentV1['image']): ImageRectV1[] {
+    const { bounds, labelBounds, paths } = getMarkGeometry(mark, image.scale, 1, measureMarkText, image.height);
     const stroke = Math.max(0, ...paths.map(path => path.strokeWidth ?? 0)) / 2;
     return [{ x: bounds.x - stroke, y: bounds.y - stroke, width: bounds.width + 2 * stroke, height: bounds.height + 2 * stroke },
         ...(labelBounds ? [labelBounds] : [])];
@@ -28,7 +28,7 @@ function drawnRects(mark: ImageMarkV1, scale: number): ImageRectV1[] {
 export function focusMarkedImage(document: ImageMarksDocumentV1): ImageMarksDocumentV1 {
     if (document.crop || !document.marks.length) return document;
     const { image } = document;
-    const points = document.marks.flatMap(mark => drawnRects(mark, image.scale).flatMap(rect => [
+    const points = document.marks.flatMap(mark => drawnRects(mark, image).flatMap(rect => [
         { x: rect.x, y: rect.y },
         { x: rect.x + rect.width, y: rect.y + rect.height },
     ]));
@@ -47,7 +47,7 @@ export function omitCoveredWords(document: ImageMarksDocumentV1, kinds: readonly
     const covers = document.marks.flatMap(mark => mark.kind === 'blur' ? [clipImageRect(mark.rect, document.image)] : [])
         .filter(rect => rect.width > 0 && rect.height > 0);
     if (!covers.length) return document;
-    const covered = (mark: ImageMarkV1) => drawnRects(mark, document.image.scale).some(rect => covers.some(cover =>
+    const covered = (mark: ImageMarkV1) => drawnRects(mark, document.image).some(rect => covers.some(cover =>
         rect.x <= cover.x + cover.width && rect.x + rect.width >= cover.x
         && rect.y <= cover.y + cover.height && rect.y + rect.height >= cover.y));
     return { ...document, marks: document.marks.filter(mark => !kinds.some(kind => kind === mark.kind) || !covered(mark)) };

@@ -108,7 +108,7 @@ export async function flattenAnnotatedImage(source: ImageAnnotationSource, docum
     canvas.translate(-crop.x, -crop.y);
     const numbers = stepNumbers(document);
     for (const mark of document.marks) {
-      if (mark.kind !== 'blur') drawMarkGeometry(canvas, getMarkGeometry(mark, source.scale, numbers[mark.id], measureMarkText));
+      if (mark.kind !== 'blur') drawMarkGeometry(canvas, getMarkGeometry(mark, source.scale, numbers[mark.id], measureMarkText, source.height));
     }
     if (options?.opaqueRedaction) {
       drawPaint = Skia.Paint();

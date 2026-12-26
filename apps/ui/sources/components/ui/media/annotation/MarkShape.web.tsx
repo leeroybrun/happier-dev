@@ -10,6 +10,7 @@ export const MarkShape = React.memo(function MarkShape(
   props: Readonly<{
     mark: ImageMarkV1;
     scale: number;
+    imageHeight: number;
     stepNumber: number;
     selectable: boolean;
   }>,
@@ -19,6 +20,7 @@ export const MarkShape = React.memo(function MarkShape(
     props.scale,
     props.stepNumber,
     measureMarkText,
+    props.imageHeight,
   );
   return (
     <g
@@ -67,7 +69,7 @@ export function ImageMarksSvg(props: Readonly<{ document: ImageMarksDocumentV1; 
     <svg data-testid={props.testID} aria-hidden viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none"
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible', pointerEvents: 'none' }}>
       {props.document.marks.map(mark => mark.kind === 'blur' ? null
-        : <MarkShape key={mark.id} mark={mark} scale={scale} stepNumber={numbers[mark.id] ?? 1} selectable={false} />)}
+        : <MarkShape key={mark.id} mark={mark} scale={scale} imageHeight={height} stepNumber={numbers[mark.id] ?? 1} selectable={false} />)}
     </svg>
   );
 }

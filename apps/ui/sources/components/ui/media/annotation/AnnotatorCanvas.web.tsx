@@ -17,6 +17,7 @@ import { t } from '@/text';
 import type { AnnotatorTool, ImageAnnotationSource, ImageAnnotator, PickedElement } from './annotatorStore';
 import { annotationAnnouncementText } from './annotationAnnouncement';
 import { AnnotatorMarkMenu } from './AnnotatorMarkMenu';
+import { MarkShape } from './MarkShape.web';
 import { resolveToolCursor } from './annotatorCursors';
 import { rasterizeBlurPreview } from './flattenImage';
 import { constrainPoint, dragHandle, framedSelectionHandles, resizeRect, SELECTION_HALO, selectionFrame, translateMark, type MarkHandle } from './markEditing';
@@ -597,7 +598,7 @@ export function AnnotatorCanvas(props: import('./types').AnnotatorCanvasProps) {
     for (const mark of before) {
       const after = next.get(mark.id);
       if (!after) {
-        const ghost = markGhost(mark, scale, numbersBefore[mark.id] ?? 1);
+        const ghost = markGhost(mark, scale, numbersBefore[mark.id] ?? 1, height);
         ghosts.appendChild(ghost);
         ghost.animate({ opacity: [1, 0] }, timing).onfinish = () => ghost.remove();
       } else if (after !== mark) {
@@ -614,7 +615,7 @@ export function AnnotatorCanvas(props: import('./types').AnnotatorCanvasProps) {
       if (!known.has(mark.id))
         svg.querySelector(`[data-mark-id="${mark.id}"]`)?.animate({ opacity: [0, 1] }, timing);
     }
-  }, [annotator, marks, numbers, reducedMotion, scale]);
+  }, [annotator, height, marks, numbers, reducedMotion, scale]);
 
   // The cursor is the tool: a ring the stroke's size, a bar the highlighter's height (MIS §3.1). It is
   // measured against the picture on screen, once per change of tool or style rather than per move.
@@ -757,6 +758,7 @@ export function AnnotatorCanvas(props: import('./types').AnnotatorCanvasProps) {
               key={mark.id}
               mark={mark}
               scale={scale}
+              imageHeight={height}
               stepNumber={numbers[mark.id] ?? 1}
               selectable={tool === 'select'}
             />
@@ -766,7 +768,7 @@ export function AnnotatorCanvas(props: import('./types').AnnotatorCanvasProps) {
           {guidance.marks.map(mark => mark.kind === 'blur'
             ? <BlurPreview key={mark.id} mark={mark} source={annotator.source} wash={theme.colors.surface.base}
                 outline={theme.colors.border.focus} scale={scale} fadeMs={0} />
-            : <MarkShape key={mark.id} mark={mark} scale={scale} stepNumber={guidanceNumbers?.[mark.id] ?? 1} selectable={false} />)}
+            : <MarkShape key={mark.id} mark={mark} scale={scale} imageHeight={height} stepNumber={guidanceNumbers?.[mark.id] ?? 1} selectable={false} />)}
         </g> : null}
         {selected && !editing ? (
           <SelectionOutline
@@ -1004,9 +1006,9 @@ function paintDraft(
 }
 
 /** A mark that has just left, drawn once more so it can fade out on its own. */
-function markGhost(mark: ImageMarkV1, scale: number, stepNumber = 1): SVGGElement {
+function markGhost(mark: ImageMarkV1, scale: number, stepNumber = 1, imageHeight?: number): SVGGElement {
   const ghost = document.createElementNS(SVG_NS, 'g');
-  const geometry = getMarkGeometry(mark, scale, stepNumber, measureMarkText);
+  const geometry = getMarkGeometry(mark, scale, stepNumber, measureMarkText, imageHeight);
   for (const path of geometry.paths) ghost.appendChild(pathElement(path));
   for (const text of geometry.texts) ghost.appendChild(textElement(text));
   return ghost;
@@ -1040,57 +1042,6 @@ function pathElement(
   }
   return element;
 }
-
-/** One committed mark. Memoised on the mark object, so a commit repaints only the mark it changed (S2). */
-const MarkShape = React.memo(function MarkShape(
-  props: Readonly<{
-    mark: ImageMarkV1;
-    scale: number;
-    stepNumber: number;
-    selectable: boolean;
-  }>,
-) {
-  const geometry = getMarkGeometry(
-    props.mark,
-    props.scale,
-    props.stepNumber,
-    measureMarkText,
-  );
-  return (
-    <g
-      data-mark-id={props.mark.id}
-      data-step={props.mark.kind === 'step' || props.mark.kind === 'element' ? true : undefined}
-      style={{ cursor: props.selectable && props.mark.kind !== 'element' ? 'move' : undefined }}
-    >
-      {geometry.paths.map((path, index) => (
-        <path
-          key={index}
-          d={path.d}
-          fill={path.fill ?? 'none'}
-          stroke={path.stroke}
-          strokeWidth={path.strokeWidth}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          opacity={path.opacity}
-          style={path.blendMode ? { mixBlendMode: path.blendMode } : undefined}
-        />
-      ))}
-      {geometry.texts.map((text, index) => (
-        <text
-          key={index}
-          x={text.x}
-          y={text.y}
-          fill={text.color}
-          fontSize={text.fontSize}
-          fontFamily={markTextFontFamily()}
-          textAnchor={text.align === 'center' ? 'middle' : 'start'}
-        >
-          {text.text}
-        </text>
-      ))}
-    </g>
-  );
-});
 
 /**
  * A blur shows its burned pixels: the flatten owner rasterizes the rect once per committed change, and

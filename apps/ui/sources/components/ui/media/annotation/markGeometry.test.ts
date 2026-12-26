@@ -3,17 +3,23 @@ import type { ImageMarkV1 } from '@happier-dev/protocol';
 import { cropOverlayPaths, getMarkGeometry, hitTestMarks, freehandPath, appendFreehandSegment, resolveCropView } from './markGeometry';
 
 describe('shared mark geometry', () => {
-  it('names an element in a filled tag over its box, and inside it when the box touches the top', () => {
+  it('places the element tag above the box, then below it, and inside only when neither side fits', () => {
     const element: ImageMarkV1 = { id: 'e', kind: 'element', rect: { x: 40, y: 200, width: 300, height: 60 }, label: 'TotalRow', color: 'red' };
     const measure = (text: string, fontSize: number) => text.length * fontSize / 2;
-    const { paths, texts, bounds } = getMarkGeometry(element, 2, 1, measure);
+    const { paths, texts, bounds } = getMarkGeometry(element, 2, 1, measure, 600);
     expect(texts.map((text) => text.text)).toEqual(['TotalRow']);
     expect(paths).toHaveLength(2);
     expect(paths[1]).toMatchObject({ fill: '#FF3B30' });
     expect(texts[0]!.y).toBeLessThan(200);
     expect(bounds).toEqual(element.rect);
-    const atTop = getMarkGeometry({ ...element, rect: { ...element.rect, y: 0 } }, 2, 1, measure);
-    expect(atTop.texts[0]!.y).toBeGreaterThan(0);
+    const heading = { ...element, label: 'About David', rect: { ...element.rect, y: 8 } };
+    const bottom = heading.rect.y + heading.rect.height;
+    const below = getMarkGeometry(heading, 2, 1, measure, 600).labelBounds!;
+    expect(below.y).toBeGreaterThanOrEqual(bottom);
+    expect(below.y + below.height).toBeLessThanOrEqual(600);
+    const inside = getMarkGeometry(heading, 2, 1, measure, bottom + 8).labelBounds!;
+    expect(inside.y).toBeGreaterThanOrEqual(heading.rect.y);
+    expect(inside.y + inside.height).toBeLessThanOrEqual(bottom);
   });
   it('hits the head of a thick reversed arrow and keeps its visible head inside selection bounds', () => {
     const arrow: ImageMarkV1 = { id: 'arrow', kind: 'arrow', from: { x: 100, y: 50 }, to: { x: 20, y: 50 }, size: 'l', color: 'red' };

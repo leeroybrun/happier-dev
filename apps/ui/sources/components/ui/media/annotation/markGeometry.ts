@@ -85,7 +85,7 @@ function arrowGeometry(mark: Extract<ImageMarkV1, { kind: 'arrow' }>, scale: num
   return { base, left, right, length, head };
 }
 
-export function getMarkGeometry(mark: ImageMarkV1, scale = 1, stepNumber = 1, measureText?: MeasureMarkText): MarkGeometry {
+export function getMarkGeometry(mark: ImageMarkV1, scale = 1, stepNumber = 1, measureText?: MeasureMarkText, imageHeight?: number): MarkGeometry {
   const color = 'color' in mark ? MARK_COLORS[mark.color] : undefined;
   const strokeWidth = ('size' in mark ? MARK_STROKE[mark.size] : MARK_STROKE.m) * scale;
   const paths: MarkPath[] = [];
@@ -107,13 +107,16 @@ export function getMarkGeometry(mark: ImageMarkV1, scale = 1, stepNumber = 1, me
       bounds = mark.rect;
       if (mark.kind === 'rectangle') paths.push({ d: rectanglePath(mark.rect), stroke: color, strokeWidth });
       if (mark.kind === 'element') {
-        // The tag is a name, burned in with the box: it stands on the box, or inside it at the top of the picture.
+        // Keep the tag outside the element whenever the picture has room.
         const edge = ANNOTATOR_GEOMETRY.elementStroke * scale;
         const fontSize = ANNOTATOR_GEOMETRY.elementTagText * scale;
         const paddingX = ANNOTATOR_GEOMETRY.elementTagPaddingX * scale, paddingY = ANNOTATOR_GEOMETRY.elementTagPaddingY * scale;
         const tag = { width: (measureText?.(mark.label, fontSize) ?? mark.label.length * fontSize * 0.55) + paddingX * 2, height: fontSize * 1.25 + paddingY * 2 };
         const above = mark.rect.y - tag.height - edge;
-        const y = above >= 0 ? above : mark.rect.y + edge;
+        const below = mark.rect.y + mark.rect.height + edge;
+        const y = above >= 0 ? above
+          : imageHeight !== undefined && below + tag.height <= imageHeight ? below
+          : mark.rect.y + edge;
         paths.push({ d: rectanglePath(mark.rect), stroke: color, strokeWidth: edge });
         labelBounds = { x: mark.rect.x, y, ...tag };
         paths.push({ d: roundedRectanglePath(labelBounds, fontSize * MARK_LABEL_RADIUS), fill: color });
