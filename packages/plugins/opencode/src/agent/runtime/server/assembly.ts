@@ -64,6 +64,7 @@ export type OpenCodeServerRuntimeAssembly<Runtime = AgentSessionRuntime | AgentE
 
 type ResolvedOpenCodeServer = Readonly<{
   managedService: ManagedServiceHandle;
+  startManagedProcess?: () => Promise<ManagedServiceHandle>;
   /**
    * The generation of the executable Happier spawned for this session, or
    * `null` for a server it only attached to. Readiness and request routing both
@@ -173,18 +174,21 @@ async function resolveOpenCodeServer(params: Readonly<{
     configParts: params.configParts,
     policyConfigParts: params.policyConfigParts,
   });
-  const managedService = await params.ctx.managedServices.supervise(
-    spec,
-    { signal: params.signal ?? params.ctx.abort.signal,
-      ...(params.ctx.nativeLaunch ? { nativeLaunch: params.ctx.nativeLaunch } : {}) },
-  );
-  return await waitForHealthyManagedService({
-    ctx: params.ctx,
-    managedService,
-    signal: params.signal,
-    failureLabel: 'managed server after startup failure',
-    managedServerDialect: managedServerResolution.dialect,
-  });
+  const startManagedProcess = async () => {
+    const managedService = await params.ctx.managedServices.supervise(
+      spec,
+      { signal: params.signal ?? params.ctx.abort.signal,
+        ...(params.ctx.nativeLaunch ? { nativeLaunch: params.ctx.nativeLaunch } : {}) },
+    );
+    return (await waitForHealthyManagedService({
+      ctx: params.ctx,
+      managedService,
+      signal: params.signal,
+      failureLabel: 'managed server after startup failure',
+      managedServerDialect: managedServerResolution.dialect,
+    })).managedService;
+  };
+  return { managedService: await startManagedProcess(), startManagedProcess, managedServerDialect: managedServerResolution.dialect };
 }
 
 type OpenCodeServerRuntimeAssemblyCommon = Readonly<{
@@ -278,9 +282,10 @@ export async function createOpenCodeServerRuntimeAssembly(
       requestedDialect,
       requestAuthRequested,
     });
-    managedService = server.managedService;
+    let activeService = server.managedService;
+    managedService = activeService;
     const transport = createOpenCodeServerTransport({
-      managedService: server.managedService,
+      managedService: { request: request => activeService.request(request) },
       signal: params.signal ?? params.ctx.abort.signal,
     });
     // One dialect decision per server, taken after the managed service is
@@ -342,13 +347,15 @@ export async function createOpenCodeServerRuntimeAssembly(
     const mcpProjection = buildOpenCodeSessionMcpProjection(
       params.executionRunId ?? params.happierSessionId, mcpServers, params.mcpService?.resolveToolNaming, toolAliasPrefix,
     );
-    const mcpRegistration = scheduleOpenCodeMcpServerRegistration({
+    const registerMcp = () => scheduleOpenCodeMcpServerRegistration({
       ctx: params.ctx,
       client,
       directory: params.directory,
       mcpProjection,
       configuration: noTools ? configuration : undefined,
     });
+    let mcpRegistration = registerMcp();
+    const startManagedProcess = server.startManagedProcess;
     const operations = createOpenCodeServerRuntime({
       ctx: params.ctx,
       directory: params.directory,
@@ -364,14 +371,31 @@ export async function createOpenCodeServerRuntimeAssembly(
       ...(params.executionRunId !== undefined ? {}
         : { startupInstructions: params.request.kind === 'fork' ? null : params.request.startupInstructions?.instructions ?? null }),
       ...(typeof providerConfigPart?.model === 'string' ? { providerModelId: providerConfigPart.model } : {}),
-      readManagedServiceSnapshot: () => server.managedService.snapshot(),
+      readManagedServiceSnapshot: () => activeService.snapshot(),
+      ...(startManagedProcess ? {
+        stopManagedProcess: () => activeService.stop(),
+        restartManagedProcess: async () => {
+          const replacement = await startManagedProcess();
+          if (disposed) {
+            await disposeBestEffort(params.ctx, 'managed service', replacement);
+            return null;
+          }
+          const previousObservation = managedServiceObservation;
+          activeService = managedService = replacement;
+          managedServiceObservation = observeService();
+          mcpRegistration = registerMcp();
+          await disposeBestEffort(params.ctx, 'managed service observation', previousObservation);
+          return { mcpRegistration };
+        },
+      } : {}),
       mcpRegistration,
       mcpProjection,
       mcpToolPolicy: params.request.mcpToolPolicy,
     });
-    managedServiceObservation = server.managedService.observe(snapshot => {
+    const observeService = () => activeService.observe(snapshot => {
       void operations.observeManagedServiceSnapshot({ snapshot });
     });
+    managedServiceObservation = observeService();
     await operations.openSession(params.executionRunId === undefined
       ? params.request.kind === 'create'
         ? { kind: 'create' }

@@ -240,6 +240,12 @@ export type OpenCodeServerRequestOperation =
   | 'command_catalog'
   | 'skill_catalog';
 
+export class OpenCodeServerAbortTimeoutError extends Error {
+  constructor(cause: unknown) {
+    super('OpenCode did not answer the Stop request before its HTTP deadline.', { cause });
+  }
+}
+
 export class OpenCodeServerHttpError extends Error {
   readonly code: 'opencode_server_auth_failed' | 'opencode_server_request_failed';
   readonly operation: OpenCodeServerRequestOperation;
@@ -1317,15 +1323,22 @@ export function createOpenCodeServerClient(input: Readonly<{
       });
     },
     async sessionAbort(input) {
-      await requestJson({
-        fetch: params.fetch,
-        method: 'POST',
-        path: isV2
-          ? `/api/session/${encodeURIComponent(input.sessionId)}/interrupt`
-          : `/session/${encodeURIComponent(input.sessionId)}/abort`,
-        ...(isV2 ? {} : { query: directoryQuery(input.directory) }),
-        expectJson: false,
-      });
+      const deadline = AbortSignal.timeout(httpTimeoutMs);
+      try {
+        await requestJson({
+          fetch: params.fetch,
+          method: 'POST',
+          path: isV2
+            ? `/api/session/${encodeURIComponent(input.sessionId)}/interrupt`
+            : `/session/${encodeURIComponent(input.sessionId)}/abort`,
+          ...(isV2 ? {} : { query: directoryQuery(input.directory) }),
+          signal: deadline,
+          expectJson: false,
+        });
+      } catch (error) {
+        if (deadline.aborted) throw new OpenCodeServerAbortTimeoutError(error);
+        throw error;
+      }
     },
     async sessionSummarize(input) {
       if (isV2) {

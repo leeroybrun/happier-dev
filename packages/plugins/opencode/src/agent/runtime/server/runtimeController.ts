@@ -10,7 +10,7 @@ import { buildOpenCodeModelCatalogFromProviders } from '../../preflight/models.j
 import { buildOpenCodeModesFromAgents } from '../../preflight/modes.js';
 import type { OpenCodeModelCatalogSnapshot, OpenCodeModeCatalogSnapshot, OpenCodePromptSendMeta } from './operations.js';
 import { publishOpenCodeNativeTodosWorkState } from '../workState.js';
-import type { ManagedServiceSnapshot } from '@happier-dev/plugin-sdk/managed-services';
+import type { ManagedServiceHandle, ManagedServiceSnapshot } from '@happier-dev/plugin-sdk/managed-services';
 import type { OpenCodeRuntimeTurnOperations } from './operations.js';
 import { readOpenCodeTurnCheckpoint } from './turnCheckpoint.js';
 import {
@@ -23,7 +23,7 @@ import {
   projectOpenCodeRuntimeScope,
 } from './openCodeRuntimeEvents.js';
 import type { OpenCodeServerClient, OpenCodeServerPermissionReply } from './openCodeServerClient.js';
-import { OpenCodeServerHttpError, OpenCodeServerUnsupportedOperationError } from './openCodeServerClient.js';
+import { OpenCodeServerAbortTimeoutError, OpenCodeServerHttpError, OpenCodeServerUnsupportedOperationError } from './openCodeServerClient.js';
 import { OpenCodeSkillIdentityError, openCodeV2SelectionEvents, readOpenCodeV2ModelRef } from './openCodeV2Wire.js';
 import { openCodeThinkingOptionId } from '../../config/thinking.js';
 import type { OpenCodeMcpRegistrationResult, OpenCodeSessionMcpProjection } from './mcpRegistration.js';
@@ -182,10 +182,13 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
   /** Happier's own instructions for a Session, or null when it has none. A Run leaves them out. */
   startupInstructions?: string | null;
   readManagedServiceSnapshot?: () => ManagedServiceSnapshot | null | undefined;
+  stopManagedProcess?: ManagedServiceHandle['stop'];
+  restartManagedProcess?: () => Promise<{ mcpRegistration: Promise<OpenCodeMcpRegistrationResult> } | null>;
   mcpRegistration: Promise<OpenCodeMcpRegistrationResult>;
   mcpProjection: OpenCodeSessionMcpProjection;
 }>): OpenCodeRuntimeTurnOperations & Pick<OpenCodeManagedServerTurnInterruptionSupervisor, 'observeManagedServiceSnapshot'> {
   const client = params.client;
+  let mcpRegistration = params.mcpRegistration;
   const sessionPermissions = buildOpenCodeSessionScopedPermissionRuleset(params.permissionMode, params.mcpProjection, params.mcpToolPolicy, params.toolPolicy);
   const state = createOpenCodeServerRuntimeState();
   const foregroundToolTracker = createOpenCodeForegroundToolTracker();
@@ -264,6 +267,16 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
   const resetServerConnectedReadiness = (): void => {
     serverConnected = false;
     wakeServerConnectedWaiters();
+  };
+
+  const retireProviderEventSubscription = (): void => {
+    state.subscriptionAbort?.abort();
+    state.subscriptionAbort = null;
+    if (state.subscriptionReconnectTimer) {
+      clearTimeout(state.subscriptionReconnectTimer);
+      state.subscriptionReconnectTimer = null;
+    }
+    resetServerConnectedReadiness();
   };
 
   const markServerConnected = (): void => {
@@ -2993,8 +3006,16 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       const providerSessionId = state.providerSessionId;
       const turnId = state.activeTurnId;
       if (!providerSessionId || !turnId) throw new Error('OpenCode session failed to initialize');
-      const nativeCommand = await resolveNativeCommand(prompt);
       const steering = meta?.delivery === 'steer';
+      if (!steering && params.restartManagedProcess && params.readManagedServiceSnapshot?.()?.state === 'stopped') {
+        const replacement = await params.restartManagedProcess();
+        if (replacement && ownsActiveHostTurn(turnId)) {
+          mcpRegistration = replacement.mcpRegistration;
+          managedServerTurnInterruptionSupervisor.captureTurnStartSnapshot();
+          await this.openSession({ kind: 'resume', providerSessionId });
+        }
+      }
+      const nativeCommand = await resolveNativeCommand(prompt);
       let nativeInputDispatched = false;
 
       const assertPromptTurnStillOwnsDispatch = (): void => {
@@ -3083,15 +3104,15 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       let retireAcceptance: ((event: OpenCodeRuntimeEvent) => void) | null = null;
       let failedTurnProviderUserMessageId: string | null = null;
       try {
-        const mcpRegistration = await params.mcpRegistration;
+        const registration = await mcpRegistration;
         assertPromptTurnStillOwnsDispatch();
         // Only a *refused* registration fails admission closed. A server with
         // no dynamic MCP route at all (`unsupported`) costs this session
         // Happier's MCP-backed tools, which the registration owner already
         // reported on a default-on signal, and is not a reason to block
         // ordinary prompting.
-        if (mcpRegistration.requiredHappier.status === 'failed') {
-          throw new OpenCodeMcpRegistrationError(mcpRegistration.requiredHappier.error);
+        if (registration.requiredHappier.status === 'failed') {
+          throw new OpenCodeMcpRegistrationError(registration.requiredHappier.error);
         }
         if (!steering) {
           state.currentTurnProviderUserMessageIds.clear();
@@ -3393,7 +3414,20 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       pendingCancellation = cancellation;
       try {
         if (state.providerSessionId) {
-          await client.sessionAbort({ sessionId: state.providerSessionId });
+          try {
+            await client.sessionAbort({ sessionId: state.providerSessionId });
+          } catch (error) {
+            if (!(error instanceof OpenCodeServerAbortTimeoutError) || !params.stopManagedProcess) throw error;
+            if (!ownsActiveHostTurn(turnId)) {
+              completion.resolve();
+              return;
+            }
+            // Stop the owned generation. Its sockets will close before the stop command completes.
+            turnCompletionReadAbort?.abort();
+            retireProviderEventSubscription();
+            const result = await params.stopManagedProcess();
+            if (result.status !== 'stopped') throw error;
+          }
         }
         await settleCancelledTurn(turnId);
         completion.resolve();
@@ -3547,12 +3581,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       activeHostCompaction = null;
       paidUsageFingerprints.clear();
       state.disposed = true;
-      state.subscriptionAbort?.abort('disposed');
-      state.subscriptionAbort = null;
-      if (state.subscriptionReconnectTimer) {
-        clearTimeout(state.subscriptionReconnectTimer);
-        state.subscriptionReconnectTimer = null;
-      }
+      retireProviderEventSubscription();
       state.providerSessionId = null;
       state.activeTurnId = null;
       state.turnInFlight = false;
@@ -3577,7 +3606,6 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       observedAutomaticCompactionMessageIds.clear();
       happierAuthoredProviderUserMessageIds.clearMemory();
       foregroundToolTracker.reset();
-      resetServerConnectedReadiness();
     },
   };
   const observeManagedServiceSnapshot: OpenCodeManagedServerTurnInterruptionSupervisor['observeManagedServiceSnapshot'] = (input) => {

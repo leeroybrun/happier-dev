@@ -30,6 +30,7 @@ export type OpenCodeVendor = SimulatedVendor & {
   readHistory: AgentExternalSessionsManagedEndpointRead;
   dropNextPromptResponse(): void;
   failNextPromptWithServerError(): void;
+  freeze(): { stopRequested: Promise<void>; release(): void };
   /** The model provider refuses the key; OpenCode answers the message before its event stream tells of the end. */
   refuseKey(): void;
   /** The model provider turns every request down as wrong, for example for a model it doesn't have. */
@@ -68,6 +69,7 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
   let heldEvents: (() => void)[] | null = null;
   let recordedApproval: Promise<string> | undefined;
   let recordedStop: (() => void) | undefined;
+  let frozen: { server: Server; onStopRequested(): void } | undefined;
   const nextId = (kind: string) => `${kind}_${String(++ids).padStart(6, '0')}`;
   const readTurn = () => { if (!turn) throw new Error('OpenCode has no running turn'); return turn; };
 
@@ -194,6 +196,7 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
   const supervise = async (): Promise<ManagedServiceHandle> => {
     const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
     let alive = true;
+    let explicitlyStopped = false;
     running += 1;
     let reject: (reason: Error) => void;
     const stopped = new Promise<never>((_, fail) => { reject = fail; });
@@ -215,6 +218,21 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
       const path = pathAndQuery.split('?')[0]!;
       const read = <T>() => JSON.parse(new TextDecoder().decode(body)) as T;
       const [, area, id, action] = path.split('/');
+      if (frozen?.server === server) {
+        if (area === 'session' && action === 'abort') frozen.onStopRequested();
+        if (!signal) return await stopped;
+        signal.throwIfAborted();
+        let onAbort: () => void;
+        const aborted = new Promise<never>((_, reject) => {
+          onAbort = () => reject(signal.reason);
+          signal.addEventListener('abort', onAbort, { once: true });
+        });
+        try {
+          return await Promise.race([stopped, aborted]);
+        } finally {
+          signal.removeEventListener('abort', onAbort!);
+        }
+      }
       if (path === '/event') {
         return { ...answer(null), headers: { 'content-type': 'text/event-stream' }, body: new ReadableStream<Uint8Array>({ start(stream) {
           streams.add(stream);
@@ -257,7 +275,8 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
       if (path === '/global/config') return answer({});
       return answer([]);
     };
-    return managedServiceHandle({ baseUrl: 'http://127.0.0.1:4096', state: () => alive ? 'healthy' : 'failed', onDispose: () => server.stop(), request });
+    const handle = managedServiceHandle({ baseUrl: 'http://127.0.0.1:4096', state: () => alive ? 'healthy' : explicitlyStopped ? 'stopped' : 'failed', onDispose: () => server.stop(), request });
+    return { ...handle, async stop() { explicitlyStopped = true; server.stop(); return { status: 'stopped' }; } };
   };
 
   const unreadEvents = createUnreadEventReport('OpenCode');
@@ -273,6 +292,13 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
     agent: { id: 'opencode' }, signal: new AbortController().signal }), services: { exec, logger, settings: unsetAccountSettings, storage, connectedAccounts, managedServices: { supervise } },
     model: `${MODEL.providerID}/${MODEL.modelID}`, effort: 'high', effortOption: 'reasoning_effort', vendor: {
       prompts, steers, get stops() { return stops; }, get running() { return running; },
+      freeze() {
+        const { server } = readTurn();
+        let onStopRequested!: () => void;
+        const stopRequested = new Promise<void>(resolve => { onStopRequested = resolve; });
+        frozen = { server, onStopRequested };
+        return { stopRequested, release: () => server.stop() };
+      },
       say,
       reportUnreadEvents: unreadEvents.report,
       async replay(frames, onStop) {

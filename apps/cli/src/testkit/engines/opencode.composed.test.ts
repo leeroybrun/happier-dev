@@ -52,6 +52,50 @@ async function withPicture(engine: SimulatedEngine, text: string, recordRejectio
 }
 
 describe.each([['Session', openSession], ['background Run', startRun]] as const)('OpenCode as a %s', (surface, start) => {
+  it('stops a silent OpenCode and answers the next message in the same conversation', () => withOpenCodeEngine(async engine => {
+    const { vendor } = engine;
+    const conversation = await start(engine, 'First message');
+    const deadline = new AbortController();
+    let restoreDeadline: (() => void) | undefined;
+    let stop: Promise<void> | undefined;
+    let release: (() => void) | undefined;
+    try {
+      await vi.waitFor(() => expect(vendor.prompts).toHaveLength(1));
+      // Reproduce the O5 follow-up: the existing prompt and every new HTTP request go silent.
+      const frozen = vendor.freeze();
+      release = frozen.release;
+      const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+      const httpDeadline = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => ms === 60_000 ? deadline.signal : nativeTimeout(ms));
+      restoreDeadline = () => httpDeadline.mockRestore();
+      let stopDone = false;
+      stop = conversation.stop().then(() => { stopDone = true; });
+      void stop.catch(() => undefined);
+      await frozen.stopRequested;
+      expect(conversation.working).toBe(true);
+      expect(stopDone).toBe(false);
+      expect(vendor.running).toBe(1);
+      deadline.abort(new DOMException('The operation timed out', 'TimeoutError'));
+      await vi.waitFor(() => expect(stopDone).toBe(true), { timeout: 1_000 });
+      expect(httpDeadline).toHaveBeenCalled();
+      httpDeadline.mockRestore();
+      expect(await conversation.outcome()).toEqual({ ...COMPLETED, status: 'cancelled' });
+      expect(conversation.working).toBe(false);
+      expect(vendor.running).toBe(0);
+      await conversation.send('Second message');
+      await vi.waitFor(() => expect(vendor.prompts).toHaveLength(2));
+      expect(vendor.prompts[1]).toMatchObject({ conversation: vendor.prompts[0]!.conversation, resumed: vendor.prompts[0]!.conversation });
+      await vendor.say('Answer after Stop');
+      await vendor.finishTurn();
+      expect(await conversation.outcome()).toEqual(COMPLETED);
+      expect(conversation.shown()).toContain('Answer after Stop');
+    } finally {
+      restoreDeadline?.();
+      release?.();
+      await stop?.catch(() => undefined);
+      await conversation.dispose();
+    }
+  }));
+
   it('keeps the next message running when the end of the stopped turn is reported late', () => withOpenCodeEngine(async engine => {
     const { vendor } = engine;
     const conversation = await start(engine, 'First message');
@@ -175,6 +219,22 @@ describe.each([['Session', openSession], ['background Run', startRun]] as const)
     }));
   }
 });
+
+it('ends the whole background Run when its OpenCode process is silent', () => withOpenCodeEngine(async engine => {
+  const { vendor } = engine;
+  const run = await startRun(engine, 'First message');
+  let release: (() => void) | undefined;
+  try {
+    await vi.waitFor(() => expect(vendor.prompts).toHaveLength(1));
+    release = vendor.freeze().release;
+    expect(await run.stopRun()).toMatchObject({ ok: true, status: 'cancelled' });
+    await run.waitForRunTerminal();
+    expect(run.working).toBe(false);
+  } finally {
+    release?.();
+    await run.dispose();
+  }
+}));
 
 it.each([
   ['a command', { name: 'Bash', input: { command: 'touch notes.txt' } }, { command: 'touch notes.txt' }],

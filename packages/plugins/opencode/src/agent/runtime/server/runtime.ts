@@ -1,4 +1,4 @@
-import type { ManagedServiceSnapshot } from '@happier-dev/plugin-sdk/managed-services';
+import type { ManagedServiceHandle, ManagedServiceSnapshot } from '@happier-dev/plugin-sdk/managed-services';
 import type { AgentSessionOpenRequest } from '@happier-dev/plugin-sdk/agents/runtime';
 
 import type { OpenCodeToolPolicy } from '../../permissions/policy.js';
@@ -25,6 +25,8 @@ export function createOpenCodeServerRuntime(params: Readonly<{
   pinNativeAgent?: boolean;
   startupInstructions?: string | null;
   readManagedServiceSnapshot?: () => ManagedServiceSnapshot | null | undefined;
+  stopManagedProcess?: ManagedServiceHandle['stop'];
+  restartManagedProcess?: () => Promise<{ mcpRegistration: Promise<OpenCodeMcpRegistrationResult> } | null>;
   mcpRegistration: Promise<OpenCodeMcpRegistrationResult>;
   mcpProjection: OpenCodeSessionMcpProjection;
 }> & OpenCodeHostRuntimeIdentity) {
