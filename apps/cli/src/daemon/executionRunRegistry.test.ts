@@ -18,6 +18,7 @@ const filesystemBoundary = vi.hoisted(() => ({
   afterRead: null as null | ((path: unknown) => Promise<void>),
   afterProtectedRead: null as null | ((path: unknown) => Promise<void>),
   beforeOpen: null as null | ((path: unknown) => void),
+  beforeLstat: null as null | ((path: unknown) => Promise<void> | undefined),
   writeFileSpy: vi.fn<(...args: Parameters<typeof import('node:fs/promises')['writeFile']>) => void>(),
   openSpy: vi.fn<(...args: Parameters<typeof import('node:fs/promises')['open']>) => void>(),
   readdirSpy: vi.fn<(...args: Parameters<typeof import('node:fs/promises')['readdir']>) => void>(),
@@ -55,6 +56,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     },
     lstat: async (...args: Parameters<typeof actual.lstat>) => {
       filesystemBoundary.lstatSpy(...args);
+      const pending = filesystemBoundary.beforeLstat?.(args[0]);
+      if (pending) await pending;
       return actual.lstat(...args);
     },
     mkdir: async (...args: Parameters<typeof actual.mkdir>) => {
@@ -212,6 +215,7 @@ describe('executionRunRegistry', () => {
     delete process.env.HAPPIER_RELEASE_CHANNEL;
     filesystemBoundary.afterRead = null;
     filesystemBoundary.afterProtectedRead = null;
+    filesystemBoundary.beforeLstat = null;
     filesystemBoundary.writeFileSpy.mockClear();
     filesystemBoundary.openSpy.mockClear();
     filesystemBoundary.readdirSpy.mockClear();
@@ -469,6 +473,37 @@ describe('executionRunRegistry', () => {
       expect(procReads() - before).toBe(0);
       expect((await registry.readRetainedExecutionRunRecord(state.runId))?.ownerProcessStartTimeMs).toBe(ownerProcessStartTimeMs);
     }
+  });
+
+  it('keeps the host checkpoint in memory when a reader overlaps its publication', async () => {
+    const registry = executionRunRegistry;
+    const state = { runId: 'overlapping-retained-read', callId: 'call', sidechainId: 'side', sessionId: null, depth: 0,
+      intent: 'delegate', backendTarget: { kind: 'builtInAgent', agentId: 'codex' }, backendId: 'codex', instructions: 'Review',
+      permissionMode: 'read_only', retentionPolicy: 'resumable', runClass: 'long_lived', ioMode: 'streaming',
+      status: 'running', startedAtMs: 1,
+    } as const;
+    await registry.retainExecutionRunState(state);
+    const observing = Promise.withResolvers<void>();
+    const resumeObservation = Promise.withResolvers<void>();
+    filesystemBoundary.beforeLstat = path => {
+      if (!basename(String(path)).startsWith('state-')) return;
+      filesystemBoundary.beforeLstat = null;
+      observing.resolve();
+      return resumeObservation.promise;
+    };
+    const observer = registry.readRetainedExecutionRunRecord(state.runId);
+    try {
+      await observing.promise;
+      await registry.retainExecutionRunState({ ...state, summary: 'Published checkpoint' });
+    } finally {
+      resumeObservation.resolve();
+    }
+    expect((await observer)?.state.summary).toBe('Published checkpoint');
+
+    filesystemBoundary.openSpy.mockClear();
+    await registry.retainExecutionRunState({ ...state, summary: 'Next checkpoint' });
+    expect(filesystemBoundary.openSpy.mock.calls.filter(([path]) => String(path).endsWith('.sealed'))).toHaveLength(0);
+    expect((await registry.readRetainedExecutionRunRecord(state.runId))?.state.summary).toBe('Next checkpoint');
   });
 
   it('reads a working Run again after another process wrote its state', async () => {

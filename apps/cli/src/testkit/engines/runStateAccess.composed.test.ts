@@ -7,14 +7,17 @@ import { reloadConfiguration } from '@/configuration';
 import { withCodexEngine } from './codex';
 import { startRun } from './host';
 
-const disk = vi.hoisted(() => ({ opened: [] as string[], writeDelayMs: 0 }));
+const disk = await vi.hoisted(async () => {
+  const { AsyncLocalStorage } = await import('node:async_hooks');
+  return { opened: [] as string[], writeDelayMs: 0, checkpointProbe: new AsyncLocalStorage<true>() };
+});
 
 // The real files, counted at the disk. A protected write can be made as slow as it is on Windows.
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual, open: async (...args: Parameters<typeof actual.open>) => {
     const path = String(args[0]);
-    disk.opened.push(path);
+    if (!disk.checkpointProbe.getStore()) disk.opened.push(path);
     if (disk.writeDelayMs && basename(path).startsWith('state-')) await new Promise(resolve => setTimeout(resolve, disk.writeDelayMs));
     return actual.open(...args);
   } };
@@ -55,10 +58,12 @@ it.each([
       await engine.vendor.say('Hello');
       await engine.vendor.finishTurn();
       expect((await conversation.outcome()).status).toBe('completed');
-      // The answer is on disk, whatever number of checkpoints it took.
+      // Verify the retained answer without attributing this explicit observation to the host.
       const { readRetainedExecutionRunRecord } = await import('@/daemon/executionRunRegistry');
       const runId = JSON.parse(conversation.shown())[1].runId;
-      await vi.waitFor(async () => expect((await readRetainedExecutionRunRecord(runId))?.state.summary).toBe('Hello'), { timeout: 5_000 });
+      await disk.checkpointProbe.run(true, () => vi.waitFor(async () => {
+        expect((await readRetainedExecutionRunRecord(runId))?.state.summary).toBe('Hello');
+      }, { timeout: 5_000 }));
       // The first use of a Home creates its key.
       expect(count('device-local-secret-key', 'write') + count('device-local-secret-key', 'read')).toBe(1);
       expect(count('state-', 'read')).toBe(0);

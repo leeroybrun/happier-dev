@@ -357,7 +357,8 @@ async function readRetainedExecutionRunRecordWithStorage(
     if (written.observation === await retainedEntryObservation(path)) {
       return createStoredReadSchema(RetainedExecutionRunRecordSchema).parse(JSON.parse(written.contents));
     }
-    writtenRetainedRecords.delete(path);
+    // The writer may have published a newer checkpoint while this read checked the file.
+    if (writtenRetainedRecords.get(path) === written) writtenRetainedRecords.delete(path);
   }
   let ciphertext: string;
   try {
