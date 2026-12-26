@@ -11,6 +11,7 @@ import { useStorage } from '@/sync/domains/state/storageStore';
 import { countInboxDiscussionItems, countInboxItems, countInboxNeedsYou } from '@/components/inbox/inboxCounts';
 import { useInboxDiscussionAttention } from './useInboxDiscussionSource';
 import { useInboxFriendRequestsVisible } from './useInboxFriendRequests';
+import { useInboxSessionSource } from './useInboxSessionSource';
 import { InboxExecutionRunSourceBoundary, useInboxExecutionRunCount, useInboxExecutionRunNeedsYouCount } from './useInboxExecutionRunSource';
 import { InboxArtifactSourceBoundary, useInboxArtifactSource, useInboxArtifactOpenCount, useInboxArtifactNeedsYouCount, useInboxArtifactRowDemand, useInboxSourceReadsAdmitted } from './useInboxArtifactSource';
 
@@ -36,6 +37,7 @@ const UNKNOWN_SUMMARY: InboxSummary = Object.freeze({ count: null, needsYouCount
 
 export function useInboxSummary(): InboxSummary {
     const activity = useActivityOverviewSummary();
+    const sessionSource = useInboxSessionSource();
     const artifactSource = useInboxArtifactSource();
     // The rail badge is waiting for nothing at launch: its own reads start once the destination is usable.
     // A surface that presents the summary demands it, and an open Inbox reads through its own model.
@@ -86,8 +88,12 @@ export function useInboxSummary(): InboxSummary {
         machineDeletionEntries, machineSignInItems, friendRequests: NO_ROWS,
     });
 
-    return React.useMemo(() => artifactSource.phase === 'current' ? { count, needsYouCount, hasContent: count > 0 }
-        : UNKNOWN_SUMMARY, [count, needsYouCount, artifactSource.phase]);
+    const sessionsAnswered = !sessionSource.loading && !sessionSource.retry;
+    return React.useMemo(() => artifactSource.phase === 'current' ? {
+        count: count > 0 || sessionsAnswered ? count : null,
+        needsYouCount: needsYouCount > 0 || sessionsAnswered ? needsYouCount : null,
+        hasContent: count > 0 || (sessionsAnswered ? false : null),
+    } : UNKNOWN_SUMMARY, [count, needsYouCount, artifactSource.phase, sessionsAnswered]);
 }
 
 const InboxSummaryContext = React.createContext<StoreApi<InboxSummary> | null>(null);

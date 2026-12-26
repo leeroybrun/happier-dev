@@ -1,5 +1,7 @@
 import * as React from 'react';
 import { act } from 'react-test-renderer';
+import { tryWriteServerEnabledBitInPlace } from '@happier-dev/protocol/features/serverEnabledBit';
+import { ActivityPersonalSessionMembershipProvider } from '@/activity/source/activityPersonalSessionMembership';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { configureConnectedServerSocketBoundary, installDisconnectedServerSocketBoundary, restoreServerAccountForTest } from '@/dev/testkit/harness/serverAccountConnectionHarness';
@@ -164,6 +166,9 @@ function page(runs: ReturnType<typeof createWorkflowRunSummaryFixture>[]): Workf
 let model: InboxModel | null = null;
 let executionRunCount: number | null = null;
 let managedMachines: ManagedMachineV1[] = [];
+let readPersonalSessions: (() => Promise<Response>) | undefined;
+let readInboxFeatures: (() => Promise<Response>) | undefined;
+let inboxHomeFeatures: ReturnType<typeof createRootLayoutFeaturesResponse>;
 const pendingCensusSessions = new Map<string, ReturnType<typeof createSessionFixture>>();
 const pendingCensusBatches: string[][] = [];
 const pendingCensusQueueReads: string[] = [];
@@ -1244,6 +1249,8 @@ describe('useInboxModel work groups (ORC R-10)', () => {
     beforeEach(async () => {
         managedMachines = [];
         pendingCensusSessions.clear();
+        readPersonalSessions = undefined;
+        readInboxFeatures = undefined;
         pendingCensusBatches.length = 0;
         pendingCensusQueueReads.length = 0;
         pendingCensusListReads.length = 0;
@@ -1282,8 +1289,10 @@ describe('useInboxModel work groups (ORC R-10)', () => {
                 sessions: { ...base.features.sessions, enabled: true, following: { enabled: true } },
                 social: { ...base.features.social, friends: { enabled: false } } },
         });
+        inboxHomeFeatures = features;
         const readSessions = createSessionReadBatchFetchBoundary;
-        connection = await restoreServerAccountForTest({ serverUrl: 'http://inbox-home.test', serverIdentityId: 'srv_inbox_home', accountId: 'account-a',
+        connection = await restoreServerAccountForTest({ serverUrl: 'http://inbox-home.test',
+            additionalRequestOrigins: ['http://inbox-offline-home.test'], serverIdentityId: 'srv_inbox_home', accountId: 'account-a',
             credentials: { token: createAccountTokenForTests('account-a', { currentAccount: true }) },
             configureSocket: socket => {
                 configureConnectedServerSocketBoundary(socket);
@@ -1316,9 +1325,17 @@ describe('useInboxModel work groups (ORC R-10)', () => {
             return request(url, init);
         })(readSessions(async (url, init): Promise<Response | null> => {
             const requestUrl = new URL(String(url));
-            const path = requestUrl.pathname;
+            const { pathname: path, hostname } = requestUrl;
+            if (hostname === 'inbox-offline-home.test') throw new TypeError('Fixture Home is offline');
+            if (path === '/v2/sessions/query' && readPersonalSessions) return readPersonalSessions();
+            if (readPersonalSessions && ['/v2/sessions', '/v2/sessions/active', '/v2/sessions/archived'].includes(path)
+                && (init?.method ?? 'GET') === 'GET') {
+                return Response.json({ sessions: [], hasNext: false, nextCursor: null,
+                    attentionHasNext: false, attentionNextCursor: null });
+            }
             const relayed = await executionRunRelay?.handle(requestUrl, init);
             if (relayed) return relayed;
+            if ((path === '/v1/features' || path === '/v1/features/authenticated') && readInboxFeatures) return readInboxFeatures();
             if (path === '/v1/features' || path === '/v1/features/authenticated') return Response.json({
                 ...features, features: { ...features.features, account: {
                     publicProfiles: features.features.account.publicProfiles,
@@ -3337,6 +3354,158 @@ describe('useInboxModel work groups (ORC R-10)', () => {
             { actionId: 'session.attention.set', input: { sessionId: 'session-1', standing: false } },
             { actionId: 'session.read_state.set', input: { sessionId: 'session-1', state: 'read' } },
         ]);
+    });
+
+    it('keeps an empty Inbox loading after core data is ready until the personal Session query answers', async () => {
+        listRuns.mockResolvedValue(page([]));
+        tryWriteServerEnabledBitInPlace(inboxHomeFeatures, 'sessions.filteredListing', true);
+        primeServerFeaturesSnapshot({ snapshot: { status: 'ready', features: inboxHomeFeatures } });
+        const held = createDeferred<void>();
+        const started = createDeferred<void>();
+        readPersonalSessions = async () => {
+            started.resolve();
+            await held.promise;
+            return Response.json({ sessions: [], hasNext: false, nextCursor: null,
+                attentionHasNext: false, attentionNextCursor: null });
+        };
+        const tree = (enabled: boolean) => <ActivityPersonalSessionMembershipProvider enabled={enabled}>
+            <InboxModelProvider><Probe /></InboxModelProvider>
+        </ActivityPersonalSessionMembershipProvider>;
+        try {
+            const screen = await renderScreen(tree(false));
+            await vi.waitFor(() => expect(model?.showCaughtUp).toBe(true));
+            await screen.update(tree(true));
+            await started.promise;
+            await act(async () => storage.setState({ isDataReady: true }));
+            expect(model?.isLoading).toBe(true);
+            expect(model?.showCaughtUp).toBe(false);
+        } finally {
+            await act(async () => held.resolve());
+        }
+    });
+
+    it.each([
+        { reason: 'response', status: 503, answered: true, caughtUp: true },
+        { reason: 'offline', status: null, answered: true, caughtUp: true },
+        { reason: 'access_denied', status: 403, answered: true, caughtUp: false },
+        { reason: 'unsupported', status: 501, answered: false, caughtUp: true },
+        { reason: 'invalid_query', status: 400, answered: false, caughtUp: true },
+        { reason: 'response', status: 503, answered: false, caughtUp: false },
+        { reason: 'discovery_failed', status: null, answered: false, caughtUp: false },
+        { reason: 'cold_offline', status: null, answered: false, caughtUp: false },
+        { reason: 'secondary_offline', status: null, answered: true, caughtUp: true },
+    ] as const)('reports first-answer readiness after $reason (previous answer: $answered)', async scenario => {
+        const { useActivityPersonalSessionMembership } = await import('@/activity/source/activityPersonalSessionMembership');
+        const { invalidateSessionListQueryHome } = await import('@/sync/domains/session/listing/sessionListQueryInvalidation');
+        const serverId = appliedSnapshot().serverId;
+        type HomeState = ReturnType<typeof useActivityPersonalSessionMembership>['statesByServerId'][string];
+        let home: HomeState;
+        let secondary: HomeState;
+        let secondaryId: string | undefined;
+        let cleanupSecondary: (() => Promise<void>) | undefined;
+        let badge: InboxSummary;
+        function Read(): React.ReactElement {
+            const { statesByServerId } = useActivityPersonalSessionMembership();
+            home = statesByServerId[serverId];
+            if (secondaryId) secondary = statesByServerId[secondaryId];
+            badge = useSharedInboxSummary();
+            return <Probe />;
+        }
+
+        listRuns.mockResolvedValue(page([]));
+        tryWriteServerEnabledBitInPlace(inboxHomeFeatures, 'sessions.filteredListing', true);
+        const coldOffline = scenario.reason === 'cold_offline';
+        const discover = coldOffline || scenario.reason === 'discovery_failed';
+        const legacy = scenario.reason === 'unsupported' || scenario.reason === 'invalid_query';
+        const featureStarted = createDeferred<void>();
+        const featureAnswer = createDeferred<Response>();
+        if (discover) {
+            deleteServerFeaturesSnapshot({ serverId });
+            readInboxFeatures = () => {
+                featureStarted.resolve();
+                return featureAnswer.promise;
+            };
+        } else {
+            primeServerFeaturesSnapshot({ snapshot: { status: 'ready', features: inboxHomeFeatures } });
+        }
+        const answer = () => Response.json({ sessions: [], hasNext: false, nextCursor: null,
+            attentionHasNext: false, attentionNextCursor: null });
+        const refuse = () => Response.json(scenario.reason === 'unsupported' ? { code: 'operation_not_supported' } : {},
+            { status: scenario.status ?? 503 });
+        let respond = scenario.answered || discover ? answer : refuse;
+        readPersonalSessions = async () => respond();
+        if (legacy) {
+            const { sync } = await import('@/sync/sync');
+            await sync.refreshSessions();
+            expect(storage.getState().concurrentSessionListCacheByServerId[serverId]?.listObservation?.lastSuccessAt).toEqual(expect.any(Number));
+        }
+        const socketStatus = storage.getState().socketStatus;
+        try {
+            if (scenario.reason === 'secondary_offline') {
+                const { upsertServerProfileOnly } = await import('@/sync/domains/server/serverRuntime');
+                const { removeServerProfile, resolveServerProfileScopeId } = await import('@/sync/domains/server/serverProfiles');
+                const { TokenStorage } = await import('@/auth/storage/tokenStorage');
+                const other = await upsertServerProfileOnly({ serverUrl: 'http://inbox-offline-home.test', name: 'Other test Home' });
+                secondaryId = resolveServerProfileScopeId(other);
+                const token = `e30.${Buffer.from(JSON.stringify({ sub: 'account-b' })).toString('base64url')}.signature`;
+                const credentials = await TokenStorage.setCredentialsForServerUrlWithRollback(other.serverUrl, { serverId: secondaryId }, { token });
+                cleanupSecondary = async () => {
+                    await credentials.rollback();
+                    await removeServerProfile(other.id);
+                };
+                primeServerFeaturesSnapshot({ serverId: secondaryId, snapshot: { status: 'ready', features: inboxHomeFeatures } });
+            }
+            await renderScreen(<ActivityPersonalSessionMembershipProvider enabled>
+                <InboxSummaryProvider><InboxModelProvider><Read /></InboxModelProvider></InboxSummaryProvider>
+            </ActivityPersonalSessionMembershipProvider>);
+            if (discover) {
+                await featureStarted.promise;
+                expect(home?.appliedQueryKey).toBeFalsy();
+                expect(model?.isLoading).toBe(true);
+                if (coldOffline) {
+                    const { publishHomeAdmission } = await import('@/sync/runtime/connectivity/homeAdmissionReadiness');
+                    const { SERVER_UNREACHABLE_ERROR_CODE } = await import('@/sync/runtime/connectivity/transientConnectivityErrors');
+                    await act(async () => publishHomeAdmission(appliedSnapshot(), { kind: 'offline',
+                        code: SERVER_UNREACHABLE_ERROR_CODE, retryable: true }));
+                } else {
+                    await act(async () => featureAnswer.resolve(Response.json({}, { status: 500 })));
+                }
+                await vi.waitFor(() => expect(model?.isLoading).toBe(false));
+            }
+            if (scenario.answered) {
+                await vi.waitFor(() => expect(home?.appliedQueryKey).toBeTruthy());
+                if (scenario.reason === 'secondary_offline') {
+                    await vi.waitFor(() => expect(secondary?.phase).toBe('offline'));
+                } else if (scenario.reason === 'offline') {
+                    await act(async () => storage.setState({ socketStatus: 'disconnected' }));
+                } else {
+                    respond = refuse;
+                    await act(async () => { await invalidateSessionListQueryHome(serverId); });
+                }
+            }
+            if (!discover && scenario.reason !== 'secondary_offline') await vi.waitFor(() => {
+                if (scenario.reason === 'offline') expect(home?.phase).toBe('offline');
+                else expect(home?.failureReason).toBe(scenario.reason);
+            });
+            await vi.waitFor(() => expect(isArtifactInventoryReady(storage.getState(), 'inboxOpen')).toBe(true));
+            expect(model?.isLoading).toBe(false);
+            expect(model?.showCaughtUp).toBe(scenario.caughtUp);
+            expect(badge!.needsYouCount).toBe(scenario.caughtUp ? 0 : null);
+            if (!scenario.caughtUp) {
+                expect(await readInbox()).toMatchObject({ ok: true, result: { status: 'unavailable' } });
+                expect(model?.retrySessionList).toBeTypeOf('function');
+                respond = answer;
+                readInboxFeatures = undefined;
+                await act(async () => { await model?.retrySessionList?.(); });
+                if (coldOffline) await act(async () => featureAnswer.resolve(Response.json(inboxHomeFeatures)));
+                await vi.waitFor(() => expect(model?.showCaughtUp).toBe(true));
+                expect(badge!.needsYouCount).toBe(0);
+            }
+        } finally {
+            featureAnswer.resolve(Response.json(inboxHomeFeatures));
+            if (scenario.reason === 'offline') await act(async () => storage.setState({ socketStatus }));
+            await act(async () => { await cleanupSecondary?.(); });
+        }
     });
 
     it('does not claim caught up after an initial workflow failure, and retries into grouped attention', async () => {

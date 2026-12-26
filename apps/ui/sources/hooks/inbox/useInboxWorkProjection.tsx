@@ -27,6 +27,7 @@ import { createEffectiveSessionAppearanceColorsSelector } from '@/sync/store/sel
 import type { SessionAppearanceColor } from '@/sync/domains/session/organization/appearanceColor';
 import { useInboxPluginSessionRows } from './useInboxPluginSessionRows';
 import { useInboxPendingRequests } from './useInboxPendingRequests';
+import { useInboxSessionSource } from './useInboxSessionSource';
 import { InboxPluginDeclarationDemand } from './InboxPluginDeclarationDemand';
 import { InboxExecutionRunSourceBoundary, useInboxExecutionRunSource } from './useInboxExecutionRunSource';
 import { InboxArtifactSourceBoundary, useInboxArtifactRowDemand, useInboxArtifactSource } from './useInboxArtifactSource';
@@ -288,7 +289,9 @@ function useCreateInboxWorkProjection(waitForInitialResourceCoverage: boolean, r
         return next;
     }, [automationAttention.serverId, automationRuns, openApprovalEntries, sessionPresentation.sessionsNeedingAttention, resolveInboxSession, landings, snoozed, stalledSessions, workflowRuns, workflowAttention.serverId]);
 
+    const { loading: sessionListLoading, retry: retrySessionList } = useInboxSessionSource();
     const membershipLoading = artifactSource.phase === 'loading' || executionRuns.loading
+        || sessionListLoading
         || (!source.isDataReady && overview.candidates.length === 0)
         || (workflowAttention.available && workflowAttention.phase === 'loading')
         || (automationAttention.available && automationAttention.phase === 'loading') || pluginSessionInbox.loading;
@@ -332,10 +335,10 @@ function useCreateInboxWorkProjection(waitForInitialResourceCoverage: boolean, r
     }, [workGroups, membershipLoading, workflowRunIdsWithOccurrence, workflowRunIdsWithApproval]);
     return React.useMemo(() => ({ source, overview, openApprovalEntries, artifactSource, profileScope,
         pluginSessionInbox, executionRuns, workflowAttention, workflowRunOnceDeliveries, automationAttention,
-        automationRuns, attentionStandings, sessionsById, sessionPresentation, workGroups, membership }),
+        automationRuns, attentionStandings, sessionsById, sessionPresentation, workGroups, membership, sessionListLoading, retrySessionList }),
     [source, overview, openApprovalEntries, artifactSource, profileScope, pluginSessionInbox, executionRuns,
         workflowAttention, workflowRunOnceDeliveries, automationAttention, automationRuns, attentionStandings,
-        sessionsById, sessionPresentation, workGroups, membership]);
+        sessionsById, sessionPresentation, workGroups, membership, sessionListLoading, retrySessionList]);
 }
 
 export type InboxWorkMembership = Readonly<{

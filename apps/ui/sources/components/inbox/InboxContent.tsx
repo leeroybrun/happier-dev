@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { fireAndForget } from '@/utils/system/fireAndForget';
 import { usePrimaryFocusReturn } from '@/keyboard/focusReturn';
 import { useInboxEmptyFocusRequest } from '@/activity/source/pendingNavigationRuntime';
 import { useLayoutPresentationActive } from '@/components/ui/presentation/PluginSurfaceFocusEligibility';
@@ -470,10 +471,11 @@ function useInboxContentParts(props: InboxContentProps, segmentSize: number) {
     const retryArtifacts = model.artifactSource.retry;
     const retryRuns = model.executionRunAttention.retry;
     const runsFailed = model.executionRunAttention.failed;
-    const sourcesIncomplete = artifactsIncomplete || runsFailed || Boolean(retrySignInNotices);
+    const sourcesIncomplete = artifactsIncomplete || runsFailed || Boolean(retrySignInNotices || model.retrySessionList);
     const sourcesRetry = sourcesIncomplete ? { label: t('common.retry'), testID: 'inbox.artifacts_retry', onPress: () => {
         if (artifactsIncomplete) retryArtifacts();
         if (runsFailed) retryRuns();
+        fireAndForget(model.retrySessionList?.(), { tag: 'Inbox.retrySessionList' });
         void retrySignInNotices?.();
     } } : undefined;
     const sourcesComplete = model.artifactSource.phase === 'current' && !sourcesIncomplete && !model.discussionAttention.hasMore;

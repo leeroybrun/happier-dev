@@ -33,6 +33,10 @@ export type ActivityPersonalSessionMembership = Readonly<{
     membershipByServerId: Readonly<Record<string, readonly string[]>>;
     statesByServerId: Readonly<Record<string, SessionListQueryHomeState | undefined>>;
     coverageComplete: boolean;
+    activeHomeSessionList?: Readonly<{
+        server: ReturnType<typeof getActiveServerSnapshot>;
+        retry: () => Promise<unknown>;
+    }>;
     followRulesByServerId?: Readonly<Record<string, SessionFollowRulesSnapshot>>;
     /** Candidates for private Account rules, independent of personal relevance or enrollment. */
     ruleSessionMembershipByServerId?: Readonly<Record<string, readonly string[]>>;
@@ -367,6 +371,11 @@ export function ActivityPersonalSessionMembershipProvider(props: React.PropsWith
         .map(([serverId, addresses]) => [serverId, (addresses ?? []).map(address => address.sessionId)])), [receiverCorpus.membershipByServerId]);
     // The personal presentation query still observes its first page and reports partial coverage.
 
+    const retrySessionList = querySource.retry;
+    const activeHomeSessionList = React.useMemo(() => props.enabled ? {
+        server: activeServer, retry: retrySessionList,
+    } : undefined, [activeServer, props.enabled, retrySessionList]);
+
     const committedMembershipRef = React.useRef<ActivityPersonalSessionMembership['membershipByServerId'] | null>(null);
     const value = React.useMemo(() => ({ ...projectActivityPersonalSessionMembership({
         enabled: props.enabled,
@@ -375,8 +384,8 @@ export function ActivityPersonalSessionMembershipProvider(props: React.PropsWith
         membershipByServerId: querySource.membershipByServerId,
         coverageComplete: querySource.coverageComplete,
         previousMembershipByServerId: committedMembershipRef.current,
-    }), followRulesByServerId: personalInputs.rules, accountDeliveryMutesByServerId: personalInputs.mutes,
-        receiverRuleEvaluationByServerId, ruleSessionMembershipByServerId }), [personalInputs, receiverRuleEvaluationByServerId, ruleSessionMembershipByServerId, homes, props.enabled, querySource.coverageComplete, querySource.membershipByServerId, querySource.statesByServerId]);
+    }), activeHomeSessionList, followRulesByServerId: personalInputs.rules, accountDeliveryMutesByServerId: personalInputs.mutes,
+        receiverRuleEvaluationByServerId, ruleSessionMembershipByServerId }), [personalInputs, receiverRuleEvaluationByServerId, ruleSessionMembershipByServerId, homes, props.enabled, querySource.coverageComplete, querySource.membershipByServerId, activeHomeSessionList, querySource.statesByServerId]);
     // Remember only what was committed; an abandoned render must not become the reference point.
     React.useLayoutEffect(() => { committedMembershipRef.current = value.membershipByServerId; }, [value.membershipByServerId]);
 

@@ -121,6 +121,7 @@ export type InboxModel = Readonly<{
     sessionCandidates: readonly SessionActivityAttention[];
     discussionAttention: ReturnType<typeof useInboxDiscussionSource>;
     executionRunAttention: Pick<ReturnType<typeof useInboxExecutionRunSource>, 'loading' | 'failed' | 'retry'>;
+    retrySessionList?: () => Promise<unknown>;
     markItemOpened: (item: InboxItem) => Promise<void>;
     friendRequests: ReturnType<typeof useInboxFriendRequests>['requests'];
     sessionPresentation: InboxSessionPresentation;
@@ -304,7 +305,7 @@ function useCreateInboxModel(
     const isRecordingVisible = useSessionRecordingVisibility();
     const { source, overview, workGroups, sessionPresentation, openApprovalEntries, artifactSource, profileScope, pluginSessionInbox,
         executionRuns, workflowAttention, workflowRunOnceDeliveries, automationAttention, automationRuns,
-        attentionStandings, sessionsById } = projection;
+        attentionStandings, sessionsById, sessionListLoading, retrySessionList } = projection;
     const friends = useInboxFriendRequests();
     const { openApprovals, openUsageNotices, accountNotices: storedAccountNotices, nextBoundaryMs } = useInboxArtifactItems();
     const openNoticeSignInIds = React.useMemo(() => storedAccountNotices.flatMap(({ header }) =>
@@ -455,6 +456,7 @@ function useCreateInboxModel(
         || signInsLoading
         || (discussionAttention.loading && !discussionAttention.hasMore)
         || executionRuns.loading
+        || sessionListLoading
         || (!source.isDataReady && overview.candidates.length === 0)
         || (workflowAttention.available && workflowAttention.phase === 'loading')
         || (automationAttention.available && automationAttention.phase === 'loading')
@@ -473,6 +475,7 @@ function useCreateInboxModel(
         || machineReachabilityEntries.length > 0
         || machineDeletionEntries.length > 0;
     const isComplete = !isLoading
+        && !retrySessionList
         && !signInNoticesPending
         && artifactSource.phase === 'current'
         && !executionRuns.failed
@@ -630,6 +633,7 @@ function useCreateInboxModel(
         spansHomes,
         workflowAttention,
         executionRunAttention: executionRuns,
+        retrySessionList,
         automationAttention,
         automationAttentionItems,
         settle,
@@ -646,6 +650,7 @@ function useCreateInboxModel(
         friends.requests,
         hasPrimaryAttention,
         isComplete,
+        retrySessionList,
         isLoading,
         markAllPending,
         markRead,
