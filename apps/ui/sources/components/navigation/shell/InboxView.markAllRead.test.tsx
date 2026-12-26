@@ -1,7 +1,7 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { HappierWorkRowShell } from '@happier-dev/plugin-ui/presentation';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import { serveActionHomes } from '@/dev/testkit/harness/actionHomesHttpHarness';
 import { waitForHomeGovernance } from '@/dev/testkit/harness/homeGovernanceHarness';
@@ -154,6 +154,9 @@ async function renderUpdates(InboxView: React.ComponentType) {
 await loadSyncSingletonForTests();
 
 describe('InboxView mark as read', () => {
+    // The page loads its list on demand; load it first so each render shows the rows.
+    beforeAll(async () => { await import('@/components/inbox/InboxContent'); }, SLOW_RENDER_TIMEOUT_MS);
+
     beforeEach(async () => {
         viewport.width = 390;
         await loadSyncSingletonForTests();
@@ -240,13 +243,7 @@ describe('InboxView mark as read', () => {
         await screen.update(<InboxPage />);
         const focusedRow = () => screen.findAllByType(HappierWorkRowShell)
             .find(node => node.props.testID === 'inbox.session.needs-focus');
-        const { InboxContentList } = await import('@/components/inbox/InboxContent');
-        const model: React.ComponentProps<typeof InboxContentList>['model'] = screen.findByType(InboxContentList).props.model;
-        expect(focusedRow()?.props.selected, JSON.stringify({
-            items: model.items.map(item => ({ id: item.source.id, type: item.type, view: item.view })),
-            needsAttention: model.sessionPresentation.sessionsNeedingAttention.map(entry => ({ id: entry.candidate.sessionId, reasons: entry.candidate.personalAttention.reasons })),
-            ready: model.sessionPresentation.readySessions.map(candidate => candidate.sessionId),
-        })).toBe(true);
+        expect(focusedRow()?.props.selected).toBe(true);
         await press(nodesByTestId(screen.tree, 'inbox.view:updates')[0]);
         await screen.update(<InboxPage />);
         // A render with the same item preserves the person's chosen Updates tab.
