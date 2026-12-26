@@ -12,6 +12,7 @@ import { resetRuntimeFetch, setRuntimeFetch } from '@/utils/system/runtimeFetch'
 
 import { accountRoutes } from '../../../../server/sources/app/api/routes/account/accountRoutes';
 import { authRoutes } from '../../../../server/sources/app/api/routes/auth/authRoutes';
+import { getOrCreateServerIdentityId } from '../../../../server/sources/app/serverIdentity/serverIdentity';
 import { featuresRoutes } from '../../../../server/sources/app/api/routes/features/featuresRoutes';
 import { createAuthenticatedTestApp } from '../../../../server/sources/app/api/testkit/sqliteFastify';
 import { createLightSqliteHarness, type LightSqliteHarness } from '../../../../server/sources/testkit/lightSqliteHarness';
@@ -32,6 +33,7 @@ beforeAll(async () => {
         env: { AUTH_REQUIRED_LOGIN_PROVIDERS: '', AUTH_ANONYMOUS_SIGNUP_ENABLED: '1', HAPPIER_PUBLIC_SERVER_URL: homeUrl,
             HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY: 'optional', HAPPIER_FEATURE_ENCRYPTION__DEFAULT_ACCOUNT_MODE: 'e2ee' },
     });
+    await getOrCreateServerIdentityId();
     app = createAuthenticatedTestApp({ authentication: 'real' });
     authRoutes(app);
     accountRoutes(app);
