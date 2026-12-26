@@ -112,7 +112,7 @@ describe('own-server archive restore on PostgreSQL 16.16', () => {
       const extension = scenario === 'missing' ? 'amcheck' : 'file_fdw';
       expect(outcome).toMatchObject({ kind: 'notActivated', verified: false, code: 'restore_failed', nativeFailure: { exitCode: 1 } });
       expect(outcome.nativeFailure?.stderr).toContain(`permission denied to create extension "${extension}"`);
-      if (scenario === 'missing') expect(outcome.failureCause?.nativeErrorReason).toBe('postgresql_amcheck_create_denied');
+      if (scenario === 'missing') expect(outcome.failureCause).toMatchObject({ nativeErrorReason: 'postgresql_amcheck_create_denied' });
       expect(checks).toEqual([]);
       expect(await pg.sql(stagingDatabase, "SELECT to_regclass('public.restored_record') IS NULL")).toBe('t');
       expect(await pg.sql(database, databaseIdentity)).toBe(incumbentOid);

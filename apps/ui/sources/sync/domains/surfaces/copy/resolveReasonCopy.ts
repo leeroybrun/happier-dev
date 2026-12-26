@@ -650,6 +650,7 @@ type PluginRuntimeMessageKey =
     | 'pluginRuntime.localArtifactFailure'
     | 'pluginRuntime.localArtifactLoadFailure'
     | 'ui.pluginUi.actionNoAnswer'
+    | 'session.machineNoLongerAvailable'
     | `pluginSurfaces.originReason.${'home_unreachable' | 'daemon_unsupported' | 'daemon_invalid_response' | 'account_mode_downgrade_unverified' | 'daemon_unavailable' | 'activation_refused' | 'source_not_ready'}`
     | 'pluginRuntime.collectionConflict'
     | 'pluginRuntime.resourceAdmissionUnavailable'
