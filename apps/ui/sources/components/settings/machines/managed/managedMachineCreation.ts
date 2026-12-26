@@ -75,6 +75,40 @@ export type ManagedMachineCreationProgress =
         /** Only an optional setup stage failed: the joined machine is usable without it. */
         continueWithoutSetupAvailable?: boolean }>;
 
+/** Home-owned starts are admitted from Presets and have no daemon acquisition operation. */
+export function usesManagedHomeCreationRow(acquisition: ManagedMachineAcquisitionDraft | null | undefined): acquisition is ManagedMachineAcquisitionDraft & {
+    selection: Extract<ManagedMachineAcquisitionDraft['selection'], { kind: 'preset' }>;
+    operation?: undefined;
+} {
+    return acquisition?.selection.kind === 'preset' && acquisition.operation === undefined;
+}
+
+export function matchesManagedCreationRequest(machine: ManagedMachineReadSnapshotV1, acquisition: ManagedMachineAcquisitionDraft): boolean {
+    return machine.homeId === acquisition.selection.homeId
+        && (acquisition.managedId ? machine.id === acquisition.managedId : machine.creationRequestId === acquisition.requestId);
+}
+
+function isManagedHomeCreationPending(machine: ManagedMachineReadSnapshotV1): boolean {
+    return Boolean(machine.homeCreation?.pending) && !isManagedMachineCreationEnded(machine);
+}
+
+function managedHomeEnrollmentProgress(machine: ManagedMachineReadSnapshotV1): Extract<ManagedMachineCreationProgress, { kind: 'enrollment_pending' }> {
+    return { kind: 'enrollment_pending', managedId: machine.id, ...(machine.enrolledMachineId ? { joined: true } : {}) };
+}
+
+/** Project the same Home-owned work after its sending App has gone away. */
+export function readManagedHomeCreationProgress(machine?: ManagedMachineReadSnapshotV1): Extract<ManagedMachineCreationProgress, {
+    kind: 'enrollment_pending' | 'failed' | 'ready';
+}> | undefined {
+    if (!machine?.homeCreation || machine.archivedAt !== undefined || machine.desired === 'delete' && machine.desiredWhen === 'now') return;
+    if (isManagedHomeCreationPending(machine)) return managedHomeEnrollmentProgress(machine);
+    const code = machine.homeCreation.errorCode;
+    if (code) return code === 'creation_canceled' ? undefined : { kind: 'failed', managedId: machine.id, code };
+    if (!isManagedMachineCreationEnded(machine) && machine.enrolledMachineId) {
+        return { kind: 'ready', managedId: machine.id, machineId: machine.enrolledMachineId };
+    }
+}
+
 /** A throw keeps its owner's typed code; only a codeless one settles as the generic code, its first cause in the private diagnostic. */
 export type ManagedMachineCreationRetryAction = 'setup' | 'installation' | 'creation';
 
@@ -320,19 +354,6 @@ export async function runManagedMachineCreation(input: ManagedMachineCreationRun
         if (result && !cancel.aborted) return result;
     } finally { cancel.removeEventListener('abort', onCancel); }
     if (!input.isCurrent() || input.signal.aborted) return { kind: 'failed', code: 'continuation_retired' };
-    if (!acquisition.managedId) {
-        const execute = input.executeAction ?? createFrontDoorActionExecute();
-        const context = { surface: 'ui' as const, authority: 'present_user' as const, serverId: input.scope.serverId,
-            expectedAccountId: input.scope.accountId, teamCredentialPresentation: input.teamCredentialPresentation, signal: input.signal };
-        const machine = await readManagedMachineCreation(execute, { homeId: acquisition.selection.homeId, creationRequestId: acquisition.requestId }, context);
-        if (!input.isCurrent() || input.signal.aborted) return { kind: 'failed', code: 'continuation_retired' };
-        if (!machine) {
-            input.onProgress({ kind: 'idle' });
-            return { kind: 'delete_requested' };
-        }
-        acquisition = { ...acquisition, managedId: machine.id };
-        input.onAcquisitionChange(acquisition);
-    }
     return await continueManagedMachineCreation({ ...run, acquisition, agentStart: undefined, retryInstallation: undefined, setupRecovery: 'delete',
         onProgress: value => input.onProgress(value.kind === 'acquiring' ? { ...value, stopping: true } : value) });
 }
@@ -410,11 +431,12 @@ async function continueManagedMachineCreation(input: ManagedMachineCreationRun):
         });
     let readFailureCode = 'managed_read_failed';
     let readFailure: ActionExecuteFailure | undefined;
-    const read = async (): Promise<ManagedMachineReadSnapshotV1 | null> => {
-        if (!acquisition.managedId || !current()) return null;
+    const read = async (target: ManagedMachineActionInputV1<'machines.managed.get'> | undefined = acquisition.managedId
+        ? { homeId: acquisition.selection.homeId, managedId: acquisition.managedId } : undefined): Promise<ManagedMachineReadSnapshotV1 | null> => {
+        if (!target || !current()) return null;
         readFailure = undefined;
         try {
-            const machine = await readManagedMachineCreation(execute, { homeId: acquisition.selection.homeId, managedId: acquisition.managedId }, context);
+            const machine = await readManagedMachineCreation(execute, target, context);
             if (!current()) return null;
             if (controller && !sameStrictJsonValue(machine?.controller, controller)) throw new ManagedMachineReadError('managed_response_invalid');
             return machine;
@@ -456,14 +478,23 @@ async function continueManagedMachineCreation(input: ManagedMachineCreationRun):
             unsubscribe();
         }
     };
-    const alreadyAdmitted = acquisition.managedId ? await read() : null;
-    if (!current()) return fail('continuation_retired');
-    if (acquisition.managedId && !alreadyAdmitted) return unread(readFailureCode, readFailure);
     const deletes = input.reviewEnrolledDelete || input.setupRecovery === 'delete';
-    const alreadyDeleted = (machineId: string): ManagedMachineCreationResult => {
+    const cancelByRequest = deletes && !acquisition.managedId;
+    if (cancelByRequest) readFailureCode = 'managed_not_found';
+    const alreadyAdmitted = cancelByRequest
+        ? await read({ homeId: acquisition.selection.homeId, creationRequestId: acquisition.requestId })
+        : acquisition.managedId ? await read() : null;
+    if (!current()) return fail('continuation_retired');
+    const alreadyDeleted = (machineId?: string): ManagedMachineCreationResult => {
         input.onProgress({ kind: 'idle' });
-        return { kind: 'delete_requested', managedId: machineId };
+        return { kind: 'delete_requested', ...(machineId ? { managedId: machineId } : {}) };
     };
+    if (cancelByRequest && !alreadyAdmitted && readFailureCode === 'managed_not_found') return alreadyDeleted();
+    if ((acquisition.managedId || deletes) && !alreadyAdmitted) return unread(readFailureCode, readFailure);
+    if (cancelByRequest && alreadyAdmitted) {
+        acquisition = { ...acquisition, managedId: alreadyAdmitted.id };
+        input.onAcquisitionChange(acquisition);
+    }
     if (deletes && alreadyAdmitted && isManagedMachineGone(alreadyAdmitted)) return alreadyDeleted(alreadyAdmitted.id);
     if (!deletes && alreadyAdmitted?.creationState !== undefined && alreadyAdmitted.creationState !== 'active') return fail('enrollment_retired');
     if (!acquisition.managedId || input.retryInstallation) {
@@ -614,8 +645,7 @@ async function continueManagedMachineCreation(input: ManagedMachineCreationRun):
     }
     // The Home makes this one itself and the computer starts the Session, so this app only follows the row.
     if (machine.homeCreation?.pending && !deletes) {
-        machine = await followHomeWork(machine, row => Boolean(row.homeCreation?.pending) && !isManagedMachineCreationEnded(row),
-            row => ({ kind: 'enrollment_pending', managedId: row.id, ...(row.enrolledMachineId ? { joined: true } : {}) }));
+        machine = await followHomeWork(machine, isManagedHomeCreationPending, managedHomeEnrollmentProgress);
         if (!current()) return fail('continuation_retired');
         if (!machine) return unread(readFailureCode, readFailure);
         if (isManagedMachineCreationEnded(machine)) return fail(machine.homeCreation?.errorCode ?? 'enrollment_retired');

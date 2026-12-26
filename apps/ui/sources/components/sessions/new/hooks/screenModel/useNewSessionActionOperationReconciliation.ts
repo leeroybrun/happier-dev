@@ -45,10 +45,11 @@ import { persistCreatedSessionAuthoringOrigin } from '@/components/sessions/new/
 import { readSpawnAttemptCustodyState } from '@/sync/domains/session/spawn/spawnAttemptNonceStore';
 import { sync } from '@/sync/sync';
 import { captureLazyActionAccountContext, type LazyActionAccountContext } from '@/sync/ops/actions/actionAccountContext';
-import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
+import { areServerProfileIdentifiersEquivalent, resolveServerProfileScopeIdForIdentifier } from '@/sync/domains/server/serverProfiles';
 import type { ManagedMachineAcquisitionDraft } from '@/sync/domains/state/newSessionManagedMachineDraft';
 import { actionOperationSelectors } from '@/sync/domains/actionOperations/actionOperationSelectors';
 import { useManagedMachineInventory } from '@/components/settings/machines/managed/useManagedMachineInventory';
+import { matchesManagedCreationRequest, readManagedHomeCreationProgress, usesManagedHomeCreationRow } from '@/components/settings/machines/managed/managedMachineCreation';
 import { isManagedMachineCreationEnded } from '@happier-dev/protocol/machines/managed/homeCreationV1';
 import { findManualSessionCreation } from '@/sync/ops/actions/sessionSpawnNewAction';
 
@@ -227,11 +228,13 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
     // A computer the Home makes itself has no operation: its row says when the Home is done. For both, the row says
     // whether the person gave the computer up, and then nothing opens its Session from here.
     const madeId = params.localCreationInFlight ? undefined : acquiredId ?? (acquisition && !acquisition.operation ? acquisition.managedId : undefined);
-    const madeRows = useManagedMachineInventory(madeId && executionScope ? [executionScope.serverId] : NO_SERVERS, madeId);
-    const made = madeId && executionScope
-        ? madeRows.machinesByServerId[executionScope.serverId]?.find(machine => machine.id === madeId) : undefined;
-    const makerIsDone = Boolean(made && !isManagedMachineCreationEnded(made)
-        && (acquired || made.homeCreation && !made.homeCreation.pending && !made.homeCreation.errorCode && made.enrolledMachineId));
+    const followsHome = !params.localCreationInFlight && !madeId && usesManagedHomeCreationRow(acquisition);
+    const madeRows = useManagedMachineInventory((followsHome || madeId) && executionScope ? [executionScope.serverId] : NO_SERVERS, madeId);
+    const inventoryServerId = executionScope ? resolveServerProfileScopeIdForIdentifier(executionScope.serverId) || executionScope.serverId : '';
+    const entry = madeRows.entries[inventoryServerId];
+    const made = entry?.accountId === executionScope?.accountId
+        ? entry?.machines.find(machine => followsHome ? matchesManagedCreationRequest(machine, acquisition) : machine.id === madeId) : undefined;
+    const makerIsDone = acquired ? Boolean(made && !isManagedMachineCreationEnded(made)) : readManagedHomeCreationProgress(made)?.kind === 'ready';
     // A start on a computer that exists tells its outcome itself. Without that word, such as after a reload, the Home is asked.
     // A draft that still has a computer to make gave the one of this request up.
     const askedRequestId = acquisition ? makerIsDone ? acquisition.requestId : null

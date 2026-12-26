@@ -6,7 +6,7 @@ import 'fake-indexeddb/auto';
 import * as React from 'react';
 import { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDeferred, renderHook } from '@/dev/testkit';
+import { createDeferred, renderHook, renderScreen } from '@/dev/testkit';
 import { createMachineFixture, createMachineReadBatchResponseFixture, createPlainMachineRowFixture, createPlainSharedMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
 import { createPlainAccountEncryptionCurrentnessFixture } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
@@ -31,8 +31,8 @@ import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
 import type { HandleCreateSessionOptions, useCreateNewSession } from './useCreateNewSession';
 import { SessionAuthoringValueV1Schema } from '@happier-dev/protocol/sessions/authoring/index';
 import type { DaemonMergedProjectionInputs } from '@/agents/backendCatalog/loadDaemonMergedProjectionInputs';
-import { managedMachineActionEndpointPathV1 } from '@happier-dev/protocol/machines/managed/actionsV1';
-import type { ManagedMachineV1 } from '@happier-dev/protocol/machines/managed/managedMachineV1';
+import { managedMachineActionEndpointPathV1, ManagedMachineActionOutputSchemasV1 } from '@happier-dev/protocol/machines/managed/actionsV1';
+import { ManagedMachineV1Schema, type ManagedMachineV1 } from '@happier-dev/protocol/machines/managed/managedMachineV1';
 import { ACTION_OPERATION_RPC_METHODS_V1, ACTION_OPERATION_RPC_METHODS_V2 } from '@happier-dev/protocol/actions/operations/v1';
 import type { NewSessionLaunchAttempt } from '../modules/newSessionLaunchAttempt';
 import type { NewSessionConnectedServicesSelectionContentProps } from '../components/NewSessionConnectedServicesSelectionContent';
@@ -259,6 +259,11 @@ const runtime = installSessionPaneRuntimeTestHarness({
         if (new URL(String(url)).pathname === managedMachineActionEndpointPathV1('machines.managed.get')) {
             if (!managedMachine) return Response.json({ code: 'managed_not_found' }, { status: 404 });
             return Response.json(managedPresetContent ? { machine: managedMachine, presetContent: managedPresetContent } : managedMachine);
+        }
+        if (requestUrl.pathname === managedMachineActionEndpointPathV1('machines.managed.list')) {
+            return Response.json(ManagedMachineActionOutputSchemasV1['machines.managed.list'].parse({
+                machines: managedMachine ? [managedPresetContent ? { machine: managedMachine, presetContent: managedPresetContent } : managedMachine] : [],
+            }));
         }
         if (new URL(String(url)).pathname === '/v2/account/settings') {
             if (managedDeleteSettings) return Response.json({ content: { t: 'plain', v: { actionsSettingsV1: managedDeleteSettings } }, version: 1 });
@@ -1174,13 +1179,15 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         { made: 'its controller', reload: 'after the Session started', later: null },
         { made: 'its controller', reload: 'before its request was answered', later: 'Written after Send' },
         { made: 'the Home', reload: 'while the Home still worked', later: null },
+        { made: 'the Home', reload: 'while the Home still worked', later: null, stopped: 'cancel' },
+        { made: 'the Home', reload: 'while the Home still worked', later: null, stopped: 'failure' },
         { made: 'the Home', reload: 'after the Session started', later: 'Written after Send' },
         { made: 'its controller', reload: 'before its request was answered', later: null, deleted: 'before the answer' },
         { made: 'the Home', reload: 'while the Home still worked', later: null, deleted: 'before the answer' },
         { made: 'the Home', reload: 'after the Session started', later: null, deleted: 'while its Session is looked up' },
         { made: 'its controller', reload: 'before its request was answered', later: null, arrived: false },
         { made: 'the Home', reload: 'after the Session started', later: null, arrived: false },
-    ])('settles the draft of a start on a computer made by $made after a reload $reload (newer text: $later, deleted: $deleted, first message arrived: $arrived)', async ({ made, reload, later, deleted, arrived = true }) => {
+    ])('settles the draft of a start on a computer made by $made after a reload $reload (newer text: $later, deleted: $deleted, stopped: $stopped, first message arrived: $arrived)', async ({ made, reload, later, deleted, stopped, arrived = true }) => {
         const { readNewSessionDraftFromRepository, writeNewSessionDraftToRepository } = await import('@/components/sessions/composer/newSessionDraftRepositoryAdapter');
         const { flushSessionDraft, getSessionComposerDraftSnapshot, resetSessionDraftRepositoryForTests, writeNewSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
         const { buildNewSessionAuthoringDraftFromResolvedInputs } = await import('@/components/sessions/authoring/draft/sessionAuthoringDraftAdapters');
@@ -1194,12 +1201,35 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         const scope = { serverId: runtime.serverId, accountId: 'account-a' };
         const draftId = '0d0a6f0e-7f0c-4a7b-9a51-54a3a4a4c001';
         const address = { kind: 'newSession', draftId } as const;
-        const selection = await createManagedDraft();
+        const home = made === 'the Home';
+        const ordinary = await createManagedDraft();
+        const { launch, controller, ...facts } = ordinary.receipt;
+        const preset = { id: 'guest-preset', revision: 1, homeId: runtime.serverIdentityId };
+        const content = { t: 'plain' as const, v: { v: 1 as const, name: launch.name, launch } };
+        const { createManagedMachineSelectionDraft } = await import('@/sync/domains/state/newSessionManagedMachineDraft');
+        const selection = home ? createManagedMachineSelectionDraft({
+            selection: { kind: 'preset', ...preset }, receipt: { ...facts, launch },
+            presetContentOverride: { content },
+            presetOrigin: { ...preset, homeCreates: true }, archiveEffect: 'keep',
+        }) : ordinary;
         const draft = () => readNewSessionDraftFromRepository({ scope, draftId });
         const input = { selectedMachineId: null, selectedPath: '/tmp', selectedProfileId: null, selectedSecretId: null, agentType: agentId,
             permissionMode: 'default', acpSessionModeId: null, managedMachineSelection: selection } as const;
         writeNewSessionDraftToRepository({ scope, draftId, materializationIntent: 'userEdit', draft: { ...input, input: 'Submitted work', updatedAt: 1 } });
-        managedActionHttp = await createExternalActionAccountHttpBoundary({ serverUrl: 'https://session-pane.test',
+        if (home) managedConsentHttp = async (path, init) => {
+            if (path === '/v1/machines/managed/controller/admit') {
+                managedAcquireRequests.push(JSON.parse(String(init?.body)).originalActionEnvelope.input);
+                return await new Promise<Response>(() => {});
+            }
+            if (path === '/v1/machines/managed/controller/admit-control' && managedMachine) {
+                const input = JSON.parse(String(init?.body));
+                managedDeleteRequests.push({ actionId: input.action, target: input.homeId, input: input.input });
+                managedMachine = { ...removedMachine(managedMachine), homeCreation: {} };
+                return Response.json({ machine: managedMachine, presetContent: { content, recipients: [] }, replayed: false });
+            }
+            return null;
+        };
+        else managedActionHttp = await createExternalActionAccountHttpBoundary({ serverUrl: 'https://session-pane.test',
             serverIdentityId: runtime.serverIdentityId, accountId: 'account-a', machineId: 'controller',
             installationId: 'installation', actionId: 'machines.managed.acquire', tokenEpoch: 0,
             // The page is reloaded before this answer arrives.
@@ -1214,20 +1244,21 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         await act(async () => { void sender.getCurrent().handleCreateSession(); });
         await vi.waitFor(() => expect(managedAcquireRequests).toHaveLength(1));
         const requestId = draft()!.managedMachineAcquisition!.requestId;
+        expect(managedAcquireRequests[0]).toMatchObject({ agentStart: { initialInput: { text: 'Submitted work' } } });
         await sender.unmount();
         await flushSessionDraft({ scope, address });
         resetSessionDraftRepositoryForTests();
         managedActionHttp = null;
 
-        const controller = selection.receipt.controller;
-        const resource = { contributionRef: selection.receipt.launch.provider, schemaVersion: 1, value: { nativeId: 'made' } };
-        const home = made === 'the Home';
+        if (home) managedPresetContent = { content, recipientEnvelope: null };
+        const resource = { contributionRef: launch.provider, schemaVersion: 1, value: { nativeId: 'made' } };
         const ready = reload === 'after the Session started';
-        const row = (done: boolean): ManagedMachineV1 => ({ id: 'made', homeId: runtime.serverIdentityId, custodianAccountId: 'account-a',
-            launch: selection.receipt.launch, allocation: 'bound', resource, bootstrapInstalled: true, creationState: 'active',
+        const row = (done: boolean): ManagedMachineV1 => ManagedMachineV1Schema.parse({ id: 'made', homeId: runtime.serverIdentityId, custodianAccountId: 'account-a',
+            ...(home ? { preset: { id: preset.id, revision: preset.revision, contentEncryptionMode: 'plain' } } : { launch, resource }),
+            allocation: home && !done ? 'unsubmitted' : 'bound', bootstrapInstalled: true, creationState: 'active',
             desired: deleted === 'before the answer' ? 'delete' : 'start', desiredWhen: 'now', intentRevision: 0, retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false,
             ...(done ? { enrolledMachineId: 'm1' } : {}),
-            ...(home ? { homeCreation: done ? {} : { pending: true } } : { controller }) });
+            ...(home ? { creationRequestId: requestId, homeCreation: done ? {} : { pending: true } } : { controller }) });
         const report = (done: boolean) => actionOperationStore.mergeSnapshots({ serverId: runtime.serverId, snapshots: [{
             version: 1, operationId: 'made-operation', requestId, revision: done ? 2 : 1, actionId: 'machines.managed.acquire',
             state: done ? 'succeeded' : 'running', scope: { accountId: 'account-a', machineId: 'controller' }, title: 'Install',
@@ -1244,8 +1275,17 @@ describe('useCreateNewSession (projection currentness admission)', () => {
             managedFirstMessage = done && arrived ? 'Work' : null;
             publishHomeAccountChange(runtime.serverId, undefined, { source: 'socket', managedMachineChangedIds: ['made'] });
         };
-        if (home) writeNewSessionDraftToRepository({ scope, draftId, draft: { ...draft()!, updatedAt: 3,
-            managedMachineAcquisition: { ...draft()!.managedMachineAcquisition!, managedId: 'made' } } });
+        const { presentNewSessionManagedRun } = await import('./screenModel/newSessionManagedRun');
+        const acquisition = draft()!.managedMachineAcquisition!;
+        expect(acquisition).toMatchObject({ requestId });
+        expect(acquisition.managedId).toBeUndefined();
+        const composer = home && !ready && !deleted ? await mount(null, {
+            managedMachineSelection: selection, managedMachineAcquisition: acquisition, draftScope: scope, draftId,
+            selectedMachineId: null, selectedMachine: null, promptStore: createNewSessionPromptStore(draft()!.input),
+            onManagedMachineAcquisitionChange: () => {}, onManagedMachineEnrolled: async () => {},
+        }) : null;
+        const { NewSessionDraftsSection } = await import('@/components/sessions/shell/NewSessionDraftsSection');
+        const drafts = composer ? await renderScreen(React.createElement(NewSessionDraftsSection), { wrapper: runtime.Wrapper }) : null;
         const replace = vi.fn();
         let deleting = false;
         let given = false;
@@ -1259,12 +1299,53 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         { wrapper: runtime.Wrapper });
         try {
             if (later) writeNewSessionDraft({ scope, draftId, patch: { text: later }, materializationIntent: 'userEdit' });
+            expect(drafts?.findByTestId(`session-draft-launching:new-session:${draftId}`) ?? null).toBeNull();
             await act(async () => { work(ready); });
             if (!ready) {
                 // Nothing has started yet: the draft keeps its card and its text.
                 expect(replace).not.toHaveBeenCalled();
                 expect(draft()).toMatchObject({ input: later ?? 'Submitted work', managedMachineAcquisition: { requestId } });
                 expect(managedSessionLookups).toEqual([]);
+                if (composer) {
+                    const run = () => {
+                        const current = composer.getCurrent();
+                        return presentNewSessionManagedRun({ selection, acquisition, select: () => {},
+                            progress: current.managedMachineCreationProgress, retainedMachine: current.retainedManagedMachine,
+                            retryCreation: current.retryManagedMachineCreation, cancel: current.cancelManagedMachineCreation });
+                    };
+                    if (stopped === 'cancel') {
+                        await act(async () => { composer.getCurrent().cancelManagedMachineCreation(); });
+                        await vi.waitFor(() => expect(managedDeleteRequests).toMatchObject([
+                            { actionId: 'machines.managed.delete', input: { managedId: 'made' } },
+                        ]));
+                        expect(managedAcquireRequests).toHaveLength(1);
+                        expect(draft()?.input).toBe('Submitted work');
+                        return;
+                    }
+                    await vi.waitFor(() => expect(drafts!.findByTestId(`session-draft-launching:new-session:${draftId}`)).toBeTruthy());
+                    await vi.waitFor(() => expect(run()).toMatchObject({ kind: 'run', failure: null, onCancel: expect.any(Function),
+                        steps: expect.arrayContaining([expect.objectContaining({ id: 'install', state: 'running' })]) }));
+                    if (stopped === 'failure') {
+                        await act(async () => {
+                            managedMachine = { ...row(false), creationState: 'canceled', homeCreation: { errorCode: 'credential_unavailable' } };
+                            publishHomeAccountChange(runtime.serverId, undefined, { source: 'socket', managedMachineChangedIds: ['made'] });
+                        });
+                        await vi.waitFor(() => expect(composer.getCurrent().managedMachineCreationProgress).toMatchObject({
+                            kind: 'failed', managedId: 'made', code: 'credential_unavailable',
+                        }));
+                        expect(drafts!.findByTestId(`session-draft-launching:new-session:${draftId}`)).toBeNull();
+                        expect(draft()?.input).toBe('Submitted work');
+                        expect(replace).not.toHaveBeenCalled();
+                        return;
+                    }
+                    await act(async () => {
+                        managedMachine = { ...row(false), enrolledMachineId: 'm1' };
+                        publishHomeAccountChange(runtime.serverId, undefined, { source: 'socket', managedMachineChangedIds: ['made'] });
+                    });
+                    await vi.waitFor(() => expect(run()).toMatchObject({ kind: 'run', failure: null,
+                        steps: expect.arrayContaining([expect.objectContaining({ id: 'setup', state: 'running' })]) }));
+                    expect(composer.params.promptStore.getPrompt()).toBe('Submitted work');
+                }
                 await act(async () => { work(true); });
             }
             if (deleted) {
@@ -1304,6 +1385,8 @@ describe('useCreateNewSession (projection currentness admission)', () => {
             expect(managedSessionLookups).toHaveLength(home ? 1 : 0);
         } finally {
             await reopened.unmount();
+            await composer?.unmount();
+            await drafts?.unmount();
             resetSessionDraftRepositoryForTests();
         }
     });

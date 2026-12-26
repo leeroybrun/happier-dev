@@ -221,7 +221,7 @@ import { isDeferredManagedMachineAuthorPresetDraft, readManagedMachineSelectionR
 import { getSessionDraftSnapshot } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
 import type { NewSessionPreparedInstructions } from '../modules/newSessionLaunchIntent';
 import { isManagedMachineGone } from '@/components/settings/machines/managed/managedMachineDeleteReview';
-import { managedCreationThrownFailure, runManagedMachineCreation, settleEarlierManagedCreation, type ManagedMachineCreationProgress } from '@/components/settings/machines/managed/managedMachineCreation';
+import { managedCreationThrownFailure, matchesManagedCreationRequest, readManagedHomeCreationProgress, runManagedMachineCreation, settleEarlierManagedCreation, usesManagedHomeCreationRow, type ManagedMachineCreationProgress } from '@/components/settings/machines/managed/managedMachineCreation';
 import { confirmManagedMachineDeleteReview, presentDeletedManagedMachine } from '@/components/settings/machines/managed/managedMachineDeleteReview';
 import { prepareNewSessionSpaceMembership } from '../organization/prepareNewSessionSpaceMembership';
 import { useManagedMachineInventory } from '@/components/settings/machines/managed/useManagedMachineInventory';
@@ -3648,11 +3648,14 @@ export function useCreateNewSession(params: Readonly<{
     const retainedRowId = readsRetainedRow && managedAcquisitionMatchesSelection
         ? (visibleManagedProgress.kind === 'acquiring' || visibleManagedProgress.kind === 'failed' ? visibleManagedProgress.managedId : undefined) ?? retainedManagedId
         : undefined;
-    const retainedInventory = useManagedMachineInventory(retainedRowId && managedOperationServerId ? [managedOperationServerId] : [],
-        retainedRowId);
-    const retainedRow = retainedRowId && managedOperationServerId
-        ? retainedInventory.machinesByServerId[managedOperationServerId]?.find(machine => machine.id === retainedRowId) : undefined;
+    const acquisitionForRow = readsRetainedRow && managedAcquisitionMatchesSelection ? params.managedMachineAcquisition : null;
+    const followsHome = !retainedRowId && usesManagedHomeCreationRow(acquisitionForRow);
+    const retainedInventory = useManagedMachineInventory((followsHome || retainedRowId) && managedOperationServerId ? [managedOperationServerId] : [], retainedRowId);
     const retainedInventoryServerId = managedOperationServerId ? resolveServerProfileScopeIdForIdentifier(managedOperationServerId) || managedOperationServerId : '';
+    const retainedEntry = retainedInventory.entries[retainedInventoryServerId];
+    const retainedRow = retainedEntry?.accountId === managedOperationAccountId
+        ? retainedEntry?.machines.find(machine => followsHome ? matchesManagedCreationRequest(machine, acquisitionForRow) : machine.id === retainedRowId)
+        : undefined;
     // A draft that knows only its computer finds the work on it there, as the reader below does.
     const readRowOperation = () => {
         if (namedManagedOperation || params.managedMachineAcquisition?.operation || visibleManagedProgress.kind !== 'idle' || !retainedRow?.controller) return null;
@@ -3669,7 +3672,7 @@ export function useCreateNewSession(params: Readonly<{
                 operationObservation: managedOperation.observation,
                 code: managedOperation.snapshot.error?.errorCode ?? (managedOperation.snapshot.state === 'cancelled' ? 'creation_canceled' : 'installation_failed') }
             : { kind: 'acquiring', managedId: retainedManagedId, operation: managedOperation.snapshot, operationObservation: managedOperation.observation }
-        : visibleManagedProgress;
+        : visibleManagedProgress.kind === 'idle' ? readManagedHomeCreationProgress(retainedRow) ?? visibleManagedProgress : visibleManagedProgress;
     // While a new try prepares, the retained operation is still the last try's; this try reports its own failure.
     const endedBeforeThisTry = recoveredManagedProgress.kind === 'acquiring'
         && (managedOperation?.snapshot.state === 'failed' || managedOperation?.snapshot.state === 'cancelled');

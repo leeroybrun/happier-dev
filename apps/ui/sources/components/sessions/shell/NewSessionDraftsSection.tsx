@@ -50,6 +50,8 @@ import {
 } from '@/components/sessions/shell/resolveSessionListDensityViewState';
 import { useIsTablet } from '@/utils/platform/responsive';
 import { useTemporaryComputerLaunchObservation, type TemporaryComputerLaunchStatus } from '@/components/sessions/new/hooks/useTemporaryComputerLaunch';
+import { matchesManagedCreationRequest, readManagedHomeCreationProgress, usesManagedHomeCreationRow } from '@/components/settings/machines/managed/managedMachineCreation';
+import { useManagedMachineInventory } from '@/components/settings/machines/managed/useManagedMachineInventory';
 import { createRunnerActivationClient, type RunnerActivationClient } from '@/sync/api/ephemeralRunner/runnerActivationClient';
 import { createServerFetchAtEndpoint } from '@/sync/http/client';
 import { createServerRequestForServerAccountScope } from '@/sync/runtime/orchestration/serverScopedRpc/createServerRequestWithServerScope';
@@ -58,6 +60,7 @@ import {
     getServerProfileById,
     listServerProfiles,
     resolveServerProfileScopeId,
+    resolveServerProfileScopeIdForIdentifier,
 } from '@/sync/domains/server/serverProfiles';
 import { useServerProfilesGeneration } from '@/hooks/server/useServerProfilesGeneration';
 import {
@@ -497,14 +500,43 @@ const ServerScopedNewSessionDraftsSection = React.memo(function ServerScopedNewS
                 operations: actionOperations,
             }) ? [draft.draftId] : []
     ))), [actionOperations, drafts, props.scope.accountId]);
+    const managedStarts = React.useMemo(() => drafts.flatMap(draft => {
+        const local = draft.localSupplement.newSessionLocalState;
+        const acquisition = local?.managedMachineAcquisition;
+        if (!usesManagedHomeCreationRow(acquisition)) return [];
+        const target = local?.targetServerId ?? props.scope.serverId;
+        const serverId = resolveServerProfileScopeIdForIdentifier(target) || target;
+        return [{ draftId: draft.draftId, acquisition, serverId }];
+    }), [drafts, props.scope.serverId]);
+    const managedInventory = useManagedMachineInventory(managedStarts.map(({ serverId }) => serverId));
+    const managedLaunchState = React.useMemo(() => {
+        const result = new Map<string, NewSessionDraftLaunchState>();
+        const key = (serverId: string, id: string) => JSON.stringify([serverId, id]);
+        const ids = new Map(managedStarts.flatMap(start => start.acquisition.managedId
+            ? [[key(start.serverId, start.acquisition.managedId), start] as const] : []));
+        const requests = new Map(managedStarts.map(start => [key(start.serverId, start.acquisition.requestId), start]));
+        for (const [serverId, entry] of Object.entries(managedInventory.entries)) {
+            if (areServerProfileIdentifiersEquivalent(serverId, props.scope.serverId) && entry.accountId !== props.scope.accountId) continue;
+            for (const machine of entry.machines) {
+                const start = ids.get(key(serverId, machine.id))
+                    ?? (machine.creationRequestId ? requests.get(key(serverId, machine.creationRequestId)) : undefined);
+                if (!start || !matchesManagedCreationRequest(machine, start.acquisition)) continue;
+                const progress = readManagedHomeCreationProgress(machine);
+                if (progress?.kind === 'enrollment_pending') result.set(start.draftId, 'launching');
+                else if (progress?.kind === 'failed') result.set(start.draftId, 'failed');
+            }
+        }
+        return result;
+    }, [managedStarts, managedInventory.entries, props.scope.accountId, props.scope.serverId]);
     const launchStateByDraftId = React.useMemo(() => new Map(drafts.flatMap((draft) => {
-        const launchState = resolveNewSessionDraftLaunchState({
+        const managedState = managedLaunchState.get(draft.draftId);
+        const launchState = managedState === 'launching' ? managedState : resolveNewSessionDraftLaunchState({
             accountId: props.scope.accountId,
             launchUserAttemptId: draft.localSupplement.launchUserAttemptId,
             operations: actionOperations,
-        });
+        }) ?? managedState;
         return launchState ? [[draft.draftId, launchState] as const] : [];
-    })), [actionOperations, drafts, props.scope.accountId]);
+    })), [actionOperations, drafts, managedLaunchState, props.scope.accountId]);
     const selectableMachineIds = React.useMemo(() => new Set(machineMembership.selectableMachineIds), [machineMembership.selectableMachineIds]);
     const unknownMachineIds = React.useMemo(() => new Set(machineMembership.unknownMachineIds), [machineMembership.unknownMachineIds]);
     const availabilityByDraftId = React.useMemo(() => {
