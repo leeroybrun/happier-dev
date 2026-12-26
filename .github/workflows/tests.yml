@@ -1971,6 +1971,7 @@ jobs:
 
       - name: Install dependencies
         env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
           npm_config_production: "false"
         uses: ./.github/actions/install-pnpm-dependencies
         with:
@@ -2026,6 +2027,7 @@ jobs:
 
       - name: Install dependencies
         env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
           npm_config_production: "false"
         uses: ./.github/actions/install-pnpm-dependencies
         with:
@@ -2208,6 +2210,7 @@ jobs:
       - name: Install dependencies
         if: ${{ !cancelled() }}
         env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
           npm_config_production: "false"
         uses: ./.github/actions/install-pnpm-dependencies
         with:
@@ -2239,6 +2242,7 @@ jobs:
       - name: Run shared package unit tests
         if: ${{ !cancelled() }}
         env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
           HAPPIER_SHIPPED_TREE: ${{ github.workspace }}/.ci/released-cli-stable
         run: pnpm run test:shared-packages --mode ci --part=${{ matrix.part }}/5
 
@@ -2262,6 +2266,7 @@ jobs:
 
       - name: Install dependencies
         env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
           npm_config_production: "false"
         uses: ./.github/actions/install-pnpm-dependencies
         with:
@@ -2277,6 +2282,8 @@ jobs:
           -e 'await (await import(process.cwd() + "/apps/cli/src/test-setup.ts")).prepareNativeCustody(process.cwd() + "/apps/cli", undefined, { sessionTargets: false })'
 
       - name: Run every plugin workspace test
+        env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
         run: pnpm run test:plugin-workspaces
 
       - name: Run every plugin workspace typecheck
@@ -2360,6 +2367,8 @@ jobs:
 
       - name: Build the shared packages
         if: ${{ !cancelled() && matrix.part == 1 }}
+        env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
         run: pnpm --dir apps/server run build:shared
 
       - name: Run tests of the built Server
@@ -2482,6 +2491,8 @@ jobs:
 
       - name: Build the workspace packages
         # Two journeys start the Stack's and the CLI's own scripts, which load built packages.
+        env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
         run: pnpm run build:packages
 
       - name: Run db contract suite (Postgres)
@@ -2586,8 +2597,12 @@ jobs:
           node apps/ui/scripts/prepareUiBrowserBundles.mjs
 
       - name: Build the packages and plugin pages a few tests load
+        # HAPPIER_WORKSPACE_BUILD_MODE: source-dev writes the JavaScript without checking types, here and in the other
+        # test jobs. A landed type error once made 50 unrelated files red; types are read elsewhere.
         # If this fails, only the tests that load built files turn red; all others run from source.
         continue-on-error: true
+        env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
         run: |
           failed=0
           pnpm run build:packages --for-component=apps/cli || failed=1
@@ -2699,6 +2714,7 @@ jobs:
 
       - name: Install dependencies
         env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
           npm_config_production: "false"
         uses: ./.github/actions/install-pnpm-dependencies
         with:
@@ -3819,6 +3835,7 @@ jobs:
 
       - name: Install dependencies
         env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
           npm_config_production: "false"
         uses: ./.github/actions/install-pnpm-dependencies
         with:
@@ -3963,6 +3980,7 @@ jobs:
 
       - name: Install dependencies
         env:
+          HAPPIER_WORKSPACE_BUILD_MODE: source-dev
           npm_config_production: "false"
         uses: ./.github/actions/install-pnpm-dependencies
         with:
