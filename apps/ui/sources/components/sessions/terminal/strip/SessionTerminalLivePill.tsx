@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Animated, Platform } from 'react-native';
+import { Animated, Platform, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { DETAILS_TAB_HEADER_METRICS, DETAILS_TAB_STRIP_METRICS } from '@/components/appShell/panes/details/header/detailsTabHeaderMetrics';
@@ -26,6 +26,7 @@ export const SessionTerminalLivePill = React.memo(function SessionTerminalLivePi
     url: string;
     onOpen: (url: string) => void;
     testID?: string;
+    touchTarget?: boolean;
 }>) {
     const styles = stylesheet;
     const { theme } = useUnistyles();
@@ -56,7 +57,17 @@ export const SessionTerminalLivePill = React.memo(function SessionTerminalLivePi
         [arrival],
     );
     const address = describeTerminalAddress(props.url);
-    return (
+    const open = {
+        testID: props.testID ? `${props.testID}-open` : undefined,
+        accessibilityRole: 'button' as const,
+        accessibilityLabel: t('terminalWorkspace.livePill.a11y', { address }),
+        onPress: () => props.onOpen(props.url),
+    };
+    const openLabel = <>
+        <Icon name="arrow-square-out" size={10} color={theme.colors.surface.base} />
+        <Text style={styles.openLabel}>{t('terminalWorkspace.livePill.open')}</Text>
+    </>;
+    const pill = (
         <Animated.View
             testID={props.testID}
             style={[
@@ -67,18 +78,20 @@ export const SessionTerminalLivePill = React.memo(function SessionTerminalLivePi
         >
             <Icon name="globe" size={12} color={theme.colors.text.secondary} />
             <Text style={styles.address} numberOfLines={1}>{address}</Text>
-            <HappierPressable
-                testID={props.testID ? `${props.testID}-open` : undefined}
-                accessibilityRole="button"
-                accessibilityLabel={t('terminalWorkspace.livePill.a11y', { address })}
-                onPress={() => props.onOpen(props.url)}
-                style={({ pressed }) => [styles.open, pressed ? { opacity: motionTokens.press.opacity } : null]}
-            >
-                <Icon name="arrow-square-out" size={10} color={theme.colors.surface.base} />
-                <Text style={styles.openLabel}>{t('terminalWorkspace.livePill.open')}</Text>
-            </HappierPressable>
+            {props.touchTarget ? <View style={styles.open}>{openLabel}</View> : (
+                <HappierPressable {...open}
+                    style={({ pressed }) => [styles.open, pressed ? { opacity: motionTokens.press.opacity } : null]}>
+                    {openLabel}
+                </HappierPressable>
+            )}
         </Animated.View>
     );
+    return props.touchTarget ? (
+        <HappierPressable {...open}
+            style={({ pressed }) => [styles.touchTarget, pressed ? { opacity: motionTokens.press.opacity } : null]}>
+            {pill}
+        </HappierPressable>
+    ) : pill;
 });
 
 const stylesheet = StyleSheet.create((theme) => ({
@@ -95,6 +108,14 @@ const stylesheet = StyleSheet.create((theme) => ({
         marginRight: 6,
         flexShrink: 1,
         minWidth: 0,
+        maxWidth: '100%',
+    },
+    touchTarget: {
+        minHeight: Platform.OS === 'android' ? 48 : 44,
+        justifyContent: 'center',
+        alignItems: 'flex-start',
+        alignSelf: 'stretch',
+        paddingHorizontal: 8,
     },
     pillFresh: {
         borderColor: theme.colors.status.connected,
@@ -107,6 +128,7 @@ const stylesheet = StyleSheet.create((theme) => ({
         flexShrink: 1,
     },
     open: {
+        flexShrink: 0,
         height: 16,
         flexDirection: 'row',
         alignItems: 'center',

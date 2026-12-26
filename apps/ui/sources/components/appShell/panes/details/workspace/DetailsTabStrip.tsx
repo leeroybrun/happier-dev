@@ -49,10 +49,10 @@ function detailsAriaId(kind: 'tab' | 'panel', paneScopeId: string | undefined, g
     return `details:${kind}:${encodeURIComponent(paneScopeId ?? '')}:${encodeURIComponent(groupId)}:${encodeURIComponent(tabKey)}`;
 }
 
-export function detailsTabDestinationRef(tab: DetailsTabState, sessionId: string, serverId: string | null | undefined): DestinationRef {
+export function detailsTabDestinationRef(tab: DetailsTabState, sessionId: string, serverId: string | null | undefined, paneScopeId?: string): DestinationRef {
     return {
         kind: tab.kind === 'session' ? 'session' : 'sessionDetails',
-        params: { id: sessionId, ...(serverId ? { serverId } : {}), ...buildActiveDetailsRouteParams([tab], tab.key) },
+        params: { id: sessionId, ...(serverId ? { serverId } : {}), ...buildActiveDetailsRouteParams([tab], tab.key, undefined, paneScopeId) },
     };
 }
 
@@ -119,7 +119,7 @@ export const DetailsTabStrip = React.memo((props: DetailsTabStripProps) => {
     }, [resolveTabIconName, primaryColor, secondaryColor]);
     const wrapTab = React.useCallback((tab: DetailsTabState, content: React.ReactNode) => {
         const href = resolveTabHref ? resolveTabHref(tab)
-            : sessionId ? hrefForDestinationRef(EMPTY_CATALOG, detailsTabDestinationRef(tab, sessionId, serverId)) : null;
+            : sessionId ? hrefForDestinationRef(EMPTY_CATALOG, detailsTabDestinationRef(tab, sessionId, serverId, props.paneScopeId)) : null;
         const scope = workspace?.read().desktopPresentation;
         const windowTarget = props.paneScopeId && scope?.layoutId ? {
             kind: 'paneTab' as const, serverId: scope.serverId, accountId: scope.accountId,

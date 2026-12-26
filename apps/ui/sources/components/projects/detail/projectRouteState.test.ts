@@ -3,12 +3,23 @@ import { PluginUiNewSessionSeedV1Schema } from '@happier-dev/protocol/plugins/ui
 import type { WorkspaceRefV1 } from '@/sync/domains/workspaces/workspaceRefModel';
 import { resolveRepoWorktreeSelection } from '@/components/workspaces/scm/worktrees/resolveRepoWorktreeSelection';
 import { PROJECT_PAGES } from '@/components/workspaceCockpit/project/projectPages';
-import { buildProjectNewSessionOrigin, buildProjectNewSessionSeed, buildProjectRouteHref, readProjectAttachedDashboardSelection, readProjectCodeRouteLocation, readProjectFileRouteTarget, readProjectRouteCheckoutRootPath, readProjectRouteWorktreeSelection, resolveProjectOpenHref, resolveProjectRouteHeaderTitle, resolveProjectAuthoringReturn, readProjectSessionAuthoringOrigin } from './projectRouteState';
+import { buildProjectNewSessionOrigin, buildProjectNewSessionSeed, buildProjectRouteHref, readProjectAttachedDashboardSelection, readProjectCodeRouteLocation, readProjectFileRouteTarget, readProjectRouteCheckoutRootPath, readProjectRouteWorktreeSelection, readProjectTerminalRouteTarget, resolveProjectOpenHref, resolveProjectRouteHeaderTitle, resolveProjectAuthoringReturn, readProjectSessionAuthoringOrigin } from './projectRouteState';
 
 const workspaceRef: WorkspaceRefV1 = { id: 'wr_1', serverId: 'home-a', machineId: 'machine-a',
     rootPath: '/repo', label: 'Project Alpha', createdAtMs: 1, lastOpenedAtMs: null };
 
 describe('project route state', () => {
+    it('keeps the existing Project shell and checkout on a standalone Details address', () => {
+        const terminal = { kind: 'terminal' as const, terminalInstanceId: 'running-shell', terminalPaneInstanceKey: 'project-tab' };
+        const href = buildProjectRouteHref({
+            workspaceRefId: workspaceRef.id, serverId: workspaceRef.serverId, segment: 'overview',
+            surface: 'tabs', sourceSurface: 'terminal', activeRootPath: '/feature', defaultRootPath: '/repo',
+            activeWorktreeId: 'feature-checkout', initialResource: terminal,
+        });
+        const params = Object.fromEntries(new URL(href, 'https://happier.test').searchParams);
+        expect(params).toMatchObject({ serverId: workspaceRef.serverId, worktreeId: 'feature-checkout' });
+        expect(readProjectTerminalRouteTarget(params)).toEqual(terminal);
+    });
     it.each(PROJECT_PAGES)('creates and restores a New Session origin from the %s page', page => {
         const scope = { serverId: workspaceRef.serverId, accountId: 'account-a' };
         const origin = buildProjectNewSessionOrigin({ scope, page, workspace: {

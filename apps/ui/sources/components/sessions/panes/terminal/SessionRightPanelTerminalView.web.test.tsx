@@ -283,6 +283,57 @@ describe('SessionRightPanelTerminalView.web', () => {
         expect(ensureInput?.terminalKey).toBe(`${scopeId}:terminal:term-7`);
     });
 
+    it('resolves the original shared-computer attachment when opening standalone Details and reading its route again', async () => {
+        const { qualifyPaneScopeId } = await import('@/components/appShell/panes/paneScopeIdentity');
+        const { buildActiveDetailsRouteParams, createSessionPaneDetailsTab, parseSessionPaneUrlState } =
+            await import('../url/sessionPaneUrlState');
+        const { createTerminalDetailsTab, resolveTerminalDetailsWorkspaceScopeId } =
+            await import('@/components/terminal/terminalDetailsTabModel');
+        const { readSessionTerminalWorkspace } = await import('@/components/sessions/terminal/sessionTerminalWorkspace');
+        const { dispatchSessionTerminalWorkspaceCommand, readSessionTerminalWorkspaceForScope } =
+            await import('@/components/sessions/terminal/sessionTerminalWorkspaceRuntime');
+        const { useAppPaneScope } = await import('@/components/appShell/panes/hooks/useAppPaneScope');
+        const { useSessionTerminalIdentity } = await import('@/components/sessions/terminal/sessionTerminalMode');
+        const source = qualifyPaneScopeId(scopeId, 'source-tab');
+        const destination = qualifyPaneScopeId(scopeId, 'detached-tab');
+        const sharedMachineId = 'm-shared';
+        const terminal = { id: 'shared-shell', target: { kind: 'terminal_view' as const, machineId: sharedMachineId,
+            terminalId: 'shared-pty', terminalKey: 'owner-shell', cwd: '/shared' } };
+        let sourcePane: ReturnType<typeof useAppPaneScope> | undefined;
+        function Source() {
+            sourcePane = useAppPaneScope(source);
+            return null;
+        }
+        const screen = await renderScreen(<Source />, { wrapper: runtime.Wrapper });
+        await act(async () => {
+            sourcePane?.setBottomTabState('terminal', readSessionTerminalWorkspace(undefined));
+            expect(dispatchSessionTerminalWorkspaceCommand(source, { type: 'open', terminal })).toBe(true);
+        });
+        expect(readSessionTerminalWorkspaceForScope(source)?.tabs.flatMap(tab => tab.terminals)).toContainEqual(terminal);
+        const tab = createTerminalDetailsTab({ title: 'Terminal', terminalInstanceId: terminal.id });
+        const params = buildActiveDetailsRouteParams([tab], tab.key, undefined, source);
+        let identity: ReturnType<typeof useSessionTerminalIdentity> | undefined;
+        function Target({ workspaceScope }: Readonly<{ workspaceScope: string }>) {
+            identity = useSessionTerminalIdentity({ sessionId: 's1', scopeId: workspaceScope, terminalInstanceId: terminal.id });
+            return null;
+        }
+        try {
+            await screen.update(<Target workspaceScope={source} />);
+            const original = identity;
+            expect(original).toMatchObject({ available: true, terminalTarget: terminal.target,
+                terminalKey: `${source}:terminal:${terminal.id}` });
+            for (const presentation of ['new tab', 'reloaded tab']) {
+                const route = parseSessionPaneUrlState(params)?.details;
+                const restored = route ? createSessionPaneDetailsTab(route) : null;
+                const originalWorkspace = resolveTerminalDetailsWorkspaceScopeId(destination, restored?.resource);
+                await screen.update(<Target key={presentation} workspaceScope={originalWorkspace} />);
+                expect(identity).toEqual(original);
+            }
+        } finally {
+            await screen.unmount();
+        }
+    });
+
     it('uses the typed session-attach launch intent without workspace-shell inputs', async () => {
         const SessionEmbeddedTerminalPaneWeb = await loadSessionEmbeddedTerminalPaneWeb();
 

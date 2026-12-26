@@ -340,9 +340,11 @@ const SessionDetailsPanelContent = React.memo((props: SessionDetailsPanelProps) 
             closeDetailsTab,
             openDetailsTab,
             boardHost: pane.scopeState.mainHidden ? 'focusedDetails' : 'details',
+            controlledDestination,
         }) : [], [
         openBrowserViewTarget,
         browserProductModels,
+        controlledDestination,
         getStartEditingFileHandler,
         localServiceLauncherState,
         localServicePreviewState,

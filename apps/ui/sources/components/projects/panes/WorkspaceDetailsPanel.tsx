@@ -494,16 +494,18 @@ export const WorkspaceDetailsPanel = React.memo((props: WorkspaceDetailsPanelPro
     }, [deviceType, editorArrangement, iconButtonStyle, props.onRequestClose, requestClose, theme.colors.text.secondary]);
 
     const resolveTabHref = React.useCallback((tab: DetailsTabState) => {
-        const details = parseSessionPaneUrlState(buildActiveDetailsRouteParams([tab], tab.key))?.details;
-        if (details?.kind !== 'file' && details?.kind !== 'commit') return null;
+        const details = parseSessionPaneUrlState(buildActiveDetailsRouteParams([tab], tab.key, undefined, props.scopeId))?.details;
+        if (details?.kind !== 'file' && details?.kind !== 'commit' && details?.kind !== 'terminal') return null;
         return buildProjectRouteHref({
             workspaceRefId: props.workspaceRef.id,
             serverId: props.workspaceRef.serverId,
-            segment: details.kind === 'file' ? 'code' : 'changes', activeRootPath: effectiveRootPath, defaultRootPath: props.workspaceRef.rootPath,
+            segment: details.kind === 'file' ? 'code' : details.kind === 'commit' ? 'changes' : 'overview',
+            ...(details.kind === 'terminal' ? { surface: 'tabs' as const } : {}),
+            activeRootPath: effectiveRootPath, defaultRootPath: props.workspaceRef.rootPath,
             activeWorktreeId: props.activeWorktreeId,
-            sourceSurface: details.kind === 'file' ? 'browse' : 'git', initialResource: details,
+            sourceSurface: details.kind === 'file' ? 'browse' : details.kind === 'commit' ? 'git' : 'terminal', initialResource: details,
         });
-    }, [effectiveRootPath, props.activeWorktreeId, props.workspaceRef.id, props.workspaceRef.serverId, props.workspaceRef.rootPath]);
+    }, [effectiveRootPath, props.activeWorktreeId, props.scopeId, props.workspaceRef.id, props.workspaceRef.serverId, props.workspaceRef.rootPath]);
 
     if (props.destinationTab !== undefined) return props.destinationTab ? renderTabContent(props.destinationTab) : renderEmptyState();
 

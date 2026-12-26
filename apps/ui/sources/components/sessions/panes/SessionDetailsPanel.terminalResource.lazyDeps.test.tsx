@@ -22,6 +22,23 @@ vi.mock('@/components/sessions/files/views/SessionScmStashDetailsView', () => {
 });
 
 describe('SessionDetailsPanel (terminal resource lazy deps)', () => {
+    it('renders the original terminal when a standalone destination owns its Details selection', async () => {
+        const { SessionDetailsPanel } = await import('./SessionDetailsPanel');
+        const { qualifyPaneScopeId } = await import('@/components/appShell/panes/paneScopeIdentity');
+        const { SessionEmbeddedTerminalPane } = await import('@/components/sessions/terminal/SessionEmbeddedTerminalPane');
+        const source = qualifyPaneScopeId('session:s1', 'origin');
+        const destination = qualifyPaneScopeId('session:s1', 'detached');
+        const screen = await renderScreen(<runtime.Wrapper>
+            <SessionDetailsPanel sessionId="s1" routeServerId={runtime.serverId} scopeId={destination}
+                destinationTab={{ key: 'terminal:term-1', kind: 'terminal', title: 'Terminal', isPinned: true, isPreview: false,
+                    resource: { kind: 'terminal', terminalInstanceId: 'term-1', terminalPaneInstanceKey: 'origin' } }}
+            />
+        </runtime.Wrapper>);
+        expect(screen.tree.findAllByType(SessionEmbeddedTerminalPane).map(terminal => terminal.props)).toEqual([
+            expect.objectContaining({ scopeId: source, terminalInstanceId: 'term-1' }),
+        ]);
+    });
+
     it('renders terminal details without loading heavy non-terminal detail modules', async () => {
         const { SessionDetailsPanel } = await import('./SessionDetailsPanel');
         const { SessionEmbeddedTerminalPane } = await import('@/components/sessions/terminal/SessionEmbeddedTerminalPane');

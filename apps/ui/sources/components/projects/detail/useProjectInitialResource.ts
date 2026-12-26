@@ -5,7 +5,7 @@ import { buildDetailsWorkspaceStateView } from '@/components/appShell/panes/deta
 import { getOwnDetailsWorkspaceRecordEntry } from '@/components/appShell/panes/details/workspace/detailsWorkspaceTypes';
 import * as React from 'react';
 import { useDestinationParams } from '@/components/appShell/workspace/DestinationInstanceHost';
-import { readProjectFileRouteTarget, readProjectRouteCompanion, readProjectRouteStringParam, readProjectSelectedRouteResource, serializeProjectInitialResource } from './projectRouteState';
+import { readProjectFileRouteTarget, readProjectRouteCompanion, readProjectRouteStringParam, readProjectSelectedRouteResource, readProjectTerminalRouteTarget, serializeProjectInitialResource } from './projectRouteState';
 import { createProjectCommitDetailsTab } from './projectDetailsTabBuilders';
 import { createSessionPaneDetailsTab } from '@/components/sessions/panes/url/sessionPaneUrlState';
 import type { WorkspaceRefV1 } from '@/sync/domains/workspaces/workspaceRefModel';
@@ -26,7 +26,10 @@ export function useProjectInitialResource(pane: Pick<AppPaneScopeApi, 'scopeId' 
     const params = useDestinationParams<Record<string, string | string[] | undefined>>();
     const fileTarget = readProjectFileRouteTarget(params);
     const commit = readProjectRouteStringParam(params.initialCommit);
-    const tab = fileTarget ? createSessionPaneDetailsTab(fileTarget) : commit ? createProjectCommitDetailsTab(commit) : null;
+    const terminalTarget = readProjectTerminalRouteTarget(params);
+    const resource = terminalTarget ?? fileTarget ?? (commit ? { kind: 'commit' as const, sha: commit } : null);
+    const tab = commit && resource?.kind === 'commit' ? createProjectCommitDetailsTab(commit)
+        : resource ? createSessionPaneDetailsTab(resource) : null;
     const resourcePresence = useOptionalAppPaneContext(value => {
         const details = value.state.scopes[pane.scopeId]?.details;
         return { isOpen: details?.isOpen === true,
@@ -53,13 +56,11 @@ export function useProjectInitialResource(pane: Pick<AppPaneScopeApi, 'scopeId' 
         // Availability and unavailable selection are still owned by the sidebar registry/host.
         pane.selectRightDestination(typeof companion === 'string' ? { kind: 'builtin', id: companion } : companion);
     }, [canAdmit, companion, companionKey, deviceType, pane.scopeId, pane.selectRightDestination, pane.openBottom, pane.setBottomTab, pane.openRight, pane.setRightTab]);
-    const resource = fileTarget ?? (commit ? { kind: 'commit' as const, sha: commit } : null);
     const admissionKey = canAdmit && tab ? resourceAdmissionKey(pane.scopeId, resource) : null;
     const lastAdmitted = React.useRef<string | null>(null);
     React.useEffect(() => {
         // Route resources have no checkout authority until the shared resolver accepts an exact ref.
         if (!canAdmit) return;
-        const tab = fileTarget ? createSessionPaneDetailsTab(fileTarget) : commit ? createProjectCommitDetailsTab(commit) : null;
         if (!tab) {
             lastAdmitted.current = null;
             return;
@@ -74,7 +75,7 @@ export function useProjectInitialResource(pane: Pick<AppPaneScopeApi, 'scopeId' 
                 // This tab is already selected. Projecting it must not replay opening side effects
                 // such as promoting its preview or resetting the reading anchor.
                 lastAdmitted.current = resourceAdmissionKey(pane.scopeId, selected);
-                routerRef.current.setParams(serializeProjectInitialResource(selected, fileTarget));
+                routerRef.current.setParams(serializeProjectInitialResource(selected, resource));
             }
             return;
         }

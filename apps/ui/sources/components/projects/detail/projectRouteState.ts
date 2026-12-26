@@ -31,6 +31,12 @@ import {
 import { buildPluginProjectPageRoutePath } from '@/components/plugins/pages/pluginPageRoute';
 
 export type ProjectFileRouteTarget = Extract<SessionPaneUrlDetailsTarget, { kind: 'file' }>;
+type ProjectInitialResource = Extract<SessionPaneUrlDetailsTarget, { kind: 'file' | 'commit' | 'terminal' }>;
+
+export function readProjectTerminalRouteTarget(params: Readonly<Record<string, unknown>>) {
+    const details = parseSessionPaneUrlState(params)?.details;
+    return details?.kind === 'terminal' ? details : null;
+}
 export type ProjectRouteHref = ReturnType<typeof resolveProjectRoutePathForSurface>
     | `/projects/${string}/plugins/${string}/${string}`;
 
@@ -56,7 +62,9 @@ export function readProjectRouteCompanion(params: Readonly<Record<string, string
 export function readProjectSelectedRouteResource(details: (Pick<PaneDetailsStateView, 'isOpen' | 'tabs' | 'activeTabKey'> & Partial<Pick<PaneDetailsStateView, 'tabState'>>) | null | undefined) {
     if (!details?.isOpen) return undefined;
     const resource = parseSessionPaneUrlState(buildActiveDetailsRouteParams(details.tabs, details.activeTabKey, details.tabState))?.details;
-    return resource?.kind === 'file' || resource?.kind === 'commit' ? resource : undefined;
+    return resource?.kind === 'file' || resource?.kind === 'commit' || (resource?.kind === 'terminal' && resource.terminalPaneInstanceKey)
+        ? resource
+        : undefined;
 }
 
 export function readProjectFileRouteTarget(params: Readonly<Record<string, unknown>>): ProjectFileRouteTarget | null {
@@ -251,16 +259,20 @@ export function normalizeProjectDetailsSourceSurface(value: unknown): ProjectDet
 }
 
 /** Resource projection replaces only its launch fields, leaving the Project's other route context intact. */
-export function serializeProjectInitialResource(resource: ProjectFileRouteTarget | Readonly<{ kind: 'commit'; sha: string }> | null,
-    previousFile?: ProjectFileRouteTarget | null): Record<string, string | undefined> {
+export function serializeProjectInitialResource(resource: ProjectInitialResource | null,
+    previousResource?: ProjectInitialResource | null): Record<string, string | undefined> {
     const params: Record<string, string | undefined> = { initialFile: undefined, initialCommit: undefined,
         fileView: undefined, fileViewer: undefined, blame: undefined, fileOpenAs: undefined };
     for (const key of FILE_TARGET_ANCHOR_PARAM_KEYS) params[key] = undefined;
     // A standalone comparisonId is Project context. Only a parsed file comparison owns
     // these selector fields; let its canonical serializer name what must be withdrawn.
-    if (previousFile?.changes) {
-        for (const key of Object.keys(serializeScmReviewTarget({ comparison: previousFile.changes }))) params[key] = undefined;
+    if (previousResource?.kind === 'file' && previousResource.changes) {
+        for (const key of Object.keys(serializeScmReviewTarget({ comparison: previousResource.changes }))) params[key] = undefined;
     }
+    if (previousResource?.kind === 'terminal') {
+        for (const key of Object.keys(serializeSessionPaneUrlState({ details: previousResource }))) params[key] = undefined;
+    }
+    if (resource?.kind === 'terminal') Object.assign(params, serializeSessionPaneUrlState({ details: resource }));
     if (resource?.kind === 'commit') params.initialCommit = resource.sha;
     if (resource?.kind === 'file') {
         params.initialFile = resource.path;
@@ -281,7 +293,7 @@ export function buildProjectRouteHref(input: Readonly<{
     activeWorktreeId?: string | null;
     showWorktrees?: boolean;
     sourceSurface?: ProjectDetailsSourceSurface | null;
-    initialResource?: ProjectFileRouteTarget | Readonly<{ kind: 'commit'; sha: string }> | null;
+    initialResource?: ProjectInitialResource | null;
     codeLocation?: WorkspaceCodeLocation;
     companion?: PluginUiNewSessionSeedOriginV1['companion'] | null;
     /** A newly selected Details destination replaces the old Details and initial-resource intent. */
@@ -324,7 +336,7 @@ export function buildProjectRouteHref(input: Readonly<{
         Object.assign(resourceParams, serializeSessionPaneUrlState(input.details ? { details: input.details } : {}));
     }
     if (input.initialResource !== undefined && input.details === undefined) {
-        for (const [key, value] of Object.entries(serializeProjectInitialResource(input.initialResource, readProjectFileRouteTarget(input.routeParams ?? {})))) {
+        for (const [key, value] of Object.entries(serializeProjectInitialResource(input.initialResource, readProjectTerminalRouteTarget(input.routeParams ?? {}) ?? readProjectFileRouteTarget(input.routeParams ?? {})))) {
             if (value === undefined) delete routeParams[key];
             else resourceParams[key] = value;
         }

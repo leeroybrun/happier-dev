@@ -22,6 +22,16 @@ const context = { agentId: null, agentName: null, agentAsking: false, agentTermi
 
 describe('Terminal page renderer ownership', () => {
     afterEach(standardCleanup);
+    it('opens the focused Shell’s full address from the phone terminal', async () => {
+        const url = 'http://localhost:5173/a-path-longer-than-fifty-terminal-columns/with-another-segment';
+        const withAddress = [{ ...tabs[0]!, members: [{ ...tabs[0]!.members[0]!, url }] }];
+        const open = vi.fn();
+        const screen = await renderScreen(<SessionTerminalPageView
+            workspace={workspace} tabs={withAddress} context={context}
+            onAction={() => {}} onOpenUrl={open} renderTerminal={() => null} testIdPrefix="phone-address" />);
+        await act(async () => screen.pressByTestId('phone-address-live-open'));
+        expect(open).toHaveBeenCalledWith(url, 'owned-elsewhere');
+    });
     it.each(['phone', 'desktop'] as const)('keeps four visited Shell instances mounted across %s tab activation', async device => {
         const mounts = new Map<string, number>();
         const unmounts: string[] = [];

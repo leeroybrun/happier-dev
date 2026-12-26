@@ -6,8 +6,10 @@ import {
     createSessionDetailsTerminalTab,
     SESSION_PRIMARY_TERMINAL_INSTANCE_ID,
 } from '@/components/sessions/terminal/embeddedTerminalDocking';
+import { readPaneScopeInstanceKey } from '@/components/appShell/panes/paneScopeIdentity';
 import {
     isTerminalDetailsTab,
+    readTerminalDetailsPaneInstanceKey,
     resolveTerminalDetailsInstanceId,
 } from '@/components/terminal/terminalDetailsTabModel';
 import {
@@ -48,7 +50,7 @@ export type SessionPaneUrlDetailsTarget =
     | (Readonly<{ kind: 'scmReview' }> & SessionScmReviewTarget)
     | Readonly<{ kind: 'scmStash' }>
     | Readonly<{ kind: 'scmPullRequest' }>
-    | Readonly<{ kind: 'terminal'; terminalInstanceId?: string }>
+    | Readonly<{ kind: 'terminal'; terminalInstanceId?: string; terminalPaneInstanceKey?: string }>
     | Readonly<{ kind: 'discussion'; discussionId: string }>
     | Readonly<{ kind: 'board'; focusTarget?: SessionBoardDetailsFocusTarget }>
     | Readonly<{ kind: 'computerScreen'; machineId: string }>;
@@ -58,7 +60,7 @@ export type SessionPaneUrlDetailsTarget =
  * route all read this one list, so a target's extra params (a review comparison) survive reload/back.
  */
 export const SESSION_PANE_URL_PARAM_KEYS = [
-    'right', 'bottom', 'details', 'path', 'sha', 'terminalInstanceId', 'discussionId', 'machineId', 'boardItemId',
+    'right', 'bottom', 'details', 'path', 'sha', 'terminalInstanceId', 'terminalPaneInstanceKey', 'discussionId', 'machineId', 'boardItemId',
     'comparison', 'area', 'comparisonId', 'scmResultId', 'scmResultCwd', 'turnId', 'checkpointReceiptId', 'evidence', 'head', 'base', 'baseOid', 'headOid', 'commit', 'parent', 'view', 'explain', 'pullRequest', 'evidenceSessionId',
     'fileView', 'fileViewer', 'blame', 'fileOpenAs', 'rootPath', 'galleryScope',
     ...FILE_TARGET_ANCHOR_PARAM_KEYS,
@@ -184,6 +186,7 @@ export function parseSessionPaneUrlState(params: Readonly<Record<string, unknown
     const pathRaw = readSingleStringParam(params, 'path') ?? '';
     const shaRaw = readSingleStringParam(params, 'sha')?.trim() ?? '';
     const terminalInstanceIdRaw = readSingleStringParam(params, 'terminalInstanceId')?.trim() ?? '';
+    const terminalPaneInstanceKey = readSingleStringParam(params, 'terminalPaneInstanceKey')?.trim();
     const discussionIdRaw = readSingleStringParam(params, 'discussionId')?.trim() ?? '';
     const boardItemIdRaw = readSingleStringParam(params, 'boardItemId')?.trim() ?? '';
     const machineIdRaw = readSingleStringParam(params, 'machineId')?.trim() ?? '';
@@ -212,9 +215,10 @@ export function parseSessionPaneUrlState(params: Readonly<Record<string, unknown
         details = { kind: 'scmPullRequest' };
     }
     if (detailsRaw === 'terminal') {
-        details = terminalInstanceIdRaw
-            ? { kind: 'terminal', terminalInstanceId: terminalInstanceIdRaw }
-            : { kind: 'terminal' };
+        details = { kind: 'terminal',
+            ...(terminalInstanceIdRaw ? { terminalInstanceId: terminalInstanceIdRaw } : {}),
+            ...(terminalPaneInstanceKey ? { terminalPaneInstanceKey } : {}),
+        };
     }
     if (detailsRaw === 'discussion' && discussionIdRaw) {
         details = { kind: 'discussion', discussionId: discussionIdRaw };
@@ -282,6 +286,7 @@ export function serializeSessionPaneUrlState(state: SessionPaneUrlState): Record
         if (typeof state.details.terminalInstanceId === 'string' && state.details.terminalInstanceId.trim().length > 0) {
             out.terminalInstanceId = state.details.terminalInstanceId.trim();
         }
+        if (state.details.terminalPaneInstanceKey) out.terminalPaneInstanceKey = state.details.terminalPaneInstanceKey;
     }
     if (state.details?.kind === 'discussion') {
         out.details = 'discussion';
@@ -359,9 +364,11 @@ function readActiveDetailsUrlTarget(
             resource: activeTab.resource,
             tabKey: activeTab.key,
         });
-        return terminalInstanceId && terminalInstanceId !== SESSION_PRIMARY_TERMINAL_INSTANCE_ID
-            ? { kind: 'terminal', terminalInstanceId }
-            : { kind: 'terminal' };
+        const terminalPaneInstanceKey = readTerminalDetailsPaneInstanceKey(activeTab.resource);
+        return { kind: 'terminal',
+            ...(terminalInstanceId && terminalInstanceId !== SESSION_PRIMARY_TERMINAL_INSTANCE_ID ? { terminalInstanceId } : {}),
+            ...(terminalPaneInstanceKey ? { terminalPaneInstanceKey } : {}),
+        };
     }
     if (activeTab.kind === 'discussion') {
         const target = resource?.target as { kind?: unknown; discussionId?: unknown } | null | undefined;
@@ -383,9 +390,15 @@ export function buildActiveDetailsRouteParams(
     detailsTabs: readonly unknown[],
     activeDetailsKey: string | null,
     tabState?: Readonly<Record<string, unknown>>,
+    sourcePaneScopeId?: string,
 ): Record<string, string> {
     const details = readActiveDetailsUrlTarget(detailsTabs, activeDetailsKey, tabState);
-    return details ? serializeSessionPaneUrlState({ details }) : {};
+    if (!details) return {};
+    if (details.kind === 'terminal' && !details.terminalPaneInstanceKey && sourcePaneScopeId) {
+        const terminalPaneInstanceKey = readPaneScopeInstanceKey(sourcePaneScopeId);
+        if (terminalPaneInstanceKey) return serializeSessionPaneUrlState({ details: { ...details, terminalPaneInstanceKey } });
+    }
+    return serializeSessionPaneUrlState({ details });
 }
 
 export function deriveSessionPaneUrlStateFromScopeState(scopeState: PaneScopeStateLike | null): SessionPaneUrlState | null {
@@ -456,8 +469,11 @@ export function createSessionPaneDetailsTab(
             break;
         case 'terminal': {
             const terminalInstanceId = target.terminalInstanceId?.trim();
-            tab = terminalInstanceId
-                ? createSessionDetailsTerminalTab({ terminalInstanceId })
+            tab = terminalInstanceId || target.terminalPaneInstanceKey
+                ? createSessionDetailsTerminalTab({
+                    terminalInstanceId: terminalInstanceId || SESSION_PRIMARY_TERMINAL_INSTANCE_ID,
+                    terminalPaneInstanceKey: target.terminalPaneInstanceKey,
+                })
                 : createPrimarySessionDetailsTerminalTab();
             break;
         }

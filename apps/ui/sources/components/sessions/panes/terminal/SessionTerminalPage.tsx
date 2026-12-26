@@ -27,6 +27,9 @@ import {
 import { useSessionTerminalDocumentTabs, type SessionTerminalDocumentTab } from '@/components/sessions/terminal/presentation/useSessionTerminalDocumentTabs';
 import { buildTerminalJumpMenuItem, renderSessionTerminalMark, SESSION_TERMINAL_STATUS_TONE, TERMINAL_MENU_GLYPH_PX } from '@/components/sessions/terminal/strip/sessionTerminalMenus';
 import { useSessionTerminalTabMenu } from '@/components/sessions/terminal/strip/useSessionTerminalTabMenu';
+import { useOpenSessionTerminalUrl } from '@/components/sessions/terminal/useOpenSessionTerminalUrl';
+import { SessionTerminalLivePill } from '@/components/sessions/terminal/strip/SessionTerminalLivePill';
+import { useSessionMachineTarget } from '@/components/sessions/model/useSessionMachineTarget';
 import { useSessionTerminalWorkspace } from '@/components/sessions/terminal/useSessionTerminalWorkspace';
 import { useOpenTerminalJump } from '@/components/sessions/terminal/jump/useOpenTerminalJump';
 import { parseSessionPaneScopeId } from '@/components/sessions/panes/sessionPaneScopeId';
@@ -59,6 +62,8 @@ export const SessionTerminalPage = React.memo(function SessionTerminalPage(props
         selectSessionTerminalWorkspaceHost(value.state, props.scopeId) === (props.presentation ?? 'right'));
     const serverId = parseSessionPaneScopeId(props.scopeId)?.address?.serverId ?? null;
     const context = useSessionTerminalDescribeContext(props.sessionId, serverId);
+    const machineTarget = useSessionMachineTarget(props.sessionId, serverId);
+    const onOpenUrl = useOpenSessionTerminalUrl(props.scopeId, props.sessionId, serverId, workspace, machineTarget?.machineId ?? null);
     const tabs = useSessionTerminalTabDescriptors({ sessionId: props.sessionId, scopeId: props.scopeId, workspace, context });
     const onAction = React.useCallback((actionId: SessionTerminalAction, input: Readonly<Record<string, unknown>>) => {
         void execute(actionId, input);
@@ -91,6 +96,7 @@ export const SessionTerminalPage = React.memo(function SessionTerminalPage(props
             onAction={onAction}
             tabMenu={tabMenu}
             onOpenJump={onOpenJump}
+            onOpenUrl={onOpenUrl}
             renderTerminal={renderTerminal}
             testIdPrefix={props.testIdPrefix}
         />
@@ -105,6 +111,7 @@ export const SessionTerminalPageView = React.memo(function SessionTerminalPageVi
     onAction: (actionId: SessionTerminalAction, input: Readonly<Record<string, unknown>>) => void;
     tabMenu?: Readonly<{ items: (tabId: string) => readonly DropdownMenuItem[]; select: (tabId: string, itemId: string) => void }> | null;
     onOpenJump?: () => void;
+    onOpenUrl?: (url: string, terminalId: string) => void;
     renderTerminal: (member: SessionTerminalMemberV1, descriptor: SessionTerminalDescriptor, focused: boolean) => React.ReactNode;
     /** The page keeps its discovery controls when a companion pane owns the live renderer. */
     renderTerminals?: boolean;
@@ -263,6 +270,10 @@ export const SessionTerminalPageView = React.memo(function SessionTerminalPageVi
                         </HappierPressable>
                     ) : null}
                 </View>
+            ) : null}
+            {props.renderTerminals !== false && focusedDescriptor?.url && props.onOpenUrl ? (
+                <SessionTerminalLivePill url={focusedDescriptor.url} touchTarget testID={testId('live')}
+                    onOpen={url => props.onOpenUrl?.(url, focusedDescriptor.terminalId)} />
             ) : null}
             <View style={styles.body} {...pagerResponder}>
                 {props.renderTerminals === false && tabs.length > 0 ? (

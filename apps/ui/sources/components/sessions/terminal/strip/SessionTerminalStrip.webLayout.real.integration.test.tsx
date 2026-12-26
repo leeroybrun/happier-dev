@@ -55,3 +55,49 @@ it.each([
         host.remove();
     }
 });
+
+it('fits a long address above the phone canvas and key rail with a reachable 44 px Open target', async () => {
+    const { SessionTerminalPageView } = await import('../../panes/terminal/SessionTerminalPage');
+    const terminal: SessionTerminalDescriptor = {
+        terminalId: 'web', title: 'Shell', mark: { kind: 'shell' }, status: 'running',
+        detail: null, borrowed: false, place: null,
+        url: 'http://127.0.0.1:42051/a-path-longer-than-fifty-terminal-columns/with-another-long-segment',
+    };
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    try {
+        await act(async () => root.render(
+            <HappierUiPlatformProvider platform={{ platform: 'web', colorScheme: 'light' }}>
+                <View style={{ width: 390, height: 700 }}>
+                    <SessionTerminalPageView
+                        workspace={{ v: 1, activeTabId: 'web', showList: false, tabs: [{
+                            id: 'web', focusedTerminalId: 'web',
+                            terminals: [{ id: 'web', target: { kind: 'workspace_shell' } }],
+                            root: { kind: 'leaf', terminalId: 'web' },
+                        }] }}
+                        tabs={[{ tabId: 'web', title: terminal.title, mark: terminal.mark, status: terminal.status, members: [terminal] }]}
+                        context={{ agentId: null, agentName: null, agentAsking: false, agentTerminalHost: null,
+                            sessionMachineId: null, sessionMachineName: null, machineName: () => null }}
+                        onAction={noop}
+                        onOpenUrl={noop}
+                        renderTerminal={() => <View style={{ flex: 1 }}><View testID="phone-canvas" style={{ flex: 1 }} />
+                            <View testID="phone-key-rail" style={{ height: 44 }} /></View>}
+                        testIdPrefix="phone-terminal"
+                    />
+                </View>
+            </HappierUiPlatformProvider>,
+        ));
+        const layout = await measureWebLayout(host, { viewport: { width: 390, height: 700 }, settle: replay => act(replay) });
+        const open = layout.rect('phone-terminal-live-open');
+        const pill = layout.rect('phone-terminal-live');
+        expect(open.height).toBeGreaterThanOrEqual(44);
+        expect(open.receivesPointer).toBe(true);
+        expect(pill.left).toBeGreaterThanOrEqual(0);
+        expect(pill.right).toBeLessThanOrEqual(390);
+        expect(open.bottom).toBeLessThanOrEqual(layout.rect('phone-canvas').top);
+        expect(layout.rect('phone-canvas').bottom).toBeLessThanOrEqual(layout.rect('phone-key-rail').top);
+    } finally {
+        await act(async () => root.unmount());
+        host.remove();
+    }
+});

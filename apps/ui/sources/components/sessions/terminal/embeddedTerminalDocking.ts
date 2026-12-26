@@ -12,10 +12,11 @@ export const SESSION_DETAILS_TERMINAL_TAB_KEY = buildTerminalDetailsTabKey(SESSI
 
 export function createSessionDetailsTerminalTab(params: Readonly<{
     terminalInstanceId: string;
+    terminalPaneInstanceKey?: string;
 }>) {
     return createTerminalDetailsTab({
         title: t('settings.terminal'),
-        terminalInstanceId: params.terminalInstanceId,
+        ...params,
     });
 }
 

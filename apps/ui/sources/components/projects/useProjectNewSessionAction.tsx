@@ -47,9 +47,11 @@ export function useProjectNewSessionAction(input: Readonly<{
     const origin = React.useMemo(() => {
         const current = paneContext?.getSnapshot().state.scopes[pane.scopeId]?.details;
         const details = current ? buildDetailsWorkspaceStateView(current) : null;
+        const selectedResource = readProjectSelectedRouteResource(details);
+        const resource = selectedResource?.kind === 'terminal' ? null : selectedResource ?? null;
         return accountScope && checkout ? buildProjectNewSessionOrigin({ scope: accountScope,
             workspace: workspaceAddressFromRefV2(checkout), page, routeParams,
-            resource: details?.tabs.length ? readProjectSelectedRouteResource(details) ?? null : undefined,
+            resource: details?.tabs.length ? resource : undefined,
             ...(companion ? { companion } : {}),
         }) : null;
     }, [accountScope, checkout, companion, paneContext, pane.scopeId, pane.scopeState, page, routeParams]);

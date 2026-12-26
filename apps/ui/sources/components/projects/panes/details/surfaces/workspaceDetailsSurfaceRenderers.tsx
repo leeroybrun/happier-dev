@@ -24,7 +24,7 @@ import { createSessionScmReviewDetailsTab } from '@/components/sessions/panes/de
 import { readFileTabChanges, readSessionScmReviewTarget } from '@/components/sessions/panes/url/sessionPaneUrlState';
 import { WorkspaceScmStashDetailsView } from '@/components/projects/panes/details/views/WorkspaceScmStashDetailsView';
 import { ProjectTerminalSurface } from '@/components/projects/detail/surfaces/ProjectTerminalSurface';
-import { readTerminalDetailsCwd, readTerminalDetailsInstanceId } from '@/components/terminal/terminalDetailsTabModel';
+import { readTerminalDetailsCwd, readTerminalDetailsInstanceId, resolveTerminalDetailsWorkspaceScopeId } from '@/components/terminal/terminalDetailsTabModel';
 import { resolveLocalServicePreviewPlatform } from '@/sync/domains/local/services/preview/platform';
 import type { WorkspaceScopeBase } from '@/sync/domains/workspaces/workspaceScope';
 import type { WorkspaceAddressV2 } from '@happier-dev/protocol/workspaces/workspaceRefV1';
@@ -279,7 +279,8 @@ export function createWorkspaceDetailsSurfaceRenderers(
                 if (!terminalInstanceId) return null;
                 return (
                     <ProjectTerminalSurface
-                        scopeId={options.scopeId}
+                        scopeId={resolveTerminalDetailsWorkspaceScopeId(options.scopeId, input.tab.resource)}
+                        detailsScopeId={options.scopeId}
                         workspaceRefId={options.workspaceRefId}
                         machineId={options.machineId}
                         rootPath={readTerminalDetailsCwd(input.tab.resource) ?? options.activeRootPath}

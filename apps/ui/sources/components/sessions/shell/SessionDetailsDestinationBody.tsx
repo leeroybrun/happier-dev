@@ -65,6 +65,7 @@ export function SessionDetailsDestinationBody() {
         path?: string;
         sha?: string;
         terminalInstanceId?: string;
+        terminalPaneInstanceKey?: string;
         discussionId?: string;
         sourceSurface?: string;
     }>();
@@ -145,14 +146,14 @@ export function SessionDetailsDestinationBody() {
         router.replace(fallbackDetailsHref as Href);
     }, [fallbackDetailsHref, retireDetailsPresentation, params.sourceSurface, persistSessionSurface, routeScope.serverId, router, sessionId]);
     const openDestinationTab = React.useCallback((tab: DetailsTab) => {
-        const selection = buildActiveDetailsRouteParams([tab], tab.key);
+        const selection = buildActiveDetailsRouteParams([tab], tab.key, undefined, scopeId);
         const query = new URLSearchParams();
         if (routeScope.serverId) query.set('serverId', routeScope.serverId);
         for (const [key, value] of Object.entries(selection)) {
             if (typeof value === 'string') query.set(key, value);
         }
         if (selection.details) router.push(`/session/${encodeURIComponent(sessionId)}/details?${query}`);
-    }, [routeScope.serverId, router, sessionId]);
+    }, [routeScope.serverId, router, scopeId, sessionId]);
 
     const writeSelectedDetailsParams = React.useCallback(() => {
         router.setParams(selectedDetailsParams);

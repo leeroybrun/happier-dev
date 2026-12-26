@@ -1,9 +1,11 @@
 import type { DetailsTab } from '@/components/appShell/panes/model/appPaneReducer';
+import { qualifyPaneScopeId, readResourcePaneScopeId } from '@/components/appShell/panes/paneScopeIdentity';
 import { randomUUID } from '@/platform/randomUUID';
 
 export type TerminalDetailsResource = Readonly<{
     kind: 'terminal';
     terminalInstanceId: string;
+    terminalPaneInstanceKey?: string;
     cwd?: string | null;
     title?: string | null;
 }>;
@@ -13,12 +15,14 @@ export function isTerminalDetailsResource(value: unknown): value is TerminalDeta
     const maybe = value as {
         kind?: unknown;
         terminalInstanceId?: unknown;
+        terminalPaneInstanceKey?: unknown;
         cwd?: unknown;
         title?: unknown;
     };
     return (
         maybe.kind === 'terminal'
         && (maybe.terminalInstanceId == null || (typeof maybe.terminalInstanceId === 'string' && maybe.terminalInstanceId.trim().length > 0))
+        && (maybe.terminalPaneInstanceKey === undefined || typeof maybe.terminalPaneInstanceKey === 'string' && maybe.terminalPaneInstanceKey.trim().length > 0)
         && (maybe.cwd == null || typeof maybe.cwd === 'string')
         && (maybe.title == null || typeof maybe.title === 'string')
     );
@@ -33,6 +37,16 @@ export function readTerminalDetailsInstanceId(value: unknown, fallbackInstanceId
         return fallbackInstanceId;
     }
     return null;
+}
+
+export function readTerminalDetailsPaneInstanceKey(resource: unknown): string | undefined {
+    return isTerminalDetailsResource(resource) ? resource.terminalPaneInstanceKey : undefined;
+}
+
+export function resolveTerminalDetailsWorkspaceScopeId(scopeId: string, resource: unknown): string {
+    const sourceInstanceKey = readTerminalDetailsPaneInstanceKey(resource);
+    // The address can name a different presentation of this resource, never another resource or Home.
+    return sourceInstanceKey ? qualifyPaneScopeId(readResourcePaneScopeId(scopeId), sourceInstanceKey) : scopeId;
 }
 
 export function readTerminalDetailsCwd(value: unknown): string | null {
@@ -77,6 +91,7 @@ export function isTerminalDetailsTab(input: Readonly<{
 export function createTerminalDetailsTab(params: Readonly<{
     title: string;
     terminalInstanceId?: string | null;
+    terminalPaneInstanceKey?: string;
     cwd?: string | null;
 }>): DetailsTab & Readonly<{ resource: TerminalDetailsResource }> {
     const terminalInstanceId = params.terminalInstanceId?.trim() || randomUUID();
@@ -89,6 +104,7 @@ export function createTerminalDetailsTab(params: Readonly<{
         resource: {
             kind: 'terminal',
             terminalInstanceId,
+            ...(params.terminalPaneInstanceKey ? { terminalPaneInstanceKey: params.terminalPaneInstanceKey } : {}),
             cwd: params.cwd ?? null,
         },
     };

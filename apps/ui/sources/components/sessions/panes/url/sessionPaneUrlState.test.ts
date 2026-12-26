@@ -5,6 +5,17 @@ import type { SessionScmReviewComparison } from '../details/sessionDetailsTabBui
 import { applySessionPaneUrlState, buildActiveDetailsRouteParams, createSessionPaneDetailsTab, deriveSessionPaneUrlStateFromScopeState, parseSessionPaneUrlState, reconcileSessionPaneScopeFromUrlState, serializeSessionPaneUrlState } from './sessionPaneUrlState';
 
 describe('sessionPaneUrlState', () => {
+    it('keeps the original terminal pane on the standalone Details address after reload', () => {
+        const terminal = { kind: 'terminal' as const, terminalInstanceId: 'shell-a' };
+        const tab = createSessionPaneDetailsTab(terminal)!;
+        const source = 'workspace:pane:original-tab:session:shared-session';
+        const params = buildActiveDetailsRouteParams([tab], tab.key, undefined, source);
+        const restored = parseSessionPaneUrlState(params)?.details;
+        expect(restored).toEqual({ ...terminal, terminalPaneInstanceKey: 'original-tab' });
+        const restoredTab = createSessionPaneDetailsTab(restored!)!;
+        expect(buildActiveDetailsRouteParams([restoredTab], restoredTab.key)).toEqual(params);
+    });
+
     it.each(['included', 'pending'] as const)('preserves a captured %s review across tab restore and URL reload', area => {
         const target = { kind: 'scmReview' as const,
             comparison: { kind: 'workingTree' as const, area, comparisonId: 'captured' }, view: 'files' as const };

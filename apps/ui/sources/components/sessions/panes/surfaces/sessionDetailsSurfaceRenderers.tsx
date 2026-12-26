@@ -44,7 +44,7 @@ import {
 } from '@/components/sessions/panes/details/sessionDetailsTabBuilders';
 import { SessionTerminalSurface } from './SessionTerminalSurface';
 import { SESSION_PRIMARY_TERMINAL_INSTANCE_ID } from '@/components/sessions/terminal/embeddedTerminalDocking';
-import { readTerminalDetailsInstanceId } from '@/components/terminal/terminalDetailsTabModel';
+import { readTerminalDetailsInstanceId, resolveTerminalDetailsWorkspaceScopeId } from '@/components/terminal/terminalDetailsTabModel';
 import {
     renderProviderSessionDetailsTab,
 } from '@/agents/registry/sessionSubagentUiBehavior';
@@ -119,6 +119,7 @@ type SessionDetailsSurfaceRendererOptions = Readonly<{
     closeDetailsTab: (tabKey: string) => void;
     openDetailsTab?: (tab: DetailsTab, options?: Readonly<{ intent?: 'default' | 'pinned' | 'preview' }>) => void;
     boardHost?: 'details' | 'focusedDetails';
+    controlledDestination?: boolean;
 }>;
 
 function readResourceKind(input: DetailsSurfaceRenderInputV1): string | null {
@@ -580,6 +581,8 @@ export function createSessionDetailsSurfaceRenderers(
                         scopeId={options.scopeId}
                         presentation="details"
                         terminalInstanceId={terminalInstanceId}
+                        terminalWorkspaceScopeId={resolveTerminalDetailsWorkspaceScopeId(options.scopeId, input.tab.resource)}
+                        destinationActive={options.controlledDestination ? input.active : undefined}
                         testIdPrefix={options.sessionScreenTestIdsEnabled ? 'session-details-terminal' : null}
                     />
                 );
