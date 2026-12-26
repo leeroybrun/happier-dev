@@ -36,15 +36,15 @@ describe('readSessionStateFieldFromMetadata', () => {
     expect(clearSessionStateFieldFromMetadata(next, 'intent.templateDraftRef')).toEqual(metadata);
   });
   it('attaches and detaches an approval profile against the reviewed Session revision', () => {
-    const metadata = { approvalProfileId: 'builtin:read-propose', path: '/repo' };
+    const metadata = { approvalProfileId: 'builtin:read-propose', approvalProfileTeamOrGroupDerived: true, path: '/repo' };
     const stale = createSessionStateFieldMetadataUpdater('intent.approvalProfileId', 'builtin:full-trust', 4);
     expect(() => stale(metadata, 5)).toThrowError(expect.objectContaining({ code: 'conflict' }));
     const attach = createSessionStateFieldMetadataUpdater('intent.approvalProfileId', 'builtin:apply-safe', 4);
-    expect(attach(metadata, 4)).toEqual({ ...metadata, approvalProfileId: 'builtin:apply-safe' });
-    expect(attach({ ...metadata, path: '/renamed' }, 5)).toEqual({ path: '/renamed', approvalProfileId: 'builtin:apply-safe' });
+    expect(attach(metadata, 4)).toEqual({ ...metadata, approvalProfileId: 'builtin:apply-safe', approvalProfileTeamOrGroupDerived: false });
+    expect(attach({ ...metadata, path: '/renamed' }, 5)).toEqual({ path: '/renamed', approvalProfileId: 'builtin:apply-safe', approvalProfileTeamOrGroupDerived: false });
     expect(() => attach({ ...metadata, approvalProfileId: 'builtin:full-trust' }, 6))
       .toThrowError(expect.objectContaining({ code: 'conflict' }));
-    expect(clearSessionStateFieldFromMetadata(metadata, 'intent.approvalProfileId')).toEqual({ ...metadata, approvalProfileId: null });
+    expect(clearSessionStateFieldFromMetadata(metadata, 'intent.approvalProfileId')).toEqual({ ...metadata, approvalProfileId: null, approvalProfileTeamOrGroupDerived: false });
   });
   it('sets, reads and clears registered retry progress without publishing equal progress again', () => {
     const progress = { turnId: 'turn-1', phase: 'retrying', attempt: 2, reason: 'connection_failed' } as const;

@@ -224,7 +224,7 @@ describe('AGENT_CLI_RUNTIME_SPECS', () => {
       systemCommandResolutionStrategy: 'known-user-first-runnable',
     });
     expect(getAgentCliRuntimeSpec('kimi')).toMatchObject({
-      knownUserBinDirSuffixes: ['.local/bin'],
+      knownUserBinDirSuffixes: ['.local/bin', '.kimi-code/bin'],
     });
     expect(getAgentCliRuntimeSpec('opencode')).toMatchObject({
       knownUserBinDirSuffixes: ['.opencode/bin', '.local/bin', 'AppData/Roaming/npm'],
@@ -313,6 +313,7 @@ describe('AGENT_CLI_RUNTIME_SPECS', () => {
       'copilot',
       'coderabbit',
       'deepsec',
+      'muse',
     ]);
     expect(getAgentCliSetupSupportedIds()).not.toContain('customAcp');
   });

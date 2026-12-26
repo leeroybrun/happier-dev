@@ -20,7 +20,7 @@ describe('agent tools delivery capability', () => {
   });
 
   it('classifies Pi native extension delivery separately from its agent caller surface', () => {
-    expect(getAgentToolsCapability('pi')).toEqual({ delivery: 'native_extension', support: 'experimental',
+    expect(getAgentToolsCapability('pi')).toEqual({ delivery: 'native_extension', support: 'experimental', noTools: false,
       mcpToolControl: { off: 'hidden', approval: 'host' } });
     expect(usesNativeExtensionTools('pi')).toBe(true);
     expect(usesNativeMcpTools('pi')).toBe(false);
@@ -28,7 +28,7 @@ describe('agent tools delivery capability', () => {
   });
 
   it('classifies native MCP providers through helper APIs', () => {
-    expect(getAgentToolsCapability('claude')).toEqual({ delivery: 'native_mcp', support: 'supported',
+    expect(getAgentToolsCapability('claude')).toEqual({ delivery: 'native_mcp', support: 'supported', noTools: true, nativeCodeMode: false,
       mcpToolControl: { off: 'hidden', approval: 'host' }, mcpToolCallIdMetaKey: 'claudecode/toolUseId' });
     expect(usesNativeMcpTools('claude')).toBe(true);
     expect(usesShellBridgeTools('claude')).toBe(false);
@@ -36,7 +36,7 @@ describe('agent tools delivery capability', () => {
   });
 
   it('classifies Gemini native MCP delivery through helper APIs', () => {
-    expect(getAgentToolsCapability('gemini')).toEqual({ delivery: 'native_mcp', support: 'supported',
+    expect(getAgentToolsCapability('gemini')).toEqual({ delivery: 'native_mcp', support: 'supported', noTools: true,
       mcpToolControl: { off: 'blocked', approval: 'host' } });
     expect(usesNativeMcpTools('gemini')).toBe(true);
     expect(usesShellBridgeTools('gemini')).toBe(false);

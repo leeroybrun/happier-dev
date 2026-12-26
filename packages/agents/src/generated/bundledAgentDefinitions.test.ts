@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { BUNDLED_AGENT_DEFINITIONS_BY_ID } from './bundledAgentDefinitions.js';
-import { readFileSync } from 'node:fs';
+import { readIndexedBundledDeclarationManifest } from '../../../../apps/cli/src/plugins/projection/registry/builtIn/declarationAssetFormat.mjs';
 import { PluginManifestV2Schema } from '@happier-dev/protocol/plugins/manifest';
 import { getAgentCore } from '../manifest.js';
 
 describe('bundledAgentDefinitions', () => {
   it('publishes the manifest-owned skills declaration for offline capability edits', () => {
-    const manifest = PluginManifestV2Schema.parse(JSON.parse(readFileSync(new URL('../../../../apps/cli/assets/bundled-plugin-manifests/codex.json', import.meta.url), 'utf8')));
+    const manifest = PluginManifestV2Schema.parse(readIndexedBundledDeclarationManifest(new URL('../../../../apps/cli/assets/bundled-plugin-manifests/codex.json', import.meta.url)));
     const declaration = manifest.contributes?.agents?.find(agent => agent.id === 'codex')?.capabilities?.skills;
     expect(declaration).toBeDefined();
     expect(getAgentCore('codex')).toHaveProperty('skills', declaration);

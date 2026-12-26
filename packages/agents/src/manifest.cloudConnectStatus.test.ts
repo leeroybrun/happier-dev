@@ -28,13 +28,13 @@ describe('AGENTS_CORE cloudConnect status', () => {
 
   it('exposes OpenAI API key connected service compatibility for codex/opencode/pi', () => {
     expect(AGENTS_CORE.codex.connectedServices?.supportedServiceIds).toContain('openai');
-    expect(AGENTS_CORE.opencode.connectedServices?.supportedServiceIds).toContain('openai');
+    expect(AGENTS_CORE.opencode.connectedServices?.supportedServiceIds).toContain('happier.voice.openai/openai');
     expect(AGENTS_CORE.pi.connectedServices?.supportedServiceIds).toContain('openai');
   });
 
   it('exposes Claude subscription connected-account compatibility for OpenCode', () => {
-    expect(AGENTS_CORE.opencode.connectedServices?.supportedServiceIds).toContain('claude-subscription');
-    expect(AGENTS_CORE.opencode.connectedServices?.supportedServiceIds).toContain('anthropic');
+    expect(AGENTS_CORE.opencode.connectedServices?.supportedServiceIds).toContain('happier.agent.claude/claude-subscription');
+    expect(AGENTS_CORE.opencode.connectedServices?.supportedServiceIds).toContain('happier.agent.claude/anthropic');
   });
 
   it('exposes Claude subscription connected-account compatibility for Pi', () => {
