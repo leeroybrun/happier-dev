@@ -552,7 +552,7 @@ export function isSessionNativeConversationUnreachable(cause: string | SpawnSess
         : cause?.kind === 'launch_error' ? cause.code
         : cause?.kind === 'connected_service_resume_unreachable' ? cause.reason
         : cause?.kind === 'connected_service_ux_diagnostic' ? cause.uxDiagnostic.code : undefined;
-    return code === 'codex_continuation_unreachable';
+    return code === 'codex_continuation_unreachable' || code === 'AGENT_RESUME_PROVIDER_STATE_MISSING';
 }
 
 function presentUnreachableConversation(cause: string | null | undefined): SessionActivationFailurePresentation | null {

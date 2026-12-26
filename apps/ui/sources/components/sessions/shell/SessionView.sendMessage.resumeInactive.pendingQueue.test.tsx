@@ -2549,12 +2549,13 @@ describe('SessionView (sendMessage resumeInactive pendingQueue)', () => {
         await screen.unmount();
     });
 
-    it.each(['conversation-gone', 'conversation-gone-replay-off', 'transient'] as const)(
+    it.each(['conversation-gone', 'native-state-missing', 'conversation-gone-replay-off', 'transient'] as const)(
         'offers Continue from the transcript only when Resume finds the native conversation gone (%s)', async variant => {
         storage.setState({ settings: { ...storage.getState().settings, sessionReplayEnabled: variant !== 'conversation-gone-replay-off' } });
         await stoppedSession();
         // The daemon's typed session.open refusal, as captured live on build #137 (RESUME-CONTINUE-1121 open-1.json).
-        const code = variant === 'transient' ? 'SESSION_WEBHOOK_TIMEOUT' : 'codex_continuation_unreachable';
+        const code = variant === 'transient' ? 'SESSION_WEBHOOK_TIMEOUT'
+            : variant === 'native-state-missing' ? 'AGENT_RESUME_PROVIDER_STATE_MISSING' : 'codex_continuation_unreachable';
         resumeResponse = async () => ({ type: 'error', errorCode: 'SPAWN_FAILED', errorMessage: 'Agent native Session construction failed',
             errorDetail: { kind: 'launch_error', code, message: 'Agent native Session construction failed',
                 ...(variant === 'transient' ? {} : { failureCause: { phase: 'client_start', failureReason: 'unclassified_provider_error',

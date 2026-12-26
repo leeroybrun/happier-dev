@@ -375,7 +375,7 @@ describe('activatePendingInactiveSession', () => {
     expect(result).toEqual({ status: 'rejected', reason: 'spawn-rejected', failureDetails });
     expect(JSON.stringify(result)).not.toContain('private');
   });
-  it.each(['agent_isolation_unavailable', 'plugin_disabled'])('passes on a launch refusal a person can resolve, without its private message (%s)', async (code) => {
+  it.each(['agent_isolation_unavailable', 'plugin_disabled', 'AGENT_RESUME_PROVIDER_STATE_MISSING'])('passes on a launch refusal a person can resolve, without its private message (%s)', async (code) => {
     vi.mocked(fetchSessionByIdCompat).mockResolvedValue(createSession(false));
     vi.mocked(readPendingQueueV2ActivationEligibilityFromServer).mockResolvedValue('eligible');
     const result = await activatePendingInactiveSession({ credentials: tokenOnlyCredentials, machineId: 'machine-1',
