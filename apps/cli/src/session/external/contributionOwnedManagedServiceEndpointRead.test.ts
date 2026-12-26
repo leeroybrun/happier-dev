@@ -188,13 +188,16 @@ describe('contribution-owned managed endpoint read host', () => {
         expect(disposed).toEqual([nativeHome.root]);
     });
 
-    it('starts the server in the home folder of the daemon, where its Sessions keep their history', async () => {
+    it('reads the history stored by Sessions under the daemon home and data directory', async () => {
         const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
         vi.stubEnv(homeKey, '/fixture/another-home');
+        vi.stubEnv('XDG_DATA_HOME', '/fixture/another-data-directory');
         try {
             // Process boundary: without a home folder in its environment, a child looks one up in the user database.
             const supervise = async (spec: ManagedServiceSpec): Promise<ManagedServiceHandle> => {
-                const found = spec.mode.kind === 'spawn' && spec.mode.launch.env?.[homeKey] === homedir();
+                const found = spec.mode.kind === 'spawn'
+                    && spec.mode.launch.env?.[homeKey] === homedir()
+                    && spec.mode.launch.env?.XDG_DATA_HOME === '/fixture/another-data-directory';
                 return {
                     ...createHandle(),
                     request: async () => ({ ok: found, status: found ? 200 : 404, statusText: '', headers: {}, body: null }),

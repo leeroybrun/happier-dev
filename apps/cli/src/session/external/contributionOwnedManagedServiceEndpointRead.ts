@@ -99,16 +99,18 @@ export function resolveContributionOwnedManagedServiceEndpointReadHost(
 type SpawnManagedServiceSpec = Extract<ManagedServiceSpec, { mode: { kind: 'spawn' } }>;
 
 /**
- * A launch environment is complete, so the child would otherwise look its home
- * folder up in the user database. Sessions run with the daemon's home folder;
- * a server that reads their history needs the same one.
+ * A complete launch environment must carry the daemon's native storage roots.
+ * An explicitly materialized Session store still takes precedence.
  */
-function withDaemonHome(spec: SpawnManagedServiceSpec): SpawnManagedServiceSpec {
+function withDaemonStorageRoots(spec: SpawnManagedServiceSpec): SpawnManagedServiceSpec {
     const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
-    return {
-        ...spec,
-        mode: { ...spec.mode, launch: { ...spec.mode.launch, env: { [homeKey]: homedir(), ...spec.mode.launch.env } } },
+    const dataHome = process.env.XDG_DATA_HOME;
+    const env = {
+        [homeKey]: homedir(),
+        ...(dataHome ? { XDG_DATA_HOME: dataHome } : {}),
+        ...spec.mode.launch.env,
     };
+    return { ...spec, mode: { ...spec.mode, launch: { ...spec.mode.launch, env } } };
 }
 
 /**
@@ -183,7 +185,7 @@ export function createContributionOwnedManagedServiceEndpointReadHost(params: Re
             );
         }
         if (admit === 'attachedOnly' && declared.mode.kind !== 'attach') return null;
-        const spec = isSpawnManagedServiceSpec(declared) ? withDaemonHome(declared) : declared;
+        const spec = isSpawnManagedServiceSpec(declared) ? withDaemonStorageRoots(declared) : declared;
         if (nativeHome && isSpawnManagedServiceSpec(spec)) {
             if (!retainCleanup) throw new Error('Retained native endpoint lacks operation custody');
             const retainedServices = await createServices(randomUUID(), signal);
