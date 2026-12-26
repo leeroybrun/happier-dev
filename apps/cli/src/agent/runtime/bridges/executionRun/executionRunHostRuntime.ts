@@ -32,7 +32,10 @@ export type ExecutionRunHostRuntimeMessageHandler = (message: AgentMessage) => v
 export type ExecutionRunHostRuntimeEvent = AgentSessionRuntimeEvent
     | Readonly<{ kind: 'recovery-waiting'; turnId: string; recovery: SessionUsageLimitRecoveryV1; reason: NonNullable<import('@happier-dev/protocol').ExecutionRunPublicState['usageLimitRecovery']>['reason'] }>
     | Readonly<{ kind: 'recovery-wait-ended'; turnId: string }>
-    | Omit<Extract<AgentSessionRuntimeEvent, { kind: 'turn-start' }>, 'sessionId' | 'sequence'>
+    | (Omit<Extract<AgentSessionRuntimeEvent, { kind: 'turn-start' }>, 'sessionId' | 'sequence'> & Readonly<{
+        /** The prior host answer still owns the output buffer until its publication ends. */
+        waitForPreviousPublication?: (published: Promise<void>) => void;
+    }>)
     | Omit<Extract<AgentSessionRuntimeEvent, { kind: 'turn-complete' }>, 'sessionId' | 'sequence'>
     | Omit<Extract<AgentSessionRuntimeEvent, { kind: 'turn-failed' }>, 'sessionId' | 'sequence'>
     | Omit<Extract<AgentSessionRuntimeEvent, { kind: 'turn-cancelled' }>, 'sessionId' | 'sequence'>

@@ -27,7 +27,9 @@ import type { ExecutionRunState, PrepareBoundedExecutionRunInput } from '../exec
 import type { ExecutionRunHostRuntimeEvent } from '../executionRunHostRuntime';
 import { dispatchExecutionRunInput, withWorkSource } from '../takeExecutionRunInput';
 import { deriveExecutionRunWorkerUpdateLocalId } from '../executionRunWorkerUpdate';
-import { appendExecutionRunControllerHostBarrier } from '@/agent/executionRuns/controllers/failureSignal';
+import {
+    appendExecutionRunControllerHostBarrier, raceExecutionRunControllerFailure, throwIfExecutionRunControllerFailed,
+} from '@/agent/executionRuns/controllers/failureSignal';
 import { readExecutionRunTurnResult } from '../turnResult';
 import { createExecutionRunDiagnosticError, EXECUTION_RUN_ACCOUNTS_CHANGED, ExecutionRunTurnCancelledError, projectExecutionRunError, readExecutionRunRefusedTool } from '../errors';
 
@@ -144,7 +146,19 @@ export function observeRetainedExecutionRunTurns(options: Pick<RetainedExecution
         if (controller.cancelled || controller.delegatedTurn) return;
         if (options.autonomousOnly) {
             if (event.kind === 'turn-start') {
-                if (event.startedBy !== 'provider' || controller.turnInFlight) return;
+                if (event.startedBy !== 'provider') return;
+                if ('waitForPreviousPublication' in event && event.waitForPreviousPublication) {
+                    event.waitForPreviousPublication((async () => {
+                        if (!controller.directTurnCompletion) await controller.directTurnAdmission?.settled;
+                        await controller.directTurnCompletion?.settled;
+                        await controller.pendingHostBarrier;
+                        if (!controller.cancelled) {
+                            beginTurn(event.turnId);
+                            options.onInputTurnUpdated?.();
+                        }
+                    })());
+                    return;
+                }
             } else if (event.kind !== 'turn-complete' && event.kind !== 'turn-failed' && event.kind !== 'turn-cancelled') return;
             else if (activeTurnId !== event.turnId) return;
         }
@@ -227,6 +241,41 @@ export function observeRetainedExecutionRunTurns(options: Pick<RetainedExecution
         }
     });
     return { readActiveTurnId: () => activeTurnId, dispose: () => unsubscribeRuntimeEvents?.() };
+}
+
+/** Provider usage and resume identity are written before the result is available to the next turn. */
+export async function waitForPublishedExecutionRunTurn(controller: ExecutionRunBackendController): Promise<void> {
+    try {
+        if (controller.backend.waitForTurnCompletion) {
+            await raceExecutionRunControllerFailure(controller, controller.backend.waitForTurnCompletion());
+        }
+    } catch (error) {
+        await controller.pendingHostBarrier?.catch(() => {});
+        throw error;
+    }
+    await controller.pendingHostBarrier;
+    throwIfExecutionRunControllerFailed(controller);
+}
+
+/** A refused Stop prevents delivery. Once accepted, only that turn's result may be ignored. */
+export async function stopExecutionRunTurnForReplacement(
+    controller: ExecutionRunBackendController, runtimeId: string, turnId: string | null | undefined,
+    completion?: Promise<void>,
+): Promise<void> {
+    await controller.backend.cancel(runtimeId);
+    try {
+        await (completion ?? waitForPublishedExecutionRunTurn(controller));
+    } catch (error) {
+        throwIfExecutionRunControllerFailed(controller);
+        const failed = readRuntimeTurnFailureAlreadySurfacedEvent(error);
+        const incumbent = controller.currentInputTurn;
+        if (failed && failed.turnId === turnId) {
+            if (incumbent?.turnId === failed.turnId) {
+                controller.lastInputTurn = { ...incumbent, state: 'failed', error: projectExecutionRunError(error, { runId: failed.sessionId }) };
+                controller.currentInputTurn = undefined;
+            }
+        } else if (!readExecutionRunRefusedTool(error) && !(error instanceof ExecutionRunTurnCancelledError)) throw error;
+    }
 }
 
 /**
@@ -414,19 +463,7 @@ export function createRetainedExecutionRunInputDelivery(
         if (providerAction === 'interrupt_and_send') {
             try {
                 interruptedTurnId = turnObservation.readActiveTurnId();
-                const incumbentTurnId = interruptedTurnId ?? controller.lastInputTurn?.turnId;
-                await controller.backend.cancel(runtimeId);
-                // The native acknowledgement precedes the incumbent turn's terminal event.
-                try {
-                    await controller.backend.waitForTurnCompletion?.();
-                } catch (error) {
-                    // This is the incumbent turn's result, after the provider accepted Stop.
-                    const failedTurn = readRuntimeTurnFailureAlreadySurfacedEvent(error);
-                    const incumbentFailed = failedTurn && failedTurn.turnId === incumbentTurnId;
-                    if (!incumbentFailed && !readExecutionRunRefusedTool(error)
-                        && !(error instanceof ExecutionRunTurnCancelledError)) throw error;
-                }
-                await controller.pendingHostBarrier;
+                await stopExecutionRunTurnForReplacement(controller, runtimeId, interruptedTurnId ?? controller.lastInputTurn?.turnId);
             } catch (cause) {
                 interruptedTurnId = null;
                 const refusal = readStopAndSendRefusal(cause);

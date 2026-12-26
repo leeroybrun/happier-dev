@@ -1083,6 +1083,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
         runId, controller, autonomousOnly: true,
         onInputTurnUpdated: () => this.emitPublicStateUpdated(runId),
         onTurnComplete: async turn => {
+          await controller.streamWriter?.flushAll({ reason: 'turn-end' });
           await publishExecutionRunTurn({
             ...turn, runId, controller, runs: this.runs, controllers: this.controllers,
             profileCatalog: controller.profileCatalog ?? this.executionRunProfileCatalog,
@@ -1091,6 +1092,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
           });
         },
         onTurnFailed: async ({ failure, ...turn }) => {
+          await controller.streamWriter?.flushAll({ reason: 'turn-end' });
           const published = await publishExecutionRunTurn({
             ...turn, runId, controller, runs: this.runs, controllers: this.controllers, diagnostic: failure.diagnostic,
             profileCatalog: controller.profileCatalog ?? this.executionRunProfileCatalog,
@@ -1102,6 +1104,10 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
             failure.diagnostic, failure.emittedAtMs, current.backendId,
           ), { runId });
           const report = turn.rawText.trim();
+          if (!published && report && !(controller.streamWriter && controller.sidechainStreamBuffer.trim())) {
+            await this.sendAcp(this.parentProvider, { type: 'message', message: report, sidechainId: current.sidechainId },
+              { meta: { runtimeTurnId: turn.turnId } });
+          }
           this.runs.set(runId, { ...current, error,
             ...(!published ? { summary: error.message, ...(report ? { latestToolResult: report } : {}) } : {}) });
           this.emitPublicStateUpdated(runId);

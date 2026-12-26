@@ -396,6 +396,7 @@ describe('sendBackendLongLivedRun (resume)', () => {
     })).resolves.toEqual({ ok: true });
 
     await vi.waitFor(() => expect(controller.lastInputTurn).toMatchObject({
+      turnId: expect.any(String),
       inputIds: ['workflow-input-1'],
       state: 'completed',
       result: { kind: 'json', value: { changed: true } },
@@ -410,7 +411,7 @@ describe('sendBackendLongLivedRun (resume)', () => {
     expect(deliverInput).toHaveBeenCalledWith(
       'child_runtime_active',
       { text: expect.stringContaining('required result schema') },
-      { localId: 'workflow-input-1', resultContract },
+      { localId: 'workflow-input-1', turnId: controller.lastInputTurn?.turnId, resultContract },
     );
   });
 

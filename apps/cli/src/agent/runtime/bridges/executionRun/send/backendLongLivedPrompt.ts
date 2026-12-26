@@ -1,5 +1,6 @@
 import type { NotifyExecutionRunPublicStateUpdate } from '../publicState';
 import { randomUUID } from 'node:crypto';
+import { stopExecutionRunTurnForReplacement, waitForPublishedExecutionRunTurn } from '../pending/retainedExecutionRunInputDelivery';
 
 import type { ExecutionBudgetRegistry } from '@/daemon/executionBudget/ExecutionBudgetRegistry';
 import type {
@@ -233,23 +234,26 @@ export async function sendBackendLongLivedRun(args: Readonly<{
     : undefined;
   const dispatchTarget = { runs: args.runs, runId: args.runId, backend: ctrl2.backend };
   const arrivedDuringTurn = ctrl2.turnInFlight;
-  while (ctrl2.turnInFlight) {
+  const inputAdmission = Promise.withResolvers<void>();
+  const settleInputAdmission = () => {
+    if (ctrl2.directTurnAdmission?.settled === inputAdmission.promise) ctrl2.directTurnAdmission = undefined;
+    inputAdmission.resolve();
+  };
+  const waitUntilReady = (settled: Promise<void>) =>
+    raceWithAbort(Promise.race([settled, ctrl2.terminalPromise]), args.params.signal);
+  const busy = { ok: false as const, errorCode: 'execution_run_busy', error: 'Run is busy' };
+  const cancelled = { ok: false as const, errorCode: 'cancelled', error: 'Execution run send cancelled' };
+  while (ctrl2.turnInFlight || ctrl2.directTurnAdmission) {
     const exactRefusal = readExactInFlightRunInputRefusal(args.params);
     if (exactRefusal) return exactRefusal;
-    // A provider-side failure after invocation cannot prove whether the input was
-    // accepted. Keep the existing turn custody exclusive until the runtime supplies a
-    // completion/terminal fact (or the Run is explicitly stopped); steering or replacing
-    // it here could execute a second input beside the first.
-    if (ctrl2.turnCancelReason === 'outcome_unknown') {
-      return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
-    }
+    if (ctrl2.turnCancelReason === 'outcome_unknown') return busy;
     const activeEpoch = ctrl2.turnEpoch;
     const admission = ctrl2.directTurnAdmission;
-    if (admission?.epoch === activeEpoch && ctrl2.turnCancelEpoch !== activeEpoch) {
+    if (admission) {
       try {
-        await raceWithAbort(Promise.race([admission.settled, ctrl2.terminalPromise]), args.params.signal);
+        await waitUntilReady(admission.settled);
       } catch {
-        return { ok: false, errorCode: 'cancelled', error: 'Execution run send cancelled' };
+        return cancelled;
       }
       const retired = readRetiredRefusal();
       if (retired) return retired;
@@ -306,56 +310,39 @@ export async function sendBackendLongLivedRun(args: Readonly<{
       }
     }
 
-    if (completion?.epoch !== activeEpoch) {
-      return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
-    }
+    if (completion?.epoch !== activeEpoch) return busy;
     const interrupt = action === 'cancel_and_send';
-    if (interrupt && ctrl2.turnCancelEpoch === activeEpoch) {
-      return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
-    }
-    const replacement = interrupt ? Promise.withResolvers<void>() : undefined;
     try {
-      if (replacement) {
+      if (interrupt) {
         ctrl2.turnCancelReason = 'steer';
         ctrl2.turnCancelEpoch = activeEpoch;
-        ctrl2.directTurnAdmission = { epoch: activeEpoch, settled: replacement.promise };
-        await ctrl2.backend.cancel(ctrl2.runtimeId);
+        ctrl2.directTurnAdmission = { epoch: activeEpoch, settled: inputAdmission.promise };
+        await stopExecutionRunTurnForReplacement(ctrl2, ctrl2.runtimeId, ctrl2.currentInputTurn?.turnId ?? ctrl2.lastInputTurn?.turnId);
       }
-      await raceWithAbort(Promise.race([completion.settled, ctrl2.terminalPromise]), args.params.signal);
-      // "Stop and send" ended this turn for its own message, so that one goes first.
-      const replacing = replacement ? undefined : ctrl2.directTurnAdmission;
-      if (replacing?.epoch === activeEpoch) await raceWithAbort(Promise.race([replacing.settled, ctrl2.terminalPromise]), args.params.signal);
+      await waitUntilReady(completion.settled);
     } catch (cause) {
-      if (args.params.signal?.aborted) {
-        return { ok: false, errorCode: 'cancelled', error: 'Execution run send cancelled' };
-      }
+      settleInputAdmission();
+      if (args.params.signal?.aborted) return cancelled;
       const error = projectExecutionRunError(cause, failureContext);
       return { ok: false, errorCode: error.code, error: error.message,
         ...(error.failureCause ? { failureCause: error.failureCause } : {}) };
     } finally {
-      if (replacement) {
-        if (ctrl2.directTurnAdmission?.epoch === activeEpoch) ctrl2.directTurnAdmission = undefined;
-        replacement.resolve();
-      }
       if (interrupt && ctrl2.turnCancelEpoch === activeEpoch && ctrl2.turnCancelReason === 'steer') {
         ctrl2.turnCancelEpoch = null;
         ctrl2.turnCancelReason = null;
       }
     }
     const retired = readRetiredRefusal();
-    if (retired) return retired;
-    if (interrupt && (ctrl2.turnEpoch !== activeEpoch || ctrl2.turnInFlight)) {
-      return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
+    if (retired || (ctrl2.turnInFlight && ctrl2.turnEpoch === activeEpoch) || (interrupt && ctrl2.turnEpoch !== activeEpoch)) {
+      settleInputAdmission();
+      return retired ?? busy;
     }
-    if (ctrl2.turnInFlight && ctrl2.turnEpoch === activeEpoch) {
-      return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
-    }
+    if (interrupt) break;
   }
 
-  if (args.params.signal?.aborted) {
-    return { ok: false, errorCode: 'cancelled', error: 'Execution run send cancelled' };
-  }
-  if (typeof args.maxTurns === 'number' && ctrl2.turnCount >= args.maxTurns) {
+  if (args.params.signal?.aborted || (typeof args.maxTurns === 'number' && ctrl2.turnCount >= args.maxTurns)) {
+    settleInputAdmission();
+    if (args.params.signal?.aborted) return cancelled;
     return { ok: false, errorCode: 'execution_run_not_allowed', error: 'Turn limit exceeded' };
   }
 
@@ -384,12 +371,7 @@ export async function sendBackendLongLivedRun(args: Readonly<{
   };
   ctrl2.turnEpoch = thisEpoch;
   ctrl2.turnInFlight = true;
-  const inputAdmission = Promise.withResolvers<void>();
   ctrl2.directTurnAdmission = { epoch: thisEpoch, settled: inputAdmission.promise };
-  const settleInputAdmission = () => {
-    if (ctrl2.directTurnAdmission?.epoch === thisEpoch) ctrl2.directTurnAdmission = undefined;
-    inputAdmission.resolve();
-  };
   ctrl2.buffer = '';
   ctrl2.turnResultContract = args.params.resultContract;
   ctrl2.sidechainStreamBuffer = '';
@@ -476,21 +458,19 @@ export async function sendBackendLongLivedRun(args: Readonly<{
         ...(args.params.structuredInput ? { structuredInput: normalizeStrictJsonValue(args.params.structuredInput) } : {}),
       },
       context: nativeInputId || args.params.resultContract
-        ? { ...inputContext, ...(nativeInputId ? { localId: nativeInputId } : {}),
+        ? { ...inputContext, ...(nativeInputId ? { localId: nativeInputId, turnId } : {}),
             ...(args.params.resultContract ? { resultContract: args.params.resultContract } : {}) }
         : inputContext,
     });
   });
 
+  const answerStored = Promise.withResolvers<void>();
   const runCompletionLoop = async (): Promise<void> => {
-    let answerStored: PromiseWithResolvers<void> | undefined;
-    /** The Agent's turn is over; the Run stays working until its answer is stored, so the host doesn't end between the two. */
+    /** The Run stays working until the ended turn's answer is stored. */
     const endTurnOnceAnswerIsStored = () => {
       ctrl2.turnInFlight = false;
-      // A turn that ended had its message, also when the start hasn't noted that yet or its confirmation was lost.
       ctrl2.initialInputPending = false;
-      const stored = answerStored = Promise.withResolvers<void>();
-      ctrl2.pendingHostBarrier = appendExecutionRunControllerHostBarrier(ctrl2, stored.promise, () => {
+      ctrl2.pendingHostBarrier = appendExecutionRunControllerHostBarrier(ctrl2, answerStored.promise, () => {
         if (isExecutionRunControllerCurrent({ runId: args.runId, controller: ctrl2, controllers: args.controllers })) {
           args.onPublicStateUpdated?.(args.runId);
         }
@@ -498,7 +478,7 @@ export async function sendBackendLongLivedRun(args: Readonly<{
     };
     const admitNextInput = async ({ instructions, localId }: Readonly<{ instructions: string; localId: string }>) => {
       // The next turn starts behind this answer.
-      answerStored?.resolve();
+      answerStored.resolve();
       const { actionRequestAttributionV1, workPermissionAuthority } = args.runs.get(args.runId)?.launch ?? {};
       const causalPermissionAuthority = workPermissionAuthority ?? args.params.causalPermissionAuthority;
       const result = await sendBackendLongLivedRun({ ...args,
@@ -512,25 +492,7 @@ export async function sendBackendLongLivedRun(args: Readonly<{
       };
     };
     try {
-      if (ctrl2.backend.waitForTurnCompletion) {
-        let completionError: unknown;
-        try {
-          await raceExecutionRunControllerFailure(ctrl2, ctrl2.backend.waitForTurnCompletion());
-        } catch (error) {
-          completionError = error;
-        }
-        // Provider usage and resume identity are emitted before terminal
-        // truth, but their exact Workflow sink is asynchronous. Keep that
-        // ordering even when the provider completion observer rejects.
-        const completionHostBarrier = readExecutionRunControllerHostBarrier(ctrl2);
-        if (completionHostBarrier) {
-          await completionHostBarrier;
-        }
-        if (completionError !== undefined) throw completionError;
-      }
-      const completionHostBarrier = readExecutionRunControllerHostBarrier(ctrl2);
-      if (completionHostBarrier) await completionHostBarrier;
-      throwIfExecutionRunControllerFailed(ctrl2);
+      await waitForPublishedExecutionRunTurn(ctrl2);
 
       if (ctrl2.turnEpoch === thisEpoch) {
         endTurnOnceAnswerIsStored();
@@ -590,14 +552,15 @@ export async function sendBackendLongLivedRun(args: Readonly<{
         if (nativeInputId && openTurn?.inputIds.includes(nativeInputId)) ctrl2.currentInputTurn = { ...openTurn, committedResultLocalId: localId };
         await args.sendAcp(args.parentProvider, { type: 'message', message: rawText, sidechainId: run.sidechainId }, { localId });
       }
-    } catch (e: any) {
-      answerStored?.resolve();
+    } catch (e) {
       if (ctrl2.cancelled) return;
       const refusedTool = readExecutionRunRefusedTool(e);
-      const surfaced = readRuntimeTurnFailureAlreadySurfacedEvent(e)?.diagnostic;
+      const failedTurn = readRuntimeTurnFailureAlreadySurfacedEvent(e);
+      const replacing = ctrl2.turnCancelEpoch === thisEpoch && ctrl2.turnCancelReason === 'steer';
       // These end the turn, not the conversation.
+      const replacedTurnFailed = replacing && failedTurn?.turnId === turnId;
       const turnDiagnostic = refusedTool ? createExecutionRunRefusedToolDiagnostic(refusedTool)
-        : surfaced?.code === 'agent_context_window_exceeded' ? surfaced : undefined;
+        : replacedTurnFailed || failedTurn?.diagnostic.code === 'agent_context_window_exceeded' ? failedTurn?.diagnostic : undefined;
       if (turnDiagnostic && ctrl2.turnEpoch === thisEpoch) {
         endTurnOnceAnswerIsStored();
         releaseTurnInteraction();
@@ -607,35 +570,15 @@ export async function sendBackendLongLivedRun(args: Readonly<{
           clearWorkflowObservation();
           publishInputTurns();
         }
-        if (await publishExecutionRunTurn({ runId: args.runId, turnId, rawText: ctrl2.buffer,
+        if (await publishExecutionRunTurn({ runId: args.runId, turnId: failedTurn?.turnId ?? turnId, rawText: ctrl2.buffer,
           diagnostic: turnDiagnostic, resultContract: args.params.resultContract, finishedAtMs: args.getNowMs(), controller: ctrl2,
           controllers: args.controllers, runs: args.runs, profileCatalog: args.profileCatalog,
           sendAcp: args.sendAcp, parentProvider: args.parentProvider,
           reviewComments: args.reviewComments,
           onPublicStateUpdated: args.onPublicStateUpdated, admitNextInput,
-        }) || refusedTool) return;
-        answerStored?.resolve();
+        }) || refusedTool || replacedTurnFailed) return;
+        answerStored.resolve();
       }
-      if (
-        ctrl2.turnCancelReason === 'steer'
-        && ctrl2.turnCancelEpoch === thisEpoch
-        && isAbortLikeError(e)
-      ) {
-        // The active turn was intentionally interrupted for steering; do not terminalize the run.
-        ctrl2.turnCancelReason = null;
-        ctrl2.turnCancelEpoch = null;
-        await ctrl2.streamWriter?.flushAll({ reason: 'abort', interruptedReason: 'steer' });
-        if (ctrl2.turnEpoch === thisEpoch) ctrl2.turnInFlight = false;
-        releaseTurnInteraction();
-        if (localInputId && ctrl2.currentInputTurn) {
-          ctrl2.lastInputTurn = { ...ctrl2.currentInputTurn, state: 'cancelled' };
-          ctrl2.currentInputTurn = undefined;
-          clearWorkflowObservation();
-          publishInputTurns();
-        }
-        return;
-      }
-
       if (isAbortLikeError(e)) {
         if (
           ctrl2.turnCancelReason === 'outcome_unknown'
@@ -649,7 +592,7 @@ export async function sendBackendLongLivedRun(args: Readonly<{
         }
         // Long-lived runs are interactive: if a turn is cancelled/aborted, keep the run alive so
         // callers can retry or continue steering without losing the entire execution run.
-        await ctrl2.streamWriter?.flushAll({ reason: 'abort', interruptedReason: 'abort' });
+        await ctrl2.streamWriter?.flushAll({ reason: 'abort', interruptedReason: replacing ? 'steer' : 'abort' });
         if (ctrl2.turnEpoch === thisEpoch) {
           ctrl2.turnInFlight = false;
           releaseTurnInteraction();
@@ -724,7 +667,7 @@ export async function sendBackendLongLivedRun(args: Readonly<{
         }
       }
     } finally {
-      answerStored?.resolve();
+      answerStored.resolve();
       releaseInputObservation();
       if (
         isExecutionRunControllerCurrent({ runId: args.runId, controller: ctrl2, controllers: args.controllers })
@@ -758,7 +701,7 @@ export async function sendBackendLongLivedRun(args: Readonly<{
 
   const observeTurnCompletion = () => {
     const settled = runCompletionLoop();
-    const completion = { epoch: thisEpoch, settled };
+    const completion = { epoch: thisEpoch, settled: answerStored.promise };
     if (ctrl2.backend.waitForTurnCompletion) ctrl2.directTurnCompletion = completion;
     // Send acknowledges admission. A later replacement can join the same completion.
     void settled.catch((cause) => {

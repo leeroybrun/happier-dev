@@ -273,7 +273,6 @@ const conversations = Object.values(import.meta.glob<ConversationRecording>('./r
  * scenario must fail; once its fault is fixed it turns that Agent's test red until its line is deleted here.
  */
 const OPEN_FAULTS: Readonly<Record<string, string>> = {
-  'Claude, background Run: shows a background report and answers the next message': '32',
   // Its plan is a to-do list, a tool call; a Run without a Session keeps no record of its tool calls.
   'Kilo, background Run: shows the drafted plan (conversation recorded': '5',
 };

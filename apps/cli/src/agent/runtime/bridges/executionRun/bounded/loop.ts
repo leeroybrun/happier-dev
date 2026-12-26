@@ -40,6 +40,8 @@ import { dispatchExecutionRunInput } from '../takeExecutionRunInput';
 import type { ExecutionRunNativeInputContext } from '../executionRunHostRuntime';
 import { projectExecutionRunInputTurn } from '../runOccurrenceWitness';
 import { buildExecutionRunTurnResult } from '../turnResult';
+import { readRuntimeTurnFailureAlreadySurfacedEvent } from '@happier-dev/agent-session-host/runtimeTurnOperations';
+import { stopExecutionRunTurnForReplacement, waitForPublishedExecutionRunTurn } from '../pending/retainedExecutionRunInputDelivery';
 
 export async function executeBoundedBackendRun(args: Readonly<{
   runId: string;
@@ -185,20 +187,7 @@ export async function executeBoundedBackendRun(args: Readonly<{
         replacement?.reject(error instanceof Error ? error : new Error('Execution run replacement failed'));
         throw error;
       }
-      if (backendCtrl.backend.waitForTurnCompletion) {
-        let completionError: unknown;
-        try {
-          await raceExecutionRunControllerFailure(backendCtrl, backendCtrl.backend.waitForTurnCompletion());
-        } catch (error) {
-          completionError = error;
-        }
-        const completionHostBarrier = readExecutionRunControllerHostBarrier(backendCtrl);
-        if (completionHostBarrier) {
-          await completionHostBarrier;
-        }
-        if (completionError !== undefined) throw completionError;
-        throwIfExecutionRunControllerFailed(backendCtrl);
-      }
+      await waitForPublishedExecutionRunTurn(backendCtrl);
     }
 
     const allowsFollowUp = profile.permitsBoundedFollowUp?.(start) === true;
@@ -357,8 +346,12 @@ export async function executeBoundedBackendRun(args: Readonly<{
         ]);
 
         const drainSessionInput = backendCtrl.boundedInput?.attachment?.drain;
-        if (raced.t === 'error' && !(drainSessionInput && raced.e instanceof ExecutionRunTurnCancelledError)) throw raced.e;
-        const completed = raced.t !== 'external';
+        const replacingFailedTurn = raced.t === 'error' && !drainSessionInput
+          && readRuntimeTurnFailureAlreadySurfacedEvent(raced.e)
+          && interventions.find(message => message.delivery === 'interrupt');
+        if (raced.t === 'error' && !replacingFailedTurn
+          && !(drainSessionInput && raced.e instanceof ExecutionRunTurnCancelledError)) throw raced.e;
+        const completed = raced.t !== 'external' && !replacingFailedTurn;
         if (raced.t === 'complete') keepFinishedAnswer();
         if (completed && drainSessionInput) {
           // Ending the visible answer can wait for the Home. The last look for messages comes after it, so
@@ -377,10 +370,10 @@ export async function executeBoundedBackendRun(args: Readonly<{
             continue;
           }
         }
-        if (raced.t === 'error') throw raced.e;
-        const candidate = completed
+        if (raced.t === 'error' && !replacingFailedTurn) throw raced.e;
+        const candidate = replacingFailedTurn || (completed
           ? (allowsFollowUp ? interventions[0] : undefined)
-          : interventions.find(message => !waitingFollowUps.has(message));
+          : interventions.find(message => !waitingFollowUps.has(message)));
         if (backendCtrl.cancelled) return;
         if (!candidate) {
           if (completed) break;
@@ -472,17 +465,12 @@ export async function executeBoundedBackendRun(args: Readonly<{
         try {
           if (!completed) {
             try {
-              await backendCtrl.backend.cancel(backendCtrl.runtimeId!);
+              await stopExecutionRunTurnForReplacement(backendCtrl, backendCtrl.runtimeId!,
+                backendCtrl.currentInputTurn?.turnId ?? backendCtrl.lastInputTurn?.turnId, completionPromise);
             } catch (error) {
               next.reject(error instanceof Error ? error : new Error('Execution run cancel failed'));
               continue;
             }
-
-            // A cancel acknowledgement leaves this exact turn in custody until its terminal event.
-            await completionPromise.catch((error: unknown) => {
-              if (!(error instanceof ExecutionRunTurnCancelledError)) throw error;
-              throwIfExecutionRunControllerFailed(backendCtrl);
-            });
           }
           const prepared = await prepareNextTurn({
             text: next.message,

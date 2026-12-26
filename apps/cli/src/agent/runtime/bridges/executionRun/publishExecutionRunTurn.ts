@@ -123,8 +123,7 @@ export async function publishExecutionRunTurn(args: Readonly<{
   const answerAlreadyCommitted = profile.transcriptMaterialization === 'completion'
     && (completedTurn?.committedResultLocalId !== undefined
       || (args.controller.streamWriter !== null && args.controller.sidechainStreamBuffer.trim().length > 0));
-  if (run.sessionId !== null && profile.transcriptMaterialization !== 'none'
-    && completion.transcriptMaterialization !== 'none' && !answerAlreadyCommitted) {
+  if (profile.transcriptMaterialization !== 'none' && completion.transcriptMaterialization !== 'none' && !answerAlreadyCommitted) {
     await args.sendAcp(args.parentProvider, {
       type: 'message', message: completion.summary, sidechainId: run.sidechainId,
     }, { meta: {
