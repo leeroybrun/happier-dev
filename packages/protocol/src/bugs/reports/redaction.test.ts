@@ -12,6 +12,13 @@ it('keeps a provider failure reason while redacting bare bearer credentials', ()
     .toBe('MCP startup failed: Bearer [REDACTED]; executable missing');
 });
 
+it('keeps the text around a quoted bearer value and after a quote that only closes the text', () => {
+  expect(redactBugReportSensitiveText('Provider rejected bearer "opaque-credential"; retry with "plan b"'))
+    .toBe('Provider rejected Bearer "[REDACTED]"; retry with "plan b"');
+  const closed = JSON.stringify({ message: 'the scheme is Bearer ', next: 'still readable' });
+  expect(redactBugReportSensitiveText(closed)).toBe(closed);
+});
+
 it('redacts issued public-link fragments in diagnostic text and serialized Action results', () => {
   for (const input of [
     'issued https://public.example/s/lookup#k=FRAGMENT_SENTINEL',
@@ -707,6 +714,8 @@ describe('every rule redacts its secret in every context a transcript produces',
     ['authorization bearer', 'authorization', 'bearer fakeAuthBearer01', 'fakeAuthBearer01', 'authorization'],
     ['authorization basic', 'authorization', 'basic ZmFrZUJhc2ljMDE=', 'ZmFrZUJhc2ljMDE', 'authorization'],
     ['bearer', 'header', 'Bearer fakeBearerValue01', 'fakeBearerValue01', 'Bearer'],
+    ['double-quoted bearer', 'header', 'Bearer "fakeQuotedBearer01"', 'fakeQuotedBearer01', 'Bearer'],
+    ['single-quoted bearer', 'header', "Bearer 'fakeQuotedBearer02'", 'fakeQuotedBearer02', 'Bearer'],
     ['quoted secret field', '"token"', '"fakeQuotedToken01"', 'fakeQuotedToken01', 'token'],
     ['cookie', 'cookie', 'sid=fakeCookieValue01', 'fakeCookieValue01', 'cookie'],
     ['x-api-key', 'x-api-key', 'fakeXApiKey01', 'fakeXApiKey01', 'x-api-key'],

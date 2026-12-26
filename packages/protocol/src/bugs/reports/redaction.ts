@@ -532,7 +532,8 @@ function redactKnownSensitiveText(input: string): string {
   text = redactLineValues(text, AUTHORIZATION_BEARER_KEY, isLineBreak, () => 'authorization: bearer [REDACTED]');
   text = redactLineValues(text, AUTHORIZATION_BASIC_KEY, isLineBreak, () => 'authorization: basic [REDACTED]');
   text = redactCredentialAssignments(text)
-    .replace(secretTextPattern(String.raw`bearer\s+[A-Za-z0-9._~+/=-]+`, 'gi'), 'Bearer [REDACTED]');
+    // A provider may quote the credential; a transcript escapes that quote.
+    .replace(secretTextPattern(String.raw`bearer\s+(\\*["'])?[A-Za-z0-9._~+/=-]+`, 'gi'), 'Bearer $1[REDACTED]');
   text = redactLineValues(text, COOKIE_KEY, isLineBreak, (match) => `${(match[1] ?? '').toLowerCase()}: [REDACTED]`);
   text = redactLineValues(text, X_API_KEY_KEY, isLineBreak, () => 'x-api-key: [REDACTED]');
   text = redactLineValues(text, LABELLED_SECRET_KEY_LABEL, isLabelValueStop, (match) => `${match[1]}: [REDACTED]`);
