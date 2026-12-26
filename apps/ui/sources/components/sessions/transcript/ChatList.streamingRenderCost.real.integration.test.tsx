@@ -40,6 +40,7 @@ installDisconnectedServerSocketBoundary();
 await installRealActionExecutorModuleLoader();
 await loadSyncSingletonForTests();
 const { storage } = await import('@/sync/domains/state/storage');
+const { applyTranscriptEventEmphasisChanges } = await import('@/sync/domains/session/input/transcriptEventEmphasis');
 const { createSessionFixture, createSessionMessagesFixture, standardCleanup } = await import('@/dev/testkit');
 const { ChatList } = await import('./ChatList');
 const { ChatListInternal } = await import('./ChatListInternal');
@@ -165,9 +166,12 @@ describe('streaming transcript render cost', () => {
                 localId: null, createdAt: ready.createdAt, event: { type: 'ready' } };
         }
         const session = createSessionFixture({ id: 'streamui-session', serverId, active: true, activeAt: Date.now(), thinking: true });
+        const messagesById = Object.fromEntries(finished.map((message) => [message.id, message]));
         storage.setState({ sessions: { [session.id]: session }, sessionMessages: { [session.id]: createSessionMessagesFixture({
             messageIdsOldestFirst: finished.map((message) => message.id),
-            messagesById: Object.fromEntries(finished.map((message) => [message.id, message])), isLoaded: true,
+            messagesById,
+            eventEmphasis: applyTranscriptEventEmphasisChanges(undefined, messagesById, []),
+            isLoaded: true,
         }) }, profileScope: { serverId, accountId: 'streamui-account' } });
         expect(storage.getState().sessionMessages[session.id]).toMatchObject({ isLoaded: true });
         expect(storage.getState().sessionMessages[session.id]!.messageIdsOldestFirst).toHaveLength(messageCount);

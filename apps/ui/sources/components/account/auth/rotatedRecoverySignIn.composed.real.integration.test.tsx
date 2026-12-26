@@ -218,9 +218,9 @@ async function openNewDevice() {
   disposeDevice?.();
   const localStorage = installLocalStorageMock();
   const locks = installWebLockManagerMock();
-  vi.stubGlobal('window', {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), {
     location: { origin: homeUrl, hostname: new URL(homeUrl).hostname },
-  });
+  }));
   vi.stubGlobal('document', {
     getElementById: () => null,
     createElement: () => ({ id: '', textContent: '' }),
@@ -455,7 +455,7 @@ async function createAccountWithReplacedKey() {
   );
 
   const replacement = await withPasswordRecoveryEnvelope(
-    { request: requestFor(null), email, password },
+    { request: requestFor(null), readAddress: () => null, email, password },
     async (unlocked) => {
       const prepared = await prepareAccountRecoveryKeyRotation({
         request,
