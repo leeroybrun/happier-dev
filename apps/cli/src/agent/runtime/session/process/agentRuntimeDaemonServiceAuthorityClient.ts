@@ -229,14 +229,14 @@ function readDaemonServiceRefusalActionCause(error: DaemonServiceRefusal): Actio
  * Project a daemon preparation refusal before the native effect starts. An
  * uncertain daemon request can block preparation without dispatching that effect.
  */
-export function projectDaemonServiceRefusalCause(error: DaemonServiceRefusal) {
+export function projectDaemonServiceRefusalCause(error: DaemonServiceRefusal, phase: 'turn_start' | 'client_start' = 'turn_start') {
   if (error.failureCause !== undefined) {
     const code = error.code === NATIVE_AGENT_SESSION_EFFECT_OUTCOME_UNKNOWN_CODE
       ? NATIVE_AGENT_SESSION_EFFECT_AUTHORITY_UNAVAILABLE_CODE
       : error.code;
-    return projectSessionRuntimeFailureCause({ code, failureCause: error.failureCause }, 'turn_start');
+    return projectSessionRuntimeFailureCause({ code, failureCause: error.failureCause }, phase);
   }
-  return projectSessionRuntimeFailureCause({ failureCause: readDaemonServiceRefusalActionCause(error) }, 'turn_start');
+  return projectSessionRuntimeFailureCause({ failureCause: readDaemonServiceRefusalActionCause(error) }, phase);
 }
 
 async function didCurrentRunnerAuthorityRotate(
@@ -756,6 +756,16 @@ export async function dispatchCurrentRunnerDaemonPluginService(
     return decodeRunnerDaemonPluginServiceWireValueV1(
       response.result.value,
     );
+  }
+  if (
+    input.operation.kind === 'plugin_services.prepare_v1' && !response.ok
+    && (response.error.code === NATIVE_AGENT_SESSION_EFFECT_OUTCOME_UNKNOWN_CODE
+      || response.error.code === NATIVE_AGENT_SESSION_EFFECT_AUTHORITY_UNAVAILABLE_CODE)
+  ) {
+    // The daemon call prepares Agent services. Agent startup has not run yet.
+    throw Object.assign(createNativeAgentSessionEffectBoundaryError('authority_unavailable_before_effect'), {
+      failureCause: projectDaemonServiceRefusalCause(response.error, 'client_start'),
+    });
   }
   if (
     !response.ok

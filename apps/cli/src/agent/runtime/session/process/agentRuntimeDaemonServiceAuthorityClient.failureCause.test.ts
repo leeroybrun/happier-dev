@@ -8,7 +8,11 @@ import { createAgentRuntimeDaemonServiceAuthorityFixture as createTestAuthority 
 import { classifyPrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
 import { hashProcessCommand } from '@/daemon/sessionRegistry';
 import { publishAgentRuntimeDaemonServiceAuthority } from '@/daemon/agentRuntime/sessionBridgeAuthorization';
-import { openCurrentRunnerTeamCredentialProviderBinding } from './agentRuntimeDaemonServiceAuthorityClient';
+import { sanitizeNativeAgentSessionBoundaryError } from '@/agent/runtime/registry/engineRegistry/nativeAgentSessionBoundaryError';
+import { createUnavailablePluginServices } from '@/plugins/runtime/invocation/services/unavailable';
+import { readSessionStartupFailurePreview } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
+import { dispatchCurrentRunnerDaemonPluginService, openCurrentRunnerTeamCredentialProviderBinding } from './agentRuntimeDaemonServiceAuthorityClient';
+import { prepareRunnerDaemonPluginServices } from './runnerDaemonPluginServices';
 
 const roots: string[] = [];
 const servers: Server[] = [];
@@ -42,7 +46,7 @@ afterEach(async () => {
 });
 
 describe('daemon service refusal cause', () => {
-  it.each(['unparsed 500', 'typed daemon result', 'connect refused', 'Team effort refusal', 'lent key gone'] as const)(
+  it.each(['unparsed 500', 'typed daemon result', 'connect refused', 'Team effort refusal', 'lent key gone', 'runner service preparation 500'] as const)(
     'keeps the typed cause across the daemon boundary (%s)',
     async (scenario) => {
       const happyHomeDir = await mkdtemp(
@@ -75,7 +79,7 @@ describe('daemon service refusal cause', () => {
       // The daemon control route is the HTTP boundary; the runner client is real.
       const server = createServer((_request, response) => {
         response.setHeader('content-type', 'application/json');
-        if (scenario === 'unparsed 500') {
+        if (scenario === 'unparsed 500' || scenario === 'runner service preparation 500') {
           response.statusCode = 500;
           response.end(
             JSON.stringify({
@@ -119,6 +123,21 @@ describe('daemon service refusal cause', () => {
         servers.splice(servers.indexOf(server), 1);
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+      if (scenario === 'runner service preparation 500') {
+        const failure = await prepareRunnerDaemonPluginServices({ invocationId: 'invocation-1',
+          local: createUnavailablePluginServices(),
+          dispatch: (operation, options) => dispatchCurrentRunnerDaemonPluginService({ authority, operation, ...options }),
+        }).then(() => null, (error: unknown) => sanitizeNativeAgentSessionBoundaryError(error, true));
+        const issue = classifyPrimarySessionRuntimeIssue({ cause: 'session_error', error: failure, startupPhase: 'client_start' });
+        expect(issue).toMatchObject({ code: 'native_agent_privileged_effect_authority_unavailable',
+          sanitizedPreview: readSessionStartupFailurePreview('native_agent_privileged_effect_authority_unavailable'),
+          failureCause: { phase: 'client_start', httpStatus: 500, actionCause: {
+            phase: 'agent_runtime.daemon_response', errorClass: 'HttpStatusError', errorCode: null, httpStatus: 500,
+          } },
+        });
+        expect(JSON.stringify(issue)).not.toContain('private-response-body');
+        return;
       }
       const expected =
         scenario === 'unparsed 500'
