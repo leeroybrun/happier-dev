@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { writeHappierCliChoice } from '@happier-dev/cli-common/firstPartyRuntime';
 import type { InteractiveSystemTaskKindMap } from '@happier-dev/cli-common/systemTasks';
 import type { BackgroundServiceSetupGuidance } from '@happier-dev/cli-common/systemTasks';
 import { buildBackgroundServiceSetupGuidance } from '@happier-dev/cli-common/systemTasks';
@@ -776,6 +777,7 @@ describe('hsetup local setup and repair dispatch', () => {
         process.env.HAPPIER_HOME_DIR = homeDir;
         process.env.HAPPIER_STACK_REPO_DIR = homeDir;
         delete process.env.HAPPIER_BOOTSTRAP_CLI_PATH;
+        await writeHappierCliChoice({ choice: { mode: 'managed' }, processEnv: process.env });
 
         const stablePath = join(homeDir, 'cli', 'current', 'happier');
         mkdirSync(join(homeDir, 'cli', 'current'), { recursive: true });
