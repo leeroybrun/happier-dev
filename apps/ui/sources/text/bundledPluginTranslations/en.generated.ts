@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "Edit",
   "plugins.triage.tasks.editText": "Edit title and notes",
   "plugins.triage.tasks.editValuesUnavailable": "Some current task values could not be loaded. Only fully loaded fields can be edited.",
-  "plugins.triage.tasks.empty.description": "Try another task lens or create a task.",
+  "plugins.triage.tasks.empty.description": "Change the filters or create a task.",
   "plugins.triage.tasks.empty.pending": "No tasks read so far are in this lens. More sources may still answer.",
   "plugins.triage.tasks.empty.startDescription": "Create a task to get started. You can also bring tasks from a tracker.",
   "plugins.triage.tasks.empty.startTitle": "No tasks yet",

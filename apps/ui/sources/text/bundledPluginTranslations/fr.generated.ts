@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "Modifier",
   "plugins.triage.tasks.editText": "Modifier le titre et les notes",
   "plugins.triage.tasks.editValuesUnavailable": "Certaines valeurs actuelles de la tâche n’ont pas pu être chargées. Seuls les champs entièrement chargés sont modifiables.",
-  "plugins.triage.tasks.empty.description": "Essayez une autre vue ou créez une tâche.",
+  "plugins.triage.tasks.empty.description": "Modifiez les filtres ou créez une tâche.",
   "plugins.triage.tasks.empty.pending": "Aucune tâche lue ne correspond à cette vue. D’autres sources peuvent encore répondre.",
   "plugins.triage.tasks.empty.startDescription": "Créez une tâche pour commencer. Vous pouvez aussi importer des tâches depuis un outil de suivi.",
   "plugins.triage.tasks.empty.startTitle": "Pas encore de tâches",

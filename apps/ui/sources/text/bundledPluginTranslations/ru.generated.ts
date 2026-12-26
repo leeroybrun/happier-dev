@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "Изменить",
   "plugins.triage.tasks.editText": "Изменить название и заметки",
   "plugins.triage.tasks.editValuesUnavailable": "Не удалось загрузить некоторые текущие значения задачи. Изменять можно только полностью загруженные поля.",
-  "plugins.triage.tasks.empty.description": "Выберите другой вид задач или создайте задачу.",
+  "plugins.triage.tasks.empty.description": "Измените фильтры или создайте задачу.",
   "plugins.triage.tasks.empty.pending": "Пока ни одна прочитанная задача не подходит. Другие источники ещё могут ответить.",
   "plugins.triage.tasks.empty.startDescription": "Создайте задачу, чтобы начать. Также можно подключить задачи из трекера.",
   "plugins.triage.tasks.empty.startTitle": "Задач пока нет",

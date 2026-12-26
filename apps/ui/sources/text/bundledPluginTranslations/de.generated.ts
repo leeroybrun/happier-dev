@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "Bearbeiten",
   "plugins.triage.tasks.editText": "Titel und Notizen bearbeiten",
   "plugins.triage.tasks.editValuesUnavailable": "Einige aktuelle Werte der Aufgabe konnten nicht geladen werden. Nur vollständig geladene Felder können bearbeitet werden.",
-  "plugins.triage.tasks.empty.description": "Wähle eine andere Aufgabenansicht oder erstelle eine Aufgabe.",
+  "plugins.triage.tasks.empty.description": "Ändere die Filter oder erstelle eine Aufgabe.",
   "plugins.triage.tasks.empty.pending": "Bisher passt keine gelesene Aufgabe in diese Ansicht. Weitere Quellen können noch antworten.",
   "plugins.triage.tasks.empty.startDescription": "Erstelle eine Aufgabe, um loszulegen. Du kannst auch Aufgaben aus einem Tracker übernehmen.",
   "plugins.triage.tasks.empty.startTitle": "Noch keine Aufgaben",

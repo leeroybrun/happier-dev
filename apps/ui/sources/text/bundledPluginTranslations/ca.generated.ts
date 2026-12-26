@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "Edita",
   "plugins.triage.tasks.editText": "Edita el títol i les notes",
   "plugins.triage.tasks.editValuesUnavailable": "No s’han pogut carregar alguns valors actuals de la tasca. Només es poden editar els camps carregats del tot.",
-  "plugins.triage.tasks.empty.description": "Prova una altra vista o crea una tasca.",
+  "plugins.triage.tasks.empty.description": "Canvia els filtres o crea una tasca.",
   "plugins.triage.tasks.empty.pending": "Cap tasca llegida fins ara és en aquesta vista. Altres fonts encara poden respondre.",
   "plugins.triage.tasks.empty.startDescription": "Crea una tasca per començar. També pots portar tasques d’un gestor.",
   "plugins.triage.tasks.empty.startTitle": "Encara no hi ha tasques",

@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "Dieser Aufgabenentwurf ist nicht mehr verfügbar. Öffne ihn erneut über die Nachricht oder Aktion.",
   "plugins.triage.tasks.empty.title": "Hier sind keine Aufgaben",
   "plugins.triage.tasks.widget.empty.description": "Deine offenen Aufgaben erscheinen hier, die dringendsten zuerst.",
-  "plugins.triage.tasks.empty.description": "Wähle eine andere Aufgabenansicht oder erstelle eine Aufgabe.",
+  "plugins.triage.tasks.empty.description": "Ändere die Filter oder erstelle eine Aufgabe.",
   "plugins.triage.tasks.empty.pending": "Bisher passt keine gelesene Aufgabe in diese Ansicht. Weitere Quellen können noch antworten.",
   "plugins.triage.tasks.new": "Neue Aufgabe",
   "plugins.triage.tasks.widget.inProgress": "{count} in Arbeit",

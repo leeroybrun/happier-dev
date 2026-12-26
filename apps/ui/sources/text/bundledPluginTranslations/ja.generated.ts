@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "編集",
   "plugins.triage.tasks.editText": "タイトルとメモを編集",
   "plugins.triage.tasks.editValuesUnavailable": "タスクの現在の値の一部を読み込めませんでした。完全に読み込まれた項目のみ編集できます。",
-  "plugins.triage.tasks.empty.description": "別のタスク表示を試すか、タスクを作成してください。",
+  "plugins.triage.tasks.empty.description": "フィルターを変更するか、タスクを作成してください。",
   "plugins.triage.tasks.empty.pending": "これまでに読み込んだタスクはこの表示に含まれません。ほかの作成元から結果が届く場合があります。",
   "plugins.triage.tasks.empty.startDescription": "タスクを作成して始めましょう。タスク管理ツールから取り込むこともできます。",
   "plugins.triage.tasks.empty.startTitle": "タスクはまだありません",

@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "このタスクの下書きは利用できなくなりました。メッセージまたはアクションからもう一度開いてください。",
   "plugins.triage.tasks.empty.title": "ここにタスクはありません",
   "plugins.triage.tasks.widget.empty.description": "未完了のタスクが、急ぎのものから順にここに表示されます。",
-  "plugins.triage.tasks.empty.description": "別のタスク表示を試すか、タスクを作成してください。",
+  "plugins.triage.tasks.empty.description": "フィルターを変更するか、タスクを作成してください。",
   "plugins.triage.tasks.empty.pending": "これまでに読み込んだタスクはこの表示に含まれません。ほかの作成元から結果が届く場合があります。",
   "plugins.triage.tasks.new": "新しいタスク",
   "plugins.triage.tasks.widget.inProgress": "{count} 件が進行中",

@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "Questa bozza di attività non è più disponibile. Riaprila dal messaggio o dall’azione.",
   "plugins.triage.tasks.empty.title": "Nessuna attività qui",
   "plugins.triage.tasks.widget.empty.description": "Qui compariranno le tue attività aperte, le più urgenti per prime.",
-  "plugins.triage.tasks.empty.description": "Prova un’altra vista o crea un’attività.",
+  "plugins.triage.tasks.empty.description": "Modifica i filtri o crea un’attività.",
   "plugins.triage.tasks.empty.pending": "Nessuna attività letta finora appartiene a questa vista. Altre origini potrebbero ancora rispondere.",
   "plugins.triage.tasks.new": "Nuova attività",
   "plugins.triage.tasks.widget.inProgress": "{count} in corso",

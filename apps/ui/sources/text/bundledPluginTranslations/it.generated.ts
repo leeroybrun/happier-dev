@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "Modifica",
   "plugins.triage.tasks.editText": "Modifica titolo e note",
   "plugins.triage.tasks.editValuesUnavailable": "Non è stato possibile caricare alcuni valori attuali dell’attività. Si possono modificare solo i campi caricati del tutto.",
-  "plugins.triage.tasks.empty.description": "Prova un’altra vista o crea un’attività.",
+  "plugins.triage.tasks.empty.description": "Modifica i filtri o crea un’attività.",
   "plugins.triage.tasks.empty.pending": "Nessuna attività letta finora appartiene a questa vista. Altre origini potrebbero ancora rispondere.",
   "plugins.triage.tasks.empty.startDescription": "Crea un’attività per iniziare. Puoi anche importare attività da un gestore.",
   "plugins.triage.tasks.empty.startTitle": "Nessuna attività per ora",

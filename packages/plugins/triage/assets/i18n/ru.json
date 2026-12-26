@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "Этот черновик задачи больше недоступен. Откройте его снова из сообщения или действия.",
   "plugins.triage.tasks.empty.title": "Здесь нет задач",
   "plugins.triage.tasks.widget.empty.description": "Здесь появятся ваши открытые задачи, самые срочные — первыми.",
-  "plugins.triage.tasks.empty.description": "Выберите другой вид задач или создайте задачу.",
+  "plugins.triage.tasks.empty.description": "Измените фильтры или создайте задачу.",
   "plugins.triage.tasks.empty.pending": "Пока ни одна прочитанная задача не подходит. Другие источники ещё могут ответить.",
   "plugins.triage.tasks.new": "Новая задача",
   "plugins.triage.tasks.widget.inProgress": "{count} в работе",

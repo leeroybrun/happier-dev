@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "Ten szkic zadania nie jest już dostępny. Otwórz go ponownie z wiadomości lub akcji.",
   "plugins.triage.tasks.empty.title": "Nie ma tu zadań",
   "plugins.triage.tasks.widget.empty.description": "Tutaj pojawią się Twoje otwarte zadania, najpilniejsze na początku.",
-  "plugins.triage.tasks.empty.description": "Wybierz inny widok zadań lub utwórz zadanie.",
+  "plugins.triage.tasks.empty.description": "Zmień filtry lub utwórz zadanie.",
   "plugins.triage.tasks.empty.pending": "Dotąd żadne odczytane zadanie nie pasuje do tego widoku. Inne źródła mogą jeszcze odpowiedzieć.",
   "plugins.triage.tasks.new": "Nowe zadanie",
   "plugins.triage.tasks.widget.inProgress": "{count} w toku",

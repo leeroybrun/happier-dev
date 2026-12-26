@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "Edytuj",
   "plugins.triage.tasks.editText": "Edytuj tytuł i notatki",
   "plugins.triage.tasks.editValuesUnavailable": "Nie udało się wczytać niektórych bieżących wartości zadania. Edytować można tylko w pełni wczytane pola.",
-  "plugins.triage.tasks.empty.description": "Wybierz inny widok zadań lub utwórz zadanie.",
+  "plugins.triage.tasks.empty.description": "Zmień filtry lub utwórz zadanie.",
   "plugins.triage.tasks.empty.pending": "Dotąd żadne odczytane zadanie nie pasuje do tego widoku. Inne źródła mogą jeszcze odpowiedzieć.",
   "plugins.triage.tasks.empty.startDescription": "Utwórz zadanie, aby zacząć. Możesz też dodać zadania z narzędzia do ich śledzenia.",
   "plugins.triage.tasks.empty.startTitle": "Nie ma jeszcze zadań",

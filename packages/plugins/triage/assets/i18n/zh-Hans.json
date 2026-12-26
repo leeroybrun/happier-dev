@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "此任务草稿已不可用。请从消息或操作中重新打开。",
   "plugins.triage.tasks.empty.title": "此处没有任务",
   "plugins.triage.tasks.widget.empty.description": "你的未完成任务会显示在这里，最紧急的排在最前。",
-  "plugins.triage.tasks.empty.description": "尝试其他任务视图或创建任务。",
+  "plugins.triage.tasks.empty.description": "更改筛选条件或创建任务。",
   "plugins.triage.tasks.empty.pending": "目前读取的任务都不在此视图中。其他来源可能仍会返回结果。",
   "plugins.triage.tasks.new": "新建任务",
   "plugins.triage.tasks.widget.inProgress": "{count} 个进行中",

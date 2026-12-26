@@ -119,7 +119,7 @@ const NO_SEARCH_MATCH_YET: TriageListEmptyStateV1 = Object.freeze({
 });
 
 const NO_TASKS: TriageListEmptyStateV1 = Object.freeze({
-    kind: 'noTasks', title: 'No tasks here', description: 'Try another task lens or create a task.', next: NO_NEXT_STEPS,
+    kind: 'noTasks', title: 'No tasks here', description: 'Change the filters or create a task.', next: NO_NEXT_STEPS,
 });
 const TASK_START: TriageListEmptyStateV1 = Object.freeze({
     kind: 'taskStart', title: 'No tasks yet', description: 'Create a task to get started. You can also bring tasks from a tracker.', next: NO_NEXT_STEPS,

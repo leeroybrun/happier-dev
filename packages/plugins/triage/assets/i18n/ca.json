@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "Aquest esborrany de tasca ja no està disponible. Torna a obrir-lo des del missatge o l’acció.",
   "plugins.triage.tasks.empty.title": "No hi ha tasques aquí",
   "plugins.triage.tasks.widget.empty.description": "Aquí apareixeran les teves tasques obertes, les més urgents primer.",
-  "plugins.triage.tasks.empty.description": "Prova una altra vista o crea una tasca.",
+  "plugins.triage.tasks.empty.description": "Canvia els filtres o crea una tasca.",
   "plugins.triage.tasks.empty.pending": "Cap tasca llegida fins ara és en aquesta vista. Altres fonts encara poden respondre.",
   "plugins.triage.tasks.new": "Tasca nova",
   "plugins.triage.tasks.widget.inProgress": "{count} en curs",

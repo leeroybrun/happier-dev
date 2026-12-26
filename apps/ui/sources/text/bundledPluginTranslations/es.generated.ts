@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "Editar",
   "plugins.triage.tasks.editText": "Editar título y notas",
   "plugins.triage.tasks.editValuesUnavailable": "No se pudieron cargar algunos valores actuales de la tarea. Solo se pueden editar los campos cargados por completo.",
-  "plugins.triage.tasks.empty.description": "Prueba otra vista o crea una tarea.",
+  "plugins.triage.tasks.empty.description": "Cambia los filtros o crea una tarea.",
   "plugins.triage.tasks.empty.pending": "Ninguna tarea leída hasta ahora está en esta vista. Otras fuentes aún pueden responder.",
   "plugins.triage.tasks.empty.startDescription": "Crea una tarea para empezar. También puedes traer tareas de un gestor.",
   "plugins.triage.tasks.empty.startTitle": "Aún no hay tareas",

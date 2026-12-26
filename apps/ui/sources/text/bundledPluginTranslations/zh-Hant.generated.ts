@@ -11314,7 +11314,7 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.triage.tasks.editShort": "編輯",
   "plugins.triage.tasks.editText": "編輯標題和備註",
   "plugins.triage.tasks.editValuesUnavailable": "部分目前任務值無法載入。只能編輯已完整載入的欄位。",
-  "plugins.triage.tasks.empty.description": "嘗試其他任務檢視或建立任務。",
+  "plugins.triage.tasks.empty.description": "變更篩選條件或建立任務。",
   "plugins.triage.tasks.empty.pending": "目前讀取的任務都不在此檢視中。其他來源可能仍會傳回結果。",
   "plugins.triage.tasks.empty.startDescription": "建立任務以開始使用。你也可以從任務追蹤工具匯入任務。",
   "plugins.triage.tasks.empty.startTitle": "還沒有任務",

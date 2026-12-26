@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "Este rascunho de tarefa não está mais disponível. Abra-o novamente pela mensagem ou ação.",
   "plugins.triage.tasks.empty.title": "Não há tarefas aqui",
   "plugins.triage.tasks.widget.empty.description": "Suas tarefas abertas aparecerão aqui, as mais urgentes primeiro.",
-  "plugins.triage.tasks.empty.description": "Tente outra vista ou crie uma tarefa.",
+  "plugins.triage.tasks.empty.description": "Altere os filtros ou crie uma tarefa.",
   "plugins.triage.tasks.empty.pending": "Nenhuma tarefa lida até agora está nesta vista. Outras origens ainda podem responder.",
   "plugins.triage.tasks.new": "Nova tarefa",
   "plugins.triage.tasks.widget.inProgress": "{count} em andamento",

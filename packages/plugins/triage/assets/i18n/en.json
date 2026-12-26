@@ -614,7 +614,7 @@
   "plugins.triage.tasks.draftUnavailable": "This task draft is no longer available. Open it again from the message or action.",
   "plugins.triage.tasks.empty.title": "No tasks here",
   "plugins.triage.tasks.widget.empty.description": "Your open tasks show here, most pressing first.",
-  "plugins.triage.tasks.empty.description": "Try another task lens or create a task.",
+  "plugins.triage.tasks.empty.description": "Change the filters or create a task.",
   "plugins.triage.tasks.empty.pending": "No tasks read so far are in this lens. More sources may still answer.",
   "plugins.triage.tasks.new": "New task",
   "plugins.triage.tasks.widget.inProgress": "{count} in progress",

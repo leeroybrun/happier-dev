@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "Ce brouillon de tâche n’est plus disponible. Ouvrez-le à nouveau depuis le message ou l’action.",
   "plugins.triage.tasks.empty.title": "Aucune tâche ici",
   "plugins.triage.tasks.widget.empty.description": "Vos tâches ouvertes apparaîtront ici, les plus urgentes en premier.",
-  "plugins.triage.tasks.empty.description": "Essayez une autre vue ou créez une tâche.",
+  "plugins.triage.tasks.empty.description": "Modifiez les filtres ou créez une tâche.",
   "plugins.triage.tasks.empty.pending": "Aucune tâche lue ne correspond à cette vue. D’autres sources peuvent encore répondre.",
   "plugins.triage.tasks.new": "Nouvelle tâche",
   "plugins.triage.tasks.widget.inProgress": "{count} en cours",

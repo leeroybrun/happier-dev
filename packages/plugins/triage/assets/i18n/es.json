@@ -613,7 +613,7 @@
   "plugins.triage.tasks.draftUnavailable": "Este borrador de tarea ya no está disponible. Ábrelo de nuevo desde el mensaje o la acción.",
   "plugins.triage.tasks.empty.title": "No hay tareas aquí",
   "plugins.triage.tasks.widget.empty.description": "Aquí aparecerán tus tareas abiertas, las más urgentes primero.",
-  "plugins.triage.tasks.empty.description": "Prueba otra vista o crea una tarea.",
+  "plugins.triage.tasks.empty.description": "Cambia los filtros o crea una tarea.",
   "plugins.triage.tasks.empty.pending": "Ninguna tarea leída hasta ahora está en esta vista. Otras fuentes aún pueden responder.",
   "plugins.triage.tasks.new": "Nueva tarea",
   "plugins.triage.tasks.widget.inProgress": "{count} en curso",
