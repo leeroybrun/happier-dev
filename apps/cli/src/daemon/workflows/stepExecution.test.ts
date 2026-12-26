@@ -179,26 +179,41 @@ describe('Workflow Session step execution', () => {
     await expect(observe(input)).resolves.toMatchObject({ kind: 'completed', result: '', replyOutcome: { kind: 'pass' } });
   });
 
-  it('resumes an offline Workflow target with frozen native launch intent through Session input admission', async () => {
+  it.each([
+    { active: false, savedPermissionUpdatedAt: 200, accepted: true },
+    { active: false, savedPermissionUpdatedAt: 201, accepted: false },
+    { active: true, savedPermissionUpdatedAt: 200, accepted: false },
+  ])('applies frozen native launch intent through Workflow Session input admission (%j)', async ({
+    active, savedPermissionUpdatedAt, accepted,
+  }) => {
     const model = { agentTargetKey: 'agent:happier.agent.claude/claude', providerConnectionId: null, modelId: 'incoming-model' };
     const previousGet = http.get.getMockImplementation()!;
     http.get.mockImplementation(async (url: string) => url.endsWith(`/v2/sessions/${sessionId}`)
-      ? { status: 200, data: { session: createSessionRecordFixture({ id: sessionId, active: false,
+      ? { status: 200, data: { session: createSessionRecordFixture({ id: sessionId, active,
           encryptionMode: 'plain', machineId: 'machine-1', path: '/repo',
           metadata: JSON.stringify({ machineId: 'machine-1', path: '/repo',
             runtimeDescriptorV1: { v: 1, agentId: 'claude', agent: {} }, claudeSessionId: 'saved-native',
-            permissionMode: 'read-only', permissionModeUpdatedAt: 200 }),
+            permissionMode: 'read-only', permissionModeUpdatedAt: savedPermissionUpdatedAt }),
         }) } }
       : previousGet(url));
     machineRpc.callMachineRpc.mockResolvedValue({ type: 'success', sessionId });
+    const machineAdmissionTransport = vi.fn<NonNullable<Parameters<typeof sendSessionMessage>[0]['machineAdmissionTransport']>>(
+      async request => ({ status: 'accepted', localId: request.localId }),
+    );
     const admission = await enqueueWorkflowSessionInput({ credentials: { token: 'token', encryption: null }, sessionId,
       workflow: { purpose: 'invocation', runId: 'run-1', invocationRecordId: 'invocation-1' }, text: 'Work',
       permissionMode: 'default', modelSelectionInput: model, modelSelectionUpdatedAt: 200,
       incomingResumeOptions: { permissionMode: 'default', permissionModeUpdatedAt: 200,
         modelSelection: { v: 1, ref: model, updatedAt: 200 },
         resume: 'incoming-native', environmentVariables: { PREDECESSOR_RUN: 'literal value' } },
-      machineAdmissionTransport: async request => ({ status: 'accepted', localId: request.localId }),
+      machineAdmissionTransport,
     });
+    if (!accepted) {
+      expect(admission).toEqual({ status: 'rejected', code: 'session_input_permission_ceiling_rejected' });
+      expect(machineAdmissionTransport).not.toHaveBeenCalled();
+      expect(machineRpc.callMachineRpc).not.toHaveBeenCalled();
+      return;
+    }
     expect(admission).toMatchObject({ status: 'accepted' });
     expect(machineRpc.callMachineRpc.mock.calls[0]?.[0]?.request).toMatchObject({
       type: 'resume-session', sessionId, resume: 'incoming-native',

@@ -3834,8 +3834,16 @@ describe('workflow Session step executor', () => {
 
   it('leaves live Session permission revalidation with canonical input admission', async () => {
     const read = readiness.get.getMockImplementation()!;
-    readiness.get.mockImplementation(async (url: string) => url.endsWith('/reply-capability')
-      ? { status: 200, data: { v: 1, protocolVersions: [1] } } : read(url));
+    readiness.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/reply-capability')) return { status: 200, data: { v: 1, protocolVersions: [1] } };
+      if (url.endsWith('/v2/sessions/session-1')) return { status: 200, data: { session: createSessionRecordFixture({
+        id: 'session-1', active: true, encryptionMode: 'plain', machineId: 'machine-1',
+        metadata: JSON.stringify({ machineId: 'machine-1', path: '/repo', claudeSessionId: 'native-session',
+          runtimeDescriptorV1: { v: 1, agentId: 'claude', agent: {} },
+          permissionMode: 'safe-yolo', permissionModeUpdatedAt: 100 }),
+      }) } };
+      return read(url);
+    });
     const credentials = { token: 'token', encryption: null };
     const machineAdmissionTransport = vi.fn(async (_request: Parameters<Parameters<typeof createProductionWorkflowSessionStepExecutor>[0]['machineAdmissionTransport']>[0]) => ({
       status: 'rejected' as const,

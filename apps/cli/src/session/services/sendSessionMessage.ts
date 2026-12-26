@@ -126,6 +126,7 @@ import { resolveSessionTransportContext, type ResolvedSessionTransportTarget, ty
 import { rejectMissingOrArchivedSessionInputV1, requiresMachineAdmissionForSessionInput, readAgentRequestToSharedSession, resolveSessionInputTargetMachineId, supportsAccountPendingForCliSessionInput } from './sessionInputAdmissionIdentity';
 import { MachineAdmissionTransportUnavailableError } from '@/daemon/machineAdmissionTransport';
 import { readSessionOwnerMetadata } from '@/daemon/workflows/heldWorkflowStepSession';
+import { resolveSessionRuntimePermission } from '@/daemon/sessions/runtimeSnapshot/resolveSessionRuntimeSnapshot';
 import {
   resolveSessionMessageModel,
   type SessionMessageModelSelectionInput,
@@ -1978,12 +1979,6 @@ export async function sendSessionMessage(
         admissionResult: { status: 'rejected', code: 'session_input_muted' } };
     }
   }
-  // The Session refuses this message when it takes it. A step only learns that it was sent, so say it here.
-  if (protectedAdmission?.request.v === 2 && !executionRunRecipient && decryptedMetadata
-    && readWorkflowSessionInputPermissionRefusalV2(protectedAdmission.request, resolvePermissionIntent({ decryptedMetadata }))) {
-    return { ok: false, code: 'admission_rejected',
-      admissionResult: { status: 'rejected', code: SESSION_INPUT_PERMISSION_CEILING_REJECTED_CODE } };
-  }
   // CLI admission adds immutable authority without changing the ordinary
   // human-send contract: absent overrides still inherit the target defaults.
   const shouldProjectTargetDefaults = !usesScopedSessionKey
@@ -2071,6 +2066,20 @@ export async function sendSessionMessage(
     && params.resumeInactiveSession !== false
     && !heldExplicitSend
     && (receiverDelivery === undefined || receiverDelivery.disposition === 'wake');
+  // Home owns activation for shared Account Pending input: a guest's message only asks it for the start.
+  const shouldResumeInactiveSession = !usesSharedAccountPending && !params.targetRunsHere && messageStartsInactiveSession;
+  if (protectedAdmission?.request.v === 2 && !executionRunRecipient && decryptedMetadata) {
+    // When this send starts the owner's Session, use the same permission selection as resume.
+    const launchPermission = shouldResumeInactiveSession && !params.recovery && sessionRole === 'owner'
+      && params.incomingResumeOptions?.permissionMode !== undefined
+      ? resolveSessionRuntimePermission({ persistedMetadata: decryptedMetadata, incomingOptions: params.incomingResumeOptions })
+      : null;
+    const permissionCeiling = launchPermission?.value ?? resolvePermissionIntent({ decryptedMetadata });
+    if (readWorkflowSessionInputPermissionRefusalV2(protectedAdmission.request, permissionCeiling)) {
+      return { ok: false, code: 'admission_rejected',
+        admissionResult: { status: 'rejected', code: SESSION_INPUT_PERMISSION_CEILING_REJECTED_CODE } };
+    }
+  }
   // Without the owner's keys the model stays with the message, and the started Session switches to it.
   const namedModel = messageStartsInactiveSession && hasExplicitModelSelection && modelResolution.selection
     && sessionRole === 'owner' && ownerCredentials && decryptedMetadata
@@ -2082,8 +2091,6 @@ export async function sendSessionMessage(
         metadata: decryptedMetadata, named: modelResolution.selection.ref,
       }) : null;
   const startMetadata = namedModel?.metadata ?? decryptedMetadata;
-  // Home owns activation for shared Account Pending input: a guest's message only asks it for the start.
-  const shouldResumeInactiveSession = !usesSharedAccountPending && !params.targetRunsHere && messageStartsInactiveSession;
   const authoredRequestedAction = resolveSessionUserMessageRequestedAction({
     ...(params.recovery || receiverControlled || heldExplicitSend ? { requestedAction: { v: 1, kind: 'enqueue' } as const }
       : params.requestedAction ? { requestedAction: params.requestedAction } : {}),

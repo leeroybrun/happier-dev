@@ -154,8 +154,10 @@ function chooseTimestamped<T>(
   return { value: chosen.value, updatedAt: chosen.updatedAt };
 }
 
+type SessionPermissionOptions = Pick<SpawnSessionOptions, 'permissionMode' | 'permissionModeUpdatedAt'>;
+
 function readPermissionFromOptions(
-  options: SpawnSessionOptions | null | undefined,
+  options: SessionPermissionOptions | null | undefined,
   source: CandidateSource,
 ): TimestampedCandidate<PermissionMode> | null {
   const value = normalizeNonEmptyString(options?.permissionMode);
@@ -169,6 +171,18 @@ function readPermissionFromMetadata(
 ): TimestampedCandidate<PermissionMode> | null {
   const resolved = resolvePermissionIntentFromMetadataSnapshot({ metadata: metadata as Metadata | null | undefined });
   return resolved ? { source: 'persisted', value: resolved.intent, updatedAt: resolved.updatedAt } : null;
+}
+
+export function resolveSessionRuntimePermission(params: Readonly<{
+  persistedMetadata?: Record<string, unknown> | null;
+  incomingOptions?: SessionPermissionOptions;
+  trackedSpawnOptions?: SessionPermissionOptions | null;
+}>): SessionRuntimeSnapshot['permissionMode'] {
+  return chooseTimestamped([
+    readPermissionFromMetadata(params.persistedMetadata),
+    readPermissionFromOptions(params.trackedSpawnOptions, 'tracked'),
+    readPermissionFromOptions(params.incomingOptions, 'incoming'),
+  ]);
 }
 
 function readStringControlFromOptions(
@@ -420,11 +434,7 @@ export function resolveSessionRuntimeSnapshot(
       ?? parseCapabilitySelection(params.incomingOptions.capabilitySelection)
       ?? parseCapabilitySelection(params.trackedSpawnOptions?.capabilitySelection),
     runtimeDescriptorV1: resolveRuntimeDescriptorSelection(params),
-    permissionMode: chooseTimestamped([
-      readPermissionFromMetadata(params.persistedMetadata),
-      readPermissionFromOptions(params.trackedSpawnOptions, 'tracked'),
-      readPermissionFromOptions(params.incomingOptions, 'incoming'),
-    ]),
+    permissionMode: resolveSessionRuntimePermission(params),
     agentModeId: chooseTimestamped([
       readAgentModeFromMetadata(params.persistedMetadata),
       readStringControlFromOptions(params.trackedSpawnOptions, 'agentModeId', 'agentModeUpdatedAt', 'tracked'),
