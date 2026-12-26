@@ -2230,6 +2230,17 @@ describe('createOpenCodeServerRuntime', () => {
     { label: 'plain text', prompt: 'Current prompt' },
     { label: 'a final newline', prompt: 'Current prompt\n' },
     { label: 'outer whitespace', prompt: '  Current prompt\n ' },
+    {
+      label: 'an adopted plan',
+      prompt: '@happier/plan.adopt\n' + JSON.stringify({
+        kind: 'plan_output.v1',
+        runRef: { runId: 'plan-run' },
+        summary: 'Apply the plan.',
+        sections: [{ title: 'Steps', items: ['Review the change.'] }],
+        risks: [],
+        milestones: [],
+      }),
+    },
   ])('recovers the server-owned prompt identity with $label and ignores stale prompt-response assistants until the exact parent completes', async ({ prompt }) => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
@@ -2284,13 +2295,11 @@ describe('createOpenCodeServerRuntime', () => {
       text: prompt,
     });
     expect(promptCall).not.toHaveProperty('messageId');
-    expect(runtimeEvents).not.toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        kind: 'transcript-agent-message-committed',
-        localId: `opencode:ses-1:${priorTerminalAssistant.info.id}`,
-      }),
-      expect.objectContaining({ kind: 'turn-complete' }),
-    ]));
+    expect(runtimeEvents).not.toContainEqual(expect.objectContaining({
+      kind: 'transcript-agent-message-committed',
+      localId: `opencode:ses-1:${priorTerminalAssistant.info.id}`,
+    }));
+    expect(runtimeEvents).not.toContainEqual(expect.objectContaining({ kind: 'turn-complete' }));
 
     const exactParentAssistant = {
       info: {
