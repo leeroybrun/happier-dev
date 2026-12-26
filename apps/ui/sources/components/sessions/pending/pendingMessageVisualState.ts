@@ -15,7 +15,7 @@ import { readSessionInputAuthority, type SessionInputReturnedAnswerV1 } from '@h
 import { followInputNeedsYou, isAgentSentInput, isHostAuthoredInputMeta, isHostOnboardingInputMeta, isNextTurnReturnedAnswer, readHostFollowInputMeta } from '@/sync/domains/session/input/hostAuthoredInput';
 import { followNoticeSourceKey, groupFollowNoticesBySource } from './followNoticeGroups';
 import type { SessionFollowInputV1 } from '@happier-dev/protocol/sessions/follow/sessionFollowInputV1';
-import { presentExecutionRunFailureSummary, presentSessionActivationFailure, presentSessionContinuationFailure, presentSessionRuntimeIssue, type SessionActivationFailurePresentation } from '@/components/sessions/presentation/sessionRuntimeIssuePresentation';
+import { presentExecutionRunFailureSummary, presentProjectRequesterSignInFailure, presentSessionActivationFailure, presentSessionContinuationFailure, presentSessionRuntimeIssue, type SessionActivationFailurePresentation } from '@/components/sessions/presentation/sessionRuntimeIssuePresentation';
 import { readConversationGoneIssue, resolveSessionStartFailureNotice } from '@/components/sessions/startFailure/sessionStartFailureNotice';
 import { readLatestLocalOutboundPendingUserMessageAt } from '@/sync/domains/messages/outgoingUserMessageActivity';
 import { isSessionMachineAccessRemoved } from '@/components/sessions/access/sessionMachineAccessRemoved';
@@ -353,6 +353,9 @@ export function getPendingDeliveryBlockedReasonPresentation(
         ? presentSessionContinuationFailure(session.lastRuntimeIssue) : null;
     const runnerAuthorityUnavailable = reason === 'provider_unavailable_before_acceptance'
         && message.pendingDeliveryRuntimeIssue?.code === 'native_agent_privileged_effect_authority_unavailable';
+    const requesterSignIn = reason === 'provider_unavailable_before_acceptance'
+        ? presentProjectRequesterSignInFailure(message.pendingDeliveryRuntimeIssue?.code, message.pendingDeliveryRuntimeIssue?.failureCause)
+        : null;
     const providerRefusal = reason === 'provider_rejected_before_acceptance' || runnerAuthorityUnavailable
         ? presentSessionRuntimeIssue(message.pendingDeliveryRuntimeIssue) : null;
     const providerMessage = runnerAuthorityUnavailable ? providerRefusal?.cause : providerRefusal?.transcriptSummary ?? providerRefusal?.cause;
@@ -366,7 +369,7 @@ export function getPendingDeliveryBlockedReasonPresentation(
     // A message no start took, because the conversation is gone, waits for the same Continue as one the Agent refused.
     const neverTaken = reason === 'session_input_target_unavailable' && !message.pendingDeliveryRuntimeIssue && session?.active === false
         && readConversationGoneIssue(session.lastRuntimeIssue) !== null;
-    const startFailure = !cause && !runnerAuthorityUnavailable
+    const startFailure = !cause && !runnerAuthorityUnavailable && !requesterSignIn
         && (reason === 'provider_unavailable_before_acceptance' || conversationGoneIssue || neverTaken) && session
         ? resolveSessionStartFailureNotice({ issue: session.lastRuntimeIssue, sessionActive: session.active === true, session,
             queuedInputDeliverable: true, conversationGoneIssue }) : null;
@@ -392,6 +395,7 @@ export function getPendingDeliveryBlockedReasonPresentation(
         // An Embed's visitor reads the kind of refusal only: its cause can name the owner's Provider or account, and its repair is theirs.
         ...(isEmbedWindowContext() ? reasonsWaitingForOwner.has(reason) ? { message: t('session.embedded.messageWaits') } : {} : {
             ...(cause ? { message: cause, heldByWithdrawal: true as const } : {}),
+            ...(requesterSignIn ? { message: requesterSignIn } : {}),
             ...(providerMessage ? { message: providerMessage } : {}),
             ...(startFailure ? { message: startFailure.message, statedByStartFailure: true as const } : {}),
             ...(endedRun ? { message: [endedRun.summary, endedRun.reset].filter(Boolean).join(' · ') } : {}),

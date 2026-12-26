@@ -121,11 +121,13 @@ describe('reopening a stopped Session of another person', () => {
     return (await Promise.all(files.map(name => readFile(join(homeDir, name), 'utf8')))).join('\n');
   }
 
-  async function machine(result: SpawnSessionResult = { type: 'success', sessionId }) {
+  async function machine(result: SpawnSessionResult = { type: 'success', sessionId },
+    activity?: { settleMessageSends: (id: string) => Promise<boolean>; onSpawn: () => void }) {
     const reopening = await import('./reopenScopedSession');
     const host = { token: 'machine-bearer', serverId: 'local-home', machineId: 'machine',
       serverHttpBaseUrl: `http://127.0.0.1:${(home.address() as AddressInfo).port}`,
-      spawnSession: async (options: SpawnSessionOptions) => { started.push(options); return result; },
+      ...(activity ? { settleMessageSends: activity.settleMessageSends } : {}),
+      spawnSession: async (options: SpawnSessionOptions) => { started.push(options); activity?.onSpawn(); return result; },
       refuseStart: async (id: string) => { refusedStarts.push(id); } };
     return { reconnect: () => reopening.reopenWaitingScopedSessions(host),
       ended: (startedFor?: Parameters<typeof reopening.reopenEndedScopedSession>[2]) => reopening.reopenEndedScopedSession(host, sessionId, startedFor),
@@ -140,6 +142,39 @@ describe('reopening a stopped Session of another person', () => {
     session: createSessionRecordFixture({ id: sessionId, encryptionMode: 'plain', metadataLayoutVersion: 1, share: null,
       ownerMetadata: { t: 'plain', v: { v: 1 } }, ...session }),
     accessKey: { machineEnvelope: null }, restrictedRuntimeAdmission: { v: 1 } } });
+
+  it.each([true, false])('waits for the exact direct Plain send before using the kept start (direct delivered: %s)', async delivered => {
+    const attribution = await stopGuestSession();
+    const target = { homeId: attribution.serverId, accountId: attribution.accountId, sessionId,
+      machineId: attribution.machineId, installationId: attribution.installationId };
+    const { createSpawnRequestCoalescer } = await import('../spawn/spawnRequestCoalescer');
+    const launches = createSpawnRequestCoalescer();
+    const releaseDirect = Promise.withResolvers<void>();
+    const observed = Promise.withResolvers<'waiting' | 'scoped start'>();
+    const waiting = { status: 'waiting' as const, requestId: 'waiting-message', requestedAt: 5, admittedTarget: target };
+    let consumed = false;
+    answer = () => detail(consumed ? { active: true } : { pendingActivationAuthorization: waiting });
+    const f = await machine(undefined, {
+      settleMessageSends: id => {
+        observed.resolve('waiting');
+        return launches.settleMessageSends(id);
+      },
+      onSpawn: () => observed.resolve('scoped start'),
+    });
+    const direct = launches.runMessageSend(sessionId, async () => {
+      await releaseDirect.promise;
+      consumed = delivered;
+    });
+    const hint = f.hint(target);
+    try {
+      expect(await observed.promise).toBe('waiting');
+    } finally {
+      releaseDirect.resolve();
+      await Promise.all([hint, direct]);
+    }
+    expect(started).toHaveLength(delivered ? 0 : 1);
+    expect(reported).toEqual([]);
+  });
 
   // Somebody else's message may start it, and the person may have chosen a lower mode meanwhile. Their own message names theirs.
   it.each([['yolo', 'default'], ['safe-yolo', 'default'], ['default', 'default'], [undefined, 'default'], ['read-only', 'read-only'], ['plan', 'plan']] as const)(

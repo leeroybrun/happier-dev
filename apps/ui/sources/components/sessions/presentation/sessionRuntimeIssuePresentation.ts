@@ -124,6 +124,15 @@ export function presentSessionStartupFailureRecovery(codes: readonly unknown[]):
     return { cause, repairGuidance, message: `${cause}\n\n${repairGuidance}`, recovery: 'machine_runtime_reload' as const };
 }
 
+export function presentProjectRequesterSignInFailure(
+    code: unknown,
+    cause?: SessionRuntimeIssueV1['failureCause'],
+): string | null {
+    const unavailable = 'project_requester_credentials_unavailable';
+    return code === unavailable || cause?.providerErrorCode === unavailable || cause?.actionCause?.errorCode === unavailable
+        ? t('terminalEmbedded.errors.projectRequesterCredentialsUnavailable') : null;
+}
+
 /**
  * The localized cause and recovery step for a closed startup-failure code, or null for any other code.
  * Protocol admits the code; the translation keys are named by it, so a code Protocol adds cannot be
@@ -135,6 +144,8 @@ function resolveSessionStartupFailureCause(
     issue?: SessionRuntimeIssueV1,
     failureCause = issue?.failureCause,
 ): string | null {
+    const requesterSignIn = presentProjectRequesterSignInFailure(code, failureCause);
+    if (requesterSignIn) return requesterSignIn;
     if (code === PAIRING_CONTENT_RELINK_REQUIRED) {
         return t('settingsAccount.encryptionMachineKeyUnavailable', { name: t('machine.thisMachineInSentence') });
     }

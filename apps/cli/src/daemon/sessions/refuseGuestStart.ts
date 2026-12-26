@@ -17,7 +17,7 @@ export async function refuseGuestStartIfNothingIsKept(ports: Readonly<{
   readCredentialBindings?: () => Promise<RequesterSessionCredentialBindingsResult>;
   listHandOvers: (sessionId: string) => Promise<readonly SessionPendingRequesterBootstrapV1[]>;
   /** Waits for the messages being sent to the Session here. */
-  settleMessageSends?: (sessionId: string) => Promise<void>;
+  settleMessageSends?: (sessionId: string) => Promise<boolean>;
   settleExistingSessionLaunch?: (sessionId: string) => Promise<void>;
   refuse: (start: GuestStart) => Promise<boolean>;
 }>, { sessionId, requestId, requestedAt }: GuestStart): Promise<void> {

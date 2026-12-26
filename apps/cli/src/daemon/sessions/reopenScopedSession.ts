@@ -31,6 +31,7 @@ type ScopedSessionHost = Readonly<{
 type ScopedReopenHost = ScopedSessionHost & Readonly<{
   deviceLocalSecretStorage?: DeviceLocalSecretStorage;
   spawnSession: PendingSessionResumePort;
+  settleMessageSends?: (sessionId: string) => Promise<boolean>;
   awaitSourceHandoff?: AwaitSourceHandoff;
   /** Settles once this Machine's endpoint is acknowledged; a start refused before that is tried once more. */
   retryAfterEndpointPublication?: Promise<boolean>;
@@ -61,7 +62,9 @@ export async function reopenScopedSessionAtHomeRequest(host: ScopedReopenHost, i
   if (!stopped || attribution?.serverId !== target.homeId || attribution.accountId !== target.accountId
     || attribution.machineId !== target.machineId || attribution.installationId !== target.installationId) return false;
   await reopenOnce(host, stopped, async (detailProof, _authority, waitedForHandoff) => {
-    if (!waitedForHandoff) return request;
+    // A direct send can publish this hint before it finishes starting its Session with the sign-in it brought.
+    const waitedForSend = await host.settleMessageSends?.(target.sessionId);
+    if (!waitedForHandoff && !waitedForSend) return request;
     const waiting = await readWaitingRequest(host, stopped, detailProof);
     return waiting?.requestId === request.requestId && waiting.requestedAt === request.requestedAt ? waiting : null;
   });
@@ -72,7 +75,10 @@ export async function reopenScopedSessionAtHomeRequest(host: ScopedReopenHost, i
 export async function reopenWaitingScopedSessions(host: ScopedReopenHost): Promise<void> {
   for (const stopped of await listStoppedScopedSessions()) {
     if (stopped.scopedSessionRequester.attribution.machineId !== host.machineId) continue;
-    await reopenOnce(host, stopped, detailProof => readWaitingRequest(host, stopped, detailProof));
+    await reopenOnce(host, stopped, async detailProof => {
+      await host.settleMessageSends?.(stopped.sessionId);
+      return await readWaitingRequest(host, stopped, detailProof);
+    });
   }
 }
 

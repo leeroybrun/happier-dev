@@ -2237,6 +2237,7 @@ export async function bootstrapMachineSyncRuntime(
       const scopedReopenHost = (retryAfterEndpointPublication?: Promise<boolean>) => ({
         token: credentials.token, serverId: followHome.serverId, machineId: params.machineId, serverHttpBaseUrl: followHome.serverUrl,
         deviceLocalSecretStorage: params.deviceLocalSecretStorage, spawnSession: params.spawnSessionForInternalResume,
+        settleMessageSends: params.sessionLaunchActivity?.settleMessageSends,
         retryAfterEndpointPublication, awaitSourceHandoff,
         refuseStart: async (sessionId: string) => {
           const start = await readWaitingGuestStart(sessionId);

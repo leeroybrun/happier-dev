@@ -456,6 +456,27 @@ describe('getPendingMessageVisualState', () => {
             .toBe(t('session.startFailure.cause.native_agent_privileged_effect_authority_unavailable'));
     });
 
+    it('shows the sign-in refusal on the message whose native launch needed it', () => {
+        const state = getPendingMessageVisualState(pendingMessage({
+            pendingDeliveryStatus: 'blocked',
+            pendingDeliveryBlockedReason: 'provider_unavailable_before_acceptance',
+            pendingDeliveryRuntimeIssue: {
+                v: 1, scope: 'primary_session', status: 'failed', occurredAt: 1,
+                source: 'agent_session_error', code: 'plugin_managed_service_establishment_failed',
+                failureCause: {
+                    phase: 'client_start', failureReason: 'unknown',
+                    actionCause: {
+                        phase: 'managed_service.establishment', errorClass: 'PluginError',
+                        errorCode: 'project_requester_credentials_unavailable', httpStatus: null,
+                    },
+                },
+            },
+        }), { session: { active: true, activeAt: 2 } });
+
+        expect(state.deliveryBlockedPresentation?.message)
+            .toBe(t('terminalEmbedded.errors.projectRequesterCredentialsUnavailable'));
+    });
+
     it.each([
         'ambiguous_terminal_delivery',
         'delivery_outcome_uncertain',

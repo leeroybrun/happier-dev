@@ -274,8 +274,10 @@ export function createSpawnRequestCoalescer() {
       messageSends.add(send);
       try { return await result; } finally { messageSends.delete(send); }
     },
-    async settleMessageSends(sessionId: string): Promise<void> {
-      await Promise.all([...messageSends].flatMap(send => send.sessionId === sessionId ? [send.settled] : []));
+    async settleMessageSends(sessionId: string): Promise<boolean> {
+      const sends = [...messageSends].flatMap(send => send.sessionId === sessionId ? [send.settled] : []);
+      await Promise.all(sends);
+      return sends.length > 0;
     },
     async runWithRequesterSettlement<T>(work: () => Promise<T>): Promise<T> {
       requesterSettlements += 1;
