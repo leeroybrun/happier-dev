@@ -2,7 +2,19 @@ import { it, expect } from 'vitest';
 import { machineIsolationMetadataFieldV1 } from '@happier-dev/protocol/machines/machineIsolationPolicyV1';
 import { normalizeActionExecutorThrownError } from '@happier-dev/protocol/actions/executor/resultProjection';
 import { resolveSessionSpawnIsolation } from '@/session/creation/resolveSessionSpawnManagedDefaults';
+import { projectSessionSpawnFailure } from '@/session/creation/projectSessionSpawnFailure';
 import { readWorkflowSessionStartupError } from './workflowSessionStartupFailure';
+
+it('keeps the Windows Terminal launch refusal when the Workflow reads the Session result', () => {
+ const message = 'Windows could not start Windows Terminal: the file cannot be accessed by the system.';
+ const result = projectSessionSpawnFailure({ errorCode: 'SPAWN_FAILED', errorMessage: message,
+  errorDetail: { kind: 'spawn_failure', reason: 'other', errno: 'ERROR_CANT_ACCESS_FILE', nativeErrno: 1920 } });
+ const failure = readWorkflowSessionStartupError({ version: 1, operationId: 'op', revision: 1,
+  actionId: 'session.spawn_new', state: 'failed', scope: { accountId: 'a', machineId: 'm' }, title: 'Spawn',
+  createdAt: 1, settledAt: 2, cancellation: 'supported', result });
+
+ expect(failure).toMatchObject({ code: 'ERROR_CANT_ACCESS_FILE', message });
+});
 it('keeps why a step could not start when the sandbox its Workflow names was removed from the Machine', () => {
  const removed = { kind: 'sandbox' as const, configuredSandboxId: 'removed', lifecycle: 'fresh' as const, provisioner: { pluginId: 'acme.compute', localId: 'vm' }, presetId: 'preset' };
  let refusal: unknown;

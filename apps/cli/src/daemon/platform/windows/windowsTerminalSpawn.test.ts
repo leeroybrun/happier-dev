@@ -29,9 +29,9 @@ describe('Windows Terminal dispatcher executable identity', () => {
     expect(invocation.command).toBe('C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
     const script = invocation.args[3] ?? '';
     expect(script).toContain(
-      "-FilePath 'C:\\Users\\lee\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe'",
+      "$start.FileName = 'C:\\Users\\lee\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe'",
     );
-    expect(script).not.toContain("-FilePath 'wt.exe'");
+    expect(script).not.toContain("$start.FileName = 'wt.exe'");
   });
 
   it('quotes a Terminal path containing a single quote instead of breaking the script', () => {
@@ -44,7 +44,7 @@ describe('Windows Terminal dispatcher executable identity', () => {
       terminalExecutablePath: "C:\\Users\\o'brien\\wt.exe",
     });
 
-    expect(invocation.args[3] ?? '').toContain("-FilePath 'C:\\Users\\o''brien\\wt.exe'");
+    expect(invocation.args[3] ?? '').toContain("$start.FileName = 'C:\\Users\\o''brien\\wt.exe'");
   });
 });
 

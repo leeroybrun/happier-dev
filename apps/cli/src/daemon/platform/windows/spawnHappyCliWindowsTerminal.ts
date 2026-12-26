@@ -5,7 +5,11 @@ import { classifySpawnFailure, spawnFailureMessage, type SpawnFailure, type Spaw
 import { resolveWindowsCommandOnPath } from '@happier-dev/cli-common/process';
 
 import { parsePowerShellStartProcessPid } from './visibleConsoleSpawn';
-import { buildPowerShellStartWindowsTerminalInvocation } from './windowsTerminalSpawn';
+import {
+  buildPowerShellStartWindowsTerminalInvocation,
+  WINDOWS_TERMINAL_ACCESS_FAILURE,
+  WINDOWS_TERMINAL_CANNOT_ACCESS_FILE,
+} from './windowsTerminalSpawn';
 
 export async function startHappySessionInWindowsTerminal(params: {
   filePath: string;
@@ -142,6 +146,14 @@ export async function startHappySessionInWindowsTerminal(params: {
           dispatch: 'not_started',
           errorMessage:
             'Windows Terminal dispatcher could not be started',
+        });
+        return;
+      }
+      if (code === 1 && stdout.trim() === WINDOWS_TERMINAL_CANNOT_ACCESS_FILE) {
+        safeResolve({
+          ok: false,
+          dispatch: 'not_started',
+          ...WINDOWS_TERMINAL_ACCESS_FAILURE,
         });
         return;
       }

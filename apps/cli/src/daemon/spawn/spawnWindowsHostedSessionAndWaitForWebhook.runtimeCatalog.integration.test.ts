@@ -1022,6 +1022,28 @@ describe('spawnWindowsHostedSessionAndWaitForWebhook', () => {
     });
   });
 
+  it('retires the provisional Terminal startup when the dispatcher confirms Windows refused it', async () => {
+    await withPackagedWindowsCli(async () => {
+      mocks.startHappySessionInWindowsTerminal.mockImplementationOnce(async ({ onDispatcherSpawned }) => {
+        onDispatcherSpawned?.(8888, vi.fn());
+        return { ok: false, dispatch: 'not_started', errorMessage: 'Windows could not start Windows Terminal' };
+      });
+      const params = createParams({ windowsLaunchMode: 'windows_terminal' });
+
+      await expect(spawnWindowsHostedSessionAndWaitForWebhook(params)).resolves.toMatchObject({
+        type: 'error',
+        errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED,
+        errorMessage: 'Windows could not start Windows Terminal',
+      });
+
+      expect(params.trackedSessionsByKey.size).toBe(0);
+      expect(params.spawnAwaiterByKey.size).toBe(0);
+      expect(params.spawnResultResolverByKey.size).toBe(0);
+      expect(params.spawnWebhookTimeoutByKey.size).toBe(0);
+      expect(mocks.startHappySessionInVisibleWindowsConsole).not.toHaveBeenCalled();
+    });
+  });
+
   it.each([false, true])('preserves a Windows Terminal dispatch failure without Console fallback (cleanup failure: %s)', async cleanupFails => {
     await withPackagedWindowsCli(async () => {
       mocks.startHappySessionInWindowsTerminal.mockResolvedValueOnce({

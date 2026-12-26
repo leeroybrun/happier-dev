@@ -8,6 +8,7 @@ import { SessionSpawnNewActionResultV1Schema, type SessionSpawnNewResultV1 } fro
 import { readSessionRuntimeFailureCause } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
 import type { SessionLifecycleStateReason } from '@happier-dev/protocol/sessions/metadata/sessionMetadataSchemasV1';
 import { projectSessionRuntimeIssueMetadataV1 } from '@happier-dev/protocol/sessions/control/runtimeIssueMetadataV1';
+import { WINDOWS_TERMINAL_ACCESS_FAILURE } from '@/daemon/platform/windows/windowsTerminalSpawn';
 
 /** Retain the creator's existing typed projection, including its retry decision. */
 export function readWorkflowSessionStartupRefusal(error: unknown): Extract<SessionSpawnNewResultV1, { type: 'error' }> | undefined {
@@ -57,7 +58,9 @@ function workflowSessionStartupRefusalError(
   const runtimeIssueV1 = projectSessionRuntimeIssueMetadataV1({ v: 1, scope: 'primary_session', status: 'failed',
     code, source: failureCause.failureReason === 'usage_limit' ? 'usage_limit' : 'unknown', occurredAt, failureCause,
     ...('agentId' in refusal && refusal.agentId ? { agentId: refusal.agentId } : {}) });
-  return new WorkflowSessionCompositionError(code, code, undefined, undefined, runtimeIssueV1, actionFailureCause);
+  const message = launch?.spawnFailure?.errno === WINDOWS_TERMINAL_ACCESS_FAILURE.spawnFailure.errno
+    ? WINDOWS_TERMINAL_ACCESS_FAILURE.errorMessage : code;
+  return new WorkflowSessionCompositionError(code, message, undefined, undefined, runtimeIssueV1, actionFailureCause);
 }
 
 /** Both live observation and cold recovery consume the original operation's typed result. */

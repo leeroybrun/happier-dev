@@ -2,6 +2,12 @@ import { windowsSystemToolCommand } from '@happier-dev/cli-common/process';
 
 import { serializeWindowsCommandLine } from './windowsCommandLine';
 
+export const WINDOWS_TERMINAL_CANNOT_ACCESS_FILE = 'HAPPIER_WT_CANNOT_ACCESS_FILE';
+export const WINDOWS_TERMINAL_ACCESS_FAILURE = {
+  spawnFailure: { reason: 'other', errno: 'ERROR_CANT_ACCESS_FILE', nativeErrno: 1920 },
+  errorMessage: 'Windows could not start Windows Terminal: the file cannot be accessed by the system.',
+} as const;
+
 type PowerShellInvocation = {
   command: string;
   args: string[];
@@ -62,8 +68,19 @@ export function buildPowerShellStartWindowsTerminalInvocation(params: {
     buildWindowsTerminalArgumentLine(params);
   const script = [
     '$ErrorActionPreference = "Stop";',
-    `$p = Start-Process -FilePath ${toPowerShellStringLiteral(params.terminalExecutablePath)} -ArgumentList ${toPowerShellStringLiteral(argumentLine)} -WorkingDirectory ${toPowerShellStringLiteral(params.workingDirectory)} -PassThru;`,
-    'Write-Output $p.Id;',
+    '$start = [System.Diagnostics.ProcessStartInfo]::new();',
+    `$start.FileName = ${toPowerShellStringLiteral(params.terminalExecutablePath)};`,
+    `$start.Arguments = ${toPowerShellStringLiteral(argumentLine)};`,
+    `$start.WorkingDirectory = ${toPowerShellStringLiteral(params.workingDirectory)};`,
+    '$start.UseShellExecute = $true;',
+    'try { $p = [System.Diagnostics.Process]::Start($start); }',
+    'catch [System.ComponentModel.Win32Exception] {',
+    // Read the native code: Start-Process wraps it and also reports errors after shell dispatch.
+    // 1920 (ERROR_CANT_ACCESS_FILE) is the shell refusal seen for the Terminal alias under SSH.
+    `if ($_.Exception.GetBaseException().NativeErrorCode -eq ${WINDOWS_TERMINAL_ACCESS_FAILURE.spawnFailure.nativeErrno}) { Write-Output '${WINDOWS_TERMINAL_CANNOT_ACCESS_FILE}'; exit 1; }`,
+    'throw;',
+    '}',
+    'if ($null -ne $p) { Write-Output $p.Id; }',
   ].join(' ');
 
   return {

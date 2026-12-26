@@ -108,6 +108,27 @@ describe('startHappySessionInWindowsTerminal', () => {
     expect(JSON.stringify(result)).not.toContain('never-return-this');
   });
 
+  it('settles an inaccessible Terminal executable as a pre-dispatch refusal even after PowerShell starts', async () => {
+    const child = createFakeChildProcess();
+    vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
+    const pending = startHappySessionInWindowsTerminal({
+      workingDirectory: 'C:\\repo', env: {}, filePath: 'agent.exe', args: [],
+      windowId: 'window', title: 'title',
+    });
+
+    child.stdout.emit('data', 'HAPPIER_WT_CANNOT_ACCESS_');
+    child.stdout.emit('data', 'FILE\r\n');
+    child.stderr.emit('data', 'private command line');
+    child.emit('close', 1);
+
+    await expect(pending).resolves.toEqual({
+      ok: false,
+      dispatch: 'not_started',
+      spawnFailure: { reason: 'other', errno: 'ERROR_CANT_ACCESS_FILE', nativeErrno: 1920 },
+      errorMessage: 'Windows could not start Windows Terminal: the file cannot be accessed by the system.',
+    });
+  });
+
   it.each([
     ['nonzero close', (child: SpawnMockChild) => {
       child.stderr.emit('data', 'never-return-this');

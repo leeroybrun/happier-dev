@@ -21,7 +21,7 @@ import {
 } from '../platform/windows/windowsHostedSessionRuntime';
 import type { ChildExit } from '../sessions/onChildExited';
 import { waitForVisibleConsoleSessionWebhook } from '../sessions/visibleConsoleSpawnWaiter';
-import { armSessionWebhookStartupCustody, resolveRejectedSpawnMarker, waitForSessionWebhook } from './waitForSessionWebhook';
+import { armSessionWebhookStartupCustody, resolveRejectedSpawnMarker, waitForSessionWebhook, type SessionWebhookCompletion } from './waitForSessionWebhook';
 import type {
     RunnerAgentInvocationContext,
     TrackedSession,
@@ -100,6 +100,7 @@ export async function spawnWindowsHostedSessionAndWaitForWebhook(params: Readonl
             trackedSession: TrackedSession,
         ) => ReturnType<CancelStartupLaunch>;
         windowsTerminalLaunchCustody?: WindowsTerminalLaunchCustody;
+        onTerminalWaitArmed?: (completion: SessionWebhookCompletion, trackedSession: TrackedSession) => void;
     }): Promise<SpawnSessionResult> => {
         let resolveAcceptedSpawnMarker!: (accepted: boolean) => void;
         const acceptedSpawnMarkerGate = new Promise<boolean>((resolve) => {
@@ -351,6 +352,7 @@ export async function spawnWindowsHostedSessionAndWaitForWebhook(params: Readonl
                     onSuccess: commitLocalAttachment,
                 });
         armSessionWebhookStartupCustody(trackedSession, spawnResultPromise, acceptedSpawnMarkerPromise);
+        waitParams.onTerminalWaitArmed?.(spawnResultPromise, trackedSession);
         const resolveHostedSpawnResult = async (
             result: SpawnSessionResult,
         ): Promise<SpawnSessionResult> => {
@@ -590,19 +592,16 @@ export async function spawnWindowsHostedSessionAndWaitForWebhook(params: Readonl
             + resolveSessionReportRetryPolicy(
                 launchEnv,
             ).retirementHorizonMs;
-        let hostedWaitPromise:
-            Promise<SpawnSessionResult> | null = null;
-        const readHostedWaitPromise =
-            (): Promise<SpawnSessionResult> | null =>
-                hostedWaitPromise;
-        let stopDispatcher: (() => void) | null = null;
-        const readStopDispatcher =
-            (): (() => void) | null =>
-                stopDispatcher;
+        const provisional: {
+            wait?: Promise<SpawnSessionResult>;
+            completion?: SessionWebhookCompletion;
+            trackedSession?: TrackedSession;
+            stopDispatcher?: () => void;
+        } = {};
         const beginWindowsTerminalCustody = (
             custodyPid: number,
         ): void => {
-            hostedWaitPromise ??=
+            provisional.wait ??=
                 waitForWindowsHostedSession({
                     pid: custodyPid,
                     logLabel: 'windows terminal',
@@ -617,6 +616,10 @@ export async function spawnWindowsHostedSessionAndWaitForWebhook(params: Readonl
                                 windowsTerminalIdentity.title,
                         }),
                     windowsTerminalLaunchCustody,
+                    onTerminalWaitArmed: (completion, trackedSession) => {
+                        provisional.completion = completion;
+                        provisional.trackedSession = trackedSession;
+                    },
                     cancelStartupLaunch: async (tracked) =>
                         await cancelWindowsTerminalLaunch({
                             launch:
@@ -648,12 +651,12 @@ export async function spawnWindowsHostedSessionAndWaitForWebhook(params: Readonl
                 custodyPid,
                 stop,
             ) => {
-                stopDispatcher = stop;
+                provisional.stopDispatcher = stop;
                 beginWindowsTerminalCustody(custodyPid);
             },
         });
         const provisionalHostedWait =
-            readHostedWaitPromise();
+            provisional.wait;
         let started:
             Awaited<ReturnType<
                 typeof startHappySessionInWindowsTerminal
@@ -670,7 +673,7 @@ export async function spawnWindowsHostedSessionAndWaitForWebhook(params: Readonl
                 })),
             ]);
             if (first.type === 'hosted') {
-                readStopDispatcher()?.();
+                provisional.stopDispatcher?.();
                 void startPromise.catch(() => undefined);
                 return first.result;
             }
@@ -682,7 +685,7 @@ export async function spawnWindowsHostedSessionAndWaitForWebhook(params: Readonl
         if (started.ok) {
             beginWindowsTerminalCustody(started.custodyPid);
             params.logDebug(`[DAEMON RUN] Spawned Windows Terminal session with PID ${started.pid}`);
-            return await readHostedWaitPromise()!;
+            return await provisional.wait!;
         }
 
         const windowsTerminalError =
@@ -693,18 +696,32 @@ export async function spawnWindowsHostedSessionAndWaitForWebhook(params: Readonl
                 '[DAEMON RUN] Windows Terminal dispatch outcome uncertain; retaining webhook and cancellation custody',
                 { pid: started.custodyPid },
             );
-            return await readHostedWaitPromise()!;
+            return await provisional.wait!;
         }
         params.logDebug(
             '[DAEMON RUN] Windows Terminal dispatch failed; Console fallback refused',
         );
-        await cleanupUnstartedLaunch(params);
-        return {
+        const failure: Extract<SpawnSessionResult, { type: 'error' }> = {
             type: 'error',
             errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED,
             errorMessage: windowsTerminalError,
             ...(started.spawnFailure ? { errorDetail: { kind: 'spawn_failure' as const, ...started.spawnFailure } } : {}),
         };
+        if (provisional.completion && provisional.trackedSession) {
+            provisional.completion.settleFailure(failure);
+            // Settle startup before reporting dispatcher exit so cleanup cannot replace the refusal.
+            await provisional.wait;
+            const cleanup = await completeStartupCancellationCleanup({
+                trackedSession: provisional.trackedSession,
+                trackedSessionsByKey: params.trackedSessionsByKey,
+                onChildExited: params.onChildExited,
+            });
+            if (cleanup.status !== 'stopped') {
+                params.warn(`[DAEMON RUN] Windows Terminal dispatch refusal cleanup incomplete: ${cleanup.reason}`);
+            }
+        }
+        await cleanupUnstartedLaunch(params);
+        return failure;
     }
 
     return await tryConsoleLaunch({ requested: 'console' });
