@@ -5,7 +5,7 @@ import type { HomeAuthEntryRefusal } from '@/auth/entry/authEntryClient';
 import { resolveEffectiveDefaultAccountEncryptionMode } from '@happier-dev/protocol/encryption/storagePolicyDecisions';
 import type { OrganizationPolicyField } from '@happier-dev/protocol/organizationPolicy/organizationPolicyV1';
 import { getAuthProvider } from '@/auth/providers/registry';
-import { describeHomeAuthenticationAction, describeHomeAuthEntryRefusal, type HomeAuthenticationCertificate } from '@/components/account/auth/homeAuthenticationActionPresentation';
+import { describeHomeAuthenticationAction, describeHomeAuthEntryRefusal, homeSignInMethodTitle, type HomeAuthenticationCertificate } from '@/components/account/auth/homeAuthenticationActionPresentation';
 import { describeUnreachableHome } from '@/components/homes/add/homeConnectPresentation';
 import type { RelayRetentionDisclosureModel } from '@/components/onboarding/unauthShell/RelayRetentionDisclosure';
 import type { OrganizationPolicyManagedDisplay } from '@/components/organizationPolicy/OrganizationPolicyFieldNotice';
@@ -217,13 +217,13 @@ function describeWay(row: WelcomeEntryModel['actions'][number], index: number, h
     const unchanged = t('addFlows.signInHomeUnchangedNote');
     switch (execution.kind) {
         case 'key_entry':
-            return way({ title: t('addFlows.signInKeyTitle'), subtitle: t('addFlows.signInKeySubtitle'), iconName: 'key' },
+            return way({ title: homeSignInMethodTitle('key_challenge'), subtitle: t('addFlows.signInKeySubtitle'), iconName: 'key' },
                 t('addFlows.signInKeySubmit'), t('addFlows.signInKeyNote'));
         case 'email_password':
-            return way({ title: t('addFlows.signInEmailTitle'), subtitle: t('addFlows.signInEmailSubtitle'), iconName: 'envelope' },
+            return way({ title: homeSignInMethodTitle(execution.kind), subtitle: t('addFlows.signInEmailSubtitle'), iconName: 'envelope' },
                 t('addFlows.signInEmailSubmit'), unchanged);
         case 'mtls':
-            return way({ title: t('addFlows.signInCertificateTitle'), subtitle: presentation.description, iconName: presentation.iconName },
+            return way({ title: homeSignInMethodTitle(execution.kind), subtitle: presentation.description, iconName: presentation.iconName },
                 t('addFlows.signInCertificateSubmit'), unchanged);
         case 'oauth':
             return way({ title: provider, subtitle: t('addFlows.signInProviderSubtitle', { provider }), iconName: presentation.iconName,

@@ -7,6 +7,7 @@ import type {
     HomeAuthenticationPolicyV1,
 } from '@happier-dev/protocol/home/governance';
 
+import { homeSignInMethodTitle } from '@/components/account/auth/homeAuthenticationActionPresentation';
 import { useNavigation, useRouter } from '@/components/appShell/workspace/destinationRoute';
 import { useUnsavedDraftNavigationGuard } from '@/utils/navigation/useUnsavedDraftNavigationGuard';
 import { SettingAnchor } from '@/components/settings/shell/SettingRow';
@@ -372,7 +373,7 @@ export const SignInPolicyEditor = React.memo(function SignInPolicyEditor(
                 setRefusal({
                     methodId,
                     title: t('homeGovernance.signInPolicy.withdrawal.staysOn', {
-                        method: methodRows.find((method) => method.id === methodId)?.displayName ?? methodId,
+                        method: homeSignInMethodTitle(methodId, methodRows.find((method) => method.id === methodId)?.displayName),
                     }),
                     body: homeGovernanceFailureNotice(outcome.failure).body,
                 });
@@ -448,6 +449,7 @@ export const SignInPolicyEditor = React.memo(function SignInPolicyEditor(
                         : readOnlyDescription}
             >
                 {methodRows.map((method) => {
+                    const title = homeSignInMethodTitle(method.id, method.displayName);
                     const on = onIds.includes(method.id);
                     const retained = !offered.has(method.id);
                     // A method without its prerequisite can only go back to how it is saved: off, or on again.
@@ -464,7 +466,7 @@ export const SignInPolicyEditor = React.memo(function SignInPolicyEditor(
                             <React.Fragment key={method.id}>
                             <Item
                                 testID={`home-policy-auth-method:${method.id}`}
-                                title={method.displayName ?? method.id}
+                                title={title}
                                 icon={homeSignInPlatformMark(setUp)}
                                 subtitle={setUpFirstLabel(setUp)}
                                 subtitleLines={0}
@@ -495,7 +497,7 @@ export const SignInPolicyEditor = React.memo(function SignInPolicyEditor(
                         <React.Fragment key={method.id}>
                         <Item
                             testID={`home-policy-auth-method:${method.id}`}
-                            title={method.displayName ?? method.id}
+                            title={title}
                             icon={method.id === 'github' ? homeSignInPlatformMark('github') : method.id === 'mtls' ? homeSignInPlatformMark('certificate') : undefined}
                             subtitle={subtitle}
                             subtitleAccessory={method.fixedBy

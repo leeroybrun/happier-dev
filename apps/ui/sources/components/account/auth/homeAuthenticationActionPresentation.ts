@@ -24,6 +24,16 @@ export type HomeAuthenticationActionPresentation = Readonly<{
 
 export type HomeAuthenticationCertificate = Readonly<{ label: string; browserAvailable: boolean }>;
 
+/** Short names for the sign-in chooser and Home policies. Only external providers name themselves. */
+export function homeSignInMethodTitle(id: string, displayName?: string): string {
+    switch (id) {
+        case 'key_challenge': return t('addFlows.signInKeyTitle');
+        case 'email_password': return t('addFlows.signInEmailTitle');
+        case 'mtls': return t('addFlows.signInCertificateTitle');
+        default: return displayName ?? id;
+    }
+}
+
 export function describeHomeAuthEntryRefusal(refusal: HomeAuthEntryRefusal): Readonly<{ title: string; reason?: string }> {
     switch (refusal.reason) {
         case 'authentication_policy_unavailable':

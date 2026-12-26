@@ -261,16 +261,22 @@ describe('SignInPolicyEditor', () => {
         ));
     });
 
-    it('says certificates need setting up first and leads to their setup', async () => {
+    it('uses the sign-in names for built-in methods, keeps the provider name and leads to certificate setup', async () => {
         const { screen } = await renderEditor({
             options: {
                 methods: [
-                    { id: 'key_challenge', displayName: 'Recovery key', actions: [{ id: 'login', enabled: true, mode: 'keyed' }] },
-                    { id: 'mtls', displayName: 'Device certificates (mTLS)', actions: [], unavailable: { requires: ['HAPPIER_FEATURE_AUTH_MTLS__TRUST_FORWARDED_HEADERS'] } },
+                    { id: 'key_challenge', displayName: 'Device key', actions: [{ id: 'login', enabled: true, mode: 'keyed' }] },
+                    { id: 'mtls', displayName: 'Certificate', actions: [], unavailable: { requires: ['HAPPIER_FEATURE_AUTH_MTLS__TRUST_FORWARDED_HEADERS'] } },
+                    { id: 'email_password', displayName: 'Email and password', actions: [{ id: 'login', enabled: true, mode: 'either' }] },
+                    { id: 'studio', displayName: 'Studio SSO', actions: [{ id: 'login', enabled: true, mode: 'keyless' }] },
                 ],
             },
         });
 
+        expect(textUnder(screen.findByTestId('home-policy-auth-method:key_challenge'))).toContain('addFlows.signInKeyTitle');
+        expect(textUnder(screen.findByTestId('home-policy-auth-method:mtls'))).toContain('addFlows.signInCertificateTitle');
+        expect(textUnder(screen.findByTestId('home-policy-auth-method:email_password'))).toContain('addFlows.signInEmailTitle');
+        expect(textUnder(screen.findByTestId('home-policy-auth-method:studio'))).toContain('Studio SSO');
         expect(screen.getTextContent()).toContain('homeGovernance.signInPolicy.needsCertificateSetup');
         expect(screen.getTextContent()).not.toContain('homeGovernance.signInPolicy.methodUnavailable');
         expect(screen.getTextContent()).not.toContain('HAPPIER_FEATURE_AUTH_MTLS__');
@@ -340,7 +346,7 @@ describe('SignInPolicyEditor', () => {
         await waitForHomeGovernance(() => expect(harness.requestsFor(POLICY_PATH)).toHaveLength(1));
         await vi.waitFor(() => expect(screen.findByTestId('home-policy-auth-refusal:mtls')).not.toBeNull(), CARD_WAIT);
         const refusal = textUnder(screen.findByTestId('home-policy-auth-refusal:mtls'));
-        expect(refusal).toContain('homeGovernance.signInPolicy.withdrawal.staysOn(method=Device certificates (mTLS))');
+        expect(refusal).toContain('homeGovernance.signInPolicy.withdrawal.staysOn(method=addFlows.signInCertificateTitle)');
         expect(refusal).toContain(reason);
         expect(revealed).toEqual(['home-policy-auth-save.host', 'home-policy-auth-refusal:mtls.host']);
         expect(vi.mocked(Modal.alertAsync)).not.toHaveBeenCalled();
