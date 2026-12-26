@@ -844,6 +844,30 @@ describe('TerminalPtySessionManager', () => {
     } finally { manager.dispose(); }
   });
 
+  it('keeps a signalled finite Project command from reporting the PTY placeholder exit code', async () => {
+    const provider = new FakePtyProvider();
+    const manager = createTerminalPtySessionManager({ ptyProvider: provider, config: defaultConfig(), env: BASH_ENV });
+    const update = vi.fn();
+    try {
+      const running = executeHostFiniteTerminalProcess({
+        operation: { signal: new AbortController().signal, operationOwnerUpdate: { update } },
+        terminalSessions: manager, requesterAccountId: 'alice', terminalKey: 'signalled-project-setup',
+        launch: { command: '/bin/bash', args: ['-c', 'exec sleep 120'], cwd: '/project', env: {} },
+        progress: { phase: 'setup', label: 'Running project command' }, failureCode: 'project_command_step_failed',
+        attachment: observation => ({ kind: 'projectCommand', purpose: 'setup', serverId: 'home',
+          machineId: 'machine', workspaceRefId: 'workspace', cwd: '/project', ...observation }),
+      });
+      await vi.waitFor(() => expect(provider.spawned).toHaveLength(1));
+      provider.spawned[0]!.pty.emitExit({ exitCode: 0, signal: 15 });
+      expect(await running).toMatchObject({
+        kind: 'process_settled',
+        result: { ok: false, errorCode: 'project_command_step_failed', details: { exitCode: null, signal: 15 } },
+      });
+      expect(update.mock.lastCall?.[0]?.domainRef).toMatchObject({ kind: 'projectCommand', terminalId: expect.any(String) });
+      expect(update.mock.lastCall?.[0]?.domainRef).not.toHaveProperty('exitCode');
+    } finally { manager.dispose(); }
+  });
+
   it('settles a configured nonzero exit code as success when successExitCodes opts in', async () => {
     const provider = new FakePtyProvider();
     const manager = createTerminalPtySessionManager({ ptyProvider: provider, config: defaultConfig(), env: BASH_ENV });

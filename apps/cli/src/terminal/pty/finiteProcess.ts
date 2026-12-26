@@ -89,15 +89,16 @@ export async function executeHostFiniteTerminalProcess(input: Readonly<{
   } catch { return failure('outcome_uncertain', signal.aborted ? 'stop_unconfirmed' : 'outcome_uncertain', terminal.terminalId); }
   finally { signal.removeEventListener('abort', onAbort); unsubscribe?.(); unsubscribeOutput(); }
   if (observation.kind === 'unavailable') return failure('outcome_uncertain', signal.aborted ? 'stop_unconfirmed' : 'outcome_uncertain', terminal.terminalId);
+  const exitSignal = observation.exit.signal;
+  // A PTY may report a placeholder code alongside an actual signal.
+  const exitCode = exitSignal ? null : observation.exit.exitCode;
   input.operation.operationOwnerUpdate?.update({ domainRef: input.attachment({ terminalId: terminal.terminalId,
-    ...(observation.exit.exitCode !== null ? { exitCode: observation.exit.exitCode } : {}) }) });
+    ...(exitCode !== null ? { exitCode } : {}) }) });
   if (signal.aborted || observation.terminationCause === 'stop_requested') return failure('process_settled', 'cancelled', terminal.terminalId);
-  const exitCodeAccepted = observation.exit.exitCode !== null
-    && isAcceptedCommandExitCodeV1(observation.exit.exitCode, input.successExitCodes);
-  if (!exitCodeAccepted || (observation.exit.signal !== null && observation.exit.signal !== 0)) {
+  if (exitCode === null || !isAcceptedCommandExitCodeV1(exitCode, input.successExitCodes)) {
     const details: FiniteCommandFailureDetailsV1 = { kind: 'finiteCommand', phase: input.progress.phase,
       ...(input.failureStep === undefined ? {} : { step: input.failureStep }),
-      exitCode: observation.exit.exitCode, signal: observation.exit.signal };
+      exitCode, signal: exitSignal };
     return failure('process_settled', input.failureCode, terminal.terminalId, details);
   }
   return { kind: 'process_settled', terminalId: terminal.terminalId, result: { ok: true, result: { kind: 'success' } } };
