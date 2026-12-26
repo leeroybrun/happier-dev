@@ -33,6 +33,8 @@ const initialStorage = storage.getState();
 const sessionId = 'local-direct-action';
 let actionRequests: string[] = [];
 let durableLocalIds = new Set<string>();
+/** Queue rows the server returns after it refuses an action. */
+let conflictingRows: Record<string, unknown>[] | null = null;
 
 beforeEach(async () => {
     resetServerFeaturesClientForTests();
@@ -55,6 +57,7 @@ beforeEach(async () => {
     Reflect.set(sync, 'serverID', scope.accountId);
     actionRequests = [];
     durableLocalIds = new Set();
+    conflictingRows = null;
     const features = createRootLayoutFeaturesResponse({ capabilities: {
         session: { ...createRootLayoutFeaturesResponse().capabilities.session, pendingInput: { protocolVersion: 2 } },
     } });
@@ -62,9 +65,15 @@ beforeEach(async () => {
         if (init?.method === 'PATCH' && path.endsWith('/action')) {
             actionRequests.push(path);
             const localId = path.split('/').at(-2)!;
+            if (conflictingRows) return conflictingRows.length > 0
+                ? Response.json({ error: 'action-conflict' }, { status: 409 })
+                : Response.json({ error: 'not-found' }, { status: 404 });
             return durableLocalIds.has(localId)
                 ? Response.json({ didUpdate: true })
                 : Response.json({ error: 'not-found' }, { status: 404 });
+        }
+        if (conflictingRows && path.startsWith(`/v2/sessions/${sessionId}/pending?`)) {
+            return Response.json({ pending: conflictingRows });
         }
         return path === '/v1/features'
             ? Response.json(features)
@@ -181,4 +190,52 @@ describe('pending transcript local delivery custody', () => {
         expect(storage.getState().sessionPending[sessionId]?.messages).toMatchObject([{ localId, rawRecord }]);
     });
 
+    it.each([
+        { button: 'sendNow', deliveryState: 'delivering', stop: true, confirms: 2, alerts: 0, aborts: 1 },
+        { button: 'sendNow', deliveryState: 'delivering', stop: false, confirms: 2, alerts: 0, aborts: 0 },
+        { button: 'steerNow', deliveryState: 'delivering', stop: true, confirms: 0, alerts: 0, aborts: 0 },
+        { button: 'sendNow', deliveryState: null, stop: true, confirms: 1, alerts: 1, aborts: 0 },
+        { button: 'sendNow', removed: true, inTranscript: true, stop: true, confirms: 2, alerts: 0, aborts: 1 },
+        { button: 'sendNow', removed: true, inTranscript: false, stop: true, confirms: 1, alerts: 1, aborts: 0 },
+    ])('answers a refused action: %o', async ({
+        button, deliveryState, removed, inTranscript, stop, confirms, alerts, aborts,
+    }) => {
+        const localId = 'taken-message';
+        const rawRecord = { role: 'user', content: { type: 'text', text: 'read this' }, meta: {} } as const;
+        const session = storage.getState().sessions[sessionId]!;
+        storage.getState().applySessions([{
+            ...session, thinking: true, thinkingAt: Date.now(), pendingVersion: 1, agentStateVersion: 1,
+            agentState: { ...session.agentState, controlledByUser: false, capabilities: { inFlightSteer: true, inFlightSteerAvailable: true } },
+        }]);
+        storage.getState().upsertPendingMessage(sessionId, {
+            id: localId, localId, createdAt: 1, updatedAt: 1,
+            source: 'server_pending', pendingDeliveryStatus: 'server_queued', text: 'read this', rawRecord,
+        });
+        if (inTranscript) storage.getState().applyMessages(sessionId, [{
+            id: 'committed-taken', seq: 1, localId, createdAt: 1, isSidechain: false,
+            role: 'user', content: { type: 'text', text: 'read this' },
+        }]);
+        conflictingRows = removed ? [] : [{
+            localId, content: { t: 'plain', v: rawRecord }, status: 'queued', deliveryState,
+            position: 1, createdAt: 1, updatedAt: 2, requestedAction: { v: 1, kind: 'steer_if_active' },
+        }];
+        const rpc = vi.spyOn(apiSocket, 'sessionRPC').mockResolvedValue(undefined);
+        vi.mocked(Modal.confirm).mockClear().mockResolvedValueOnce(true).mockResolvedValue(stop);
+        if (confirms === 0) vi.mocked(Modal.confirm).mockReset();
+        vi.mocked(Modal.alert).mockClear();
+        const screen = await renderScreen(<PendingMessagesTranscriptBlock
+            sessionId={sessionId}
+            pendingMessages={storage.getState().sessionPending[sessionId]!.messages}
+            discardedMessages={[]}
+        />);
+
+        await screen.pressByTestIdAsync(`pendingMessages.${button}:${localId}`);
+
+        await vi.waitFor(() => expect(actionRequests).toHaveLength(1));
+        await vi.waitFor(() => expect({
+            confirms: vi.mocked(Modal.confirm).mock.calls.length,
+            alerts: vi.mocked(Modal.alert).mock.calls.length,
+            aborts: rpc.mock.calls.filter(([, method]) => method === 'abort').length,
+        }).toEqual({ confirms, alerts, aborts }));
+    });
 });

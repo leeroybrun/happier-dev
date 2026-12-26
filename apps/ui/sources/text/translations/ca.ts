@@ -6155,6 +6155,8 @@ deps: {
                   interruptTitle: 'Envia ara (interrompre)?',
                   body: 'Això aturarà el torn actual i enviarà aquest missatge immediatament.',
                   resumeBody: 'Això reprendrà la sessió i enviarà aquest missatge immediatament.',
+                  takenTitle: 'El missatge ja s’està lliurant',
+                  takenBody: 'L’agent ha agafat aquest missatge abans que se’l pogués interrompre i continua amb la feina actual. Vols aturar-la ara?',
               },
               discarded: {
                   title: 'Missatges descartats',

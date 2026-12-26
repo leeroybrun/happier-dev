@@ -6848,6 +6848,8 @@ export const it: TranslationStructure = {
           interruptTitle: "Inviare ora (interrompere)?",
           body: "Questo fermerà il turno corrente e invierà questo messaggio immediatamente.",
           resumeBody: "Questo riprenderà la sessione e invierà immediatamente il messaggio.",
+          takenTitle: 'Messaggio già in consegna',
+          takenBody: 'L’agente ha preso questo messaggio prima di poter essere interrotto e continua il lavoro in corso. Fermare ora quel lavoro?',
         },
         discarded: {
           title: "Messaggi scartati",

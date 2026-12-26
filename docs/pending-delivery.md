@@ -245,7 +245,11 @@ HTTP success arrives. Waiting for response-body identity validation cannot attac
 that earlier acceptance to a newer read that already proves row removal. The
 shared requested-action entry point reconciles the exact session on row
 `not-found` and `action-conflict`, then preserves the original action error. This
-covers Send now, steering, and resume actions without UI-owned row removal.
+covers Send now, steering, and resume actions without UI-owned row removal. The
+send and steer controls then read the reconciled store. A row that is delivering, or
+whose `localId` is in the transcript, was taken by the agent: steering needs nothing
+more, and an interrupting Send now offers the ordinary Stop action. Any other
+refusal still shows the action error.
 
 To distinguish settlement from display failures, inspect the canonical Pending
 read for the exact session and `localId`. A retained server row points to
