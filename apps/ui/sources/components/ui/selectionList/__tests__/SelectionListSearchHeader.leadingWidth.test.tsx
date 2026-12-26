@@ -93,4 +93,18 @@ describe('SelectionListSearchHeader leading slot width animation (R6 Fix 3)', ()
         expect(afterWidth).not.toBe(beforeWidth);
         expect(afterWidth).toBeGreaterThanOrEqual(60);
     });
+
+    // On Android a second (native) driver inside the resizing slot left the arriving content nearly invisible.
+    it('fades the arriving content with the same driver as the width and ends fully visible', async () => {
+        const { SelectionListSearchHeader } = await import('../SelectionListSearchHeader');
+        const header = (canPop: boolean) => (
+            <SelectionListSearchHeader value="" onChangeText={() => {}} placeholder="Search" canPop={canPop}
+                backLabel="Worktrees" onPopStep={() => {}} testID="hdr" />
+        );
+        const screen = await renderScreen(header(true));
+        await screen.update(header(false));
+        await screen.update(header(false));
+        const icon = screen.findByTestId('hdr:leading:search-icon');
+        expect(Object.assign({}, ...[icon!.props.style].flat(Infinity).filter(Boolean)).opacity).toBe(1);
+    });
 });

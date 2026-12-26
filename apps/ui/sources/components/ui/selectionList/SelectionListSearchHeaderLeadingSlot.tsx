@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { Animated } from 'react-native';
 import ReanimatedAnimated, {
     cancelAnimation,
     useAnimatedStyle,
@@ -51,8 +50,9 @@ export const SelectionListSearchHeaderLeadingSlot = React.memo(function Selectio
 ): React.ReactElement {
     const { theme } = useUnistyles();
     const styles = stylesheet;
-    const [searchOpacity] = React.useState(() => new Animated.Value(props.canPop ? 0 : 1));
-    const [backOpacity] = React.useState(() => new Animated.Value(props.canPop ? 1 : 0));
+    // Fades in whichever content the swap just mounted. Same driver as the width: a native
+    // `Animated` opacity inside this resizing view stays stuck near its start on Android.
+    const contentOpacity = useSharedValue(1);
     const lastCanPopRef = React.useRef<boolean>(props.canPop);
     const targetWidth = !props.canPop ? LEADING_WIDTH_SEARCH_PX
         : props.backLabel ? LEADING_WIDTH_BACK_CHIP_PX : LEADING_WIDTH_BACK_ARROW_PX;
@@ -64,33 +64,22 @@ export const SelectionListSearchHeaderLeadingSlot = React.memo(function Selectio
     }, [props.reducedMotion, targetWidth, leadingWidth]);
     React.useEffect(() => () => cancelAnimation(leadingWidth), [leadingWidth]);
 
-    React.useEffect(() => {
-        if (lastCanPopRef.current === props.canPop) return undefined;
+    React.useLayoutEffect(() => {
+        if (lastCanPopRef.current === props.canPop) return;
         lastCanPopRef.current = props.canPop;
-        if (props.reducedMotion) {
-            searchOpacity.setValue(props.canPop ? 0 : 1);
-            backOpacity.setValue(props.canPop ? 1 : 0);
-            return undefined;
-        }
-        const animation = Animated.parallel([
-            Animated.timing(searchOpacity, {
-                toValue: props.canPop ? 0 : 1,
-                duration: LEADING_SWAP_DURATION_MS,
-                useNativeDriver: true,
-            }),
-            Animated.timing(backOpacity, {
-                toValue: props.canPop ? 1 : 0,
-                duration: LEADING_SWAP_DURATION_MS,
-                useNativeDriver: true,
-            }),
-        ]);
-        animation.start();
-        return () => animation.stop();
-    }, [props.canPop, props.reducedMotion, searchOpacity, backOpacity]);
+        if (props.reducedMotion) return;
+        contentOpacity.value = 0;
+        contentOpacity.value = withTiming(1, { duration: LEADING_SWAP_DURATION_MS });
+    }, [props.canPop, props.reducedMotion, contentOpacity]);
+    React.useEffect(() => () => cancelAnimation(contentOpacity), [contentOpacity]);
 
     const leadingAnimatedStyle = useAnimatedStyle(() => ({
         width: props.reducedMotion ? targetWidth : leadingWidth.value,
     }), [leadingWidth, props.reducedMotion, targetWidth]);
+
+    const contentAnimatedStyle = useAnimatedStyle(() => ({
+        opacity: props.reducedMotion ? 1 : contentOpacity.value,
+    }), [contentOpacity, props.reducedMotion]);
 
     const handlePopStep = React.useCallback(() => {
         props.onPopStep?.();
@@ -102,20 +91,20 @@ export const SelectionListSearchHeaderLeadingSlot = React.memo(function Selectio
             style={[styles.leadingSlot, leadingAnimatedStyle]}
         >
             {!props.canPop ? (
-                <Animated.View
+                <ReanimatedAnimated.View
                     testID={selectionListTestId(props.rootTestID, 'leading', 'search-icon')}
-                    style={[styles.leadingSearchIcon, { opacity: searchOpacity }]}
+                    style={[styles.leadingSearchIcon, contentAnimatedStyle]}
                 >
                     <Icon name="magnifying-glass" size={SEARCH_ICON_SIZE} color={theme.colors.text.secondary} />
-                </Animated.View>
+                </ReanimatedAnimated.View>
             ) : (
-                <Animated.View style={[styles.leadingBackWrap, { opacity: backOpacity }]}>
+                <ReanimatedAnimated.View style={[styles.leadingBackWrap, contentAnimatedStyle]}>
                     <SelectionListBackChip
                         label={props.backLabel ?? ''}
                         onPress={handlePopStep}
                         testID={selectionListTestId(props.rootTestID, 'leading', 'back-chip')}
                     />
-                </Animated.View>
+                </ReanimatedAnimated.View>
             )}
         </ReanimatedAnimated.View>
     );
