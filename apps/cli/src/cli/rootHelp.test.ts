@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PluginManifestV2Schema } from '@happier-dev/protocol/plugins/manifest/v2';
 import { projectPluginCommandDeclarations } from './pluginCommandDeclarations';
@@ -19,6 +20,15 @@ import { ensureMergedAgentCommandRegistryLoaded, findCommandDispatchDescriptor, 
 import { projectBundledRootHelpEntries, resolveRootHelpEntries, resolveReadOnlyCommandCompletionDeclarations } from './rootHelp';
 import { renderRootHelpText } from './rootHelpText';
 import { resolveCliAgentHelpRows } from './helpDeclarationFacts';
+import { partitionProviderSessionArgs } from './providerSessionArgPartition';
+import { parseSessionCreateSpawnOptions } from './commands/session/create/parseSessionCreateSpawnOptions';
+import { parseConnectedServicesLaunchAuth } from './connectedServicesLaunchAuth';
+
+const printedExamples = stripVTControlCharacters(renderRootHelpText([]))
+  .split('\nExamples\n')[1]!
+  .split('\n\n')[0]!
+  .split('\n')
+  .flatMap((line) => /^  (happier(?: .*?)?)(?: {2,}|$)/u.exec(line)?.[1] ?? []);
 
 const temporaryDirectories: string[] = [];
 
@@ -33,6 +43,28 @@ afterEach(async () => {
 });
 
 describe('root help declaration projection', () => {
+  it.each(printedExamples)('accepts the printed example %s', (example) => {
+    const args = [...example.matchAll(/"([^"]*)"|([^\s"]+)/gu)].slice(1).map(([, quoted, bare]) => {
+      if (bare !== undefined) expect(bare).not.toMatch(/[<>]/u);
+      return quoted ?? bare!;
+    });
+    const [command, ...commandArgs] = args;
+    if (command === 'spawn') {
+      expect(parseSessionCreateSpawnOptions(['create', ...commandArgs]).spawnRequest).toMatchObject({
+        title: 'My session',
+        initialInput: { text: 'Hello' },
+      });
+    } else if (command === 'auth' || command === 'profiles' || command === 'doctor') {
+      // These utility commands parse in their handlers, which can mutate sign-in or run diagnostics.
+      expect(findCommandDispatchDescriptor(command)?.handler).toBeTypeOf('function');
+    } else {
+      const parsed = partitionProviderSessionArgs({ args, providerSubcommand: command === 'opencode' ? command : null });
+      expect(parsed.unsupportedOptions).toEqual([]);
+      expect(parsed.typedText).toBeUndefined();
+      if (parsed.connectedServicesAuthRaw !== undefined) parseConnectedServicesLaunchAuth(parsed.connectedServicesAuthRaw);
+    }
+  });
+
   it('publishes the canonical Agent ID in demand-loaded help', async () => {
     const rows = await resolveCliAgentHelpRows(await temporaryDirectory());
     expect(rows.find(row => row.identity?.pluginId === 'happier.agent.ohmypi')).toMatchObject({
