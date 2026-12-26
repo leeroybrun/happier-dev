@@ -107,6 +107,12 @@ function projectPortableSchemaKeywords(value: unknown): void {
   // finished document so embedded fragments follow the same rule, while the
   // schema-only walker preserves literal data and properties named readOnly.
   delete node.readOnly;
+  // Zod emits two Base64 annotations alongside the validation pattern.
+  // Keep the pattern in the portable Action contract.
+  if (node.format === 'base64' && node.contentEncoding === 'base64' && typeof node.pattern === 'string') {
+    delete node.format;
+    delete node.contentEncoding;
+  }
   if (Array.isArray(node.type)) {
     // Zod 4.6 compacts unions after its override callback. Keep the existing
     // single-type Plugin vocabulary without changing the union's semantics.

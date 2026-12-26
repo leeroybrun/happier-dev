@@ -52,6 +52,17 @@ describe('actionInputJsonSchema', () => {
     } finally { compile.mockRestore(); }
   });
 
+  it('preserves Base64 validation in referenced Action results', () => {
+    const receipt = z.base64();
+    const result = z.strictObject({ receipt, previousReceipt: receipt });
+    const projected = zodSchemaToJsonSchemaObject(result, { target: 'draft-7', reused: 'ref' });
+    const validate = compilePluginJsonSchema(projected);
+
+    expect(validate({ receipt: 'AQ==', previousReceipt: '' })).toBe(true);
+    expect(validate({ receipt: 'AQ', previousReceipt: '' })).toBe(false);
+    expect(validate({ receipt: 'AQ==', previousReceipt: '?' })).toBe(false);
+  });
+
   it('normalizes readonly annotations in embedded native schema fragments', () => {
     const native = z.strictObject({ entries: z.readonly(z.array(z.string().check(z.minLength(1)))) });
     const { $schema: _dialect, ...fragment } = z.toJSONSchema(native, { target: 'draft-7', io: 'input' });

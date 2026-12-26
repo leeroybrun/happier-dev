@@ -1249,15 +1249,20 @@ describe('built-ins through accepted materialization and native leaf adapters', 
     expect(h.launches).toEqual([]);
   });
 
-  it('admits an authored outside Workflow repeat of the exact Review it created', async () => {
+  it.each(['owner', 'guest'] as const)('admits an authored outside Workflow repeat of the exact Review it created (%s)', async (requester) => {
     const parentRunId = '00000000-0000-4000-8000-000000000a12';
     const reviewers = [engine, otherEngine].map(engineId => ({ kind: 'engine', engineId }));
     const settings = ActionsSettingsV1Schema.parse({ v: 1, approvalWaivedSurfaces: {
       'review.start': ['agent'], 'review.new_round': ['agent'], 'workflow.run.start': ['agent'],
     } });
     let reviewRound: ReturnType<typeof ReviewRoundBindingV1Schema.parse> | undefined;
+    let originalRunId: string | undefined;
     const unexpectedApprovals: string[] = [];
     const h: ReturnType<typeof harness> = harness({ actionsSettings: settings, reviewCounts: { total: 0, needsDecision: 0 },
+      ...(requester === 'guest' ? { machineAdmission: {
+        actorAccountId: 'account', custodianAccountId: 'machine-owner', machineId: workspace.machineId,
+        installationId: '00000000-0000-4000-8000-000000000a13', role: 'manage', encryptionMode: 'plain',
+      } } : {}),
       approvalsCreate: async ({ request }) => {
         unexpectedApprovals.push(request.actionId);
         throw new Error('Unexpected approval in the authored Review journey');
@@ -1275,6 +1280,7 @@ describe('built-ins through accepted materialization and native leaf adapters', 
         const round = record?.rounds.find(candidate => candidate.ordinal === binding.roundOrdinal);
         const roundRun = round?.runs.find(run => run.kind === 'workflow');
         if (!roundRun) throw new Error('Review did not record its round Workflow');
+        originalRunId = roundRun.runId;
         return { runId: roundRun.runId };
       },
     });
@@ -1306,7 +1312,11 @@ describe('built-ins through accepted materialization and native leaf adapters', 
       steps: steps.map(({ blockId, lifecycle, reason, failureCause }) => ({ blockId, lifecycle, reason, failureCause })) });
     expect(h.launches.filter(({ request }) => request.intent === 'review').length, diagnostic).toBeGreaterThanOrEqual(2);
     expect(reviewRound, diagnostic).toBeDefined();
-    expect(steps.find(row => row.blockId === 'repeat-review'), diagnostic).toMatchObject({ lifecycle: 'completed' });
+    const repeated = steps.find(row => row.blockId === 'repeat-review');
+    expect(repeated, diagnostic).toMatchObject({ lifecycle: 'completed', result: {
+      admission: 'created', run: { id: expect.any(String), ownerAccountId: 'account' },
+    } });
+    expect(repeated?.result).not.toMatchObject({ run: { id: originalRunId } });
     expect(outcome, diagnostic).toMatchObject({ state: 'succeeded' });
   });
 
