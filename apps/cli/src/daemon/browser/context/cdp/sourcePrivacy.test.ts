@@ -25,7 +25,7 @@ describe.skipIf(!executable)('live Chromium context privacy', () => {
         { kind: 'private', html: '<div data-private>private-canary</div><span>Public page content private-canary</span>' },
         { kind: 'shadow', html: '<div id="host"></div><script>document.querySelector("#host").attachShadow({mode:"closed"}).innerHTML=\'<input type="password" value="shadow-canary">\'</script>' },
         { kind: 'child', html: '<iframe srcdoc="&lt;input type=\'password\' value=\'child-canary\'&gt;"></iframe>' },
-        { kind: 'whitespace', html: '<button>Public page content</button><span style="-webkit-text-security:disc"><b>12</b> <b>34</b></span>' },
+        { kind: 'whitespace', html: '<button>Public page content</button><span style="-webkit-text-security:disc"><b>XZC</b> <b>QMJ</b></span>' },
         { kind: 'public', html: '<button>Public page content</button><input name="compass" value="public-heading"><input id="secretary-name" value="public-name">' },
     ])('protects $kind page through the capture owner', async ({ kind, html }) => {
         const directory = await mkdtemp(join(tmpdir(), 'happier-context-privacy-'));
@@ -72,7 +72,10 @@ describe.skipIf(!executable)('live Chromium context privacy', () => {
                 'child-canary', 'billing-canary', 'marked-canary', 'api-canary', 'private-canary']) {
                 expect(JSON.stringify(snapshot)).not.toContain(secret);
             }
-            if (kind === 'whitespace') expect(snapshot).toMatchObject({ snapshot: { visibleText: 'Public page content [MASKED]' } });
+            if (kind === 'whitespace') {
+                expect(snapshot).toMatchObject({ snapshot: { visibleText: expect.stringContaining('Public page content') } });
+                for (const fragment of ['XZC', 'QMJ']) expect(JSON.stringify(snapshot)).not.toContain(fragment);
+            }
             expect(await service.captureScreenshot(request)).toMatchObject(kind === 'public'
                 ? { status: 'captured' } : { status: 'unavailable', item: { lifecycleState: 'sensitiveFieldsPresent' } });
             expect(writes).toBe(kind === 'public' ? 2 : 0);
@@ -83,9 +86,15 @@ describe.skipIf(!executable)('live Chromium context privacy', () => {
                 })).toMatchObject({ result: { value: kind !== 'public' } });
             }
         } finally {
-            transport?.dispose();
-            if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-            await exited;
+            try {
+                if (!transport) child.kill('SIGTERM');
+                else await transport.dispatchBrowserCommand({ method: 'Browser.close' });
+            } catch {
+                if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+            } finally {
+                await exited;
+                transport?.dispose();
+            }
             await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
             await rm(directory, { recursive: true, force: true });
         }

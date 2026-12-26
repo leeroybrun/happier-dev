@@ -2676,11 +2676,13 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 1 && steps.cli-test-chromium.outcome == 'success' }}
         env:
           HAPPIER_BROWSER_TEST_EXECUTABLE: ${{ steps.cli-test-chromium.outputs.executable }}
+          HAPPIER_TEST_BROWSER_EXECUTABLE: ${{ steps.cli-test-chromium.outputs.executable }}
           HAPPIER_TEST_CHROMIUM_EXECUTABLE: ${{ steps.cli-test-chromium.outputs.executable }}
         run: >-
           pnpm --dir apps/cli exec vitest run --config vitest.config.ts
           src/daemon/browser/sidecar/productSource.stop.test.ts
           src/daemon/browser/automation/adapters/controlBridge.native.composed.test.ts
+          src/daemon/browser/context/cdp/sourcePrivacy.test.ts
 
       - name: Run integration tests
         if: ${{ !cancelled() }}
