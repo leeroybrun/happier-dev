@@ -241,6 +241,13 @@ function setHold(repo, name, from, to) {
   writeFileSync(`${file}.new`, JSON.stringify({ path: name, from, to }) + '\n');
   renameSync(`${file}.new`, file);
 }
+/** The held files that only a script writes. */
+function heldMadeFiles(repo) {
+  const dir = join(repo.common, 'p03-checkout-holds');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter(file => !file.endsWith('.new'))
+    .map(file => JSON.parse(readFileSync(join(dir, file), 'utf8')).path).filter(madeByScript);
+}
 const clearHold = (repo, name) => rmSync(holdFile(repo, name), { force: true });
 
 // An editor can save a file at any moment. So a file is never written over: the present one is moved
@@ -351,8 +358,11 @@ function swap(repo, files, scratch, blocked) {
 /** Moves the checkout from its HEAD to a landed commit. Can be repeated after an interruption. */
 function advance(repo, to, scratch, merged = new Map(), from = repo.rev('HEAD')) {
   const { git } = repo;
-  if (from === to) return;
-  const all = changes(repo, from, to);
+  const all = from === to ? [] : changes(repo, from, to);
+  const moving = new Set(all.map(row => row.name));
+  const left = heldMadeFiles(repo).filter(name => !moving.has(name));
+  if (left.length) all.push(...[...versions(repo, to, left)].map(([name, landed]) => ({ name, from: landed, to: landed })));
+  if (!all.length && from === to) return;
   const held = [];
   for (let rows = all, round = 1; rows.length; round += 1) {
     const here = drafts(repo, rows.map(row => row.name), scratch);

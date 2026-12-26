@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -122,6 +123,16 @@ test('a clash in a file that only a script writes takes the landed version, a fi
   a.write('other.txt', 'other changed\n');
   a.land(['other.txt']);
   assert.equal(a.read(made), '{"v":2}\n');
+  assert.equal(a.read(edited), '{"v":"draft"}\n');
+  // A clash kept from before is settled too, also when nothing new has landed.
+  a.write(made, '{"v":"an older build"}\n');
+  const holds = join(a.root, '.git/p03-checkout-holds');
+  mkdirSync(holds, { recursive: true });
+  const hold = join(holds, createHash('sha256').update(made).digest('hex'));
+  writeFileSync(hold, JSON.stringify({ path: made, from: a.git('rev-list', '--max-parents=0', 'HEAD').trim(), to: 'HEAD' }));
+  catchUp(a.root);
+  assert.equal(a.read(made), '{"v":2}\n');
+  assert.equal(existsSync(hold), false);
   assert.equal(a.read(edited), '{"v":"draft"}\n');
 });
 
