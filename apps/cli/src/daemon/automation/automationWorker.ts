@@ -36,6 +36,7 @@ import { createSnapshotActionSettingsProvider } from '@/settings/actionsSettings
 import { invalidateActiveAutomationRun } from './automationRunInvalidation';
 import type { sendSessionMessage } from '@/session/services/sendSessionMessage';
 import type { RetainedArmedWorkflowCustody } from '../workflows/retainedArmedWorkflow';
+import { bindHeldRunKey } from '../workflows/restrictedWorkflowRunClaimPlaintext';
 import type { createProductionWorkflowRunCoordinator } from '@/daemon/workflows/production';
 import type { WorkflowStepActivity } from '@/daemon/workflows/worker';
 import type { DaemonAdmissionDrain } from '../lifecycle/admissionDrain';
@@ -46,7 +47,7 @@ import { tryAcquireAuthoritativePluginRuntimeRegistryLease } from '@/plugins/run
 import { armDeadlineTimer } from '@happier-dev/protocol/common/deadlineTimer';
 import { configuration } from '@/configuration';
 import { acquireWorkflowAutomationRequesterCredentials, acquireWorkflowRequesterCredentials, createWorkflowRequesterCustody,
-  listWorkflowRequesterCredentialScopes, observeWorkflowRequesterCredentialCustody, reconcileWorkflowRequesterCredentialScope,
+  listWorkflowRequesterCredentialScopes, observeWorkflowRequesterCredentialCustody, readHeldWorkflowRun, reconcileWorkflowRequesterCredentialScope,
   retireWorkflowRequesterCredentials, settleWorkflowAutomationRequesterRetirement, settleWorkflowRequesterCredentialRetirement,
   waitForWorkflowRequesterCredentialWrites } from '../workflows/requesterCustody';
 
@@ -1106,8 +1107,18 @@ export function startAutomationWorker(params: {
                 // Preserve the admitted credential while recovery joins any
                 // still-running Session start, including a disabled trigger.
                 releasedRequester = true;
-                try { await params.recoverWorkflowRuns?.(claimed.run.id,
-                  { ...admittedRequester, machineAdmission: claimed.run.machineAdmission }, workerCancellation.signal); }
+                try {
+                  const { id: runId, machineAdmission } = claimed.run;
+                  const { attribution, credentials } = admittedRequester;
+                  // An encrypted schedule binds the key after claiming, under the exact Run.
+                  const kept = machineAdmission?.encryptionMode === 'e2ee' && !credentials.heldWorkflowRun
+                    ? await readHeldWorkflowRun({ ...attribution, happyHomeDir: configuration.happyHomeDir,
+                      scopeId: runId, homeServerIdentityId: params.requesterHomeServerIdentityId })
+                    : undefined;
+                  await params.recoverWorkflowRuns?.(runId, {
+                    attribution, machineAdmission, credentials: kept ? bindHeldRunKey(credentials, { runId, ...kept }) : credentials,
+                  }, workerCancellation.signal);
+                }
                 // Recovery needs Home too. While it is away, the wake kept above still has to be scheduled below.
                 catch (error) { logCustodyRecoveryFailure(error, claimed.run.id); }
                 finally { await releaseRequester(releaseClaimedScope, claimed.run.id); }

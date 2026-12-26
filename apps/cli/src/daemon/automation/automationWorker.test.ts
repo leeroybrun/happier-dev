@@ -16,7 +16,13 @@ import {
   type AutomationDefinitionDetail,
   type AutomationDefinitionReconcileRequest,
 } from '@happier-dev/protocol';
+import { DEFAULT_SESSION_AGENT_SPAWN_POLICY_V1 } from '@happier-dev/protocol/account/settings/sessionAgentSpawnPolicyV1';
+import { DEFAULT_SESSION_AGENT_START_ALLOW_LISTS_V1 } from '@happier-dev/protocol/account/settings/sessionAgentStartAllowListsV1';
+import { encodeBase64 } from '@happier-dev/protocol/crypto/base64';
+import { createXWingDraft11Recipient } from '@happier-dev/protocol/crypto/xWingDraft11';
+import { sealEncryptedDataKeyEnvelopeV1 } from '@happier-dev/protocol/crypto/encryptedDataKeyEnvelopeV1';
 import { encodeStoredCredentials, type StoredCredentials } from '@/persistence';
+import { bindHeldRunKey } from '../workflows/restrictedWorkflowRunClaimPlaintext';
 import * as actionExecutorFactory from '@/session/actions/createCliActionExecutorFromCredentials';
 import { clearActiveAccountSettingsSnapshot, setActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { resolveAccountSettingsScopeKey } from '@/settings/accountSettings/accountSettingsScopeKey';
@@ -896,6 +902,73 @@ describe('automationWorker', () => {
       releaseOlderClaim.resolve();
       await expect.poll(() => storage.run().state).toBe('waiting_for_review');
     } finally { releaseOlderClaim.resolve(); worker.stop(); }
+  });
+
+  it('recovers an interrupted guest schedule with the retained key for that Run', async () => {
+    const now = Date.now();
+    const machineId = 'machine-1';
+    const triggerId = 'guest-trigger';
+    const automationId = 'guest-automation';
+    const runId = '00000000-0000-4000-8000-000000000075';
+    const homeServerIdentityId = 'srv_guest_home';
+    process.env.HAPPIER_HOME_DIR = join(os.tmpdir(), `happier-guest-run-recovery-${now}-${Math.random()}`);
+    reloadCapacityConfiguration();
+    const { configuration } = await import('@/configuration');
+    const attribution = { serverId: configuration.activeServerId, accountId: 'guest', machineId, installationId: 'installation' };
+    const binding = { attribution, happyHomeDir: configuration.happyHomeDir, homeServerIdentityId };
+    const machineAdmission = { actorAccountId: 'guest', custodianAccountId: 'custodian', machineId,
+      installationId: attribution.installationId, role: 'use', encryptionMode: 'e2ee' } as const;
+    const { publicKey } = await createXWingDraft11Recipient(new Uint8Array(32).fill(1));
+    const guest = { token: 'guest-token', encryption: null, accountXWingPublicKey: publicKey };
+    const dataKey = new Uint8Array(32).fill(2);
+    const birth = { signIns: { defaultsByAgentTargetKey: {}, accounts: [] },
+      launchFacts: { policy: DEFAULT_SESSION_AGENT_SPAWN_POLICY_V1, workDepthLimit: 3, allowLists: DEFAULT_SESSION_AGENT_START_ALLOW_LISTS_V1 },
+      runDataKey: encodeBase64(dataKey), dataEncryptionKey: encodeBase64(sealEncryptedDataKeyEnvelopeV1({ suite: 'self',
+        purpose: 'workflow-run', contentRoot: new Uint8Array(32).fill(3), dataKey, randomBytes: length => new Uint8Array(length).fill(4) })) };
+    await retainWorkflowRequesterCredentials({ ...binding, scopeId: triggerId, credentials: guest, machineAdmission });
+    const currentness = { ...V3_CLAIM_CURRENTNESS, mode: 'e2ee' as const, contentKeyFingerprint: 'fixture-guest-content-key' };
+    mockGet.mockImplementation(async (url: string) => ({ status: 200, data: url.endsWith('/profile') ? { id: 'guest' }
+      : url.endsWith('/currentness') ? { ...currentness, signingKeyFingerprint: null, updatedAt: now }
+      : { assignments: [], settings: DEFAULT_WORKER_SETTINGS } }));
+    const emptyClaim = { run: null, automation: null, accountCurrentness: null };
+    let claimed = false;
+    mockPost.mockImplementation(async (url: string, body: { scope?: string }, options: { headers: { Authorization: string } }) => {
+      if (url.endsWith('/workflow-storage')) return { data: { runs: [] } };
+      if (!url.endsWith('/runs/claim') || body.scope !== 'workflow' || options.headers.Authorization !== 'Bearer guest-token' || claimed) {
+        return { data: emptyClaim };
+      }
+      claimed = true;
+      return { data: { run: { id: runId, automationId, triggerId, machineAdmission,
+        triggerRetired: false, cause: { kind: 'trigger', triggerId, triggerRevision: 1, triggerKind: 'schedule',
+          occurrenceKey: Buffer.alloc(32, 7).toString('base64url'), occurredAt: now, evidence: { scheduledFor: now } },
+        recipeKind: 'workflow-v2', leaseExpiresAt: Date.now() + 30_000, attempt: 1, revision: 1,
+        executionInputEnvelope: '{}', automationEvidenceEnvelope: null, workflowAcceptedSnapshotEnvelope: '{}' },
+        automation: { id: automationId, name: 'Guest schedule', enabled: true }, accountCurrentness: currentness } };
+    });
+    let recovery: { runId?: string; credentials?: StoredCredentials } | undefined;
+    const worker = startCapacityAutomationWorker({ machineId, token: 'custodian-token',
+      credentials: { token: 'custodian-token', encryption: null }, requesterHomeServerIdentityId: homeServerIdentityId,
+      requesterWorkAttributionV1: { ...attribution, accountId: 'custodian' },
+      coordinateWorkflowRun: async (claim, requester) => {
+        if (requester.kind !== 'requester') throw new Error('Expected the guest');
+        // The scheduled coordinator has opened and retained its Run birth before Session work is interrupted.
+        await retainWorkflowRequesterCredentials({ ...binding, scopeId: claim.runId,
+          credentials: bindHeldRunKey(requester.credentials, { runId: claim.runId, birth, accountXWingPublicKey: publicKey }), machineAdmission });
+        throw new Error('Session start was interrupted after accepting the Run');
+      },
+      recoverWorkflowRuns: async (id, requester) => { recovery = { runId: id, credentials: requester?.credentials }; },
+    });
+    try {
+      await worker.refreshAssignments();
+      worker.handleServerUpdate({ id: runId, seq: 1, createdAt: now, body: {
+        t: 'automation-run-updated', runId, automationId, requesterScope: { kind: 'workflow_trigger', id: triggerId },
+        state: 'queued', scheduledAt: now, startedAt: null, finishedAt: null,
+        updatedAt: now, machineId: null, targetMachineId: machineId,
+      } } satisfies Update);
+      await expect.poll(() => recovery?.runId).toBe(runId);
+      expect(recovery?.credentials).toMatchObject({ token: guest.token, encryption: null });
+      expect(recovery?.credentials?.heldWorkflowRun).toEqual({ runId, birth });
+    } finally { await worker.stop(); }
   });
 
   it('refuses a different claimed trigger without its custody before executing with the wake requester', async () => {
