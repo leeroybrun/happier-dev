@@ -14,7 +14,12 @@ const ALLOW_ALL_EDITS = {
 } as const;
 
 /** Runs one Claude query whose fake tracks the mode as Claude does: from controls and from replies. */
-async function replyAllowAllEdits(startMode: PermissionMode, laterModes: readonly PermissionMode[] = []) {
+async function replyAcceptEdits(
+  startMode: PermissionMode,
+  { toolName = 'Edit', agentModeId = null, laterModes = [] }: Readonly<{
+    toolName?: string; agentModeId?: string | null; laterModes?: readonly PermissionMode[];
+  }> = {},
+) {
   const { session, client } = createPermissionHandlerSessionStub('allow-all-edits');
   const permissionHandler = new PermissionHandler(session);
   const nativeModes: Array<NativePermissionMode | undefined> = [];
@@ -24,8 +29,8 @@ async function replyAllowAllEdits(startMode: PermissionMode, laterModes: readonl
     let nativeMode = options!.permissionMode;
     return {
       async *[Symbol.asyncIterator]() {
-        for (const toolUseID of ['toolu_edit_1', 'toolu_edit_2']) {
-          const reply = options!.canUseTool!('Edit', { file_path: '/tmp/a.txt', old_string: 'a', new_string: 'b' }, {
+        for (const toolUseID of ['toolu_reply_1', 'toolu_reply_2']) {
+          const reply = options!.canUseTool!(toolName, { file_path: '/tmp/a.txt', old_string: 'a', new_string: 'b' }, {
             toolUseID, signal: new AbortController().signal,
           });
           await client.rpcHandlerManager.getHandler('permission')!({ id: toolUseID, ...ALLOW_ALL_EDITS });
@@ -63,7 +68,7 @@ async function replyAllowAllEdits(startMode: PermissionMode, laterModes: readonl
     nextMessage: async () => {
       if (didSend) return null;
       didSend = true;
-      return { message: 'hello', mode: makeMode({ claudeRemoteAgentSdkEnabled: true, permissionMode: startMode }) };
+      return { message: 'hello', mode: makeMode({ claudeRemoteAgentSdkEnabled: true, permissionMode: startMode, agentModeId }) };
     },
     onReady: () => {},
     onSessionFound: () => {},
@@ -76,11 +81,16 @@ async function replyAllowAllEdits(startMode: PermissionMode, laterModes: readonl
 
 describe('claudeRemoteAgentSdk (Allow all edits reply)', () => {
   it('keeps Claude in Auto', async () => {
-    await expect(replyAllowAllEdits('safe-yolo')).resolves.toEqual(['auto', 'auto']);
+    await expect(replyAcceptEdits('safe-yolo')).resolves.toEqual(['auto', 'auto']);
   });
 
   it('accepts edits from Ask and applies a mode chosen later, including the original one', async () => {
-    await expect(replyAllowAllEdits('default', ['default', 'safe-yolo']))
+    await expect(replyAcceptEdits('default', { laterModes: ['default', 'safe-yolo'] }))
       .resolves.toEqual(['acceptEdits', 'acceptEdits', 'default', 'auto']);
+  });
+
+  it('keeps the mode chosen when approving a plan in Auto', async () => {
+    await expect(replyAcceptEdits('safe-yolo', { toolName: 'ExitPlanMode', agentModeId: 'plan', laterModes: ['safe-yolo'] }))
+      .resolves.toEqual(['acceptEdits', 'acceptEdits', 'auto']);
   });
 });

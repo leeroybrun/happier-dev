@@ -619,7 +619,8 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
 
         if (result.behavior !== 'allow' || !readClaudeSetModeUpdate(result.updatedPermissions)) return result;
         await runtimeSettingsUpdate;
-        const updatedPermissions = lastAppliedRuntimeSettings.permissionMode === 'auto'
+        // Approving a plan names the mode for the work that follows, so that choice is kept.
+        const updatedPermissions = lastAppliedRuntimeSettings.permissionMode === 'auto' && !isExitPlanMode
             ? keepClaudeAutoMode(result.updatedPermissions)
             : result.updatedPermissions;
         // Claude changes its own mode from this reply, so a later choice must be compared with that mode.
