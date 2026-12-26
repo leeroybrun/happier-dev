@@ -17,6 +17,7 @@ import { readAgentCatalogSnapshot } from '@/agent/catalog/snapshot';
 import { resolveTrackedSessionCatalogAgentId } from '@/daemon/sessions/resolveTrackedSessionCatalogAgentId';
 import type { TrackedSession } from '@/daemon/types';
 import type { PlannedRunnerRestartNotSignaledReason } from '@/daemon/plannedRunnerRestart/types';
+import { SessionTranscriptRuntimeUnavailableError } from '@/session/transport/rpc/localSessionRpcChannel';
 import type { ConnectedServiceAccountTransitionVerificationResult } from '../runtimeAuth/types';
 import { buildConnectedServiceUxDiagnostic } from '@/daemon/connectedServices/diagnostics/connectedServiceUxDiagnostics';
 import {
@@ -1968,7 +1969,7 @@ export async function applyConnectedServiceAuthGenerationToTrackedSession(
     const next = nextByServiceId.get(serviceId);
     if (!next) continue;
     const previous = previousByServiceId.get(serviceId) ?? null;
-    const runtimeAuthSelection = await maybeMaterializeRuntimeAuthSelection({
+    const materializerInput = {
       materializeRuntimeAuthSelection: input.materializeRuntimeAuthSelection,
       tracked,
       sessionId: input.request.sessionId,
@@ -1979,8 +1980,23 @@ export async function applyConnectedServiceAuthGenerationToTrackedSession(
       previousBindings,
       normalizedBindings: normalized.normalized,
       groupMetadataByServiceId: normalized.groupMetadataByServiceId,
-      mode: input.dryRun ? 'preflight' : 'apply',
       runtimeAuthApplyReason: input.runtimeAuthApplyReason ?? switchReason,
+    };
+    let transcriptUnavailable: SessionTranscriptRuntimeUnavailableError | undefined;
+    const runtimeAuthSelection = await maybeMaterializeRuntimeAuthSelection({
+      ...materializerInput,
+      mode: input.dryRun ? 'preflight' : 'apply',
+    }).catch(async (error: unknown) => {
+      if (!(error instanceof SessionTranscriptRuntimeUnavailableError)
+        || tracked.reattachedFromDiskMarker !== true
+        || diagnosticSource !== 'runtime_auth_recovery'
+        || input.runtimeAuthApplyReason !== 'manual'
+        || next.source !== 'connected' || next.selection !== 'group'
+        || previous?.source !== 'connected' || previous.profileId === next.profileId) throw error;
+      // The incumbent cannot enroll the new secret. Resolve continuity without
+      // writing anything into its home. A planned replacement enrolls its own secrets.
+      transcriptUnavailable = error;
+      return await maybeMaterializeRuntimeAuthSelection({ ...materializerInput, mode: 'preflight' });
     });
     const blockingMaterializationDiagnostics = readRuntimeAuthSelectionBlockingMaterializationDiagnostics(
       runtimeAuthSelection,
@@ -2046,6 +2062,8 @@ export async function applyConnectedServiceAuthGenerationToTrackedSession(
     }
     if (continuity.mode !== 'hot_apply') {
       allChangedServicesHotApply = false;
+    } else if (transcriptUnavailable) {
+      throw transcriptUnavailable;
     }
   }
 

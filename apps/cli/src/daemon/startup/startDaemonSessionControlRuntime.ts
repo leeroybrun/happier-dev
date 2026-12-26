@@ -11321,6 +11321,128 @@ export async function startDaemonSessionControlRuntime(
           [HAPPIER_CONNECTED_SERVICE_TARGET_MATERIALIZED_ROOT_ENV_KEY]: materializedRoot }
       : null;
   };
+  const enforceGenerationProviderInputAdmissions = async (
+    sessionRuntimeRegistry: ConnectedServiceRuntimeRegistry,
+    accountContext: RequesterSessionRuntimeContext | null,
+    input: Readonly<{
+      target: Readonly<{
+        serviceId: ConnectedAccountServiceKey;
+        groupId: string;
+        profileId: string;
+        generation: number;
+        credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
+      }>;
+      sessionIds: readonly string[];
+      executionAuthority: ConnectedServiceGenerationExecutionAuthority;
+    }>,
+  ): Promise<
+    | Readonly<{
+        status: 'ready';
+        admissionsBySessionId: Map<
+          string,
+          EnforcedCurrentTruthProviderInputAdmission
+        >;
+      }>
+    | Readonly<{
+        status: 'failed';
+        result: Readonly<{
+          reconciliationDisposition: 'failed';
+          errorCode: string;
+        }>;
+      }>
+  > => {
+    for (const sessionId of input.sessionIds)
+      await assertSessionAccountCurrent(sessionId, accountContext);
+    const admissionsBySessionId = new Map<
+      string,
+      EnforcedCurrentTruthProviderInputAdmission
+    >();
+    for (const sessionId of input.sessionIds) {
+      const unavailable = enforcedUnavailableProviderInputAdmissions.get(
+        providerInputAdmissionScopeKey(
+          sessionId,
+          input.target.serviceId,
+          input.target.groupId,
+        ),
+      );
+      if (
+        unavailable &&
+        isCurrentProviderInputAdmissionTarget(unavailable.targetWitness)
+      ) {
+        admissionsBySessionId.set(sessionId, unavailable);
+      }
+    }
+    if (input.executionAuthority === 'passive_projection') {
+      return { status: 'ready', admissionsBySessionId };
+    }
+    for (const sessionId of input.sessionIds) {
+      if (admissionsBySessionId.get(sessionId)?.kind === 'group_unavailable')
+        continue;
+      const admissionTarget =
+        sessionRuntimeRegistry.getBySessionId(sessionId);
+      if (!admissionTarget) continue;
+      const targetWitness =
+        captureProviderInputAdmissionTargetWitness(admissionTarget);
+      if (!targetWitness) {
+        return {
+          status: 'failed',
+          result: {
+            reconciliationDisposition: 'failed',
+            errorCode: 'provider_input_admission_target_released',
+          },
+        };
+      }
+      const epochId = buildProviderInputGenerationEpochId({
+        runtimeIdentityKey: admissionTarget.runtimeIdentityKey,
+        targetRevision: admissionTarget.revision,
+        serviceId: input.target.serviceId,
+        groupId: input.target.groupId,
+        desired: {
+          profileId: input.target.profileId,
+          generation: input.target.generation,
+          credentialRevision: input.target.credentialRevision,
+        },
+      });
+      const admissionOutcome = await requestProviderInputAdmissionForTarget(
+        admissionTarget,
+        {
+          action: 'enforce',
+          reason: 'generation_pending',
+          serviceId: input.target.serviceId,
+          groupId: input.target.groupId,
+          epochId,
+        },
+        targetWitness,
+      );
+      if (admissionOutcome.status === 'cancelled') {
+        return {
+          status: 'failed',
+          result: {
+            reconciliationDisposition: 'failed',
+            errorCode: 'provider_input_admission_cancelled',
+          },
+        };
+      }
+      const enforcedAdmission = {
+        kind: 'generation_pending' as const,
+        target: admissionTarget,
+        targetWitness,
+        epochId,
+        desired: input.target,
+      };
+      admissionsBySessionId.set(sessionId, enforcedAdmission);
+      enforcedProviderInputAdmissions.set(
+        providerInputAdmissionScopeKey(
+          sessionId,
+          input.target.serviceId,
+          input.target.groupId,
+        ),
+        enforcedAdmission,
+      );
+      pendingProviderInputAdmissionsByEpochId.set(epochId, enforcedAdmission);
+    }
+    return { status: 'ready', admissionsBySessionId };
+  };
   const createDurableGenerationConsumer = (
     options?: Readonly<{
       accountContext?: RequesterSessionRuntimeContext | null;
@@ -11349,126 +11471,6 @@ export async function startDaemonSessionControlRuntime(
         undefined,
         options.sessionId,
       );
-    };
-    const enforceGenerationProviderInputAdmissions = async (
-      input: Readonly<{
-        target: Readonly<{
-          serviceId: ConnectedAccountServiceKey;
-          groupId: string;
-          profileId: string;
-          generation: number;
-          credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
-        }>;
-        sessionIds: readonly string[];
-        executionAuthority: ConnectedServiceGenerationExecutionAuthority;
-      }>,
-    ): Promise<
-      | Readonly<{
-          status: 'ready';
-          admissionsBySessionId: Map<
-            string,
-            EnforcedCurrentTruthProviderInputAdmission
-          >;
-        }>
-      | Readonly<{
-          status: 'failed';
-          result: Readonly<{
-            reconciliationDisposition: 'failed';
-            errorCode: string;
-          }>;
-        }>
-    > => {
-      for (const sessionId of input.sessionIds)
-        await assertSessionAccountCurrent(sessionId, accountContext);
-      const admissionsBySessionId = new Map<
-        string,
-        EnforcedCurrentTruthProviderInputAdmission
-      >();
-      for (const sessionId of input.sessionIds) {
-        const unavailable = enforcedUnavailableProviderInputAdmissions.get(
-          providerInputAdmissionScopeKey(
-            sessionId,
-            input.target.serviceId,
-            input.target.groupId,
-          ),
-        );
-        if (
-          unavailable &&
-          isCurrentProviderInputAdmissionTarget(unavailable.targetWitness)
-        ) {
-          admissionsBySessionId.set(sessionId, unavailable);
-        }
-      }
-      if (input.executionAuthority === 'passive_projection') {
-        return { status: 'ready', admissionsBySessionId };
-      }
-      for (const sessionId of input.sessionIds) {
-        if (admissionsBySessionId.get(sessionId)?.kind === 'group_unavailable')
-          continue;
-        const admissionTarget =
-          sessionRuntimeRegistry.getBySessionId(sessionId);
-        if (!admissionTarget) continue;
-        const targetWitness =
-          captureProviderInputAdmissionTargetWitness(admissionTarget);
-        if (!targetWitness) {
-          return {
-            status: 'failed',
-            result: {
-              reconciliationDisposition: 'failed',
-              errorCode: 'provider_input_admission_target_released',
-            },
-          };
-        }
-        const epochId = buildProviderInputGenerationEpochId({
-          runtimeIdentityKey: admissionTarget.runtimeIdentityKey,
-          targetRevision: admissionTarget.revision,
-          serviceId: input.target.serviceId,
-          groupId: input.target.groupId,
-          desired: {
-            profileId: input.target.profileId,
-            generation: input.target.generation,
-            credentialRevision: input.target.credentialRevision,
-          },
-        });
-        const admissionOutcome = await requestProviderInputAdmissionForTarget(
-          admissionTarget,
-          {
-            action: 'enforce',
-            reason: 'generation_pending',
-            serviceId: input.target.serviceId,
-            groupId: input.target.groupId,
-            epochId,
-          },
-          targetWitness,
-        );
-        if (admissionOutcome.status === 'cancelled') {
-          return {
-            status: 'failed',
-            result: {
-              reconciliationDisposition: 'failed',
-              errorCode: 'provider_input_admission_cancelled',
-            },
-          };
-        }
-        const enforcedAdmission = {
-          kind: 'generation_pending' as const,
-          target: admissionTarget,
-          targetWitness,
-          epochId,
-          desired: input.target,
-        };
-        admissionsBySessionId.set(sessionId, enforcedAdmission);
-        enforcedProviderInputAdmissions.set(
-          providerInputAdmissionScopeKey(
-            sessionId,
-            input.target.serviceId,
-            input.target.groupId,
-          ),
-          enforcedAdmission,
-        );
-        pendingProviderInputAdmissionsByEpochId.set(epochId, enforcedAdmission);
-      }
-      return { status: 'ready', admissionsBySessionId };
     };
     const recordGenerationProviderInputAdmissions = (
       input: Readonly<{
@@ -11798,7 +11800,7 @@ export async function startDaemonSessionControlRuntime(
         executionAuthority,
       }) => {
         const target = committedGeneration.decisionCommittedTarget;
-        const admissions = await enforceGenerationProviderInputAdmissions({
+        const admissions = await enforceGenerationProviderInputAdmissions(sessionRuntimeRegistry, accountContext, {
           target,
           sessionIds: [...new Set(applicationCohortSessionIds)],
           executionAuthority,
@@ -11987,7 +11989,7 @@ export async function startDaemonSessionControlRuntime(
         const admissionSessionIds = [
           ...new Set(applicationCohortSessionIds ?? [sessionId]),
         ];
-        const admissions = await enforceGenerationProviderInputAdmissions({
+        const admissions = await enforceGenerationProviderInputAdmissions(sessionRuntimeRegistry, accountContext, {
           target,
           sessionIds: admissionSessionIds,
           executionAuthority,
@@ -12136,6 +12138,7 @@ export async function startDaemonSessionControlRuntime(
     executionAuthority: ConnectedServiceGenerationExecutionAuthority = 'passive_projection',
     qualifiedPoolChanges?: ReadonlySet<ConnectedAccountServiceKey>,
     signal?: AbortSignal,
+    holdReattachedInput = false,
   ): Promise<void> => {
     // Execution runs have no proven in-place generation-apply capability. Their exact run-key
     // pre-effect admission fence owns current-generation enforcement, so a retained parent
@@ -12158,6 +12161,23 @@ export async function startDaemonSessionControlRuntime(
           )
         ) {
           return;
+        }
+        // The retained runner can claim queued input while Home is still answering
+        // the catch-up read. Hold its known group scopes before consulting Home.
+        const reattachedAdmissions = holdReattachedInput ? await Promise.all(target.activeBindings.flatMap(binding => {
+          if (!binding.groupId || binding.groupGeneration === null || !qualifiedPoolChanges?.has(binding.serviceId)) return [];
+          return [enforceGenerationProviderInputAdmissions(
+            accountContext?.connectedServiceRuntimeRegistry ?? connectedServiceRuntimeRegistry,
+            accountContext,
+            {
+              target: { serviceId: binding.serviceId, groupId: binding.groupId, profileId: binding.profileId,
+                generation: binding.groupGeneration, credentialRevision: binding.credentialRevision },
+              sessionIds: [sessionId], executionAuthority,
+            },
+          )];
+        })) : [];
+        for (const result of reattachedAdmissions) {
+          if (result.status === 'failed') throw new Error(result.result.errorCode);
         }
         const projectionBoundary =
           await continueProviderInputAdmissionReconciliationAfterLifecycleFence({
@@ -12280,6 +12300,26 @@ export async function startDaemonSessionControlRuntime(
           },
           executionAuthority,
         });
+        for (const result of reattachedAdmissions) {
+          const admission = result.status === 'ready' ? result.admissionsBySessionId.get(sessionId) : undefined;
+          if (admission?.kind !== 'generation_pending') continue;
+          const { serviceId, groupId } = admission.desired;
+          const key = providerInputAdmissionScopeKey(sessionId, serviceId, groupId);
+          // Reconciliation has settled pool currentness. Only clear this check's
+          // epoch. A newer move or an unavailable pool owns its own hold.
+          if (enforcedProviderInputAdmissions.get(key) === admission &&
+            isCurrentProviderInputAdmissionTarget(admission.targetWitness)) {
+            const outcome = await requestProviderInputAdmissionForTarget(admission.target, {
+              action: 'clear', serviceId, groupId, epochId: admission.epochId, applicationSettled: true,
+            }, admission.targetWitness);
+            if (outcome.status === 'cancelled') continue;
+            if (outcome.value.status === 'enforced') throw new Error('provider_input_admission_clear_invalid_response');
+          }
+          if (pendingProviderInputAdmissionsByEpochId.get(admission.epochId) === admission) {
+            pendingProviderInputAdmissionsByEpochId.delete(admission.epochId);
+          }
+          if (enforcedProviderInputAdmissions.get(key) === admission) enforcedProviderInputAdmissions.delete(key);
+        }
         if (reconcileDirectCredentialProjection) {
           const currentAfterApplication = resolveCurrentRuntimeGenerationTarget(target);
           await reconcileDirectCredentialProjectionForTargets(
@@ -12352,11 +12392,14 @@ export async function startDaemonSessionControlRuntime(
             ].filter(serviceId => (!options.changedServiceIds || options.changedServiceIds.has(serviceId))
               && parseQualifiedPluginContributionKey(serviceId)))
           : undefined;
+        const holdReattachedInput = options.catchUp &&
+          trackedSessionOnProcess(params.trackedSessionsByKey, current.pid, sessionId)?.reattachedFromDiskMarker === true;
         await reconcileRuntimeTargetGenerationForTarget(
           current, undefined, false, options.reconcileDirectCredentialProjection,
           options.live || qualifiedPoolChanges?.size ? 'runtime_recovery' : 'passive_projection',
           qualifiedPoolChanges?.size ? qualifiedPoolChanges : undefined,
           signal,
+          holdReattachedInput,
         );
       },
     });
