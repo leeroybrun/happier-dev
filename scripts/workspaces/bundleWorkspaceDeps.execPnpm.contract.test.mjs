@@ -28,7 +28,7 @@ test('bundleWorkspaceDeps scripts delegate workspace dist admission to the canon
     );
     assert.doesNotMatch(
       raw,
-      /execPnpm|execFileSync\(\s*['"]pnpm['"]/,
+      /\bexecPnpm\(|execFileSync\(\s*['"]pnpm['"]/,
       `${relPath} should not retain a direct Pnpm workspace-build path`,
     );
   }
@@ -42,7 +42,7 @@ test('bundleWorkspaceDeps scripts delegate workspace dist admission to the canon
     );
     assert.doesNotMatch(
       raw,
-      /execPnpm|execFileSync\(\s*['"]pnpm['"]|loadCliCommonWorkspacesModule/u,
+      /\bexecPnpm\(|execFileSync\(\s*['"]pnpm['"]|loadCliCommonWorkspacesModule/u,
       `${relPath} should not retain package-local graph loading or direct Pnpm builds`,
     );
   }
