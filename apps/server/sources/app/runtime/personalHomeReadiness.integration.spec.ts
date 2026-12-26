@@ -2,8 +2,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { DEFAULT_PERSONAL_HOME_TEAM_NAME } from "@happier-dev/cli-common/firstPartyRuntime/server";
 
+import { runHomeOwnerClaimCommand } from "@/app/home/governance/claimHomeOwnerCommand";
 import { HOME_GOVERNANCE_POLICY_ID } from "@/app/home/governance/governancePolicy";
+import { setHomeRoleInTx } from "@/app/home/governance/homeGovernanceService";
 import { db } from "@/storage/db";
+import { inTx } from "@/storage/inTx";
 import {
     createLightSqliteHarness,
     type LightSqliteHarness,
@@ -132,6 +135,50 @@ describe("Personal Home H6 readiness composition", () => {
             select: { accountId: true, role: true },
         })).resolves.toEqual({ accountId: active.id, role: "owner" });
     });
+
+    it.each([
+        { path: "promotion", existingTeam: false, teamsBootstrapStatus: "setup_required" },
+        { path: "recovery", existingTeam: false, teamsBootstrapStatus: "setup_required" },
+        { path: "promotion", existingTeam: true, teamsBootstrapStatus: "ready" },
+        { path: "recovery", existingTeam: true, teamsBootstrapStatus: "ready" },
+    ] as const)(
+        "keeps a Personal Home auth-ready after $path (existing default Team: $existingTeam)",
+        async ({ path, existingTeam, teamsBootstrapStatus }) => {
+            const owner = await db.account.create({
+                data: { publicKey: "personal-home-first-owner", encryptionMode: "plain", homeRole: "owner" },
+            });
+            if (existingTeam) {
+                await expect(createPersonalHomeAuthenticatedReadiness(PERSONAL_HOME_ENV)).resolves.toMatchObject({
+                    authenticated: true,
+                    teamsBootstrapStatus: "ready",
+                });
+            }
+            const target = await db.account.create({
+                data: { publicKey: "personal-home-second-owner", encryptionMode: "plain", homeRole: "member" },
+            });
+
+            if (path === "promotion") {
+                await expect(inTx((tx) => setHomeRoleInTx(tx, {
+                    actorAccountId: owner.id,
+                    targetAccountId: target.id,
+                    homeRole: "owner",
+                    env: PERSONAL_HOME_ENV,
+                    emailDeliveryReady: false,
+                }), { isolationLevel: "Serializable" })).resolves.toMatchObject({ status: "ok" });
+            } else {
+                await expect(runHomeOwnerClaimCommand({ targetAccountId: target.id, intent: "lost_owner_recovery" }))
+                    .resolves.toMatchObject({ exitCode: 0 });
+            }
+
+            await expect(createPersonalHomeAuthenticatedReadiness(PERSONAL_HOME_ENV)).resolves.toMatchObject({
+                authenticated: true,
+                accountCount: 2,
+                teamsBootstrapStatus,
+            });
+            await expect(db.teamMembership.findMany({ select: { accountId: true, role: true } }))
+                .resolves.toEqual(existingTeam ? [{ accountId: owner.id, role: "owner" }] : []);
+        },
+    );
 
     it("keeps an ownerless multi-Account Personal Home auth-ready without electing an owner or creating a Team", async () => {
         for (const id of ["personal-home-member-a", "personal-home-member-b"]) {

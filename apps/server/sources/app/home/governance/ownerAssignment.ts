@@ -1,4 +1,5 @@
 import { isActiveHomeAccountStatus } from '@happier-dev/protocol/home/governance';
+import type { HomeOwnerClaimCommandOutputV1 } from '@happier-dev/protocol/home/governance/claim';
 
 import { markAccountChanged } from "@/app/changes/markAccountChanged";
 import { inTx, type Tx } from "@/storage/inTx";
@@ -10,6 +11,8 @@ import { isPersonalHomeRuntimePurpose } from '@/app/runtime/personalHomeRuntimeP
 
 export { PERSONAL_HOME_RUNTIME_PURPOSE } from '@/app/runtime/personalHomeRuntimePurpose';
 
+export type HomeOwnerClaimIntentV1 = HomeOwnerClaimCommandOutputV1["intent"];
+
 export type HomeOwnerClaimResult =
     | Readonly<{ status: "claimed"; ownerAccountId: string }>
     | Readonly<{ status: "already_owned"; activeOwnerCount: number }>
@@ -17,7 +20,7 @@ export type HomeOwnerClaimResult =
     | Readonly<{ status: "target_not_found" }>;
 
 /**
- * The one transition out of the zero-active-owner bootstrap state.
+ * Assigns the first active owner, or adds an owner during explicit deployment recovery.
  *
  * Personal Home bootstrap, the deployment-local operator command (also run on
  * the hosting desktop by the `relay.runtime.personal_home.claim_owner.v1`
@@ -33,14 +36,10 @@ export type HomeOwnerClaimResult =
  */
 export async function claimHomeOwnerInTx(
     tx: Tx,
-    input: Readonly<{
-        targetAccountId: string;
-        /**
-         * Who assigned the owner, for the audit trail. `claim_code` is the claiming Account itself,
-         * holding a one-time code the deployment printed (`homeClaimCode.ts`).
-         */
-        via: "deployment_command" | "personal_home_bootstrap" | "claim_code";
-    }>,
+    input: Readonly<{ targetAccountId: string } & (
+        | { via: "deployment_command"; intent?: HomeOwnerClaimIntentV1 }
+        | { via: "personal_home_bootstrap" | "claim_code" }
+    )>,
 ): Promise<HomeOwnerClaimResult> {
     await acquireHomeGovernanceAdmissionInTx(tx,
         { accountIds: [input.targetAccountId], intent: "exclusive" });
@@ -48,8 +47,13 @@ export async function claimHomeOwnerInTx(
     if (!target) return { status: "target_not_found" };
     if (!isActiveHomeAccountStatus(target.status)) return { status: "target_inactive" };
 
-    const activeOwnerCount = await countActiveHomeOwnersInTx(tx);
-    if (activeOwnerCount > 0) return { status: "already_owned", activeOwnerCount };
+    const recovery = input.via === "deployment_command" && input.intent === "lost_owner_recovery";
+    if (recovery) {
+        if (target.homeRole === "owner") return { status: "claimed", ownerAccountId: target.accountId };
+    } else {
+        const activeOwnerCount = await countActiveHomeOwnersInTx(tx);
+        if (activeOwnerCount > 0) return { status: "already_owned", activeOwnerCount };
+    }
 
     await tx.account.update({
         where: { id: target.accountId },
@@ -73,14 +77,14 @@ export async function claimHomeOwnerInTx(
 }
 
 /**
- * The deployment-local entry. Ordinary initial claim and lost-owner recovery
- * are the same mutation: both require zero active owners and an explicit active
- * target. The deployment-local wrapper is not a managed-host provisioning API;
+ * The deployment-local entry. Both intents require an explicit active target.
+ * Recovery can add an owner on an already-owned Home.
+ * The deployment-local wrapper is not a managed-host provisioning API;
  * that externally blocked path must eventually consume `claimHomeOwnerInTx`
  * inside its own trusted transaction.
  */
 export async function claimHomeOwner(
-    input: Readonly<{ targetAccountId: string }>,
+    input: Readonly<{ targetAccountId: string; intent?: HomeOwnerClaimIntentV1 }>,
 ): Promise<HomeOwnerClaimResult> {
     return await inTx(
         async (tx) => await claimHomeOwnerInTx(tx, { ...input, via: "deployment_command" }),
@@ -130,9 +134,9 @@ export type PersonalHomeBootstrapOwnerResolution =
  *
  * An existing single active owner is authoritative even after other Accounts
  * have joined. With no owner, only the original one-active-Account topology may
- * claim itself through the canonical owner transition. Empty, multi-Account,
- * and multi-owner states require explicit recovery; startup never elects among
- * them. Keeping this decision beside owner assignment prevents every startup
+ * claim itself through the canonical owner transition. With multiple active
+ * owners, owner-managed defaults report setup required because there is no
+ * single owner to use. Keeping this decision beside owner assignment prevents every startup
  * consumer from reconstructing a subtly different "first Account" rule.
  */
 export async function resolvePersonalHomeBootstrapOwnerInTx(

@@ -698,9 +698,8 @@ make that exchange.
 | Member suspended in a Team with first-sign-in admission | cannot leave that Team or disconnect its company identity, so signing in again does not make a new membership |
 | Directory source removal | revokes only that source's facts; never deletes an Account |
 
-Home-level lockout recovery is deliberately **not** an identity-domain feature. A Home whose
-only owner is gone is recovered with the deployment-local `--claim-home-owner` command
-described in the published
+When a Home's owners lose sign-in access, the deployment operator can add an owner with
+`--claim-home-owner=<accountId> --recover-lost-owner`. See the
 [Home owner setup and recovery](../apps/docs/content/docs/self-hosting/home-owner.mdx) guide.
 A restricted Team authentication policy can be saved only after catalog applicability,
 prior-value compare-and-swap, and the editor's own qualifying credential have all

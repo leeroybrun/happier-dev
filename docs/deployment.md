@@ -6500,11 +6500,11 @@ a managed-hosting journey available by itself.
 A supported producer must run inside the trusted server deployment and compose Account
 creation with
 `apps/server/sources/app/home/governance/ownerAssignment.ts#claimHomeOwnerInTx` in the same
-serializable database transaction. The owner service accepts one explicit Account ID, requires
-that Account to exist and be active, and succeeds only while the Home has no active owner. It
-also writes the target's `AccountChange` refresh and the Home-governance invalidation in that
-transaction. If the transaction fails later, Account creation, role assignment, and both
-refresh writes roll back together.
+serializable database transaction. Initial assignment requires an explicit, existing active
+Account and a Home with no active owner. The owner service also writes the target's
+`AccountChange` refresh and the Home-governance invalidation in that transaction. If the
+transaction fails later, Account creation, role assignment, and both refresh writes roll
+back together.
 
 The producer owns its existing provisioning-request identity and must resolve a retry to the
 same Account before deciding anything about ownership. After an uncertain outcome it re-reads
@@ -6520,13 +6520,16 @@ approved integration contract; the deployment-local `--claim-home-owner` command
 operator setup/recovery tool and is not a substitute for atomic managed provisioning.
 
 Operators and owners reach the same transition through three adapters, all ending in
-`claimHomeOwnerInTx` with its zero-active-owner precondition (Teams Lane 01.02 AM-1, Home owner
-console plan §3.5):
+`claimHomeOwnerInTx`. Initial claims and claim-code redemption require zero active owners
+(Teams Lane 01.02 AM-1, Home owner console plan §3.5):
 
 - `happier-server --claim-home-owner=<accountId>` (deployment command; audit actor
-  `deployment_command`). A development Stack runs it, and `--print-home-claim-code`, on its
-  selected server runtime and data with `hstack stack home <stack> claim-owner --account=<id>`
-  or `print-claim-code` (`apps/stack/scripts/stack/stack_home_command.mjs`);
+  `deployment_command`). With `--recover-lost-owner`, the server command adds the named active
+  Account as an owner even if the Home already has active owners. If the named Account is
+  already an active owner, it returns `claimed` without a new role change or audit event.
+  A development Stack runs initial claims and prints claim codes on its selected runtime and
+  data with `hstack stack home <stack> claim-owner --account=<id>` or `print-claim-code`
+  (`apps/stack/scripts/stack/stack_home_command.mjs`);
 - the hosting desktop's hsetup task `relay.runtime.personal_home.claim_owner.v1`, which runs that
   command against the local Personal Home runtime (installed server binary, `server.env`) while the
   runtime keeps running (SQLite WAL), under the Personal Home data-operation lease so it never

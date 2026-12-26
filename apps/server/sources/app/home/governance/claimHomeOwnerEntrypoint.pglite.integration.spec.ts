@@ -30,21 +30,23 @@ beforeAll(async () => {
 }, 600_000);
 afterAll(async () => await rm(root, { recursive: true, force: true }));
 
-it('claims the owner in the database a Light Home is configured to run on', async () => {
+it('recovers an owned Light Home in its configured database', async () => {
+    const existingOwnerId = randomUUID();
     const accountId = randomUUID();
     await withHomeDatabase(db => db.query(
-        `INSERT INTO "Account" ("id", "publicKey", "encryptionMode", "updatedAt") VALUES ($1, $2, 'plain', now())`,
-        [accountId, `pk_${accountId}`],
+        `INSERT INTO "Account" ("id", "publicKey", "encryptionMode", "homeRole", "updatedAt")
+         VALUES ($1, $2, 'plain', 'member', now()), ($3, $4, 'plain', 'owner', now())`,
+        [accountId, `pk_${accountId}`, existingOwnerId, `pk_${existingOwnerId}`],
     ));
     const env: NodeJS.ProcessEnv = { ...process.env, HAPPIER_DB_PROVIDER: 'pglite', HAPPY_DB_PROVIDER: 'pglite',
         HAPPIER_SERVER_LIGHT_DATA_DIR: root, HAPPIER_SERVER_LIGHT_DB_DIR: databaseDir };
     delete env.DATABASE_URL;
 
     const run = spawnSync(process.execPath, ['./scripts/runTsx.mjs', '--tsconfig', './tsconfig.exec.json',
-        './sources/main.light.ts', `--claim-home-owner=${accountId}`], { cwd: serverRoot, env, encoding: 'utf8', timeout: 180_000 });
+        './sources/main.light.ts', `--claim-home-owner=${accountId}`, '--recover-lost-owner'], { cwd: serverRoot, env, encoding: 'utf8', timeout: 180_000 });
 
     expect(run.status, run.stderr).toBe(0);
-    const roles = await withHomeDatabase(db => db.query<{ homeRole: string }>(
-        'SELECT "homeRole" FROM "Account" WHERE "id" = $1', [accountId]));
-    expect(roles.rows).toEqual([{ homeRole: 'owner' }]);
+    const roles = await withHomeDatabase(db => db.query<{ id: string }>(
+        `SELECT "id" FROM "Account" WHERE "homeRole" = 'owner' AND "status" = 'active'`));
+    expect(roles.rows.map(({ id }) => id).sort()).toEqual([existingOwnerId, accountId].sort());
 }, 240_000);

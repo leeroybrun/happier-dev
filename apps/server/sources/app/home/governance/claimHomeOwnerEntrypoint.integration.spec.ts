@@ -155,7 +155,8 @@ describe.each(["./sources/main.light.ts", "./sources/main.ts"])("Home owner clai
         expect(await db.accountChange.count()).toBe(2);
     }, ENTRYPOINT_TIMEOUT_MS);
 
-    it("records the explicit recovery intent while enforcing the same rules", async () => {
+    it("adds an owner when the operator explicitly requests recovery", async () => {
+        const existingOwner = await createAccount({ homeRole: "owner" });
         const target = await createAccount();
 
         const run = runEntrypoint(entrypoint, [
@@ -170,6 +171,7 @@ describe.each(["./sources/main.light.ts", "./sources/main.ts"])("Home owner clai
             result: { status: "claimed", ownerAccountId: target },
         });
         expect(await readHomeRole(target)).toBe("owner");
+        expect(await readHomeRole(existingOwner)).toBe("owner");
     }, ENTRYPOINT_TIMEOUT_MS);
 
     it("refuses an owned Home with a nonzero status and changes nothing", async () => {

@@ -5,6 +5,7 @@ import { db, getDbProviderFromEnv, initDbPostgres } from '@/storage/db';
 import { inTx } from '@/storage/inTx';
 
 import { HOME_CLAIM_CODE_CACHE_KEY, mintHomeClaimCode, redeemHomeClaimCode } from './homeClaimCode';
+import { runHomeOwnerClaimCommand } from './claimHomeOwnerCommand';
 import { claimHomeOwner } from './ownerAssignment';
 
 function deferred() {
@@ -12,7 +13,7 @@ function deferred() {
     return { promise: new Promise<void>(done => { resolve = done; }), resolve: () => resolve() };
 }
 
-describe.skipIf(getDbProviderFromEnv(process.env, 'postgres') !== 'postgres')('Home claim code cache contention', () => {
+describe.skipIf(getDbProviderFromEnv(process.env, 'postgres') !== 'postgres')('Home owner claims on PostgreSQL', () => {
     beforeAll(async () => {
         if (!process.env.HAPPIER_TEST_POSTGRES_DATABASE_URL
             || process.env.DATABASE_URL !== process.env.HAPPIER_TEST_POSTGRES_DATABASE_URL) {
@@ -22,6 +23,35 @@ describe.skipIf(getDbProviderFromEnv(process.env, 'postgres') !== 'postgres')('H
         await db.$connect();
     });
     afterAll(async () => { await db.$disconnect(); });
+
+    it('recovers an owned Home and keeps both active owners', async () => {
+        const owner = await db.account.create({
+            data: { publicKey: `claim-owner-${randomUUID()}`, encryptionMode: 'plain', homeRole: 'owner' },
+        });
+        const target = await db.account.create({
+            data: { publicKey: `claim-recovery-${randomUUID()}`, encryptionMode: 'plain' },
+        });
+        const accountIds = [owner.id, target.id];
+        try {
+            const result = await runHomeOwnerClaimCommand({
+                targetAccountId: target.id,
+                intent: 'lost_owner_recovery',
+            });
+
+            expect(result).toMatchObject({
+                exitCode: 0,
+                output: { result: { status: 'claimed', ownerAccountId: target.id } },
+            });
+            const owners = await db.account.findMany({
+                where: { id: { in: accountIds }, homeRole: 'owner', status: 'active' },
+                select: { id: true },
+            });
+            expect(owners.map(({ id }) => id).sort()).toEqual(accountIds.sort());
+        } finally {
+            await db.homeAdministrationEvent.deleteMany({ where: { targetKind: 'account', targetId: target.id } });
+            await db.account.deleteMany({ where: { id: { in: accountIds } } });
+        }
+    });
 
     it('replaces a concurrently changed code while redemption still refuses an intervening owner claim', async () => {
         const candidate = await db.account.create({ data: { publicKey: `claim-code-${randomUUID()}`, encryptionMode: 'plain' } });

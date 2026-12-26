@@ -83,7 +83,7 @@ const GitHubAppSummarySchema = lazyZodSchema(() => z.strictObject({ name: z.stri
  */
 const DETAIL_SHAPES = {
   /**
-   * The first owner was assigned. The actor says who ran it; `via: 'claim_code'` marks a claim made
+   * An owner was assigned by a claim. The actor says who ran it; `via: 'claim_code'` marks a claim made
    * from the app with a one-time code printed by the server, whose actor is the claiming Account.
    */
   'home.owner.claim': z.strictObject({ via: z.optional(z.literal('claim_code')) }),

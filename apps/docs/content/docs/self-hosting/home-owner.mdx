@@ -81,27 +81,27 @@ copy its Account ID from **Settings → Account**.
 
 ## Recover a lost owner
 
-If a Home's only owner was disabled or deleted, the same command restores ownership. State
-the intent explicitly so recovery is never something you discover you did:
+Use recovery when no Home owner can sign in, even if an owner's Account is still active.
+Sign in with the active Account you want to make an owner and copy its Account ID.
 
 ```bash
 happier-server --claim-home-owner=<accountId> --recover-lost-owner
 ```
 
-Recovery is not a back door. It runs the identical checks as the initial claim: the Home
-must currently have **no active owner**, and the named Account must exist and be active.
-`--recover-lost-owner` on its own is refused — it always needs an explicit Account.
+Run the command from the server's command line. The flag requires an explicit, existing,
+active Account. Existing owners keep their roles. To demote a lost owner, sign in as the
+recovered owner, go to [Home administration](/self-hosting/home-administration) → **People**,
+select the lost owner's Account, and change its role to **Member**.
 
 ## Results and exit codes
 
-For `--claim-home-owner`, the result is the same whether you claim the first owner or
-explicitly request recovery.
+For `--claim-home-owner`, the result is one of the following.
 
 | `result.status` | Exit | Meaning |
 | --- | --- | --- |
-| `claimed` | `0` | The named Account is now a Home owner. |
-| `already_owned` | `1` | This Home already has an active owner. Promote further owners from [Home administration](/self-hosting/home-administration) instead. |
-| `target_inactive` | `1` | The Account is disabled or retired. Re-enable a disabled Account, or choose another active Account. |
+| `claimed` | `0` | The named Account is now a Home owner. Recovery also succeeds if the Account is already an active owner. |
+| `already_owned` | `1` | The Home already has an active owner and the recovery flag was omitted. |
+| `target_inactive` | `1` | The named Account is inactive. Choose an active Account. |
 | `target_not_found` | `1` | No Account on this Home has that ID. |
 
 For `--print-home-claim-code`, the result is one of the following.

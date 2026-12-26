@@ -90,7 +90,7 @@ export type HomeOwnerClaimResultV1 = z.infer<typeof HomeOwnerClaimResultV1Schema
 /**
  * The one-shot's structured stdout line. A refusal is a result, not a failure:
  * the command exits nonzero for every status except `claimed` and still prints
- * this exact shape. `homeServerIdentityId` names the Home that was changed.
+ * this exact shape. `homeServerIdentityId` identifies the Home addressed by the command.
  */
 export const HomeOwnerClaimCommandOutputV1Schema = lazyZodSchema(() => z.object({
   v: z.literal(1),

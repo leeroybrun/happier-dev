@@ -1,12 +1,16 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { listHomeAdministrationEventsInTx } from "@/app/home/audit/homeAdministrationEvents";
 import { db } from "@/storage/db";
+import { inReadSnapshot } from "@/storage/inTx";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 
 import {
     readHomeOwnerClaimRequest,
     runHomeOwnerClaimCommand,
 } from "./claimHomeOwnerCommand";
+
+import { authorizeHomeAuditReadInTx } from "./homeCapabilities";
 
 let harness: LightSqliteHarness;
 let sequence = 0;
@@ -40,6 +44,7 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => await harness.close());
 afterEach(async () => {
+    await db.homeAdministrationEvent.deleteMany({});
     await db.accountChange.deleteMany({});
     await db.account.deleteMany({});
 });
@@ -86,11 +91,11 @@ describe("deployment-local Home owner claim command", () => {
         expect(await readAccountChangeCount(admin)).toBe(1);
     });
 
-    it("reports an already-owned Home without mutating it and exits nonzero", async () => {
+    it("reports an already-owned Home without the recovery flag without mutating it and exits nonzero", async () => {
         const owner = await createAccount({ homeRole: "owner" });
         const target = await createAccount();
 
-        const command = await runHomeOwnerClaimCommand({ targetAccountId: target, intent: "lost_owner_recovery" });
+        const command = await runHomeOwnerClaimCommand({ targetAccountId: target, intent: "initial_claim" });
 
         expect(command.exitCode).toBe(1);
         expect(command.output.result).toEqual({ status: "already_owned", activeOwnerCount: 1 });
@@ -100,18 +105,56 @@ describe("deployment-local Home owner claim command", () => {
         expect(await readAccountChangeCount(owner)).toBe(0);
     });
 
-    it("distinguishes an inactive target from an absent one and never elects anybody", async () => {
-        const suspended = await createAccount({ status: "suspended" });
+    it("recovers an owned Home by adding the named Account and publishes the change once", async () => {
+        const owner = await createAccount({ homeRole: "owner" });
+        const target = await createAccount();
+        const request = { targetAccountId: target, intent: "lost_owner_recovery" } as const;
 
-        const inactive = await runHomeOwnerClaimCommand({ targetAccountId: suspended, intent: "initial_claim" });
-        expect(inactive.exitCode).toBe(1);
-        expect(inactive.output.result).toEqual({ status: "target_inactive" });
+        const command = await runHomeOwnerClaimCommand(request);
 
-        const absent = await runHomeOwnerClaimCommand({ targetAccountId: "acc_missing", intent: "initial_claim" });
-        expect(absent.exitCode).toBe(1);
-        expect(absent.output.result).toEqual({ status: "target_not_found" });
+        expect(command.exitCode).toBe(0);
+        expect(command.output.result).toEqual({ status: "claimed", ownerAccountId: target });
+        const owners = await db.account.findMany({
+            where: { status: "active", homeRole: "owner" },
+            select: { id: true },
+        });
+        expect(owners.map(({ id }) => id).sort()).toEqual([owner, target].sort());
 
-        // A Home with no eligible owner stays ownerless; nothing is promoted.
-        expect(await db.account.count({ where: { homeRole: "owner" } })).toBe(0);
+        expect(await runHomeOwnerClaimCommand(request)).toEqual(command);
+        expect(await readAccountChangeCount(target)).toBe(1);
+        expect(await readAccountChangeCount(owner)).toBe(1);
+        await expect(inReadSnapshot(async (tx) => {
+            const scope = await authorizeHomeAuditReadInTx(tx, { actorAccountId: owner });
+            return scope && await listHomeAdministrationEventsInTx(tx, { scope });
+        })).resolves.toMatchObject({
+            status: "ok",
+            result: {
+                items: [{
+                    action: "home.owner.claim",
+                    actor: { kind: "deployment_command" },
+                    target: { kind: "account", id: target },
+                }],
+            },
+        });
     });
+
+    it.each(["initial_claim", "lost_owner_recovery"] as const)(
+        "distinguishes an inactive target from an absent one for %s",
+        async (intent) => {
+            const owner = await createAccount({ homeRole: "owner" });
+            const suspended = await createAccount({ status: "suspended", homeRole: "owner" });
+
+            const inactive = await runHomeOwnerClaimCommand({ targetAccountId: suspended, intent });
+            expect(inactive.exitCode).toBe(1);
+            expect(inactive.output.result).toEqual({ status: "target_inactive" });
+
+            const absent = await runHomeOwnerClaimCommand({ targetAccountId: "acc_missing", intent });
+            expect(absent.exitCode).toBe(1);
+            expect(absent.output.result).toEqual({ status: "target_not_found" });
+
+            expect(await readAccountChangeCount(owner)).toBe(0);
+            expect(await readAccountChangeCount(suspended)).toBe(0);
+            expect(await db.homeAdministrationEvent.count()).toBe(0);
+        },
+    );
 });

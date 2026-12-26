@@ -1,6 +1,6 @@
 import type { HOME_OWNER_CLAIM_COMMAND_ARGUMENT_V1, HomeOwnerClaimCommandOutputV1 as HomeOwnerClaimCommandOutputContractV1 } from '@happier-dev/protocol/home/governance/claim';
 
-import type { HomeOwnerClaimResult } from "./ownerAssignment";
+import type { HomeOwnerClaimIntentV1, HomeOwnerClaimResult } from "./ownerAssignment";
 
 // Type-only binding to the protocol contract the hosting desktop's claim task consumes, so the
 // argument and output cannot drift without a compile error and the entrypoint loads nothing.
@@ -14,17 +14,6 @@ export const RECOVER_LOST_OWNER_ARGUMENT = "--recover-lost-owner";
  */
 export const PRINT_HOME_CLAIM_CODE_ARGUMENT = "--print-home-claim-code";
 
-/**
- * What the operator says they are doing.
- *
- * Both intents run the identical transition and the identical checks: zero
- * active owners and an explicit active target. The flag exists so recovering a
- * Home that lost its owner is a deliberate statement rather than something an
- * operator discovers they did. Nothing about "was this Home ever owned" is
- * persisted, and this command does not invent that history to enforce more.
- */
-export type HomeOwnerClaimIntentV1 = "initial_claim" | "lost_owner_recovery";
-
 export type HomeOwnerClaimRequestV1 = Readonly<{
     targetAccountId: string;
     intent: HomeOwnerClaimIntentV1;
@@ -32,7 +21,7 @@ export type HomeOwnerClaimRequestV1 = Readonly<{
 
 /**
  * The structured operator result. `homeServerIdentityId` is what lets an
- * operator confirm which Home they just changed when several are configured on
+ * operator confirm which Home they addressed when several are configured on
  * one machine.
  */
 export type HomeOwnerClaimCommandOutputV1 = Readonly<{
@@ -90,10 +79,8 @@ export function readHomeOwnerClaimRequest(argv: readonly string[]): HomeOwnerCla
 /**
  * Runs the claim against an already-opened database and reports the outcome.
  *
- * The decision itself belongs entirely to the shared zero-owner claim service:
- * this is a transport, not a second authority, and it holds no bearer, secret,
- * or role of its own. Availability comes from having deployment-level process
- * access, which is exactly why there is no HTTP equivalent.
+ * The shared claim service decides whether to assign ownership. This command
+ * requires deployment-level process access.
  *
  * A non-`claimed` outcome exits nonzero so an operator's script cannot mistake
  * "this Home already has an owner" for success, while still printing the exact
@@ -109,7 +96,7 @@ export async function runHomeOwnerClaimCommand(
         import("./ownerAssignment"),
         import("@/app/serverIdentity/serverIdentity"),
     ]);
-    const result = await claimHomeOwner({ targetAccountId: request.targetAccountId });
+    const result = await claimHomeOwner(request);
     // On success the operator needs the Home identity to confirm what they
     // changed, so materialize it. A refused claim changed nothing and must not
     // leave a newly created identity behind as its only trace.
