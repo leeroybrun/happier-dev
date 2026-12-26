@@ -421,7 +421,7 @@ export function useNewSessionMachinePathState(params: Readonly<{
     const effectivePlacement = preservesExplicitTarget ? undefined : placementDecision.value;
     const matchingReviewedPreset = effectivePlacement?.kind === 'preset'
         && authoredPreset?.homeId === effectivePlacement.homeId && authoredPreset.id === effectivePlacement.presetId;
-    const executionTarget = effectivePlacement?.kind === 'machine'
+    const selectedExecutionTarget = effectivePlacement?.kind === 'machine'
         ? authoredExecutionTarget?.kind === 'machine'
             && authoredExecutionTarget.target.serverId === effectivePlacement.target.serverId
             && authoredExecutionTarget.target.machineId === effectivePlacement.target.machineId
@@ -433,10 +433,15 @@ export function useNewSessionMachinePathState(params: Readonly<{
     const managedMachineSelection = effectivePlacement
         && (placementDecision.source !== 'explicit' || placedByPreset) && !matchingReviewedPreset ? null : managedMachineSelectionState;
     const managedSelectionServerRef = React.useRef(params.serverId);
-    const selectedMachineId = executionTarget?.kind === 'machine' ? executionTarget.target.machineId : null;
     // Machine ids, folders and catalogs are Home-scoped. Keep the qualified target while its Home's inputs are unavailable.
-    const selectedTargetInCurrentHome = executionTarget?.kind !== 'machine'
-        || areServerProfileIdentifiersEquivalent(executionTarget.target.serverId, params.serverId);
+    const selectedTargetInCurrentHome = selectedExecutionTarget?.kind !== 'machine'
+        || areServerProfileIdentifiersEquivalent(selectedExecutionTarget.target.serverId, params.serverId);
+    const executionTarget = React.useMemo(() => {
+        if (selectedExecutionTarget?.kind !== 'machine' || !selectedTargetInCurrentHome || !params.serverId
+            || selectedExecutionTarget.target.serverId === params.serverId) return selectedExecutionTarget;
+        return { ...selectedExecutionTarget, target: { ...selectedExecutionTarget.target, serverId: params.serverId } };
+    }, [selectedExecutionTarget, selectedTargetInCurrentHome, params.serverId]);
+    const selectedMachineId = executionTarget?.kind === 'machine' ? executionTarget.target.machineId : null;
     const scopedSelectedMachineId = selectedTargetInCurrentHome ? selectedMachineId : null;
     const selectedMachineSnapshot = useServerScopedLaunchMachine(params.serverId, liveInventory ? scopedSelectedMachineId ?? '' : '');
     const selectedMachine = !selectedTargetInCurrentHome ? null : liveInventory

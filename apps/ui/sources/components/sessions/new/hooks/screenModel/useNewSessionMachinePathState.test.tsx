@@ -179,6 +179,39 @@ describe('useNewSessionMachinePathState', () => {
         } finally { await hook.unmount(); }
     });
 
+    it.each(['new draft', 'reopened draft'] as const)('uses the active Home scope for placement when a %s names its profile', async draft => {
+        const { resolveServerProfileScopeId } = await import('@/sync/domains/server/serverProfiles');
+        const { useNewSessionProjectFilesPlacement } = await import('./useNewSessionProjectFilesPlacement');
+        const home = await network.addHome('https://authoring-home.example.test', 'authoring-account', {
+            serverIdentityId: 'srv_authoring_home',
+        });
+        const serverId = resolveServerProfileScopeId(home);
+        expect(home.id).not.toBe(serverId);
+        const machineId = 'plugin-machine';
+        const directory = '/requested/plugin';
+        const persistedExecutionTarget = { kind: 'machine' as const, target: { serverId: home.id, machineId } };
+        const projectFiles = draft === 'reopened draft' ? { kind: 'none' } as const : undefined;
+        const machines = toMachines({ id: machineId });
+        const hook = await renderHook(() => {
+            const state = useNewSessionMachinePathState({
+                serverId, machines, recentMachinePaths: [], machineIdParam: undefined, pathParam: undefined,
+                persistedExecutionTarget, persistedPlacementExplicit: true, persistedPath: directory,
+            });
+            const { sessionPlacement } = useNewSessionProjectFilesPlacement({
+                draftKey: 'plugin-authoring', selectedPath: state.selectedPath,
+                executionTarget: state.executionTarget, managedMachineSelection: null, projectFilesSource: state.projectFilesSource,
+                hydratedPlacement: projectFiles ? { ...persistedExecutionTarget, projectFiles } : undefined,
+            });
+            return { state, sessionPlacement };
+        });
+        try {
+            const { state, sessionPlacement } = hook.getCurrent();
+            expect(state.directoryIntent).toEqual({ kind: 'path', path: directory });
+            expect(sessionPlacement).toMatchObject({ kind: 'machine', target: { serverId, machineId } });
+            expect(sessionPlacement?.projectFiles).toEqual(projectFiles);
+        } finally { await hook.unmount(); }
+    });
+
     it('persists authored placement rather than copying a managed default across reopen', async () => {
         const props: HookParams = { machines: toMachines({ id: 'automatic' }, { id: 'team-a' }, { id: 'team-b' }, { id: 'chosen' }),
             recentMachinePaths: [{ machineId: 'team-a', path: '/team-a-project' }, { machineId: 'team-b', path: '/team-b-project' }],

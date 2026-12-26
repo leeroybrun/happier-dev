@@ -111,7 +111,8 @@ export function useNewSessionProjectFilesPlacement(input: Readonly<{
     const matchingHydrated = placement?.kind === 'preset' && hydrated?.kind === 'preset'
         ? placement.homeId === hydrated.homeId && placement.presetId === hydrated.presetId ? hydrated : undefined
         : placement?.kind === 'machine' && hydrated?.kind === 'machine'
-            && placement.target.serverId === hydrated.target.serverId && placement.target.machineId === hydrated.target.machineId
+            && areServerProfileIdentifiersEquivalent(placement.target.serverId, hydrated.target.serverId)
+            && placement.target.machineId === hydrated.target.machineId
             && (!hydratedManagedSource || managedProject)
             ? hydrated : placement?.kind === 'managed' && hydrated?.kind === 'managed' ? hydrated : undefined;
     const [edit, setEdit] = React.useState<Readonly<{
@@ -192,6 +193,7 @@ export function useNewSessionProjectFilesPlacement(input: Readonly<{
         const { projectFiles: _previousChoice, projectFilesSource: _previousSource, ...base } = matchingHydrated ?? placement;
         return {
             ...base,
+            ...(placement.kind === 'machine' ? { target: placement.target } : {}),
             ...(source ? { projectFilesSource: source } : {}),
             ...(projectFilesOverride ? { projectFiles: projectFilesOverride } : {}),
         };
