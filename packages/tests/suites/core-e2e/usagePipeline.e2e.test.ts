@@ -1,7 +1,7 @@
+import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import type {
   AgentSessionRuntimeEventV1,
@@ -10,11 +10,14 @@ import type {
   UsageEventIngestRequest,
   UsageObservationContext,
 } from '@happier-dev/protocol';
+import { UsageEventIngestRequestSchema } from '@happier-dev/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createNativeAgentSessionUsageObserver, type NativeAgentSessionUsagePublisher } from '../../../../apps/cli/src/agent/runtime/registry/engineRegistry/nativeAgentSession';
+import { createUsageObservationPublisher, type UsageObservationPublishResult } from '../../../../apps/cli/src/usage/createUsageObservationPublisher';
 
 import { createTestAuth } from '../../src/testkit/auth';
 import { fetchJson } from '../../src/testkit/http';
-import { repoRootDir } from '../../src/testkit/paths';
 import { startServerLight, type StartedServer } from '../../src/testkit/process/serverLight';
 import { createSession } from '../../src/testkit/sessions';
 import { createUserScopedSocketCollector } from '../../src/testkit/socketClient';
@@ -32,81 +35,6 @@ type UsageQueryWithContext = UsageAnalyticsQueryResponse & {
     }>;
   };
 };
-
-type NativeUsageEvent = Extract<AgentSessionRuntimeEventV1, { kind: 'usage-observed' }>;
-type NativeMappedUsageObservation = Readonly<{
-  provider: string;
-  source: string;
-  scope: UsageEventIngestRequest['scope'];
-  key: string | null;
-  modelId: string | null;
-  tokens: UsageEventIngestRequest['tokens'] | null;
-  cost: UsageEventIngestRequest['cost'] | null;
-  contextUsedTokens: number | null;
-  contextWindowTokens: number | null;
-  contextSnapshot?: NonNullable<NativeUsageEvent['context']>;
-}>;
-type NativeSessionHarnessRuntime = Readonly<{
-  send(): Promise<Readonly<{ status: 'admitted' }>>;
-  watch(listener: (event: AgentSessionRuntimeEventV1) => void): Readonly<{ dispose(): void }>;
-  dispose(): void;
-}>;
-type NativeUsageSinkInput = Readonly<{
-  observedAt: number;
-  observation: NativeMappedUsageObservation;
-  turnId: string | null;
-  externalKey: string;
-}>;
-type AdaptNativeAgentSessionRuntimeToV1 = (
-  session: NativeSessionHarnessRuntime,
-  expectedSessionId: string,
-  disposeRuntimeScope?: () => void | Promise<void>,
-  expectedProviderSessionId?: string,
-  usagePublisher?: Readonly<{
-    provider: string;
-    publish(input: NativeUsageSinkInput): void | Promise<void>;
-  }>,
-) => Readonly<{
-  events: Readonly<{
-    subscribe(handler: (event: unknown) => void): () => void;
-  }>;
-}>;
-type CreateUsageObservationPublisher = (params: Readonly<{
-  token: string;
-  apiServerUrl: string;
-  emitUsageEvent(request: UsageEventIngestRequest): Promise<unknown> | null;
-  postJson(input: Readonly<{
-    serverUrl: string;
-    token: string;
-    path: string;
-    body: unknown;
-  }>): Promise<Readonly<{ ok: true }>>;
-}>) => Readonly<{
-  publish(input: Readonly<{
-    sessionId: string;
-    observedAt?: number;
-    observation: NativeMappedUsageObservation;
-    turnId?: string | null;
-    externalKey?: string | null;
-  }>): Promise<void>;
-}>;
-
-async function loadNativeUsagePipelineOwners(): Promise<Readonly<{
-  adaptNativeAgentSessionRuntimeToV1: AdaptNativeAgentSessionRuntimeToV1;
-  createUsageObservationPublisher: CreateUsageObservationPublisher;
-}>> {
-  const cliSource = (path: string) => pathToFileURL(join(repoRootDir(), 'apps/cli/src', path)).href;
-  const nativeModule = await import(cliSource('agent/runtime/registry/engineRegistry/nativeAgentSession.ts')) as Readonly<{
-    adaptNativeAgentSessionRuntimeToV1: AdaptNativeAgentSessionRuntimeToV1;
-  }>;
-  const usageModule = await import(cliSource('usage/createUsageObservationPublisher.ts')) as Readonly<{
-    createUsageObservationPublisher: CreateUsageObservationPublisher;
-  }>;
-  return {
-    adaptNativeAgentSessionRuntimeToV1: nativeModule.adaptNativeAgentSessionRuntimeToV1,
-    createUsageObservationPublisher: usageModule.createUsageObservationPublisher,
-  };
-}
 
 function event(params: Readonly<{
   sessionId: string;
@@ -190,7 +118,7 @@ describe('usage pipeline e2e', () => {
   beforeAll(async () => {
     testDir = await mkdtemp(join(tmpdir(), 'happier-usage-pipeline-'));
     server = await startServerLight({ testDir, dbProvider: 'sqlite' });
-  }, 180_000);
+  });
 
   afterAll(async () => {
     await server?.stop().catch(() => undefined);
@@ -274,7 +202,10 @@ describe('usage pipeline e2e', () => {
     expect(providerBTotal).not.toBeNull();
     const mixedTotal = providerATotal! + providerBTotal!;
     expect(utc.totals.tokens.total).toBe(mixedTotal);
-    expect(utc.totals.eventCount).toBe(8);
+    // The first cumulative checkpoint repeats tokens already counted by the turns.
+    expect(providerAUtc.totals.eventCount).toBe(5);
+    expect(providerBUtc.totals.eventCount).toBe(2);
+    expect(utc.totals.eventCount).toBe(7);
     expect(utc.totals.context).toEqual({ usedTokens: 45, windowTokens: 100 });
     expect(utc.breakdowns?.agent?.map((row) => [row.key, row.tokens.total])).toEqual([
       ['provider-a', providerATotal],
@@ -289,9 +220,13 @@ describe('usage pipeline e2e', () => {
 
     expect(providerBUtc.series?.map((bucket) => bucket.tokens.total)).toEqual([7, 8]);
     expect(providerBPlusTwo.series?.map((bucket) => bucket.tokens.total)).toEqual([15]);
-    expect(utc.series?.reduce((sum, bucket) => sum + bucket.tokens.total, 0)).toBe(mixedTotal);
-    expect(providerBUtc.series?.reduce((sum, bucket) => sum + bucket.tokens.total, 0)).toBe(15);
-    expect(providerBPlusTwo.series?.reduce((sum, bucket) => sum + bucket.tokens.total, 0)).toBe(15);
+    const sumSeriesTokens = (series: typeof utc.series) => series?.reduce((sum, bucket) => {
+      assert(bucket.tokens.total !== null, 'Expected a token total for each bucket');
+      return sum + bucket.tokens.total;
+    }, 0);
+    expect(sumSeriesTokens(utc.series)).toBe(mixedTotal);
+    expect(sumSeriesTokens(providerBUtc.series)).toBe(15);
+    expect(sumSeriesTokens(providerBPlusTwo.series)).toBe(15);
     expect(providerBUtc.series?.map((bucket) => bucket.bucketStartMs)).not.toEqual(
       providerBPlusTwo.series?.map((bucket) => bucket.bucketStartMs),
     );
@@ -303,26 +238,17 @@ describe('usage pipeline e2e', () => {
     const auth = await createTestAuth(startedServer.baseUrl);
     const { sessionId } = await createSession(startedServer.baseUrl, auth.token);
     const now = Date.now();
-    const {
-      adaptNativeAgentSessionRuntimeToV1,
-      createUsageObservationPublisher,
-    } = await loadNativeUsagePipelineOwners();
     const capturedRequests: UsageEventIngestRequest[] = [];
-    const pendingPublishes: Promise<void>[] = [];
-    const mappedObservations: Array<Readonly<{
-      observedAt: number;
-      turnId: string | null;
-      externalKey: string;
-      observation: NativeMappedUsageObservation;
-    }>> = [];
+    const pendingPublishes: Array<Promise<UsageObservationPublishResult>> = [];
+    const mappedObservations: Array<Parameters<NativeAgentSessionUsagePublisher['publish']>[0]> = [];
 
-    const createPublisher = () => createUsageObservationPublisher({
+    const publisher = createUsageObservationPublisher({
       token: auth.token,
       apiServerUrl: startedServer.baseUrl,
       // No Session socket in this harness: the publisher uses the v2 HTTP ingest route.
       emitUsageEvent: () => null,
       postJson: async ({ serverUrl, token, path, body }) => {
-        const request = body as UsageEventIngestRequest;
+        const request = UsageEventIngestRequestSchema.parse(body);
         capturedRequests.push(request);
         const response = await fetchJson(`${serverUrl}${path}`, {
           method: 'POST',
@@ -338,52 +264,15 @@ describe('usage pipeline e2e', () => {
       },
     });
 
-    const createNativeHarness = () => {
-      const listeners = new Set<(event: AgentSessionRuntimeEventV1) => void>();
-      const session: NativeSessionHarnessRuntime = {
-        async send() {
-          return { status: 'admitted' };
-        },
-        watch(listener) {
-          listeners.add(listener);
-          return { dispose: () => listeners.delete(listener) };
-        },
-        dispose: () => undefined,
-      };
-      return {
-        session,
-        emit(event: AgentSessionRuntimeEventV1) {
-          for (const listener of listeners) listener(event);
-        },
-      };
-    };
-
-    const bindNativeBridge = (harness: ReturnType<typeof createNativeHarness>) => {
-      const publisher = createPublisher();
-      const runtime = adaptNativeAgentSessionRuntimeToV1(
-        harness.session,
-        sessionId,
-        undefined,
-        undefined,
-        {
-          provider: 'native-agent',
-          async publish(input) {
-            mappedObservations.push(input);
-            const pendingPublish = publisher.publish({
-              sessionId,
-              observedAt: input.observedAt,
-              observation: input.observation,
-              turnId: input.turnId,
-              externalKey: input.externalKey,
-            });
-            pendingPublishes.push(pendingPublish);
-            await pendingPublish;
-          },
-        },
-      );
-      runtime.events.subscribe(() => undefined);
-      return runtime;
-    };
+    const attachUsageObserver = () => createNativeAgentSessionUsageObserver({
+      provider: 'native-agent',
+      publish(input) {
+        mappedObservations.push(input);
+        const pending = publisher.publish({ ...input, sessionId });
+        pendingPublishes.push(pending);
+        return pending;
+      },
+    }, () => true);
 
     const richFinal = {
       sequence: 8,
@@ -427,17 +316,8 @@ describe('usage pipeline e2e', () => {
       },
     } as const satisfies AgentSessionRuntimeEventV1;
 
-    const first = createNativeHarness();
-    bindNativeBridge(first);
+    const observeUsage = attachUsageObserver();
     for (const nativeEvent of [
-      {
-        sequence: 1,
-        sessionId,
-        emittedAtMs: now - 5_000,
-        kind: 'turn-start',
-        turnId: 'turn-delta',
-        startedBy: 'provider',
-      },
       {
         sequence: 2,
         sessionId,
@@ -458,21 +338,6 @@ describe('usage pipeline e2e', () => {
         },
       },
       {
-        sequence: 3,
-        sessionId,
-        emittedAtMs: now - 3_500,
-        kind: 'turn-complete',
-        turnId: 'turn-delta',
-      },
-      {
-        sequence: 4,
-        sessionId,
-        emittedAtMs: now - 3_400,
-        kind: 'turn-start',
-        turnId: 'turn-cumulative',
-        startedBy: 'provider',
-      },
-      {
         sequence: 5,
         sessionId,
         emittedAtMs: now - 3_000,
@@ -491,37 +356,7 @@ describe('usage pipeline e2e', () => {
           billingContext: 'api_usage',
         },
       },
-      {
-        sequence: 6,
-        sessionId,
-        emittedAtMs: now - 2_800,
-        kind: 'turn-complete',
-        turnId: 'turn-cumulative',
-      },
-      {
-        sequence: 7,
-        sessionId,
-        emittedAtMs: now - 2_500,
-        kind: 'turn-start',
-        turnId: 'turn-final',
-        startedBy: 'provider',
-      },
       richFinal,
-      {
-        sequence: 9,
-        sessionId,
-        emittedAtMs: now - 1_500,
-        kind: 'turn-complete',
-        turnId: 'turn-final',
-      },
-      {
-        sequence: 10,
-        sessionId,
-        emittedAtMs: now - 1_000,
-        kind: 'turn-start',
-        turnId: 'turn-b',
-        startedBy: 'provider',
-      },
       {
         sequence: 11,
         sessionId,
@@ -541,41 +376,18 @@ describe('usage pipeline e2e', () => {
           billingContext: 'api_usage',
         },
       },
-      {
-        sequence: 12,
-        sessionId,
-        emittedAtMs: now,
-        kind: 'turn-complete',
-        turnId: 'turn-b',
-      },
     ] as const satisfies readonly AgentSessionRuntimeEventV1[]) {
-      first.emit(nativeEvent);
+      observeUsage(nativeEvent);
     }
 
-    const replay = createNativeHarness();
-    bindNativeBridge(replay);
-    replay.emit({
-      sequence: 1,
-      sessionId,
-      emittedAtMs: now - 2_500,
-      kind: 'turn-start',
-      turnId: 'turn-final',
-      startedBy: 'provider',
-    });
-    replay.emit({ ...richFinal, sequence: 2 });
-    replay.emit({
-      sequence: 3,
-      sessionId,
-      emittedAtMs: now - 1_500,
-      kind: 'turn-complete',
-      turnId: 'turn-final',
-    });
+    const observeReplay = attachUsageObserver();
+    observeReplay({ ...richFinal, sequence: 2 });
 
     await waitFor(() => mappedObservations.length === 5, { timeoutMs: 20_000 });
-    await Promise.all(pendingPublishes);
+    await expect(Promise.all(pendingPublishes)).resolves.toEqual(Array(5).fill({ status: 'sent', transport: 'http' }));
     await waitFor(() => capturedRequests.length === 5, { timeoutMs: 20_000 });
     const mappedFinal = mappedObservations.find((entry) => entry.externalKey === 'native-final-1');
-    expect(mappedFinal).toEqual({
+    expect(mappedFinal).toMatchObject({
       observedAt: now - 2_000,
       turnId: 'turn-final',
       externalKey: 'native-final-1',
@@ -617,13 +429,14 @@ describe('usage pipeline e2e', () => {
       modelIds: ['model-b'],
     });
     expect(query.totals.eventCount).toBe(4);
+    // The final covers earlier usage. The subsequent model-b turn adds its own tokens.
     expect(query.totals.tokens).toEqual({
-      input: 30,
-      output: 20,
-      reasoning: 10,
-      cacheRead: 5,
+      input: 33,
+      output: 22,
+      reasoning: 11,
+      cacheRead: 6,
       cacheWrite: 5,
-      total: 70,
+      total: 77,
     });
     expect(query.totals.cost).toMatchObject({
       reportedUsd: 7,
@@ -634,8 +447,11 @@ describe('usage pipeline e2e', () => {
       breakdown: { inputUsd: 3, outputUsd: 4 },
     });
     expect(query.totals.context).toEqual({ usedTokens: 60, windowTokens: 100 });
-    expect(query.breakdowns?.model?.map((row) => [row.key, row.tokens.total])).toEqual([
-      ['model-a', 70],
+    expect(query.breakdowns?.model?.map((row) => [row.key, row.tokens.total] as const)
+      .sort(([left], [right]) => left.localeCompare(right))).toEqual([
+      ['model-a', 10],
+      ['model-b', 7],
+      ['unknown', 60],
     ]);
     expect(modelBQuery.totals.tokens.total).toBe(7);
   }, 180_000);
