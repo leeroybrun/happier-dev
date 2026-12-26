@@ -2856,6 +2856,257 @@ describe('realtime_openai source-composed WebRTC gate', () => {
   );
 
   describe(CONNECTED_ACCOUNT_CREDENTIAL_SUITE, () => {
+    const codexService = { pluginId: 'happier.agent.codex', localId: 'openai-codex' };
+    const clientAuthUrl = 'https://api.openai.com/v1/realtime/client_secrets';
+    const callsUrl = 'https://api.openai.com/v1/realtime/calls';
+
+    async function installCodexAccountExecutable() {
+      const { PLUGIN_MANIFEST } = await import('../../../../../packages/plugins/codex/src/manifest');
+      const { activate } = await import('../../../../../packages/plugins/codex/src/connectedAccounts/account');
+      const { projectBundledPluginUiDeclaration } = await import('../../../../cli/scripts/build-owned/bundledPlugins/uiDeclarations.mjs');
+      const { installBundledPluginUiDeclarationsForTest } = await import('@/dev/testkit/mocks/bundledPluginUiAssets');
+      const { createPortableAccountExecutableArtifact, installPortableAccountPluginForTest } =
+        await import('@/dev/testkit/harness/portableAccountPlugin');
+      const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
+      const { ensureBundledPluginUiDeclarationsLoaded, readPluginAccountAvailability, replacePluginAccountAvailabilityProjection } =
+        await import('@/sync/domains/plugins/availability/projection');
+      const target = PLUGIN_MANIFEST.contributes.connectedAccountDescriptors?.[0]?.authentication.account;
+      const accountLifetime = captureActiveServerAccountScopeLifetime();
+      if (!target || !accountLifetime) throw new Error('Expected the bundled Account executable and an active Account');
+      const manifest = await projectBundledPluginUiDeclaration({
+        packageName: '@happier-dev/plugins-codex', packageVersion: PLUGIN_MANIFEST.version, manifest: PLUGIN_MANIFEST,
+        artifactGraphs: [createPortableAccountExecutableArtifact(target)],
+      });
+      installBundledPluginUiDeclarationsForTest([manifest]);
+      await ensureBundledPluginUiDeclarationsLoaded();
+      const { scope } = accountLifetime;
+      replacePluginAccountAvailabilityProjection({ scope,
+        snapshot: { availabilityCursor: 1, intentReads: [], materializations: [], snapshots: [] } });
+      const reader = readPluginAccountAvailability(scope);
+      const available = await reader.ensureCurrentAccountExecution(PLUGIN_MANIFEST.id);
+      const projection = reader.readAccountUiProjection();
+      if (available.kind !== 'available' || !projection) throw new Error('Expected admitted Account projection');
+      return installPortableAccountPluginForTest({ manifest: PLUGIN_MANIFEST, activate, accountLifetime, projection,
+        origin: { ...scope, custodyId: available.custodyId, sourceCustody: available.sourceCustody } });
+    }
+
+    async function prepareAppOwnedAccount(machineOnline: boolean) {
+      await environment.installConnectedAccountSettings();
+      await environment.selectConnectedAccount('account-a');
+      if (!machineOnline) storage.getState().applyMachines([], true, { sourceServerId: getActiveServerSnapshot().serverId });
+      const { resolveVoiceExecutionMachineId } = await import('@/voice/settings/executionMachine');
+      expect(resolveVoiceExecutionMachineId()).toBe(machineOnline ? environment.credentialMachineId : null);
+      const service = codexService;
+      const ref = { service, accountId: 'account-a' };
+      const credential = { ref, authenticationModeId: 'device', revisionSemantics: 'revisioned',
+        credentialRevision: 'csr_0123456789ABCDEFGHJKMNPQRS', configurationRevision: null };
+      voiceRequest.mockImplementation(path => {
+        if (path === '/v1/machines' && !machineOnline) return Response.json([]);
+        if (path === '/v4/connect/qualified/accounts') return Response.json({ service, accounts: [{ ...credential,
+          status: 'connected', configurationReady: true, scopes: [] }] });
+        if (path === '/v4/connect/qualified/credential') return Response.json({ ...credential,
+          content: { t: 'plain', v: { v: 1, values: { accessToken: 'sk_source_composed' } } }, metadata: { scopes: [] } });
+        if (path === '/v4/connect/qualified/configuration') return Response.json({ error: 'connect_configuration_not_found' }, { status: 404 });
+      });
+      return installCodexAccountExecutable();
+    }
+
+    it.each([false, true])('starts and receives a spoken sentence with an App-held Connected Account (Machine online: %s)', async (machineOnline) => {
+      const accountExecutable = await prepareAppOwnedAccount(machineOnline);
+      const browser = installVoiceWebRtcBrowserBoundary();
+      const composed = await environment.createRuntime(browser, { useProductionAccountOperations: true });
+      try {
+        const starting = composed.adapter.start({ sessionId: '', requestedTargetSessionAddress: null, initialContext: '' });
+        const outcome = await Promise.race([
+          starting.then(() => 'settled', (error: unknown) => error),
+          browser.peerCreated().then(peer => peer.dataChannelCreated).then(() => 'peer-ready'),
+        ]);
+        expect(outcome).toBe('peer-ready');
+        browser.peer.channel.open();
+        await starting;
+        expect(composed.adapter.getSnapshot()).toMatchObject({ status: 'connected' });
+        expect(browser.peer.addTrack).toHaveBeenCalledWith(browser.micTrack, browser.micStream);
+        const audio = { srcObject: null as MediaStream | null, play: vi.fn(async () => {}), pause: vi.fn(), remove: vi.fn() };
+        vi.stubGlobal('document', Object.assign(new EventTarget(), {
+          visibilityState: 'visible',
+          createElement: vi.fn(() => audio),
+        }));
+        const remoteAudio = browser.allocateCapture();
+        browser.peer.remoteTrack(remoteAudio.track, [remoteAudio.stream]);
+        expect(audio.srcObject).toBe(remoteAudio.stream);
+        expect(audio.play).toHaveBeenCalledOnce();
+        browser.peer.channel.message(JSON.stringify({ type: 'response.created', event_id: 'connected-reply-start',
+          response: { id: 'connected-reply', status: 'in_progress' } }));
+        browser.peer.channel.message(JSON.stringify({ type: 'response.output_audio_transcript.done', event_id: 'connected-reply-final',
+          item_id: 'connected-reply-item', response_id: 'connected-reply', transcript: 'Speech works without a Machine.' }));
+        await waitForTestEvent(storage.subscribe, () => expect(readCanonicalVoiceTranscriptSnapshot(composed.historySessionId))
+          .toContainEqual(expect.objectContaining({ role: 'assistant', text: 'Speech works without a Machine.' })));
+        expect(environment.providerFetch.mock.calls.map(([url]) => String(url))).toEqual([clientAuthUrl, callsUrl]);
+        expect(voiceRequest.mock.calls.filter(([path]) => path === '/v4/connect/qualified/credential')).toHaveLength(1);
+      } finally {
+        await composed.runtime.dispose();
+        composed.hostLease.revoke();
+        browser.restore();
+        await accountExecutable.dispose();
+      }
+    });
+
+    it('sends a Machine-only OpenAI API-key Connected Account to the Machine', async () => {
+      const { OPENAI_CONNECTED_ACCOUNT_SERVICE } = await import('../../../../../packages/plugins/openai/src/auth/service');
+      const selection = { kind: 'account', account: { service: OPENAI_CONNECTED_ACCOUNT_SERVICE, accountId: 'machine-key' } } as const;
+      await environment.installConnectedAccountSettings();
+      await environment.selectConnectedAccount(selection);
+      const request = vi.fn<OpenAiMintTransport>(async () => ({
+        status: 200, finalUrl: clientAuthUrl, headers: {},
+        body: new TextEncoder().encode(JSON.stringify(environment.createClientAuthProviderResponse(
+          'ek_source_composed', Math.floor(Date.now() / 1000) + 60,
+        ))),
+      }));
+      const browser = installVoiceWebRtcBrowserBoundary();
+      const composed = await environment.createRuntime(browser, {
+        useProductionAccountOperations: true, respondToDaemonAccountOperation: request,
+      });
+      try {
+        const starting = composed.adapter.start({ sessionId: '', requestedTargetSessionAddress: null, initialContext: '' });
+        const outcome = await Promise.race([
+          starting.then(() => 'settled', (error: unknown) => error),
+          browser.peerCreated().then(peer => peer.dataChannelCreated).then(() => 'peer-ready'),
+        ]);
+        expect(outcome).toBe('peer-ready');
+        browser.peer.channel.open();
+        await starting;
+        expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedSelection: selection }));
+        expect(environment.providerFetch.mock.calls.map(([url]) => String(url))).toEqual([callsUrl]);
+        expect(voiceRequest.mock.calls.some(([path]) => path === '/v4/connect/qualified/credential')).toBe(false);
+      } finally {
+        await composed.runtime.dispose();
+        composed.hostLease.revoke();
+        browser.restore();
+      }
+    });
+
+    it('starts through the Machine when the active Connected Account pool member needs to sign in again', async () => {
+      const selection = { kind: 'group', service: codexService, groupId: 'own-pool' } as const;
+      const accountIds = ['signed-out', 'healthy'];
+      await environment.installConnectedAccountSettings();
+      await environment.selectConnectedAccount(selection);
+      voiceRequest.mockImplementation(path => {
+        if (path === '/v4/connect/qualified/group') return Response.json({ group: {
+          v: 1, ref: { service: codexService, groupId: selection.groupId }, displayName: null,
+          incarnation: 'own-pool:1', generation: 1, runtimeStateRevision: 1, policy: {},
+          activeConnectedAccountId: 'signed-out', state: {}, createdAt: 0, updatedAt: 0,
+          members: accountIds.map((connectedAccountId, priority) => ({
+            v: 1, connectedAccountId, enabled: true, priority, state: {}, createdAt: 0, updatedAt: 0,
+          })),
+        } });
+        if (path === '/v4/connect/qualified/accounts') return Response.json({ service: codexService,
+          accounts: accountIds.map(accountId => ({
+            ref: { service: codexService, accountId }, authenticationModeId: 'device', revisionSemantics: 'revisioned',
+            credentialRevision: 'csr_0123456789ABCDEFGHJKMNPQRS', configurationRevision: null,
+            status: accountId === 'signed-out' ? 'needs_reauth' : 'connected', configurationReady: true, scopes: [],
+          })),
+        });
+      });
+      const accountExecutable = await installCodexAccountExecutable();
+      const request = vi.fn<OpenAiMintTransport>(async () => ({
+        status: 200, finalUrl: clientAuthUrl, headers: {},
+        body: new TextEncoder().encode(JSON.stringify(environment.createClientAuthProviderResponse(
+          'ek_source_composed', Math.floor(Date.now() / 1000) + 60,
+        ))),
+      }));
+      const browser = installVoiceWebRtcBrowserBoundary();
+      const composed = await environment.createRuntime(browser, {
+        useProductionAccountOperations: true, respondToDaemonAccountOperation: request,
+      });
+      try {
+        const starting = composed.adapter.start({ sessionId: '', requestedTargetSessionAddress: null, initialContext: '' });
+        const outcome = await Promise.race([
+          starting.then(() => composed.adapter.getSnapshot(), (error: unknown) => error),
+          browser.peerCreated().then(peer => peer.dataChannelCreated).then(() => 'peer-ready'),
+        ]);
+        expect(outcome).toBe('peer-ready');
+        browser.peer.channel.open();
+        await starting;
+        expect(composed.adapter.getSnapshot()).toMatchObject({ status: 'connected' });
+        expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedSelection: selection }));
+      } finally {
+        await composed.runtime.dispose();
+        composed.hostLease.revoke();
+        browser.restore();
+        await accountExecutable.dispose();
+      }
+    });
+
+    it('keeps the Machine permission refusal for a borrowed Team credential in the speaker’s pool', async () => {
+      const selection = { kind: 'group', service: codexService, groupId: 'borrowed-pool' } as const;
+      await environment.installConnectedAccountSettings();
+      await environment.selectConnectedAccount(selection);
+      voiceRequest.mockImplementation(path => {
+        if (path === '/v4/connect/qualified/group') return Response.json({ group: {
+          v: 1, ref: { service: codexService, groupId: selection.groupId }, displayName: null,
+          incarnation: 'borrowed-pool:1', generation: 1, runtimeStateRevision: 1, policy: {},
+          activeConnectedAccountId: null, activeTeamCredentialMemberKey: 'borrowed', state: {}, createdAt: 0, updatedAt: 0,
+          members: [{ v: 1, teamCredential: { teamId: 'another-team', resourceId: 'shared-by-another-person' },
+            memberKey: 'borrowed', enabled: true, priority: 1, state: {}, createdAt: 0, updatedAt: 0 }],
+        } });
+      });
+      const accountExecutable = await installCodexAccountExecutable();
+      const request = vi.fn<OpenAiMintTransport>(async () => ({
+        status: 403, finalUrl: clientAuthUrl, headers: {}, body: new Uint8Array(),
+      }));
+      const browser = installVoiceWebRtcBrowserBoundary();
+      const composed = await environment.createRuntime(browser, {
+        useProductionAccountOperations: true, respondToDaemonAccountOperation: request,
+      });
+      try {
+        await composed.adapter.start({ sessionId: '', requestedTargetSessionAddress: null, initialContext: '' });
+        expect(composed.adapter.getSnapshot()).toMatchObject({
+          status: 'error', errorCode: 'provider_auth_invalid', errorMessage: 'plugin_voice_credential_access_unavailable',
+        });
+        expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedSelection: selection }));
+        expect(voiceRequest.mock.calls.some(([path]) => path === '/v4/connect/qualified/credential')).toBe(false);
+        expect(environment.providerFetch).not.toHaveBeenCalled();
+      } finally {
+        await composed.runtime.dispose();
+        composed.hostLease.revoke();
+        browser.restore();
+        await accountExecutable.dispose();
+      }
+    });
+
+    it.each([
+      ['provider refusal', () => Response.json({}, { status: 401 })],
+      ['echoed long-lived token', () => Response.json(
+        createOpenAiClientAuthProviderResponse('sk_source_composed', Math.floor(Date.now() / 1000) + 60),
+      )],
+    ] as const)('stops for %s on the App path without retrying on the Machine', async (scenario, response) => {
+      const accountExecutable = await prepareAppOwnedAccount(true);
+      const request = vi.fn<OpenAiMintTransport>(async () => { throw new Error('Unexpected Machine fallback'); });
+      const browser = installVoiceWebRtcBrowserBoundary();
+      const composed = await environment.createRuntime(browser, {
+        useProductionAccountOperations: true, respondToDaemonAccountOperation: request,
+      });
+      environment.providerFetch.mockResolvedValueOnce(response());
+      try {
+        const starting = composed.adapter.start({ sessionId: '', requestedTargetSessionAddress: null, initialContext: '' });
+        if (scenario === 'provider refusal') {
+          await starting;
+          expect(composed.adapter.getSnapshot()).toMatchObject({
+            status: 'error', errorCode: 'provider_auth_invalid', errorMessage: 'credential_unavailable',
+          });
+        } else {
+          await expect(starting).rejects.toMatchObject({ code: 'provider_response_invalid' });
+        }
+        expect(environment.providerFetch.mock.calls.map(([url]) => String(url))).toEqual([clientAuthUrl]);
+        expect(request).not.toHaveBeenCalled();
+      } finally {
+        await composed.runtime.dispose();
+        composed.hostLease.revoke();
+        browser.restore();
+        await accountExecutable.dispose();
+      }
+    });
+
     it.each([
       ['switches', 'account-b' as string | null],
       ['deletes', null],

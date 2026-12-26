@@ -1,4 +1,3 @@
-import { matchesQualifiedConnectedAccountDescriptorV1 } from '@happier-dev/protocol/connect/connectedAccountUiProjectionV1';
 import { createConnectedAccountPurposePort, projectConnectedAccountHostAccessScopes,
     readConnectedAccountListLimit, readDeclaredConnectedAccountActionSelection,
     type ConnectedAccountInvocationPurposeBinding } from '@happier-dev/cli-common/connectedAccounts';
@@ -8,16 +7,12 @@ import type { ConnectedAccountsService, ConnectedAccountBindingSummary, Connecte
 import { ConnectedAccountMaterializationRequestSchema } from '@happier-dev/protocol/connect/connected-account-purposes';
 import { QualifiedConnectedAccountRefSchema, sameQualifiedConnectedAccountRef } from '@happier-dev/protocol/connect/qualified-connected-account-persistence';
 import { resolvePluginContributionHostAccessRequestsV2 } from '@happier-dev/protocol/plugins/manifest/v2';
-import { resolvePluginUiAccountConnectedAccountRegistration } from '@/components/plugins/reactNative/clientExecutableContributions';
-import { resolvePluginUiClientExecutablePlatform } from '@/sync/domains/plugins/ui/projection';
 import { readPluginAccountAvailability } from '@/sync/domains/plugins/availability/projection';
 import type { ActiveServerAccountScopeLifetime } from '@/sync/domains/scope/activeServerAccountScope';
-import { readUiAccountConnectedServiceDeclarations } from '@/sync/domains/connectedServices/accountDeclarations';
 import { readConnectedAccountCatalogForMutationInContext } from '@/sync/api/account/apiConnectedAccountCatalog';
-import { getQualifiedConnectedAccountGroupV4 } from '@/sync/api/account/apiQualifiedConnectedAccountsV4';
 import { captureLazyActionAccountContext } from '@/sync/ops/actions/actionAccountContext';
 import { mergeAbortSignals } from '@/utils/runtime/abortSignals';
-import { createUiConnectedAccountAuthenticationRuntime } from './connectedAccountAuthenticationRuntime';
+import { resolveUiConnectedAccountAppRuntime } from './connectedAccountAppRuntime';
 import { createUiConnectedAccountMetadataSource } from './connectedAccountFormOptions';
 import type { UiConnectedAccountActionServicesInput } from './connectedAccountActionServices';
 
@@ -66,22 +61,10 @@ export function createUiConnectedAccountActionServicesImpl(
             if (!purposeBindings) return unavailable();
             const accountContext = account;
             const acquireRuntime = async (account: ConnectedAccountRef, signal: AbortSignal) => {
-                const projection = availability.readAccountUiProjection();
-                const descriptor = Object.values(projection?.connectedAccountDescriptorsById ?? {}).find(candidate =>
-                    matchesQualifiedConnectedAccountDescriptorV1(candidate, account.service));
-                const declaration = readUiAccountConnectedServiceDeclarations(input.accountLifetime)
-                    .find(candidate => candidate.service.pluginId === account.service.pluginId
-                    && candidate.service.localId === account.service.localId);
-                if (!descriptor || !declaration) return unavailable();
-                const selected = await resolvePluginUiAccountConnectedAccountRegistration({ descriptor,
-                    platform: resolvePluginUiClientExecutablePlatform(), signal });
-                const holder = selected?.registration.connectedAccountAuthentication;
-                if (!selected || !holder) return unavailable();
-                return holder.acquire(() => createUiConnectedAccountAuthenticationRuntime({ selected, declaration }));
+                const runtime = await resolveUiConnectedAccountAppRuntime(input.accountLifetime, account.service, signal);
+                return runtime ? runtime.acquire() : unavailable();
             };
             const port = createConnectedAccountPurposePort({ ...createUiConnectedAccountMetadataSource(accountContext),
-                readGroup: async (ref, signal) => (await getQualifiedConnectedAccountGroupV4(accountContext.credentials,
-                    { group: ref, request: accountContext.request, signal, retry: 'none' })).group,
                 async resolveConnectedAccountEndpoints(request) {
                     return (await acquireRuntime(request.account, request.signal)).readConfiguredEndpoints(request);
                 },

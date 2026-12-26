@@ -512,9 +512,9 @@ This is the easiest way to keep your ElevenLabs agent aligned with Happier’s c
 
 This mode is development-only on web, iOS, and Android and is not yet available in released Happier builds.
 
-- **Saved Voice API key**: stored in Happier account secrets and materialized only while minting short-lived Realtime client authentication. This is the standalone option and does not require a daemon.
+- **Saved Voice API key**: stored in Happier account secrets and materialized only while minting short-lived Realtime client authentication. You can use it without a Machine.
 - **OpenAI Connected Service**: uses the exact selected OpenAI profile or account group through the selected machine and its connected daemon.
-- **OpenAI Codex OAuth (experimental)**: uses the exact selected Codex OAuth profile or account group through the selected machine and its connected daemon.
+- **OpenAI Codex OAuth (experimental)**: the App can use your selected profile when its sign-in is available in the App, including when every Machine is offline, until the sign-in needs renewal by a Machine. For an account group, this applies to your own active profile. A group using a shared Team credential still goes through the selected Machine and its daemon.
 
 Happier does not fall back from one source, key, account, or provider to another. If the selected source is unavailable, the conversation fails with a setup or authentication error so you can fix that source explicitly.
 

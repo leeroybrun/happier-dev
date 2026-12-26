@@ -1285,6 +1285,7 @@ export function createExternalVoiceProviderActivationScope(input: Readonly<{
                   recipientContract,
                   signal,
                   isCurrent,
+                  allowAppConnectedAccountMaterialization: hostBinding?.descriptor === 'bundled',
                   executeConnectedAccountOperation:
                     createVoiceClientAccountOperationExecutor({
                       contribution: {

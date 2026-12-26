@@ -4,7 +4,7 @@ import type { ConnectedAccountRef } from '@happier-dev/plugin-sdk/connected-acco
 import type { ActionExecutorContext } from '@happier-dev/protocol/actions/executor/types';
 import { readUiAccountConnectedServiceDeclarations } from '@/sync/domains/connectedServices/accountDeclarations';
 import { readPluginAccountAvailability } from '@/sync/domains/plugins/availability/projection';
-import { listQualifiedConnectedAccountsV4 } from '@/sync/api/account/apiQualifiedConnectedAccountsV4';
+import { getQualifiedConnectedAccountGroupV4, listQualifiedConnectedAccountsV4 } from '@/sync/api/account/apiQualifiedConnectedAccountsV4';
 import type { LazyActionAccountContext } from '@/sync/ops/actions/actionAccountContext';
 import type { ActiveServerAccountScopeLifetime } from '@/sync/domains/scope/activeServerAccountScope';
 import { createPrivateLabelClientForActionAccountContext } from '@/sync/ops/privateLabels/privateLabelClient';
@@ -14,7 +14,7 @@ import { readEntitledTeamCredentialCatalog } from '@/sync/ops/teams/teamCredenti
 /** The metadata adapter shared by selected forms and Account Action purposes. */
 export function createUiConnectedAccountMetadataSource(account: LazyActionAccountContext,
     actionContext?: Pick<ActionExecutorContext, 'surface' | 'authority' | 'actionCaller'>):
-    Pick<ConnectedAccountPurposeTargetSource, 'available' | 'resolveService' | 'listAccounts' | 'listTeamResources'> {
+    Pick<ConnectedAccountPurposeTargetSource, 'available' | 'resolveService' | 'listAccounts' | 'listTeamResources' | 'readGroup'> {
     return {
         available: true,
         async resolveService(service, signal) {
@@ -33,6 +33,10 @@ export function createUiConnectedAccountMetadataSource(account: LazyActionAccoun
         async listAccounts(service, signal) {
             return (await listQualifiedConnectedAccountsV4(account.credentials, { service, request: account.request,
                 signal, retry: 'none' })).accounts;
+        },
+        async readGroup(group, signal) {
+            return (await getQualifiedConnectedAccountGroupV4(account.credentials,
+                { group, request: account.request, signal, retry: 'none' })).group;
         },
         async listTeamResources(signal) {
             const resources = await readEntitledTeamCredentialCatalog({

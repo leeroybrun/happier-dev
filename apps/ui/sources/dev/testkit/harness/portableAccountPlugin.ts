@@ -355,7 +355,7 @@ async function preparePortableAccountPluginForTest(input: PortableAccountPluginF
     return { projection, activations, async dispose() { await composition.invalidatePlugin(input.manifest.id); } };
 }
 
-function createPortableAccountExecutableArtifact(account: Readonly<{ artifactId: string; exportName: string }>) {
+export function createPortableAccountExecutableArtifact(account: Readonly<{ artifactId: string; exportName: string }>) {
     const bundlePath = `react-native/${account.artifactId}/entry.cjs.bundle`;
     return PluginUiArtifactsManifestEntryV2Schema.parse({ artifactId: account.artifactId,
         tier: 'reactNative', entry: bundlePath,

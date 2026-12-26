@@ -3,7 +3,7 @@ import { materializeRecipientOperationRequestV1FromOperation } from '@happier-de
 import type { RecipientOperationV1, VoiceCredentialAccessPhase, VoiceCredentialBindingIdentityV1, VoiceCredentialOperationAuthorization, VoiceCredentialOperationSelectedSource, VoiceProviderContribution } from '@happier-dev/protocol';
 import { isPluginError, PluginError } from '@happier-dev/plugin-sdk';
 import { CredentialRequestRedirectError } from '@happier-dev/cli-common/homeTarget';
-import { acceptsRecipientOperationResponseContentType, hasExactPluginHttpCredentialScope, projectRecipientOperationResponseBody } from '@happier-dev/cli-common/plugins/http';
+import { acceptsRecipientOperationResponseContentType, hasExactPluginHttpCredentialScope, projectRecipientOperationCredentialHeaders, projectRecipientOperationResponseBody } from '@happier-dev/cli-common/plugins/http';
 import type {
     PluginContributionRef } from '@happier-dev/plugin-sdk';
 import type {
@@ -498,25 +498,9 @@ async function executeVoiceAccountOperation(input: Readonly<{
             signal: input.signal,
         });
         assertCurrent(input.authority);
-        if (materialization.kind !== 'httpHeaders') throw unauthorized();
-        const allowed = new Set(projection.allowedHeaderNames.map((name) => name.toLowerCase()));
-        const required = new Set(projection.requiredHeaderNames.map((name) => name.toLowerCase()));
-        const normalized = new Map<string, string>();
-        for (const [rawName, value] of Object.entries(materialization.headers)) {
-            const name = rawName.trim().toLowerCase();
-            if (
-                !/^[a-z0-9!#$%&'*+.^_`|~-]+$/u.test(name)
-                || typeof value !== 'string'
-                || value.length === 0
-                || /[\r\n]/u.test(value)
-                || normalized.has(name)
-                || !allowed.has(name)
-            ) throw unauthorized();
-            normalized.set(name, value);
-        }
-        if ([...required].some((name) => !normalized.has(name))) throw credentialUnavailable();
-        const headers = Object.freeze(Object.fromEntries(normalized));
-        return await executeWithCredentialHeaders(headers, Object.freeze([...normalized.values()]));
+        const projected = projectRecipientOperationCredentialHeaders(projection, materialization);
+        if (projected.kind !== 'ready') throw projected.kind === 'missing' ? credentialUnavailable() : unauthorized();
+        return await executeWithCredentialHeaders(projected.headers, Object.freeze(Object.values(projected.headers)));
     } catch (error) {
         if (isPluginError(error) && (
             error.code === 'plugin_fetch_voice_account_operation_unauthorized'

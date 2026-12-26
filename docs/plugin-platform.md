@@ -1909,6 +1909,12 @@ ports. The host runtime adapter uses
 currentness and callback policy before invoking the provider's
 `runtime.materialize`. A decrypting credential reader is not a materializer.
 
+OpenAI Realtime Voice uses this Account runtime to mint restricted client
+authentication when the selected Connected Account has an App materializer.
+The Voice operation owner admits the declared recipient request and exposes
+only the projected response. A service that materializes on a Machine or a
+pool with an active borrowed Team credential uses the existing daemon operation.
+
 During a Cloud Session launch, the daemon carries the exact admitted Account
 reference for Agent purposes that declare only HTTP-header materialization. The
 runtime supplies that reference to the existing purpose-bound credential

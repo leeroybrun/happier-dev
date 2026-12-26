@@ -10,6 +10,7 @@ import type { installVoiceWebRtcBrowserBoundary } from './voiceWebRtcHarness';
 import type { VoiceCurrentUiToolPort } from '@/voice/tools/currentUiContextToolPort';
 import type { AccountProfile } from '@happier-dev/protocol/account/profile';
 import type { ConnectedPurposeCatalogV1 } from '@happier-dev/protocol/connect/connectedAccountConfigurationRowsV1';
+import type { QualifiedConnectedAccountPurposeBindingTargetV1 } from '@happier-dev/protocol/connect/connectedAccountPurposeBindings';
 import type { Settings } from '@/sync/domains/settings/settings';
 import type { BundledConversationRuntimeEntry } from '@/voice/registry/bundledConversationRuntimeEntries';
 import type { VoiceAdapterController } from '@/voice/session/types';
@@ -23,6 +24,7 @@ type OpenAiRuntimeOptions = Readonly<{
   readPlaybackCursorMs?(): number | null;
   initialConversationSessionId?: string;
   currentUiContext?: VoiceCurrentUiToolPort;
+  useProductionAccountOperations?: boolean;
 }>;
 
 type OpenAiVoiceRuntime = Readonly<{
@@ -60,7 +62,7 @@ export type OpenAiVoiceRuntimeEnvironment = {
   historySessionPost(init: RequestInit): Promise<Response>;
   publishAccountSettings(settings: Settings): Promise<void>;
   configureVoice(input: unknown): Promise<void>;
-  selectConnectedAccount(accountId: string | null): Promise<void>;
+  selectConnectedAccount(selection: string | QualifiedConnectedAccountPurposeBindingTargetV1 | null): Promise<void>;
   installSavedSecretSettings(): Promise<ConnectedPurposeCatalogV1>;
   replaceSavedSecretMaterial(value: string | null): Promise<void>;
   installConnectedAccountSettings(): Promise<void>;
@@ -424,7 +426,7 @@ export async function createOpenAiVoiceRuntimeEnvironment(options: Readonly<{
             createInvocationHostedConversation: (signal: AbortSignal, isCurrent: () => boolean) =>
               createBundledHostedConversationService({ signal, isCurrent }),
           } : {}),
-          ...(recipientContract ? { createInvocationAccountOperations: (
+          ...(recipientContract && !options?.useProductionAccountOperations ? { createInvocationAccountOperations: (
             signal: AbortSignal,
             _conversationSessionId: string | null,
             isCurrent: () => boolean,
@@ -491,12 +493,15 @@ export async function createOpenAiVoiceRuntimeEnvironment(options: Readonly<{
     });
   }
 
-  const selectConnectedAccount = async (accountId: string | null): Promise<void> => {
+  const selectConnectedAccount: OpenAiVoiceRuntimeEnvironment['selectConnectedAccount'] = async selection => {
+    const target = typeof selection === 'string' ? {
+      kind: 'account' as const,
+      account: { service: { pluginId: 'happier.agent.codex', localId: 'openai-codex' }, accountId: selection },
+    } : selection;
     const selected = applyAccountVoiceCredentialSourceSelection({
       settings: storage.getState().settings, connectedPurposes: purposes.value, currentDeclaration: openAiEntry().declaration,
       mutation: { contribution: { pluginId: 'happier.voice.openai', localId: 'realtime-openai' }, credentialSlotId: 'api_key',
-        expectedSettingsVersion: 1, selection: accountId ? { kind: 'connectedAccount', target: { kind: 'account',
-          account: { service: { pluginId: 'happier.agent.codex', localId: 'openai-codex' }, accountId } } } : { kind: 'none' } },
+        expectedSettingsVersion: 1, selection: target ? { kind: 'connectedAccount', target } : { kind: 'none' } },
     });
     await publishAccountSettings(selected.settings);
     purposes.replace(selected.connectedPurposes);
