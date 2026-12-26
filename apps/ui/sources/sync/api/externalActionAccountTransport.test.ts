@@ -1245,7 +1245,8 @@ describe('captured Account Action response decoding', () => {
             if (ownAccount) expect(opened.invocation).toMatchObject({ requesterPolicy: { actionChoices: { settingsVersion: 7, settings: { actions: {
                 'session.archive': { disabledSurfaces: ['agent'] }, 'session.message.send': { approvalRequiredSurfaces: ['agent'] } } } } } });
             // With Full access the server starts there. Otherwise names only: the Session says that they weren't started there.
-            expect(opened.startValues?.mcp).toEqual(composer ? { servers: [fullAccess ? { ...toolServer, entry: toolServerEntry } : toolServer] } : undefined);
+            // A list this device couldn't read is named as unread.
+            expect(opened.startValues?.mcp).toEqual(composer ? { servers: [fullAccess ? { ...toolServer, entry: toolServerEntry } : toolServer] } : { servers: [], unreadable: true });
             // Full access on both sides brings the sign-in made for that Machine in the same box; any other start says nothing of it.
             expect(opened.restrictedSessionBirth.credentials).toEqual(teamPick || fullAccess || caller === 'own connected account'
                 ? { token: createOtherComputerSignInTokenForTests(binding.accountId, machineId), accountXWingPublicKey: expect.any(String) } : undefined);
