@@ -44,6 +44,7 @@ import { xaiPortableConnectedAccountRuntime, XAI_CREDENTIAL_KEY } from '../../..
 import { GROK_XAI_ISSUER } from '../../../../../../packages/plugins/grok/src/connectedAccounts/service';
 import { GROK_CONNECTED_ACCOUNT_MODE_ENV, GROK_OAUTH2_ISSUER_ENV } from '../../../../../../packages/plugins/grok/src/agent/connectedAccount';
 import { createKimiNativeConnectedAccountRuntime } from '../../../../../../packages/plugins/kimi/src/connectedAccounts/nativeRuntime';
+import { KIMI_ACCESS_TOKEN_EXPIRY_ENV } from '../../../../../../packages/plugins/kimi/src/connectedAccounts/service';
 import { materializeConnectedServicesForSpawn } from './materializeConnectedServicesForSpawn';
 
 type Quota = Awaited<ReturnType<NonNullable<ConnectedAccountRuntime['quota']>>>;
@@ -534,6 +535,7 @@ describe('materializeConnectedServicesForSpawn invocation-local established_cred
             },
         };
 
+        const expiresAtMs = '2000000000000';
         const established = createEstablishedOwnerFixture({
             service,
             descriptor,
@@ -546,6 +548,7 @@ describe('materializeConnectedServicesForSpawn invocation-local established_cred
                 values: {
                     accessToken: 'kimi-access-v1',
                     refreshToken: 'kimi-refresh-v1',
+                    expiresAtMs,
                     credentialKind: 'oauth',
                     apiBase: 'https://api.kimi.ai/coding/v1',
                     deviceId: 'kimi-device-1',
@@ -561,7 +564,7 @@ describe('materializeConnectedServicesForSpawn invocation-local established_cred
         });
         cleanupFns.push(() => lease.dispose());
 
-        // 1. Non-durable probe (no native_home_queue): 2 projections -> 1 read (HEAD: 2).
+        // The token, expiry and native config share one read during a non-durable probe.
         const probeMaterialized = await materializeConnectedServicesForSpawn({
             agentId: 'kimi',
             materializationKey: `${sessionId}-probe`,
@@ -590,10 +593,11 @@ describe('materializeConnectedServicesForSpawn invocation-local established_cred
         expect(probeMaterialized).toBeTruthy();
         if (probeMaterialized?.cleanupOnExit) cleanupFns.push(() => probeMaterialized.cleanupOnExit!());
         expect(probeMaterialized!.env.HAPPIER_KIMI_ACCESS_TOKEN).toBe('kimi-access-v1');
+        expect(probeMaterialized!.env[KIMI_ACCESS_TOKEN_EXPIRY_ENV]).toBe(expiresAtMs);
         const probeConfig = parse(await readFile(join(probeMaterialized!.targetMaterializedRoot!, 'config.toml'), 'utf8')) as Record<string, unknown>;
         expect(JSON.stringify(probeConfig)).toContain('kimi-k2-selected');
         expect(established.metrics()).toEqual({
-            materializationInvocations: 2,
+            materializationInvocations: 3,
             establishedReads: 1,
             establishedReadAccountIds: ['kimi-account-1'],
             exportProjectionWrites: 0,
@@ -628,8 +632,9 @@ describe('materializeConnectedServicesForSpawn invocation-local established_cred
         expect(durableMaterialized).toBeTruthy();
         if (durableMaterialized?.cleanupOnExit) cleanupFns.push(() => durableMaterialized.cleanupOnExit!());
         expect(durableMaterialized!.env.HAPPIER_KIMI_ACCESS_TOKEN).toBe('kimi-access-v1');
+        expect(durableMaterialized!.env[KIMI_ACCESS_TOKEN_EXPIRY_ENV]).toBe(expiresAtMs);
         expect(established.metrics()).toEqual({
-            materializationInvocations: 2,
+            materializationInvocations: 3,
             establishedReads: 2,
             establishedReadAccountIds: ['kimi-account-1', 'kimi-account-1'],
             exportProjectionWrites: 0,
