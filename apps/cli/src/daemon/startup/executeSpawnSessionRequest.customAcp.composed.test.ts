@@ -5917,7 +5917,7 @@ describe('Custom ACP fresh daemon launch composition', () => {
 
   it.each([{ teamModel: 'brokered' }, { teamModel: 'direct', restricted: true }, { teamModel: 'brokered', restricted: true }] as const)("starts no Agent on a Team model its member's Home has not recorded for the Session (%o)", async start => {
     const { result, launched } = await launchWithPickedAccount({ grant: 'served', recorded: false, ...start });
-    expect(result, JSON.stringify(result)).toMatchObject({ type: 'error', errorDetail: { code: 'credential_scope_denied' } });
+    expect(result, JSON.stringify(result)).toMatchObject({ type: 'error', errorDetail: { code: 'team_credential_provider_binding_unavailable' } });
     expect(launched).toBeUndefined();
   });
 
