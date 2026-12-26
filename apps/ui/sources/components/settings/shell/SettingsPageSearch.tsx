@@ -48,9 +48,9 @@ export const SettingsPageSearch = React.memo(function SettingsPageSearch(props: 
         <PaneHeaderScrollScope>
         <View style={styles.page}>
             <View style={styles.searchBand}>
-                <PhonePageBackLine control={null} page />
+                <PhonePageBackLine control={phoneBack} page />
                 {phone ? <PhoneMainScreenLine /> : null}
-                <NavigationBackChromeProvider control={phone ? phoneBack : inheritedBack}>
+                <NavigationBackChromeProvider control={phone ? null : inheritedBack}>
                     <SettingsPageHeader
                         testID="settings-page-header"
                         actionsPlacement="page"

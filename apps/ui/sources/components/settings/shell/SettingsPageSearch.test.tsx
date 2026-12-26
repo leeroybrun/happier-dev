@@ -156,6 +156,11 @@ describe('SettingsPageSearch', () => {
         });
         expect(screen.findByTestId('settings-page-search')).toBeTruthy();
         expect(screen.findByTestId('settings-overview-content')).toBeTruthy();
+        // Back opens the page, above the Home line, as on every other destination.
+        const order = screen.findAll(node => typeof node.type === 'string'
+            && ['settings:back', 'main-tab-nav-row', 'settings-page-header'].includes(node.props.testID))
+            .map(node => node.props.testID);
+        expect([...new Set(order)]).toEqual(['settings:back', 'main-tab-nav-row', 'settings-page-header']);
     });
 
     it('keeps the phone Side Chat launcher above search in the main tab row', async () => {
