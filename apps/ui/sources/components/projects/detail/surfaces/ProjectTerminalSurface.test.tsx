@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeferred, createMachineFixture, createSessionFixture, renderScreen, standardCleanup } from '@/dev/testkit';
 import { publishMachineActivityForTest, publishMachineInventoryForTest } from '@/dev/testkit/harness/machinePresence';
 import { installRealActionExecutorModuleLoader, serveActionHomes, type ServedHomeRequest } from '@/dev/testkit/harness/actionHomesHttpHarness';
-import { createServedTerminalActionRelay, servedMachineActionRelayInstallationPublicKey } from '@/dev/testkit/harness/externalActionAccountHttpBoundary';
+import { createExternalActionAccountHttpBoundary, createServedTerminalActionRelay, servedMachineActionRelayInstallationPublicKey } from '@/dev/testkit/harness/externalActionAccountHttpBoundary';
 import { applyProjectAccountRowsFixture, createPlainProjectAccountRowListFixture } from '@/dev/testkit/fixtures/projectAccountRows';
 import { AppPaneProvider, useAppPaneContext } from '@/components/appShell/panes/AppPaneProvider';
 import { storage } from '@/sync/domains/state/storage';
@@ -30,7 +30,7 @@ import { ACTION_OPERATION_RPC_METHODS_V2, ActionOperationSnapshotV1Schema } from
 import { SessionCockpitBottomChromeHeightContext } from '@/components/workspaceCockpit/session/SessionCockpitChromeRegistry';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { isManagedWorkspaceRefV2, type WorkspaceAddressV1, type WorkspaceAddressV2, type WorkspaceRefV1 } from '@happier-dev/protocol/workspaces/workspaceRefV1';
-import { createMachineReadBatchResponseFixture, createPlainMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
+import { createHydratedPlainMachineFixture, createMachineReadBatchResponseFixture, createPlainMachineRowFixture, createPlainSharedMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
 import { createEmptyAccountBootstrapHttpResponse } from '@/dev/testkit/fixtures/accountBootstrapHttpBoundary';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
 import { SurfaceStateCard } from '@/components/ui/surfaces/SurfaceStateCard';
@@ -105,12 +105,15 @@ function ActiveProjectPane(props: React.PropsWithChildren<{ scopeId: string }>) 
     return <>{props.children}</>;
 }
 
-async function serveCensusHome(serverId: string, refs: readonly WorkspaceRefV1[], machine?: ReturnType<typeof createMachineFixture>, additionalMachines: readonly ReturnType<typeof createMachineFixture>[] = [], terminalApprovalWaived = false, route?: (request: ServedHomeRequest) => Response | undefined) {
+async function serveCensusHome(serverId: string, refs: readonly WorkspaceRefV1[], machine?: ReturnType<typeof createMachineFixture>, additionalMachines: readonly ReturnType<typeof createMachineFixture>[] = [], terminalApprovalWaived = false, route?: (request: ServedHomeRequest) => Response | undefined | Promise<Response | undefined>) {
     const serverUrl = `https://${serverId}.test`;
     const accountId = 'bob';
     const installationPublicKey = await servedMachineActionRelayInstallationPublicKey();
     const machineRows = [machine, ...additionalMachines].map(machine => ({
-        ...createPlainMachineRowFixture({ id: machine?.id ?? 'machine', accountId, machine }), installationPublicKey,
+        ...(machine?.isShared && machine.access
+            ? createPlainSharedMachineRowFixture({ id: machine.id, custodianAccountId: machine.access.custodian.accountId, role: machine.access.role, machine })
+            : createPlainMachineRowFixture({ id: machine?.id ?? 'machine', accountId, machine })),
+        installationPublicKey,
     }));
     let relay: Awaited<ReturnType<typeof createServedTerminalActionRelay>> | null = null;
     const home = await serveActionHomes({ homes: [{ key: 'project', serverUrl, accountId, serverIdentityId: serverId, currentAccount: true,
@@ -120,7 +123,7 @@ async function serveCensusHome(serverId: string, refs: readonly WorkspaceRefV1[]
                 ...(terminalApprovalWaived ? { 'machines.terminal.open': ['ui'], 'machines.terminal.restart': ['ui'] } : {}) } },
         } }],
         route: async request => {
-            const response = route?.(request);
+            const response = await route?.(request);
             if (response) return response;
             const relayed = await relay?.handle(request);
             if (relayed) return relayed;
@@ -148,18 +151,18 @@ async function serveCensusHome(serverId: string, refs: readonly WorkspaceRefV1[]
 }
 
 function RoutedProjectTerminal(props: Readonly<{ scopeId: string; workspace: WorkspaceAddressV2; workspaceRef: WorkspaceRefV1; phone: boolean;
-    restoredWorkspace?: SessionTerminalWorkspaceV1 }>) {
+    restoredWorkspace?: SessionTerminalWorkspaceV1; widePane?: 'right' | 'bottom' }>) {
     const { dispatch } = useAppPaneContext();
     useProjectRouteSurfaceSync({ scopeId: props.scopeId, workspaceRef: props.workspaceRef, activeRootPath: props.workspace.rootPath,
         isFocused: true, surface: props.phone ? 'terminal' : 'overview' });
     React.useLayoutEffect(() => {
-        if (!props.phone) dispatch({ type: 'openRight', scopeId: props.scopeId, tabId: 'terminal' });
+        if (!props.phone) dispatch({ type: props.widePane === 'bottom' ? 'openBottom' : 'openRight', scopeId: props.scopeId, tabId: 'terminal' });
         if (props.restoredWorkspace) dispatch({ type: 'setBottomTabState', scopeId: props.scopeId, tabId: 'terminal', nextState: props.restoredWorkspace });
-    }, [dispatch, props.phone, props.restoredWorkspace, props.scopeId]);
+    }, [dispatch, props.phone, props.restoredWorkspace, props.scopeId, props.widePane]);
     return <ProjectTerminalSurface scopeId={props.scopeId} workspaceRefId={props.workspaceRef.id} workspace={props.workspace}
         machineId={isManagedWorkspaceRefV2(props.workspace) ? props.workspace.controller.machineId : props.workspace.machineId}
         serverId={props.workspace.serverId} rootPath={props.workspace.rootPath}
-        presentation={props.phone ? 'page' : 'right'} />;
+        presentation={props.phone ? 'page' : props.widePane ?? 'right'} />;
 }
 
 function RoutedSessionTerminal({ sessionId, scopeId }: Readonly<{ sessionId: string; scopeId: string }>) {
@@ -261,6 +264,88 @@ describe('Project terminal through the incumbent pane workspace', () => {
             await vi.waitFor(() => expect(readSessionTerminalWorkspaceForScope(scopeId)?.tabs).toHaveLength(2));
         } finally { await screen?.unmount(); await home.dispose(); }
     });
+    it.each(['bottom', 'phone'] as const)('shows access ended in the Project terminal on %s after its shared Machine leaves the inventory', async layout => {
+        const serverId = `srv_project_terminal_withdrawn_${layout}`;
+        const workspace = { serverId, workspaceId: 'accepted', machineId: 'machine', rootPath: '/accepted' };
+        const ref = { id: workspace.workspaceId, serverId, machineId: workspace.machineId, rootPath: workspace.rootPath, projectKey: 'project', createdAtMs: 1 };
+        const machine = createHydratedPlainMachineFixture({ id: workspace.machineId, accountId: 'bob', machine: {
+            activeAt: Date.now(), isShared: true,
+            access: { custodian: { accountId: 'owner', displayName: 'Owner' }, role: 'use', resourceMode: 'plain', accessState: 'ready' },
+        } });
+        const terminalActions = await Promise.all(([
+            ['machines.terminal.list', RPC_METHODS.DAEMON_TERMINAL_LIST],
+            ['machines.terminal.open', RPC_METHODS.DAEMON_TERMINAL_ENSURE],
+            ['machines.terminal.read', RPC_METHODS.DAEMON_TERMINAL_STREAM_READ_BYTES],
+        ] as const).map(([actionId, method]) => createExternalActionAccountHttpBoundary({
+            serverUrl: `https://${serverId}.test`, serverIdentityId: serverId, accountId: 'bob',
+            custodian: { accountId: 'owner', displayName: 'Owner' }, sharedMachineRole: 'use',
+            machineId: machine.id, installationId: 'test-installation', actionId, tokenEpoch: 0,
+            execute: input => outputRpc({ method, payload: input }),
+        })));
+        const home = await serveCensusHome(serverId, [ref], machine, [], true, async request => {
+            if (!request.path.startsWith('/v1/actions/')) return undefined;
+            for (const boundary of terminalActions) {
+                const response = await boundary.handle(request.url, {
+                    method: request.method, headers: request.headers, body: JSON.stringify(request.body),
+                });
+                if (response) return response;
+            }
+            return undefined;
+        });
+        let screen: Awaited<ReturnType<typeof renderScreen>> | undefined;
+        const heldRead = createDeferred<unknown>();
+        try {
+            publishAppliedActiveServerSnapshot(getActiveServerSnapshot());
+            const scope = { serverId, accountId: 'bob' };
+            await vi.waitFor(() => expect(readCurrentProjectAccountRows(storage.getState()))
+                .toMatchObject({ status: 'ready', workspaceRefs: [ref] }));
+            await vi.waitFor(() => expect(storage.getState().machineListByServerId[serverId]).toEqual([
+                expect.objectContaining({ id: machine.id, isShared: true, access: expect.objectContaining({ role: 'use' }) }),
+            ]));
+            const terminalId = 'shared-project-shell';
+            let reads = 0;
+            outputRpc.mockImplementation(async ({ method }) => {
+                if (method === RPC_METHODS.DAEMON_TERMINAL_ENSURE) return { ok: true, terminalId, reused: false };
+                if (method === RPC_METHODS.DAEMON_TERMINAL_STREAM_READ_BYTES) {
+                    if (++reads > 1) return heldRead.promise;
+                    return { ok: true, terminalId, frames: [], nextByteOffset: 0, availableByteOffset: 0,
+                        droppedBeforeByteOffset: 0, done: false, holdForOutput: true };
+                }
+                return { ok: true, terminals: [], machineShell: { ok: true, cwd: workspace.rootPath } };
+            });
+            const phone = layout === 'phone';
+            viewport.width = phone ? 390 : 1440;
+            const scopeId = buildProjectPaneScopeId(workspace.workspaceId, serverId);
+            screen = await renderScreen(<AppPaneProvider><RoutedProjectTerminal scopeId={scopeId} workspace={workspace}
+                workspaceRef={ref} phone={phone} widePane="bottom" /></AppPaneProvider>);
+            const view = phone ? SessionTerminalPageView : SessionTerminalWorkspaceView;
+            await vi.waitFor(() => expect(screen!.findAllByType(view), screen!.getTextContent()).toHaveLength(1));
+            expect(await invoke({ actionId: 'session.terminals.open', input: { scopeId, target: { kind: 'workspace_shell' } } }))
+                .toMatchObject({ ok: true });
+            await vi.waitFor(() => expect(screen!.findAllByType('XtermBoundary'), screen!.getTextContent()).toHaveLength(1));
+            await act(async () => screen!.findByType('XtermBoundary').props.onReady(80, 24));
+            await vi.waitFor(() => expect(screen!.findByType(EmbeddedTerminalPane).props.controller, screen!.getTextContent())
+                .toMatchObject({ status: 'connected', terminalId, error: null }));
+
+            const terminalKey = screen.findByType(EmbeddedTerminalPane).props.nativeSurfaceKey;
+            await vi.waitFor(() => expect(reads).toBeGreaterThan(1));
+            await act(async () => heldRead.resolve({ ok: false, code: 'terminal_access_denied', message: 'terminal_access_denied' }));
+            await vi.waitFor(() => expect(screen!.findByType(EmbeddedTerminalPane).props.controller)
+                .toMatchObject({ status: 'error', error: 'terminal_access_denied' }));
+            await act(async () => publishMachineInventoryForTest(scope, []));
+
+            expect(screen.findByType(EmbeddedTerminalPane).props.nativeSurfaceKey).toBe(terminalKey);
+            expect(screen.findByType(EmbeddedTerminalPane).props.controller, screen.getTextContent())
+                .toMatchObject({ status: 'error', error: 'terminal_access_denied' });
+            expect(screen.getTextContent()).toContain(t('machines.terminals.denied'));
+            expect(screen.findAllByType(SurfaceStateCard).some(card => card.props.action?.label === t('common.open'))).toBe(false);
+        } finally {
+            await screen?.unmount();
+            heldRead.resolve({ ok: false, code: 'terminal_access_denied', message: 'terminal_access_denied' });
+            await home.dispose();
+        }
+    });
+
     it('keeps a Project Shell readable when reattaching after returning from the phone layout fails', async () => {
         const serverId = 'srv_project_retained_shell';
         const workspace = { serverId, workspaceId: 'accepted', machineId: 'machine', rootPath: '/accepted' };

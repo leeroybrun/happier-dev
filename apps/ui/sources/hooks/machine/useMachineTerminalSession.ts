@@ -80,6 +80,10 @@ type PendingRendererWrite = EmbeddedTerminalWriteCompleteEvent & Readonly<{
     responseDone: boolean;
 }>;
 
+function isTerminalAccessDenied(code: string | null) {
+    return code === 'terminal_access_denied' || code === 'terminal_forbidden' || code === 'access_denied';
+}
+
 export function useMachineTerminalSession(params: Readonly<{
     machineId: string | null;
     serverId?: string | null;
@@ -161,8 +165,9 @@ export function useMachineTerminalSession(params: Readonly<{
         && resolveServerScopedMachine(state, params.serverId, params.machineId)));
     const listedMachineIdRef = React.useRef<string | null>(null);
     if (machineListed) listedMachineIdRef.current = params.machineId;
-    const accessWithdrawn = (status === 'error' || status === 'connecting') && hasEstablishedTerminalRef.current
-        && !machineListed && params.machineId !== null && listedMachineIdRef.current === params.machineId;
+    const accessWithdrawn = !machineListed && params.machineId !== null && listedMachineIdRef.current === params.machineId
+        && ((status === 'error' && isTerminalAccessDenied(error))
+            || ((status === 'error' || status === 'connecting') && hasEstablishedTerminalRef.current));
     const [terminalTitle, setTerminalTitle] = React.useState<string | null>(null);
     const [terminalBell, setTerminalBell] = React.useState<string | null>(null);
     const mountedRef = React.useRef(false);
@@ -187,6 +192,8 @@ export function useMachineTerminalSession(params: Readonly<{
     // Its in-flight request also survives that observation becoming reachable.
     const explicitRetry = connectionAttempt.intent !== 'passive';
     const attemptMachineReachable = explicitRetry ? undefined : params.machineReachable;
+    // Once access is denied, the missing Machine's unknown presence must keep that outcome.
+    const preserveWithdrawal = attemptMachineReachable === null && accessWithdrawn;
     const attemptRpcTargetAvailable = explicitRetry ? undefined : params.machineRpcTargetAvailable;
     // The record may still say asleep after the person's own Open: it doesn't take back what that Open brought.
     const attemptMachineAsleep = params.machineAsleep === true && !explicitRetry;
@@ -332,7 +339,7 @@ export function useMachineTerminalSession(params: Readonly<{
         setError(code);
     }, [clearActiveTerminalStream, params.terminalRef, replaceSurfaceState, resetAutoRetryState]);
     handleWithdrawalRef.current = code => {
-        if (!code || !['terminal_forbidden', 'terminal_cwd_denied', 'terminal_access_denied', 'access_denied'].includes(code)) return false;
+        if (code !== 'terminal_cwd_denied' && !isTerminalAccessDenied(code)) return false;
         clearWithdrawnTerminal(code);
         return true;
     };
@@ -522,6 +529,7 @@ export function useMachineTerminalSession(params: Readonly<{
     }, []);
 
     React.useEffect(() => {
+        if (preserveWithdrawal) return;
         let canceled = false;
         let streaming = false;
         const interest = new AbortController();
@@ -1098,6 +1106,7 @@ export function useMachineTerminalSession(params: Readonly<{
         handleMissingTerminal,
         connectionNonce,
         attemptMachineReachable,
+        preserveWithdrawal,
         attemptMachineAsleep,
         attemptRpcTargetAvailable,
         connectionAttempt.intent,
