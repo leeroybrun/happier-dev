@@ -49,7 +49,11 @@ type ExpoNotificationsWithClear = ExpoNotificationsModule & Readonly<{
     clearLastNotificationResponseAsync?: () => Promise<void>;
 }>;
 
-function resolveNotificationCommandRoute(command: ActivityInteractionCommand): string | null {
+// A saved action can reopen its supplied route as navigation intent.
+type NotificationResponseCommand = ActivityInteractionCommand
+    | (Omit<Extract<ActivityInteractionCommand, { kind: 'openSession' }>, 'route'> & Readonly<{ route: string }>);
+
+function resolveNotificationCommandRoute(command: NotificationResponseCommand): string | null {
     switch (command.kind) {
         case 'openSession':
         case 'openNotice':
@@ -67,7 +71,7 @@ function resolveNotificationCommandRoute(command: ActivityInteractionCommand): s
     }
 }
 
-function resolveNotificationCommandRouteForVerifiedHome(command: ActivityInteractionCommand, serverId: string): string | null {
+function resolveNotificationCommandRouteForVerifiedHome(command: NotificationResponseCommand, serverId: string): string | null {
     switch (command.kind) {
         case 'openMachine':
             return machinePageHref({ door: 'rail', target: { machineId: command.machineId, serverId }, tab: command.tab });
@@ -82,7 +86,7 @@ function resolveNotificationCommandRouteForVerifiedHome(command: ActivityInterac
     }
 }
 
-function resolveNotificationCommandServerUrl(command: ActivityInteractionCommand): string | null {
+function resolveNotificationCommandServerUrl(command: NotificationResponseCommand): string | null {
     switch (command.kind) {
         case 'openSession':
         case 'focusComposer':
@@ -99,7 +103,7 @@ function resolveNotificationCommandServerUrl(command: ActivityInteractionCommand
     }
 }
 
-function resolveNotificationCommandServerId(command: ActivityInteractionCommand): string | null {
+function resolveNotificationCommandServerId(command: NotificationResponseCommand): string | null {
     switch (command.kind) {
         case 'openSession':
         case 'focusComposer':
@@ -206,7 +210,7 @@ export function useNotificationResponseRouting(params: Readonly<{
             }), { tag: 'notificationSessionNavigation' });
         };
 
-        const connectAndSwitchUnsavedHome = (serverUrl: string, route: string, command: ActivityInteractionCommand, tag: string, accountId: string | null | undefined, initialIntent: NotificationNavigationIntent): void => {
+        const connectAndSwitchUnsavedHome = (serverUrl: string, route: string, command: NotificationResponseCommand, tag: string, accountId: string | null | undefined, initialIntent: NotificationNavigationIntent): void => {
             let intent = initialIntent;
             const isInactive = () => cancellation.signal.aborted || !intent.isCurrent();
             const questions = homeAddressQuestions();
@@ -285,7 +289,7 @@ export function useNotificationResponseRouting(params: Readonly<{
                 defaultActionIdentifier,
             });
             if (!parsed) return;
-            let command = parsed.command;
+            let command: NotificationResponseCommand = parsed.command;
             if (isNotificationExecutionAction(parsed)) {
                 if (allowExecution) {
                     fireAndForget(executeNotificationPermissionAction(parsed).then(showPermissionRecovery),
