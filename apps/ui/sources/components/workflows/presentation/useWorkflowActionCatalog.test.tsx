@@ -74,10 +74,13 @@ const projection = {
     },
 };
 
-function releaseEventProjection(nativePresence = false, deploymentFailure = false) {
+function releaseEventProjection(nativePresence = false, deploymentFailure = false, watcher?: Readonly<{
+    materializationId: string; generation: number;
+}>) {
     const { pluginId, localId } = deploymentFailure ? DEPLOYMENT_RECEIPT_EVENT_REFS_V1.failed : { pluginId: 'acme.deploy', localId: 'released' };
     const declared = DaemonContributionRegistryProjectionDescribeResponseSchema.parse({
-        protocolVersion: 1, projection, projectionDigest: 'c'.repeat(64), automationEligibleEvents: [{
+        protocolVersion: 1, projection: watcher ? { ...projection, generation: watcher.generation } : projection,
+        projectionDigest: watcher ? String(watcher.generation).repeat(64) : 'c'.repeat(64), automationEligibleEvents: [{
             event: { id: `${pluginId}/${localId}`, identity: { pluginId, localId }, occurrenceId: 'occurrence-a',
                 sourceCustody: { kind: 'development', registeredRootId: 'catalog-root' },
                 title: deploymentFailure ? 'Deployment failed (catalog title)' : 'A release ships', description: null,
@@ -90,6 +93,12 @@ function releaseEventProjection(nativePresence = false, deploymentFailure = fals
                     setupActionRef: { pluginId, localId: 'setup' } } } },
             setupAction: { id: `${pluginId}/setup`, identity: { pluginId, localId: 'setup' }, occurrenceId: 'occurrence-a',
                 title: 'Set up releases', description: null, inputSchema: { type: 'object' }, inputHints: null },
+            ...(watcher ? { observationBinding: {
+                executionOrigin: { serverIdentityId: 'srv_events', sourceRef: {
+                    machineId: 'machine-1', pluginId, sourceCustody: { kind: 'development', registeredRootId: 'catalog-root' },
+                } },
+                materializationRef: { machineId: 'machine-1', pluginId, materializationId: watcher.materializationId },
+            } } : {}),
         }],
     });
     const first = declared.automationEligibleEvents?.[0];
@@ -482,6 +491,65 @@ describe('useWorkflowActionCatalog', () => {
             expect(network.requests.filter(request => request.method === RPC_METHODS.DAEMON_MERGED_CONTRIBUTION_REGISTRY_PROJECTION_DESCRIBE
                 && request.payload !== null && typeof request.payload === 'object' && !('sectionRead' in request.payload))).toHaveLength(1);
         } finally { await hook.unmount(); }
+    });
+
+    it('shows why a saved Event cannot start and clears the warning when its saved watcher returns', async () => {
+        const { WorkflowTriggerSetV1Schema } = await import('@happier-dev/protocol/workflows/triggers/workflowTriggerActionsV1');
+        const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
+        const { publishMachineContributionRegistryProjectionInvalidation } = await import('@/sync/ops/machineContributionRegistryProjectionRevision');
+        const lifetime = captureActiveServerAccountScopeLifetime();
+        if (!lifetime) throw new Error('Expected the fixture Home lifetime');
+        const machineId = 'machine-1';
+        const project = { machineId, directory: '~' };
+        const installed = releaseEventProjection(false, false, { materializationId: 'materialization', generation: 3 });
+        deferred = installed;
+        const set = WorkflowTriggerSetV1Schema.parse({ automationId: 'event-set', revision: 1, enabled: true,
+            health: 'available', project, triggers: [{ id: 'release', revision: 1, enabled: true, createdAt: 1, updatedAt: 1,
+                kind: 'pluginEvent', eventRef: { pluginId: 'acme.deploy', localId: 'released' },
+                sourceSelectorId: '11111111-1111-4111-8111-111111111111', sourceContractVersion: 1,
+                observation: { kind: 'socket', watcher: { machineId, pluginId: 'acme.deploy',
+                    machineInstallationId: 'installation', materializationId: 'materialization' } },
+                sourceStatus: null, sourceCatalogStatus: null, triggerDefinitionEnvelope: 'sealed-private' }] });
+        const onChangeDraft = vi.fn();
+        const screen = await renderScreen(<WorkflowTriggerSection accountLifetime={lifetime} presentation="sentence"
+            testIDPrefix="saved-event" set={set} draft={EMPTY_WORKFLOW_TRIGGER_DRAFT} onChangeDraft={onChangeDraft}
+            status="ready" onRetry={vi.fn()} stepsUnsaved={false} whereTarget={project} whereSummary={null} inputs={[]} />);
+        const detailId = 'saved-event-sentence-trigger:saved:release-detail';
+        const detail = () => screen.findAll(node => node.props.testID === detailId && typeof node.props.label === 'string')[0]?.props.label;
+        const source = () => screen.findByTestId('saved-event-trigger:saved:release-configure-event')?.props.accessibilityLabel;
+        const sourceLabel = (value: string) => `${t('workflows.triggers.card.source')}: ${value}`;
+        const uninstalled = t('pluginSurfaces.originReason.no_materialization');
+        const unavailable = t('automations.form.trigger.sourceUnavailable');
+        const publish = async (answer: typeof deferred) => {
+            deferred = answer;
+            await act(async () => publishMachineContributionRegistryProjectionInvalidation({ machineId, serverId }, 'authority'));
+        };
+        try {
+            await vi.waitFor(() => expect(screen.findAll(node => node.props.testID === 'saved-event-sentence-trigger:saved:release-start'
+                && node.props.label === 'a release ships')).not.toHaveLength(0));
+            await screen.pressByTestIdAsync(detailId);
+            expect(source()).toBe(sourceLabel(t('automations.form.trigger.sourceConfigured')));
+            await publish(buildDeferredDaemonProjectionSections(DaemonContributionRegistryProjectionDescribeResponseSchema.parse({
+                protocolVersion: 1, projection: { ...projection, generation: 4, installedPackagesById: {}, actionsById: {}, agentsById: {} },
+                projectionDigest: 'a'.repeat(64), automationEligibleEvents: [],
+            })));
+            await vi.waitFor(() => {
+                expect(detail()).toBe(uninstalled);
+                expect(source()).toBe(sourceLabel(unavailable));
+                expect(screen.getTextContent()).toContain(uninstalled);
+            });
+            await publish(releaseEventProjection(false, false, { materializationId: 'replacement', generation: 5 }));
+            await vi.waitFor(() => {
+                expect(detail()).toBe(unavailable);
+                expect(source()).toBe(sourceLabel(unavailable));
+            });
+            await publish(releaseEventProjection(false, false, { materializationId: 'materialization', generation: 6 }));
+            await vi.waitFor(() => {
+                expect(detail()).not.toBe(unavailable);
+                expect(source()).toBe(sourceLabel(t('automations.form.trigger.sourceConfigured')));
+            });
+            expect(onChangeDraft).not.toHaveBeenCalled();
+        } finally { await screen.unmount(); }
     });
 
     it.each(['declared', 'different event', 'empty'] as const)(

@@ -77,6 +77,7 @@ import {
 } from './sessionTriggerForm';
 import { useStoredSessionItem } from './TriggerPopover';
 import { TriggerEventStepContext, TriggerPluginEventRows, type TriggerEventStep } from './TriggerPluginEventRows';
+import { PluginTriggerSourceLine } from './PluginTriggerSourceLine';
 import { useSessionPullRequestChoices } from './SessionTriggerPullRequestPicker';
 import {
   formatScheduleTimeInput,
@@ -213,6 +214,7 @@ export function WorkflowTriggerBlock(
     /** Borrowed by the existing PR picker and scope controls; carries no independent read or controller. */
     sessionContext?: WorkflowTriggerStartContext['session'];
     eventEdit?: Readonly<{ automationId: string; triggerId: string }>;
+    eventSourceIssue?: string;
     retainedEvent?: React.ComponentProps<typeof TriggerPluginEventRows>['retainedEvent'];
     initialEventSeed?: React.ComponentProps<typeof TriggerPluginEventRows>['initialEventSeed'];
     initialEventEditSeed?: React.ComponentProps<typeof TriggerPluginEventRows>['initialEventEditSeed'];
@@ -297,7 +299,7 @@ export function WorkflowTriggerBlock(
       editorMaxHeight={eventStep.maxHeight}
       editorPresentation={hostedStep && !props.folderSetup ? 'floating' : 'inFlow'}
       folderSetup={props.folderSetup}
-      renderEntry={(entry) => (
+      renderEntry={(entry) => (<>
         <TrackRow
           label={t('workflows.triggers.card.source')}
           trackKey={`${props.testID}-source`}
@@ -306,12 +308,16 @@ export function WorkflowTriggerBlock(
             <FieldButton
               testID={`${props.testID}-configure-event`}
               label={t('workflows.triggers.card.source')}
-              value={entry.detail ?? t(props.folderSetup ? 'session.composerBanners.promptLink.chooseFolder' : 'workflows.triggers.card.setUp')}
+              value={props.eventSourceIssue ? t('automations.form.trigger.sourceUnavailable')
+                : entry.detail ?? t(props.folderSetup ? 'session.composerBanners.promptLink.chooseFolder' : 'workflows.triggers.card.setUp')}
               onPress={entry.onPress}
             />
           </View>
         </TrackRow>
-      )}
+        {props.eventSourceIssue && props.eventSourceIssue !== t('automations.form.trigger.sourceUnavailable')
+          ? <PluginTriggerSourceLine testID={`${props.testID}-source-issue`} tone="warning" reason={props.eventSourceIssue} />
+          : null}
+      </>)}
     />
   ) : null;
   const controls = (

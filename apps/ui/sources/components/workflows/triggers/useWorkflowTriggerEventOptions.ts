@@ -3,11 +3,13 @@ import { useEventCallback } from '@/hooks/ui/useEventCallback';
 
 import { acquireDaemonMergedWorkflowEventCatalog } from '@/agents/backendCatalog/loadDaemonMergedProjectionInputs';
 import type { WorkflowEventsListOutputV1 } from '@happier-dev/protocol/actions/specs/workflowEvents';
+import { arePluginMachineMaterializationRefsEqual } from '@happier-dev/protocol/machines/administration/pluginMachineExecutionOriginV1';
+import type { PluginMachineMaterializationRefV1 } from '@happier-dev/protocol/plugins/availability/materializationRefV1';
 import {
   readEligibleEventPluginName,
   readEligibleEventPresentation,
 } from '@/components/automations/editor/pluginEventAutomationEventPresentation';
-import { readMissingPluginEventCatalogFailure } from '@/components/automations/editor/pluginEventAutomationObservationBinding';
+import { EVENT_OBSERVER_BINDING_UNAVAILABLE, readMissingPluginEventCatalogFailure } from '@/components/automations/editor/pluginEventAutomationObservationBinding';
 import { arePluginContributionIdentitiesEqual } from '@/sync/domains/automations/pluginEventAutomationCurrentness';
 import { HappyError } from '@/utils/errors/errors';
 import { usePluginLocalizedTextResolver } from '@/sync/domains/plugins/ui/i18n';
@@ -19,7 +21,9 @@ import type { WorkflowTriggerEventOption } from './workflowTriggerStarts';
 
 type EventCatalogFailure = Readonly<{ code: string; reason: string; details?: unknown }>;
 
-const NO_EVENTS: readonly WorkflowTriggerEventOption[] = Object.freeze([]);
+type CatalogEventOption = WorkflowTriggerEventOption & Readonly<{ watcherMaterialization?: PluginMachineMaterializationRefV1 }>;
+
+const NO_EVENTS: readonly CatalogEventOption[] = Object.freeze([]);
 
 /**
  * The plugin-declared Events a trigger can start on, read from the Machine's trigger-event catalog
@@ -37,9 +41,10 @@ export function useProjectedWorkflowTriggerEventOptions(
 ): Readonly<{
   status: 'idle' | 'loading' | 'ready' | 'unavailable';
   events: readonly WorkflowTriggerEventOption[];
-  readSelectedEvent(eventRef: WorkflowTriggerEventOption['eventRef']): Readonly<{
+  readSelectedEvent(eventRef: WorkflowTriggerEventOption['eventRef'], watcher?: PluginMachineMaterializationRefV1): Readonly<{
     option: WorkflowTriggerEventOption | null;
     failure: EventCatalogFailure | null;
+    missingInstallation?: true;
   }>;
   retry(): void;
 }> {
@@ -95,6 +100,7 @@ export function useProjectedWorkflowTriggerEventOptions(
         automation: entry.event.automation,
         payloadSchema: entry.event.payloadSchema,
         pluginName: readEligibleEventPluginName(ready, entry.event.identity.pluginId),
+        watcherMaterialization: entry.observationBinding?.materializationRef,
       };
     });
   }, [localize, ready, admitted]);
@@ -106,10 +112,16 @@ export function useProjectedWorkflowTriggerEventOptions(
         : projection.phase === 'loading' || projection.phase === 'idle'
           ? 'loading'
           : 'unavailable';
-  const readSelectedEvent = (eventRef: WorkflowTriggerEventOption['eventRef']) => {
+  const readSelectedEvent = (eventRef: WorkflowTriggerEventOption['eventRef'], watcher?: PluginMachineMaterializationRefV1) => {
     const option = events.find(event => arePluginContributionIdentitiesEqual(event.eventRef, eventRef)) ?? null;
     if (status === 'ready' && option === null) {
-      return { option, failure: readMissingPluginEventCatalogFailure(ready?.pluginProjectionById[eventRef.pluginId]) };
+      const plugin = ready?.pluginProjectionById[eventRef.pluginId];
+      return { option, failure: readMissingPluginEventCatalogFailure(plugin),
+        ...(plugin === undefined && { missingInstallation: true as const }) };
+    }
+    if (status === 'ready' && watcher && option?.watcherMaterialization
+      && !arePluginMachineMaterializationRefsEqual(watcher, option.watcherMaterialization)) {
+      return { option, failure: EVENT_OBSERVER_BINDING_UNAVAILABLE };
     }
     const reason = projection.failureReason;
     const failure = status === 'unavailable' ? admitted?.failure ?? (reason ? { code: reason, reason } : null) : null;

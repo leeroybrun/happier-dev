@@ -28,7 +28,7 @@ import { SurfaceFreshnessLine } from '@/components/ui/surfaces/SurfaceFreshnessL
 import { projectWorkflowRunInputFields } from '@/sync/domains/workflows/workflowAuthoring';
 import { parseWorkflowInputText } from '@/sync/domains/workflows/workflowInputText';
 import { t } from '@/text';
-import { resolvePluginEventSourceFailureCopy } from '@/sync/domains/surfaces/copy/resolveReasonCopy';
+import { resolvePluginEventSourceFailureCopy, resolvePluginExecutionOriginReasonDetail } from '@/sync/domains/surfaces/copy/resolveReasonCopy';
 import { Modal } from '@/modal';
 import { useMachineDisplayNamesById } from '@/sync/store/hooks';
 import { getMachineDisplayName } from '@/utils/sessions/machineUtils';
@@ -532,6 +532,17 @@ export function WorkflowTriggerSection(props: WorkflowTriggerSectionProps): Reac
             hold={set.enabled ? readTriggerScheduleHold(set, row.triggerId) : undefined}
             triggerName={formatTriggerSummary(row.trigger)} trigger={row.trigger} />;
     };
+    const eventSourceIssues = rows.map(row => {
+        const trigger = row.trigger;
+        if (row.kind !== 'saved' || edits[row.key] !== undefined || trigger.kind !== 'pluginEvent'
+            || !('observation' in trigger) || trigger.observation.kind === 'durablePush'
+            || eventMachineId === null || trigger.observation.watcher?.machineId !== eventMachineId
+            || catalog.status !== 'ready') return undefined;
+        const { failure, missingInstallation } = catalog.readSelectedEvent(trigger.eventRef, trigger.observation.watcher);
+        if (!failure) return undefined;
+        return missingInstallation ? resolvePluginExecutionOriginReasonDetail('no_materialization')
+            : resolvePluginEventSourceFailureCopy(failure) ?? t('automations.form.trigger.sourceUnavailable');
+    });
     const blocks = [
         ...rows.map((row, index) => {
             const edited = edits[row.key];
@@ -556,6 +567,7 @@ export function WorkflowTriggerSection(props: WorkflowTriggerSectionProps): Reac
                     workspaceRefId={runsOn?.workspaceRefId}
                     accountLifetime={props.accountLifetime}
                     retainedEvent={props.retainedEvent}
+                    eventSourceIssue={eventSourceIssues[index]}
                     sessionId={lifetimeSessionId}
                     sessionContext={sessionContext}
                     {...(savedSchedule ? { savedNextRunAt: props.set?.enabled ? readNextRunAt(row) : null,
@@ -665,8 +677,8 @@ export function WorkflowTriggerSection(props: WorkflowTriggerSectionProps): Reac
                 const edited = edits[row.key];
                 const when = rowWhens[index] ?? null;
                 const startId = when === null ? null : readWorkflowTriggerStartId(when);
-                const outcome = row.kind === 'saved' && !row.changed && edited === undefined
-                    ? presentSpentOnceSchedule(row.trigger)?.line : undefined;
+                const outcome = eventSourceIssues[index] ?? (row.kind === 'saved' && !row.changed && edited === undefined
+                    ? presentSpentOnceSchedule(row.trigger)?.line : undefined);
                 const summary = formatTriggerSummary(row.trigger);
                 const title = edited !== undefined ? startTitle(edited) : startId === null ? summary : startTitle(when!) || summary;
                 const historyHref = row.kind === 'saved' && row.trigger.kind === 'pluginEvent' && props.set && serverId
