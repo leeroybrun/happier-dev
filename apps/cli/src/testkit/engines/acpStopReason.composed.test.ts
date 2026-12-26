@@ -31,6 +31,41 @@ describe.each([['Session', openSession], ['kept Run', startRun]] as const)('ACP 
   }));
 });
 
+it('explains when the ACP Agent ends the Session turn itself', () => withCustomAcpEngine(async engine => {
+  const conversation = await openSession(engine, 'First message');
+  try {
+    await vi.waitFor(() => expect(engine.vendor.prompts).toHaveLength(1));
+    await engine.vendor.replay!([{ id: '$prompt', result: { stopReason: 'cancelled' } }]);
+    expect(await conversation.outcome()).toMatchObject({
+      status: 'failed', reason: expect.stringMatching(/ended the turn itself/i),
+    });
+  } finally { await conversation.dispose(); }
+}));
+
+it('explains an ACP cancellation with the redacted Agent error', () => withCustomAcpEngine(async engine => {
+  const conversation = await openSession(engine, 'First message');
+  try {
+    await vi.waitFor(() => expect(engine.vendor.prompts).toHaveLength(1));
+    const errorLine = 'AsyncFiberError: An asynchronous Effect was executed with Effect.runSync';
+    const fakeKey = 'test-secret-never-show';
+    await engine.vendor.replay!([{ stderr: `${errorLine} api_key=${fakeKey}` },
+      { id: '$prompt', result: { stopReason: 'cancelled' } }]);
+    const outcome = await conversation.outcome();
+    expect(outcome).toMatchObject({ status: 'failed', reason: expect.stringContaining(errorLine) });
+    expect(outcome.reason).not.toContain(fakeKey);
+  } finally { await conversation.dispose(); }
+}));
+
+it('keeps a requested Stop as a cancellation', () => withCustomAcpEngine(async engine => {
+  const conversation = await openSession(engine, 'First message');
+  try {
+    await vi.waitFor(() => expect(engine.vendor.prompts).toHaveLength(1));
+    await conversation.stop();
+    expect(await conversation.outcome()).toMatchObject({ status: 'cancelled', reason: '' });
+    expect(conversation.shown()).not.toContain('ended the turn itself');
+  } finally { await conversation.dispose(); }
+}));
+
 // The audit's F/own cases 03–06 replay ACP v1 PromptResponse stop reasons.
 describe.each([
   ['max_tokens', 'output limit'],

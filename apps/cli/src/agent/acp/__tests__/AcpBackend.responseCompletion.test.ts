@@ -1968,7 +1968,7 @@ describe('AcpBackend.waitForResponseComplete', () => {
   it.each([
     ['max_tokens', { kind: 'completed', stopReason: 'max_tokens' }],
     ['max_turn_requests', { kind: 'completed', stopReason: 'max_turn_requests' }],
-    ['cancelled', { kind: 'aborted', stopReason: 'cancelled' }],
+    ['cancelled', { kind: 'failed', error: new Error('The Agent ended the turn itself.') }],
     ['refusal', { kind: 'refused', stopReason: 'refusal' }],
   ] as const)('maps prompt stopReason:%s to a typed turn outcome', async (stopReason, expectedOutcome) => {
     await withTempDir(`happier-acp-stop-reason-${stopReason}-`, async (dir) => {
@@ -2276,7 +2276,7 @@ describe('AcpBackend.waitForResponseComplete', () => {
         });
         const started = await backend.startSession();
         await backend.sendPrompt(started.sessionId, 'first prompt');
-        await expect(backend.waitForResponseComplete(5_000)).resolves.toMatchObject({ kind: 'aborted' });
+        await expect(backend.waitForResponseComplete(5_000)).resolves.toMatchObject({ kind: 'failed' });
 
         await backend.sendPrompt(started.sessionId, 'second prompt');
         await backend.waitForResponseComplete(5_000);

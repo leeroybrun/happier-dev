@@ -538,7 +538,7 @@ export class AcpBackend implements CatalogAcpBackend {
   /** The one process supervisor's handle for `process`; Stop goes through it. */
   private supervised: SupervisedPluginProcess | null = null;
   private stderrArtifactPath: string | null = null;
-  private recentStderrDiagnostics: string[] = [];
+  private recentStderrDiagnostics: { summary: string; turnGeneration: number; lastErrorLine?: string }[] = [];
   private lastProcessExit: Readonly<{ code: number | null; signal: NodeJS.Signals | null }> | null = null;
   private readonly summarizeStderrForLogs = createAcpStderrLogSummarizer();
   private readonly sessionUpdateShapeLogger = createEventShapeLoggerForLog({ logger, scope: 'acp-backend' });
@@ -861,12 +861,16 @@ export class AcpBackend implements CatalogAcpBackend {
     }
   }
 
-  private recordStderrDiagnostic(summary: string): void {
+  private recordStderrDiagnostic(summary: string, lastErrorLine?: string): void {
     const diagnostic = truncateStartupDiagnostic(summary);
     if (!diagnostic) return;
     this.recentStderrDiagnostics = [
       ...this.recentStderrDiagnostics,
-      diagnostic,
+      {
+        summary: diagnostic,
+        turnGeneration: this.turnGeneration,
+        ...(lastErrorLine ? { lastErrorLine: truncateStartupDiagnostic(lastErrorLine) } : {}),
+      },
     ].slice(-MAX_RECENT_STDERR_DIAGNOSTICS);
   }
 
@@ -877,7 +881,7 @@ export class AcpBackend implements CatalogAcpBackend {
       parts.push(signal ? `process exit: Signal: ${signal}` : `process exit: Exit code: ${code ?? 1}`);
     }
     if (this.recentStderrDiagnostics.length > 0) {
-      parts.push(`recent stderr: ${this.recentStderrDiagnostics.join(' | ')}`);
+      parts.push(`recent stderr: ${this.recentStderrDiagnostics.map(({ summary }) => summary).join(' | ')}`);
     }
     if (this.stderrArtifactPath) {
       parts.push(`stderr artifact: ${this.stderrArtifactPath}`);
@@ -898,7 +902,7 @@ export class AcpBackend implements CatalogAcpBackend {
       && ('code' in error || !(this.connection?.signal.aborted || signal || exitCode != null))) {
       return error;
     }
-    const nativeOsError = /\(os error (\d+)\)/u.exec(this.recentStderrDiagnostics.join(' | '))?.[1];
+    const nativeOsError = /\(os error (\d+)\)/u.exec(this.recentStderrDiagnostics.map(({ summary }) => summary).join(' | '))?.[1];
     const providerErrorCode = nativeOsError ? `os_error_${nativeOsError}` : signal ?? exitCode;
     return Object.assign(new Error(AGENT_STARTUP_FAILURE_PREVIEWS.agent_startup_transport_failed, { cause: error }), {
       code: 'agent_startup_transport_failed' as const,
@@ -1169,9 +1173,10 @@ export class AcpBackend implements CatalogAcpBackend {
       };
 
       const stderrResult = this.transport.handleStderr?.(text, context) ?? null;
-      const stderrSummary = stderrResult?.suppress ? null : this.summarizeStderrForLogs(text);
+      const diagnostic = stderrResult?.suppress ? null : this.summarizeStderrForLogs(text);
+      const stderrSummary = diagnostic?.summary;
       if (stderrSummary) {
-        this.recordStderrDiagnostic(stderrSummary);
+        this.recordStderrDiagnostic(stderrSummary, diagnostic.lastErrorLine);
         logger.debug(
           hasActiveInvestigation
             ? `[AcpBackend] 🔍 Agent stderr (during investigation): ${stderrSummary}`
@@ -3052,7 +3057,7 @@ export class AcpBackend implements CatalogAcpBackend {
           detail.providerErrorCode === undefined ? {} : { code: detail.providerErrorCode });
       }
     }
-    if ((outcome.kind === 'refused' || outcome.kind === 'completed' || outcome.kind === 'aborted')
+    if ((outcome.kind === 'refused' || outcome.kind === 'completed' || (outcome.kind === 'aborted' && !this.sessionCancellation))
       && this.options.projectTerminalEvidence) {
       // A stop reason alone can be the Agent's failure evidence (e.g. a quota refusal without `_meta`).
       const meta = AgentRuntimeJsonValueV1Schema.safeParse(asRecord(promptResponse)?._meta);
@@ -3069,6 +3074,13 @@ export class AcpBackend implements CatalogAcpBackend {
           outcome.diagnostic = diagnostic;
         }
       }
+    }
+    if (outcome.kind === 'aborted' && !this.sessionCancellation) {
+      const lastErrorLine = this.recentStderrDiagnostics.findLast(diagnostic =>
+        diagnostic.turnGeneration === turnGeneration && diagnostic.lastErrorLine,
+      )?.lastErrorLine;
+      const message = 'The Agent ended the turn itself.';
+      outcome = { kind: 'failed', error: new Error(lastErrorLine ? `${message} ${lastErrorLine}` : message) };
     }
     this.settlePromptTurnOutcome({ outcome, source }, turnGeneration);
     return true;

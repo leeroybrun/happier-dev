@@ -58,7 +58,7 @@ type AcpWire = Readonly<{
   recordPrompt?: (env: Readonly<Record<string, string | undefined>>) => AcpPromptRecording;
 }>;
 
-type Message = Readonly<{ id?: number | string; method?: string; params?: any; result?: any }>;
+type Message = Readonly<{ id?: number | string; method?: string; params?: any; result?: any; stderr?: string }>;
 
 /** An Agent that speaks ACP over its own stdio process. The process only relays its bytes to this test. */
 const acpEngine = (agentId: string, createRuntime: AgentRuntimeFactory, wire: AcpWire = {}) => (
@@ -365,6 +365,7 @@ const acpEngine = (agentId: string, createRuntime: AgentRuntimeFactory, wire: Ac
     const debug = logger.debug.bind(logger);
     const unreadPrefix = '[AcpBackend] Unhandled session update type: ';
     let restoreDebug: (() => void) | undefined;
+    let observeStderr: (() => void) | undefined;
     let geminiActivation: Awaited<ReturnType<typeof createPluginTestkit>> | undefined;
     try {
       if (wire.journal === 'gemini') {
@@ -441,6 +442,7 @@ const acpEngine = (agentId: string, createRuntime: AgentRuntimeFactory, wire: Ac
             if (!restoreDebug) {
               const spy = vi.spyOn(logger, 'debug').mockImplementation((message, ...args) => {
                 if (message.startsWith(unreadPrefix)) unreadEvents.observe(message.slice(unreadPrefix.length));
+                if (message.startsWith('[AcpBackend] Agent stderr: ')) observeStderr?.();
                 debug(message, ...args);
               });
               restoreDebug = () => spy.mockRestore();
@@ -454,8 +456,16 @@ const acpEngine = (agentId: string, createRuntime: AgentRuntimeFactory, wire: Ac
               conversation: sessionId, workspace: cwd, turn: String(promptId),
               ...(promptId === undefined ? {} : { prompt: promptId }),
             });
-            const emit = () => {
+            const emit = async () => {
               for (const frame of recorded) {
+                if (frame.stderr !== undefined) {
+                  const observed = Promise.withResolvers<void>();
+                  observeStderr = observed.resolve;
+                  socket.write(`log ${frame.stderr}\n`);
+                  try { await observed.promise; }
+                  finally { observeStderr = undefined; }
+                  continue;
+                }
                 if (frame.method === 'session/request_permission' && frame.id !== undefined) {
                   const option = (frame.params.options as readonly { kind: string; optionId: string }[])
                     .find(item => item.kind === 'allow_once');
@@ -472,7 +482,7 @@ const acpEngine = (agentId: string, createRuntime: AgentRuntimeFactory, wire: Ac
               }
             };
             if (onStop) recordedStop = emit;
-            else emit();
+            else await emit();
           },
           refuseTurn(error) { endTurn({ error }); },
           async hitUsageLimit() { endTurn({ error: { code: -32000, message: 'You have reached your usage limit.', data: { statusCode: 429 } } }); },

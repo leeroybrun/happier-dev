@@ -23,11 +23,11 @@ describe('summarizeAcpStderrForLogs', () => {
   it('redacts harness context when the opening marker is split across stderr chunks', () => {
     const summarizeChunk = createAcpStderrLogSummarizer();
 
-    expect(summarizeChunk('<permissions ins')).toBeNull();
-    expect(summarizeChunk('tructions>secret payload')).toBe('[redacted harness context]');
-    expect(summarizeChunk('still secret')).toBe('[redacted harness context]');
-    expect(summarizeChunk('</permissions instructions>')).toBe('[redacted harness context]');
-    expect(summarizeChunk('plain stderr after close')).toBe('plain stderr after close');
+    expect(summarizeChunk('<permissions ins')).toEqual({ summary: null });
+    expect(summarizeChunk('tructions>Error: secret payload')).toEqual({ summary: '[redacted harness context]' });
+    expect(summarizeChunk('Error: still secret')).toEqual({ summary: '[redacted harness context]' });
+    expect(summarizeChunk('</permissions instructions>')).toEqual({ summary: '[redacted harness context]' });
+    expect(summarizeChunk('plain stderr after close')).toEqual({ summary: 'plain stderr after close' });
   });
 
   it('normalizes newlines and control characters in summaries', () => {

@@ -51,8 +51,12 @@ function normalizeForSingleLineLog(text: string): string {
     .trim();
 }
 
-function summarizeWithState(raw: string, state: AcpStderrLogSummarizerState): {
+type AcpStderrLogSummary = Readonly<{
   summary: string | null;
+  lastErrorLine?: string;
+}>;
+
+function summarizeWithState(raw: string, state: AcpStderrLogSummarizerState): AcpStderrLogSummary & {
   nextState: AcpStderrLogSummarizerState;
 } {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
@@ -86,7 +90,8 @@ function summarizeWithState(raw: string, state: AcpStderrLogSummarizerState): {
     };
   }
 
-  const normalized = normalizeForSingleLineLog(redactBugReportSensitiveText(trimmed));
+  const redacted = redactBugReportSensitiveText(trimmed);
+  const normalized = normalizeForSingleLineLog(redacted);
   if (!normalized) {
     return {
       summary: null,
@@ -97,7 +102,12 @@ function summarizeWithState(raw: string, state: AcpStderrLogSummarizerState): {
     };
   }
 
+  let lastErrorLine: string | undefined;
+  for (const [line] of redacted.matchAll(/^[ \t]*[\w.]*(?:Error|Exception):[^\r\n]*/gimu)) {
+    lastErrorLine = normalizeForSingleLineLog(line);
+  }
   return {
+    ...(lastErrorLine ? { lastErrorLine } : {}),
     summary: normalized.length <= MAX_DEBUG_CHARS ? normalized : `${normalized.slice(0, MAX_DEBUG_CHARS)}…`,
     nextState: {
       insideHarnessContext: false,
@@ -106,12 +116,12 @@ function summarizeWithState(raw: string, state: AcpStderrLogSummarizerState): {
   };
 }
 
-export function createAcpStderrLogSummarizer(): (raw: string) => string | null {
+export function createAcpStderrLogSummarizer(): (raw: string) => AcpStderrLogSummary {
   let state = DEFAULT_SUMMARIZER_STATE;
-  return (raw: string): string | null => {
-    const result = summarizeWithState(raw, state);
-    state = result.nextState;
-    return result.summary;
+  return (raw) => {
+    const { nextState, ...diagnostic } = summarizeWithState(raw, state);
+    state = nextState;
+    return diagnostic;
   };
 }
 
