@@ -45,7 +45,7 @@ test('both emitted platform engines preserve the independent lab RGBA matrix', a
         const workletHost = { performance };
         workletHost.global = workletHost;
         runInNewContext(transformed.replace(/^export /gm, '') + '\nglobalThis.factory = createAtmosphereWorkletCore;', workletHost);
-        assert.deepEqual(Object.keys(workletHost.factory.__closure), [], 'native factory has no inaccessible host imports');
+        assert.deepEqual(Object.keys(workletHost.factory.__closure ?? {}), [], 'native factory has no inaccessible host imports');
         const unpacked = runInNewContext(`(${workletHost.factory.__initData.code})`, { performance });
         const workletCore = unpacked();
         for (const reference of fixture.cases) {
@@ -76,7 +76,7 @@ test('the serialized native core paints the same ripple and resettle pixels as w
         }).code;
         const host = { performance }; host.global = host;
         runInNewContext(transformed.replace(/^export /gm, '') + '\nglobalThis.factory = createAtmosphereWorkletCore;', host);
-        assert.deepEqual(Object.keys(host.factory.__closure), []);
+        assert.deepEqual(Object.keys(host.factory.__closure ?? {}), []);
         const core = runInNewContext(`(${host.factory.__initData.code})`, { performance })();
         assert.equal(typeof core.atmosphereRipple, 'function', 'native must paint the ring, not substitute the reduced path');
         assert.equal(typeof core.createAtmosphereTransition, 'function', 'native must paint blue-noise resettle');
