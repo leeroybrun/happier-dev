@@ -117,7 +117,7 @@ describe('Usage RIG: production-scale client/server data path', () => {
                         if (modelControl) expect(models?.map(row => row.key).sort(), cell).toEqual(['claude-3-5-sonnet', 'gpt-5-mini']);
                         else expect(models, `${cell}: response honors requested dimensions`).toBeUndefined();
                         const requests = observations.slice(before);
-                        expect(requests.filter(row => row.path === '/v2/usage/query-batch').length, cell).toBe(1);
+                        expect(requests.filter(row => new URL(row.path, profile.serverUrl).pathname === '/v2/usage/query-batch'), cell).toHaveLength(1);
                         table.push({ cell, requestedDimensions: query.breakdown, returnedDimensions: Object.keys(decoded.breakdowns ?? {}),
                             bytes: requests.reduce((sum, row) => sum + row.bytes, 0), requests: requests.length,
                             seconds: (performance.now() - started) / 1000, eventCount: decoded.totals.eventCount,
