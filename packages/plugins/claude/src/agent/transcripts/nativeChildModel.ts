@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-import { readClaudeAssistantModelId } from '@happier-dev/protocol/agents/claude';
+import { readClaudeAssistantModelId } from '@happier-dev/plugin-sdk/agents';
 
 import { isSafeClaudeJsonlPathSegment, resolveClaudeLogCompanionPath } from '../surfaces/sessions/external/files.js';
 

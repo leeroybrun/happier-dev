@@ -1,4 +1,4 @@
-import { readClaudeAssistantModelId } from '@happier-dev/protocol/agents/claude';
+import { readClaudeAssistantModelId } from '@happier-dev/plugin-sdk/agents';
 import { isReplayClaudeAgentSdkMessage } from './remote/sdk/providerActivity.js';
 
 export type ClaudeEffectiveModelEvidence = Readonly<{

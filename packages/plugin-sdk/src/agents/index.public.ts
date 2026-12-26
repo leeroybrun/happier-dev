@@ -35,6 +35,7 @@ export {
     normalizeClaudeUnifiedTerminalHost,
     normalizeClaudeUnifiedTerminalResumeChoice,
     buildClaudePredecessorMessageMeta,
+    readClaudeAssistantModelId,
     readClaudeSettingSourcesV2,
 } from '../agents.js';
 export type { ClaudeUnifiedTerminalHost, ClaudeUnifiedTerminalResponseLocation, ClaudeUnifiedTerminalResumeChoice } from '../agents.js';
