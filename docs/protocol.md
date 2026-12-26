@@ -324,7 +324,11 @@ A committed Account Usage accounting write advances the existing Account
 Changes cursor with the content-free `account` entity `usage-accounting`.
 A native ingest batch publishes once for its committed changes. Mounted Usage
 reads consume this publication and recover missed writes through Changes
-catch-up without reacquiring accounting on an empty reconnect. The legacy
+catch-up without reacquiring accounting on an empty reconnect. The first
+Account Usage read anchors its relative accounting range after the initial
+Changes cursor is established, so it includes writes already covered by that
+cursor. The Home's first socket connection lets this pending read finish.
+The legacy
 numeric usage socket event retains its scope and gains optional
 `accountingChangeRecorded: true` when this durable publication exists. Updated
 clients use Changes for accounting when that field is present and retain

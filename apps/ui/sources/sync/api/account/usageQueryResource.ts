@@ -2037,6 +2037,13 @@ export async function readUiUsageQueryBatch(
     requireCurrent(context, signal);
     const { queries } = normalizeUsageQueryBatchInput(input);
     const readsAccounting = queries.some(query => query.includeAccounting);
+    if (readsAccounting) {
+        // The initial Changes cursor covers all earlier writes. Anchor the
+        // accounting range after that cut so those writes are in the first read.
+        const { sync } = await import('@/sync/sync');
+        await sync?.awaitInitialAccountRead(context.accountLifetime.scope, signal);
+        requireCurrent(context, signal);
+    }
     const calendarQueryKeys = new Set(queries.filter(query => query.includeAccounting && hasUsageAccountingCalendarDemand(query))
         .map(query => getUsageQueryKey(query)));
     getUsageQueryResourceStore(context);
@@ -2348,11 +2355,6 @@ export async function readUiUsageQueryBatch(
                 || !sameStrictJsonValue(priorSuppressions, accountOwner.coachSuppressions)) publish();
         };
         const readAccountingAndEvidence = async () => {
-        if (readsAccounting) {
-            const { sync } = await import('@/sync/sync');
-            await sync?.awaitInitialAccountRead(context.accountLifetime.scope, signal);
-            requireCurrent(context, signal);
-        }
         const accountingAdmissions: Promise<void>[] = [];
         const pending = requests.filter(query => !skippedAccounting.has(getUsageQueryKey(query)));
         const projectScopeKeys = usageProjectScopeKeys(context.accountLifetime.scope.serverId, pending.flatMap(query => query.projects));
@@ -3159,8 +3161,11 @@ export function getUsageQueryResourceStore(context: UsageQueryAccountContext): U
             if (!current.size && allowanceActivity.get(key) === current) allowanceActivity.delete(key);
         };
     };
-    const readNeedsRecovery = (reference: Parameters<PluginUiResourceStore['getEntry']>[0]) => {
+    const readNeedsRecovery = (reference: Parameters<PluginUiResourceStore['getEntry']>[0], change: HomeAccountChangeEvent) => {
         const snapshot = owner.store.getEntry(reference).getSnapshot();
+        // On first connect the current cold read already owns the cursor cut.
+        // A later reconnect may need to recover a read interrupted while away.
+        if (change.firstConnect && snapshot.pending !== 'idle') return false;
         // Recover an interrupted read. A settled Usage source failure is an
         // admitted answer and its mounted Retry owns the next acquisition.
         return snapshot.pending !== 'idle' || snapshot.value === undefined || snapshot.error !== undefined;
@@ -4258,7 +4263,7 @@ export function getUsageQueryResourceStore(context: UsageQueryAccountContext): U
                     const accountModeChanged = takeAccountModeChange();
                     if (accountModeChanged) replaceAccountInputs();
                     if (!accountModeChanged && typeof change === 'object' && change.source === 'connected'
-                        && change.changesCatchUp === true && !readNeedsRecovery(reference)) return;
+                        && change.changesCatchUp === true && !readNeedsRecovery(reference, change)) return;
                     if (!accountModeChanged && typeof change === 'object' && isUsagePresentationHomeAccountChange(change)) return;
                     if (!accountModeChanged && change === 'session-evidence' && !privateEvidence) return;
                     if (!accountModeChanged && change === 'project-members'
@@ -4584,7 +4589,7 @@ export function getUsageQueryResourceStore(context: UsageQueryAccountContext): U
         // Its subscriber still needs the Home wake when access is granted.
         if (listeners.size > 0 || slicesByQuery.size > 0 || sessionInputs.hasRetainedInputs()) {
             unwatchRetainedHome ??= subscribeHomeAccountChange(onRetainedHomeChange, {
-                reconnect: { readNotCurrent: () => [...listeners.values()].some(({ reference }) => readNeedsRecovery(reference)) },
+                reconnect: { readNotCurrent: change => [...listeners.values()].some(({ reference }) => readNeedsRecovery(reference, change)) },
             });
         } else {
             unwatchRetainedHome?.();

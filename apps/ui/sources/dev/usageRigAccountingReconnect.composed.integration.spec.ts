@@ -3,9 +3,9 @@ import { it, expect, onTestFinished, vi } from 'vitest';
 import type { Duplex } from 'node:stream';
 import { setImmediate as nextTask } from 'node:timers/promises';
 import type { Server as SocketIoServer } from 'socket.io';
-import { normalizeUsageQuery } from '@happier-dev/protocol/inputs/usageQuery';
+import { getUsageQueryKey, normalizeUsageQuery } from '@happier-dev/protocol/inputs/usageQuery';
 import { projectNativeJsonValueForTransport } from '@happier-dev/protocol/json/strictJsonValue';
-import { UsageAnalyticsQueryBatchRequestSchema, UsageEventIngestRequestSchema } from '@happier-dev/protocol/usage/usageAnalyticsContracts';
+import { UsageAnalyticsQueryBatchRequestSchema, UsageAnalyticsQueryBatchResponseSchema, UsageEventIngestRequestSchema } from '@happier-dev/protocol/usage/usageAnalyticsContracts';
 import { accountRoutes } from '../../../server/sources/app/api/routes/account/accountRoutes';
 import { registerAuthPingRoute } from '../../../server/sources/app/api/routes/auth/registerAuthPingRoute';
 import { changesRoutes } from '../../../server/sources/app/api/routes/changes/changesRoutes';
@@ -19,6 +19,7 @@ import { enableMonitoring } from '../../../server/sources/app/api/utils/enableMo
 import { db } from '../../../server/sources/storage/db';
 import { createAccountTokenForTests, createLightSqliteHarness } from '../../../server/sources/testkit/lightSqliteHarness';
 import { installLocalStorageMock } from '../auth/storage/tokenStorage.web.testHelpers';
+import { buildUsageWidgetQueryPlan, resolveUsageWidgetQuery } from '../components/settings/usage/widgets/usageWidgetBatch';
 import { buildUsageAnalyticsViewModel, USAGE_MODEL_MIX_OTHER_KEY } from '../sync/api/account/usageAnalytics';
 import { captureUiUsageQueryAccountContext, decodeUsageQueryResource, getUsageQueryResourceStore, readUiUsageQueryBatch } from '../sync/api/account/usageQueryResource';
 import { getServerFeaturesSnapshot } from '../sync/api/capabilities/serverFeaturesClient';
@@ -100,7 +101,9 @@ it.each([
             let heldCursor = false;
             let cursorAnchored = false;
             const accountingRequests: Array<{ issuedAt: number; queries: number; detail: number;
-                ranges: Array<{ startMs?: number; endMs?: number }>; sessions: number; cursorAnchored: boolean; status?: number; aborted?: boolean }> = [];
+                ranges: Array<{ startMs?: number; endMs?: number }>; sessions: number; cursorAnchored: boolean;
+                status?: number; aborted?: boolean; modelTotals?: number[] }> = [];
+            const accountingReplies: Promise<void>[] = [];
             const home = await restoreServerAccountForTest({ serverUrl: origin, credentials, requestOwnsReachabilityProbes: true,
                 request(input, init) {
                     const path = new URL(String(input)).pathname;
@@ -118,7 +121,17 @@ it.each([
                             ranges: body.queries.map(query => query.dateRange ?? {}),
                             sessions: body.queries.reduce((count, query) => count + (query.filters?.sessionIds?.length ?? 0), 0), cursorAnchored };
                         accountingRequests.push(observation);
-                        return fetch(input, init).then(response => { observation.status = response.status; return response; }, error => {
+                        return fetch(input, init).then(response => {
+                            observation.status = response.status;
+                            if (duringGap && response.ok) {
+                                accountingReplies.push(response.clone().text().then(text => {
+                                    observation.modelTotals = text.trim().split('\n').flatMap(line =>
+                                        UsageAnalyticsQueryBatchResponseSchema.parse(JSON.parse(line)).results.flatMap(result =>
+                                            'value' in result && result.value.modelTimeline?.length ? [result.value.totals.tokens.total] : []));
+                                }));
+                            }
+                            return response;
+                        }, error => {
                             observation.aborted = init.signal?.aborted;
                             throw error;
                         });
@@ -131,25 +144,30 @@ it.each([
                 const context = captureUiUsageQueryAccountContext(credentials)!;
                 const { serverId } = context.accountLifetime.scope;
                 await getServerFeaturesSnapshot({ serverId, force: true });
-                const preset = buildUsageRigPresetPlans(context.accountLifetime.scope, '7days', 'estimated').find(row => row.id === 'usage');
-                expect(preset?.plan.input).toBeDefined();
-                const entry = getUsageQueryResourceStore(context).getEntry({ hostRead: 'usage.query', input: projectNativeJsonValueForTransport(preset!.plan.input!) });
+                const preset = buildUsageRigPresetPlans(context.accountLifetime.scope, '7days', 'estimated')
+                    .find(row => row.id === (duringGap ? 'overview' : 'usage'))!;
+                const modelFlow = resolveUsageWidgetQuery(preset.inventory, { breakdown: ['model'] }, 'usage_flow', false)!;
+                const widgets = new Map(preset.plan.widgets).set('rig-model-flow', modelFlow);
+                const { input } = buildUsageWidgetQueryPlan(context.accountLifetime.scope, widgets, preset.inventory);
+                expect(input).not.toBeNull();
+                const entry = getUsageQueryResourceStore(context).getEntry({ hostRead: 'usage.query', input: projectNativeJsonValueForTransport(input!) });
                 const beforeCold = accountingRequests.length;
-                const coldEvents: Array<{ receivedAt: number; source?: string; usageAccountingAffects?: boolean; usageQueryAffects?: boolean; changesCatchUp?: true }> = [];
-                const stopColdEvents = subscribeHomeAccountChange(({ source, usageAccountingAffects, usageQueryAffects, changesCatchUp }) => {
-                    coldEvents.push({ receivedAt: Date.now(), source, usageAccountingAffects, usageQueryAffects, changesCatchUp });
-                }, { serverIds: [serverId], reconnect: 'refresh' });
+                const coldEvents: Array<{ receivedAt: number; source?: string; changesCatchUp?: true; firstConnect?: true }> = [];
+                const stopColdEvents = subscribeHomeAccountChange(({ source, changesCatchUp, firstConnect }) => {
+                    coldEvents.push({ receivedAt: Date.now(), source, changesCatchUp, firstConnect });
+                }, { serverIds: [serverId], reconnect: { readNotCurrent: () => true } });
                 const release = entry.subscribe(() => {}, true);
                 try {
                     await expect.poll(() => heldCursor && entry.getSnapshot().pending !== 'idle', { timeout: 20_000 }).toBe(true);
                     await nextTask();
                     expect(accountingRequests).toHaveLength(beforeCold);
-                    expect(entry.getSnapshot().value).toBeUndefined();
+                    const beforeAnchor = entry.getSnapshot().value;
+                    expect(beforeAnchor && decodeUsageQueryResource(beforeAnchor).results.some(row => row.accounting)).toBeFalsy();
                     const { apiSocket } = await import('../sync/api/session/apiSocket');
                     const settledTokens = () => {
                         const snapshot = entry.getSnapshot();
                         return snapshot.pending === 'idle' && snapshot.value
-                            ? decodeUsageQueryResource(snapshot.value).results.find(row => row.accounting?.modelTimeline?.length)?.accounting?.totals.tokens.total
+                            ? decodeUsageQueryResource(snapshot.value).results.find(row => row.key === modelFlow.key)?.accounting?.totals.tokens.total
                             : undefined;
                     };
                     if (duringGap) {
@@ -157,7 +175,7 @@ it.each([
                         expect(apiSocket.getSocketId()).toBeFalsy();
                         const abandoned = new AbortController();
                         const reason = new Error('Withdrawn accounting demand');
-                        const withdrawn = expect(readUiUsageQueryBatch(context, preset!.plan.input!, abandoned.signal)).rejects.toBe(reason);
+                        const withdrawn = expect(readUiUsageQueryBatch(context, input!, abandoned.signal)).rejects.toBe(reason);
                         await nextTask();
                         abandoned.abort(reason);
                         await withdrawn;
@@ -177,9 +195,14 @@ it.each([
                         coldCursor.resolve();
                         socketAdmission.resolve();
                         await expect.poll(() => apiSocket.getSocketId(), { timeout: 20_000 }).toBeTruthy();
-                        await expect.poll(settledTokens, { timeout: 20_000 }).toBe(15);
+                        await expect.poll(() => typeof settledTokens(), { timeout: 20_000 }).toBe('number');
+                        await Promise.all(accountingReplies);
+                        const overviewTokens = decodeUsageQueryResource(entry.getSnapshot().value!).results
+                            .find(row => row.key === getUsageQueryKey(preset.inventory))?.accounting?.totals.tokens.total;
                         console.info(JSON.stringify({ kind: 'usage-accounting-initial-gap', seeded: 10, committed: 15, shown: settledTokens(), observedAt,
-                            accountingRequests: accountingRequests.slice(beforeCold), coldEvents }));
+                            overviewTokens, accountingRequests: accountingRequests.slice(beforeCold), coldEvents }));
+                        expect(settledTokens()).toBe(15);
+                        expect(overviewTokens).toBe(15);
                         expect(accountingRequests.slice(beforeCold)).toEqual([expect.objectContaining({ cursorAnchored: true, status: 200 })]);
                         expect(accountingRequests[beforeCold]?.ranges.some(({ startMs, endMs }) =>
                             startMs !== undefined && endMs !== undefined && startMs <= observedAt && observedAt < endMs)).toBe(true);
@@ -191,7 +214,7 @@ it.each([
                     stopColdEvents();
                     const retained = entry.getSnapshot().value;
                     expect(retained).toBeDefined();
-                    const accounting = decodeUsageQueryResource(retained!).results.find(row => row.accounting?.modelTimeline?.length)?.accounting;
+                    const accounting = decodeUsageQueryResource(retained!).results.find(row => row.key === modelFlow.key)?.accounting;
                     expect(accounting?.totals).toMatchObject({ eventCount: 6, tokens: { total: 210 } });
                     const { modelMix } = buildUsageAnalyticsViewModel(accounting!, { period: 'all', metric: 'tokens', focus: null, costMode: 'estimated' }, 0);
                     expect(modelMix.keys.map(({ key, totalTokens }) => ({ key, totalTokens }))).toEqual([
