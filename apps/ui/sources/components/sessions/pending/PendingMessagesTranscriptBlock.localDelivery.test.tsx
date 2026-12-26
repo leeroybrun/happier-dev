@@ -126,6 +126,30 @@ afterEach(() => {
 });
 
 describe('pending transcript local delivery custody', () => {
+    it('keeps the mounted transcript row through the composer, outbox, and Home handoff', async () => {
+        const serverId = getActiveServerSnapshot().serverId;
+        const composer: PendingMessage = {
+            id: 'my-input', localId: 'my-input', source: 'local_outbound', createdAt: 1, updatedAt: 1,
+            text: 'Keep my message', rawRecord: { role: 'user', content: { type: 'text', text: 'Keep my message' }, meta: {} },
+        };
+        const outbox: PendingMessage = { ...composer, id: 'pending-outbox:my-input' };
+        const home: PendingMessage = { ...composer, id: 'home:my-input', source: 'server_pending', pendingDeliveryStatus: 'server_queued' };
+        const render = (message: PendingMessage) => <AppSessionTranscriptSourceProvider sessionId={sessionId} serverId={serverId}>
+            <PendingMessagesTranscriptBlock sessionId={sessionId} serverId={serverId}
+                pendingMessages={[message]} discardedMessages={[]} />
+        </AppSessionTranscriptSourceProvider>;
+        const screen = await renderScreen(render(composer));
+        const firstHost = screen.findHostByTestId('pendingMessages.row:my-input');
+        expect(firstHost).not.toBeNull();
+        for (const message of [outbox, home]) {
+            await screen.update(render(message));
+            const host = screen.findHostByTestId(`pendingMessages.row:${message.id}`);
+            expect(host).not.toBeNull();
+            expect(Object.is(host, firstHost), 'the visible row must retain its mounted host').toBe(true);
+        }
+        await screen.unmount();
+    });
+
     it.each([false, true])('presents queued host onboarding without exposing its model prompt or hiding person input (display facts: %s)', async displayFacts => {
         const onboarding = buildSessionHostOnboardingInputV1({ templateName: 'Garden', templateVersion: '1.2.3',
             authorDisplayName: 'Ana', firstTask: 'Review my change' });

@@ -934,7 +934,6 @@ export function PendingMessagesTranscriptBlock(props: Readonly<{
 
         return (
             <DropdownMenu
-                key={message.id}
                 open={menuOpen}
                 onOpenChange={(next) => {
                     setOpenMenuKey(next ? menuKey : null);
