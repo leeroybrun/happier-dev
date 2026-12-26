@@ -7,10 +7,7 @@ import { Icon, ICON_SIZE } from '@/components/ui/icons/Icon';
 import { Text } from '@/components/ui/text/Text';
 import { resolveThemeColor } from '@/theme/parseThemeColor';
 import { t } from '@/text';
-import {
-  DiffHunkRowTextInsetContext,
-  DiffHunkRowViewportContext,
-} from './hunks/DiffHunkRow';
+import { DiffHunkRowTextInsetContext } from './hunks/DiffHunkRow';
 
 /**
  * The fold Find opened for its current match (Find lab F1d), drawn once for every diff renderer: a faint band in
@@ -28,7 +25,6 @@ export const DiffFindOpenedFoldRow = React.memo(function DiffFindOpenedFoldRow(
   // Like a change row, the band sits in the code column: the renderer says where code text begins, and a
   // sideways-scrolling column keeps the band at the visible width so "Fold again" stays at the pane edge.
   const textInset = React.useContext(DiffHunkRowTextInsetContext);
-  const viewport = React.useContext(DiffHunkRowViewportContext);
   const band = React.useMemo(
     () =>
       resolveThemeColor(theme.colors.find.matchCurrent)
@@ -44,12 +40,6 @@ export const DiffFindOpenedFoldRow = React.memo(function DiffFindOpenedFoldRow(
         styles.row,
         // RN's DimensionValue has no `ch`; only the web Pierre adapter supplies one, and RNW passes CSS lengths through.
         { paddingLeft: textInset as number, backgroundColor: band },
-        viewport
-          ? {
-              width: viewport.width,
-              transform: [{ translateX: viewport.offsetX }],
-            }
-          : null,
       ]}
     >
       <Icon

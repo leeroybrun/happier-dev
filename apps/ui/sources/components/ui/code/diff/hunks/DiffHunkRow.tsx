@@ -37,10 +37,6 @@ const ROW_TEXT_INSET = resolveCodeEditorGutterMetrics({
 /** Below this the row drops its range and key hints so the change name and both buttons fit. */
 const NARROW_ROW_WIDTH = 320;
 
-/** The visible width of an unwrapped code column that scrolls sideways (Happier renderer); null when it wraps. */
-export type DiffHunkRowViewport = Readonly<{ width: number; offsetX: number }>;
-export const DiffHunkRowViewportContext = React.createContext<DiffHunkRowViewport | null>(null);
-
 /** A px inset, or a CSS length on web (Pierre's code column measures its text inset in `ch`). */
 export const DiffHunkRowTextInsetContext = React.createContext<number | `${number}ch`>(ROW_TEXT_INSET);
 
@@ -112,9 +108,6 @@ export const DiffHunkRow = React.memo(function DiffHunkRow(
   // The reason speaks wherever its buttons show: the current change, and any change hovered or focused.
   const shownReason = current || showActions ? (discardReason ?? keepReason) : null;
   const textInset = React.useContext(DiffHunkRowTextInsetContext);
-  // In a sideways-scrolling column the row spans the visible width and stays pinned to its left edge,
-  // so its actions sit at the pane edge, not past the longest line.
-  const viewport = React.useContext(DiffHunkRowViewportContext);
   // The surface follows which change crosses its reading line from the mounted rows (phone review).
   const registry = React.useContext(DiffHunkRowRegistryContext);
   const rowRef = React.useRef<View | null>(null);
@@ -149,9 +142,6 @@ export const DiffHunkRow = React.memo(function DiffHunkRow(
         styles.row,
         // RN's DimensionValue has no `ch`; only the web Pierre adapter supplies one, and RNW passes CSS lengths through.
         { paddingLeft: textInset as number },
-        viewport
-          ? { width: viewport.width, transform: [{ translateX: viewport.offsetX }] }
-          : null,
         current
           ? [
               styles.rowCurrent,
