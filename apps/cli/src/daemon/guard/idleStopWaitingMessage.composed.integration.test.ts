@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { ExecutionRunGetResponseSchema, ExecutionRunStartResponseSchema } from '@happier-dev/protocol';
+import { ExecutionRunGetResponseSchema, ExecutionRunStartResponseSchema, decodePlainMachineStoredContent } from '@happier-dev/protocol';
+import { MachineUpdateMetadataRequestSchema, MachineUpdateMetadataResponseSchema } from '@happier-dev/protocol/machines/metadataUpdate';
+import { Socket } from 'socket.io-client';
 import { withSessionInputRequestV1 } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
 import { answersMessageSentDuringIdleStop, startIdleStopComputer } from './idleStopWaitingMessage.testkit';
 
@@ -16,7 +18,45 @@ vi.mock('node:fs/promises', async importOriginal => {
 
 let computer: Awaited<ReturnType<typeof startIdleStopComputer>>;
 let cleanup: (() => Promise<void>) | undefined;
-beforeAll(async () => { computer = await startIdleStopComputer({ registerCleanup: next => { cleanup = next; } }); }, 120_000);
+beforeAll(async () => {
+  const send = Socket.prototype.emitWithAck;
+  const release = Promise.withResolvers<void>();
+  const published = Promise.withResolvers<unknown>();
+  let heldStartupWrite = false;
+  const wire = vi.spyOn(Socket.prototype, 'emitWithAck').mockImplementation(async function (this: Socket, event, ...args) {
+    if (event === 'machine-update-metadata' && !heldStartupWrite) {
+      const request = MachineUpdateMetadataRequestSchema.parse(args[0]);
+      const metadata = decodePlainMachineStoredContent(request.metadata);
+      if (metadata && typeof metadata === 'object' && 'agentInventory' in metadata) {
+        heldStartupWrite = true;
+        await release.promise;
+        let reply: unknown;
+        try {
+          reply = await send.call(this, event, ...args);
+          return reply;
+        } finally {
+          published.resolve(reply);
+        }
+      }
+    }
+    return await send.call(this, event, ...args);
+  });
+  try {
+    computer = await startIdleStopComputer({
+      registerCleanup: next => { cleanup = next; },
+      async beforeSavePolicy(revision) {
+        // Commit the delayed startup facts after the person reads the policy, before they save.
+        release.resolve();
+        const reply = MachineUpdateMetadataResponseSchema.parse(await published.promise);
+        if (!('result' in reply) || reply.result !== 'success') throw new Error('Startup metadata write was refused');
+        expect(reply.version).toBeGreaterThan(revision);
+      },
+    });
+  } finally {
+    release.resolve();
+    wire.mockRestore();
+  }
+}, 120_000);
 afterAll(async () => { await cleanup?.(); }, 120_000);
 
 it('answers a message once when it arrives while the idle stop is ending the runner', async () => {

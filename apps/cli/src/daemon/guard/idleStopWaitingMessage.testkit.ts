@@ -11,7 +11,7 @@ import { resolveAccountContentSecretKey } from '@happier-dev/protocol/crypto/acc
 import { decodeBase64, encodeBase64 } from '@happier-dev/protocol/crypto/base64';
 import { openEncryptedDataKeyEnvelopeV1 } from '@happier-dev/protocol/crypto/encryptedDataKeyEnvelopeV1';
 import { MachineGuardViewV1Schema } from '@happier-dev/protocol/machines/guard/guardRpcV1';
-import { MachineResourcesPolicyGetResultV1Schema } from '@happier-dev/protocol/machines/resources/machineResourcesPolicyV1';
+import { MachineResourcesPolicyGetResultV1Schema, MachineResourcesPolicyMutationResultV1Schema } from '@happier-dev/protocol/machines/resources/machineResourcesPolicyV1';
 import { sealAccountRecipientDataKey } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
 import { decrypt, encrypt } from '@/api/encryption';
 import { recordInstalledMachineKey } from '@/api/machine/installedMachineKey';
@@ -80,7 +80,11 @@ function createEncryptedAccount() {
  * One computer whose Guard stops an idle Session after a minute, with a native Agent that records what
  * it receives. Files that use it present `/proc/self/cgroup` of an ordinary computer.
  */
-export async function startIdleStopComputer(options: Readonly<{ encrypted?: true; registerCleanup(cleanup: () => Promise<void>): void }>) {
+export async function startIdleStopComputer(options: Readonly<{
+  encrypted?: true;
+  beforeSavePolicy?(revision: number): Promise<void>;
+  registerCleanup(cleanup: () => Promise<void>): void;
+}>) {
   const captureDirectory = await mkdtemp(join(tmpdir(), 'idle-stop-waiting-'));
   let stopDaemon: (() => Promise<void>) | undefined;
   options.registerCleanup(async () => {
@@ -128,10 +132,24 @@ export async function startIdleStopComputer(options: Readonly<{ encrypted?: true
   if (!read.ok) throw new Error(JSON.stringify(read));
   const policy = MachineResourcesPolicyGetResultV1Schema.parse(read.result);
   if (policy.status !== 'ready') throw new Error(JSON.stringify(policy));
-  // One minute is the shortest idle time a person can choose.
-  const saved = await app.execute('machines.resources.policy.set', { machineId: fixture.machineId,
-    expectedRevision: policy.revision, patch: { guard: { idleSessions: { enabled: true, afterMs: 60_000 } } } });
-  expect(saved, JSON.stringify(saved)).toMatchObject({ ok: true });
+  await options.beforeSavePolicy?.(policy.revision);
+  // Startup facts can advance the shared revision. This fixture is the only writer of the policy.
+  const idleSessions = { enabled: true, afterMs: 60_000 };
+  let expectedRevision = policy.revision;
+  for (;;) {
+    const saved = await app.execute('machines.resources.policy.set', { machineId: fixture.machineId,
+      expectedRevision, patch: { guard: { idleSessions } } });
+    if (!saved.ok) throw new Error(JSON.stringify(saved));
+    const receipt = MachineResourcesPolicyMutationResultV1Schema.parse(saved.result);
+    if (receipt.status === 'conflict') {
+      expect(receipt.revision).toBeGreaterThan(expectedRevision);
+      expectedRevision = receipt.revision;
+      continue;
+    }
+    expect(receipt).toMatchObject({ status: expect.stringMatching(/^(applied|unchanged)$/),
+      policy: { guard: { idleSessions } } });
+    break;
+  }
 
   return {
     fixture, person,
