@@ -657,11 +657,13 @@ export function useNewSessionScreenModel(input?: Readonly<{
     const { params: requestedRouteParams, promptLink: linkedPrompt } = useNewSessionHostEntry();
     const hostSuggestedPrompt = embeddedHost?.params.suggestedPrompt;
     const releaseFailedCreationThenRef = React.useRef<(apply: () => void) => Promise<void>>(async (apply) => apply());
+    const managedDraftTouchedRef = React.useRef(false);
+    const markPlacementChosen = React.useCallback(() => { managedDraftTouchedRef.current = true; }, []);
     const { params: routeParams, tempSessionData } = useNewSessionTargetRequest(
         typeof hostSuggestedPrompt === 'string'
             ? { ...requestedRouteParams, suggestedPrompt: hostSuggestedPrompt }
             : requestedRouteParams,
-        releaseFailedCreationThenRef, router.setParams,
+        releaseFailedCreationThenRef, router.setParams, markPlacementChosen,
     );
     const promptLinkBanner = usePromptLinkComposerBanner(linkedPrompt);
     const expandedPromptLink = newSessionLayoutPresented && !promptLinkBanner.collapsed ? promptLinkBanner.offer : null;
@@ -1479,7 +1481,6 @@ export function useNewSessionScreenModel(input?: Readonly<{
     const managedMachineAcquisitionRef = React.useRef(managedMachineAcquisition);
     managedMachineAcquisitionRef.current = managedMachineAcquisition;
     const getManagedMachineAcquisition = React.useCallback(() => managedMachineAcquisitionRef.current, []);
-    const managedDraftTouchedRef = React.useRef(Boolean(tempSessionData?.managedMachineSelection));
     const [managedMachinePrewarm, setManagedMachinePrewarm] = React.useState<Readonly<{
         draft: ManagedMachineSelectionDraft; accountId: string;
     }> | null>(null);
@@ -1506,9 +1507,10 @@ export function useNewSessionScreenModel(input?: Readonly<{
     React.useEffect(() => {
         if (managedMachineSelection === null) setManagedMachineAcquisition(null);
     }, [managedMachineSelection]);
-    // Text edits are committed by Composer. Keep the saved setup until this screen can project
-    // the same Home and continuation, so a partially restored setup cannot autosave over them.
-    const restoringManagedDraft = !managedDraftTouchedRef.current && Boolean(persistedDraft?.managedMachineAcquisition)
+    // Text edits are committed by Composer. Preserve the saved continuation until it can be
+    // restored on its Home or the author commits a replacement placement.
+    const restoringManagedDraft = !managedDraftTouchedRef.current && !tempSessionData?.managedMachineSelection
+        && Boolean(persistedDraft?.managedMachineAcquisition)
         && (!persistedTargetMatches || (!managedMachineAcquisition && (managedMachineSelection !== null
             || !placementForPersistence.placementExplicit)));
     const selectionOrigin = React.useMemo(() => readDestinationPoolOrigin(executionTarget, managedMachineSelection),
@@ -2850,6 +2852,10 @@ export function useNewSessionScreenModel(input?: Readonly<{
         onRememberEngineSelection: rememberEngineSelection,
         onExplicitBackendTargetSelection: clearBackendTargetRouteParamsAfterExplicitSelection,
     });
+    const commitDirectoryIntent = React.useCallback((intent: Parameters<typeof setDirectoryIntent>[0]) => {
+        markPlacementChosen();
+        setDirectoryIntent(intent);
+    }, [markPlacementChosen, setDirectoryIntent]);
     const newSessionComposerDocument = useNewSessionComposerDocument({
         draftId,
         draftScope,
@@ -2870,7 +2876,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
         isSubmitting: isCreating,
         isPresented: newSessionRouteIsFocused,
         documentActive: embeddedHost?.documentActive,
-        setDirectoryIntent: directoryIntentFixed ? undefined : setDirectoryIntent,
+        setDirectoryIntent: directoryIntentFixed ? undefined : commitDirectoryIntent,
         applyAgentIntent: async intent => applyNewSessionDraftAgentIntent({ intent, entries: resolvedBackendEntries,
             getPreferredPlacement: entry => getBackendEntryPlacementAvailability(entry).preferred,
             selectEngineSelection: (entry, selection) => {
@@ -3399,6 +3405,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
         if (!serverId) return;
         releaseFailedCreationThenRef.current(() => {
             if (serverId === targetServerId) {
+                markPlacementChosen();
                 setSelectedMachineTarget({
                     machineId: target.machineId,
                     selectionOrigin: target.poolId ? { kind: 'machine_pool', poolId: target.poolId } : null,
@@ -3412,7 +3419,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
                 path: undefined,
             });
         });
-    }, [router, setSelectedMachineTarget, targetServerId]);
+    }, [markPlacementChosen, router, setSelectedMachineTarget, targetServerId]);
     const selectHomeCloudController = React.useCallback(() => {
         commitExactMachineTarget({ serverId: targetServerId, machineId: null });
     }, [commitExactMachineTarget, targetServerId]);
@@ -3429,6 +3436,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
     ) => {
         if (!targetServerId) return;
         void releaseFailedCreationThenRef.current(() => {
+            markPlacementChosen();
             setTemporaryComputerTarget({
                 serverId: targetServerId,
                 artifactTarget,
@@ -3439,7 +3447,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
             });
             router.setParams({ machineId: undefined, machinePoolId: undefined, spawnServerId: targetServerId });
         });
-    }, [router, setTemporaryComputerTarget, targetServerId]);
+    }, [markPlacementChosen, router, setTemporaryComputerTarget, targetServerId]);
     const selectManagedMachine = React.useCallback((draft: ManagedMachineSelectionDraft, serverId = targetServerId, options?: NewSessionData['managedMachineUseOptions']) => {
         // A stable Home identity is never a local server-profile routing id.
         if (!serverId || getServerProfileById(serverId)?.serverIdentityId !== draft.selection.homeId) return;
@@ -5281,9 +5289,9 @@ export function useNewSessionScreenModel(input?: Readonly<{
             // A pull request's checkout is where the Session works; a Project's folder still follows the saved choices.
             setCheckoutCreationDraft(null, projectFolder ? undefined : { machineId, path });
             setSelectedMachineTarget({ machineId, path });
-            setDirectoryIntent({ kind: 'path', path });
+            commitDirectoryIntent({ kind: 'path', path });
         });
-    }, [newSessionComposerDocument.isCurrent, setCheckoutCreationDraft, setDirectoryIntent, setSelectedMachineTarget, temporaryComputerTargetBinding]);
+    }, [commitDirectoryIntent, newSessionComposerDocument.isCurrent, setCheckoutCreationDraft, setSelectedMachineTarget, temporaryComputerTargetBinding]);
 
     const quickCreateWorktreeRef = React.useRef<(() => void) | null>(null);
     const sameFolderSelectedRef = React.useRef<(() => void) | null>(null);

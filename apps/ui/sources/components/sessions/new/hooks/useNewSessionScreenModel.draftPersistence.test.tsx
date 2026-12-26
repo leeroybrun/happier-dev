@@ -1539,7 +1539,11 @@ describe('useNewSessionScreenModel (draft hydration)', () => {
         }
     });
 
-    it('keeps the submitted computer and typed model when a reopened composer autosaves before its Home is ready', async () => {
+    it.each([
+        'leave the computer alone', 'choose another computer after restore', 'choose another computer during restore',
+        'choose another Home', 'choose a folder on another Home', 'edit the Agent and model while waiting for the stored Home',
+    ] as const)(
+        'preserves a managed draft across autosave and reload when I %s', async choice => {
         enabledAgentIdsState.value = ['codex', 'claude', 'opencode'];
         useRealDraftRepository.value = true;
         useRealDraftAutoPersist.value = true;
@@ -1580,14 +1584,29 @@ describe('useNewSessionScreenModel (draft hydration)', () => {
             await act(async () => { await vi.advanceTimersByTimeAsync(resolveNewSessionDraftAutoPersistDelayMs({ platformOS: 'web' })); });
             await flushSessionDraftLocally({ scope, address });
         };
-        const { updateEffectiveHomeViewState } = await import('@/sync/domains/server/selection/homeViewSelectionState');
-        const { listServerProfiles } = await import('@/sync/domains/server/serverProfiles');
+        const { selectAllHomes, updateEffectiveHomeViewState } = await import('@/sync/domains/server/selection/homeViewSelectionState');
+        const { listServerProfiles, resolveServerProfileScopeId } = await import('@/sync/domains/server/serverProfiles');
         const otherHome = listServerProfiles().find(profile => profile.serverUrl === 'https://server-b');
         if (!otherHome) throw new Error('Expected the other fixture Home');
+        const otherServerId = resolveServerProfileScopeId(otherHome);
+        const ownMachineId = 'own-computer-on-b';
+        const chosenPath = '/home/own/repo';
+        const computerChoice = choice === 'choose another computer after restore' || choice === 'choose another computer during restore';
+        const folderChoice = choice === 'choose a folder on another Home';
+        const keepPlacement = choice === 'leave the computer alone' || choice === 'edit the Agent and model while waiting for the stored Home';
+        const engineEdit = choice === 'choose another computer during restore' || choice === 'edit the Agent and model while waiting for the stored Home';
+        const editedEngine = { agentType: 'codex', modelSelection: { ref: { modelId: 'gpt-5' } } };
+        machineListByServerIdState.value = {
+            ...machineListByServerIdState.value,
+            [otherServerId]: [{ id: ownMachineId, metadata: { displayName: 'Own computer', host: 'own', homeDir: '/home/own' } }],
+        };
+        routerSetParamsMock.mockImplementation(patch => { searchParamsState.value = { ...searchParamsState.value, ...patch }; });
         const selectHome = (id: string | null) => updateEffectiveHomeViewState(current => ({
             ...current, activeTargetKind: id ? 'server' : null, activeTargetId: id,
         }), { scope: 'device' });
-        await selectHome(otherHome.id);
+        if (folderChoice) searchParamsState.value = { spawnServerId: otherServerId, machineId: ownMachineId };
+        if (choice === 'choose another computer after restore' || choice === 'choose another Home') await selectAllHomes({ scope: 'device' });
+        else await selectHome(otherHome.id);
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
             const phone = await renderNewSessionScreenModel(() => {}, { draftId });
@@ -1597,22 +1616,83 @@ describe('useNewSessionScreenModel (draft hydration)', () => {
                     if (model.variant !== 'simple') throw new Error('Expected the phone composer');
                     return model.simpleProps;
                 };
-                expect(composer().targetServerId).not.toBe(scope.serverId);
+                if (choice === 'choose another computer after restore' || choice === 'choose another Home') {
+                    expect(composer().targetServerId).toBe(scope.serverId);
+                    expect(useCreateNewSessionArgsRef.current).toMatchObject({ managedMachineSelection, managedMachineAcquisition });
+                } else {
+                    expect(composer().targetServerId).not.toBe(scope.serverId);
+                }
                 await act(async () => composer().setSessionPrompt('Edited during restore'));
+                if (engineEdit) {
+                    await act(async () => composer().onAgentPickerSelect?.('agent:happier.agent.codex/codex'));
+                    expect(composer().agentType).toBe('codex');
+                    await act(async () => composer().setModelMode?.('gpt-5'));
+                    expect(composer().modelMode).toBe('gpt-5');
+                }
                 await save();
                 expect(adapter.readNewSessionDraftFromRepository({ scope, draftId })).toMatchObject({
                     input: 'Edited during restore', targetServerId: scope.serverId, managedMachineSelection, managedMachineAcquisition, modelSelection,
                 });
-                await act(async () => { await selectHome(scope.serverId); });
-                await phone.rerender();
-                expect(useCreateNewSessionArgsRef.current).toMatchObject({ managedMachineSelection, managedMachineAcquisition });
-                await save();
-                expect(adapter.readNewSessionDraftFromRepository({ scope, draftId })).toMatchObject({
-                    managedMachineSelection, managedMachineAcquisition, modelSelection,
-                });
+                if (!keepPlacement) {
+                    if (computerChoice) {
+                        const picker = composer().machinePopover;
+                        if (typeof picker?.renderContent !== 'function') throw new Error('Expected the real computer picker');
+                        const { NewSessionMachineSelectionContent } = await import('../components/NewSessionMachineSelectionContent');
+                        const screen = await renderScreen(<>{picker.renderContent({ maxHeight: 420, requestClose: () => {} })}</>);
+                        try {
+                            const list = screen.root.findByType(NewSessionMachineSelectionContent);
+                            const machine = materializeStorageMachines(machineListByServerIdState.value[otherServerId]!)[0]!;
+                            await act(async () => list.props.onSelectScopedMachine({ ...machine, serverId: otherServerId }));
+                        } finally {
+                            await screen.unmount();
+                        }
+                    } else if (folderChoice) {
+                        const content = composer().pathPopover?.renderContent?.({ maxHeight: 420, requestClose: () => {} });
+                        if (!React.isValidElement<{ onSubmitSelectedPath: (path: string) => void }>(content)) throw new Error('Expected the real folder picker');
+                        await act(async () => content.props.onSubmitSelectedPath(chosenPath));
+                    } else {
+                        const { setNewSessionPickerReturnParams } = await import('../navigation/setNewSessionPickerReturnParams');
+                        setNewSessionPickerReturnParams({
+                            router: { replace: ({ params }) => { searchParamsState.value = params ?? {}; } },
+                            navigation: {},
+                            routeParams: { spawnServerId: otherServerId },
+                        });
+                    }
+                    await phone.rerender();
+                    expect(composer().targetServerId).toBe(otherServerId);
+                    if (computerChoice || folderChoice) expect(useCreateNewSessionArgsRef.current?.selectedMachineId).toBe(ownMachineId);
+                    await save();
+                } else {
+                    await act(async () => { await selectHome(scope.serverId); });
+                    await phone.rerender();
+                    expect(useCreateNewSessionArgsRef.current).toMatchObject({ managedMachineSelection, managedMachineAcquisition });
+                    await save();
+                }
             } finally { await phone.unmount(); }
+
+            searchParamsState.value = {};
+            resetSessionDraftRepositoryForTests();
+            await reloadSessionDraftFromLocalPersistence({ scope, address });
+            const expectedPlacement = keepPlacement
+                ? { targetServerId: scope.serverId, managedMachineAcquisition, managedMachineSelection }
+                : { targetServerId: otherServerId, managedMachineAcquisition: null, managedMachineSelection: null,
+                    ...(computerChoice || folderChoice ? { selectedMachineId: ownMachineId } : {}),
+                    ...(folderChoice ? { selectedPath: chosenPath } : {}) };
+            expect(adapter.readNewSessionDraftFromRepository({ scope, draftId })).toMatchObject({
+                input: 'Edited during restore', ...expectedPlacement,
+                ...(engineEdit ? editedEngine : keepPlacement ? { modelSelection } : {}),
+            });
+            const reopened = await renderNewSessionScreenModel(() => {}, { draftId });
+            try {
+                expect(useCreateNewSessionArgsRef.current).toMatchObject(expectedPlacement);
+                if (engineEdit) {
+                    const model = reopened.getCurrent();
+                    expect(model.variant === 'simple' && model.simpleProps).toMatchObject({ agentType: 'codex', modelMode: 'gpt-5' });
+                }
+            } finally { await reopened.unmount(); }
         } finally {
             vi.useRealTimers();
+            routerSetParamsMock.mockReset();
             await selectHome(null);
         }
     });

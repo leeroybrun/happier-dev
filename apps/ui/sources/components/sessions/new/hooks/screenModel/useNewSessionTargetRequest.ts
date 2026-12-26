@@ -7,9 +7,9 @@ import { getTempData, peekTempData, type NewSessionData } from '@/utils/sessions
 // These fields carry placement and its Home/Account context. The local
 // suggestion travels with that placement so declining a move also drops its text.
 type TargetEntryParams = NewSessionRouteDto & Readonly<{ suggestedPrompt?: string }>;
+const placementRouteKeys = ['machineId', 'machinePoolId', 'spawnServerId', 'directory', 'directoryKind', 'path'] as const;
 const targetRouteKeys = [
-    'machineId', 'machinePoolId', 'spawnServerId', 'draftServerId', 'draftAccountId',
-    'directory', 'directoryKind', 'path', 'worktree', 'dataId', 'suggestedPrompt',
+    ...placementRouteKeys, 'draftServerId', 'draftAccountId', 'worktree', 'dataId', 'suggestedPrompt',
 ] as const satisfies readonly (keyof TargetEntryParams)[];
 type TargetRouteParams = Pick<TargetEntryParams, typeof targetRouteKeys[number]>;
 
@@ -28,6 +28,7 @@ export function useNewSessionTargetRequest(
     params: TargetEntryParams,
     releaseFailedCreationThen: React.RefObject<(apply: () => void) => Promise<void>>,
     setParams: (params: TargetRouteParams) => void,
+    onPlacementChosen: () => void,
 ): Readonly<{ params: TargetEntryParams; tempSessionData: NewSessionData | null }> {
     const data = React.useMemo(() => params.dataId ? peekTempData<NewSessionData>(params.dataId) : null, [params.dataId]);
     const [accepted, setAccepted] = React.useState(() => readTargetRequest(params, data));
@@ -38,15 +39,21 @@ export function useNewSessionTargetRequest(
     const returnToAccepted = useEventCallback(() => setParams(accepted.params));
 
     const releaseRequest = useEventCallback((current: () => boolean) => {
-        if (!pending) {
+        const accept = () => {
+            if (placementRouteKeys.some(key => request.params[key]?.trim() && request.params[key] !== accepted.params[key])) {
+                onPlacementChosen();
+            }
             setAccepted(request);
+        };
+        if (!pending) {
+            accept();
             return;
         }
         let applied = false;
         void releaseFailedCreationThen.current(() => {
             if (!current()) return;
             applied = true;
-            setAccepted(request);
+            accept();
         }).then(() => {
             // Return the navigation carrier too, so selecting the same Machine
             // again after declining is a fresh request rather than an unchanged param.
