@@ -112,6 +112,27 @@ mod mcp_bridge;
 #[cfg(target_os = "linux")]
 mod linux_webkit_env;
 
+#[cfg(desktop)]
+fn build_desktop_cleanup_app<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    context: tauri::Context<R>,
+) -> tauri::Result<tauri::App<R>> {
+    let app = builder.build(context)?;
+    // Standalone cleanup exits without running the event loop, so register the adapter here.
+    autostart::register_handle(app.handle())?;
+    Ok(app)
+}
+
+#[cfg(all(desktop, test))]
+#[test]
+fn desktop_cleanup_can_access_the_login_item_without_running_the_event_loop() {
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    use tauri_plugin_autostart::ManagerExt;
+
+    let app = build_desktop_cleanup_app(mock_builder(), mock_context(noop_assets())).unwrap();
+    let _login_item = app.autolaunch();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
@@ -127,14 +148,7 @@ pub fn run() {
         }
         // No single-instance forwarding, webviews, tray, or setup acquisition.
         // Windows installers wait for this process before removing its bundled helper.
-        let result = tauri::Builder::default()
-            // Register the existing login-item adapter so cleanup can remove this app's
-            // registration. Registering the adapter never enables a login item.
-            .setup(|app| {
-                autostart::register(app)?;
-                Ok(())
-            })
-            .build(context)
+        let result = build_desktop_cleanup_app(tauri::Builder::default(), context)
             .map_err(|error| format!("Unable to initialize desktop cleanup: {error}"))
             .and_then(|app| system_tasks::uninstall_desktop_components(app.handle()));
         if let Err(error) = result {

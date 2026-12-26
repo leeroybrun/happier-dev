@@ -15,7 +15,7 @@
 use std::sync::Mutex;
 
 #[cfg(desktop)]
-use tauri::{App, AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 #[cfg(desktop)]
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartManagerExt};
@@ -29,16 +29,6 @@ use crate::tray::model::AutostartMode;
 #[cfg(desktop)]
 #[derive(Default)]
 pub struct AppAutostartState(Mutex<Option<bool>>);
-
-#[cfg(desktop)]
-pub fn register(app: &mut App) -> tauri::Result<()> {
-    app.handle().plugin(tauri_plugin_autostart::init(
-        MacosLauncher::LaunchAgent,
-        Some(vec![MENU_BAR_ARG]),
-    ))?;
-    app.manage(AppAutostartState::default());
-    Ok(())
-}
 
 /// Explicit removal also removes this app's own login item. It never changes another
 /// channel's registration, and failure keeps the uninstall operation retryable.
@@ -118,9 +108,9 @@ pub fn follow_login_start_setting(app: &AppHandle, mode: Option<AutostartMode>) 
     }
 }
 
-/// Deferred startup boundary: registers the login-item plugin and state via `&AppHandle`.
+/// Registers the login-item plugin and state for desktop startup and standalone cleanup.
 #[cfg(desktop)]
-pub fn register_handle(app: &AppHandle) -> tauri::Result<()> {
+pub fn register_handle<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     app.plugin(tauri_plugin_autostart::init(
         MacosLauncher::LaunchAgent,
         Some(vec![MENU_BAR_ARG]),
