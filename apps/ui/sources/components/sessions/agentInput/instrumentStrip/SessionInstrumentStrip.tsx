@@ -293,7 +293,7 @@ export const SessionInstrumentStrip = React.memo(function SessionInstrumentStrip
         return (
             <AgentInputStatusBadge
                 key={`badge-${key}`}
-                anchorRef={renderPopover ? statusBadgeAnchorRef : undefined}
+                anchorRef={renderPopover && activeStatusBadgeKey === key ? statusBadgeAnchorRef : undefined}
                 onPress={renderPopover
                     ? () => {
                         setActiveStatusBadgeKey(activeStatusBadgeKey === key ? null : key);

@@ -15,6 +15,8 @@ import {
 import { buildSessionDraftSyncStatusBadge } from '@/components/sessions/drafts/sessionDraftStatusPresentation';
 import { preloadTranslations, setPreferredLanguageFromSettings, t } from '@/text';
 
+import type { AgentInputStatusBadge } from '../agentInputContracts';
+
 /** The composer's status row as a browser lays it out: a phone recomposes it rather than overflowing. */
 
 vi.mock('react-native', async () => vi.importActual('react-native-web'));
@@ -53,6 +55,72 @@ afterEach(async () => {
   root = null;
   host?.remove();
   host = null;
+});
+
+it('anchors Work and Side Question to the badge that opened the popover', async () => {
+  const workId = 'session-work-state-status-badge';
+  const questionId = 'session-side-question-chip';
+  let anchor: unknown;
+  function Popover({ id, anchorRef, onRequestClose }: {
+    id: string;
+    anchorRef: React.RefObject<unknown>;
+    onRequestClose: () => void;
+  }) {
+    React.useLayoutEffect(() => {
+      anchor = anchorRef.current;
+    }, [anchorRef, id]);
+    return <button data-testid={`${id}:popover`} onClick={onRequestClose}>Close</button>;
+  }
+  const work: AgentInputStatusBadge = {
+    key: 'work',
+    placement: 'withStatus',
+    label: 'Goal active',
+    testID: workId,
+    renderPopover: (props) => <Popover id={workId} {...props} />,
+  };
+  const question: AgentInputStatusBadge = {
+    key: 'side-question',
+    placement: 'withStatus',
+    label: 'What is the next step?',
+    testID: questionId,
+    dismiss: { label: 'Dismiss', onPress: () => {} },
+    renderPopover: (props) => <Popover id={questionId} {...props} />,
+  };
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const render = (statusBadges: AgentInputStatusBadge[]) => act(async () => {
+    root!.render(
+      <View style={{ width: 850 }}>
+        <SessionInstrumentStrip statusBadges={statusBadges} />
+      </View>,
+    );
+  });
+  const element = (id: string) => host!.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const click = (id: string) => act(async () => element(id)!.click());
+  const expectPopoverAt = (id: string) => {
+    expect(element(`${id}:popover`)).not.toBeNull();
+    expect(anchor).toBe(element(id));
+  };
+
+  await render([work, question]);
+  await click(workId);
+  expectPopoverAt(workId);
+
+  await click(`${questionId}:toggle`);
+  expect(element(`${workId}:popover`)).toBeNull();
+  expectPopoverAt(questionId);
+
+  await click(`${questionId}:popover`);
+  expect(element(`${questionId}:popover`)).toBeNull();
+  await click(workId);
+  expectPopoverAt(workId);
+
+  await render([question]);
+  expect(element(workId)).toBeNull();
+  expect(element(`${workId}:popover`)).toBeNull();
+  await click(`${questionId}:toggle`);
+  expectPopoverAt(questionId);
 });
 
 const REASON = 'Connected services · Unavailable';
