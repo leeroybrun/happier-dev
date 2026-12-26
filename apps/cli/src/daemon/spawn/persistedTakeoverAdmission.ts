@@ -11,6 +11,9 @@ import type { SessionTrackingKey } from '../sessions/sessionTrackingKey';
 export const HAPPIER_PERSISTED_TAKEOVER_ADMISSION_ENV_KEY =
   'HAPPIER_PERSISTED_TAKEOVER_ADMISSION';
 
+export const PERSISTED_TAKEOVER_ADMISSION_CANCELLED =
+  'persisted_takeover_admission_cancelled';
+
 export type TakeoverAdmissionMode = 'persisted' | 'external_linked';
 
 export type HostPrivatePersistedTakeoverAdmission = Readonly<{
@@ -133,7 +136,7 @@ export function createPersistedTakeoverAdmissionWaiter(): PersistedTakeoverAdmis
         if (pendingByAttempt.get(key) !== pending) return;
         settle(parsed, {
           status: 'failed',
-          errorCode: 'persisted_takeover_admission_cancelled',
+          errorCode: PERSISTED_TAKEOVER_ADMISSION_CANCELLED,
         });
       };
       let readProvisionalTargetMarker: ProvisionalTargetMarkerReader | undefined;

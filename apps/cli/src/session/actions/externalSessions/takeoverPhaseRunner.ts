@@ -40,10 +40,11 @@ import type {
   SpawnSessionOptions,
   SpawnSessionResult,
 } from '@/session/shared/spawnSessionContract';
-import type {
-  PersistedTakeoverAdmissionWaitRegistration,
-  PersistedTakeoverAdmissionWaiter,
-  PersistedTakeoverAdmissionContext,
+import {
+  PERSISTED_TAKEOVER_ADMISSION_CANCELLED,
+  type PersistedTakeoverAdmissionWaitRegistration,
+  type PersistedTakeoverAdmissionWaiter,
+  type PersistedTakeoverAdmissionContext,
 } from '@/daemon/spawn/persistedTakeoverAdmission';
 import type { SessionTrackingKey } from '@/daemon/sessions/sessionTrackingKey';
 import type {
@@ -862,39 +863,23 @@ export function createExternalSessionExternalLinkedTakeoverPhaseRunner(
         },
         spawnSession: dependencies.spawnSession,
       });
-      if (!spawned.ok || spawned.value.type !== 'success') {
-        const refused = admissionWait.readOutcome();
-        admissionWait.cancel();
-        admissionWait = null;
-        const reconciled = await reconcileCommittedRuntimeBindingFailure(
-          active,
-          attemptId,
-          admission,
-        );
-        if (reconciled) return reconciled;
-        if (refused?.status === 'failed' && refused.preflightRefusal) {
-          return await undoAttempt(attemptId, refused.preflightRefusal);
-        }
-        return await failPreSpawn(
-          active,
-          'spawn_failed',
-          'External-linked takeover runtime did not start.',
-          'spawning',
-          admission,
-          spawned.ok && spawned.value.type === 'error' ? projectTakeoverSpawnFailure(spawned.value, nowMs()) : undefined,
-        );
-      }
-      const admissionOutcome = await admissionWait!.outcome;
+      const runtimeStarted = spawned.ok && spawned.value.type === 'success';
+      // Startup can fail because the exact admission waiter already settled.
+      // Capture that outcome before cancelling an unfinished admission.
+      const admissionOutcome = runtimeStarted
+        ? await admissionWait.outcome
+        : admissionWait.readOutcome();
+      if (!runtimeStarted) admissionWait.cancel();
       admissionWait = null;
       const admittedRecord = await readExternalSessionOperationRecord(
         admission.recordsDirectory,
         active.operationId,
       );
-      if (admissionOutcome.status === 'committed' && admittedRecord) {
+      if (runtimeStarted && admissionOutcome?.status === 'committed' && admittedRecord) {
         return operationSuccess(await publishBestEffort(admittedRecord, admission));
       }
       if (
-        admissionOutcome.status === 'failed'
+        admissionOutcome?.status === 'failed'
         && admissionOutcome.errorCode === EXTERNAL_LINKED_ADMISSION_ACK_AMBIGUOUS
       ) {
         const reconciliation = await awaitAdmissionReconciliation(active, attemptId, admission);
@@ -907,7 +892,7 @@ export function createExternalSessionExternalLinkedTakeoverPhaseRunner(
         admission,
       );
       if (reconciled) return reconciled;
-      if (admissionOutcome.status === 'failed' && admissionOutcome.preflightRefusal) {
+      if (admissionOutcome?.status === 'failed' && admissionOutcome.preflightRefusal) {
         return await undoAttempt(attemptId, admissionOutcome.preflightRefusal);
       }
       if (
@@ -919,6 +904,20 @@ export function createExternalSessionExternalLinkedTakeoverPhaseRunner(
         && admittedRecord.error?.code === 'spawn_failed'
       ) {
         return operationSuccess(await publishBestEffort(admittedRecord, admission));
+      }
+      if (
+        !runtimeStarted
+        && (admissionOutcome?.status !== 'failed'
+          || admissionOutcome.errorCode === PERSISTED_TAKEOVER_ADMISSION_CANCELLED)
+      ) {
+        return await failPreSpawn(
+          active,
+          'spawn_failed',
+          'External-linked takeover runtime did not start.',
+          'spawning',
+          admission,
+          spawned.ok && spawned.value.type === 'error' ? projectTakeoverSpawnFailure(spawned.value, nowMs()) : undefined,
+        );
       }
       return await failPreSpawn(
         active,

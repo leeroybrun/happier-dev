@@ -19,7 +19,13 @@ import {
   resolveExternalSessionOperationAccountScope,
   writeExternalSessionOperationRecord,
 } from './operationRecordStore';
-import { createPersistedTakeoverAdmissionWaiter } from '@/daemon/spawn/persistedTakeoverAdmission';
+import { mintSessionTrackingKey } from '@/daemon/sessions/sessionTrackingKey';
+import {
+  createPersistedTakeoverAdmissionWaiter,
+  type HostPrivatePersistedTakeoverAdmission,
+  type PersistedTakeoverAdmissionWaiter,
+} from '@/daemon/spawn/persistedTakeoverAdmission';
+import { waitForSessionWebhook } from '@/daemon/spawn/waitForSessionWebhook';
 import {
   repairExternalSessionOperationProgressProjections,
 } from './operationProgressPublisher';
@@ -58,6 +64,23 @@ function occurrenceId(label: string): PluginRuntimeOccurrenceId {
   const created = createPluginRuntimeOccurrenceId(label);
   occurrenceIds.set(label, created);
   return created;
+}
+
+function waitForTakeoverStartup(
+  admissionWaiter: PersistedTakeoverAdmissionWaiter,
+  correlation: HostPrivatePersistedTakeoverAdmission,
+) {
+  const takeoverAdmission = admissionWaiter.getRegistration(correlation);
+  if (!takeoverAdmission) throw new Error('expected registered takeover admission');
+  return waitForSessionWebhook({
+    trackingKey: mintSessionTrackingKey(),
+    pid: process.pid,
+    spawnAwaiterByKey: new Map(),
+    spawnResultResolverByKey: new Map(),
+    spawnWebhookTimeoutByKey: new Map(),
+    takeoverAdmission,
+    timeoutErrorMessage: 'expected takeover admission to settle',
+  });
 }
 
 function externalLinkedRecord(): ExternalSessionOperationRecordV1 {
@@ -791,6 +814,7 @@ describe('external-linked durable takeover continuation', () => {
       if (!correlation || correlation.mode !== 'external_linked') {
         throw new Error('expected external-linked admission correlation');
       }
+      const startup = waitForTakeoverStartup(admissionWaiter, correlation);
       await admissionOwner.admit({
         mode: 'external_linked',
         sessionId: record.request.sessionId,
@@ -802,10 +826,7 @@ describe('external-linked durable takeover continuation', () => {
           publisherGeneration: '1',
         },
       }).catch((error: unknown) => { admitError = error; });
-      return {
-        type: 'success' as const,
-        sessionId: record.request.sessionId,
-      };
+      return await startup;
     });
     try {
       await writeExternalSessionOperationRecord(activeServerDir, record);
@@ -1838,6 +1859,7 @@ describe('external-linked durable takeover continuation', () => {
       }
       spawned += 1;
       if (spawned === 1) {
+        const startup = waitForTakeoverStartup(admissionWaiter, correlation);
         try {
           await admissionOwner.admit({
             ...correlation,
@@ -1857,6 +1879,7 @@ describe('external-linked durable takeover continuation', () => {
             throw error;
           }
         }
+        return await startup;
       } else {
         const current = await readExternalSessionOperationRecord(
           activeServerDir,
