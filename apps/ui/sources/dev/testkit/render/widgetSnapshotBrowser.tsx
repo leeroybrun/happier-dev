@@ -9,10 +9,25 @@ import { WidgetSnapshotConfirmPanel } from '@/components/widgets/definitions/Wid
 import { createWidgetSnapshotCaptureSlot } from '@/components/widgets/definitions/widgetSnapshotCapture';
 import { ModalProvider } from '@/modal/ModalProvider';
 import { PopoverBoundaryProvider } from '@/components/ui/popover/PopoverBoundary';
+import { t } from '@/text';
 import { WorkspaceBrowserPresentation } from './WorkspaceBrowserPresentation';
 
 const slot = createWidgetSnapshotCaptureSlot();
 let commits = 0;
+let refusalCommit: number | null = null;
+let refusalSample: { before: number; after: number } | null = null;
+
+function recordCommit(): void {
+    commits++;
+    if (refusalCommit !== null) return;
+    const note = document.querySelector('[data-testid="snapshot-browser.note"]');
+    if (note?.textContent !== t('widgetDefinition.snapshotFailed')) return;
+    const before = commits;
+    refusalCommit = before;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        refusalSample = { before, after: commits };
+    }));
+}
 const snapshotDocument = PluginDeclarativeDocumentV1Schema.parse({ version: 1, root: {
     kind: 'text', text: 'Private installed Resource revision 5',
 } });
@@ -33,8 +48,8 @@ function SnapshotCard() {
     </PopoverBoundaryProvider></View>;
 }
 
-Object.assign(globalThis, { widgetSnapshotBrowser: { readCommits: () => commits, mount() {
+Object.assign(globalThis, { widgetSnapshotBrowser: { readRefusalSample: () => refusalSample, mount() {
     createRoot(document.getElementById('root')!).render(<WorkspaceBrowserPresentation><SafeAreaProvider initialMetrics={{
         frame: { x: 0, y: 0, width: innerWidth, height: innerHeight }, insets: { top: 0, right: 0, bottom: 0, left: 0 },
-    }}><ModalProvider><React.Profiler id="snapshot-flow" onRender={() => { commits++; }}><SnapshotCard /></React.Profiler></ModalProvider></SafeAreaProvider></WorkspaceBrowserPresentation>);
+    }}><ModalProvider><React.Profiler id="snapshot-flow" onRender={recordCommit}><SnapshotCard /></React.Profiler></ModalProvider></SafeAreaProvider></WorkspaceBrowserPresentation>);
 } } });

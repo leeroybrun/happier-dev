@@ -52,14 +52,15 @@ it('keeps the renderer responsive through one trusted snapshot primary press', a
         expect(point.hit).toBe(true);
         await page.mouse.click(point.x, point.y);
         expect(await page.evaluate(() => document.readyState)).toBe('complete');
-        const idle = await page.evaluate(async () => {
-            const harness = Reflect.get(globalThis, 'widgetSnapshotBrowser') as { readCommits(): number };
-            const before = harness.readCommits();
-            await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-            return { before, after: harness.readCommits() };
+        const refusal = await page.waitForFunction(() => {
+            const harness = Reflect.get(globalThis, 'widgetSnapshotBrowser') as {
+                readRefusalSample(): { before: number; after: number } | null;
+            };
+            return harness.readRefusalSample();
         });
+        const idle = await refusal.jsonValue();
         // A frame-yielding width cycle would answer the click but keep committing forever.
-        expect(idle.after).toBe(idle.before);
+        expect(idle?.after).toBe(idle?.before);
         expect(errors).toEqual([]);
     } finally { await browser.close(); }
 }, 60_000);
