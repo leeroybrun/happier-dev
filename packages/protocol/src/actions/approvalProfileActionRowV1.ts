@@ -1,6 +1,7 @@
 import { lazyZodSchema } from '../lazyZodSchema.js';
 import { FollowNeedsYouTypeV1Schema } from '../sessions/follow/sessionFollowPolicyV1.js';
 import { z } from '../zodRuntimePolicy.js';
+import { ApprovalProfileIdV1Schema } from './approvalProfileIdV1.js';
 import { ActionSurfaceSchema } from './metadata.js';
 
 export const ApprovalProfileSurfaceListV1Schema = lazyZodSchema(() => z.array(z.keyof(ActionSurfaceSchema)));
@@ -32,3 +33,25 @@ export const ApprovalProfileActionRowV1Schema = lazyZodSchema(() => z.strictObje
   sessionAttention: z.optional(ApprovalProfileSessionAttentionBoundsV1Schema),
 }));
 export type ApprovalProfileActionRowV1 = z.infer<typeof ApprovalProfileActionRowV1Schema>;
+
+/** The selected policy a Session may receive from its owner. */
+export const SessionApprovalProfilePolicyV1Schema = lazyZodSchema(() => z.strictObject({
+  id: ApprovalProfileIdV1Schema,
+  name: z.string().check(z.trim(), z.minLength(1)),
+  unlistedDefault: z.optional(z.enum(['inherit', 'off'])),
+  actions: z.optional(z.record(z.string(), ApprovalProfileActionRowV1Schema)),
+  approvalWaivedSurfaces: z.optional(z.record(z.string(), ApprovalProfileSurfaceListV1Schema)),
+}));
+export type SessionApprovalProfilePolicyV1 = z.infer<typeof SessionApprovalProfilePolicyV1Schema>;
+
+export const ApprovalProfileV1Schema = lazyZodSchema(() => z.extend(SessionApprovalProfilePolicyV1Schema, {
+  description: z.optional(z.string()),
+}));
+
+/** Both start and follow use the same policy projection, without the saved description. */
+export function projectSessionApprovalProfilePolicyV1(profile: ApprovalProfileV1): SessionApprovalProfilePolicyV1 {
+  const { description: _description, ...policy } = profile;
+  return SessionApprovalProfilePolicyV1Schema.parse(policy);
+}
+
+export type ApprovalProfileV1 = z.infer<typeof ApprovalProfileV1Schema>;

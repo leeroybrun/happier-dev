@@ -1,6 +1,7 @@
 import { z } from 'zod/mini';
 
 import { ACCOUNT_SETTING_ARTIFACTS, accountSettingsParse, readAccountSettingValueForBackendTarget } from '@happier-dev/protocol/account/settings/accountSettings';
+import { SessionApprovalProfilePolicyV1Schema } from '@happier-dev/protocol/actions/approvalProfileActionRowV1';
 import { readBackendTargetKeyV2, type BackendTargetRefV2Input } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { lazyZodSchema } from '@happier-dev/protocol/lazyZodSchema';
 import { RoleLeftOutV1Schema } from '@happier-dev/protocol/prompts/roles/roleLeftOutV1';
@@ -106,6 +107,7 @@ export const SessionHostRequesterSettingsSchema = lazyZodSchema(() => {
     sessionId: id,
     launchPlacement: z.optional(z.strictObject({ projectKey: id, workspaceId: id })),
     versionFloor: revision,
+    approvalProfile: z.optional(z.nullable(SessionApprovalProfilePolicyV1Schema)),
     /** The daemon withheld Account Settings at admission. Live convergence does not change this. */
     settingsWithheld: z.optional(z.literal(true)),
     admitted: z.optional(z.strictObject({

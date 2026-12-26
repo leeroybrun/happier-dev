@@ -239,6 +239,17 @@ describe('reopening a stopped Session of another person', () => {
     expect(JSON.stringify(started[0]?.initialSessionRolesV1)).toContain('own-role-text');
   });
 
+  it.each([false, true])('keeps the admitted Approval Profile when a stopped guest Session wakes without a new client start (carried sign-in: %s)', async sealsSignIn => {
+    const approvalProfile = { id: 'guest-approvals', name: 'Guest approvals',
+      actions: { 'notifications.notify_me': { enabled: false } } };
+    const { installationId } = await stopGuestSession({ startValues: { approvalProfile }, sealsSignIn });
+    answer = () => detail({ pendingActivationAuthorization: { status: 'waiting', requestId: 'waiting-message', requestedAt: 5,
+      admittedTarget: { homeId: 'home', accountId: 'guest', sessionId, machineId: 'machine', installationId } } });
+    await (await machine()).reconnect();
+    expect(started).toHaveLength(1);
+    expect(started[0]?.scopedSessionReopen?.requester.startValues?.approvalProfile).toEqual(approvalProfile);
+  });
+
   it('starts it from what this Machine stored, whatever else the Home answers', async () => {
     // The start owner decides about a sandbox, so a Session that names one is never handed over as one of the Machine itself.
     const place = { managedTargetPlacement: { managedId: 'stored-sandbox', workspaceRoot: '/workspace' } };

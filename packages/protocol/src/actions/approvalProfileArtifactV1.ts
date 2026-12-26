@@ -140,7 +140,7 @@ function projectReadableApprovalProfile(
     ...(resource.ownerDisplayName === undefined ? {} : { ownerDisplayName: resource.ownerDisplayName }) };
 }
 
-export function bindApprovalProfileV1(rows: readonly ReadableApprovalProfileV1[], requestedId: string): BoundApprovalProfileV1 {
+export function bindApprovalProfileV1(rows: readonly Pick<ReadableApprovalProfileV1, 'id' | 'profile'>[], requestedId: string): BoundApprovalProfileV1 {
   const profile = getBuiltInApprovalProfileV1(requestedId) ?? rows.find(row => row.id === requestedId)?.profile ?? null;
   return { profile, resolution: { status: profile ? 'available' : 'missing', requestedId } };
 }

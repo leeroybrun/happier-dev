@@ -41,6 +41,7 @@ import { SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY, SessionStateUsageLimitRecove
 import { SessionRoleConfigurationV1Schema, writeSessionRoleConfigurationV1ToMetadata } from '@happier-dev/protocol/prompts/roles/sessionRolesSnapshot';
 import { applySessionRoleEditToMetadata, SessionRoleEditSchema } from '@happier-dev/protocol/prompts/roles/sessionRoleEditV1';
 import { TurnIdSchema } from '@happier-dev/protocol/sessions/idsV1';
+import { SessionApprovalProfilePolicyV1Schema } from '@happier-dev/protocol/actions/approvalProfileActionRowV1';
 import { RequesterActionChoicesV1Schema } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import type { ApiSessionClient } from '@/api/session/sessionClient';
 import type { RawSessionRecord } from '@/session/transport/http/sessionsHttp';
@@ -155,6 +156,7 @@ export const SessionOwnerRuntimeFactsSchema = z.strictObject({
   })),
   /** The Off and Ask choices the person's own App or terminal sent; the daemon keeps them for all their Sessions here. */
   actionChoices: z.optional(asHostProtocolZod(RequesterActionChoicesV1Schema)),
+  approvalProfile: z.optional(z.nullable(asHostProtocolZod(SessionApprovalProfilePolicyV1Schema))),
 });
 
 /** The work state is the merge input itself, so a runner hands over its readonly publication unchanged. */

@@ -1,7 +1,6 @@
-import { z } from '../zodRuntimePolicy.js';
-import { lazyZodSchema } from '../lazyZodSchema.js';
-import { ApprovalProfileActionRowV1Schema, ApprovalProfileSurfaceListV1Schema, type ApprovalProfileActionRowV1 } from './approvalProfileActionRowV1.js';
-export { ApprovalProfileActionRowV1Schema, ApprovalProfileSessionAttentionBoundsV1Schema,
+import type { z } from '../zodRuntimePolicy.js';
+import { type ApprovalProfileActionRowV1, type ApprovalProfileV1 } from './approvalProfileActionRowV1.js';
+export { ApprovalProfileV1Schema, type ApprovalProfileV1, ApprovalProfileActionRowV1Schema, ApprovalProfileSessionAttentionBoundsV1Schema,
   type ApprovalProfileActionRowV1, type ApprovalProfileSessionAttentionBoundsV1 } from './approvalProfileActionRowV1.js';
 import { isActionEnabledByActionsSettings, setActionApprovalOverride, setScopedActionApprovalPreference, tightenActionsSettingsV1,
   type ActionSettingsActionId, type ActionSettingsOverride, type ActionsSettingsV1 } from './actionSettings.js';
@@ -196,22 +195,6 @@ export type ApprovalProfileSessionAttentionDecisionV1 =
       | 'attention_kind_not_allowed'
       | 'project_not_allowed';
   }>;
-
-/**
- * A named per-Action overlay opened from an approval-profile Artifact,
- * never authority or a copy carried by a Session. Only Actions the person changed are stored.
- * Strict, so a row in any other shape (such as a pre-overlay `defaultMode` policy) is unusable
- * rather than read as an empty overlay that silently follows the Account settings.
- */
-export const ApprovalProfileV1Schema = lazyZodSchema(() => z.strictObject({
-  id: ApprovalProfileIdV1Schema,
-  name: z.string().check(z.trim(), z.minLength(1)),
-  description: z.optional(z.string()),
-  unlistedDefault: z.optional(z.enum(['inherit', 'off'])),
-  actions: z.optional(z.record(z.string(), ApprovalProfileActionRowV1Schema)),
-  approvalWaivedSurfaces: z.optional(z.record(z.string(), ApprovalProfileSurfaceListV1Schema)),
-}));
-export type ApprovalProfileV1 = z.infer<typeof ApprovalProfileV1Schema>;
 
 export function resolveInheritedApprovalProfileIdV1(
   requestedId: string | null | undefined,

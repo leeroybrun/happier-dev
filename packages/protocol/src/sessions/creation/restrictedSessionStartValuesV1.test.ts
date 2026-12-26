@@ -53,6 +53,7 @@ function prepare(input: Readonly<{
   accountPrompts?: readonly PromptStackEntryV1[] | null; promptTexts?: Readonly<Record<string, string>>; promptReadFails?: boolean;
   spawnInput?: Partial<StartInput['spawnInput']>;
   toolServers?: StartInput['toolServers'];
+  readApprovalProfile?: (id: string) => Promise<{ id: string; name: string; unlistedDefault: 'off' } | null>;
 }>) {
   const reads = { readAgentDefinition: vi.fn(async () => input.agent ?? null), readLaunchProfile: vi.fn(async () => input.profile ?? null),
     readSavedSecretRevisions: vi.fn(async (resourceIds: readonly string[]) => {
@@ -88,9 +89,19 @@ function prepare(input: Readonly<{
         return markdown === undefined ? null : { id: ref.artifactId, revision: { headerVersion: 1, bodyVersion: 1, seq: 1 },
           header: { v: 1, kind: 'prompt_doc.v2', title: ref.artifactId }, body: JSON.stringify({ v: 1, markdown, createdAtMs: 1, updatedAtMs: 1 }) };
       } })) };
-  return { reads, result: prepareRestrictedSessionStartV1({ ...reads, ...(input.toolServers ? { toolServers: input.toolServers } : {}), spawnInput: {
+  return { reads, result: prepareRestrictedSessionStartV1({ ...reads, ...(input.readApprovalProfile ? { readApprovalProfile: input.readApprovalProfile } : {}), ...(input.toolServers ? { toolServers: input.toolServers } : {}), spawnInput: {
     ...(input.agent !== undefined ? { agentTarget } : {}), ...(input.profile !== undefined ? { profileId: 'profile-1' } : {}), ...input.spawnInput } }) };
 }
+
+describe('a saved Approval Profile selected for a start on another Machine', () => {
+  it('carries only the profile selected at birth', async () => {
+    const chosen = { id: 'my-approval-profile', name: 'My approvals', unlistedDefault: 'off' as const };
+    const readApprovalProfile = vi.fn(async (id: string) => id === chosen.id ? chosen : null);
+    const start = prepare({ spawnInput: { approvalProfileId: chosen.id }, readApprovalProfile });
+    expect(await start.result).toMatchObject({ ok: true, startValues: { approvalProfile: chosen } });
+    expect(readApprovalProfile.mock.calls).toEqual([[chosen.id]]);
+  });
+});
 
 describe('the tool servers of a start on another person\'s Machine', () => {
   const rule = (serverId: string, target: object, fields: object = {}) =>

@@ -1629,6 +1629,7 @@ export function createCliActionDeps(params: CliActionDepsParams,
       return { approvalProfileId, approvalProfileTeamOrGroupDerived: caller.metadata.approvalProfileTeamOrGroupDerived === true };
     },
     readApprovalProfile: async (id, context) => {
+      if (profileSettingsProvider.readAdmittedApprovalProfile) return profileSettingsProvider.readAdmittedApprovalProfile(id);
       if (params.savedSecretOperationContext) return readInvocationApprovalProfile(params.savedSecretOperationContext, id, context.signal);
       const read = () => readBoundCliApprovalProfile(profileSettingsProvider, id, context.signal, readColdApprovalProfile);
       try {

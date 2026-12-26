@@ -66,6 +66,11 @@ export async function prepareRestrictedSessionStart(input: Readonly<{
         throw error;
       }
     },
+    readApprovalProfile: async id => {
+      const { readCliSavedApprovalProfile } = await import('@/settings/actionsSettingsProvider');
+      const selected = await runWithServerHttpBaseUrl(serverHttpBaseUrl, () => readCliSavedApprovalProfile(credentials, id, signal));
+      return selected?.profile ?? null;
+    },
     ...(input.machineId ? { selectProviderConnection: async (connectionId: string) => {
       const operationContext = await readOperation();
       const [{ prepareProviderConnectionsCatalogForCli }, { resolveAccountSettingsScopeKey }] = await Promise.all([

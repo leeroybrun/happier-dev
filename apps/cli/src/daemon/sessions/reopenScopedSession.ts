@@ -211,6 +211,7 @@ async function reopen(host: ScopedReopenHost, stopped: StoppedScopedSession, rea
     respawn, host.deviceLocalSecretStorage ? { deviceLocalSecretStorage: host.deviceLocalSecretStorage } : {});
   // The kept start values hold the Preset this Session started on. One the start didn't name itself was its Crew row's.
   const { limits } = requester;
+  const followedApprovalProfile = respawn.approvalProfile;
   const keptMode = restored.permissionMode ?? 'default';
   const keptPresetId = requester.startValues?.launchProfile?.id;
   const role = readKeptStartRole(requester);
@@ -219,6 +220,7 @@ async function reopen(host: ScopedReopenHost, stopped: StoppedScopedSession, rea
     ...(limits ? { allowedTools: limits.allowedTools ?? undefined, unlistedTools: limits.unlistedTools ?? undefined,
       nativeSandbox: limits.nativeSandbox ?? undefined, workspaceWrites: limits.workspaceWrites ?? undefined,
       approvalProfileId: limits.approvalProfileId, approvalProfileTeamOrGroupDerived: limits.approvalProfileTeamOrGroupDerived ?? undefined } : {}),
+    ...(followedApprovalProfile !== undefined ? { approvalProfileId: followedApprovalProfile?.id ?? null } : {}),
     ...(role ? { initialSessionRolesV1: role } : {}),
     ...(resume ? { resume } : {}),
     spawnNonce: `scoped-reopen:${sessionId}:${request.requestId}:${request.requestedAt}`,
@@ -228,7 +230,7 @@ async function reopen(host: ScopedReopenHost, stopped: StoppedScopedSession, rea
     permissionMode: resolvePermissionPrivilegeOrdinal(keptMode)! > resolvePermissionPrivilegeOrdinal('default')! ? 'default' : keptMode,
     permissionModeUpdatedAt: 0,
     scopedSessionReopen: { sessionId, waitingMessageId: request.requestId, requestedAt: request.requestedAt,
-      localPersonStopAt: stopped.personStoppedAt, requester },
+      localPersonStopAt: stopped.personStoppedAt, requester, followedApprovalProfile },
     spawnActionContext: { externalActionExecutionAuthorization: authorization,
       // Its secrets come back through the picks and grants of this Session.
       ...(keptPresetId && keptPresetId !== restored.profileId

@@ -415,6 +415,7 @@ export async function executeSpawnSessionRequest(
     // A person's start on another person's Machine brings the Agent entry and launch profile it selected.
     const scopedStartAuthorization = scopedSession ? options.spawnActionContext?.externalActionExecutionAuthorization : undefined;
     const scopedSessionRequester = scopedSession ? readScopedSessionRequester({ token: params.credentials.token, options }) : undefined;
+    const followedApprovalProfile = scopedSessionRequester && options.scopedSessionReopen?.followedApprovalProfile;
     const suppliedStart = scopedSessionRequester?.startValues
         ?? (scopedStartAuthorization && readAdmittedSessionStartValues(scopedStartAuthorization));
     const suppliedProfile = suppliedStart && suppliedStart.launchProfile;
@@ -2408,6 +2409,7 @@ export async function executeSpawnSessionRequest(
                     if (options.scopedSessionReopen || normalizedExistingSessionId && !options.freshSessionCreation) trackedSession.reopensSession = true;
                     if (scopedSessionRequester) {
                         trackedSession.scopedSessionRequester = scopedSessionRequester;
+                        trackedSession.followedApprovalProfile = followedApprovalProfile;
                         trackedSession.lentConnectedAccounts = lentConnectedAccounts;
                         if (suppliedProvider) trackedSession.lentProvider = { ...suppliedProvider,
                             credentials: [...suppliedProviderSecrets].map(([ref, value]) => ({ ref, value })) };
@@ -2573,6 +2575,9 @@ export async function executeSpawnSessionRequest(
                     ...(committedLaunchSession?.launchPlacement && committedLaunchSession.sessionId === protectedSessionId
                         ? { launchPlacement: committedLaunchSession.launchPlacement } : {}),
                     versionFloor: Math.max(admittedRequesterSettings?.settingsVersion ?? 0, options.accountSettingsVersionHint ?? 0),
+                    ...(followedApprovalProfile !== undefined ? { approvalProfile: followedApprovalProfile }
+                        : suppliedStart?.approvalProfile && suppliedStart.approvalProfile.id === options.approvalProfileId
+                            ? { approvalProfile: suppliedStart.approvalProfile } : {}),
                 }
                 : undefined;
             const subscribeLiveSessionSettings = requesterSettings ? protectedBootstrap?.subscribeLiveSessionSettings : undefined;

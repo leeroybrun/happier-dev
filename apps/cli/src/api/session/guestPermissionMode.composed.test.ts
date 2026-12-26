@@ -289,7 +289,7 @@ describe('permission mode of a guest whose settings do not open on this computer
                 const client = connect();
                 const facts: SessionOwnerRuntimeFacts[] = [];
                 const { input, open } = createNativeChoicesFixture(directory, credentials, async ({ ownerRuntimeFacts }) => {
-                    if (ownerRuntimeFacts?.actionChoices || ownerRuntimeFacts?.sessionRoles) facts.push(ownerRuntimeFacts);
+                    if (ownerRuntimeFacts?.actionChoices || ownerRuntimeFacts?.sessionRoles || ownerRuntimeFacts?.approvalProfile) facts.push(ownerRuntimeFacts);
                 });
                 const plan = await createNativeAgentRuntimeSessionPlan(input);
                 const choices = (settingsVersion: number, setting: 'disabledSurfaces' | 'approvalRequiredSurfaces') => ({
@@ -321,6 +321,10 @@ describe('permission mode of a guest whose settings do not open on this computer
                         expect(open).toHaveBeenCalledOnce();
                         expect(await tell(session, { actionChoices: initialOff })).toEqual({ ok: true });
                         expect(await tell(session, { actionChoices: initialAsk })).toEqual({ ok: true });
+                        const approvalProfile = { id: 'guest-stricter-profile', name: 'Stricter profile',
+                            actions: { 'session.title.set': { enabled: false } } };
+                        expect(await tell(session, { approvalProfile })).toEqual({ ok: true });
+                        expect(session.getFollowedApprovalProfile()).toEqual(approvalProfile);
                         await expect(chooseRole(session, 'builder', 1)).rejects.toMatchObject({ code: 'session_role_saved_by_requester' });
                         expect(session.getMetadataSnapshot()?.work?.sessionRolesV1?.roleId).toBe('builder');
                         if (!swapClient) throw new Error('Missing host Session swap');
@@ -331,7 +335,7 @@ describe('permission mode of a guest whose settings do not open on this computer
                         await expect(chooseRole(replacement, 'reviewer', 2)).rejects.toMatchObject({ code: 'session_role_saved_by_requester' });
                         expect(replacement.getMetadataSnapshot()?.work?.sessionRolesV1?.roleId).toBe('reviewer');
                         expect(facts).toEqual([
-                            { actionChoices: initialOff }, { actionChoices: initialAsk }, roleFacts('builder'),
+                            { actionChoices: initialOff }, { actionChoices: initialAsk }, { approvalProfile }, roleFacts('builder'),
                             { actionChoices: replacementOff }, { actionChoices: replacementAsk }, roleFacts('reviewer'),
                         ]);
                         throw finished;

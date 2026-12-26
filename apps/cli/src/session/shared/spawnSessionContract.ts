@@ -156,7 +156,8 @@ export interface SpawnSessionOptions extends SessionCreateOriginFieldsV1 {
   spawnActionContext?: import('@/rpc/handlers/_actionDispatchAdapter').RpcActionExecutorContext;
   /** Host-only: another person's stopped Session, run again on its signed start. Its launch creates no Session. */
   scopedSessionReopen?: Readonly<{ sessionId: string; waitingMessageId: string; requestedAt: number; localPersonStopAt?: number;
-    requester: import('@/daemon/spawn/scopedSessionLaunch').ScopedSessionRequester }>;
+    requester: import('@/daemon/spawn/scopedSessionLaunch').ScopedSessionRequester;
+    followedApprovalProfile?: import('@happier-dev/protocol/actions/approvalProfileActionRowV1').SessionApprovalProfilePolicyV1 | null }>;
   machineId?: string;
   directory: string;
   /** Daemon-owned directory routing fact; filesystem authority comes from the allocation record. */

@@ -1,5 +1,6 @@
 import { z } from '../../zodRuntimePolicy.js';
 import { lazyZodSchema } from '../../lazyZodSchema.js';
+import { projectSessionApprovalProfilePolicyV1, SessionApprovalProfilePolicyV1Schema, type ApprovalProfileV1, type SessionApprovalProfilePolicyV1 } from '../../actions/approvalProfileActionRowV1.js';
 import type { ActionExecuteFailure } from '../../actions/actionExecutionResult.js';
 import type { SessionSentSecretsV1 } from '../metadata/sessionMetadataSchemasV1.js';
 import { parseSavedSecretRefV1 } from '../../account/settings/savedSecretReferenceV1.js';
@@ -173,6 +174,7 @@ export async function prepareRestrictedRunStartEnvironmentV1(input: StartEnviron
 export const RestrictedSessionStartValuesV1Schema = lazyZodSchema(() => z.strictObject({
   agent: z.optional(RestrictedStartAgentV1Schema),
   launchProfile: z.optional(RestrictedStartLaunchProfileV1Schema),
+  approvalProfile: z.optional(SessionApprovalProfilePolicyV1Schema),
   provider: z.optional(SelectedProviderConnectionV1Schema.check(
     z.refine(selected => selected.credentials === undefined, 'Start values carry no secret value'))),
   /** The tool servers this start would use. */
@@ -381,6 +383,7 @@ export async function prepareRestrictedSessionStartV1(input: Readonly<{
   spawnInput: Readonly<{
     agentTarget?: AgentExecutionTargetV1 | undefined;
     profileId?: string | null | undefined;
+    approvalProfileId?: string | null | undefined;
     secretReferenceOverlay?: SecretReferenceOverlayV1 | undefined;
     environmentVariables?: Readonly<Record<string, string>> | undefined;
     modelSelection?: SessionModelSelection | undefined;
@@ -397,6 +400,7 @@ export async function prepareRestrictedSessionStartV1(input: Readonly<{
   admittedPreset?: AdmittedPresetSecretBindingsV1 | undefined;
   readAgentDefinition(definitionId: string): Promise<AcpCatalogDefinitionV1 | null>;
   readLaunchProfile(profileId: string): Promise<AiLaunchProfile | null>;
+  readApprovalProfile?(profileId: string): Promise<ApprovalProfileV1 | null>;
   /** The requester's own connection as the addressed Machine may see it. */
   selectProviderConnection?(connectionId: string): Promise<ReturnType<typeof selectProviderConnectionForActionV1>>;
   /** The models of the requester's own picked accounts, listed by a computer that holds those accounts. */
@@ -450,6 +454,19 @@ export async function prepareRestrictedSessionStartV1(input: Readonly<{
     launchProfile = prepared.launchProfile;
     profileSecrets = prepared.literals;
     refusal = selectPresetStartSecrets(prepared, spawnInput, name => readSelectedRef(name) !== undefined, selectDefault);
+  }
+
+  const approvalProfileId = spawnInput.approvalProfileId;
+  let approvalProfile: SessionApprovalProfilePolicyV1 | undefined;
+  if (!refusal && approvalProfileId) {
+    const { getBuiltInApprovalProfileV1 } = await import('../../actions/approvalProfiles.js');
+    if (!getBuiltInApprovalProfileV1(approvalProfileId)) {
+      const profile = await input.readApprovalProfile?.(approvalProfileId);
+      if (!profile || profile.id !== approvalProfileId) {
+        return { ok: false, error: 'approval_context_unavailable', errorCode: 'approval_context_unavailable', effectAttempted: false };
+      }
+      approvalProfile = projectSessionApprovalProfilePolicyV1(profile);
+    }
   }
 
   let agent: AcpCatalogDefinitionV1 | undefined;
@@ -603,8 +620,9 @@ export async function prepareRestrictedSessionStartV1(input: Readonly<{
     ...(startProject ? { startProject } : {}),
     ...(connectedServices ? { connectedServices } : {}),
     ...(secretEnvironmentNames.length > 0 ? { secretEnvironment } : {}),
-    ...(agent || launchProfile || provider || connectedAccountModel || secretEnvironmentNames.length > 0 || skills.length > 0 || skillsIncomplete || prompts || gitIdentity || startProject || tools ? { startValues: RestrictedSessionStartValuesV1Schema.parse({
+    ...(agent || launchProfile || approvalProfile || provider || connectedAccountModel || secretEnvironmentNames.length > 0 || skills.length > 0 || skillsIncomplete || prompts || gitIdentity || startProject || tools ? { startValues: RestrictedSessionStartValuesV1Schema.parse({
       ...(agent ? { agent } : {}), ...(launchProfile ? { launchProfile } : {}), ...(provider ? { provider } : {}),
+      ...(approvalProfile ? { approvalProfile } : {}),
       ...(connectedAccountModel ? { connectedAccountModel } : {}),
       ...(secretEnvironmentNames.length > 0 ? { secretEnvironmentNames } : {}),
       ...(tools ? { mcp: tools.mcp } : {}),

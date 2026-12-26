@@ -146,6 +146,49 @@ describe('daemon Account Action Session caller context', () => {
       })).toEqual({ approvalProfileId: 'builtin:apply-safe', approvalProfileTeamOrGroupDerived: true });
     } finally { fixture.cleanup(); }
   });
+  it('refuses the next Action after a guest Session switches to an approval profile it did not bring', async () => {
+    const first = { id: 'guest-first', name: 'First' };
+    const second = 'guest-second';
+    const fixture = callerSessionFixture();
+    let metadata = createTestMetadata({ path: fixture.metadata.path, machineId: fixture.metadata.machineId, approvalProfileId: first.id });
+    fixture.get.mockImplementation(async url => {
+      if (String(url).endsWith('/v1/account/encryption/currentness')) {
+        return { status: 200, data: { mode: 'plain', version: 1,
+          signingKeyFingerprint: null, contentKeyFingerprint: null, updatedAt: 1 } };
+      }
+      if (!String(url).includes(`/v2/sessions/${fixture.sessionId}`)) throw new Error('Unexpected request');
+      return { status: 200, data: { session: createSessionRecordFixture({ id: fixture.sessionId, active: true,
+        encryptionMode: 'plain', metadata: JSON.stringify(metadata), workDepth: 2 }) } };
+    });
+    let delivered = 0;
+    try {
+      const deps = createCliActionDeps({ ...fixture.params,
+        actionsSettingsProvider: createActionSettingsProvider({ admittedApprovalProfiles: [{ id: first.id, profile: first }] }),
+      });
+      const executor = createActionExecutor({
+        ...deps,
+        notificationsNotifyMe: async () => { delivered++; return { attemptedChannels: 1, deliveredChannels: 1 }; },
+      });
+      const context = { surface: 'agent', authority: 'account_automation', defaultSessionId: fixture.sessionId,
+        actionCaller: { kind: 'session', sessionId: fixture.sessionId, starterDepth: 2, turnDepth: 3 },
+      } as const;
+      const notify = () => executor.execute('notifications.notify_me', { message: 'Finished' }, context);
+      expect(await notify()).toMatchObject({ ok: true });
+      expect(delivered).toBe(1);
+
+      metadata = applyRegisteredSessionStateFieldMutationToMetadata(metadata, {
+        v: 1, sessionId: fixture.sessionId, mutationId: 'switch-profile',
+        fieldId: 'intent.approvalProfileId', deliveryClass: 'durable_required', source: 'ui', observedAt: 1,
+        op: { kind: 'set', value: second },
+      });
+      expect(await notify()).toMatchObject({
+        ok: false, errorCode: 'approval_context_unavailable',
+        error: "This computer can't read which approvals this Session needs, so its Happier tools don't work. Stop it and start a new Session.",
+      });
+      expect(delivered).toBe(1);
+    } finally { fixture.cleanup(); }
+  });
+
   it.each(['plain', 'e2ee'] as const)('applies Trust and Undo at the next Action while leaving a held Session approval open (%s)', async mode => {
     const fixture = callerSessionFixture();
     const secret = new Uint8Array(32).fill(19);

@@ -1,7 +1,9 @@
 import { usesBackgroundSessionTitleV1, type CodingPromptBehaviorV1 } from '@happier-dev/protocol/prompts/codingPromptBehaviorV1';
+import { createActionExecuteFailureError, type ActionExecuteFailure } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { normalizeActionsSettingsV1 } from '@happier-dev/protocol/actions/actionSettings';
 import { resolveProfiledActionsSettingsV1, resolveSessionApprovalProfileReferenceV1, type BoundApprovalProfileV1, type ReadableApprovalProfileV1 } from '@happier-dev/protocol/actions/approvalProfiles';
 import { bindApprovalProfileV1, listReadableApprovalProfilesV1, readBoundApprovalProfileV1 } from '@happier-dev/protocol/actions/approvalProfileArtifactV1';
+import type { SessionPersonChoicesV1 } from '@happier-dev/protocol/sessions/control/sessionPersonChoicesV1';
 import type { AccountSettings, ActionsSettingsV1 } from '@happier-dev/protocol';
 import type { AccountRoleOverridesReadV1 } from '@happier-dev/protocol/prompts/roles/roleOverrideRecordV1';
 import type { StoredCredentials } from '@/persistence';
@@ -11,6 +13,18 @@ import type { SavedSecretOperationContextV1 } from './secrets/savedSecretOperati
 import { getActiveAccountSettingsSnapshot, getActiveAccountSettingsSnapshotLifetimeToken, readActiveAccountRoleOverrides, readAccountRoleOverridesFromSnapshot, type ActiveAccountSettingsSnapshot } from './accountSettings/activeAccountSettingsSnapshot';
 import { readActionsSettingsOverrideFromEnv } from './actionsSettingsOverride';
 
+type ApprovalPolicyRows = readonly Pick<ReadableApprovalProfileV1, 'id' | 'profile'>[];
+
+export const SESSION_APPROVAL_PROFILE_UNAVAILABLE = {
+  ok: false, errorCode: 'approval_context_unavailable',
+  error: "This computer can't read which approvals this Session needs, so its Happier tools don't work. Stop it and start a new Session.",
+} as const satisfies ActionExecuteFailure;
+
+export function bindAdmittedApprovalProfile(rows: ApprovalPolicyRows, id: string): BoundApprovalProfileV1 | ActionExecuteFailure {
+  const binding = bindApprovalProfileV1(rows, id);
+  return binding.resolution.status === 'available' ? binding : SESSION_APPROVAL_PROFILE_UNAVAILABLE;
+}
+
 /** Narrow host-reviewed policy accepted by ordinary and restricted runtime constructors. */
 export type RuntimeActionSettingsProvider = Readonly<{
   getActionsSettings: () => ActionsSettingsV1;
@@ -18,7 +32,8 @@ export type RuntimeActionSettingsProvider = Readonly<{
   /** The settings owner answered that nothing was read and no copy is stored; `getActionsSettings` returns the defaults. */
   areAccountSettingsUnread?: () => boolean;
   getAccountRoleOverrides?: () => AccountRoleOverridesReadV1;
-  getApprovalProfiles?: () => readonly ReadableApprovalProfileV1[] | undefined;
+  getApprovalProfiles?: () => ApprovalPolicyRows | undefined;
+  readAdmittedApprovalProfile?: (id: string) => BoundApprovalProfileV1;
   prepareApprovalProfiles?: (signal?: AbortSignal) => Promise<void>;
   readApprovalProfile?: (id: string, signal?: AbortSignal) => Promise<BoundApprovalProfileV1>;
 }>;
@@ -28,7 +43,8 @@ export type ActionSettingsProvider = Readonly<{
   areAccountSettingsUnread: () => boolean;
   getActionsSettings: () => ActionsSettingsV1;
   getAccountRoleOverrides: () => AccountRoleOverridesReadV1;
-  getApprovalProfiles: () => readonly ReadableApprovalProfileV1[] | undefined;
+  getApprovalProfiles: () => ApprovalPolicyRows | undefined;
+  readAdmittedApprovalProfile?: (id: string) => BoundApprovalProfileV1;
   prepareApprovalProfiles?: (signal?: AbortSignal) => Promise<void>;
   readApprovalProfile?: (id: string, signal?: AbortSignal) => Promise<BoundApprovalProfileV1>;
 }>;
@@ -50,6 +66,7 @@ async function readColdApprovalProfile(credentials: StoredCredentials, id: strin
 
 export function readBoundCliApprovalProfile(provider: RuntimeActionSettingsProvider, id: string, signal?: AbortSignal,
   readColdProfile?: RuntimeActionSettingsProvider['readApprovalProfile']) {
+  if (provider.readAdmittedApprovalProfile) return provider.readAdmittedApprovalProfile(id);
   if (provider.readApprovalProfile) return provider.readApprovalProfile(id, signal);
   const catalog = provider.getApprovalProfiles?.();
   if (catalog === undefined && readColdProfile) return readColdProfile(id, signal);
@@ -108,6 +125,9 @@ export function createActionSettingsProvider(params: Readonly<{
   /** Session ingress retains host policy rather than standalone CLI environment policy. */
   allowEnvironmentOverride?: boolean;
   credentials?: StoredCredentials | null;
+  /** The selected policy came with this Session's start. */
+  admittedApprovalProfiles?: ApprovalPolicyRows;
+  getFollowedApprovalProfile?: () => SessionPersonChoicesV1['approvalProfile'];
 }> = {}): ActionSettingsProvider {
   const initialSnapshot = getActiveAccountSettingsSnapshot();
   const scopeKey = params.scopeKey ?? null;
@@ -135,13 +155,25 @@ export function createActionSettingsProvider(params: Readonly<{
   const catalogLifetimeRetired = () => catalogLifetimeToken !== undefined
     && (getActiveAccountSettingsSnapshot()?.scopeKey !== scopeKey
       || getActiveAccountSettingsSnapshotLifetimeToken() !== catalogLifetimeToken);
-  const getApprovalProfiles = () => {
+  let followed: SessionPersonChoicesV1['approvalProfile'];
+  let followedRows: ApprovalPolicyRows | undefined;
+  const getApprovalProfiles = (): ApprovalPolicyRows | undefined => {
+    if (params.admittedApprovalProfiles !== undefined) {
+      const row = params.getFollowedApprovalProfile?.();
+      if (row === undefined) return params.admittedApprovalProfiles;
+      if (row !== followed) {
+        followed = row;
+        followedRows = row ? [{ id: row.id, profile: row }] : [];
+      }
+      return followedRows;
+    }
     const current = getActiveAccountSettingsSnapshot();
     if (catalogLifetimeToken === undefined && current?.scopeKey === scopeKey) catalogLifetimeToken = getActiveAccountSettingsSnapshotLifetimeToken();
     return current?.source !== 'none' && (!scopeKey || current?.scopeKey === scopeKey
       && !catalogLifetimeRetired()) ? current?.approvalProfileCatalog : undefined;
   };
-  const credentials = params.credentials;
+  const admittedApprovalProfiles = params.admittedApprovalProfiles;
+  const credentials = admittedApprovalProfiles === undefined ? params.credentials : undefined;
   const readOverride = () => !scopeKey && params.allowEnvironmentOverride !== false ? readActionsSettingsOverrideFromEnv() : null;
   return {
     getAccountSettings,
@@ -151,6 +183,13 @@ export function createActionSettingsProvider(params: Readonly<{
       return current?.source === 'none' && (!scopeKey || current.scopeKey === scopeKey);
     },
     getApprovalProfiles,
+    ...(admittedApprovalProfiles ? {
+      readAdmittedApprovalProfile: (id: string) => {
+        const binding = bindAdmittedApprovalProfile(getApprovalProfiles() ?? [], id);
+        if ('ok' in binding) throw createActionExecuteFailureError(binding);
+        return binding;
+      },
+    } : {}),
     ...(credentials ? {
       readApprovalProfile: async (id: string, signal?: AbortSignal) => {
         const catalog = getApprovalProfiles();
@@ -197,7 +236,7 @@ export function createSessionActionSettingsView(provider: RuntimeActionSettingsP
   // A Voice Run Session is the carrier. The App default executor reads the bound Session's profile at admission.
   if (surface === 'voice') return { ...provider, getActionsSettings: () => VOICE_HANDOFF_ACTION_SETTINGS };
   let last: Readonly<{ settings: ActionsSettingsV1; profileId: unknown; derived: boolean;
-    catalog: readonly ReadableApprovalProfileV1[] | undefined; hideDirectTitle: boolean; effective: ActionsSettingsV1 }> | undefined;
+    catalog: ApprovalPolicyRows | undefined; hideDirectTitle: boolean; effective: ActionsSettingsV1 }> | undefined;
   return { ...provider, getActionsSettings: () => {
     const settings = provider.getActionsSettings();
     const metadata = readSessionMetadata();

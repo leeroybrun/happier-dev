@@ -9,6 +9,7 @@ import { rememberRequesterActionChoices } from '@/settings/accountSettings/withh
 import { admitAccountWritePolicy } from '@happier-dev/protocol/crypto/accountScopedCipher';
 import { sealSessionOwnerMetadataEnvelopeV1 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataEnvelopesV1';
 import type { startDaemonControlServer } from '@/daemon/controlServer';
+import { hostedSessionFixture } from '@/daemon/testkit/hostedSession.testkit';
 import { createInstalledProjectAgentDaemonFixture } from '@/daemon/testkit/installedProjectAgentDaemonFixture';
 import { pluginReloadController } from '@/plugins/runtime/reload/singleton';
 import { readScopedSessionRequester } from '@/daemon/spawn/scopedSessionLaunch';
@@ -16,6 +17,11 @@ import { createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import { logger } from '@/ui/logger';
 import { writeDaemonSettingsFixture } from '@/daemon/testkit/fakeDaemonLifecycle.testkit';
 import { reloadConfiguration } from '@/configuration';
+import { adoptSessionsFromMarkers } from '@/daemon/reattach';
+import { readSessionMarker, removeSessionMarker, writeSessionMarker } from '@/daemon/sessionRegistry';
+import { reopenScopedSessionAtHomeRequest } from '@/daemon/sessions/reopenScopedSession';
+import { buildSessionRunnerRespawnDescriptorV1FromSpawnOptions } from '@/daemon/processSupervision/sessionRunnerRespawnDescriptor';
+import type { SpawnSessionOptions } from '@/session/shared/spawnSessionContract';
 
 const boundary = vi.hoisted(() => ({ control: null as Parameters<typeof startDaemonControlServer>[0] | null }));
 // Only the private listener and Home HTTP are substituted. Runner custody,
@@ -202,7 +208,12 @@ it('refuses the Agent of a Session without its person’s sign-in before the Mac
   expect(h.nativeEffects()).toBe(0);
 }, 120_000);
 
-it.each([['e2ee', 'session.spawn_new'], ['e2ee', 'review.start'], ['plain', 'session.spawn_new']] as const)("runs the tools of a guest's new Session with the approval profile it started with (%s Account, %s)", async (mode, actionId) => {
+it.each([
+  ['e2ee', 'session.spawn_new', 'daemon restart with its runner alive'],
+  ['e2ee', 'session.spawn_new', 'Stop and a message-only wake'],
+  ['e2ee', 'review.start', 'initial start'],
+  ['plain', 'session.spawn_new', 'initial start'],
+] as const)("runs the tools of a guest's Session with their Approval Profile (%s Account, %s, %s)", async (mode, actionId, lifecycle) => {
   const home = 'srv_session_action_guest_tools';
   let running = false;
   const sealed = sealSessionOwnerMetadataEnvelopeV1({ writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }),
@@ -221,7 +232,8 @@ it.each([['e2ee', 'session.spawn_new'], ['e2ee', 'review.start'], ['plain', 'ses
         ownerMetadata: sealed, dataEncryptionKey: 'c2VhbGVk', share: null }) } } : undefined;
     },
   });
-  h.tracked.requesterSessionRuntimeContext = { ...h.requester, bootstrap: { ...h.requester.bootstrap, accountEncryptionMode: mode } };
+  h.tracked.requesterSessionRuntimeContext = { ...h.requester, bootstrap: { ...h.requester.bootstrap, accountEncryptionMode: mode,
+    ...(mode === 'e2ee' && actionId === 'session.spawn_new' ? { settingsWithheld: true, getBoundSessionId: () => h.sessionId } : {}) } };
   running = true;
   const { serverId, accountId, machineId, installationId } = h.f.bootstrap.attribution;
   // What this computer keeps of the start the guest's Home signed.
@@ -231,6 +243,14 @@ it.each([['e2ee', 'session.spawn_new'], ['e2ee', 'review.start'], ['plain', 'ses
       serverIdentityId: serverId, machineId, installationId, requestId: 'guest-start', requestEnvelopeDigest: 'a'.repeat(43),
       target: { kind: 'machine', machineId }, restrictedTarget: true } } } } });
   if (!h.tracked.scopedSessionRequester) throw new Error('Expected the kept start');
+  const firstProfile = { id: '46a7d588-9004-4a56-87cb-fdac75575d30', name: 'First profile' };
+  const stricterProfile = { id: '445ad483-db03-4c8f-a7c9-03d1084068f9', name: 'Stricter profile',
+    actions: { 'session.list': { enabled: false } } };
+  if (mode === 'e2ee' && actionId === 'session.spawn_new') {
+    h.tracked.scopedSessionRequester = { ...h.tracked.scopedSessionRequester,
+      limits: { ...h.tracked.scopedSessionRequester.limits!, approvalProfileId: firstProfile.id },
+      startValues: { approvalProfile: firstProfile } };
+  }
   const list = async () => await h.dispatch({ kind: 'action.execute', surface: 'agent', actionId: 'session.list',
     requestId: h.operationBase().requestId, input: { limit: 10 },
     witness: { turnId: 'list-turn', inputId: 'list-input', userMessageSeq: 1, userMessageSeqs: [1], workDepth: 0,
@@ -239,6 +259,59 @@ it.each([['e2ee', 'session.spawn_new'], ['e2ee', 'review.start'], ['plain', 'ses
   const response = await list();
   expect(response, JSON.stringify(response)).toMatchObject({ ok: true, result: { kind: 'action.execution', outcome: { ok: true } } });
   if (mode === 'plain') return;
+  if (actionId === 'session.spawn_new') {
+    const attribution = h.tracked.scopedSessionRequester.attribution;
+    const command = 'happier session-runner';
+    const marker = {
+      trackingKey: h.tracked.trackingKey, pid: h.runner.pid, processStartTimeMs: h.runner.processStartTimeMs,
+      startedBy: 'daemon', happySessionId: h.sessionId, cwd: h.cwd,
+      scopedSessionRequester: h.tracked.scopedSessionRequester,
+      requesterWorkAttributionV1: h.tracked.requesterWorkAttributionV1,
+    };
+    const startMarker = { ...marker, respawn: { version: 1, directory: h.cwd } } as const;
+    await writeSessionMarker(startMarker);
+    h.tracked.hostedSession = hostedSessionFixture();
+    const opening = { kind: 'session.open.attest' as const, phase: 'commit' as const,
+      request: { kind: 'create' as const, sessionId: h.sessionId, cwd: h.cwd }, providerSessionId: null };
+    h.tracked.agentRuntimeDaemonServiceSessionOpenAttestation = { request: opening.request, providerSessionId: null };
+    const updated = { ...opening, requestId: 'follow-stricter-profile', ownerRuntimeFacts: { approvalProfile: stricterProfile } };
+    expect(await h.dispatch(updated)).toMatchObject({ ok: true, result: { status: 'recorded' } });
+    expect(await list()).toMatchObject({ ok: true, result: { outcome: { ok: false, errorCode: 'action_disabled' } } });
+    expect(h.tracked.scopedSessionRequester.startValues?.approvalProfile).toEqual(firstProfile);
+    // A runner can report its original launch descriptor again after the protected publication.
+    await writeSessionMarker(startMarker);
+    if (lifecycle === 'Stop and a message-only wake') {
+      await removeSessionMarker(marker.trackingKey);
+      const launched: SpawnSessionOptions[] = [];
+      expect(await reopenScopedSessionAtHomeRequest({
+        token: 'machine-bearer', serverId, machineId, serverHttpBaseUrl: 'https://session-home.test',
+        // The native launch boundary reports the restarted runner and its launch descriptor.
+        spawnSession: async options => {
+          launched.push(options);
+          const respawn = buildSessionRunnerRespawnDescriptorV1FromSpawnOptions(options);
+          if (!respawn) throw new Error('Expected the wake launch descriptor');
+          await writeSessionMarker({ ...marker, scopedSessionRequester: options.scopedSessionReopen?.requester, respawn });
+          return { type: 'success', sessionId: h.sessionId };
+        },
+      }, { target: { homeId: attribution.serverId, accountId, sessionId: h.sessionId, machineId, installationId },
+        request: { requestId: 'message-only-wake', requestedAt: 5 } })).toBe(true);
+      expect(launched).toMatchObject([{ approvalProfileId: stricterProfile.id,
+        scopedSessionReopen: { followedApprovalProfile: stricterProfile } }]);
+    }
+    const kept = await readSessionMarker(marker.trackingKey);
+    if (!kept) throw new Error('Expected the runner marker');
+    h.trackedSessionsByKey.clear();
+    expect(await adoptSessionsFromMarkers({
+      markers: [kept], trackedSessionsByKey: h.trackedSessionsByKey,
+      happyProcesses: [{ pid: h.runner.pid, command, type: 'daemon-spawned-session' }],
+      processIdentityByPid: new Map([[h.runner.pid, { pid: h.runner.pid, processStartTimeMs: h.runner.processStartTimeMs, command }]]),
+    })).toMatchObject({ adopted: 1 });
+    // The test Home supplies the same admitted requester credentials after daemon adoption.
+    const adopted = h.trackedSessionsByKey.get(marker.trackingKey)!;
+    adopted.requesterSessionRuntimeContext = h.tracked.requesterSessionRuntimeContext;
+    expect(await list()).toMatchObject({ ok: true, result: { outcome: { ok: false, errorCode: 'action_disabled' } } });
+    return;
+  }
   // A Session this computer kept no start for says what to do.
   h.tracked.scopedSessionRequester = { ...h.tracked.scopedSessionRequester, limits: undefined };
   expect(await list()).toMatchObject({ ok: true, result: { outcome: { ok: false, errorCode: 'approval_context_unavailable',

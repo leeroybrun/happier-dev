@@ -25,17 +25,21 @@ function SessionApprovalProfileBody({ session, serverId }: Readonly<{ session: S
     const source = useApprovalProfiles(value, serverId, { demand: false, machineId });
     const machineDefault = React.useMemo(() => resolveApprovalProfileMachineDefault(source, machineId),
         [source.displayProfiles, source.machineApprovalProfiles, machineId]); // eslint-disable-line react-hooks/exhaustive-deps
-    const [pending, setPending] = React.useState<(ApprovalProfileActionRequest & Readonly<{ value: string | null }>) | null>(null);
+    const [pending, setPending] = React.useState<ApprovalProfileActionRequest | null>(null);
     const [held, setHeld] = React.useState<Readonly<{ value: string | null }> | null>(null);
     const [refusalReason, setRefusalReason] = React.useState<string | null>(null);
     const change = (next: string | null) => {
         if (pending !== null || !source.binding) return;
         setHeld(null);
         setRefusalReason(null);
-        const showRefusal = (failure: unknown) => setRefusalReason(
-            resolveActionExecutionErrorMessage(failure, t('common.requestFailed'), { closedCodesOnly: true }),
-        );
-        setPending({ binding: source.binding, value: next, run: async execute => {
+        const showRefusal = (failure: unknown) => {
+            const profileUnavailable = failure !== null && typeof failure === 'object'
+                && 'errorCode' in failure && failure.errorCode === 'approval_context_unavailable';
+            setRefusalReason(resolveActionExecutionErrorMessage(
+                failure, t('common.requestFailed'), { closedCodesOnly: !profileUnavailable },
+            ));
+        };
+        setPending({ binding: source.binding, run: async execute => {
             try {
                 const result = await execute('session.approval_profile.set', {
                     sessionId: session.id, serverId, expectedMetadataRevision: session.metadataVersion, approvalProfileId: next,
@@ -51,7 +55,7 @@ function SessionApprovalProfileBody({ session, serverId }: Readonly<{ session: S
     };
     return <View>
         {/* One value row like Role, Instructions and Memory beside it (owner 11-15 C4). */}
-        <ApprovalProfileSelect mode="session" testID="session-approval-profile" value={pending ? pending.value : value}
+        <ApprovalProfileSelect mode="session" testID="session-approval-profile" value={value}
             source={source} machineDefault={machineDefault} onChange={change} disabled={pending !== null}
             presentation="row" icon={<Icon name="shield-check" />} />
         {pending && <ApprovalProfileAction request={pending} />}

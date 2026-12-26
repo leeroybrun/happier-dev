@@ -4080,6 +4080,8 @@ export function createActionExecutor(deps: ActionExecutorDeps, hostOptions?: Rea
           ? await deps.readApprovalProfile(ctx.approvalProfileId, ctx)
           : { profile: builtInProfile, resolution: { status: 'available', requestedId: ctx.approvalProfileId } } };
       } catch (error) {
+        const refusal = !ctx.signal?.aborted && parseActionExecuteFailure(error);
+        if (refusal && refusal.errorCode === 'approval_context_unavailable') return refusal;
         const errorCode = ctx.signal?.aborted ? 'cancelled' : 'approval_context_unavailable';
         return withActionFailureCauseDiagnostic({ ok: false as const, errorCode, error: errorCode }, error, 'action.approval_profile.read');
       }

@@ -3055,9 +3055,17 @@ async function runHostedSessionRuntime(
   // A runner that works for another person holds no Account snapshot: it offers the Actions
   // the daemon admitted at the start and pushes after a change.
   let admittedRequesterSettings = runtimeOpts.accountSettingsContext?.sessionHostLaunchOnly ? runtimeOpts.accountSettingsContext.settings : null;
+  const requesterLaunch = protectedRequesterLaunch?.projection.sessionId === currentLifecycleSession.sessionId
+    ? protectedRequesterLaunch.projection : undefined;
+  const startApprovalProfile = requesterLaunch?.approvalProfile;
   const agentActionSettingsProvider = config.runtimeActionSettingsProvider
     ?? (admittedRequesterSettings && runtimeAuthority.accountCredentials && mcpAccountScopeKey ? createActionSettingsProvider({
       credentials: runtimeAuthority.accountCredentials, scopeKey: mcpAccountScopeKey,
+      ...(startApprovalProfile || requesterLaunch?.settingsWithheld
+        ? {
+          admittedApprovalProfiles: startApprovalProfile ? [{ id: startApprovalProfile.id, profile: startApprovalProfile }] : [],
+          getFollowedApprovalProfile: () => currentLifecycleSession.getFollowedApprovalProfile?.(),
+        } : {}),
       getAccountSettings: () => {
         const actionsSettingsV1 = currentLifecycleSession.getProtectedSessionSettings?.()?.actionsSettingsV1;
         if (admittedRequesterSettings && actionsSettingsV1 && actionsSettingsV1 !== admittedRequesterSettings.actionsSettingsV1) {

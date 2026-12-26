@@ -1070,6 +1070,10 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                 return catalog.status === 'ready' ? catalog.record.definitions.find(definition => definition.id === definitionId) ?? null : null;
             },
             readLaunchProfile: profileId => readSelectedProfileCatalogProfileInContext(account, profileId, { signal: params.signal }),
+            readApprovalProfile: async id => {
+                const { readBoundApprovalProfile } = await import('@/sync/engine/settings/approvalProfileCatalog');
+                return (await readBoundApprovalProfile(account, id, params.signal)).profile;
+            },
             selectProviderConnection: async connectionId => selectProviderConnectionForActionV1({ connectionId,
                 machineId: spawnMachineId, snapshot: await readProviderCatalogForAction(account.accountLifetime.scope, params.signal) }),
             readAgentSignInDefault: async (agentTarget, sessionSource) => {

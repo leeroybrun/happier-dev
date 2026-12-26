@@ -548,6 +548,7 @@ import { findTrackedSessionByRunnerPid } from '../sessions/sessionReportCorrelat
 import { resolveTrackedSessionRunnerIdentity } from '../sessions/sessionReportCorrelation';
 import {
   clearSessionMarkerConnectedServiceRestartIntent,
+  keepScopedSessionRespawnChoices,
   keepScopedSessionStoppedByPerson,
   readSessionMarker,
   removeSessionMarker,
@@ -13613,6 +13614,8 @@ export async function startDaemonSessionControlRuntime(
           const credentials = requesterRuntime?.bootstrap.credentials ?? params.credentials;
           const serverHttpBaseUrl = requesterRuntime?.bootstrap.serverHttpBaseUrl ?? params.serverBaseUrl;
           const authorizationParams = sessionAccountActionAuthorizationParams(credentials, requesterRuntime, serverHttpBaseUrl);
+          const tracked = findTrackedSessionByHappySessionId(params.trackedSessionsByKey.values(), authority.sessionId);
+          const scopedStart = tracked?.scopedSessionRequester;
           const execute = createDaemonSessionAccountActionExecutor({
             getMachineClient: () => params.getApiMachineForSessions(),
             serverId: params.serverId,
@@ -13620,7 +13623,9 @@ export async function startDaemonSessionControlRuntime(
             token: credentials.token,
             credentials,
             requesterRuntime,
-            startLimits: findTrackedSessionByHappySessionId(params.trackedSessionsByKey.values(), authority.sessionId)?.scopedSessionRequester?.limits,
+            startLimits: scopedStart?.limits,
+            startApprovalProfile: scopedStart?.startValues?.approvalProfile,
+            followedApprovalProfile: scopedStart ? tracked?.followedApprovalProfile : undefined,
             readHostedSessionMetadata,
             // A requester's mode was admitted with its bootstrap; the daemon's own Account reads its currentness.
             readAccountEncryptionMode: async signal => requesterRuntime?.bootstrap.accountEncryptionMode
@@ -15392,6 +15397,11 @@ export async function startDaemonSessionControlRuntime(
                 if (!runtime) throw new Error('protected_runner_owner_metadata_account_context_unavailable');
                 return await persistProtectedRunnerOwnerMetadata({
                   runtime, sessionId, retainedAgent, publication: facts, signal,
+                  followApprovalProfile: tracked.scopedSessionRequester ? async approvalProfile => {
+                    if (!await keepScopedSessionRespawnChoices(tracked.trackingKey, sessionId, { approvalProfile })) return false;
+                    tracked.followedApprovalProfile = approvalProfile;
+                    return true;
+                  } : undefined,
                   isTrackedCurrent: async () => {
                     const currentRunner = resolveTrackedSessionRunnerIdentity(tracked);
                     return tracked.happySessionId === sessionId

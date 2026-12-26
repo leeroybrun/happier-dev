@@ -545,6 +545,7 @@ export type WriteSessionMarkerOptions = Readonly<{
   preserveAgentRuntimeDaemonServiceAuthorityPath?: boolean;
   /** The held-Agent owner replaces the list itself; every other writer keeps it. */
   preserveHeldAgents?: boolean;
+  preserveScopedSessionApprovalProfile?: boolean;
   adoptCanonicalSessionIdFromPidPlaceholder?: boolean;
 }>;
 
@@ -764,8 +765,7 @@ async function writeSessionMarkerUnlocked(
         processStartTimeMs: marker.processStartTimeMs,
       },
     );
-  const preservedRespawn = sameStartedRunner && marker.respawn === undefined
-    ? existingMarkerFromDisk?.respawn : undefined;
+  const respawn = marker.respawn ?? (sameStartedRunner ? existingMarkerFromDisk?.respawn : undefined);
   const preservedAuthorityPath = options.preserveAgentRuntimeDaemonServiceAuthorityPath
     && sameStartedRunner && marker.agentRuntimeDaemonServiceAuthorityFilePath === undefined
     ? existingMarkerFromDisk?.agentRuntimeDaemonServiceAuthorityFilePath : undefined;
@@ -847,6 +847,8 @@ async function writeSessionMarkerUnlocked(
     throw new Error('session_marker_requester_attribution_conflict');
   }
   const scopedSessionRequester = marker.scopedSessionRequester ?? existingScopedSessionRequester;
+  const keptApprovalProfile = existingScopedSessionRequester && options.preserveScopedSessionApprovalProfile !== false
+    ? existingMarkerFromDisk?.respawn?.approvalProfile : undefined;
   const retainedLinuxLaunchUnit = existingMarkerFromDisk?.linuxLaunchUnit
     && marker.processStartTimeMs !== undefined
     && (canonicalAdoptionRequested || sessionMarkerProcessOwnershipMatches(existingMarkerFromDisk, {
@@ -903,7 +905,7 @@ async function writeSessionMarkerUnlocked(
             preservedRunnerManagedDependencyRetention,
         }
       : {}),
-    ...(preservedRespawn ? { respawn: preservedRespawn } : {}),
+    ...(respawn ? { respawn: keptApprovalProfile === undefined ? respawn : { ...respawn, approvalProfile: keptApprovalProfile } } : {}),
     ...(preservedAuthorityPath ? { agentRuntimeDaemonServiceAuthorityFilePath: preservedAuthorityPath } : {}),
     ...(marker.sessionRunnerStartingMode === undefined
       && existingMarkerFromDisk?.sessionRunnerStartingMode !== undefined
@@ -1577,16 +1579,22 @@ export async function updateSessionMarkerHeldAgents(params: Readonly<{
   });
 }
 
+export async function keepScopedSessionRespawnChoices(trackingKey: SessionTrackingKey, sessionId: string,
+  choices: Pick<SessionRunnerRespawnDescriptorV1, 'permissionMode' | 'approvalProfile'>): Promise<boolean> {
+  return await runWithSessionMarkerMutationLock(trackingKey, async () => {
+    const existing = await readSessionMarker(trackingKey);
+    if (!existing?.scopedSessionRequester || !existing.respawn || existing.happySessionId !== sessionId) return false;
+    const { happyHomeDir: _happyHomeDir, updatedAt: _updatedAt, ...rest } = existing;
+    await writeSessionMarkerUnlocked({ ...rest, respawn: { ...existing.respawn, ...choices } },
+      { preserveScopedSessionApprovalProfile: choices.approvalProfile === undefined });
+    return true;
+  });
+}
+
 /** The person of this running scoped Session chose another permission mode: it starts again from that one. */
 export async function keepScopedSessionPermissionMode(sessionId: string, permissionMode: PermissionIntent): Promise<void> {
   for (const { trackingKey, happySessionId } of await listSessionMarkers()) {
-    if (happySessionId !== sessionId) continue;
-    await runWithSessionMarkerMutationLock(trackingKey, async () => {
-      const existing = await readSessionMarker(trackingKey);
-      if (!existing?.scopedSessionRequester || !existing.respawn || existing.happySessionId !== sessionId) return;
-      const { happyHomeDir: _happyHomeDir, updatedAt: _updatedAt, ...rest } = existing;
-      await writeSessionMarkerUnlocked({ ...rest, respawn: { ...existing.respawn, permissionMode } });
-    });
+    if (happySessionId === sessionId) await keepScopedSessionRespawnChoices(trackingKey, sessionId, { permissionMode });
   }
 }
 

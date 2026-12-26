@@ -867,6 +867,7 @@ export class ApiSessionClient extends EventEmitter {
     private sessionRuntimeControlsSettled = false;
     private readonly usageLimitRecoveryRuntime: ReturnType<typeof createSessionUsageLimitRecoveryRuntime>;
     private ownerRuntimeFactsPublisher: PublishSessionOwnerRuntimeFacts | undefined;
+    private followedApprovalProfile: SessionPersonChoicesV1['approvalProfile'];
     /** A Role change from before the daemon could be told; it still keeps the Role of the start. */
     private roleChangedBeforeAgentOpen: SessionOwnerRuntimeFacts['sessionRoles'];
     private nativeUsageLimitReadiness: SessionRuntimeControls['checkUsageLimitRecoveryNow'] | null = null;
@@ -1410,7 +1411,11 @@ export class ApiSessionClient extends EventEmitter {
                 ...(session.origin ? { origin: session.origin } : {}),
             };
 	        this.initialExecutionRunPendingTargetIds = readPendingExecutionRunIds(session) ?? [];
-	        this.metadata = session.metadata;
+            const protectedLaunch = readHostedSessionScope()?.protectedRequesterLaunch?.projection;
+            const launchProfile = protectedLaunch?.settingsWithheld && protectedLaunch.sessionId === session.id
+                ? protectedLaunch.approvalProfile : undefined;
+            this.metadata = session.metadata && launchProfile !== undefined
+                ? { ...session.metadata, approvalProfileId: launchProfile?.id ?? null } : session.metadata;
             this.metadataLayoutVersion = readSessionMetadataLayoutVersion(session.metadataLayoutVersion);
 	        this.metadataVersion = session.metadataVersion;
             this.ownerMetadata = session.ownerMetadata ?? null;
@@ -1759,7 +1764,6 @@ export class ApiSessionClient extends EventEmitter {
                 signal: this.terminalPendingSettlementOperationAbortController.signal,
             });
         };
-        const protectedLaunch = readHostedSessionScope()?.protectedRequesterLaunch?.projection;
         this.transcriptApi = createSessionClientTranscriptApi({
             env: this.environment,
             serverUrl: this.transport.serverUrl,
@@ -5597,10 +5601,10 @@ export class ApiSessionClient extends EventEmitter {
 
     /**
      * What the Session's person saved in their record and Settings, which this computer can't read, from their own App or
-     * terminal. The Session follows the mode itself, and its daemon the Off and Ask choices. False: not all of it arrived.
+     * terminal. The Session and its daemon follow the selected profile for this run. False: not all of it arrived.
      */
-    private async followPersonChoices({ permissionMode, actionChoices }: SessionPersonChoicesV1): Promise<boolean> {
-        if (this.hasOwnerMetadataAuthority()) return true;
+    private async followPersonChoices({ permissionMode, actionChoices, approvalProfile }: SessionPersonChoicesV1): Promise<boolean> {
+        if (this.hasOwnerMetadataAuthority()) return approvalProfile === undefined;
         const before = this.metadata?.permissionModeUpdatedAt;
         if (permissionMode) {
             await this.metadataLock.inLock(async () => {
@@ -5612,10 +5616,25 @@ export class ApiSessionClient extends EventEmitter {
         // The daemon keeps the mode for the next start.
         const permissionModeIntent = permissionMode && this.metadata?.permissionModeUpdatedAt !== before
             ? createPermissionModeIntentFact(permissionMode.mode, permissionMode.updatedAt) : null;
-        if (!actionChoices && !permissionModeIntent) return true;
-        if (!this.ownerRuntimeFactsPublisher) return !actionChoices;
-        await this.ownerRuntimeFactsPublisher({ ...(actionChoices ? { actionChoices } : {}), ...(permissionModeIntent ? { permissionModeIntent } : {}) });
+        if (!actionChoices && !permissionModeIntent && approvalProfile === undefined) return true;
+        if (!this.ownerRuntimeFactsPublisher) return !actionChoices && approvalProfile === undefined;
+        await this.ownerRuntimeFactsPublisher({
+            ...(actionChoices ? { actionChoices } : {}),
+            ...(permissionModeIntent ? { permissionModeIntent } : {}),
+            ...(approvalProfile !== undefined ? { approvalProfile } : {}),
+        });
+        if (approvalProfile !== undefined) {
+            await this.metadataLock.inLock(async () => {
+                this.followedApprovalProfile = approvalProfile;
+                if (this.metadata) this.metadata = { ...this.metadata, approvalProfileId: approvalProfile?.id ?? null };
+            });
+            this.emit('metadata-updated');
+        }
         return true;
+    }
+
+    getFollowedApprovalProfile(): SessionPersonChoicesV1['approvalProfile'] {
+        return this.followedApprovalProfile;
     }
 
     private async enqueueRuntimeActivityAndWaitForPublisherAuthority(

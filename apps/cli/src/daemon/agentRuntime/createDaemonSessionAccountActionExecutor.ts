@@ -32,14 +32,14 @@ import type { AgentRuntimeDaemonServiceRequestV1 } from '@/agent/runtime/session
 import { fetchSessionById, type RawSessionRecord } from '@/session/transport/http/sessionsHttp';
 import type { AdmittedSessionOwnerRead } from '@/daemon/agentIsolation/agentIsolationAccountCustody';
 import { resolveSessionStoredContentEncryptionMode, tryDecryptSessionOwnerMetadataView } from '@/session/transport/encryption/sessionEncryptionContext';
-import { resolveSessionApprovalProfileReferenceV1 } from '@happier-dev/protocol/actions/approvalProfiles';
+import { type ApprovalProfileV1, resolveSessionApprovalProfileReferenceV1 } from '@happier-dev/protocol/actions/approvalProfiles';
 import { readSessionMemoryEnabledV1 } from '@happier-dev/protocol/sessions/context/sessionContextV1';
 import { resolveSessionRoleRpcOrigin } from '@/session/actions/sessionRoleRpcOrigin';
 import { resolveActionOriginationPreferenceFailureV1 } from '@happier-dev/protocol/actions/executor/actionOriginationPreferences';
 import { actionInputValidationFailure } from '@happier-dev/protocol/actions/executor/actionInputValidation';
 import { bindCallerInput } from '@happier-dev/protocol/actions/executor/callerInput';
 import { readSessionCreationCorrespondence } from '@happier-dev/protocol/sessions/creation/sessionCreationCorrespondenceV1';
-import { createActionSettingsProvider, createSnapshotActionSettingsProvider } from '@/settings/actionsSettingsProvider';
+import { bindAdmittedApprovalProfile, createActionSettingsProvider, createSnapshotActionSettingsProvider, SESSION_APPROVAL_PROFILE_UNAVAILABLE } from '@/settings/actionsSettingsProvider';
 import type { RequesterSessionRuntimeContext } from '@/daemon/sessionEncryption/requesterSessionCredentials';
 import { resolveAccountSettingsScopeKeyForToken } from '@/settings/accountSettings/accountSettingsScopeKey';
 import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
@@ -151,6 +151,8 @@ export function createDaemonSessionAccountActionExecutor(params: Readonly<{
   readHostedSessionMetadata?: ReadHostedSessionMetadata;
   /** What the kept signed start of this Session set. A Session sealed for its person's own devices has no other source here. */
   startLimits?: Pick<NonNullable<ScopedSessionRequester['limits']>, 'approvalProfileId' | 'approvalProfileTeamOrGroupDerived'>;
+  startApprovalProfile?: ApprovalProfileV1;
+  followedApprovalProfile?: ApprovalProfileV1 | null;
   /** The installed daemon producer, independent of optional public-API proof. */
   machineId?: string;
   /** This Session belongs to another Account than this Machine's owner. */
@@ -272,6 +274,7 @@ export function createDaemonSessionAccountActionExecutor(params: Readonly<{
     // Action admission.
     // The same owner read admits the Session's approval profile once; the executor's
     // profile reader does not read the Session again for this Action.
+    const followedApprovalProfile = requester?.bootstrap.settingsWithheld ? params.followedApprovalProfile : undefined;
     const admitted: {
       sessionOwnerRead?: AdmittedSessionOwnerRead & Readonly<{ session: RawSessionRecord }>;
       sessionOwnerMetadata?: ReturnType<typeof tryDecryptSessionOwnerMetadataView>;
@@ -303,8 +306,11 @@ export function createDaemonSessionAccountActionExecutor(params: Readonly<{
             admitted.sessionStart = metadata ?? params.readHostedSessionMetadata?.(authority.sessionId);
             const profile = metadata ?? (params.startLimits
               ? { ...params.startLimits, approvalProfileId: params.startLimits.approvalProfileId ?? undefined } : null);
-            admitted.approvalProfile = profile ? { approvalProfileId: resolveSessionApprovalProfileReferenceV1(profile, witness.causalPermissionAuthority),
-              approvalProfileTeamOrGroupDerived: profile.approvalProfileTeamOrGroupDerived === true } : null;
+            admitted.approvalProfile = followedApprovalProfile !== undefined
+              ? { approvalProfileId: followedApprovalProfile?.id ?? null,
+                approvalProfileTeamOrGroupDerived: profile?.approvalProfileTeamOrGroupDerived === true }
+              : profile ? { approvalProfileId: resolveSessionApprovalProfileReferenceV1(profile, witness.causalPermissionAuthority),
+                approvalProfileTeamOrGroupDerived: profile.approvalProfileTeamOrGroupDerived === true } : null;
           }
           return !authority.signal?.aborted && await authority.isCurrent() ? null : 'runtime_authority_unavailable';
         }, authority.signal);
@@ -314,10 +320,13 @@ export function createDaemonSessionAccountActionExecutor(params: Readonly<{
     });
     const isCallerCurrent = async (): Promise<boolean> => !authority.signal?.aborted && await authority.isCurrent();
     if (callerRefusal) return refuse(callerRefusal, authority.signal?.aborted ? 'cancelled' : 'target_unavailable');
-    if (admitted.approvalProfile === null) {
-      return { ok: false, errorCode: 'approval_context_unavailable',
-        error: "This computer can't read which approvals this Session needs, so its Happier tools don't work. Stop it and start a new Session." };
-    }
+    if (admitted.approvalProfile === null) return SESSION_APPROVAL_PROFILE_UNAVAILABLE;
+    const profileId = admitted.approvalProfile?.approvalProfileId;
+    const selectedProfile = followedApprovalProfile !== undefined ? followedApprovalProfile : params.startApprovalProfile;
+    const approvalProfile = selectedProfile && profileId
+      ? bindAdmittedApprovalProfile([{ id: selectedProfile.id, profile: selectedProfile }], profileId)
+      : undefined;
+    if (approvalProfile && 'ok' in approvalProfile) return approvalProfile;
     const reviewCommentPrincipal = operation.reviewCommentPrincipal;
     if (reviewCommentPrincipal && (reviewCommentPrincipal.actor.kind !== 'agent'
       || reviewCommentPrincipal.actor.sessionId !== authority.sessionId
@@ -435,6 +444,7 @@ export function createDaemonSessionAccountActionExecutor(params: Readonly<{
       ...(placement?.agent === 'controller' ? { defaultSessionManagedId: placement.managedId } : {}),
       defaultSessionId: authority.sessionId, actionRequestId: operation.requestId,
       ...admitted.approvalProfile,
+      ...(approvalProfile ? { approvalProfile } : {}),
       ...(sideChatUiRoute ? { sideChatUiRouteV1: sideChatUiRoute } : {}),
       callerPermissionMode: witness.callerPermissionMode ?? null,
       causalPermissionAuthority: witness.causalPermissionAuthority ?? null,

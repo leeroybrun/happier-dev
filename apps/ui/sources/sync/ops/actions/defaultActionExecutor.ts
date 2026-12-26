@@ -251,7 +251,7 @@ import { readSessionExchangeStatus } from '@/sync/api/session/sessionExchangeApi
 import { readSessionManagerSessionIdV1 } from '@happier-dev/protocol/sessions/follow/sessionManagerV1';
 import { endSessionStopHold } from './endSessionStopHold';
 import { readAccountSealedSessionStart, renewLentConnectedAccountsInContext } from '@/sync/ops/connectedAccounts/renewLentConnectedAccounts';
-import { tellSessionElsewhere } from '@/sync/ops/sessions/tellSessionsElsewhere';
+import { readSessionElsewhere, tellSessionApprovalProfileElsewhere, tellSessionElsewhere } from '@/sync/ops/sessions/tellSessionsElsewhere';
 import { createSessionMessageDelivery, deliverSessionMessageToAccountPending, projectSessionMessageTarget, type SessionMessageDelivery, type SessionMessageComposerSubmission } from './sessionMessageDelivery';
 import { isEmbedWindowContext } from '@/embed/isEmbedWindowContext';
 import { readServerEnabledBit } from '@happier-dev/protocol/features/serverEnabledBit';
@@ -5708,6 +5708,15 @@ function deferActionPort<T>(create: () => T): () => T {
           serverId, signal: context.signal, accountContext,
         });
         throwIfAborted(context.signal);
+      }
+      if (fieldId === 'intent.approvalProfileId' && accountContext
+        && readSessionElsewhere(accountContext.accountLifetime.scope, sid)
+        && (context.authority !== 'present_user' || (context.actionCaller && context.actionCaller.kind !== 'host')
+          || !await tellSessionApprovalProfileElsewhere(accountContext, sid, value, context.signal))) {
+        throwIfAborted(context.signal);
+        return { ok: false, errorCode: 'approval_context_unavailable',
+          error: "Happier couldn't send this Approval Profile to the running Session. Try again when the computer is reachable.",
+          effectAttempted: false };
       }
       const result = await writeUiSessionStateField({
         sessionId: sid, fieldId,

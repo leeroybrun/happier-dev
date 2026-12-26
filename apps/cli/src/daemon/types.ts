@@ -102,6 +102,7 @@ export interface TrackedSession {
   requesterSessionRuntimeContext?: RequesterSessionRuntimeContext;
   /** The person a scoped Session was started for. The process marker keeps it across a daemon restart; without it, the next native launch is refused. */
   scopedSessionRequester?: import('./spawn/scopedSessionLaunch').ScopedSessionRequester;
+  followedApprovalProfile?: import('@happier-dev/protocol/sessions/control/sessionPersonChoicesV1').SessionPersonChoicesV1['approvalProfile'];
   /** Non-secret identity and expiry of the immutable access-only grants this process received. */
   sessionGrantConnectedAccountAccess?: ReadonlyMap<string, import('./connectedServices/sessionGrants/sessionGrantConnectedAccounts').SessionGrantConnectedAccountAccess>;
   /** Answers this Session's Agent with the accounts its start lent. In memory only, like those accounts. */

@@ -1,3 +1,4 @@
+import { SessionApprovalProfilePolicyV1Schema } from '@happier-dev/protocol/actions/approvalProfileActionRowV1';
 import { lazyZodSchema } from '@happier-dev/protocol/lazyZodSchema';
 import { randomBytes as nodeRandomBytes } from 'node:crypto';
 import {
@@ -371,6 +372,7 @@ export const SessionRunnerRespawnDescriptorSchema = lazyZodSchema(() => (<I exte
     windowsTerminalWindowName: z.optional(z.string()),
     profileId: z.optional(z.string()),
     permissionMode: z.optional(z.string()),
+    approvalProfile: z.optional(z.nullable(SessionApprovalProfilePolicyV1Schema)),
     permissionModeUpdatedAt: z.optional(z.number().check(z.int())),
     agentModeId: z.optional(z.string()),
     agentModeUpdatedAt: z.optional(z.number().check(z.int())),
@@ -651,6 +653,8 @@ export function buildSessionRunnerRespawnDescriptorV1FromSpawnOptions(
     ...(spawnOptions.windowsTerminalWindowName ? { windowsTerminalWindowName: spawnOptions.windowsTerminalWindowName } : {}),
     ...(typeof spawnOptions.profileId === 'string' ? { profileId: spawnOptions.profileId } : {}),
     ...(typeof spawnOptions.permissionMode === 'string' ? { permissionMode: spawnOptions.permissionMode } : {}),
+    ...(spawnOptions.scopedSessionReopen?.followedApprovalProfile !== undefined
+      ? { approvalProfile: spawnOptions.scopedSessionReopen.followedApprovalProfile } : {}),
     ...(typeof spawnOptions.permissionModeUpdatedAt === 'number' ? { permissionModeUpdatedAt: spawnOptions.permissionModeUpdatedAt } : {}),
     ...(typeof spawnOptions.agentModeId === 'string' ? { agentModeId: spawnOptions.agentModeId } : {}),
     ...(typeof spawnOptions.agentModeUpdatedAt === 'number' ? { agentModeUpdatedAt: spawnOptions.agentModeUpdatedAt } : {}),

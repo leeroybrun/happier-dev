@@ -17,7 +17,7 @@ export function keepSessionStartLimits<T extends object>(held: StartLimits | Rea
     ...(held?.workspaceWrites === 'deny' ? { workspaceWrites: held.workspaceWrites } : {}),
     ...(held?.nativeSandbox === 'on' ? { nativeSandbox: held.nativeSandbox } : {}),
     ...(held?.permissionMode ? { permissionMode: held.permissionMode, permissionModeUpdatedAt: held.permissionModeUpdatedAt } : {}),
-    ...(held?.approvalProfileId ? { approvalProfileId: held.approvalProfileId,
+    ...(held?.approvalProfileId !== undefined ? { approvalProfileId: held.approvalProfileId,
       approvalProfileTeamOrGroupDerived: held.approvalProfileTeamOrGroupDerived } : {}),
     ...(held?.replaySeedV1 ? { replaySeedV1: held.replaySeedV1 } : {}),
     ...(roles ? { work: { ...readWork(refreshed), sessionRolesV1: roles } } : {}),

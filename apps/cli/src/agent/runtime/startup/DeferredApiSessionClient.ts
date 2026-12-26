@@ -53,6 +53,7 @@ export type DeferredApiSessionTarget = Readonly<{
   isTranscriptKeptOutsideHome?: () => boolean;
   setOwnConversationAddress?: ApiSessionClient['setOwnConversationAddress'];
   getProtectedSessionSettings?: ApiSessionClient['getProtectedSessionSettings'];
+  getFollowedApprovalProfile?: ApiSessionClient['getFollowedApprovalProfile'];
   getPendingMessageEditHoldIds?: () => readonly string[] | null;
   getAgentStateSnapshot: () => AgentState | null;
   fetchLatestUserPermissionIntentFromTranscript?: (
@@ -524,6 +525,10 @@ export class DeferredApiSessionClient {
 
   getProjectKey(): Session['projectKey'] {
     return this.target?.getProjectKey?.();
+  }
+
+  getFollowedApprovalProfile(): ReturnType<ApiSessionClient['getFollowedApprovalProfile']> {
+    return this.target?.getFollowedApprovalProfile?.();
   }
 
   getProtectedSessionSettings(): ReturnType<ApiSessionClient['getProtectedSessionSettings']> {
