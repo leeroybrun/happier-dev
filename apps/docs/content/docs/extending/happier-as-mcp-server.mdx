@@ -626,8 +626,12 @@ for example `{"actionId":"session.list","input":{},"machineId":"<machine id>"}`.
 This works like the SDK's and the CLI's `--machine-id` target: your server decides
 whether you can reach that Machine, and a refusal comes back with its own error
 code, such as `target_not_local`. Without `machineId`, the Action runs where it did
-before. Only `happier mcp serve` accepts this field; an agent's in-Session
-`action_execute` refuses it.
+before. Both `happier mcp serve` and [remote Home MCP](#remote-home-mcp-endpoint-03-development)
+accept this field. An agent's in-Session `action_execute` refuses it.
+
+To deploy a saved Deployment definition through remote MCP, pass the runtime
+computer's `machineId` beside `actionId: "deployments.deploy"` and the target link
+in `input`. On a Plain Account, omitting the Machine can return `target_required`.
 
 If you’re unsure about a tool’s fields, use the discovery tools first:
 
