@@ -3,6 +3,8 @@ import * as React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { LayoutChangeEvent } from 'react-native';
+import { ExecutionRunPublicStateSchema } from '@happier-dev/protocol/execution/runs/responseSchemas';
+import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 import type { NormalizedMessage } from '@happier-dev/session-core/raw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +16,8 @@ import type { SessionSideQuestionAdmissionRefusal, SessionSideQuestionRun } from
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 const platform = vi.hoisted(() => ({ os: 'web' as 'web' | 'ios' }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock('expo-router', async () => (await import('@/dev/testkit/mocks/router')).createExpoRouterMock({ router: { push } }).module);
 const clipboard = vi.hoisted(() => ({ write: vi.fn(async () => true) }));
 // The Expo clipboard module owns the native write boundary.
 vi.mock('expo-clipboard', () => ({ setStringAsync: clipboard.write }));
@@ -43,6 +47,7 @@ const { SideQuestionAddToMessage, useSideQuestionTranscriptClearance } =
   await import('./SideQuestionSurfaceParts');
 const { SideQuestionSurface } = await import('./SideQuestionSurface');
 const { buildSideQuestionStatusBadge } = await import('./useSessionSideQuestion');
+const { resolveSideQuestionStatus } = await import('@/sync/domains/session/subagents/sideQuestions/sideQuestionStatus');
 const { SessionInstrumentStrip } = await import('../agentInput/instrumentStrip/SessionInstrumentStrip');
 const { createSessionFixture } = await import('@/dev/testkit/fixtures/sessionFixtures');
 const { createMachineFixture, createMachineMetadataFixture } = await import('@/dev/testkit/fixtures/machineFixtures');
@@ -289,6 +294,77 @@ it.each([
   } finally {
     await act(async () => root.unmount());
     root = createRoot(container);
+    storage.setState(previous);
+  }
+});
+
+it.each([
+  { serverIdentityId: 'srv_side_question_sign_in', fix: 'sign_in' },
+  { serverIdentityId: undefined, fix: 'change_runner' },
+])('offers $fix after a private Run fails Agent sign-in', async ({ serverIdentityId, fix }) => {
+  const previous = storage.getState();
+  try {
+    await homes.reset();
+    push.mockClear();
+    const serverId = await homes.addHome({
+      name: 'Team Home',
+      serverUrl: 'https://side-question-sign-in.test',
+      serverIdentityId,
+    });
+    const session = createSessionFixture({
+      id: 'shared-side-question-sign-in', serverId, accessLevel: 'view',
+      metadata: { path: '/repo', host: 'session-host', machineId: 'session-owner-machine' },
+    });
+    const run = { runId: 'run_private_auth', sidechainId: 'subagent_run_private_auth',
+      question: 'Where is the draft?', machineId: 'reader-machine' };
+    const message = 'Sign in to Codex or choose a Codex account.';
+    const runState = ExecutionRunPublicStateSchema.parse({
+      runId: run.runId, sidechainId: run.sidechainId, callId: 'call_private_auth',
+      intent: 'side_question', backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+      permissionMode: 'read_only', retentionPolicy: 'resumable', runClass: 'bounded', ioMode: 'streaming',
+      status: 'failed', startedAtMs: 1, finishedAtMs: 2,
+      error: {
+        code: SPAWN_SESSION_ERROR_CODES.AGENT_SIGNED_OUT,
+        message,
+        runtimeIssueV1: {
+          v: 1, scope: 'primary_session', status: 'failed', occurredAt: 2, agentId: 'codex',
+          code: 'provider_endpoint_auth_required', source: 'auth_error', sanitizedPreview: message,
+          failureCause: { code: 'provider_endpoint_auth_required', failureReason: 'authentication_required',
+            phase: 'thread_open', httpStatus: 401 },
+        },
+      },
+    });
+    const sideQuestion: SessionSideQuestionRun = {
+      kind: 'run', run, runState, privateAnswer: null, open: true, openOrigin: 'chip', controlFailure: null,
+      status: resolveSideQuestionStatus({ unread: false, refusal: null }, { run: runState }),
+      setOpen() {}, async dismiss() {}, registerCollapseMotion: () => () => {},
+      stop() {}, async askAgain() {}, addToMessage() {}, async promote() { return null; },
+    };
+    function Harness() {
+      const anchorRef = React.useRef<React.ComponentRef<typeof View>>(null);
+      return <><View ref={anchorRef} /><SideQuestionSurface sideQuestion={sideQuestion} sessionId={session.id}
+        serverId={serverId} canWrite={false} refusalMachineId={null} anchorRef={anchorRef} onRequestClose={() => {}} /></>;
+    }
+
+    await act(async () => {
+      storage.getState().applySessions([session]);
+      root.render(<Harness />);
+    });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="session-side-question-failure"]')).toBeTruthy());
+    const recovery = document.querySelector<HTMLElement>('[data-testid="session-side-question-fix-' + fix + '"]');
+    expect(recovery).toBeTruthy();
+    await act(async () => recovery?.click());
+    if (serverIdentityId) {
+      expect(push).toHaveBeenCalledWith(
+        '/(app)/settings/agents/codex?machineId=reader-machine&serverIdentityId=' + serverIdentityId,
+      );
+    } else {
+      expect(push).toHaveBeenCalledWith(expect.stringContaining('/settings/session/resume'));
+    }
+  } finally {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await homes.reset();
     storage.setState(previous);
   }
 });

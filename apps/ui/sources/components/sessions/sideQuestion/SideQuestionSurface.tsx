@@ -404,18 +404,17 @@ function SideQuestionBody(
   const signInRoute = status.phase === 'failed'
     ? createSessionAgentSignInRoute(status.failure?.runtimeIssueV1, machineId, source.serverId)
     : null;
-  const navigate = source.navigate;
   const fix = resolveSideQuestionFix({
     phase: status.phase,
     failure: status.failure,
     refusal: null,
-    signInAvailable: Boolean(signInRoute && navigate),
+    signInAvailable: Boolean(signInRoute),
   });
   const changeRunner = useChangeRunner();
   const [fixing, setFixing] = React.useState(false);
   const runFix = (next: SideQuestionFix) => {
     if (next === 'sign_in') {
-      if (signInRoute && navigate) navigate(signInRoute);
+      if (signInRoute) router.push(signInRoute as Href);
       return;
     }
     if (next === 'change_runner') return changeRunner();

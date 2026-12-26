@@ -2,6 +2,7 @@ import { isActionOutcomeUnknownErrorCodeV1, type ActionExecuteFailure } from '@h
 import type { ExecutionRunPublicState } from '@happier-dev/protocol/execution/runs/responseSchemas';
 import type { ExecutionRunLifecycleV1 } from '@happier-dev/protocol/execution/runs/executionRunLifecycleV1';
 import { LlmTaskRunnerResolutionWireV1Schema } from '@happier-dev/protocol/llm/tasks/llmTaskRunnerSelection';
+import { readSessionRuntimeIssueNativeAuthAgentId } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
 import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol/spawnSession';
 
 import { presentExecutionRunFailure } from '@/components/sessions/presentation/sessionRuntimeIssuePresentation';
@@ -71,8 +72,9 @@ export function resolveSideQuestionFix(
   if (input.phase === 'offline') return 'try_again';
   if (input.phase !== 'failed') return null;
   if (input.signInAvailable) return 'sign_in';
-  if (input.failure && RUNNER_UNAVAILABLE_CODES.has(input.failure.code))
-    return 'change_runner';
+  if (input.failure && (RUNNER_UNAVAILABLE_CODES.has(input.failure.code)
+    || input.failure.code === SPAWN_SESSION_ERROR_CODES.AGENT_SIGNED_OUT
+    || readSessionRuntimeIssueNativeAuthAgentId(input.failure.runtimeIssueV1))) return 'change_runner';
   return 'try_again';
 }
 
