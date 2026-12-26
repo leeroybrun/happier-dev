@@ -120,7 +120,8 @@ describe('OpenCode native transcript order', () => {
       const answer = (id: string, text: string) => emit('session.text.delta', { assistantMessageID: id, ordinal: 0, delta: text });
       if (scenario === 'happier') {
         // The Session send path commits the user input before dispatching it to the agent.
-        await session.enqueueUserTextMessageCommitted('first prompt', { localId: 'host-input' });
+        await session.enqueueUserTextMessageCommitted?.('first prompt', { localId: 'host-input',
+          provenance: { kind: 'non_dependent', source: 'external' } });
         await expect(runtime.send({ inputIds: ['host-input'], input: { text: 'first prompt' },
           delivery: { kind: 'newTurn', turnId: 'host-turn' } })).resolves.toMatchObject({ status: 'admitted' });
       }

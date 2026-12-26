@@ -327,7 +327,7 @@ describe('canonical Session creation admission', () => {
     vi.mocked(axios.post).mockImplementation(async (url, body: unknown) => {
       if (String(url).endsWith('/lookup-by-tags')) return { status: 200, data: { sessions: birthCommitted ? [unstarted] : [] } };
       if (String(url).endsWith(`/sessions/${unstarted.id}/pending`)) {
-        if (!isJsonObject(body) || typeof body.localId !== 'string') throw new Error('Missing first-input identity');
+        if (!body || typeof body !== 'object' || !('localId' in body) || typeof body.localId !== 'string' || !('content' in body)) throw new Error('Missing first-input identity');
         pending.push({ localId: body.localId, content: SessionMessageContentSchema.parse(body.content) });
         return { status: 200, data: { didWrite: true } };
       }
