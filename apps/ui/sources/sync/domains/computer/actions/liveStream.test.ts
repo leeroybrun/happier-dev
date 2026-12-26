@@ -4,7 +4,7 @@ import { DaemonMachineLiveStreamSourceAdmitRequestV1Schema } from '@happier-dev/
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { installSessionOpsNetworkBoundary } from '@/dev/testkit/harness/sessionOpsNetworkBoundary';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
-import { createMachineFixture } from '@/dev/testkit/fixtures/machineFixtures';
+import { createMachineFixture, createMachineReadBatchResponseFixture, createPlainSharedMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
 
 // HTTP, Socket.IO and device credential storage are the only substituted boundaries.
 const network = await installSessionOpsNetworkBoundary();
@@ -14,6 +14,42 @@ const { storage } = await import('@/sync/domains/state/storageStore');
 describe('Computer viewer source admission through the existing stream mint', () => {
     beforeEach(() => { network.resetRequests(); });
     afterAll(async () => { await network.dispose(); });
+
+    it.each(['use', 'manage', 'concealed'] as const)('routes the Capture Ask picker using the exact Home row before inventory loads (%s)', async role => {
+        const home = await network.addHome(`https://cold-capture-ask-${role}.test`, `guest-for-capture-${role}`,
+            { serverIdentityId: `cold-capture-home-${role}` });
+        const machineId = `capture-machine-${role}`;
+        const sessionId = 'capture-session';
+        const row = role === 'concealed' ? null : createPlainSharedMachineRowFixture({ id: machineId, custodianAccountId: 'machine-owner', role });
+        network.setHttpResponder(async (input, init) => {
+            const pathname = new URL(String(input)).pathname;
+            if (pathname === '/v1/machines/read-batch') {
+                return createMachineReadBatchResponseFixture(init?.body, id => id === machineId ? row : null);
+            }
+            return null;
+        });
+        const list = { targets: [], grants: { capture: 'granted', input: 'denied' } };
+        network.setRpcAckResponder(async request => role === 'use' && request.method === RPC_METHODS.DAEMON_COMPUTER_ACTION_EXECUTE
+            ? { ok: false, errorCode: 'RPC_FORBIDDEN', error: 'Forbidden', effectAttempted: false,
+                failureCause: { phase: 'rpc.admission.machine', errorClass: 'Error', errorCode: 'access_denied', httpStatus: 403 } }
+            : { ok: true, result: { protocolVersion: 1, result: list } });
+        const { createComputerControlClient } = await import('../computerControlClient');
+        const { createFrontDoorActionExecute } = await import('@/sync/ops/actions/frontDoorRuntimeActionExecutor');
+        const picker = createComputerControlClient({ serverId: home.id, machineId, sessionId }, createFrontDoorActionExecute());
+
+        const result = await picker.listTargets();
+        expect(network.httpRequests.filter(request => request.url === `${home.serverUrl}/v1/machines/read-batch`))
+            .toEqual([{ url: `${home.serverUrl}/v1/machines/read-batch`, method: 'POST', token: `Bearer ${home.token}` }]);
+        if (role === 'concealed') {
+            expect(result).toMatchObject({ ok: false, code: 'RPC_FORBIDDEN' });
+            expect(network.requests).toEqual([]);
+            return;
+        }
+        expect(result).toEqual({ ok: true, value: list });
+        expect(network.requests).toEqual([expect.objectContaining({ token: home.token, targetId: machineId,
+            method: role === 'use' ? RPC_METHODS.DAEMON_COMPUTER_PERSONAL_ACTION_EXECUTE : RPC_METHODS.DAEMON_COMPUTER_ACTION_EXECUTE,
+            payload: { sessionId, actionId: 'computer.targets.list', input: { machineId } } })]);
+    });
 
     it.each(['owner', 'manage', 'use'] as const)('opens a Session-less Machine-person source through the existing %s route', async role => {
         const home = await network.addHome(`https://machine-person-${role}.test`, `person-${role}`);
@@ -28,10 +64,9 @@ describe('Computer viewer source admission through the existing stream mint', ()
             expect(request.payload).toEqual({ actionId: 'computer.target.get', input: { machineId } });
             return { protocolVersion: 1, result: selection };
         });
-        const { executeComputerActionViaMachineRpc, resolveComputerOwnDesktopOnly } = await import('./machineRpc');
+        const { executeComputerActionViaMachineRpc } = await import('./machineRpc');
         expect(await executeComputerActionViaMachineRpc({ machineId, serverId: home.id, accountId: home.accountId,
             actionId: 'computer.target.get', input: { machineId },
-            ownDesktopOnly: resolveComputerOwnDesktopOnly({ machineId, serverId: home.id }),
         })).toEqual(selection);
     });
 

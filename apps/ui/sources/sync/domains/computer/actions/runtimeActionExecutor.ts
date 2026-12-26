@@ -13,8 +13,6 @@ export type ComputerMachineRpc = (input: Readonly<{
     /** Existing front-door Account admission, pinned by the scoped transport. */
     accountId?: string;
     machineId: string;
-    /** The verified daemon owner confines this route to the invoking person's desktop. */
-    ownDesktopOnly?: boolean;
     sessionId?: string;
     actionId: string;
     input: unknown;
@@ -42,7 +40,6 @@ function readMachineId(input: unknown): string | null {
 export function createComputerRuntimeActionExecutor(input: Readonly<{
     executeOnMachine?: ComputerMachineRpc;
     executeAgentAction?: RuntimeActionExecute;
-    resolveOwnDesktopOnly?: (target: Readonly<{ machineId: string; serverId?: string }>) => boolean;
     fallback: RuntimeActionExecute;
     /** The invoking Account owns publication, never the effect's returned acknowledgement. */
     accountLifetime?: ServerAccountScopeLifetime;
@@ -73,8 +70,6 @@ export function createComputerRuntimeActionExecutor(input: Readonly<{
             ...(args.context.serverId ? { serverId: args.context.serverId } : {}),
             ...(personId ? { accountId: personId } : {}),
             machineId,
-            ...(input.resolveOwnDesktopOnly?.({ machineId, serverId: args.context.serverId ?? undefined })
-                ? { ownDesktopOnly: true } : {}),
             ...(sessionId ? { sessionId } : {}),
             actionId: args.actionId,
             input: args.input,
