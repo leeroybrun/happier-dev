@@ -26042,6 +26042,7 @@ const zhHant = translated(workflowValueReferenceTranslations['zh-Hant'], {
         generic: 'Happier 無法完成該工作流程請求。你的工作沒有受到影響。',
         needsRepair: '這個工作流程有一些設定需要先修正才能執行。',
         targetUnavailable: '這裡需要的機器或代理目前無法使用。',
+        requesterMachineAccessReduced: '工作流程執行期間，你對這台電腦的存取權限被降低，因此執行已停止。',
         requesterCustodyUnavailable: '這台電腦沒有你的登入，因此沒有啟動任何內容。排程會說明它需要什麼。你自己啟動的內容，請重新啟動。',
         recipientKeyUnavailable: '請在執行此自動化的機器上還原帳戶加密，然後開始新的執行。',
         recipientChanged: '您的復原金鑰在此執行開始後已變更。請從您自己的裝置開始新的執行。',

@@ -638,7 +638,7 @@ describe("workflowRunService (integration)", () => {
         expect((await getWorkflowRun({ accountId: seeded.accountId, runId })).run).not.toHaveProperty('errorCode');
     });
 
-    it.each(['queued', 'scheduled', 'claimed', 'running', 'paused', 'running_child'] as const)("settles missing requester custody only through the admitted installation without returning Run content (%s)", async state => {
+    it.each(['queued', 'scheduled', 'claimed', 'running', 'paused', 'running_child', 'running_restricted'] as const)("settles missing requester custody only through the admitted installation without returning Run content (%s)", async state => {
         const seeded = await seed();
         const guest = await seed();
         const otherHost = await seed();
@@ -653,7 +653,7 @@ describe("workflowRunService (integration)", () => {
         }
         await makeShareEligibleForTest(seeded.accountId, guest.accountId);
         await inTx(tx => setMachineAccessGrantInTx(tx, { actorAccountId: seeded.accountId, machineId: seeded.machineId,
-            principal: { kind: 'account', accountId: guest.accountId }, level: 'view' }));
+            principal: { kind: 'account', accountId: guest.accountId }, level: 'view', accessClass: 'full' }));
         const runId = await (async () => {
             if (state === 'scheduled') {
                 const triggerId = AutomationTriggerIdSchema.parse(randomUUID());
@@ -687,7 +687,18 @@ describe("workflowRunService (integration)", () => {
                 claimRequest: { machineInstallationId: installationId, nonce: randomUUID(),
                     expiresAt: new Date(Date.now() + 60_000) } });
             expect(claim.run?.id).toBe(runId);
-            await db.automationRun.update({ where: { id: runId }, data: { state: state === 'running_child' ? 'running' : state } });
+            if (state === 'running_restricted') {
+                const rootId = randomUUID();
+                await initializeWorkflowRunExecution({ accountId: guest.accountId, machineId: seeded.machineId, runId,
+                    parentAttempt: claim.run!.attempt, expectedRevision: claim.run!.revision,
+                    checkpointEnvelope: checkpointEnvelope(guest.accountId, runId, rootId, 1n),
+                    rootInvocation: { id: rootId, contentEnvelope: progressEnvelope({ accountId: guest.accountId,
+                        runId, id: rootId, sequence: 0n, parentRecordId: null, memberOrdinal: 0n }) } });
+                await inTx(tx => setMachineAccessGrantInTx(tx, { actorAccountId: seeded.accountId, machineId: seeded.machineId,
+                    principal: { kind: 'account', accountId: guest.accountId }, level: 'view', accessClass: 'restricted' }));
+            } else {
+                await db.automationRun.update({ where: { id: runId }, data: { state: state === 'running_child' ? 'running' : state } });
+            }
             if (state === 'running_child') await db.workflowRunInvocation.create({ data: {
                 id: randomUUID(), runId, sequence: 0n, memberOrdinal: 0n, attempt: 0n,
                 lifecycle: 'running', contentEnvelope: 'private child progress',
@@ -739,9 +750,10 @@ describe("workflowRunService (integration)", () => {
                 revision: beforeRefusal.revision + (queued ? 2 : 1),
                 claimedByMachineId: seeded.machineId,
             });
+            const errorCode = state === 'running_restricted' ? 'requester_machine_access_reduced' : 'requester_custody_unavailable';
             expect(await db.automationRun.findUniqueOrThrow({ where: { id: runId }, select: { state: true, errorCode: true, workflowCustodyState: true } }))
-                .toEqual({ state: "failed", errorCode: "requester_custody_unavailable",
-                    workflowCustodyState: state === 'running_child' ? 'pending' : 'settled' });
+                .toEqual({ state: "failed", errorCode,
+                    workflowCustodyState: state === 'running_child' || state === 'running_restricted' ? 'pending' : 'settled' });
             if (state === 'scheduled') {
                 const guestReader = await createReviewStorageApp(guest.accountId);
                 try {
@@ -752,7 +764,7 @@ describe("workflowRunService (integration)", () => {
                 } finally { await guestReader.app.close(); }
             } else {
                 expect(await getWorkflowRun({ accountId: guest.accountId, runId }))
-                    .toMatchObject({ run: { errorCode: 'requester_custody_unavailable' } });
+                    .toMatchObject({ run: { errorCode } });
             }
             await expect(getWorkflowRun({ accountId: seeded.accountId, runId })).rejects.toMatchObject({ code: 'run_not_found' });
             const terminal = await db.automationRun.findUniqueOrThrow({ where: { id: runId }, select: { revision: true } });

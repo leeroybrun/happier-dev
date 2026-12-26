@@ -26163,6 +26163,7 @@ const ca = translated(workflowValueReferenceTranslations.ca, {
         generic: 'Happier no ha pogut completar aquesta petició del flux de treball. La teva feina no s’ha vist afectada.',
         needsRepair: 'Aquest flux de treball té paràmetres que cal arreglar abans de poder executar-lo.',
         targetUnavailable: 'La màquina o l’agent que cal aquí no està disponible ara mateix.',
+        requesterMachineAccessReduced: 'El teu accés a aquest ordinador s’ha reduït mentre s’executava el flux de treball i l’execució s’ha aturat.',
         requesterCustodyUnavailable: 'Aquest ordinador no tenia el teu inici de sessió i no s’ha iniciat res. Una programació indica què li cal. Allò que has iniciat tu, torna-ho a iniciar.',
         recipientKeyUnavailable: 'Restaura l’encriptació del compte a la màquina que executa aquesta automatització i inicia una execució nova.',
         recipientChanged: 'La teva clau de recuperació ha canviat després de començar aquesta execució. Inicia una execució nova des del teu dispositiu.',

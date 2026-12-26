@@ -26223,6 +26223,7 @@ const fr = translated(workflowValueReferenceTranslations.fr, {
         generic: 'Happier n’a pas pu terminer cette demande de flux de travail. Ton travail n’est pas affecté.',
         needsRepair: 'Ce flux de travail a des réglages à corriger avant de pouvoir être lancé.',
         targetUnavailable: 'La machine ou l’agent nécessaire ici n’est pas disponible pour le moment.',
+        requesterMachineAccessReduced: 'Votre accès à cet ordinateur a été réduit pendant l’exécution du flux de travail, donc l’exécution s’est arrêtée.',
         requesterCustodyUnavailable: 'Cet ordinateur n’avait pas votre connexion, donc rien n’a démarré. Une planification indique ce qu’il lui faut. Relancez ce que vous avez lancé vous-même.',
         recipientKeyUnavailable: 'Rétablis le chiffrement du compte sur la machine qui exécute cette automatisation, puis lance une nouvelle exécution.',
         recipientChanged: 'Ta clé de récupération a changé après le début de cette exécution. Lance une nouvelle exécution depuis ton propre appareil.',

@@ -25661,6 +25661,7 @@ const de = translated(workflowValueReferenceTranslations.de, {
         generic: 'Happier konnte diese Workflow-Anfrage nicht abschließen. Deine Arbeit ist davon nicht betroffen.',
         needsRepair: 'Dieser Workflow hat Einstellungen, die vor dem Ausführen korrigiert werden müssen.',
         targetUnavailable: 'Der Rechner oder der Agent, der hier gebraucht wird, ist gerade nicht verfügbar.',
+        requesterMachineAccessReduced: 'Dein Zugriff auf diesen Computer wurde eingeschränkt, während der Workflow lief. Deshalb wurde der Lauf gestoppt.',
         requesterCustodyUnavailable: 'Dieser Computer hatte deine Anmeldung nicht, deshalb wurde nichts gestartet. Ein Zeitplan sagt, was er braucht. Was du selbst gestartet hast, starte noch einmal.',
         recipientKeyUnavailable: 'Stelle die Konto-Verschlüsselung auf dem Rechner wieder her, der diese Automatisierung ausführt, und starte dann einen neuen Lauf.',
         recipientChanged: 'Dein Wiederherstellungsschlüssel hat sich nach dem Start dieses Laufs geändert. Starte einen neuen Lauf auf deinem eigenen Gerät.',

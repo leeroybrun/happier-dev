@@ -9,7 +9,7 @@ import {
     verifyRestrictedWorkflowClaimGrantInTx,
 } from '@/app/automations/automationArmingGrant';
 import { isMachineReachableV1 } from '@happier-dev/protocol/machines/machineReachabilityV1';
-import { WORKFLOW_PR_HEAD_UNAVAILABLE_V1, WORKFLOW_RUN_CLEANUP_MACHINE_OFFLINE_V1, WORKFLOW_RUN_MACHINE_ENDED_V1, type WorkflowRunMachineEndCodeV1 } from '@happier-dev/protocol/workflows/workflowProgressV1';
+import { WORKFLOW_PR_HEAD_UNAVAILABLE_V1, WORKFLOW_RUN_CLEANUP_MACHINE_OFFLINE_V1, WORKFLOW_RUN_MACHINE_ENDED_V1, WORKFLOW_RUN_REQUESTER_MACHINE_ACCESS_REDUCED_V1, type WorkflowRunMachineEndCodeV1 } from '@happier-dev/protocol/workflows/workflowProgressV1';
 import { serializeMachinePresence } from '@/app/machines/machineSerialization';
 import { classifyMachineAvailabilityState } from '@/app/machines/machineStateGuards';
 import type { WorkflowRunTriageSubjectIndexV1 } from '@happier-dev/protocol/automations/automationSubjectV1';
@@ -57,7 +57,7 @@ import type { WorkflowRunUpdateKindV1 } from '@happier-dev/protocol/activity/web
 import { submitRunAlert } from '@/app/activity/remoteAlerts/submitRunAlert';
 import { applyManagedCreationScopeEndInTx, bindManagedCreationScopeRetentionInTx, hasOwnBrokerComputerInTx, settleHeldRunStartInTx, validateManagedCreationBirthInTx } from '@/app/machines/managed/managedCreationBirth';
 import { readCurrentServerIdentityId } from '@/app/serverIdentity/serverIdentity';
-import { buildMachineAdmissionFactsSelect, isMachineOwnedByAccountInTx, resolveMachineAdmissionFromFactsInTx } from '@/app/machines/machineAccess';
+import { buildMachineAdmissionFactsSelect, isMachineOwnedByAccountInTx, resolveEffectiveMachineAccessClassInTx, resolveMachineAdmissionFromFactsInTx } from '@/app/machines/machineAccess';
 import { withdrawWorkflowRunTasksInTx } from '@/app/session/pending/pendingMessageService';
 import { publishNextRunOfPresetComputerWakesInTx, publishQueuedAutomationRuleMachineWakesInTx, publishQueuedRunWakesInTx, publishWorkflowRunMachineWakeInTx } from './workflowRunMachineRouting';
 import { occupiesAutomationRuleSlot } from '@/app/automations/automationRunClaimEligibility';
@@ -833,7 +833,7 @@ export async function recordWorkflowRequesterCustodyUnavailable(input: Readonly<
             assignments: { some: { machineId: input.machineId,
                 admittedMachineInstallationId: input.installationId } },
         }, select: { accountId: true, state: true, claimedByMachineId: true, revision: true,
-            executionInputEnvelope: true } });
+            executionInputEnvelope: true, startedAt: true } });
         if (!current) return;
         if (current.claimedByMachineId !== null && current.claimedByMachineId !== input.machineId) return;
         await acquireWorkflowPublicationLocksInTx(tx, { accountId: current.accountId, runIds: [input.runId] });
@@ -848,12 +848,16 @@ export async function recordWorkflowRequesterCustodyUnavailable(input: Readonly<
             if (selected.count !== 1) return;
             previousState = 'claimed';
         } else if (current.claimedByMachineId !== input.machineId) return;
+        const accessReduced = current.startedAt !== null && await resolveEffectiveMachineAccessClassInTx(tx, {
+            machineId: input.machineId, actorAccountId: current.accountId,
+        }) === 'restricted';
+        const errorCode = accessReduced ? WORKFLOW_RUN_REQUESTER_MACHINE_ACCESS_REDUCED_V1 : 'requester_custody_unavailable';
         const unsettled = await findUnsettledWorkflowInvocationInTx(tx, input.runId);
         const result = await failAutomationRunWithoutContentInTx({ tx, accountId: current.accountId, runId: input.runId,
             previousState: previousState as WorkflowRunState,
             where: { claimedByMachineId: input.machineId, workflowCustodyState: 'pending', assignments: { some: {
                 machineId: input.machineId, admittedMachineInstallationId: input.installationId,
-            } } }, errorCode: 'requester_custody_unavailable', settleWorkflowCustody: unsettled === null, now });
+            } } }, errorCode, settleWorkflowCustody: unsettled === null, now });
         if (!result.changed) return;
         await markWorkflowRunChangedTx(tx, current.accountId, input.runId, undefined, false, undefined,
             { lifecyclePoolSelections: input.lifecyclePoolSelections });

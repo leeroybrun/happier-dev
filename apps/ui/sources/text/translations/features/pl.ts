@@ -26174,6 +26174,7 @@ const pl = translated(workflowValueReferenceTranslations.pl, {
         generic: 'Happier nie mógł dokończyć tego żądania przepływu pracy. Twoja praca jest nienaruszona.',
         needsRepair: 'Ten przepływ pracy ma ustawienia, które trzeba poprawić, zanim będzie mógł się uruchomić.',
         targetUnavailable: 'Potrzebna tutaj maszyna lub agent są teraz niedostępne.',
+        requesterMachineAccessReduced: 'Twój dostęp do tego komputera został ograniczony w trakcie działania przepływu pracy, więc uruchomienie zostało zatrzymane.',
         requesterCustodyUnavailable: 'Ten komputer nie miał Twojego logowania, więc nic się nie uruchomiło. Harmonogram pokazuje, czego potrzebuje. To, co uruchomiono samodzielnie, uruchom ponownie.',
         recipientKeyUnavailable: 'Przywróć szyfrowanie konta na maszynie, która uruchamia tę automatyzację, a następnie rozpocznij nowe uruchomienie.',
         recipientChanged: 'Twój klucz odzyskiwania zmienił się po rozpoczęciu tego uruchomienia. Rozpocznij nowe uruchomienie z własnego urządzenia.',

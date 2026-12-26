@@ -26082,6 +26082,7 @@ const ja = translated(workflowValueReferenceTranslations.ja, {
         generic: 'Happier はそのワークフローの操作を完了できませんでした。作業には影響ありません。',
         needsRepair: 'このワークフローには、実行する前に直す必要がある設定があります。',
         targetUnavailable: 'ここで必要なマシンまたはエージェントが今は利用できません。',
+        requesterMachineAccessReduced: 'ワークフローの実行中にこのコンピューターへのアクセス権が縮小されたため、実行は停止しました。',
         requesterCustodyUnavailable: 'このコンピューターにあなたのサインインがなかったため、何も開始されませんでした。スケジュールには必要なことが表示されます。自分で開始したものは、もう一度開始してください。',
         recipientKeyUnavailable: 'このオートメーションを実行するマシンでアカウントの暗号化を復元してから、新しい実行を開始してください。',
         recipientChanged: 'この実行の開始後に復元キーが変更されました。自分のデバイスから新しい実行を開始してください。',

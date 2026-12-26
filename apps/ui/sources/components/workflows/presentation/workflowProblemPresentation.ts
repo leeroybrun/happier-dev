@@ -5,6 +5,7 @@ import type { SessionLifecycleStateReason } from '@happier-dev/protocol/sessions
 import { AutomationReplyHandoffBlockedCodeV1Schema } from '@happier-dev/protocol/automations/event';
 import {
     readWorkflowOperationProblemCopyV1,
+    WORKFLOW_RUN_REQUESTER_MACHINE_ACCESS_REDUCED_V1,
     WORKFLOW_OPERATION_PROBLEM_COPY_V1,
     type WorkflowOperationErrorCodeV1,
     type WorkflowTargetUnavailableReasonV1,
@@ -616,6 +617,9 @@ export function describeKnownWorkflowRunFailure(code: string, recordedMessage?: 
         return describeWorkflowTargetUnavailableProblem({ reason: 'action_unavailable' });
     }
     if (isWorkflowOperationErrorCode(code)) return describeWorkflowOperationProblem(code);
+    if (code === WORKFLOW_RUN_REQUESTER_MACHINE_ACCESS_REDUCED_V1) return present(null, {
+        ...GENERIC_RUN_FAILURE, messageKey: 'workflows.problem.requesterMachineAccessReduced',
+    });
     if (code === 'credential_scope_denied') return present(null, {
         ...GENERIC_RUN_FAILURE, messageKey: 'workflows.recovery.starterAccessEnded',
     });

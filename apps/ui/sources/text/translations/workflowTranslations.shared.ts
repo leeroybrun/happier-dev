@@ -1320,6 +1320,7 @@ export const en = {
         needsRepair: 'This workflow has settings that need repairing before it can run.',
         triggerPlacementMismatch: 'This Workflow already has triggers with a different placement. Choose the same placement, or change the existing triggers first.',
         targetUnavailable: 'The machine or agent needed here isn’t available right now.',
+        requesterMachineAccessReduced: 'Your access to this computer was reduced while the Workflow was running, so the Run stopped.',
         requesterCustodyUnavailable: 'This computer didn’t have your sign-in, so nothing started. A schedule says what it needs. Work you started yourself, start again.',
         recipientKeyUnavailable: 'Restore Account encryption on the Machine that runs this Automation, then start a new Run.',
         recipientChanged: 'Your recovery key changed after this Run started. Start a new Run from your own device.',

@@ -26022,6 +26022,7 @@ const zhHans = translated(workflowValueReferenceTranslations.zh, {
         generic: 'Happier 无法完成该工作流请求。你的工作没有受到影响。',
         needsRepair: '这个工作流有一些设置需要先修复才能运行。',
         targetUnavailable: '这里需要的机器或智能体目前不可用。',
+        requesterMachineAccessReduced: '工作流运行期间，你对这台电脑的访问权限被降低，因此运行已停止。',
         requesterCustodyUnavailable: '这台电脑没有你的登录，因此没有启动任何内容。计划会说明它需要什么。你自己启动的内容，请重新启动。',
         recipientKeyUnavailable: '请在运行此自动化的机器上恢复账户加密，然后开始新的运行。',
         recipientChanged: '您的恢复密钥在此运行开始后已更改。请从您自己的设备开始新的运行。',

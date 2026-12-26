@@ -26131,6 +26131,7 @@ const pt = translated(workflowValueReferenceTranslations.pt, {
         generic: 'O Happier não conseguiu concluir esse pedido do fluxo de trabalho. O teu trabalho não foi afetado.',
         needsRepair: 'Este fluxo de trabalho tem definições a corrigir antes de poder ser executado.',
         targetUnavailable: 'A máquina ou o agente necessário aqui não está disponível agora.',
+        requesterMachineAccessReduced: 'O seu acesso a este computador foi reduzido enquanto o fluxo de trabalho estava em execução, por isso a execução parou.',
         requesterCustodyUnavailable: 'Este computador não tinha a sua sessão, por isso nada foi iniciado. Uma programação indica do que precisa. O que iniciou por si, inicie de novo.',
         recipientKeyUnavailable: 'Restaure a encriptação da conta na máquina que executa esta automação e depois inicie uma nova execução.',
         recipientChanged: 'A sua chave de recuperação mudou depois do início desta execução. Inicie uma nova execução no seu próprio dispositivo.',

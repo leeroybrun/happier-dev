@@ -276,6 +276,7 @@ export const WORKFLOW_RUN_MACHINE_START_CAPACITY_WAIT_V1 = 'machine_start_capaci
 export const WORKFLOW_RUN_PRESET_LIMIT_WAIT_V1 = 'preset_limit_reached';
 export const WORKFLOW_RUN_CLEANUP_MACHINE_OFFLINE_V1 = 'workflow_cleanup_machine_offline';
 export const WORKFLOW_RUN_STOPPED_BY_MACHINE_OWNER_V1 = 'stopped_by_machine_owner';
+export const WORKFLOW_RUN_REQUESTER_MACHINE_ACCESS_REDUCED_V1 = 'requester_machine_access_reduced';
 /** The Run's Machine was removed or stopped for good, so nothing can finish the Run. */
 export const WORKFLOW_RUN_MACHINE_ENDED_V1 = 'workflow_machine_ended';
 /** Its cloud computer ended because the hours that pay for it were used up. */
