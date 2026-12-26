@@ -17,23 +17,19 @@ For every authoring command and the exact review-decision lifecycle, see the
 > installation are release-owned evidence. Source checks do not imply loaded
 > platform proof, and neither one implies a published SDK release.
 
-Authoring commands here use `hdev`, the development-lane CLI — that is the one
-default path for plugin source development. The same `plugins` command surface
-exists on the published `happier` CLI: use that lane to validate an installed
-plugin against a published release, and expect published copies of the
-examples to name `happier` instead.
+Authoring commands here use `hdev`, the development-lane CLI. Follow
+[CLI setup](/getting-started/agent-setup#step-3-install-the-cli) with the dev
+channel, or run `pnpm run cli:activate` from a Happier source checkout. Connect
+the computer to the same Home and Account you use in the App, and make sure
+its daemon is running before `hdev plugins dev`. The published `happier` CLI
+provides the same commands for validating an installed plugin against a release.
 
-## Create → dev → test → pack
+## Create and open the page
 
 ```bash
 hdev plugins create my-plugin
 cd my-plugin
 hdev plugins dev
-
-# If dev stays attached, run the remaining commands in a second terminal
-# rooted at my-plugin.
-hdev plugins test .
-hdev plugins pack .
 ```
 
 `plugins create` derives the display name and a local plugin id from the
@@ -46,8 +42,19 @@ then run `plugins dev` again to continue watching. See
 
 After `plugins dev` registers the source, open the plugin's app page in Happier
 and choose **Save note**. The page invokes the declared Action with
-`{ note: 'hello' }`; its handler returns that note. Edit the greeting in
-`src/ui/surfaces.ts` to see the development loop replace the page.
+`{ note: 'hello' }`; its handler returns that note. If the App is in English,
+edit `scaffold.main.greeting` in `assets/i18n/en.json` and watch the page update.
+The greeting in `src/ui/surfaces.ts` is the fallback for a missing translation.
+
+## Test and pack
+
+Run these commands from `my-plugin`. If dev stays attached, open a second
+terminal in that directory.
+
+```bash
+hdev plugins test .
+hdev plugins pack .
+```
 
 `plugins test .` runs the generated daemon-independent suite through Happier's
 managed JavaScript runtime. It builds the module, loads its exported `manifest`
