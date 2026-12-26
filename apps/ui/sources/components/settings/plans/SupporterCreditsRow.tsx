@@ -131,6 +131,7 @@ function SupporterCreditsEditor({ settingsPage }: Readonly<{ settingsPage: boole
     <Item
       testID="plan-supporter-credits"
       title={t(PLAN_SUPPORTER_SETTINGS.settings.supporterCredits.titleKey)}
+      titleLines={0}
       subtitle={
         loadFailed
           ? t('planSurface.creditsOptInLoadFailed')

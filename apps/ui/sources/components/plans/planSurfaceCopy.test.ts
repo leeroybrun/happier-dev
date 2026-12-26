@@ -12,6 +12,7 @@ import {
     formatPlanPeriod,
     formatPlanRestoreActionError,
     formatStorageBytes,
+    formatSupporterTenure,
     monthlyPrice,
     nextPlanUp,
 } from './planSurfaceCopy';
@@ -307,4 +308,12 @@ describe('yearly plans', () => {
         expect(seat).toBe(formatPlanPeriod(member, []));
         expect(seat).not.toContain('$');
     });
+});
+
+it('counts a supporter\'s months only once there is one', () => {
+    const since = Date.UTC(2026, 11, 26);
+    const supporter = { active: true, since, number: 2, recurringSince: since };
+
+    expect(formatSupporterTenure(supporter, since + 60_000)).toBe('Supporting since December 2026');
+    expect(formatSupporterTenure(supporter, Date.UTC(2027, 0, 27))).toBe('Supporting for 1 month · since December 2026');
 });
