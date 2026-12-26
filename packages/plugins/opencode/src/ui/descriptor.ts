@@ -50,6 +50,9 @@ export const OPENCODE_UI_DESCRIPTOR = Object.freeze({
       }
     ],
     descriptorId: 'opencode.uiBehavior.v1',
+    attachedSessionTerminal: {
+      supported: true,
+    },
     guidance: { includeInSessionGettingStartedCliExamples: true },
     newSession: {
       transcriptStorageModesByBackendMode: {

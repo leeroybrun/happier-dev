@@ -138,6 +138,21 @@ describe('installed external Agent UI parity with a bundled Agent', () => {
                 sessionFixture({ agentId: 'claude', terminal: { ...SERVABLE_TERMINAL } }),
             )).toBe(true);
         });
+
+        it.each(['tmux', 'zellij', 'herdr'])(
+            'offers the OpenCode terminal when its %s attachment is servable',
+            (mode) => {
+                expect(isAttachedSessionTerminalAvailableForSession(
+                    sessionFixture({ agentId: 'opencode', terminal: { ...SERVABLE_TERMINAL, mode } }),
+                )).toBe(true);
+            },
+        );
+
+        it('keeps the OpenCode terminal unavailable in plain mode', () => {
+            expect(isAttachedSessionTerminalAvailableForSession(
+                sessionFixture({ agentId: 'opencode', terminal: { ...SERVABLE_TERMINAL, mode: 'plain' } }),
+            )).toBe(false);
+        });
     });
 
     describe('pending delivery custody', () => {
