@@ -71,6 +71,7 @@ function createE2bWeb() {
     const sandboxes = new Map<string, { managedId: string; state: 'running' | 'paused'; guest: ReturnType<typeof createHostedPlainGuest> }>();
     const calls: string[] = [];
     const state: { failure?: Failure; acceptedKey?: string; seesNothing?: boolean; failsWhileDeleting: boolean; created: number;
+        beforeDetail?: () => Promise<void>;
         /** A Delete is answered with an error; the sandbox itself can still be seen. */ refusesDelete?: boolean | (() => Promise<void>);
         /** Happier in the sandboxes has crashed: only a command brings it back. */ crashed?: 'starts again' | 'never answers';
         /** The plan's longest run ends then, until the sandbox starts again. */ planEndsAt?: number; onConnected?: () => Promise<void> } = { failsWhileDeleting: false, created: 0 };
@@ -84,6 +85,7 @@ function createE2bWeb() {
         const { origin, pathname, hostname } = new URL(String(url));
         calls.push(`${init?.method ?? 'GET'} ${pathname}`);
         if (origin === 'https://api.e2b.app') {
+            if (pathname === '/sandboxes/sandbox-1' && (init?.method ?? 'GET') === 'GET') await state.beforeDetail?.();
             if (state.failure === 'unreachable') throw new TypeError('fetch failed');
             if (state.failure) return new Response(null, { status: state.failure });
             if (state.acceptedKey && new Headers(init?.headers).get('x-api-key') !== state.acceptedKey) return new Response(null, { status: 401 });
@@ -875,6 +877,100 @@ async function runDueSchedule(used: Awaited<ReturnType<typeof createUsedComputer
     await used.look();
     return await db.automationRun.findFirstOrThrow({ where: { automationId }, include: { assignments: true } });
 }
+
+it.each(['outage', 'briefly missing', 'key swapped', 'run stopped'] as const)('gives a scheduled Run a full preset slot only after the retained computer is gone (%s)', async failure => {
+    const used = await createUsedComputer(failure === 'key swapped');
+    const app = createAuthenticatedTestApp();
+    machinesRoutes(app);
+    try {
+        await used.stop();
+        const { revision } = await db.managedMachinePreset.findUniqueOrThrow({ where: { id: used.presetId } });
+        const updated = await app.inject({ method: 'POST', url: '/v1/machines/presets/update', headers: { 'x-test-user-id': used.account.id },
+            payload: { homeId, id: used.presetId, expectedRevision: revision, patch: { retention: { kind: 'until-delete' } } } });
+        expect(updated.statusCode, updated.body).toBe(200);
+        // The earlier revision's computer still occupies the place and a new Run cannot reuse it.
+        const start = Date.now();
+        vi.useFakeTimers({ toFake: ['Date'], now: start });
+        const before = used.e2b.calls.length;
+        if (failure === 'outage') used.e2b.state.failure = 500;
+        else used.e2b.state.seesNothing = true;
+        const run = await runDueSchedule(used);
+        const firstLook = used.e2b.calls.slice(before);
+        expect(firstLook).toContain('GET /sandboxes/sandbox-1');
+        expect(firstLook).not.toContain('DELETE /sandboxes/sandbox-1');
+        expect(run).toMatchObject({ state: 'queued', errorCode: 'preset_limit_reached', assignments: [] });
+        expect(await used.read()).toMatchObject({ allocation: 'bound' });
+        expect(used.e2b.state.created).toBe(1);
+
+        if (failure === 'key swapped' || failure === 'run stopped') {
+            if (failure === 'key swapped') {
+                vi.setSystemTime(start + 1_000);
+                await connectKey(used.account.id, 'next-key', used.credentialRevision);
+                used.e2b.state.acceptedKey = 'next-key';
+            } else {
+                used.e2b.sandboxes.clear();
+                used.e2b.state.beforeDetail = async () => {
+                    used.e2b.state.beforeDetail = undefined;
+                    await cancelAutomationRun({ accountId: used.account.id, runId: run.id });
+                };
+            }
+            const beforeSecondLook = used.e2b.calls.length;
+            vi.setSystemTime(start + 5_000);
+            await used.look();
+            expect(used.e2b.calls.slice(beforeSecondLook)).toContain('GET /sandboxes/sandbox-1');
+            const currentRun = await db.automationRun.findUniqueOrThrow({ where: { id: run.id }, include: { assignments: true } });
+            expect(currentRun).toMatchObject({ state: failure === 'key swapped' ? 'queued' : 'cancelled', assignments: [] });
+            expect(await used.read()).toMatchObject({ allocation: 'bound' });
+            expect(used.e2b.calls.slice(before)).not.toContain('DELETE /sandboxes/sandbox-1');
+            expect(used.e2b.state.created).toBe(1);
+            return;
+        }
+
+        if (failure === 'outage') {
+            const asks = () => used.e2b.calls.slice(before).filter(call => call === 'GET /sandboxes/sandbox-1').length;
+            expect(asks()).toBe(1);
+            for (let seconds = 5; seconds < 60; seconds += 5) {
+                vi.setSystemTime(start + seconds * 1_000);
+                await used.look();
+            }
+            expect(asks()).toBe(5);
+        }
+        let otherRunId: string | undefined;
+        if (failure === 'briefly missing') {
+            used.e2b.state.seesNothing = false;
+            vi.setSystemTime(start + 5_000);
+            await used.look();
+            expect(await used.read()).toMatchObject({ allocation: 'bound' });
+            otherRunId = await used.admitRun();
+        }
+        used.e2b.state.failure = undefined;
+        used.e2b.sandboxes.clear();
+        vi.setSystemTime(start + 80_000);
+        await used.look();
+        expect(await used.read()).toMatchObject({ allocation: 'bound' });
+        expect(used.e2b.calls.slice(before)).not.toContain('DELETE /sandboxes/sandbox-1');
+        let sawDeleteRead = false;
+        used.e2b.state.beforeDetail = async () => {
+            if ((await used.read()).desired === 'delete') sawDeleteRead = true;
+        };
+        vi.setSystemTime(start + 85_000);
+        await used.look();
+
+        expect(await used.read()).toMatchObject({ allocation: 'confirmed-absent' });
+        // The provider's destroy action checks for the sandbox before sending a DELETE.
+        expect(sawDeleteRead).toBe(true);
+        expect(used.e2b.calls.slice(before)).not.toContain('DELETE /sandboxes/sandbox-1');
+        expect([...used.e2b.sandboxes.keys()]).toEqual(['sandbox-2']);
+        const next = await db.managedMachine.findFirstOrThrow({ where: { presetId: used.presetId, allocation: 'bound' } });
+        const runs = await db.automationRun.findMany({ where: { id: { in: otherRunId ? [run.id, otherRunId] : [run.id] } }, include: { assignments: true } });
+        expect(runs.filter(candidate => candidate.assignments.length)).toMatchObject([
+            { state: 'queued', errorCode: null, assignments: [{ machineId: next.enrolledMachineId }] },
+        ]);
+        if (otherRunId) expect(runs.filter(candidate => !candidate.assignments.length)).toMatchObject([
+            { state: 'queued', errorCode: 'preset_limit_reached' },
+        ]);
+    } finally { vi.useRealTimers(); await used.worker.stop(); await app.close(); }
+}, 120_000);
 
 describe.each(['is as it was', 'got a new name', 'got a new key'] as const)('with "Allow cloud runs" off and a key that %s', key => {
     it.each(['an off computer', 'no computer'] as const)('a due schedule makes nothing, says why and comes again: %s', async has => {

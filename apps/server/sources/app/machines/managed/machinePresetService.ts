@@ -1449,13 +1449,18 @@ function requirePresetCustodianRecipient(preset: Pick<ManagedMachinePresetV1, 'c
     }
 }
 
-/** Capacity is consumed only when admission needs a new allocation. A computer its owner took over by hand no longer counts. */
+/** A computer its owner took over by hand no longer counts. */
+export function machinePresetOccupiedSlotsWhere(input: Readonly<{ homeId: string; presetId: string }>): Prisma.ManagedMachineWhereInput {
+    return { homeId: input.homeId, presetId: input.presetId, archivedAt: null, allocation: { not: 'confirmed-absent' } };
+}
+
+/** Capacity is consumed only when admission needs a new allocation. */
 export async function hasMachinePresetAcquireCapacityInTx(tx: Tx, input: Readonly<{
     homeId: string; id: string; maximum: number | null;
 }>): Promise<boolean> {
-    return input.maximum === null || await tx.managedMachine.count({ where: {
-        homeId: input.homeId, presetId: input.id, archivedAt: null, allocation: { not: 'confirmed-absent' },
-    } }) < input.maximum;
+    return input.maximum === null || await tx.managedMachine.count({
+        where: machinePresetOccupiedSlotsWhere({ homeId: input.homeId, presetId: input.id }),
+    }) < input.maximum;
 }
 
 /** C50 calls this inside its admission transaction, before inserting the resource row. */

@@ -18,6 +18,7 @@ import { reportManagedAcquire, submitManagedAcquire } from '@/app/machines/manag
 import { invalidateManagedMachineInTx, ManagedMachineError, projectManagedMachine, readHeldRunStart, readManagedAdmissionState, readManagedCurrentRequestId, readManagedJsonEqualityOperand, readManagedOpaquePresetContent, readStoredOpaquePresetLaunch, type StoredManagedMachine } from '@/app/machines/managed/managedRows';
 import { destroyHostedPresetMachine, HostedMachineGoneError, readHostedNativeTarget, reconcileMayExistHostedPresetOrphan, settleGoneHostedMachine, settleActiveHostedSandboxLeaseForMachineInTx } from '@/app/machines/managed/hostedMachineCleanup';
 import { settleManagedHomeCreationInTx } from '@/app/machines/managed/managedCreationBirth';
+import { machinePresetOccupiedSlotsWhere } from '@/app/machines/managed/machinePresetService';
 import { hasMachineWorkSinceInTx, readHomeStartWakeTargetsInTx, readHomeUsageLimitResetsInTx } from '@/app/machines/managed/managedWake';
 import { markPendingActivationFailed } from '@/app/session/pending/pendingMessageService';
 import { emitPendingChanged } from '@/app/session/pending/publishPendingMutation';
@@ -221,10 +222,10 @@ async function readBrokerComputersOfEndedRuns(rows: readonly HostedLifecycleRow[
 async function runHostedLifecycleNativeEffect(input: Readonly<{
     row: Pick<StoredManagedMachine, 'id' | 'homeId' | 'custodianAccountId' | 'admittedActionRequestId' | 'admittedInput' | 'launch' | 'presetId' | 'bootstrapCredentialRef' | 'createdAt'>;
     /** A function is done in the computer itself, such as starting its Happier. */
-    effect: 'renew' | 'stop' | 'start' | (() => Promise<void>); signal: AbortSignal; fetch: typeof fetch;
+    effect: 'inspect' | 'renew' | 'stop' | 'start' | (() => Promise<void>); signal: AbortSignal; fetch: typeof fetch;
 }>): Promise<number | 'stopped' | 'started' | undefined> {
     if (readManagedAdmissionState(input.row.admittedInput).privateProvisionBroker) {
-        if (input.effect === 'renew') return undefined;
+        if (input.effect === 'inspect' || input.effect === 'renew') return undefined;
         if (typeof input.effect === 'function') throw new ManagedMachineNativeRefusal('provider_unavailable');
         const expected = input.effect === 'stop' ? 'stopped' : 'started';
         const result = await submitPrivateProvisionLifecycle(input.row, input.effect, input.signal);
@@ -244,6 +245,7 @@ async function runHostedLifecycleNativeEffect(input: Readonly<{
         pluginId: launchProvider.pluginId, localId: launchProvider.localId,
         credentialRef, made: true,
         ifSupported: provisioner => input.effect === 'renew' ? provisioner.actions?.renew
+            : input.effect === 'inspect' ? provisioner.actions?.inspect
             : typeof input.effect === 'function' ? provisioner.actions?.acquire : provisioner.actions?.power,
     });
     if (!openedProvider) {
@@ -257,17 +259,26 @@ async function runHostedLifecycleNativeEffect(input: Readonly<{
         bindMaterializer: context => createHostedMachineMaterializer(target, provider, credential, context, account),
     });
     // Providers word this failure differently, so the answer comes from the one question they all have: does it still exist?
-    const failed = async (error: unknown): Promise<never> => {
+    const inspectForAbsence = async (error?: unknown): Promise<void> => {
         const inspect = provisioner.actions?.inspect;
         if (inspect && !input.signal.aborted && readActionErrorCodeV1(error) !== 'credential_unavailable') {
             const seen = await invoke(inspect, { resource }).then(MachineProvisionerObservationV1Schema.parse).catch(() => undefined);
-            if (seen?.availability === 'absent') {
+            if (seen?.availability === 'absent' && !input.signal.aborted) {
                 // To another team's key every computer is absent, and this one may still be running.
                 const { id, createdAt } = input.row;
-                if (await openedProvider.isKeyUnchangedSince(createdAt)) throw new HostedMachineGoneError(id, error);
+                const keyUnchanged = await openedProvider.isKeyUnchangedSince(createdAt);
+                if (input.signal.aborted) return;
+                if (keyUnchanged) throw new HostedMachineGoneError(id, error);
                 throw new ManagedMachineNativeRefusal('resource_absent_under_current_key', undefined, undefined, undefined, error);
             }
         }
+    };
+    if (input.effect === 'inspect') {
+        await inspectForAbsence();
+        return undefined;
+    }
+    const failed = async (error: unknown): Promise<never> => {
+        await inspectForAbsence(error);
         throw error;
     };
     if (typeof input.effect === 'function') {
@@ -337,13 +348,17 @@ function readRefusalWait(refusals: ProviderRefusals, row: Pick<StoredManagedMach
     return refusal?.intentRevision === row.intentRevision && refusal.askAgainAt > Date.now() ? refusal.askAgainAt : undefined;
 }
 
+function nextProviderRefusalTryAt(since: number, now: number, retryDelayMs: number): number {
+    return now + Math.max(retryDelayMs, Math.min(now - since, LONGEST_REFUSAL_WAIT_MS));
+}
+
 function noteProviderRefusal(refusals: ProviderRefusals, row: Pick<StoredManagedMachine, 'id' | 'intentRevision'>, error: unknown, retryDelayMs: number): void {
     // Without a key nobody was asked, so a new one is found at the next look.
     if (!(error instanceof ManagedMachineNativeRefusal) || error instanceof HostedKeyMissingError || !LASTING_HOSTED_STOP_REFUSAL_CODES.has(error.code)) return;
     const now = Date.now();
     const before = refusals.get(row.id);
     const since = before?.intentRevision === row.intentRevision ? before.since : now;
-    refusals.set(row.id, { intentRevision: row.intentRevision, since, askAgainAt: now + Math.max(retryDelayMs, Math.min(now - since, LONGEST_REFUSAL_WAIT_MS)) });
+    refusals.set(row.id, { intentRevision: row.intentRevision, since, askAgainAt: nextProviderRefusalTryAt(since, now, retryDelayMs) });
 }
 
 /** The Home tried long enough to delete it. Only another Delete by its person makes it ask again. */
@@ -1598,6 +1613,12 @@ export function startHostedPresetWorker(options: Readonly<{
     const jobs = new Map<string, { controller: AbortController; completion: Promise<void> }>();
     /** Starts and Stops that are going on, by enrolled Machine. */
     const powering = new Map<string, Promise<void>>();
+    type PresetCapacityCheck = {
+        since: number;
+        askAgainAt?: number;
+        missing: Map<string, Pick<StoredManagedMachine, 'admittedActionRequestId' | 'intentRevision'>>;
+    };
+    const presetCapacityChecks = new Map<string, PresetCapacityCheck>();
 
     function changePower(enrolledMachineId: string, change: () => Promise<void>): void {
         if (powering.has(enrolledMachineId)) return;
@@ -1610,16 +1631,69 @@ export function startHostedPresetWorker(options: Readonly<{
     }
 
     /** Every way to notice a missing computer ends here: it is recorded as deleted, and a Run that waited for it gets another. */
-    async function settleIfGone(error: unknown): Promise<boolean> {
-        if (!(error instanceof HostedMachineGoneError)) return false;
+    async function settleIfGone(error: unknown, signal = controller.signal): Promise<boolean> {
+        if (!(error instanceof HostedMachineGoneError) || signal.aborted) return false;
         try {
-            const { settled, waitingRunId } = await settleGoneHostedMachine(error.managedId, { signal: controller.signal, fetch: options.fetch ?? fetch,
+            const { settled, waitingRunId } = await settleGoneHostedMachine(error.managedId, { signal, fetch: options.fetch ?? fetch,
                 destroyHostedMachine: options.destroyHostedMachine, now: clockNow });
             if (waitingRunId) wake({ kind: 'run', runId: waitingRunId });
             return settled;
         } catch (settlementError) {
             onError(settlementError);
             return false;
+        }
+    }
+
+    async function releaseGonePresetSlot(job: HostedPresetControllerJobCapability, signal: AbortSignal): Promise<boolean> {
+        const now = Date.now();
+        const key = job.presetId;
+        const previous = presetCapacityChecks.get(key);
+        if (signal.aborted || previous && (previous.askAgainAt === undefined || previous.askAgainAt > now)) return false;
+        const check: PresetCapacityCheck = { since: previous?.since ?? now, missing: new Map() };
+        presetCapacityChecks.set(key, check);
+        const eligible = {
+            ...machinePresetOccupiedSlotsWhere(job),
+            custodianAccountId: job.requesterAccountId, allocation: 'bound', creationState: 'active',
+            controllerMachineId: null, controllerInstallationId: null, enrolledMachineId: { not: null },
+            desired: { notIn: ['delete', 'rebuild'] },
+        } satisfies Prisma.ManagedMachineWhereInput;
+        const changingPower = (row: Pick<StoredManagedMachine, 'admittedInput' | 'enrolledMachineId'>) =>
+            (row.enrolledMachineId !== null && powering.has(row.enrolledMachineId)) || readManagedAdmissionState(row.admittedInput).submittedEffect;
+        try {
+            const rows = await db.managedMachine.findMany({
+                where: eligible,
+                select: { id: true, homeId: true, custodianAccountId: true, admittedActionRequestId: true,
+                    admittedInput: true, launch: true, presetId: true, bootstrapCredentialRef: true, createdAt: true,
+                    intentRevision: true, enrolledMachineId: true },
+            });
+            for (const row of rows) {
+                if (signal.aborted) break;
+                if (changingPower(row)) continue;
+                try {
+                    await runHostedLifecycleNativeEffect({ row, effect: 'inspect', signal, fetch: options.fetch ?? fetch });
+                } catch (error) {
+                    if (!(error instanceof HostedMachineGoneError) || signal.aborted) continue;
+                    const first = previous?.missing.get(row.id);
+                    // Confirm on a later pass so one temporary provider miss cannot retire the computer.
+                    if (first?.intentRevision !== row.intentRevision || first.admittedActionRequestId !== row.admittedActionRequestId) {
+                        check.missing.set(row.id, { intentRevision: row.intentRevision, admittedActionRequestId: row.admittedActionRequestId });
+                        continue;
+                    }
+                    // The provider call can overlap a power change or a new intent.
+                    const current = await db.managedMachine.findFirst({
+                        where: { ...eligible, id: row.id, intentRevision: row.intentRevision, admittedActionRequestId: row.admittedActionRequestId },
+                        select: { admittedInput: true, enrolledMachineId: true },
+                    });
+                    if (current && !changingPower(current) && await settleIfGone(error, signal)) {
+                        presetCapacityChecks.delete(key);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } finally {
+            if (signal.aborted) presetCapacityChecks.delete(key);
+            else check.askAgainAt = nextProviderRefusalTryAt(check.missing.size ? now : check.since, now, recoveryDelayMs);
         }
     }
 
@@ -2140,7 +2214,13 @@ export function startHostedPresetWorker(options: Readonly<{
                     }
                 }
             }
-            const admitted = await admitHostedPresetSandbox({ job });
+            const admitted = await admitHostedPresetSandbox({ job }).catch(async (error: unknown) => {
+                if (!signal.aborted && error instanceof ManagedMachineError && error.code === WORKFLOW_RUN_PRESET_LIMIT_WAIT_V1
+                    && await releaseGonePresetSlot(job, signal).catch(probeError => { onError(probeError); return false; }) && !signal.aborted) {
+                    return await admitHostedPresetSandbox({ job });
+                }
+                throw error;
+            });
             managedId = admitted.machine.id;
             await setWait(null);
             if (signal.aborted) return;
