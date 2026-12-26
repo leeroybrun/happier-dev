@@ -369,7 +369,7 @@ function ArtifactHistoryContent(props: HistorySubject & Readonly<{ onClose: () =
                 {compareFrom !== undefined && !compareUnavailableReason && typeof chosen.body === 'string' && typeof currentBody === 'string'
                     ? <ProseDiffViewer mode="text" testID="artifact-history:changes" oldText={chosen.body} newText={currentBody}
                         prose={{ oldLabel: t('artifacts.browser.history.version', { n: versionNumber(chosen) }), newLabel: t('artifacts.browser.history.now') }} />
-                    : typeof chosen.body === 'string' ? <ArtifactProseBody key={chosen.bodyVersion} markdown={chosen.body} />
+                    : typeof chosen.body === 'string' ? <ArtifactProseBody markdown={chosen.body} />
                     : chosen.body ? <ArtifactBinaryBody artifactId={props.artifactId} reference={chosen.body} name={artifact?.title || t('artifacts.untitled')} readBytes={readBinary} scope={client.scope}
                         onReadFailedForGood={() => setUnreadableBodyVersion(chosen.bodyVersion)} />
                         : <Text style={styles.caption}>{t('artifacts.noContent')}</Text>}

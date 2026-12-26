@@ -97,7 +97,7 @@ export function MarkdownImageBlock(
           })}
           action={{
             label: t('files.viewer.loadRemoteImages'),
-            onPress: props.images.onLoadRemote,
+            onPress: props.images.onLoadRemote ?? open,
             testID: 'markdown-load-remote-images',
           }}
           testID="markdown-remote-images"
@@ -116,12 +116,13 @@ export function MarkdownImageBlock(
     image.source.kind === 'workspace'
       ? resolveFileViewerKind({ path: image.source.path })
       : null;
-  const open = () => {
-    const gallery = props.document.gallery;
+  function open() {
+    // Load in a Document opens the web pictures once. Inline wells use the already admitted gallery.
+    const gallery = showRemoteLine ? props.document.images : props.document.gallery;
     const items: MediaStageItem[] = [];
     let index = 0;
     for (const entry of gallery) {
-      const entrySource = imageSource(entry, props.scope, remoteLoaded);
+      const entrySource = imageSource(entry, props.scope, remoteLoaded || showRemoteLine);
       if (!entrySource) continue;
       if (entry === image) index = items.length;
       const entryViewer =
@@ -137,7 +138,7 @@ export function MarkdownImageBlock(
       });
     }
     if (items.length > 0) stage.open(items, index);
-  };
+  }
   const caption =
     image.source.kind === 'workspace'
       ? [image.source.path, image.alt].filter(Boolean).join(' · ')

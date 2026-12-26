@@ -121,7 +121,7 @@ export function ArtifactPassageSelection(
   const activeScope = useActiveServerAccountScope();
   const scope = props.scope ?? activeScope;
   if (props.revision === null)
-    return <ArtifactProseBody key={props.artifactId} testID="artifact:body" markdown={props.markdown} />;
+    return <ArtifactProseBody testID="artifact:body" markdown={props.markdown} />;
   if (Platform.OS !== 'web')
     return <NativePassageSelection key={JSON.stringify([props.artifactId, scope?.serverId, scope?.accountId])}
       {...props} revision={props.revision} scope={scope} />;
@@ -631,7 +631,7 @@ function WebPassageSelection(
             }}
           >
             {segment.kind === 'prose' ? (
-              <ArtifactProseBody key={props.artifactId} testID={index === 0 ? 'artifact:body' : undefined} markdown={segment.markdown} />
+              <ArtifactProseBody testID={index === 0 ? 'artifact:body' : undefined} markdown={segment.markdown} />
             ) : (
               <PaintedSuggestion
                 segment={segment}

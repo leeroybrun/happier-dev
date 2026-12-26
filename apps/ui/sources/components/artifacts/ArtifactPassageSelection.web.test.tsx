@@ -15,6 +15,8 @@ vi.mock('expo-router', async () => {
   const { createExpoRouterMock } = await import('@/dev/testkit/mocks/router');
   return createExpoRouterMock().module;
 });
+// The web portal is outside the test renderer. Mount its real media viewer in the tree.
+vi.mock('@/modal', async () => (await import('@/dev/testkit/mocks/modal')).createModalModuleMock({ renderCustomModals: true }).module);
 
 const { ArtifactPassageSelection } = await import('./ArtifactPassageSelection');
 const markdown = 'Keep the original retry key across retries.';
@@ -87,23 +89,24 @@ async function mountPassages(width: number, attach?: NonNullable<Parameters<type
 }
 
 describe('Document pictures', () => {
-  it('loads web pictures only on request for the current Document and labels unsupported pictures', async () => {
+  it('opens the picture viewer only on Load and labels unsupported Document pictures', async () => {
+    const { Modal, ModalProvider } = await import('@/modal');
     const url = 'https://example.test/favicon.ico';
-    const document = (artifactId: string, picture: string) => (
-      <ArtifactPassageSelection artifactId={artifactId} revision={{ headerVersion: 1, bodyVersion: 1 }}
-        markdown={`${markdown}\n\n![Happier icon](${picture})\n\n![SHELF test icon two](./second.png)`} />
+    const screen = await renderScreen(
+      <ModalProvider>
+        <ArtifactPassageSelection artifactId="report" revision={{ headerVersion: 1, bodyVersion: 1 }}
+          markdown={`${markdown}\n\n![Happier icon](${url})\n\n![SHELF test icon two](./second.png)`} />
+      </ModalProvider>
     );
-    const screen = await renderScreen(document('report', url));
-    const pictures = () => screen.findAllHostsByTestId('markdown-image-picture').map(node => node.props.source.uri);
-    expect(pictures()).toEqual([]);
-    expect(screen.findByTestId('markdown-load-remote-images')).toBeTruthy();
+    expect(screen.findByTestId('markdown-image-picture')).toBeNull();
+    expect(screen.findByTestId('media-stage-image')).toBeNull();
     expect(screen.getTextContent()).toContain('Image · SHELF test icon two');
     await screen.pressByTestIdAsync('markdown-load-remote-images');
-    expect(pictures()).toEqual([url]);
-    await act(async () => { screen.update(document('report', 'https://example.test/changed.png')); });
-    expect(pictures()).toEqual([]);
-    await act(async () => { screen.update(document('notes', url)); });
-    expect(pictures()).toEqual([]);
+    await vi.waitFor(() => expect(screen.findByTestId('media-stage-image')?.props.source).toEqual({ uri: url }));
+    expect(screen.getTextContent()).toContain('Happier icon');
+    await act(async () => Modal.hideAll());
+    expect(screen.findByTestId('media-stage-image')).toBeNull();
+    expect(screen.findByTestId('markdown-image-picture')).toBeNull();
     expect(screen.findByTestId('markdown-load-remote-images')).toBeTruthy();
   });
 });

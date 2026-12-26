@@ -1,9 +1,16 @@
-import type { MarkdownImageSource, MarkdownImageResolver } from '@happier-dev/plugin-ui/components';
+import type { MarkdownImageSource, MarkdownImageResolver as PluginMarkdownImageResolver } from '@happier-dev/plugin-ui/components';
 import { splitMarkdownRenderSegments } from './rendering/splitMarkdownRenderSegments';
 import type { MarkdownRenderSegment } from './rendering/markdownRenderSegmentTypes';
 import { resolveFileViewerKind } from '@/scm/utils/filePresentation';
 import { createImagePreviewAcquisition } from '@/components/ui/media/imagePreviewCache';
-export type { MarkdownImageSource, MarkdownImageResolver } from '@happier-dev/plugin-ui/components';
+export type { MarkdownImageSource } from '@happier-dev/plugin-ui/components';
+
+/** Without an inline Load handler the reader opens web pictures directly in the viewer. */
+export type MarkdownImageResolver = PluginMarkdownImageResolver | Readonly<{
+    resolve: PluginMarkdownImageResolver['resolve'];
+    remoteLoaded: false;
+    onLoadRemote?: never;
+}>;
 
 export type MarkdownDocumentImage = Readonly<{
     alt: string;
