@@ -233,8 +233,6 @@ describe('foreground Codex Connected Account lifecycle through real materializat
         await expect(account.purposeRuntime.owner.getBinding(secondExactPurpose)).resolves.toMatchObject({ account: account.account });
         await expect(stat(secondNativeHome)).resolves.toBeTruthy();
         await expect(stat(nativeHome)).resolves.toBeTruthy();
-        const restartRequests: string[] = [];
-        account.purposeRuntime.bindSessionRestartOwner(({ sessionId }) => restartRequests.push(sessionId));
         stubUndiciFetch(async () => new Response(JSON.stringify({
           access_token: 'access-fresh', refresh_token: 'refresh-fresh', id_token: 'id-fresh', expires_in: 3600,
         }), { status: 200 }));
@@ -279,7 +277,6 @@ describe('foreground Codex Connected Account lifecycle through real materializat
           access_token: 'access-fresh', refresh_token: '', tokens: { access_token: 'access-fresh', refresh_token: '' },
         });
         await expect(stat(nativeHome)).resolves.toBeTruthy();
-        expect(restartRequests).not.toContain(claimInput.canonicalSessionId);
         expect(tracked?.agentRuntimeDaemonServiceAuthorityFilePath).toBeTruthy();
         // Distribution rematerializes both registered Sessions, rather than
         // invalidating unrelated exact purpose leases through a global callback.

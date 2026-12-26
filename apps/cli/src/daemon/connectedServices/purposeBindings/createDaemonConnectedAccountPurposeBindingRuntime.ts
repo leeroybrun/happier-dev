@@ -60,7 +60,6 @@ import type {
 import type {
   TeamCredentialDirectMaterialClient,
 } from '../directMaterial/teamCredentialDirectMaterialClient';
-import type { ConnectedServiceSwitchTarget } from '../sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
 
 type QualifiedConnectedAccountMaterializationOwner = Pick<
   QualifiedConnectedAccountEstablishedRuntimeOwner,
@@ -157,7 +156,6 @@ export type DaemonConnectedAccountPurposeBindingRuntime = Readonly<{
     resolveOptionalAccess(pluginId: string): readonly PluginAccessSelection[];
     publish(): void;
   }>): Promise<void>;
-  bindSessionRestartOwner(owner: DaemonConnectedAccountPurposeSessionRestartOwner): void;
   bindSignedOutPoolMove(move: NonNullable<ConnectedAccountPurposeTargetSource['leaveSignedOutAccount']>): void;
   subscribeInvalidations(listener: (event?: RequesterConnectedAccountObservation) => void): () => void;
   invalidate(event?: RequesterConnectedAccountObservation, reason?:
@@ -165,13 +163,6 @@ export type DaemonConnectedAccountPurposeBindingRuntime = Readonly<{
     | 'requester-account-changes' | 'requester-recovery'): void;
 }>;
 
-export type DaemonConnectedAccountPurposeSessionRestartOwner = (
-  input: Readonly<{
-    sessionId: string;
-    purpose: Parameters<StablePluginConnectedAccountsOwner['watch']>[0]['purpose'];
-    target: ConnectedServiceSwitchTarget;
-  }>,
-) => void;
 
 function qualifiedContributionKey(ref: PluginContributionRef): string {
   return buildQualifiedPluginContributionKey(ConnectedAccountServiceIdentityV1Schema.parse(ref));
@@ -377,7 +368,6 @@ export function createDaemonConnectedAccountPurposeBindingRuntime(params: Readon
     ? createRuntimeRegistryAccess(params.nativeReloadController) : runtimeRegistry;
   const invalidationListeners = new Set<(event?: RequesterConnectedAccountObservation) => void>();
   const bindingInvalidationListeners = new Map<() => void, readonly PluginContributionRef[]>();
-  let sessionRestartOwner: DaemonConnectedAccountPurposeSessionRestartOwner | null = null;
 
   const readCoordinatorInventories = async (
     demandedServices: readonly QualifiedConnectedAccountRef['service'][],
@@ -872,52 +862,8 @@ export function createDaemonConnectedAccountPurposeBindingRuntime(params: Readon
       };
     },
   });
-  const owner: ConnectedAccountPurposeBindingOwner = Object.freeze({
-    ...bindingOwner,
-    watch(input) {
-      let disposed = false;
-      let restartPending = false;
-      const subscription = bindingOwner.watch({
-        ...input,
-        async listener(change) {
-          const delivered = Promise.resolve()
-            .then(() => input.listener(change))
-            .catch(() => undefined);
-          if (!input.sessionId || !sessionRestartOwner || restartPending || !change?.account) {
-            await delivered;
-            return;
-          }
-          restartPending = true;
-          try {
-            await delivered;
-            if (disposed) return;
-            sessionRestartOwner?.({
-              sessionId: input.sessionId,
-              purpose: input.purpose,
-              target: {
-                serviceId: qualifiedContributionKey(change.account.service),
-                profileId: change.account.accountId,
-                groupId: change.group?.groupId ?? '',
-                generation: change.group?.generation ?? 0,
-              },
-            });
-          } finally {
-            restartPending = false;
-          }
-        },
-      });
-      return Object.freeze({
-        dispose() {
-          if (disposed) return;
-          disposed = true;
-          subscription.dispose();
-        },
-      });
-    },
-  });
-
   return Object.freeze({
-    owner,
+    owner: bindingOwner,
     readSessionPurposeBindingSnapshot: bindingOwner.readSessionPurposeBindingSnapshot,
     readBindingObservation: bindingOwner.readBindingObservation,
     readCredentialConfigurationRevision: bindingOwner.readCredentialConfigurationRevision,
@@ -1006,12 +952,6 @@ export function createDaemonConnectedAccountPurposeBindingRuntime(params: Readon
         signal,
         publish: input.publish,
       });
-    },
-    bindSessionRestartOwner(nextOwner) {
-      if (sessionRestartOwner && sessionRestartOwner !== nextOwner) {
-        throw new Error('Connected Accounts session restart authority is already bound');
-      }
-      sessionRestartOwner = nextOwner;
     },
     bindSignedOutPoolMove(move) {
       // The read that follows says what the person can do; a failed move never replaces it.

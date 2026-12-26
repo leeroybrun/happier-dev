@@ -251,6 +251,10 @@ export async function reconcileConnectedServiceAuthGroupGenerationForRuntimeTarg
       if (settlement?.status === 'superseded') throw new ConnectedServiceGenerationReconciliationNotAcknowledgeableError();
       continue;
     }
+    // The Home can publish a credential revision without moving the pool.
+    // The credential-update owner applies renewals to this runner.
+    if (params.executionAuthority === 'runtime_recovery'
+      && materialized?.profileId === activeProfileId && materialized.generation === group.generation) continue;
     const decisionCommittedTarget = {
       serviceId: group.serviceId,
       groupId: group.groupId,

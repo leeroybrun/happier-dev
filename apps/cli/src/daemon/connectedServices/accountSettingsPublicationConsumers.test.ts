@@ -128,8 +128,6 @@ describe('Account Settings publication consumers', () => {
     await hydrateSavedSecretCatalog({ token });
 
     const runtime = createRuntime();
-    const requestSessionRestart = vi.fn();
-    runtime.bindSessionRestartOwner(requestSessionRestart);
     const resync = vi.fn(async () => undefined);
     const watch = runtime.owner.watch({
       purpose,
@@ -149,14 +147,12 @@ describe('Account Settings publication consumers', () => {
       notifyActiveAccountConnectedServicesProjection(resolveAccountSettingsScopeKeyForToken(token));
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(resync).not.toHaveBeenCalled();
-      expect(requestSessionRestart).not.toHaveBeenCalled();
 
       resources = [];
       await hydrateSavedSecretCatalog({ token });
 
       await new Promise<void>(resolve => setImmediate(resolve));
       expect(resync).not.toHaveBeenCalled();
-      expect(requestSessionRestart).not.toHaveBeenCalled();
     } finally {
       watch.dispose();
     }

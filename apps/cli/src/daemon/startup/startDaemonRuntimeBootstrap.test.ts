@@ -575,7 +575,8 @@ describe('startDaemonRuntimeBootstrap', () => {
     } finally { await result.stopDirectPeerServer(); await result.stopTailscaleTransferServeLifecycle(); }
   });
 
-  it('routes refreshed runtime credentials through the canonical session application owner', async () => {
+  it.each(['refresh_triggered_restart', 'reconnect_propagation'] as const)(
+    'reports an update of the selected credential as a renewal (%s)', async (trigger) => {
     vi.stubEnv('HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_SERVER_ENABLED', 'false');
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
     const applyCredentialUpdate = vi.fn(async () => ({ status: 'hot_applied' as const }));
@@ -643,7 +644,7 @@ describe('startDaemonRuntimeBootstrap', () => {
     await refreshCoordinator.params.onAuthUpdated({
       binding: { serviceId: 'openai-codex', profileId: 'work' },
       affectedTargets: runtimeRegistry.listRefreshTargets(),
-      trigger: 'refresh_triggered_restart',
+      trigger,
       executionAuthority: 'runtime_recovery',
     });
 
@@ -652,6 +653,7 @@ describe('startDaemonRuntimeBootstrap', () => {
       serviceId: 'openai-codex',
       profileId: 'work',
       reason: 'account_changed',
+      signal: undefined,
       executionAuthority: 'runtime_recovery',
     });
   });

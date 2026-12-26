@@ -2943,7 +2943,6 @@ export async function startDaemon(
       connectedServiceAuthGroupPreTurnSwitchCoordinator,
       connectedServicePredictiveSwitchGuard,
       consumeCommittedAuthGroupGeneration,
-      requestConnectedServiceRefreshRestartSignal,
       cancelConnectedServiceRuntimeAuthRecovery,
       checkRuntimeAuthUsageLimitRecovery,
       settleLostRuntimeAuthUsageLimitWait,
@@ -3995,33 +3994,6 @@ export async function startDaemon(
     machineRpcRouteAttachments.attachStorageRoutes(storageRoutes);
     const storageTarget = machineResourceTarget();
     if (storageTarget) await storageRoutes.getService(storageTarget);
-    connectedAccountPurposeBindingRuntime.bindSessionRestartOwner(({ sessionId, purpose, target }) => {
-      const tracked = Array.from(trackedSessionsByKey.values())
-        .find((candidate) => candidate.happySessionId === sessionId);
-      if (!tracked) {
-        logger.debug('[DAEMON RUN] Connected Account purpose changed without a live session runner', {
-          sessionId,
-          purpose: purpose.purpose,
-        });
-        return;
-      }
-      void requestConnectedServiceRefreshRestartSignal({
-        trackingKey: tracked.trackingKey,
-        delayMs: 0,
-        preferProcessGroup: tracked.startedBy === 'daemon',
-        restartDiagnostic: {
-          trigger: 'reconnect_propagation',
-          sessionId,
-          reason: `connected_account_purpose_changed:${purpose.purpose}`,
-          ...target,
-        },
-        onSignalFailure: (error) => {
-          logger.debug('[DAEMON RUN] Failed to request Connected Account purpose restart', error);
-        },
-      }).catch((error) => {
-        logger.debug('[DAEMON RUN] Connected Account purpose restart owner failed', error);
-      });
-    });
     const reconcileConnectedServicesProjectionForPluginConsumers = async (
       notification: Parameters<typeof reconcileConnectedServicesProjection>[0],
     ): Promise<void> => {

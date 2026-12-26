@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { createPluginHttpFixture, createPluginTestkit } from '@happier-dev/plugin-sdk/testing';
+import { OPENAI_CONNECTED_ACCOUNT_SERVICE, OPENAI_SELECTED_API_KEY_ENV } from '@happier-dev/plugin-sdk/connected-accounts';
 import { parsePluginManifest } from '@happier-dev/plugin-sdk/manifest';
 import type { AgentSessionRuntime } from '@happier-dev/plugin-sdk/agents/runtime';
 
@@ -23,20 +24,24 @@ import { ACCOUNT_PURPOSE } from '../../../../../../packages/plugins/machine-verc
 import { callbackUrl, completion, createVercelOAuthFixture, pkce, projectId, projects,
   service as vercelService, teamId } from '../../../../../../packages/plugins/machine-vercel/src/oauth.testkit';
 
-const service = { pluginId: 'happier.agent.codex', localId: 'openai-codex' };
+const chatGptService = { pluginId: 'happier.agent.codex', localId: 'openai-codex' };
 const scenarios = [
   { id: 'copilot', load: async () => (await import('@happier-dev/plugins-copilot/manifest')).COPILOT_PLUGIN },
 ] as const;
 
 for (const scenario of scenarios) {
-  it(`${scenario.id} carries the real account header decoder through its writer and ACP child on create and restart/resume`, async () => {
+  it.each([
+    { route: 'ChatGPT', service: chatGptService },
+    { route: 'OpenAI key pool', service: OPENAI_CONNECTED_ACCOUNT_SERVICE },
+  ])(`${scenario.id} uses the selected $route account through its writer and ACP child on create and restart/resume`, async ({ route, service }) => {
+    const usesPool = route === 'OpenAI key pool';
     await withTempDir(`happier-account-wire-${scenario.id}-`, async dir => {
       const plugin = await scenario.load();
       const parsed = parsePluginManifest(plugin.manifest);
       if (!parsed.ok) throw new Error(JSON.stringify(parsed.diagnostics));
       const agent = parsed.manifest.contributes.agents?.find(row => row.id === scenario.id);
       const declaration = agent?.connectedAccounts?.find(row => typeof row.service !== 'string' && row.service.pluginId === service.pluginId && row.service.localId === service.localId);
-      if (!agent || !declaration) throw new Error('The executable Agent must declare its optional ChatGPT Account route');
+      if (!agent || !declaration) throw new Error('The executable Agent must declare its optional Account route');
       const host = await createPluginTestkit({ manifest: parsed.manifest, module: { activate: plugin.activate } });
       const factory = host.registration('agents', scenario.id)?.factory;
       if (!factory) throw new Error('The Account route requires the registered executable factory');
@@ -45,12 +50,23 @@ for (const scenario of scenarios) {
       const unavailable = createUnavailablePluginServices();
       let accessToken = 'fixture-access-before-restart';
       const reads: string[] = [];
+      let activeAccountId = 'oaA01';
+      let generation = 1;
       // Only persistence and OS execution are replaced. The qualified purpose
       // owner, SDK service admission, real Codex decoder and Agent writer run.
       const fixture = createForegroundPurposeOwnerFixture({
         consumer: { pluginId: parsed.manifest.id, localId: scenario.id }, service,
         accountId: account.accountId, purpose: declaration.purpose,
-        materializeAccount: ({ request }) => openAiCodexConnectedAccountRuntime.materialize(request, {
+        ...(usesPool ? {
+          async resolveTarget(target) {
+            if (target.kind !== 'group') return null;
+            return { displayName: activeAccountId, account: { service, accountId: activeAccountId },
+              group: { groupId: target.groupId, generation } };
+          },
+        } : {}),
+        materializeAccount: ({ request, account: selectedAccount }) => usesPool
+          ? Promise.resolve({ kind: 'environment' as const, env: { [OPENAI_SELECTED_API_KEY_ENV]: `fixture-key-${selectedAccount.accountId}` } })
+          : openAiCodexConnectedAccountRuntime.materialize(request, {
           plugin: { id: service.pluginId, version: '0.0.0' },
           contribution: { id: service.localId, qualifiedId: `${service.pluginId}/${service.localId}` },
           surface: 'agent', invokedAtMs: Date.now(), signal, services: unavailable, account,
@@ -62,6 +78,11 @@ for (const scenario of scenarios) {
           } },
         }),
       });
+      if (usesPool) {
+        await fixture.store.update(() => ({
+          v: 1, bindings: [{ purpose: fixture.purpose, target: { kind: 'group', service, groupId: 'openai-keys' } }],
+        }), signal);
+      }
       const accountHost = createStablePluginConnectedAccountsHost(fixture.owner);
       const connectedAccounts = accountHost.bind({
         plugin: { id: parsed.manifest.id, version: parsed.manifest.version },
@@ -72,22 +93,28 @@ for (const scenario of scenarios) {
         serviceRefs: [typeof row.service === 'string' ? { pluginId: parsed.manifest.id, localId: row.service } : row.service] })));
       try {
         for (const kind of ['create', 'resume'] as const) {
-          if (kind === 'resume') accessToken = 'fixture-access-after-restart';
+          if (kind === 'resume') {
+            accessToken = 'fixture-access-after-restart';
+            activeAccountId = 'oaB02';
+            generation += 1;
+          }
+          const nativeModelId = usesPool ? 'gpt-5.3-codex' : 'happier-chatgpt/gpt-5.3-codex';
           const capture = join(dir, `${kind}.json`);
           const script = writeAcpTestAgentScript({ dir, fileName: `${kind}.mjs`, source: `
             import { createInterface } from 'node:readline';
             import { readFileSync, writeFileSync } from 'node:fs';
             const configured = JSON.parse(readFileSync(process.env.COPILOT_PROVIDERS_CONFIG, 'utf8'));
             const ownedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('COPILOT_PROVIDER_')));
-            const model = process.env.COPILOT_MODEL;
-            const configOptions = [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model,
-              options: [{ value: model, name: 'Selected model' },
+            const launchModel = process.env.COPILOT_MODEL;
+            const offeredModel = ${JSON.stringify(nativeModelId)};
+            const configOptions = [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: offeredModel,
+              options: [{ value: offeredModel, name: 'Selected model' },
                 { value: 'native-ineligible-model', name: 'Unrelated native model' }] }];
             const requests = [];
             for await (const line of createInterface({ input: process.stdin })) {
               const request = JSON.parse(line); if (request.id === undefined) continue;
               requests.push(request.method);
-              writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ configured, ownedEnv, requests }));
+              writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ configured, ownedEnv, launchModel, requests }));
               const result = request.method === 'initialize' ? { protocolVersion: 1, agentCapabilities: { loadSession: true } }
                 : request.method === 'session/new' || request.method === 'session/load' ? { sessionId: 'native-session', configOptions }
                 : request.method === 'session/set_config_option' ? { configOptions } : {};
@@ -121,15 +148,24 @@ for (const scenario of scenarios) {
               configuration: { model: { value: 'gpt-5.3-codex', updatedAtMs: 1, selectionSource: 'explicit' as const }, mode: { value: null, updatedAtMs: 1 },
                 permissionIntent: { value: 'default' as const, updatedAtMs: 1 }, options: {} } };
             session = await runtime.sessions.open(kind === 'create' ? { ...common, kind } : { ...common, kind, providerSessionId: 'native-session' }, context.context);
-            // Copilot only echoes the model it was configured with, so that isn't listed as an account's model.
+            // Both native routes report the model from launch with an unverified account catalog.
             expect(publications.modelsSource.read()).toMatchObject({ currentModelId: 'gpt-5.3-codex', models: [] });
-            const captured: { configured: unknown; ownedEnv: Record<string, string>; requests: string[] } = JSON.parse(readFileSync(capture, 'utf8'));
+            const captured: { configured: unknown; ownedEnv: Record<string, string>; launchModel: string; requests: string[] } = JSON.parse(readFileSync(capture, 'utf8'));
+            expect(captured.launchModel).toBe(nativeModelId);
             const serialized = JSON.stringify({ configured: captured.configured, env: captured.ownedEnv });
-            expect(serialized).toContain(accessToken);
-            expect(serialized).toContain('fixture-provider-account');
-            expect(serialized).toContain('https://chatgpt.com/backend-api/codex');
-            expect(serialized).not.toContain('host-only-refresh-must-never-leave');
-            if (kind === 'resume') expect(serialized).not.toContain('fixture-access-before-restart');
+            if (usesPool) {
+              expect(captured.ownedEnv).toMatchObject({
+                COPILOT_PROVIDER_BASE_URL: 'https://api.openai.com/v1',
+                COPILOT_PROVIDER_BEARER_TOKEN: `fixture-key-${activeAccountId}`,
+              });
+              if (kind === 'resume') expect(serialized).not.toContain('fixture-key-oaA01');
+            } else {
+              expect(serialized).toContain(accessToken);
+              expect(serialized).toContain('fixture-provider-account');
+              expect(serialized).toContain('https://chatgpt.com/backend-api/codex');
+              expect(serialized).not.toContain('host-only-refresh-must-never-leave');
+              if (kind === 'resume') expect(serialized).not.toContain('fixture-access-before-restart');
+            }
             expect(captured.requests).toContain(kind === 'create' ? 'session/new' : 'session/load');
           } finally {
             await session?.dispose();

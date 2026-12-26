@@ -19149,7 +19149,181 @@ describe('startDaemonSessionControlRuntime', () => {
         await runtime.stopControlServer();
     });
 
-    it('keeps quota coordinator proof applies deduplicated while awaiting passive replay acknowledgement', async () => {
+    it.each([
+        'duplicate notification', 'first application fails', 'pool empty', 'same account renewed',
+        'missed during disconnect', 'missed before reattachment',
+        'Home unavailable at qualified lookup', 'Home unavailable at profile lookup',
+    ] as const)(
+    'applies a qualified OpenAI pool change from Home to an already-running Copilot (%s)', async (scenario) => {
+        await serveBundledAgents('happier.agent.copilot');
+        const { OPENAI_CONNECTED_ACCOUNT_SERVICE: service } = await import('@happier-dev/plugin-sdk/connected-accounts');
+        const serviceId = buildQualifiedPluginContributionKey(service);
+        const groupId = 'two-keys';
+        const credentialRevision = 'csr_aaaaaaaaaaaaaaaaaaaaaa';
+        const sessionId = 'copilot-pool-session';
+        const bindings = { v: 2 as const, bindingsByServiceId: {
+            [serviceId]: { source: 'connected' as const, selection: 'group' as const, groupId, profileId: 'oaA01' },
+        } };
+        const tracked: TrackedSession = {
+            trackingKey: legacyPidSessionTrackingKey(7788), startedBy: 'daemon', happySessionId: sessionId, pid: 7788,
+            spawnOptions: {
+                directory: '/tmp/workspace-copilot-pool',
+                backendTarget: { kind: 'backend', backendId: 'copilot', sourceKind: 'built_in' },
+                connectedServices: bindings,
+                connectedServiceMaterializationIdentityV1: connectedServiceMaterializationIdentity,
+                environmentVariables: { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{
+                    kind: 'group', serviceId, groupId, activeProfileId: 'oaA01', fallbackProfileId: 'oaA01', generation: 1,
+                }]) },
+            },
+        };
+        const registry = new ConnectedServiceRuntimeRegistry();
+        const runtime = await startDaemonSessionControlRuntime({
+            machineId: 'machine-copilot-pool', credentials: { token: 'token-daemon', encryption: null },
+            api: {} as never, connectedServicesMaterializationBaseDir: '/tmp/connected-services',
+            getConnectedServiceRefreshCoordinator: () => null, getConnectedServiceQuotasCoordinator: () => null,
+            resolveQualifiedConnectedAccountV4Support: () => 'advertised',
+            connectedServiceRuntimeRegistry: registry, trackedSessionsByKey: new Map([[tracked.trackingKey, tracked]]),
+            spawnAwaiterByKey: new Map(), spawnResultResolverByKey: new Map(), spawnWebhookTimeoutByKey: new Map(),
+            getApiMachineForSessions: () => null, spawnResourceCleanupByKey: new Map(), sessionAttachCleanupByKey: new Map(),
+            connectedServicesRestartRequestedSessions: new Set(), beforeShutdown: vi.fn(),
+            onHappySessionWebhook: vi.fn(), requestShutdown: vi.fn(), processEnv: {},
+        });
+        const outageAtStartup = scenario === 'Home unavailable at profile lookup' ? 'profile'
+            : scenario === 'Home unavailable at qualified lookup' ? 'qualified' : null;
+        let unavailableHomeRead = outageAtStartup;
+        const connectionRefused = () => Object.assign(new Error('Home unavailable'), { code: 'ECONNREFUSED' });
+        const readGroup = vi.spyOn(axios, 'get').mockImplementation(async (url) => {
+            if (new URL(String(url)).pathname === '/v1/account/profile') {
+                if (unavailableHomeRead === 'profile') throw connectionRefused();
+                return { status: 200, data: { id: 'pool-owner', connectedServicesV2: [], connectedServiceCredentialRevisionsV1: [] } };
+            }
+            if (String(url).includes('/v4/connect/qualified/accounts?')) {
+                if (unavailableHomeRead === 'qualified') throw connectionRefused();
+                return { status: 200, data: QualifiedConnectedAccountListResponseV4Schema.parse({ service,
+                    accounts: ['oaA01', 'oaB02'].map(accountId => ({ ref: { service, accountId }, status: 'connected',
+                        authenticationModeId: 'manual', revisionSemantics: 'revisioned', credentialRevision,
+                        configurationReady: true, configurationRevision: null, scopes: [] })),
+                }) };
+            }
+            if (!String(url).includes('/v4/connect/qualified/group?')) return { status: 404, data: null };
+            return { status: 200, data: { group: QualifiedConnectedAccountGroupV4Schema.parse({
+                v: 1, ref: { service, groupId }, incarnation: 'two-keys', displayName: 'OpenAI',
+                policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V2,
+                activeConnectedAccountId: scenario === 'pool empty' ? null : scenario === 'same account renewed' ? 'oaA01' : 'oaB02',
+                generation: scenario === 'same account renewed' ? 1 : 2,
+                runtimeStateRevision: 1, state: {}, createdAt: 1, updatedAt: 2,
+                members: ['oaA01', 'oaB02'].map((connectedAccountId, priority) => ({
+                    v: 1, connectedAccountId, priority, enabled: true, state: {}, createdAt: 1, updatedAt: 1,
+                })),
+            }) } };
+        });
+        answerPlainAccountCurrentness();
+        try {
+            if (!outageAtStartup && scenario !== 'missed before reattachment') {
+                registry.registerTarget({ pid: tracked.pid, sessionId, agentId: 'copilot', spawnTrackingKey: tracked.trackingKey,
+                    connectedServicesBindingsRaw: bindings, connectedServiceSelectionsEnv: tracked.spawnOptions?.environmentVariables,
+                    connectedServiceMaterializationIdentityV1: connectedServiceMaterializationIdentity });
+            }
+            const holds: string[] = [];
+            vi.mocked(callSessionRpc).mockImplementation(async ({ method, request }) => {
+                expect(method.endsWith(SESSION_RPC_METHODS.SESSION_PROVIDER_INPUT_ADMISSION)).toBe(true);
+                const action = Reflect.get(request as object, 'action');
+                if (action === 'enforce') {
+                    const reason = Reflect.get(request as object, 'reason');
+                    holds.push(reason);
+                    return { status: 'enforced' };
+                }
+                expect(request).toMatchObject({ action: 'clear', serviceId, groupId, applicationSettled: true });
+                return { status: 'cleared' };
+            });
+            const applicationEntered = Promise.withResolvers<void>();
+            const releaseApplication = Promise.withResolvers<void>();
+            const applications = vi.spyOn(runtime.connectedServiceAuthGroupPreTurnSwitchCoordinator, 'applyCommittedGeneration')
+                .mockImplementation(async () => {
+                    applicationEntered.resolve();
+                    if (scenario !== 'same account renewed') await releaseApplication.promise;
+                    return {
+                        reconciliationDisposition: 'converged', errorCode: null,
+                        providerAdoptedTarget: {
+                            serviceId, groupId, profileId: 'oaB02', generation: 2, credentialRevision,
+                            proof: { status: 'verified', source: 'spawn_materialization', credentialRevision },
+                        },
+                    };
+                });
+            const reconnect = () => runtime.reconcileConnectedServicesProjection({
+                source: 'reconnect', executionAuthority: 'passive_projection', signal: new AbortController().signal,
+                connectedServicesV2: [], connectedServiceCredentialRevisionsV1: [],
+            });
+            const notifyHome = () => runtime.reconcileConnectedServicesProjection({
+                source: 'changes', executionAuthority: 'runtime_recovery', signal: new AbortController().signal,
+                connectedServiceRefs: [service], connectedServicesV2: [], connectedServiceCredentialRevisionsV1: [],
+            });
+            if (scenario === 'same account renewed') {
+                await expect(notifyHome()).resolves.toBeUndefined();
+                expect(holds).toEqual([]);
+                expect(applications).not.toHaveBeenCalled();
+                return;
+            }
+            if (scenario === 'pool empty') {
+                await notifyHome();
+                expect(holds).toEqual(['group_unavailable']);
+                expect(applications).not.toHaveBeenCalled();
+                expect(registry.getBySessionId(sessionId)?.activeBindings ?? []).toEqual([
+                    expect.objectContaining({ profileId: 'oaA01', groupGeneration: 1 }),
+                ]);
+                return;
+            }
+            if (scenario === 'first application fails') {
+                applications.mockResolvedValueOnce({ reconciliationDisposition: 'failed', errorCode: 'restart_failed' });
+                await expect(notifyHome()).rejects.toThrow('connected_service_generation_reconciliation_not_acknowledgeable');
+                expect(registry.getBySessionId(sessionId)?.activeBindings).toEqual([
+                    expect.objectContaining({ profileId: 'oaA01', groupGeneration: 1 }),
+                ]);
+            }
+            if (outageAtStartup) {
+                await expect(runtime.initializeReattachedSessions()).resolves.toBeUndefined();
+                expect(registry.getBySessionId(sessionId)).toBeNull();
+                expect(applications).not.toHaveBeenCalled();
+                unavailableHomeRead = null;
+            }
+            const missedWhileDisconnected = scenario === 'missed during disconnect' || outageAtStartup !== null;
+            const move = missedWhileDisconnected ? reconnect()
+                : scenario === 'missed before reattachment'
+                    ? runtime.initializeReattachedSessions().then(() => runtime.reconcileReattachedConnectedServiceCredentialProjection())
+                    : notifyHome();
+            await Promise.race([move, applicationEntered.promise]);
+            if (missedWhileDisconnected || scenario === 'missed before reattachment') {
+                releaseApplication.resolve();
+                await move;
+                expect(registry.getBySessionId(sessionId)?.activeBindings).toEqual([
+                    expect.objectContaining({ serviceId, groupId, profileId: 'oaB02', groupGeneration: 2, credentialRevision }),
+                ]);
+                await reconnect();
+                expect(applications).toHaveBeenCalledTimes(1);
+                expect(applications).toHaveBeenCalledWith(expect.objectContaining({
+                    sessionId, serviceId, groupId, activeProfileId: 'oaB02', generation: 2, allowRestart: true,
+                }));
+                return;
+            }
+            const echoDuringMove = notifyHome();
+            releaseApplication.resolve();
+            await Promise.all([move, echoDuringMove]);
+            await notifyHome();
+            expect(applications).toHaveBeenCalledTimes(scenario === 'first application fails' ? 2 : 1);
+            expect(applications).toHaveBeenCalledWith(expect.objectContaining({
+                sessionId, serviceId, groupId, activeProfileId: 'oaB02', generation: 2, allowRestart: true,
+            }));
+            expect(registry.getBySessionId(sessionId)?.activeBindings).toEqual([
+                expect.objectContaining({ serviceId, groupId, profileId: 'oaB02', groupGeneration: 2, credentialRevision }),
+            ]);
+        } finally {
+            readGroup.mockRestore();
+            await runtime.stopControlServer();
+        }
+    });
+
+    it.each(['passive_projection', 'runtime_recovery'] as const)(
+    'observes the Home pool generation with the notification execution authority (%s)', async (executionAuthority) => {
         await serveBundledAgents('happier.agent.codex');
         answerPlainAccountCurrentness();
         applyConnectedServiceAuthGenerationToTrackedSessionMock.mockClear();
@@ -19295,7 +19469,7 @@ describe('startDaemonSessionControlRuntime', () => {
         vi.mocked(callSessionRpc).mockClear();
         const reconcileCurrentProjection = () => runtime.reconcileConnectedServicesProjection({
             source: 'changes',
-            executionAuthority: 'passive_projection',
+            executionAuthority,
             signal: new AbortController().signal,
             connectedServicesV2: [{
                 serviceId: 'openai-codex',
@@ -19355,6 +19529,12 @@ describe('startDaemonSessionControlRuntime', () => {
         registerReplacementRuntimeTarget();
         await new Promise((resolve) => setImmediate(resolve));
         expect(replayApplyCommittedGeneration).not.toHaveBeenCalled();
+        if (executionAuthority === 'runtime_recovery') {
+            vi.mocked(callSessionRpc).mockImplementationOnce(async ({ method }) => {
+                expect(method.endsWith(SESSION_RPC_METHODS.SESSION_PROVIDER_INPUT_ADMISSION)).toBe(true);
+                return { status: 'enforced' };
+            });
+        }
         await expect(reconcileCurrentProjection()).rejects.toThrow(
             'connected_service_generation_reconciliation_not_acknowledgeable',
         );
@@ -19363,8 +19543,13 @@ describe('startDaemonSessionControlRuntime', () => {
             activeProfileId: 'backup',
             generation: 8,
             credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa',
-            allowRestart: false,
+            allowRestart: executionAuthority === 'runtime_recovery',
         }));
+
+        if (executionAuthority === 'runtime_recovery') {
+            await runtime.stopControlServer();
+            return;
+        }
 
         const baseSessionMetadata = {
             path: '/tmp/project',
@@ -23853,7 +24038,7 @@ describe('startDaemonSessionControlRuntime', () => {
         expect(requestConnectedServiceSessionRestartSignalMock).not.toHaveBeenCalled();
     });
 
-    it.each([false, true])('returns typed automatic auth-group apply failure after deferred fallback restart (executable replaced: %s)', async executableReplaced => {
+    it('does not replace a runner when the committed pool generation has no matching Session binding', async () => {
         createDaemonQualifiedConnectedAccountAuthGroupSwitchCoordinatorMock.mockClear();
         handleConnectedServiceRuntimeAuthFailureForSessionMock.mockClear();
         requestConnectedServiceSessionRestartSignalMock.mockClear();
@@ -23937,16 +24122,6 @@ describe('startDaemonSessionControlRuntime', () => {
                 sessionId?: string;
             }) => Promise<unknown>;
         };
-        const realSignal = await vi.importActual<typeof import('../connectedServices/sessionAuthSwitch/requestConnectedServiceSessionRestartSignal')>('../connectedServices/sessionAuthSwitch/requestConnectedServiceSessionRestartSignal');
-        const { adoptTrackedSessionRunnerIdentity } = await import('../sessions/sessionReportCorrelation');
-        const signals = executableReplaced ? vi.spyOn(process, 'kill').mockImplementation(() => true) : null;
-        if (executableReplaced) {
-            requestConnectedServiceSessionRestartSignalMock.mockImplementationOnce(async request => {
-                adoptTrackedSessionRunnerIdentity(tracked, { pid: 4343, processStartTimeMs: 23_456,
-                    processCommandHash: 'replacement-hash', processCommand: 'replacement-runner' });
-                return await realSignal.requestConnectedServiceSessionRestartSignal(request);
-            });
-        }
         const pendingRestart = coordinatorInput.applyGeneration?.({
             serviceId: CODEX_QUALIFIED_SERVICE,
             groupId: 'codex-main',
@@ -23963,28 +24138,13 @@ describe('startDaemonSessionControlRuntime', () => {
             event: 'assistant_message_end',
         });
         const result = await pendingRestart;
-        expect(signals?.mock.calls.filter(([, signal]) => signal !== 0) ?? []).toEqual([]);
-        signals?.mockRestore();
         expect(result).toEqual({
             ok: false,
-            errorCode: executableReplaced ? 'restart_failed' : 'generation_apply_not_confirmed',
-            serviceId: 'happier.agent.codex/openai-codex',
-            diagnostics: { failurePhase: 'restart', ...(executableReplaced
-                ? { restartRefusalReason: 'runner_identity_changed', retryable: false } : {}) },
+            errorCode: 'generation_apply_not_confirmed',
+            serviceId: CODEX_QUALIFIED_SERVICE_KEY,
+            diagnostics: { failurePhase: 'session_lookup' },
         });
-        expect(requestConnectedServiceSessionRestartSignalMock).toHaveBeenCalledOnce();
-        expect(requestConnectedServiceSessionRestartSignalMock).toHaveBeenCalledWith(expect.objectContaining({
-            restartDiagnostic: expect.objectContaining({
-                trigger: 'automatic_group_switch',
-                sessionId: 'sess-runtime',
-                agentId: 'codex',
-                serviceId: 'happier.agent.codex/openai-codex',
-                profileId: 'backup',
-                groupId: 'codex-main',
-                generation: 4,
-                reason: 'usage_limit',
-            }),
-        }));
+        expect(requestConnectedServiceSessionRestartSignalMock).not.toHaveBeenCalled();
         expect(applyConnectedServiceAuthGenerationToTrackedSessionMock).not.toHaveBeenCalled();
     });
 

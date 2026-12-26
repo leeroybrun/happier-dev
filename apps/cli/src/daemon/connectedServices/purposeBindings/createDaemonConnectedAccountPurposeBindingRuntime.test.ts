@@ -684,8 +684,6 @@ describe('createDaemonConnectedAccountPurposeBindingRuntime', () => {
     const sessionLease = sessionId ? runtime.activateSessionPurposeBindings({
       sessionId, purposes: [purpose], bindings: store.current().bindings,
     }) : undefined;
-    const restart = vi.fn();
-    runtime.bindSessionRestartOwner(restart);
     const retire = vi.fn();
     const controller = new AbortController();
     const connectedAccounts = createStablePluginConnectedAccountsHost(runtime.owner).bind({
@@ -712,8 +710,6 @@ describe('createDaemonConnectedAccountPurposeBindingRuntime', () => {
       runtime.invalidate({ services: [openAiService] });
       await vi.waitFor(() => expect(summaries).toEqual(['acct-standard', 'Renamed']));
       expect(retire).not.toHaveBeenCalled();
-      if (sessionId) await vi.waitFor(() => expect(restart).toHaveBeenCalledOnce());
-      restart.mockClear();
 
       qualifiedApi.listAccounts.mockResolvedValue({ service: openAiService, accounts: [
         testQualifiedProfile({ displayName: 'Renamed', credentialRevision: 'csr_bcdefghijklmnopqrstuvw' }),
@@ -723,10 +719,6 @@ describe('createDaemonConnectedAccountPurposeBindingRuntime', () => {
         await vi.waitFor(() => expect(summaries).toEqual(['acct-standard', 'Renamed', 'Renamed']));
         expect(refresh).toHaveBeenLastCalledWith({ kind: 'resync', authorityChanged: false });
         expect(retire).not.toHaveBeenCalled();
-        await vi.waitFor(() => expect(restart).toHaveBeenCalledOnce());
-        expect(restart).toHaveBeenCalledWith({ sessionId, purpose, target: {
-          serviceId: 'happier.voice.openai/openai', profileId: 'standard-openai', groupId: '', generation: 0,
-        } });
         qualifiedApi.listAccounts.mockResolvedValue({ service: openAiService, accounts: [] });
         runtime.invalidate({ services: [openAiService] }, 'credential-updated');
         await vi.waitFor(() => expect(retire).toHaveBeenCalledOnce());
@@ -734,7 +726,6 @@ describe('createDaemonConnectedAccountPurposeBindingRuntime', () => {
       } else {
         await vi.waitFor(() => expect(retire).toHaveBeenCalledOnce());
         expect(refresh).toHaveBeenCalledTimes(2);
-        expect(restart).not.toHaveBeenCalled();
       }
     } finally {
       watch.dispose();
@@ -1953,8 +1944,6 @@ describe('createDaemonConnectedAccountPurposeBindingRuntime', () => {
       },
     });
     const signal = new AbortController().signal;
-    const requestSessionRestart = vi.fn();
-    runtimeOwner.bindSessionRestartOwner(requestSessionRestart);
 
     await expect(runtimeOwner.owner.getBinding({
       purpose,
@@ -2008,35 +1997,20 @@ describe('createDaemonConnectedAccountPurposeBindingRuntime', () => {
     }]);
     const watch = connectedAccounts.watch(purpose.purpose, invalidated);
     await vi.waitFor(() => expect(invalidated).toHaveBeenCalledOnce());
-    expect(requestSessionRestart).not.toHaveBeenCalled();
     deliveryReleases.shift()?.();
     await Promise.resolve();
 
     runtimeOwner.invalidate();
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(invalidated).toHaveBeenCalledOnce();
-    expect(requestSessionRestart).not.toHaveBeenCalled();
 
-    // Removing the selected purpose must retire the old account authority,
-    // including its qualified restart target even though getBinding is now null.
+    // Removing the selected purpose publishes a change to the live observer.
     const selected = store.current();
     await store.update(() => ({ v: 1, bindings: [] }));
     runtimeOwner.invalidate();
     for (const listener of listeners) listener();
     await vi.waitFor(() => expect(invalidated).toHaveBeenCalledTimes(2));
-    expect(requestSessionRestart).not.toHaveBeenCalled();
     deliveryReleases.shift()?.();
-    await vi.waitFor(() => expect(requestSessionRestart).toHaveBeenCalledOnce());
-    expect(requestSessionRestart).toHaveBeenCalledWith({
-      sessionId: 'session-1',
-      purpose,
-      target: {
-        serviceId: 'happier.voice.openai/openai',
-        profileId: 'standard-openai',
-        groupId: '',
-        generation: 0,
-      },
-    });
     watch.dispose();
     await store.update(() => selected);
 
