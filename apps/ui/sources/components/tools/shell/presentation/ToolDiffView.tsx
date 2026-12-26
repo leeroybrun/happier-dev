@@ -2,11 +2,16 @@ import * as React from 'react';
 import { View } from 'react-native';
 import { useWindowHeight } from '@/utils/platform/useWindowHeight';
 import { DiffViewer } from '@/components/ui/code/diff/DiffViewer';
+import { HappierUnifiedDiffViewer } from '@/components/ui/code/diff/happier/HappierUnifiedDiffViewer';
+import type { UnifiedDiffViewerProps } from '@/components/ui/code/diff/diffViewerTypes';
+import { Text } from '@/components/ui/text/Text';
+import { t } from '@/text';
 import { useSetting, useWorkspaceReviewCommentsDrafts } from '@/sync/domains/state/storage';
 import { resolveInlineDiffVirtualization } from '@/components/ui/code/diff/resolveInlineDiffVirtualization';
 import { useInlineDiffVirtualizationThresholds } from '@/components/ui/code/diff/useInlineDiffVirtualizationThresholds';
 import { resolveInlineDiffVirtualizedMaxHeight } from '@/components/ui/code/diff/resolveInlineDiffVirtualizedMaxHeight';
 import { useInlineDiffViewportStyle } from '@/components/ui/code/diff/useInlineDiffViewportStyle';
+import { useIntraLineWordDiffConfig } from '@/components/ui/code/diff/useIntraLineWordDiffConfig';
 import { useFeatureEnabled } from '@/hooks/server/useFeatureEnabled';
 import { useWorkspaceScopeForSession } from '@/sync/domains/session/resolveWorkspaceScopeForSession';
 import { useWorkspaceReviewCommentDraftHandlers } from '@/components/workspaces/files/details/workspaceFileDetails/useWorkspaceReviewCommentDraftHandlers';
@@ -44,6 +49,7 @@ export const ToolDiffView = React.memo<ToolDiffViewProps>(({
     const find = useToolFindState(messageId);
     const contextLines = find.active ? toolDiffContextLines(oldText, newText) : 3;
     const wrapLines = useSetting('wrapLinesInDiffs');
+    const intraLineDiff = useIntraLineWordDiffConfig();
     const reviewCommentsFeatureEnabled = useFeatureEnabled('files.reviewComments');
     const reviewScope = useWorkspaceScopeForSession(sessionId, serverId);
     const normalizedFilePath = typeof filePath === 'string' && filePath.trim().length > 0 ? filePath : null;
@@ -81,9 +87,9 @@ export const ToolDiffView = React.memo<ToolDiffViewProps>(({
     const reviewCommentDrafts = useWorkspaceReviewCommentsDrafts(reviewScope);
     const reviewDraftHandlers = useWorkspaceReviewCommentDraftHandlers(reviewScope);
     const codeLines = React.useMemo(() => {
-        if (!reviewCommentsEnabled && !find.active) return [];
-        return buildToolFileDiffLines({ oldText, newText, unifiedDiff }, find.active);
-    }, [newText, oldText, unifiedDiff, reviewCommentsEnabled, find.active]);
+        if (unifiedDiff === null && !reviewCommentsEnabled && !find.active) return [];
+        return buildToolFileDiffLines({ oldText, newText, unifiedDiff }, find.active, intraLineDiff);
+    }, [newText, oldText, unifiedDiff, reviewCommentsEnabled, find.active, intraLineDiff]);
     const findProps = React.useMemo(() => find.active && findBlockPrefix ? toolDiffFindProps(codeLines, findBlockPrefix, find.ranges) : undefined,
         [codeLines, find.active, find.blocks, findBlockPrefix]);
     const reviewControls = useCodeLinesReviewComments({
@@ -97,27 +103,35 @@ export const ToolDiffView = React.memo<ToolDiffViewProps>(({
         onError: reviewDraftHandlers.onReviewCommentError,
     });
 
+    const diffProps = {
+        findActive: find.active,
+        findRangesByLineId: findProps?.findRangesByLineId,
+        scrollToLineId: findProps?.scrollToLineId,
+        filePath,
+        wrapLines,
+        virtualized,
+        presentationStyleOverride,
+        showLineNumbers,
+        showPrefix: showPlusMinusSymbols,
+        onPressLine: reviewControls?.onPressAddComment,
+        pressLineWhenNotSelectable: Boolean(reviewControls),
+        onPressAddComment: reviewControls?.onPressAddComment,
+        isCommentActive: reviewControls?.isCommentActive,
+        renderAfterLine: reviewControls?.renderAfterLine,
+    };
+
+    if (unifiedDiff === null) {
+        return <View style={containerStyle}><DiffViewer {...diffProps} mode="text" oldText={oldText} newText={newText} contextLines={contextLines} /></View>;
+    }
+    if (!codeLines.some(line => line.kind === 'add' || line.kind === 'remove')) {
+        return <Text variant="meta">{t('files.noChanges')}</Text>;
+    }
+    const unifiedProps = {
+        ...diffProps, mode: 'unified', unifiedDiff, lineInfoSeparators: true, precomputedLines: codeLines,
+    } satisfies UnifiedDiffViewerProps;
     return (
         <View style={containerStyle}>
-            <DiffViewer
-                findActive={find.active}
-                findRangesByLineId={findProps?.findRangesByLineId}
-                scrollToLineId={findProps?.scrollToLineId}
-                {...(unifiedDiff === null
-                    ? { mode: 'text', oldText, newText, contextLines }
-                    : { mode: 'unified', unifiedDiff })}
-                filePath={filePath}
-                wrapLines={wrapLines}
-                virtualized={virtualized}
-                presentationStyleOverride={presentationStyleOverride}
-                showLineNumbers={showLineNumbers}
-                showPrefix={showPlusMinusSymbols}
-                onPressLine={reviewControls?.onPressAddComment}
-                pressLineWhenNotSelectable={Boolean(reviewControls)}
-                onPressAddComment={reviewControls?.onPressAddComment}
-                isCommentActive={reviewControls?.isCommentActive}
-                renderAfterLine={reviewControls?.renderAfterLine}
-            />
+            <DiffViewer {...unifiedProps} errorFallback={<HappierUnifiedDiffViewer {...unifiedProps} />} />
         </View>
     );
 });

@@ -1,6 +1,7 @@
 import { renderWithSessionTranscriptSource as renderBoundScreen, createTestSessionTranscriptSource } from '@/dev/testkit';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { createTwoFilesPatch } from 'diff';
 
 import type { PendingPermissionRequest } from '@/utils/sessions/sessionUtils';
 import { makeToolCall, pressTestInstanceAsync } from '@/dev/testkit';
@@ -126,6 +127,33 @@ describe('PermissionPromptCard (preview)', () => {
         expect(diffRows(screen).map(row => [row.kind, row.renderCodeText])).toEqual([
             ['remove', '    run()'], ['add', '        run()'],
         ]);
+    });
+
+    it.each([2, 5200])('shows the changed lines from a native edit of a %i-line file', async (lineCount) => {
+        toolDetailSetting = 'summary';
+        const before = '0123456789abcdef01234567';
+        const after = '1123456789abcdef01234567';
+        const rest = '\n' + '0123456789abcdef01234568\n'.repeat(lineCount - 1);
+        const patch = createTwoFilesPatch('large.txt', 'large.txt', before + rest, after + rest);
+        const request: PendingPermissionRequest = { id: 'perm-native-edit', kind: 'permission', tool: 'Edit', createdAt: 1,
+            arguments: { file_path: 'large.txt', diff: patch } };
+        const screen = await renderWithSessionTranscriptSource(<PermissionPromptCard request={request}
+            location={null} sessionId="session-1" metadata={null} canApprovePermissions />);
+
+        expect(diffRows(screen).filter(row => row.renderCodeText !== '').slice(0, 2).map(row => [row.kind, row.renderCodeText])).toEqual([
+            ['remove', before], ['add', after],
+        ]);
+    });
+
+    it('shows the empty diff message for an edit that only carries a patch prelude', async () => {
+        toolDetailSetting = 'summary';
+        const request: PendingPermissionRequest = { id: 'perm-empty-edit', kind: 'permission', tool: 'Edit', createdAt: 1,
+            arguments: { file_path: 'large.txt', diff: createTwoFilesPatch('large.txt', 'large.txt', 'same\n', 'same\n') } };
+        const screen = await renderWithSessionTranscriptSource(<PermissionPromptCard request={request}
+            location={null} sessionId="session-1" metadata={null} canApprovePermissions />);
+
+        expect(screen.getTextContent()).toContain('files.noChanges');
+        expect(screen.getTextContent()).not.toContain('Index: large.txt');
     });
 
     it('marks an agent\'s pending ask as needing this person only when they can answer it', async () => {
