@@ -868,6 +868,102 @@ afterEach(async () => {
     vi.mocked(Modal.show).mockClear();
 });
 
+it('opens the selected Home’s Task when another Home has the same Task ID', async () => {
+    const { UniversalSearchController } = await import('@/components/appShell/search/UniversalSearchController');
+    const { SelectionList } = await import('@/components/ui/selectionList');
+    const { parsePluginAppPageRoutePath } = await import('@/components/plugins/pages/pluginPageRoute');
+    const { setActiveServerAndSwitch } = await import('@/sync/domains/server/activeServerSwitch');
+    const { router } = await import('expo-router');
+    const { PluginAvailabilityActionHttpPathsV1: paths } = await import('@happier-dev/protocol/plugins/availability');
+    const features = createRootLayoutFeaturesResponse({ features: { plugins: { enabled: true,
+        ui: { enabled: true, reactNativeBundles: { enabled: true } } } } });
+    await account.restore({ accountId: 'account-a', currentAccount: true, features });
+    const homeA = account.serverId;
+    const homeB = await account.addHome({ name: 'Search Home B', serverUrl: 'https://search-home-b.test',
+        accountId: 'account-b', currentAccount: true, features });
+    await setActiveServerAndSwitch({ serverId: homeA, scope: 'device' });
+    const { getServerFeaturesSnapshot } = await import('@/sync/api/capabilities/serverFeaturesClient');
+    await Promise.all([homeA, homeB].map(serverId => getServerFeaturesSnapshot({ serverId, force: true })));
+
+    const declaration = BUNDLED_PLUGIN_UI_APP_DECLARATIONS[0]!;
+    await bridgePackagedHostModules(packaged.nativeTaskSurfaceHostModules);
+    const fullDeclaration = await declaration.loadDeclaration?.() ?? declaration;
+    const collectionContracts = fullDeclaration.normalizedManifest!.contributes.accountCollections.map(contribution =>
+        normalizePluginAccountCollectionContractV1({ pluginId: declaration.pluginId, contribution }));
+    const taskId = 'collision-task';
+    for (const [serverId, accountId, letter] of [[homeA, 'account-a', 'A'], [homeB, 'account-b', 'B']] as const) {
+        const response = PluginAccountAvailabilityIntentReadResponseV1Schema.parse({
+            availabilityCursor: 1, hostingCapability: { enabled: false }, release: null, packageAssets: [], uiArtifacts: [],
+            intent: { pluginId: declaration.pluginId, desiredVersion: null, enabled: true,
+                offlineUiHosting: 'disabled', writableCollections: declaration.collectionContracts, revision: 'search-task' },
+        });
+        account.home.answer(serverId, `POST ${paths['account.plugins.availability.intent.read']}`, { body: response });
+        account.home.answer(serverId, `POST ${paths['account.plugins.availability.intents.list']}`, {
+            body: { availabilityCursor: 1, pluginIds: [declaration.pluginId], failedPluginIds: [],
+                intentReads: [{ pluginId: declaration.pluginId, response }] },
+        });
+        account.home.answer(serverId, 'POST /v1/plugins/data/contract', { select: value => {
+            const { ref } = PluginCollectionContractReadRequestV1Schema.parse(value);
+            const contract = collectionContracts.find(contract =>
+                contract.pluginId === ref.pluginId && contract.collectionId === ref.collectionId);
+            if (!contract) throw new Error('Unexpected Triage Collection');
+            return { body: { access: 'writable', contract } };
+        } });
+        account.home.answer(serverId, 'POST /v1/plugins/data/query', { body: { rows: [], changeCursor: 1 } });
+        account.home.answer(serverId, 'GET /v1/kv', { body: { items: [] } });
+        account.home.answer(serverId, '/v1/account/entity-rows/connected-accounts/purposes', { body: { status: 'absent' } });
+        const task = TaskResourceV1Schema.parse({ ownerAccountId: accountId, taskId, version: 1,
+            access: 'owner', encryptionMode: 'plain', encryptedDataKey: null, content: { t: 'plain', v: {
+                id: taskId, title: `Collision task on Home ${letter}`, notes: `Exact detail from Home ${letter}`,
+                done: false, createdAt: 1, updatedAt: 1,
+            } } });
+        account.home.answer(serverId, 'GET /v1/tasks', { body: { tasks: [task] } });
+        account.home.answer(serverId, `GET /v1/tasks/${accountId}/${taskId}`, { body: task });
+    }
+    const push = vi.mocked(router.push);
+    push.mockClear();
+    function SearchScene() {
+        const [open, setOpen] = React.useState(true);
+        return open ? <UniversalSearchController commands={[]} initialQuery="Collision task" presentation="modal"
+            initialScope={{ serverId: homeB, accountId: 'account-b', machineId: null, sessionId: null, rootPath: null }}
+            onRequestClose={() => setOpen(false)} /> : null;
+    }
+    const screen = await renderMountedCurrentUiContext(<SearchScene />, { withAppShellActions: true, withAccountLifecycle: true });
+    try {
+        expect(captureActiveServerAccountScopeLifetime()?.scope.accountId).toBe('account-a');
+        const readList = () => screen.tree.root.findByType(SelectionList).props as import('@/components/ui/selectionList').SelectionListProps;
+        const readTaskSection = () => readList().rootStep.sections?.find(section => section.id === 'plugin-search:happier.triage:entry-search');
+        await waitForHomeGovernance(() => {
+            expect(readTaskSection(), 'The selected signed-in Home has a Task provider without a Machine').toBeDefined();
+        });
+        const section = readTaskSection();
+        if (!section || !('resolve' in section)) throw new Error('Expected the dynamic Task search section');
+        const requestsBeforeSearch = account.home.requestsFor('/v1/tasks').length;
+        const result = await section.resolve('Collision task', new AbortController().signal);
+        const searchedHomes = new Set(account.home.requestsFor('/v1/tasks').slice(requestsBeforeSearch).map(request => request.serverId));
+        expect(searchedHomes).toEqual(new Set([homeB]));
+        expect(result.options.map(option => option.label)).toEqual(['Collision task on Home B']);
+        const hit = result.options[0]!;
+        await act(async () => {
+            hit.onSelect?.();
+            readList().onSelect?.(hit.id, hit);
+        });
+        await waitForHomeGovernance(() => {
+            expect(push).toHaveBeenCalled();
+        });
+        expect(captureActiveServerAccountScopeLifetime()?.scope.accountId).toBe('account-b');
+        const href = push.mock.lastCall?.[0];
+        const page = typeof href === 'string' ? parsePluginAppPageRoutePath(href) : null;
+        if (!page) throw new Error('The hit must open the real Task page');
+        const { PluginSurfaceFocusEligibilityProvider } = await import('@/components/ui/presentation/PluginSurfaceFocusEligibility');
+        await screen.update(<PluginSurfaceFocusEligibilityProvider active presentationActive currentUiContextActive>
+            <PluginAppPageScreen pluginId={page.pluginId} localId={page.localId} subPath={page.subPath} />
+        </PluginSurfaceFocusEligibilityProvider>);
+        await waitForHomeGovernance(() => expect(screen.getTextContent()).toContain('Exact detail from Home B'));
+        expect(screen.getTextContent()).not.toContain('Exact detail from Home A');
+    } finally { await screen.unmount(); }
+});
+
 const TRIAGE_ACCOUNT_DISPATCH_SCENARIOS = ['client mounted E2EE', 'Account GitHub detail plain', 'Account GitHub detail E2EE', 'Account GitHub Session plain', 'Account GitHub Session E2EE', 'mixed sources', 'personal CRUD', 'personal detail', 'personal search', 'Home search', 'unavailable optional Machine', 'available Machine sources', 'available Machine linked Resource'] as const;
 
 async function prepareTriageAccountDispatchScenario(scenario: typeof TRIAGE_ACCOUNT_DISPATCH_SCENARIOS[number] | 'personal send picker' | 'personal host controls' | 'Home widget inputs') {

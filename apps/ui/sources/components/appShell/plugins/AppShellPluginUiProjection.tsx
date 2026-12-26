@@ -609,11 +609,12 @@ export function AppShellPluginUiProjectionProvider(props: Readonly<{
         onlineMachineIds, projectionPublication, selectableMachineIds, serverProfilesGeneration]);
     React.useEffect(() => () => projectionPublication.dispose(), [projectionPublication]);
     const {
-        accountUiProjection, accountCensusPending, projectionTargets,
+        accountUiProjection, projectionTargets,
         projectionUnion, pluginUiProjection, mountedActionProjections, candidateFactsByPluginId,
         connectedAccountResolution, destinationSurfacePlacements, settingsPages,
         registrySourcesPending, registrySourcesPendingTargets, pluginBrowserProjection, voiceCurrentness,
     } = derived;
+    const accountCensusPending = declarationReady ? derived.accountCensusPending : accountLifetime !== null;
     const publishPluginExecutionOrigin = React.useCallback((
         pluginId: string, reportLifetime: ActiveServerAccountScopeLifetime | null,
         origin: PluginMachineExecutionOriginV1 | null, selectableOrigins: readonly PluginMachineExecutionOriginV1[],

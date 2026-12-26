@@ -105,6 +105,7 @@ export type BuildPluginSearchProviderSectionsInput = Readonly<{
     isOccurrenceCurrent?: ((pluginId: string, occurrenceId: string) => boolean) | null;
     /** Controller-local presentation revision derived from Account retirement. */
     accountLifetimeRevision?: number;
+    readAddressedAccountProjection?: () => PluginUiProjectionModel | null;
     /** The same Account projection from which the palette presents Open database. */
     catalogueProjection?: Readonly<{
         projection: PluginUiProjectionModel | null;
@@ -342,9 +343,10 @@ export function buildPluginSearchProviderSections(
                 )
             ) return [];
             const readAccountQuery = () => input.accountLifetime?.isCurrent()
-                ? createPluginUiProjectedActionResolver(readCurrentAppShellPluginUiProjection({
-                    scope: input.accountLifetime.scope, declarationsOnly: true,
-                })?.actionsById)(provider.action) : null;
+                ? createPluginUiProjectedActionResolver((input.readAddressedAccountProjection
+                    ? input.readAddressedAccountProjection()
+                    : readCurrentAppShellPluginUiProjection({ scope: input.accountLifetime.scope, declarationsOnly: true }))?.actionsById)(provider.action)
+                : null;
             const queryAction = declaredQueryAction.execution.target === 'account'
                 ? resolvePluginUiExecutionDeclaration(declaredQueryAction, { current: readAccountQuery() })
                 : declaredQueryAction;
@@ -358,9 +360,11 @@ export function buildPluginSearchProviderSections(
             // Resolve Account custody before consulting the same executable
             // registration owner used by client controls. Cold declarations
             // must not turn a pending activation into a failed search.
-            if (queryAction.execution.target !== 'daemon' && resolvePluginUiClientActionRegistration({
-                action: queryAction, platform: resolvePluginUiClientExecutablePlatform(),
-            }) === null) return [];
+            const addressedAccountAction = queryAction.execution.target === 'account' && input.readAddressedAccountProjection;
+            if (queryAction.execution.target !== 'daemon' && !addressedAccountAction
+                && resolvePluginUiClientActionRegistration({
+                    action: queryAction, platform: resolvePluginUiClientExecutablePlatform(),
+                }) === null) return [];
             const scopeIsCurrent = input.accountLifetime || input.isOccurrenceCurrent
                 ? () => (input.accountLifetime?.isCurrent() ?? true)
                     && (input.isOccurrenceCurrent?.(provider.pluginId, provider.occurrenceId) ?? true)

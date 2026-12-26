@@ -16,7 +16,7 @@ import { useRouter } from 'expo-router';
 import { isMemoryDocumentSearchHitV1, isMemoryExternalTranscriptSearchHitV1, isMemorySessionSearchHitV1, type MemorySearchCorpusV1, type MemorySearchHitV1 } from '@happier-dev/protocol/memory/memorySearch';
 import { normalizeMemorySearchSessionId } from '@/sync/domains/memory/applyMemorySearchSessionEligibility';
 
-import { useAppShellPluginUiProjection } from '@/components/appShell/plugins/AppShellPluginUiProjection';
+import { useAppShellPluginUiProjection, useAppShellPluginUiProjectionSubscription } from '@/components/appShell/plugins/AppShellPluginUiProjection';
 import { usePluginUiClientExecutableRegistrationRevision } from '@/components/plugins/reactNative/clientExecutableContributions';
 import { useOptionalCurrentUiContextReader } from '@/components/appShell/currentUiContext/CurrentUiContextProvider';
 import { PLUGIN_SEARCH_SECTIONS, useScopedPluginUiProjection } from '@/components/plugins/projection/useScopedPluginUiProjection';
@@ -26,6 +26,12 @@ import { readCommandPaletteOptionCommand, type CommandPaletteOptionActions } fro
 import { Modal } from '@/modal';
 import { alertActionExecutionFailure } from '@/sync/ops/actions/alertActionExecutionFailure';
 import { useNavigateToSession } from '@/hooks/session/useNavigateToSession';
+import { useAuth } from '@/auth/context/AuthContext';
+import { setActiveServerAndSwitch } from '@/sync/domains/server/activeServerSwitch';
+import { resolveRoutineServerSelectionScope } from '@/sync/domains/server/selection/serverSelectionScope';
+import { isDesktopHost } from '@/utils/platform/desktopHost';
+import { createPluginConnectionSettlement } from '@/components/plugins/surfaces/connectionSettlement';
+import type { PluginSurfaceOpenHandler } from '@/components/plugins/surfaces/openPluginSurface';
 import { useSessionRecordingVisibility } from '@/hooks/session/useSessionListRecordingPrivacy';
 import { readSessionRecordingVisibility } from '@/sync/store/sessionRecordingVisibility';
 import { demandSessionListContent } from '@/sync/domains/session/useSessionContentDemand';
@@ -170,6 +176,8 @@ import { isProjectAccountRowsCensusComplete } from '@/sync/store/domains/project
 import { useServerProfilesGeneration } from '@/hooks/server/useServerProfilesGeneration';
 import {
     areServerProfileIdentifiersEquivalent,
+    getActiveServerSnapshot,
+    subscribeActiveServer,
     listServerProfiles,
     resolveServerProfileScopeId,
     resolveServerProfileScopeIdForIdentifier,
@@ -451,15 +459,22 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         pluginUiProjection: value.pluginUiProjection,
         interactionEnabled: value.interactionEnabled,
     }));
-    const scopedPluginProjectionEnabled = hasRemoteSearchQuery && canonicalScopeServerId !== null && scope.machineId !== null;
+    const addressedPluginHome = canonicalScopeServerId !== null && scope.machineId === null
+        && !areServerProfileIdentifiersEquivalent(canonicalScopeServerId, getActiveServerSnapshot().serverId);
+    const addressedPluginLifetime = addressedPluginHome && selectedCredentialIsCurrent && selectedCredentialBinding
+        ? readServerAccountScopeOwnerLifetime(selectedCredentialBinding) : null;
+    const scopedPluginProjectionEnabled = hasRemoteSearchQuery && canonicalScopeServerId !== null
+        && (scope.machineId !== null || addressedPluginLifetime !== null);
     const scopedPluginProjection = useScopedPluginUiProjection({
         serverId: canonicalScopeServerId,
         machineId: scope.machineId,
         enabled: scopedPluginProjectionEnabled,
         sections: PLUGIN_SEARCH_SECTIONS,
+        accountLifetime: addressedPluginHome ? addressedPluginLifetime : undefined,
+        addressedCensus: addressedPluginHome,
     });
     const appShellProjectionMatchesScope = Boolean(
-        canonicalScopeServerId
+        !addressedPluginHome && canonicalScopeServerId
         && (appShellPluginProjection.serverId == null
             || areServerProfileIdentifiersEquivalent(
                 appShellPluginProjection.serverId,
@@ -471,6 +486,45 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         : scopedPluginProjection;
     const currentUiContextReader = useOptionalCurrentUiContextReader();
     const pluginNavigationBinding = usePluginSurfaceDestinationNavigationBinding();
+    const appShellPluginPublication = useAppShellPluginUiProjectionSubscription();
+    const { refreshFromActiveServer } = useAuth();
+    const openPluginSurface = React.useMemo<PluginSurfaceOpenHandler | undefined>(() => {
+        const open = pluginNavigationBinding?.openSurface;
+        if (!open || !addressedPluginLifetime) return open;
+        return async request => {
+            const switched = await setActiveServerAndSwitch({
+                serverId: addressedPluginLifetime.scope.serverId,
+                scope: resolveRoutineServerSelectionScope(Platform.OS, isDesktopHost()),
+                refreshAuth: refreshFromActiveServer,
+            });
+            const { scope } = addressedPluginLifetime;
+            const isCurrent = () => addressedPluginLifetime.isCurrent()
+                && areServerProfileIdentifiersEquivalent(scope.serverId, getActiveServerSnapshot().serverId);
+            const unavailable = { ok: false, code: 'unavailable', reason: 'plugin_surface_open_origin_unavailable' } as const;
+            if (switched === 'blocked' || !isCurrent()) return unavailable;
+            // The Home switch admits the Account before the App Shell commits its destinations.
+            const settlement = createPluginConnectionSettlement();
+            const unsubscribe = appShellPluginPublication.subscribe(settlement.notify);
+            const unsubscribeHome = subscribeActiveServer(settlement.notify);
+            const retirement = addressedPluginLifetime.onRetire(settlement.notify);
+            try {
+                await getSyncSingleton().ensurePluginAccountAvailability();
+                await settlement.wait({
+                    isCurrent,
+                    isPending: () => {
+                        const current = appShellPluginPublication.getSnapshot();
+                        return !areServerAccountScopesEqual(current.accountLifetime?.scope, scope)
+                            || current.accountCensusPending === true;
+                    },
+                });
+                return isCurrent() ? await open(request, scope) : unavailable;
+            } finally {
+                retirement.dispose();
+                unsubscribeHome();
+                unsubscribe();
+            }
+        };
+    }, [addressedPluginLifetime, appShellPluginPublication, pluginNavigationBinding, refreshFromActiveServer]);
 
     const machines = useActiveMachineFacts();
     const pluginHomeMachines = React.useMemo(() => !scope.machineId && canonicalScopeServerId && hasRemoteSearchQuery
@@ -1091,9 +1145,11 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         };
     }, [activeSession?.id, selectedCredentialBinding, workspaceRef?.id, workspaceResolverKey, workspaceScope, workspaceScopeReachable, workspaceSearchAvailable, workspaceUnavailableHint, machineLabel]);
 
-    const accountLifetime = pluginAccount.lifetime;
+    const accountLifetime = addressedPluginHome ? addressedPluginLifetime : pluginAccount.lifetime;
+    const pluginLifetimeRevision = addressedPluginHome ? homeCredentialRevision : pluginAccount.revision;
     const currentPluginProjectionRef = React.useRef(pluginProjection.pluginUiProjection);
     currentPluginProjectionRef.current = pluginProjection.pluginUiProjection;
+    const readCurrentAddressedPluginProjection = React.useCallback(() => currentPluginProjectionRef.current, []);
     const pluginScopeIsCurrent = React.useCallback((pluginId: string, occurrenceId: string) => {
         const current = currentPluginProjectionRef.current;
         return accountLifetime !== null
@@ -1124,14 +1180,15 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
             interactionEnabled: pluginProjection.interactionEnabled,
         },
         accountLifetime,
-        accountLifetimeRevision: pluginAccount.revision,
+        accountLifetimeRevision: pluginLifetimeRevision,
+        readAddressedAccountProjection: addressedPluginHome ? readCurrentAddressedPluginProjection : undefined,
         isOccurrenceCurrent: pluginScopeIsCurrent,
         readCurrentUiContext: currentUiContextReader?.readCurrentUiContext,
-        openSurface: pluginNavigationBinding?.openSurface,
+        openSurface: openPluginSurface,
         onCommitActivation: (run, machineClientPluginId) => {
             committedPluginActivationRef.current = { run, machineClientPluginId };
         },
-    }), [accountLifetime, appShellPluginProjection.interactionEnabled, catalogueProjection, clientRegistrationRevision, currentUiContextReader, homeNames, localizePluginText, pluginAccount.revision, pluginNavigationBinding?.openSurface, pluginProjection, pluginScopeIsCurrent, pluginSearchHomeMachines, readCurrentCatalogueProjection, scope.machineId, scope.serverId]);
+    }), [accountLifetime, addressedPluginHome, appShellPluginProjection.interactionEnabled, catalogueProjection, clientRegistrationRevision, currentUiContextReader, homeNames, localizePluginText, openPluginSurface, pluginLifetimeRevision, pluginProjection, pluginScopeIsCurrent, pluginSearchHomeMachines, readCurrentAddressedPluginProjection, readCurrentCatalogueProjection, scope.machineId, scope.serverId]);
 
     const accountIdByServerId = React.useMemo(() => new Map(
         [...credentialBindings].map(([serverId, binding]) => [serverId, binding.accountId]),

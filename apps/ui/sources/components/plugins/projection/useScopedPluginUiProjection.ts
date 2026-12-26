@@ -34,6 +34,7 @@ export function useScopedPluginUiProjection(params: Readonly<{
     sections?: readonly string[];
     accountLifetime?: ServerAccountScopeLifetime | null;
     accountPluginIds?: readonly string[];
+    addressedCensus?: boolean;
 }>): PluginUiProjectionCurrentness {
     const machine = usePluginUiProjectionCurrentness(params);
     const enabled = params.enabled !== false;
@@ -48,7 +49,8 @@ export function useScopedPluginUiProjection(params: Readonly<{
         scopeKind: 'spawn', serverId: accountLifetime?.scope.serverId ?? serverId,
     });
     const availability = usePluginAccountUiProjectionInputs(accountLifetime?.scope ?? null, {
-        enabled: enabled && (params.accountPluginIds === undefined || hostBundledUiEnabled), pluginIds: params.accountPluginIds,
+        enabled: enabled && (params.accountPluginIds === undefined || hostBundledUiEnabled),
+        pluginIds: params.accountPluginIds, addressedCensus: params.addressedCensus,
     });
     // Purpose admission consumes the selected Machine's complete declaration and currentness.
     // The app-wide Account/UI union omits Machine catalogs and has independent readiness.
