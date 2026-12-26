@@ -1460,19 +1460,13 @@ describe('bindClaudeAgentSdkFallbackSession', () => {
 
   it('surfaces Claude SDK warnings and lost transcript writes in the native Session', async () => {
     const exec = createSdkExecFixture();
-    const ctx = createPluginContextFixture(createTerminalHostFixture().service, createEventsFixture().service, { exec: exec.service });
+    const publishSessionEvent = vi.fn(async () => ({ status: 'custodied' as const }));
+    const ctx = createPluginContextFixture(createTerminalHostFixture().service, createEventsFixture().service, {
+      exec: exec.service, publishSessionEvent,
+    });
     const operations = createClaudeAgentSdkProviderOperations({
       ctx, directory: '/tmp/claude-project', launchEnv: {}, happierSessionId: 'sdk-warnings',
     });
-    const context = { session: { services: {
-      activeInput: { bind: () => ({ dispose() {} }) },
-      models: { bind: () => ({ dispose() {} }) },
-    } } } as unknown as AgentSessionRuntimeContext;
-    const session = createClaudeNativeSessionRuntimeFromOperations(operations, {
-      kind: 'create', sessionId: 'sdk-warnings', cwd: '/tmp/claude-project',
-    }, context);
-    const events: AgentSessionRuntimeEvent[] = [];
-    const subscription = session.watch((event) => events.push(event));
     try {
       await operations.sendProviderTurnPrompt('continue');
       await vi.waitFor(() => expect(exec.spawnClient).toHaveBeenCalledOnce());
@@ -1484,14 +1478,12 @@ describe('bindClaudeAgentSdkFallbackSession', () => {
       await exec.emit({ type: 'system', subtype: 'session_writes_lost', error_code: 'EDQUOT',
         uuid: 'write-loss', session_id: 'native-warnings', lost: ['transcript'],
         transcript_session_ids: ['native-warnings'] });
-      await vi.waitFor(() => expect(events.filter((event) => event.kind === 'transcript-message-committed'))
-        .toEqual([
-          expect.objectContaining({ text: 'A project hook could not load' }),
-          expect.objectContaining({ text: 'Claude could not save this conversation because the disk quota was exceeded.' }),
-        ]));
+      await vi.waitFor(() => expect(publishSessionEvent.mock.calls).toEqual([
+        [{ type: 'message', message: 'A project hook could not load' }],
+        [{ type: 'message', message: 'Claude could not save this conversation because the disk quota was exceeded.' }],
+      ]));
     } finally {
-      subscription.dispose();
-      await session.dispose();
+      await operations.disposeProviderSession();
     }
   });
 

@@ -2591,7 +2591,8 @@ export function createClaudeAgentSdkTurnOperations(
                     ? { ...providerRetryAuthFailure, preview: providerRetryAuthFailure.sanitizedPreview ?? null }
                     : readProviderFailureEvidence(message, rejectedAllowance, usesConfiguredProvider);
                 observeSessionWorkStateMessage(message);
-                if (isSdkSystemMessage(message) && !isReplayClaudeAgentSdkMessage(message)) {
+                if (isSdkSystemMessage(message) && !isReplayClaudeAgentSdkMessage(message)
+                    && 'transcripts' in params.ctx.agentRuntime) {
                     let warning: string | null = null;
                     if (message.subtype === 'informational' && message.level === 'warning') {
                         warning = sanitizeProviderErrorPreview(message.content);
@@ -2600,14 +2601,10 @@ export function createClaudeAgentSdkTurnOperations(
                         if (message.error_code === 'EDQUOT') warning = 'Claude could not save this conversation because the disk quota was exceeded.';
                         if (message.error_code === 'ENOSPC') warning = 'Claude could not save this conversation because the disk is full.';
                     }
-                    const turnId = readForegroundTurnId();
-                    if (warning) publishRuntimeEvent(ClaudeProviderEventSchema.parse({
-                        kind: 'transcript-agent-message-committed', sessionId: readRuntimeEventSessionId(),
-                        emittedAtMs: Date.now(), agentId: 'claude',
-                        localId: `claude-sdk-notice-${readString(message.uuid) ?? randomUUID()}`,
-                        ...(turnId ? { turnId } : {}),
-                        body: { type: 'message', message: warning }, meta: { source: 'claude-agent-sdk' },
-                    }));
+                    if (warning) {
+                        await params.ctx.agentRuntime.transcripts.publishSessionEvent({ type: 'message', message: warning })
+                            .catch(() => params.ctx.logger.warn('Claude SDK Session notice publication failed', { subtype: message.subtype }));
+                    }
                 }
                 if (isSdkSystemMessage(message) && message.subtype === 'compact_boundary'
                     && !isReplayClaudeAgentSdkMessage(message)) {

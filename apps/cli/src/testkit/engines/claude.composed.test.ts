@@ -9,6 +9,48 @@ import { describeEngine } from './engineContract';
 
 describeEngine('Claude', withClaudeEngine, recording);
 
+const programNotice = 'A project hook could not load';
+const programNoticeFrame = {
+  type: 'system', subtype: 'informational', level: 'warning',
+  session_id: '$conversation', uuid: '$id', content: programNotice,
+} as const;
+
+it('shows a program warning as a Session notice', () => withClaudeEngine(async engine => {
+  const conversation = await openSession(engine, 'First message');
+  try {
+    await vi.waitFor(() => expect(engine.vendor.prompts).toHaveLength(1));
+    await engine.vendor.say('The model reply');
+    await engine.vendor.replay!([programNoticeFrame]);
+    await engine.vendor.finishTurn();
+    expect(await conversation.outcome()).toMatchObject({ status: 'completed' });
+    expect(conversation.readTranscriptSources().rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: 'event', content: { type: 'message', message: programNotice } }),
+    ]));
+  } finally { await conversation.dispose(); }
+}));
+
+describe.each([
+  { name: 'kept Run', bounded: false },
+  { name: 'bounded Run', bounded: true },
+])('$name program notices', ({ bounded }) => {
+  it.each([
+    { label: 'a reply followed by a warning', answer: 'The model reply' },
+    { label: 'a warning on its own', answer: '' },
+  ])('settles $label using only model output', ({ answer }) => withClaudeEngine(async engine => {
+    const conversation = await startRun(engine, 'First message', { bounded });
+    try {
+      await vi.waitFor(() => expect(engine.vendor.prompts).toHaveLength(1));
+      if (answer) await engine.vendor.say(answer);
+      await engine.vendor.replay!([programNoticeFrame]);
+      await engine.vendor.finishTurn();
+      await conversation.outcome();
+      expect(conversation.readRun()?.inputTurns?.last).toMatchObject({
+        state: 'completed', result: { kind: 'text', value: answer },
+      });
+    } finally { await conversation.dispose(); }
+  }));
+});
+
 it('shows the provider capacity preview for a Claude 529', () => withClaudeEngine(async engine => {
   const conversation = await openSession(engine, 'First message');
   try {
