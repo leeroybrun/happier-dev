@@ -38,7 +38,7 @@ import type { buildSessionCreationCorrespondence } from '@/session/shared/sessio
 import { projectDiscussionModelParticipantLaunchV1 } from '@happier-dev/protocol/discussions/modelParticipantLaunch';
 import { readSessionCreationTargetPreparationResultV1, projectSessionCreationTargetPreparationRpcFailureV1, SessionCreationDirectoryApprovalV1Schema, needsSessionCreationDirectoryApprovalPreflightV1, projectSessionCreationDirectoryApprovalV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationTargetPreparationV1';
 import { SessionAuthoringTerminalV1Schema } from '@happier-dev/protocol/sessions/authoring/creationFieldsV1';
-import { projectSessionAuthoringTerminalForSpawn } from '@/terminal/runtime/terminalConfig';
+import { projectSessionAuthoringTerminalForSpawn, projectSessionAuthoringWindowsForSpawn } from '@/terminal/runtime/terminalConfig';
 import { normalizeSpawnSessionErrorDetail, SessionCreationTerminalSpawnErrorDetailSchema, SPAWN_SESSION_ERROR_DETAIL_KINDS, isSessionCreationCorrespondenceConflictSpawnErrorDetail, isSessionCreationOrganizationInvalidSpawnErrorDetail } from '@happier-dev/protocol/spawnSession';
 import { supportsMachineOperationProtocolCapabilityV1, supportsMachineSessionSpawnProtocolVersionV1 } from '@happier-dev/protocol/machines/operationProtocolCapabilitiesV1';
 import { HAPPIER_STRUCTURED_INPUT_METADATA_KEY_V1 } from '@happier-dev/protocol/runtime/input/structuredInputV1';
@@ -1268,7 +1268,6 @@ function hasSessionCreationCorrespondenceConflictDetail(error: unknown): boolean
         return { type: 'error', code: 'invalid_input', retryable: false };
       }
       const spawnTerminal = projectSessionAuthoringTerminalForSpawn(normalizedTerminal?.data);
-      const windowsTerminal = normalizedTerminal?.data.windows;
       const normalizedConfigurationOverrides = configurationSnapshot
         ? buildAcpConfigOptionOverridesV1({
             updatedAt: Math.max(
@@ -1738,15 +1737,7 @@ function hasSessionCreationCorrespondenceConflictDetail(error: unknown): boolean
           ...(capabilitySelection ? { capabilitySelection } : {}),
           ...(transcriptStorage ? { transcriptStorage } : {}),
           ...(spawnTerminal ? { terminal: spawnTerminal } : {}),
-          ...(windowsTerminal?.launchMode
-            ? { windowsRemoteSessionLaunchMode: windowsTerminal.launchMode }
-            : {}),
-          ...(windowsTerminal?.console
-            ? { windowsRemoteSessionConsole: windowsTerminal.console }
-            : {}),
-          ...(windowsTerminal?.windowName
-            ? { windowsTerminalWindowName: windowsTerminal.windowName }
-            : {}),
+          ...projectSessionAuthoringWindowsForSpawn(normalizedTerminal?.data),
           ...(retainedProviderId !== undefined ? { resume: retainedProviderId } : {}),
           ...(title ? { initialTitle: title } : {}),
           ...(selectedApprovalProfileId !== undefined ? { approvalProfileId: selectedApprovalProfileId,

@@ -581,21 +581,6 @@ export function createProductionFreshWorkflowSessionConversation(deps: Readonly<
       ...(selection.capabilitySelection ? { capabilitySelection: selection.capabilitySelection } : {}),
       ...(selection.transcriptStorage ? { transcriptStorage: selection.transcriptStorage } : {}),
       ...(terminal && Object.keys(terminal).length > 0 ? { terminal } : {}),
-      ...(selection.windowsRemoteSessionLaunchMode
-        ? { windowsRemoteSessionLaunchMode: selection.windowsRemoteSessionLaunchMode }
-        : selection.terminal?.windows?.launchMode
-          ? { windowsRemoteSessionLaunchMode: selection.terminal.windows.launchMode }
-          : {}),
-      ...(selection.windowsRemoteSessionConsole
-        ? { windowsRemoteSessionConsole: selection.windowsRemoteSessionConsole }
-        : selection.terminal?.windows?.console
-          ? { windowsRemoteSessionConsole: selection.terminal.windows.console }
-          : {}),
-      ...(selection.windowsTerminalWindowName
-        ? { windowsTerminalWindowName: selection.windowsTerminalWindowName }
-        : selection.terminal?.windows?.windowName
-          ? { windowsTerminalWindowName: selection.terminal.windows.windowName }
-          : {}),
       ...(selection.runtimeDescriptorV1 ? { runtimeDescriptorV1: selection.runtimeDescriptorV1 } : {}),
       machineAdmissionTransport: deps.machineAdmissionTransport,
       ...(signal ? { signal } : {}),

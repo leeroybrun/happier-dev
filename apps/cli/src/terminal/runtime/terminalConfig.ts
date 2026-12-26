@@ -64,6 +64,23 @@ export function projectSessionAuthoringTerminalForSpawn(
   return { ...options, ...(mode ? { mode: mode === 'integrated' ? 'plain' : mode } : {}) };
 }
 
+type WindowsSpawnOptions = Pick<import('@/session/shared/spawnSessionContract').SpawnSessionOptions,
+  'windowsRemoteSessionLaunchMode' | 'windowsRemoteSessionConsole' | 'windowsTerminalWindowName'>;
+
+export function projectSessionAuthoringWindowsForSpawn(
+  terminal: SessionAuthoringTerminalV1 | null | undefined,
+): WindowsSpawnOptions {
+  const legacyConsole = terminal?.windows?.console;
+  const launchMode = terminal?.windows?.launchMode
+    ?? (terminal?.mode === 'windows_terminal' && !legacyConsole ? 'windows_terminal' : undefined);
+  const windowName = terminal?.windows?.windowName;
+  return {
+    ...(launchMode ? { windowsRemoteSessionLaunchMode: launchMode } : {}),
+    ...(legacyConsole ? { windowsRemoteSessionConsole: legacyConsole } : {}),
+    ...(windowName ? { windowsTerminalWindowName: windowName } : {}),
+  };
+}
+
 export type ResolvedTerminalRequest =
   | { requested: 'plain' }
   | { requested: 'zellij' }

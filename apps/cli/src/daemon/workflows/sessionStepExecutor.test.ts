@@ -80,6 +80,7 @@ import { sealAutomationTriggerDefinitionStoredEnvelopeV1 } from '@happier-dev/pr
 import * as cliActionExecutorHarness from '@/session/actions/createCliActionExecutorHarness';
 import { prepareSessionCreationTarget } from '@/session/creation/prepareSessionCreationTarget';
 import { resolveTerminalRequestFromSpawnOptions } from '@/terminal/runtime/terminalConfig';
+import { resolveWindowsRemoteSessionLaunchMode } from '@/daemon/platform/windows/windowsSessionConsoleMode';
 import { SessionSpawnNewInputV2Schema, projectSessionSpawnNewActionInputV2 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2';
 import { SessionProjectFilesV1Schema, type SessionProjectFilesV1 } from '@happier-dev/protocol/sessions/creation/sessionPlacementSelectionV1';
 import { OpenProjectInputV1Schema } from '@happier-dev/protocol/projects/openProjectV1';
@@ -4460,11 +4461,15 @@ describe('workflow Session step executor', () => {
   });
 
   it.each([
-    [undefined, true],
-    [undefined, false],
-    [undefined, undefined],
-    ['integrated', true],
-  ] as const)('preserves ordinary launch preparation and frozen Workflow selections (terminal=%s, memory=%s)', async (terminalMode, memoryEnabled) => {
+    [undefined, true, undefined],
+    [undefined, false, undefined],
+    [undefined, undefined, undefined],
+    [{ mode: 'integrated' }, true, undefined],
+    [{ mode: 'windows_terminal' }, undefined, 'windows_terminal'],
+    [{ mode: 'windows_terminal', windows: { launchMode: 'console' } }, undefined, 'console'],
+    [{ mode: 'windows_terminal', windows: { console: 'visible' } }, undefined, 'console'],
+    [{ mode: 'plain' }, undefined, 'hidden'],
+  ] as const)('preserves ordinary launch preparation and frozen Workflow selections (terminal=%j, memory=%s)', async (terminal, memoryEnabled, expectedWindowsLaunchMode) => {
     const launches = installSessionCreationTransport();
     const credentials = { token: 'token', encryption: null };
     const launch = SessionSpawnNewInputV2Schema.parse({
@@ -4475,7 +4480,7 @@ describe('workflow Session step executor', () => {
       modelSelection: { v: 1, updatedAt: 7, ref: { agentTargetKey: 'agent:happier.agent.claude/claude',
         providerConnectionId: null, modelId: 'frozen-model' } },
       permissionMode: 'read-only', connectedServices: { v: 2, bindingsByServiceId: {} },
-      ...(terminalMode ? { terminal: { mode: terminalMode } } : {}),
+      ...(terminal ? { terminal } : {}),
       ...(memoryEnabled === undefined ? {} : { memoryEnabled }),
     });
     const { executor } = createCliActionExecutorHarness({ token: credentials.token, credentials, sessionId: '', mode: 'plain', ctx: null,
@@ -4515,7 +4520,14 @@ describe('workflow Session step executor', () => {
     expect(workflow).toMatchObject({ directory: ordinary!.directory,
       modelSelection: ordinary!.modelSelection, permissionMode: ordinary!.permissionMode });
     expect(workflow!.modelSelection?.ref.modelId).toBe('frozen-model');
-    if (terminalMode === 'integrated') {
+    if (expectedWindowsLaunchMode !== undefined) {
+      for (const [source, launched] of [['ordinary', ordinary!], ['Workflow', workflow!]] as const) {
+        expect.soft(resolveWindowsRemoteSessionLaunchMode({ platform: 'win32', env: {},
+          requested: launched.windowsRemoteSessionLaunchMode ?? launched.windowsRemoteSessionConsole,
+        }), source).toBe(expectedWindowsLaunchMode);
+      }
+    }
+    if (terminal?.mode === 'integrated' || terminal?.mode === 'plain') {
       for (const launched of launches) {
         expect(resolveTerminalRequestFromSpawnOptions({ happyHomeDir: '/happier', terminal: launched.terminal,
           environmentVariables: { TMUX_SESSION_NAME: 'profile-terminal' } })).toEqual({ requested: 'plain' });
