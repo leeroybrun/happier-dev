@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "Serwer deweloperski jest zatrzymany",
   "plugins.database.serviceStopped.bodyUnnamed": "Ta baza danych otworzy się tutaj ponownie, gdy tylko jej serwer deweloperski ruszy.",
   "plugins.database.savedSecretUnavailable.title": "Zapisany sekret dla tej bazy danych jest niedostępny",
+  "plugins.database.fileUnavailable.title": "Nie można otworzyć tego pliku SQLite",
+  "plugins.database.fileUnavailable.body": "Mógł zostać przeniesiony, przemianowany lub usunięty. Sprawdź ścieżkę lub otwórz inny plik.",
   "plugins.database.targetUnavailable.title": "Baza danych nie odpowiada",
   "plugins.database.savedSecretUnavailable.body": "Sprawdź połączenie w Zapisanych sekretach, a potem spróbuj ponownie.",
   "plugins.database.targetUnavailable.body": "Sprawdź, czy działa i jest osiągalna, a potem spróbuj ponownie.",

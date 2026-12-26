@@ -12,7 +12,7 @@ import { DATABASE_ONE_TIME_ADDRESS_FORGOTTEN } from './oneTimeConnection.js';
 import type { WorkbenchTargetDisplay } from './subPath.js';
 import { renderWorkbenchWriteSetup } from './writeSetup.js';
 
-type ReadRefusal = Readonly<{ code?: string; details?: unknown; message?: string }>;
+type ReadRefusal = Readonly<{ code?: string; details?: unknown }>;
 
 export function workbenchReadRefusal(error: unknown): ReadRefusal | undefined {
   return isPluginError(error) ? error : undefined;
@@ -70,9 +70,11 @@ export function useWorkbenchReadRecovery(
       const checkoutFile = !savedSecret && target.kind === 'worktree' && target.source.kind === 'sqlite_file' ? target : null;
       return <SurfaceState kind="unavailable" icon="database" size={size}
         title={savedSecret ? t('plugins.database.savedSecretUnavailable.title', 'The Saved Secret for this database is unavailable')
+          : checkoutFile ? t('plugins.database.fileUnavailable.title', 'This SQLite file can’t be opened')
           : t('plugins.database.targetUnavailable.title', 'The database isn’t answering')}
         description={savedSecret ? t('plugins.database.savedSecretUnavailable.body', 'Check the connection in Saved Secrets, then try again.')
-          : (checkoutFile && refusal?.message) || t('plugins.database.targetUnavailable.body', 'Check that it’s running and reachable, then try again.')}
+          : checkoutFile ? t('plugins.database.fileUnavailable.body', 'It may have been moved, renamed or deleted. Check the path or open another file.')
+          : t('plugins.database.targetUnavailable.body', 'Check that it’s running and reachable, then try again.')}
         body={checkoutFile ? <SQLiteFileConnection scope={checkoutFile} /> : undefined}
         note={railNamesIt ? undefined : display?.label}
         action={{ label: retryLabel ?? t('plugins.database.retry', 'Try again'), onPress: retry }} />;

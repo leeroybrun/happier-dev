@@ -283,6 +283,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "The dev server is stopped",
   "plugins.database.serviceStopped.bodyUnnamed": "This database opens here again as soon as its dev server runs.",
   "plugins.database.savedSecretUnavailable.title": "The Saved Secret for this database is unavailable",
+  "plugins.database.fileUnavailable.title": "This SQLite file can’t be opened",
+  "plugins.database.fileUnavailable.body": "It may have been moved, renamed or deleted. Check the path or open another file.",
   "plugins.database.targetUnavailable.title": "The database isn’t answering",
   "plugins.database.savedSecretUnavailable.body": "Check the connection in Saved Secrets, then try again.",
   "plugins.database.targetUnavailable.body": "Check that it’s running and reachable, then try again.",

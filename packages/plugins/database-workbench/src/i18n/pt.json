@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "O servidor de desenvolvimento está parado",
   "plugins.database.serviceStopped.bodyUnnamed": "Este banco de dados volta a abrir aqui assim que o servidor de desenvolvimento dele estiver em execução.",
   "plugins.database.savedSecretUnavailable.title": "O Segredo salvo deste banco de dados não está disponível",
+  "plugins.database.fileUnavailable.title": "Não foi possível abrir este arquivo SQLite",
+  "plugins.database.fileUnavailable.body": "Ele pode ter sido movido, renomeado ou excluído. Verifique o caminho ou abra outro arquivo.",
   "plugins.database.targetUnavailable.title": "O banco de dados não está respondendo",
   "plugins.database.savedSecretUnavailable.body": "Verifique a conexão em Segredos salvos e tente novamente.",
   "plugins.database.targetUnavailable.body": "Verifique se ele está em execução e acessível e tente novamente.",

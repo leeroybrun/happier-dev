@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "開發伺服器已停止",
   "plugins.database.serviceStopped.bodyUnnamed": "只要其開發伺服器再次執行，此資料庫就會在這裡重新開啟。",
   "plugins.database.savedSecretUnavailable.title": "此資料庫的已儲存密鑰無法使用",
+  "plugins.database.fileUnavailable.title": "無法開啟此 SQLite 檔案",
+  "plugins.database.fileUnavailable.body": "它可能已被移動、重新命名或刪除。請檢查路徑或開啟其他檔案。",
   "plugins.database.targetUnavailable.title": "資料庫沒有回應",
   "plugins.database.savedSecretUnavailable.body": "請在已儲存的密鑰中檢查連線，然後再試一次。",
   "plugins.database.targetUnavailable.body": "請確認它正在執行且可連線，然後再試一次。",

@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "Il server di sviluppo è fermo",
   "plugins.database.serviceStopped.bodyUnnamed": "Questo database si apre di nuovo qui non appena il suo server di sviluppo è in esecuzione.",
   "plugins.database.savedSecretUnavailable.title": "Il segreto salvato per questo database non è disponibile",
+  "plugins.database.fileUnavailable.title": "Impossibile aprire questo file SQLite",
+  "plugins.database.fileUnavailable.body": "Potrebbe essere stato spostato, rinominato o eliminato. Controlla il percorso o apri un altro file.",
   "plugins.database.targetUnavailable.title": "Il database non risponde",
   "plugins.database.savedSecretUnavailable.body": "Controlla la connessione nei segreti salvati, poi riprova.",
   "plugins.database.targetUnavailable.body": "Controlla che sia in esecuzione e raggiungibile, poi riprova.",

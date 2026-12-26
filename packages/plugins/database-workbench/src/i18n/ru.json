@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "Dev-сервер остановлен",
   "plugins.database.serviceStopped.bodyUnnamed": "Эта база данных снова откроется здесь, как только её dev-сервер запустится.",
   "plugins.database.savedSecretUnavailable.title": "Сохранённый секрет для этой базы данных недоступен",
+  "plugins.database.fileUnavailable.title": "Не удаётся открыть этот файл SQLite",
+  "plugins.database.fileUnavailable.body": "Возможно, его переместили, переименовали или удалили. Проверьте путь или откройте другой файл.",
   "plugins.database.targetUnavailable.title": "База данных не отвечает",
   "plugins.database.savedSecretUnavailable.body": "Проверьте подключение в Сохранённых секретах и повторите попытку.",
   "plugins.database.targetUnavailable.body": "Убедитесь, что она запущена и доступна, и повторите попытку.",

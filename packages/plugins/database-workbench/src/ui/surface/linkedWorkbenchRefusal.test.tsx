@@ -171,12 +171,12 @@ it('opens a database by itself when its Machine returns after the page was opene
   } finally { await page.dispose(); }
 });
 
-it('shows the checkout file refusal and lets the person pick a SQLite file again', async () => {
+it('names a missing checkout file itself and lets the person pick a SQLite file again', async () => {
   const missing = { kind: 'worktree', accountId: 'owner-account', installationId: 'install', projectKey: 'billing',
     workspace: { serverId: 'home', machineId: 'studio', workspaceId: 'billing-main', rootPath: '/code/billing' },
     source: { kind: 'sqlite_file', path: 'old.sqlite' } } as const;
-  const message = 'Happier couldn’t find or open that SQLite file in this checkout. Check the path or choose an existing file.';
-  const refuse = async () => { throw new PluginError({ code: 'database_target_unavailable', message }); };
+  // The refusal can arrive with its code only; the page still says what happened.
+  const refuse = async () => { throw new PluginError({ code: 'database_target_unavailable', message: 'Something went wrong' }); };
   const replacement = { ...missing, source: { ...missing.source, path: 'replacement.sqlite' } };
   const control = createPluginUiActionControlTestHost(async ({ input }) => {
     expect(input).toMatchObject({ operation: 'describe', target: replacement });
@@ -189,7 +189,9 @@ it('shows the checkout file refusal and lets the person pick a SQLite file again
     actionControl: control.handler, openSurface: opened }, encodeWorkbenchRootSubPath(missing));
   try {
     expect(await page.findByRole('button', { name: 'Try again' })).toBeTruthy();
-    expect(document.body.textContent).toContain(message);
+    expect(document.body.textContent).toContain('This SQLite file can’t be opened');
+    expect(document.body.textContent).toContain('It may have been moved, renamed or deleted.');
+    expect(document.body.textContent).not.toContain('Something went wrong');
     const field = document.querySelector<HTMLInputElement>('input[aria-label="SQLite file path"]')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'replacement.sqlite');

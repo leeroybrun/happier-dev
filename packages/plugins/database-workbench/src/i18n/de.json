@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "Der Dev-Server ist gestoppt",
   "plugins.database.serviceStopped.bodyUnnamed": "Diese Datenbank öffnet sich hier wieder, sobald ihr Dev-Server läuft.",
   "plugins.database.savedSecretUnavailable.title": "Das Gespeicherte Secret für diese Datenbank ist nicht verfügbar",
+  "plugins.database.fileUnavailable.title": "Diese SQLite-Datei lässt sich nicht öffnen",
+  "plugins.database.fileUnavailable.body": "Vielleicht wurde sie verschoben, umbenannt oder gelöscht. Prüfe den Pfad oder öffne eine andere Datei.",
   "plugins.database.targetUnavailable.title": "Die Datenbank antwortet nicht",
   "plugins.database.savedSecretUnavailable.body": "Prüfe die Verbindung in den Gespeicherten Secrets und versuche es dann erneut.",
   "plugins.database.targetUnavailable.body": "Prüfe, ob sie läuft und erreichbar ist, und versuche es dann erneut.",

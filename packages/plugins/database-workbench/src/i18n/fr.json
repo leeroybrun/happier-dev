@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "Le serveur de développement est arrêté",
   "plugins.database.serviceStopped.bodyUnnamed": "Cette base de données s’ouvre à nouveau ici dès que son serveur de développement tourne.",
   "plugins.database.savedSecretUnavailable.title": "Le secret enregistré de cette base de données est indisponible",
+  "plugins.database.fileUnavailable.title": "Impossible d’ouvrir ce fichier SQLite",
+  "plugins.database.fileUnavailable.body": "Il a peut-être été déplacé, renommé ou supprimé. Vérifie le chemin ou ouvre un autre fichier.",
   "plugins.database.targetUnavailable.title": "La base de données ne répond pas",
   "plugins.database.savedSecretUnavailable.body": "Vérifie la connexion dans Secrets enregistrés, puis réessaie.",
   "plugins.database.targetUnavailable.body": "Vérifie qu’elle est lancée et joignable, puis réessaie.",

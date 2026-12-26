@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "开发服务器已停止",
   "plugins.database.serviceStopped.bodyUnnamed": "开发服务器一运行，此数据库就会在这里重新打开。",
   "plugins.database.savedSecretUnavailable.title": "此数据库的已保存的密钥不可用",
+  "plugins.database.fileUnavailable.title": "无法打开此 SQLite 文件",
+  "plugins.database.fileUnavailable.body": "它可能已被移动、重命名或删除。请检查路径或打开其他文件。",
   "plugins.database.targetUnavailable.title": "数据库没有响应",
   "plugins.database.savedSecretUnavailable.body": "请在已保存的密钥中检查该连接，然后重试。",
   "plugins.database.targetUnavailable.body": "请检查它是否在运行并可访问，然后重试。",

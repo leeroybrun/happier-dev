@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "開発サーバーが停止しています",
   "plugins.database.serviceStopped.bodyUnnamed": "開発サーバーが動作すると、このデータベースはここで再び開けるようになります。",
   "plugins.database.savedSecretUnavailable.title": "このデータベースの保存済みシークレットを利用できません",
+  "plugins.database.fileUnavailable.title": "この SQLite ファイルを開けません",
+  "plugins.database.fileUnavailable.body": "移動、名前の変更、または削除された可能性があります。パスを確認するか、別のファイルを開いてください。",
   "plugins.database.targetUnavailable.title": "データベースが応答しません",
   "plugins.database.savedSecretUnavailable.body": "保存済みシークレットで接続を確認してから、もう一度お試しください。",
   "plugins.database.targetUnavailable.body": "実行中で、到達可能であることを確認してから、もう一度お試しください。",

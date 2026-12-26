@@ -282,6 +282,8 @@
   "plugins.database.serviceStopped.titleUnnamed": "El servidor de desenvolupament està aturat",
   "plugins.database.serviceStopped.bodyUnnamed": "Aquesta base de dades s’obrirà aquí de nou tan bon punt s’executi el seu servidor de desenvolupament.",
   "plugins.database.savedSecretUnavailable.title": "El secret desat d’aquesta base de dades no està disponible",
+  "plugins.database.fileUnavailable.title": "No es pot obrir aquest fitxer SQLite",
+  "plugins.database.fileUnavailable.body": "Potser s’ha mogut, s’ha canviat de nom o s’ha suprimit. Comprova el camí o obre un altre fitxer.",
   "plugins.database.targetUnavailable.title": "La base de dades no respon",
   "plugins.database.savedSecretUnavailable.body": "Comprova la connexió als secrets desats i torna-ho a provar.",
   "plugins.database.targetUnavailable.body": "Comprova que s’està executant i que és accessible, i torna-ho a provar.",
