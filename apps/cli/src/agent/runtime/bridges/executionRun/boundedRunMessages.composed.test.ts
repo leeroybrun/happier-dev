@@ -236,25 +236,30 @@ it('stores one answer when the computer loses its Home while a kept Run is writi
         task.native.emit({ kind: 'message-delta', text: 'Once there was' });
         await vi.waitFor(() => expect(task.stored('Once there was')).toBe(1), { timeout: 5_000 });
         const homeIsBack = task.fixture.loseHome();
-        task.native.emit({ kind: 'message-delta', text: ' a fox' });
-        task.native.complete(' and a hen.');
+        const answerText = 'Once there was a fox and a hen.';
+        const messageId = 'outage-native-answer';
+        const turnId = task.native.inputs[0]!.delivery.turnId;
+        task.native.emit({ kind: 'transcript-message-committed', role: 'assistant', messageId, text: answerText });
+        const replay = readOwnRecord(task)(messageId, answerText, turnId);
+        task.native.complete(null);
         homeIsBack();
+        await replay;
         await vi.waitFor(() => expect(task.stored('Once there was a fox and a hen.')).toBe(1), { timeout: 30_000 });
         await vi.waitFor(() => expect(task.readRun()).toMatchObject({ status: 'running', turnInFlight: false }), { timeout: 30_000 });
         expect(task.stored('Once there was')).toBe(1);
     });
 });
 
-/** What Claude's own record of the conversation adds: each finished message once more, under the same id, without its turn. */
+/** Project the native record of a finished message again, with its original message ID. */
 const readOwnRecord = (task: Parameters<Parameters<typeof withHandedOffTask>[1]>[0]) => {
     const bridge = task.fixture.bridge as unknown as {
         createSessionOwnedRunScope(runId: string): { projectRunTranscriptSession(): RuntimeTranscriptProjectionSession } | null };
     const target = bridge.createSessionOwnedRunScope(task.runId)!.projectRunTranscriptSession();
     shareSessionCommittedTranscriptLocalIds(target, task.fixture.session);
     let sequence = 0;
-    return (messageId: string, text: string) => projectRuntimeTranscriptEvent({ session: target, provider: 'claude', event: {
+    return (messageId: string, text: string, turnId?: string) => projectRuntimeTranscriptEvent({ session: target, provider: 'claude', event: {
         kind: 'transcript-message-committed', sessionId: task.fixture.session.sessionId, sequence: ++sequence, emittedAtMs: Date.now(),
-        role: 'assistant', messageId, text } });
+        role: 'assistant', messageId, text, ...(turnId ? { turnId } : {}) } });
 };
 
 it.each([

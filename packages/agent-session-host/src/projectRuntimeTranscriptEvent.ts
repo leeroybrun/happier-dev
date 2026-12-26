@@ -1196,7 +1196,8 @@ async function projectRuntimeTranscriptEventContent(
   assertRequiredTranscriptAdmission(params.admission, event.kind);
   const committedLocalIds = getSessionCommittedTranscriptLocalIds(params.session);
   const projection = getSessionTranscriptProjection(params.session);
-  if (event.role === 'assistant' && !event.turnId) await projection.streamedSoFar?.().catch(() => undefined);
+  // The Run writer may still be attaching the native ID to its existing row.
+  if (event.role === 'assistant' && projection.streamedSoFar) await projection.streamedSoFar().catch(() => undefined);
   const pending = projection.commits;
   const incumbent = pending?.get(event.messageId);
   if (incumbent) {
