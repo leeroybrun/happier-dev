@@ -97,6 +97,9 @@ test('source Plugin UI compilation succeeds with the SDK dist compiler unavailab
   assert.deepEqual(daemon.pluginFailures, []);
   assert.match(phases.at(-1), /compiled=0 reused=1/);
   assert.equal(await readFile(join(daemonOutput, 'react-native/panel/entry.cjs.bundle'), 'utf8'), bundle);
+  assert.deepEqual(await readFile(join(daemonOutput, 'ui-artifacts.json')),
+    await readFile(join(result.artifactRoots.alpha, 'ui-artifacts.json')),
+    'publishing a retained graph preserves the exact artifact manifest bytes');
   const record = JSON.parse(await readFile(join(daemonOutput, '.happier-build-inputs.json'), 'utf8'));
   assert.deepEqual(record.manifest, daemonManifest, 'reuse must attest the receiving declaration');
 });
@@ -188,32 +191,6 @@ test('an unchanged source Plugin UI rerun reuses every bundle and rewrites no pu
   await prepareSourceCliPluginUiArtifacts({ repoRoot, workspaceNames: ['plugins-alpha'] });
   const after = await census();
   assert.deepEqual([...after.keys()].filter(path => after.get(path) !== before.get(path)), []);
-});
-
-test('source publication into a package dist keeps the compiler\'s exact artifact manifest bytes', async t => {
-  // A package build records its dist/happier-plugin-ui outputs by digest. A
-  // re-serialized manifest made every later package check report changed
-  // outputs and refresh the package, which then recompiled the UI again.
-  const fixture = await createTempFixture(t, { prefix: 'happier-ui-exact-manifest-' });
-  const repoRoot = fixture.path('repo');
-  const root = join(repoRoot, 'packages/plugins/alpha');
-  const write = async (path, bytes) => {
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, bytes);
-  };
-  await write(join(repoRoot, 'apps/ui/package.json'), '{}');
-  await write(join(root, 'package.json'), JSON.stringify({
-    name: '@happier-dev/plugins-alpha', version: '0.0.0', exports: {
-      './happier-plugin-ui/account-runtime': { 'happier-source': './src/account.ts' },
-    },
-  }));
-  await write(join(root, 'src/account.ts'), 'export function activateAccount() { return "alpha-ready"; }');
-  await writeCliAccountDeclaration(repoRoot, 'alpha');
-  const { prepareSourceCliPluginUiArtifacts } = await import('../../cli/scripts/prepareSourcePluginUiArtifacts.mjs');
-  await prepareSourceCliPluginUiArtifacts({ repoRoot, workspaceNames: ['plugins-alpha'] });
-  const compiled = await readFile(join(repoRoot, '.project/tmp/source-cli-plugin-ui/alpha/happier-plugin-ui/ui-artifacts.json'));
-  const published = await readFile(join(root, 'dist/happier-plugin-ui/ui-artifacts.json'));
-  assert.equal(published.toString('utf8'), compiled.toString('utf8'));
 });
 
 test('the Plugin UI compiler key ignores unrelated lockfile, install-marker and host manifest edits but follows the installed tools it imports', async t => {
