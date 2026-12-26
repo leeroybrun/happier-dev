@@ -800,9 +800,10 @@ it.each(['managed-provider-authority', 'settings-key-subscriptions', 'usage-owne
             normalizedFailure: { class: 'quota', evidence: { httpStatus: 429, retryAfterMs: 3_600_000, limitCategory: 'usage_limit',
               quotaScope: 'account', evidenceSource: { kind: 'structured' } } } } });
           const next = await requestAuth.lookupRequestAuth({ subject: poolSubject, purpose });
-          // The refused account is no longer the pool's, so the caller looks up again.
-          expect({ moved: moved.status, authorization: next.headers.authorization, handled, poolWrites }).toEqual({
-            moved: 'stale_context', authorization: 'Bearer fixture-bob-second', handled: [],
+          // Recovery reports exhaustion to the same turn after moving the pool to the replacement.
+          expect(moved).toEqual({ status: 'current_unchanged', accountExhausted: true });
+          expect({ authorization: next.headers.authorization, handled, poolWrites }).toEqual({
+            authorization: 'Bearer fixture-bob-second', handled: [],
             // The refused account is remembered with its pool before the pool moves.
             poolWrites: ['runtime-state', 'active-account'].map(write => `https://bob-home.test/v4/connect/qualified/group/${write} guest`) });
         } finally { await poolLease.cleanup(); post.mockRestore(); patch.mockRestore(); guestPool = undefined; }
