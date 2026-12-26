@@ -260,6 +260,8 @@ function buildSuccessfulAuthBinScript() {
   return [
     `import { mkdirSync, writeFileSync } from 'node:fs';`,
     `import { dirname } from 'node:path';`,
+    // The auth stand-in does not launch a daemon. Its exit settles startup immediately.
+    `if (process.argv[2] === 'daemon' && process.argv[3] === 'start') process.exit(1);`,
     `const credentialPath = process.env.HAPPIER_TEST_AUTH_SUCCESS_CREDENTIAL_PATH || '';`,
     `if (credentialPath) {`,
     `  mkdirSync(dirname(credentialPath), { recursive: true });`,
@@ -275,6 +277,7 @@ function wrapSuccessfulAuthRuntimeCliScript(runtimeCliScript) {
   const normalizedBody = raw.startsWith('#!') ? raw.replace(/^#![^\n]*\n?/, '') : raw;
   return [
     '#!/bin/sh',
+    'if [ "$1" = daemon ] && [ "$2" = start ]; then exit 1; fi',
     'if [ -n "${HAPPIER_TEST_AUTH_SUCCESS_CREDENTIAL_PATH-}" ]; then',
     '  mkdir -p "$(dirname "$HAPPIER_TEST_AUTH_SUCCESS_CREDENTIAL_PATH")"',
     '  printf "%s\\n" "${HAPPIER_TEST_AUTH_SUCCESS_TOKEN-test-token}" > "$HAPPIER_TEST_AUTH_SUCCESS_CREDENTIAL_PATH"',
@@ -409,6 +412,7 @@ async function buildGuidedNoExpoFixture({
       HAPPIER_STACK_AUTH_FLOW: '0',
       HAPPIER_STACK_AUTH_UI_READY_TIMEOUT_MS: '1',
       HAPPIER_STACK_AUTH_EXPO_SOFT_TIMEOUT_MS: '1',
+      HAPPIER_STACK_AUTH_EXPO_BUNDLE_READY_TIMEOUT_MS: '100',
       HAPPIER_NO_BROWSER_OPEN: '1',
       ...(successfulLoginWritesCredentials
         ? {

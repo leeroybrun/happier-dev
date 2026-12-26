@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createAuthStackFixture, getStackRootFromMeta, hstackBinPath, runNodeCapture } from './testkit/auth_testkit.mjs';
+import { ensureMinimalMonorepoLayout } from './testkit/core/minimal_monorepo_layout.mjs';
+import { writeStubHappierCliFiles } from './testkit/core/stub_happier_cli_files.mjs';
 
 const BASE_ENV_LINES = [
   'HAPPIER_STACK_STACK=main',
@@ -11,15 +13,24 @@ const BASE_ENV_LINES = [
   'HAPPIER_STACK_TAILSCALE_SERVE=0',
 ];
 
+async function buildPrintAuthEnv(fixture, extraEnv) {
+  const monoRoot = join(fixture.tmpDir, 'happier');
+  await ensureMinimalMonorepoLayout(monoRoot);
+  await writeStubHappierCliFiles(monoRoot, { distIndexScript: 'export {};\n', binHappierScript: 'export {};\n' });
+  // The printed command needs an entrypoint without building the checkout's CLI.
+  return fixture.buildEnv({ HAPPIER_STACK_REPO_DIR: monoRoot, HAPPIER_STACK_RUNTIME_MODE: 'source', ...extraEnv });
+}
+
 async function runAuthLoginPrintJson({ rootDir, prefix, stackEnvLines, extraEnv = {}, args = [] }) {
   const fixture = await createAuthStackFixture({
     prefix,
     stackEnvLines,
   });
   try {
+    const env = await buildPrintAuthEnv(fixture, extraEnv);
     const res = await runNodeCapture(
       [hstackBinPath(rootDir), 'auth', 'login', '--print', '--no-open', '--json', ...args],
-      { cwd: rootDir, env: fixture.buildEnv(extraEnv) }
+      { cwd: rootDir, env }
     );
     assert.equal(res.code, 0, `expected exit 0, got ${res.code}\nstderr:\n${res.stderr}\nstdout:\n${res.stdout}`);
     return JSON.parse(res.stdout.trim());
@@ -54,11 +65,13 @@ test('hstack auth login --print --json includes configure-server links and publi
 
 test('hstack stack auth login --print --json keeps the stable stack scope when a matching settings alias exists', async () => {
   const rootDir = getStackRootFromMeta(import.meta.url);
+  // QA names select the real source-bundle producer. This case exercises server scope.
+  const stackName = 'external-mcp-fixture';
   const fixture = await createAuthStackFixture({
     prefix: 'hstack-auth-canonical-server-id-',
-    stackName: 'qa-external-mcp-qa-20260327',
+    stackName,
     stackEnvLines: [
-      'HAPPIER_STACK_STACK=qa-external-mcp-qa-20260327',
+      `HAPPIER_STACK_STACK=${stackName}`,
       'HAPPIER_STACK_SERVER_PORT=4102',
       'HAPPIER_STACK_TAILSCALE_PREFER_PUBLIC_URL=0',
       'HAPPIER_STACK_TAILSCALE_SERVE=0',
@@ -66,9 +79,9 @@ test('hstack stack auth login --print --json keeps the stable stack scope when a
   });
 
   try {
-    const env = fixture.buildEnv();
-    const cliHomeDir = join(fixture.storageDir, 'qa-external-mcp-qa-20260327', 'cli');
-    const canonicalServerId = 'stack-qa-external-mcp';
+    const env = await buildPrintAuthEnv(fixture);
+    const cliHomeDir = join(fixture.storageDir, stackName, 'cli');
+    const canonicalServerId = 'stack-external-mcp';
     await mkdir(cliHomeDir, { recursive: true });
     await writeFile(
       join(cliHomeDir, 'settings.json'),
@@ -81,7 +94,7 @@ test('hstack stack auth login --print --json keeps the stable stack scope when a
               id: canonicalServerId,
               name: canonicalServerId,
               serverUrl: 'http://127.0.0.1:4102',
-              webappUrl: 'http://happier-qa-external-mcp-qa-20260327.localhost:4102',
+              webappUrl: `http://happier-${stackName}.localhost:4102`,
               createdAt: 1,
               updatedAt: 1,
               lastUsedAt: 1,
@@ -95,14 +108,14 @@ test('hstack stack auth login --print --json keeps the stable stack scope when a
     );
 
     const res = await runNodeCapture(
-      [hstackBinPath(rootDir), 'stack', 'auth', 'qa-external-mcp-qa-20260327', 'login', '--print', '--no-open', '--json'],
+      [hstackBinPath(rootDir), 'stack', 'auth', stackName, 'login', '--print', '--no-open', '--json'],
       { cwd: rootDir, env }
     );
     assert.equal(res.code, 0, `expected exit 0, got ${res.code}\nstderr:\n${res.stderr}\nstdout:\n${res.stdout}`);
 
     const parsed = JSON.parse(res.stdout.trim());
-    assert.match(parsed.cmd, /HAPPIER_ACTIVE_SERVER_ID="stack_qa-external-mcp-qa-20260327__id_default"/);
-    assert.doesNotMatch(parsed.cmd, /HAPPIER_ACTIVE_SERVER_ID="stack-qa-external-mcp"/);
+    assert.match(parsed.cmd, /HAPPIER_ACTIVE_SERVER_ID="stack_external-mcp-fixture__id_default"/);
+    assert.doesNotMatch(parsed.cmd, /HAPPIER_ACTIVE_SERVER_ID="stack-external-mcp"/);
   } finally {
     await fixture.cleanup();
   }
