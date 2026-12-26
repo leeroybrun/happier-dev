@@ -7,7 +7,7 @@ import { ActionRequestAttributionV1Schema, type ActionRequestAttributionV1 } fro
 export { ActionRequestAttributionV1Schema, type ActionRequestAttributionV1 } from './actionRequestAttributionSchemaV1.js';
 export { ActionActorV1Schema, ActionRequestRequesterV1Schema, type ActionActorV1 } from './actionActorV1.js';
 import type { ActionId } from './actionIds.js';
-import { isHomeAdmittedPresentUserHostInvocation, isPresentUserHostInvocation, readInitiatingActionCallerV1 } from './invocationAuthority.js';
+import { isHomeAdmittedPresentUserHostInvocation, isPresentUserHostInvocation, isTypedTerminalCommand, readInitiatingActionCallerV1 } from './invocationAuthority.js';
 
 /** Authenticated requester identity is independent of terminal consent authority. */
 export function readAuthenticatedActionRequesterAccountIdV1(binding: ExternalActionExecutionAuthorizationBindingV1): string | null {
@@ -43,7 +43,7 @@ export function deriveActionActorV1(context: ActionExecutorContext, actionId: Ac
   if (!caller || caller.kind === 'host') {
     const confirmation = context.presentUserConfirmation?.actionId === actionId ? context.presentUserConfirmation.accountId : undefined;
     const binding = context.externalActionExecutionAuthorization?.binding;
-    const accountId = confirmation ?? (isHomeAdmittedPresentUserHostInvocation(context, actionId) && binding
+    const accountId = confirmation ?? (binding && (isHomeAdmittedPresentUserHostInvocation(context, actionId) || isTypedTerminalCommand(context, actionId))
       ? readAuthenticatedActionRequesterAccountIdV1(binding)
       : isPresentUserHostInvocation(context) ? context.runtimeAccountId : undefined);
     if (accountId) return { actorKind: 'person', accountId };

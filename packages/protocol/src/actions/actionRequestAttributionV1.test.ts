@@ -96,6 +96,27 @@ describe('host request attribution custody', () => {
       externalActionExecutionAuthorization }, 'deployments.deploy')).toBeUndefined();
   });
 
+  it('names the signed-in person who typed the exact deployment Action in the CLI', () => {
+    const actionId = 'deployments.deploy';
+    const accountId = 'd71dfd69-e2d9-4f92-8453-d4fd74f8f2b1';
+    const custodianAccountId = '5e3a0581-6f3d-4e73-bf40-383db0be6c3e';
+    const context = {
+      surface: 'cli', authority: 'account_automation', actionCaller: { kind: 'host' },
+      typedTerminalCommand: true, runtimeAccountId: custodianAccountId,
+      externalActionExecutionAuthorization: ExternalActionExecutionAuthorizationV1Schema.parse({
+        v: 1, token: 'fixture', binding: { accountId, custodianAccountId,
+          authentication: { kind: 'terminal', tokenEpoch: 1 }, accountEncryptionMode: 'plain',
+          serverIdentityId: 'home', machineId: 'machine', installationId: 'installation',
+          actionId, requestId: 'typed-deploy', target: { kind: 'machine', machineId: 'machine' },
+          requestEnvelopeDigest: 'a'.repeat(43) },
+      }),
+    } satisfies ActionExecutorContext;
+
+    expect(deriveActionActorV1(context, actionId)).toEqual({ actorKind: 'person', accountId });
+    expect(deriveActionActorV1({ ...context, typedTerminalCommand: undefined }, actionId)).toBeUndefined();
+    expect(deriveActionActorV1(context, 'deployments.rollback')).toBeUndefined();
+  });
+
   it('keeps a settled unknown requester instead of substituting the Workflow starter', () => {
     const actionCaller = { kind: 'workflowRun', runId: 'run',
       authorization: { principal: { kind: 'host' }, admittedPermissionCeiling: 'yolo' },
