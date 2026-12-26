@@ -6172,7 +6172,6 @@ export class ApiSessionClient extends EventEmitter {
             raw = await emitSocketWithAck({
                 socket: socket as any,
                 event: SESSION_RUNTIME_ACTIVITY_CLOSE_EVENT,
-                timeoutMs: null,
                 payload: request,
             });
         } catch (error) {

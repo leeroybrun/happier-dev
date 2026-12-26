@@ -1252,6 +1252,46 @@ describe('session host', () => {
     }
   });
 
+  it('does not start a replacement while the previous hosted runner is still closing', async () => {
+    const closing = deferred();
+    const close = deferred();
+    const armed = deferred();
+    const replacementStarted = deferred();
+    const replacementTurn = deferred();
+    await startHost(async argv => {
+      if (argv[0] === 'replacement') {
+        replacementStarted.resolve();
+        return await sessionInTurn(replacementTurn)();
+      }
+      const termination = registerRunnerTerminationHandlers({
+        process: hostProcess, exit: hostExit,
+        onTerminate: async () => {
+          closing.resolve();
+          await close.promise;
+        },
+      });
+      armed.resolve();
+      await termination.whenTerminated;
+    });
+    const old = host!.addSession({ trackingKey: 'original', argv: ['original'],
+      env: { HAPPIER_RUNNER_TERMINATION_TIMEOUT_MS: '250' }, cwd: testHome });
+    const replacement = old.then(() => add('replacement'));
+    try {
+      await armed.promise;
+      expect(host!.endSession('original')).toEqual({ status: 'termination_requested' });
+      await closing.promise;
+      expect(await settledWithin(replacementStarted.promise, 500)).toBe('pending');
+      close.resolve();
+      await expect(old).resolves.toEqual({ exitCode: 0 });
+      await replacementStarted.promise;
+      expect(hostExit).not.toHaveBeenCalled();
+    } finally {
+      close.resolve();
+      replacementTurn.resolve();
+      await replacement;
+    }
+  });
+
   it('ends only the Session whose own work raised a fatal error, and only on its own end', async () => {
     const turnB = deferred();
     const commands: Record<string, () => Promise<void>> = {

@@ -40,6 +40,7 @@ import { storeFailedTurn } from '../../src/testkit/storedFailedTurn';
 import { afterEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
+import { writeFile } from 'node:fs/promises';
 
 import type { ConnectedServiceId } from '@happier-dev/protocol';
 
@@ -62,6 +63,7 @@ import {
   recordConnectedServiceTurnLifecycle,
   reportConnectedServiceRuntimeAuthFailure,
   spawnConnectedClaudeGroupSession,
+  spawnConnectedClaudeSession,
   startConnectedServiceRecoveryTokenServer,
   startConnectedServicesClaudeDaemon,
   startConnectedServiceRecoveryProxy,
@@ -269,6 +271,7 @@ async function spawnConnectedClaudeGroupSessionWhenEligible(params: Readonly<{
   groupId: string;
   profileId: string;
   modelId?: string;
+  environmentVariables?: Record<string, string>;
 }>): Promise<string> {
   let resolvedSessionId: string | null = null;
   await waitFor(async () => {
@@ -355,9 +358,10 @@ describe('core e2e: connected-service provider-outcome recovery', () => {
   }, 60_000);
 
   it.each([
-    { boundary: 'with no visible answer yet', emitsPartialAnswer: false },
-    { boundary: 'with a partial answer', emitsPartialAnswer: true },
-  ])('continues accepted input on the replacement pool account $boundary', async ({ emitsPartialAnswer }) => {
+    { boundary: 'with no visible answer yet', emitsPartialAnswer: false, holdOldExit: false, queueWaiting: false },
+    { boundary: 'with a partial answer', emitsPartialAnswer: true, holdOldExit: true, queueWaiting: false },
+    { boundary: 'with two waiting messages', emitsPartialAnswer: true, holdOldExit: false, queueWaiting: true },
+  ])('continues accepted input on the replacement pool account $boundary', async ({ emitsPartialAnswer, holdOldExit, queueWaiting }) => {
     const groupId = `claude-pool-continuation-${randomUUID()}`;
     const serviceId = CLAUDE_SUBSCRIPTION_SERVICE_ID;
     tokenServer = await startConnectedServiceRecoveryTokenServer({
@@ -366,6 +370,17 @@ describe('core e2e: connected-service provider-outcome recovery', () => {
       }),
     });
     const testDir = run.testDir(groupId);
+    const refusalSignal = join(testDir, 'release-pool-refusal');
+    const waiting = queueWaiting ? [
+      { localId: randomUUID(), text: 'waiting maple' },
+      { localId: randomUUID(), text: 'waiting oak' },
+    ] : [];
+    let recoveryArmed = false;
+    let recoveryEntered = false;
+    const releaseRecovery = Promise.withResolvers<void>();
+    let cleanupEntered = false;
+    const releaseCleanup = Promise.withResolvers<void>();
+    let originalSessionId: string | null = null;
     claudeFixture = await startConnectedServicesClaudeDaemon({
       testDir,
       testName: 'claude-pool-continuation',
@@ -374,7 +389,20 @@ describe('core e2e: connected-service provider-outcome recovery', () => {
       fakeClaudeLogPath: resolve(testDir, 'fake-claude.jsonl'),
       fakeClaudeScenario: 'usage-limit-on-pool-account',
       accountSettings: { claudeUnifiedTerminalEnabled: false },
+      ...(queueWaiting ? { extraEnv: { HAPPIER_E2E_FAKE_CLAUDE_POOL_REFUSAL_SIGNAL: refusalSignal } } : {}),
       serverExtraEnv: { HAPPIER_API_RATE_LIMITS_ENABLED: '0' },
+      ...(holdOldExit || queueWaiting ? { homeRequestProxy: {
+        onRequestStart: async (request) => {
+          if (recoveryArmed && !recoveryEntered && request.method === 'GET'
+            && request.path.startsWith('/v4/connect/qualified/group?')) {
+            recoveryEntered = true;
+            await releaseRecovery.promise;
+          }
+          if (request.method !== 'POST' || request.path !== `/v1/sessions/${originalSessionId}/end`) return;
+          cleanupEntered = true;
+          await releaseCleanup.promise;
+        },
+      } } : {}),
     });
     const current = claudeFixture;
     for (const profileId of ['a', 'b']) {
@@ -392,9 +420,25 @@ describe('core e2e: connected-service provider-outcome recovery', () => {
       ...group, activeConnectedAccountId: 'a', memberConnectedAccountIds: ['a', 'b'], preTurnProbeMode: 'never',
     });
     const modelId = 'claude-sonnet-4-6';
+    const siblingId = holdOldExit
+      ? await spawnConnectedClaudeSession({ fixture: current, sessionId: randomUUID(), profileId: 'b', modelId })
+      : null;
+    const hostedPid = async (id: string) => {
+      const { data } = await daemonControlPostJson<{ children: Array<{ happySessionId: string; pid: number }> }>({
+        port: current.daemonPort, path: '/list', controlToken: current.controlToken, body: {},
+      });
+      return data.children.find(child => child.happySessionId === id)?.pid;
+    };
     const sessionId = await spawnConnectedClaudeGroupSessionWhenEligible({
       fixture: current, sessionId: randomUUID(), groupId, profileId: 'a', modelId,
+      ...(holdOldExit ? { environmentVariables: { HAPPIER_RUNNER_TERMINATION_TIMEOUT_MS: '1000' } } : {}),
     });
+    const originalPid = siblingId ? await hostedPid(sessionId) : undefined;
+    if (siblingId) {
+      expect(originalPid).toEqual(expect.any(Number));
+      expect(await hostedPid(siblingId)).toBe(originalPid);
+      originalSessionId = sessionId;
+    }
     const events = () => readFakeClaudeLogEvents(current.fakeClaudeLogPath);
     const query = { baseUrl: current.serverBaseUrl, token: current.auth.token, sessionId };
     const readSession = () => fetchSessionV2(query.baseUrl, query.token, sessionId);
@@ -406,26 +450,58 @@ describe('core e2e: connected-service provider-outcome recovery', () => {
 
     const localId = randomUUID();
     const text = emitsPartialAnswer ? 'pool continuation birch after partial output' : 'pool continuation birch';
-    await sendUserMessage({ fixture: current, sessionId, localId, text, requestedAction: { v: 1, kind: 'enqueue' } });
-    await waitFor(async () => (await fetchQualifiedConnectedAccountGroup(group)).activeConnectedAccountId === 'b',
-      { timeoutMs: 60_000, context: 'the real provider refusal moves the pool to B' });
+    try {
+      await sendUserMessage({ fixture: current, sessionId, localId, text, requestedAction: { v: 1, kind: 'enqueue' } });
+      if (queueWaiting) {
+        await waitFor(async () => (await providerInputs()).some(event => event.input === text),
+          { timeoutMs: 40_000, context: 'account A receives the turn before the vendor refuses it' });
+        for (const queued of waiting) {
+          await sendUserMessage({ fixture: current, sessionId, ...queued, requestedAction: { v: 1, kind: 'enqueue' } });
+        }
+        expect((await listPendingQueueV2(query)).data.pending?.map(row => row.localId))
+          .toEqual(waiting.map(row => row.localId));
+        recoveryArmed = true;
+        await writeFile(refusalSignal, '');
+        await waitFor(() => recoveryEntered, { timeoutMs: 30_000, context: 'the daemon waits for the pool read' });
+        await sleep(2_500);
+        expect((await providerInputs()).filter(event => event.account === 'a').map(event => event.input))
+          .toEqual(['pool continuation ash', text]);
+        releaseRecovery.resolve();
+      }
+      await waitFor(async () => (await fetchQualifiedConnectedAccountGroup(group)).activeConnectedAccountId === 'b',
+        { timeoutMs: 60_000, context: 'the real provider refusal moves the pool to B' });
+      if (siblingId) {
+        await waitFor(() => cleanupEntered, { timeoutMs: 30_000, context: 'the old runner starts its real end write to Home' });
+        // Keep the write in flight past the old runner's one-second process grace.
+        await sleep(2_500);
+      }
+    } finally {
+      originalSessionId = null;
+      releaseRecovery.resolve();
+      releaseCleanup.resolve();
+    }
 
-    await waitFor(async () => (await providerInputs()).some(event => event.account === 'b')
-      && (await readSession()).latestTurnStatus === 'completed',
+    await waitFor(async () => (await providerInputs()).filter(event => event.account === 'b').length >= (waiting.length || 1)
+      && (await readSession()).latestTurnStatus === 'completed'
+      && (await listPendingQueueV2(query)).data.pending?.length === 0,
     { timeoutMs: 60_000, context: 'replacement claims the durable input and answers' });
 
+    if (siblingId) expect(await hostedPid(sessionId)).toBe(originalPid);
+    expect((await readSession()).active).toBe(true);
     const history = await providerInputs();
     const refusal = history.find(event => event.account === 'a' && event.refused === true);
     expect(refusal).toMatchObject({ input: text, model: modelId });
     const answers = history.filter(event => event.account === 'b');
-    expect(answers).toMatchObject([{
-      input: 'Continue where you left off',
-      model: modelId,
-    }]);
+    const expectedInputs = waiting.length === 0 ? ['Continue where you left off'] : waiting.map(row => row.text);
+    expect(answers.map(event => ({ input: event.input, model: event.model })))
+      .toEqual(expectedInputs.map(input => ({ input, model: modelId })));
     expect(answers[0]?.invocationId).not.toBe(refusal?.invocationId);
     const transcript = await fetchMessagesSince({ ...query, afterSeq: 0 });
-    expect(transcript.filter(row => row.localId === localId)).toHaveLength(1);
-    expect(transcript.filter(row => row.localId?.startsWith('connected-service-continuation:'))).toHaveLength(1);
+    for (const id of [localId, ...waiting.map(row => row.localId)]) {
+      expect(transcript.filter(row => row.localId === id)).toHaveLength(1);
+    }
+    expect(transcript.filter(row => row.localId?.startsWith('connected-service-continuation:')))
+      .toHaveLength(waiting.length === 0 ? 1 : 0);
     expect((await listPendingQueueV2(query)).data.pending).toEqual([]);
   }, 360_000);
 

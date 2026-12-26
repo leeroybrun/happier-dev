@@ -46,6 +46,7 @@ import {
   type ConnectedServiceId,
 } from '@happier-dev/protocol';
 
+import { startHttpRequestRecordingProxy, type HttpRequestRecordingProxy } from './httpRequestRecordingProxy';
 import { readEncryptedAccountWritePolicy, upsertEncryptedAccountSettingsV2 } from './accountSettings';
 import { createTestAuth, createTestTerminalAuth, type TestAuth } from './auth';
 import { seedCliAuthForTestAccount } from './cliAuth';
@@ -715,6 +716,7 @@ export async function startConnectedServicesClaudeDaemon(params: Readonly<{
   accountSettings?: Record<string, unknown>;
   serverExtraEnv?: Record<string, string>;
   extraEnv?: Record<string, string>;
+  homeRequestProxy?: Omit<Parameters<typeof startHttpRequestRecordingProxy>[0], 'targetBaseUrl'>;
   /** Exercise the current terminal sign-in boundary for daemon disk credentials. */
   terminalCredential?: true;
   dbProvider?: Parameters<typeof startServerLight>[0]['dbProvider'];
@@ -734,8 +736,12 @@ export async function startConnectedServicesClaudeDaemon(params: Readonly<{
   });
   let daemon: StartedDaemon | undefined;
   // Until the fixture is returned, setup owns every acquired resource.
+  let homeRequestProxy: HttpRequestRecordingProxy | undefined;
   try {
-    const serverBaseUrl = server.baseUrl;
+    if (params.homeRequestProxy) {
+      homeRequestProxy = await startHttpRequestRecordingProxy({ ...params.homeRequestProxy, targetBaseUrl: server.baseUrl });
+    }
+    const serverBaseUrl = homeRequestProxy?.baseUrl ?? server.baseUrl;
     const auth = await createTestAuth(serverBaseUrl);
     const daemonHomeDir = resolve(join(params.testDir, 'daemon-home'));
     const workspaceDir = resolve(join(params.testDir, 'workspace'));
@@ -820,7 +826,13 @@ export async function startConnectedServicesClaudeDaemon(params: Readonly<{
     });
 
     return {
-      server,
+      server: homeRequestProxy ? { ...server, stop: async () => {
+        try {
+          await homeRequestProxy.stop();
+        } finally {
+          await server.stop();
+        }
+      } } : server,
       serverBaseUrl,
       auth,
       accountSecret: secret,
@@ -835,7 +847,7 @@ export async function startConnectedServicesClaudeDaemon(params: Readonly<{
     };
   } catch (error) {
     const errors: unknown[] = [error];
-    for (const cleanup of [() => daemon?.stop(), () => server.stop()]) {
+    for (const cleanup of [() => daemon?.stop(), () => homeRequestProxy?.stop(), () => server.stop()]) {
       try { await cleanup(); } catch (cleanupError) { errors.push(cleanupError); }
     }
     if (errors.length > 1) throw new AggregateError(errors, 'Connected-services Claude setup and cleanup failed');
@@ -869,6 +881,7 @@ export async function spawnConnectedClaudeGroupSession(params: Readonly<{
   profileId: string;
   initialPrompt?: string;
   modelId?: string;
+  environmentVariables?: Record<string, string>;
 }>): Promise<string> {
   return await spawnConnectedClaudeSession(params);
 }
@@ -880,6 +893,7 @@ export async function spawnConnectedClaudeSession(params: Readonly<{
   profileId: string;
   initialPrompt?: string;
   modelId?: string;
+  environmentVariables?: Record<string, string>;
 }>): Promise<string> {
   const serviceKey = ConnectedAccountServiceKeyIngressSchema.parse(CLAUDE_SUBSCRIPTION_SERVICE_ID);
   const response = await daemonControlPostJson<{ success?: boolean; sessionId?: unknown; error?: string }>({
@@ -906,6 +920,7 @@ export async function spawnConnectedClaudeSession(params: Readonly<{
         ...(params.fixture.fakeClaudeScenario
           ? { HAPPIER_E2E_FAKE_CLAUDE_SCENARIO: params.fixture.fakeClaudeScenario }
           : {}),
+        ...params.environmentVariables,
       },
       connectedServices: {
         v: 2,

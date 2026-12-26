@@ -812,6 +812,12 @@ async function runSdkStreamUntilEof() {
       const refused = account === 'a' && input?.startsWith('pool continuation birch');
       safeAppendJsonl(logPath, { type: 'sdk_pool_input', input, refused, account, model: sdkModel, invocationId, ts: now });
       if (refused) {
+        const refusalSignal = process.env.HAPPIER_E2E_FAKE_CLAUDE_POOL_REFUSAL_SIGNAL;
+        const refusalDeadline = Date.now() + 30_000;
+        while (refusalSignal && !fs.existsSync(refusalSignal)) {
+          if (Date.now() >= refusalDeadline) throw new Error('pool_refusal_signal_timeout');
+          await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+        }
         if (input === 'pool continuation birch after partial output') {
           emitSdk(createAssistantMessage([{ type: 'text', text: 'I started work on birch.' }]));
         }
@@ -935,7 +941,7 @@ async function runSdkStreamUntilEof() {
       safeAppendJsonl(logPath, { type: 'work_loop_question_answer', invocationId,
         outcome: response?.response?.behavior ?? response?.subtype ?? 'closed',
         accepted });
-      if (!reportDelegateEvidence || !accepted) {
+      if (!continueAfterQuestion || !accepted) {
         emitSdk(createAssistantMessage([{ type: 'text', text: 'The Run question settled.' }]));
         emitSdk(createResultSuccess());
         continue;

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiSessionClient } from './sessionClient';
 
+import { resolveSessionControlSocketAckTimeoutMs } from '@/session/transport/shared/sessionTimeouts';
 import { createPlainSessionFixture } from '@/testkit/backends/sessionFixtures';
 import {
   type ApiSessionSocketStub,
@@ -119,6 +120,32 @@ describe('ApiSessionClient user socket lifecycle', () => {
     const socketCloseOrder = sessionSocketStub.close.mock.invocationCallOrder.at(-1) ?? 0;
     expect(closeRequestOrder).toBeGreaterThan(0);
     expect(socketCloseOrder).toBeGreaterThan(closeRequestOrder);
+  });
+
+  it('disconnects the retiring Session when Home keeps the socket open without acknowledging Activity close', async () => {
+    const home = createSessionRuntimeActivityHomeStub({ machineId: 'machine-1' });
+    const requestedClose = Promise.withResolvers<void>();
+    sessionSocketStub = createApiSessionSocketStub({
+      id: 'session-socket',
+      connected: true,
+      emitWithAck: (event, payload) => {
+        if (event === 'session-runtime-activity-close') {
+          requestedClose.resolve();
+          return new Promise(() => {});
+        }
+        return home.answer(event, payload) ?? resolveApiSessionSocketDefaultAck(event, payload);
+      },
+    });
+    userSocketStub = createApiSessionSocketStub({ id: 'user-socket', connected: false });
+    fetchSessionByIdCompatMock.mockResolvedValue({ active: false });
+    const client = createTestApiSessionClient(ApiSessionClient, 'tok', createPlainSessionFixture({ id: 's1' }));
+
+    await client.updateRuntimeActivityProjection({ runtimeActivityState: 'idle', runtimeActivityActiveCount: 0 });
+    const closing = client.close();
+    await requestedClose.promise;
+    await vi.advanceTimersByTimeAsync(resolveSessionControlSocketAckTimeoutMs());
+    expect(sessionSocketStub.close).toHaveBeenCalledOnce();
+    await closing;
   });
 
   it('accepts an authoritative inactive session when the close acknowledgement is lost', async () => {

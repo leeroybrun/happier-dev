@@ -812,54 +812,61 @@ export async function runSessionLoopLifecycle(params: SessionLoopLifecycleParams
       });
     },
     onAcceptedTurnFailure: async (event, issue) => {
-      const catalogEntry = params.agentCatalogEntry !== undefined ? params.agentCatalogEntry
-        : params.sessionAgentCatalog ? params.sessionAgentCatalog.agentDefinitionsById.get(params.policyAgentId)?.catalogEntry
-        : findCatalogEntry(params.policyAgentId);
-      const parsed = classifySelectedConnectedServiceRuntimeFailure(
-        event.diagnostic,
-        readConnectedServiceChildSelectionsFromEnv(environment)?.values() ?? [],
-        readDeclaredCatalogConnectedAccountServiceIds(catalogEntry),
-      );
-      const runtimeIssueFingerprint = buildUsageLimitIssueFingerprint(issue);
-      const activeModel = params.readActiveModelSelection?.()
-        ?? (params.opts.modelSelection?.v === 2 ? params.opts.modelSelection.ref : undefined);
-      const gatewayTurnFailed = issue.failureCause?.failureReason === 'unclassified_provider_error'
-        && activeModel !== undefined && 'source' in activeModel && activeModel.source === 'connected_account';
-      // The gateway's request-auth owner has the original refusal. An Agent may
-      // return an opaque error instead of naming the limit it saw upstream.
-      if (!parsed && (issue.source === 'usage_limit' || gatewayTurnFailed)) {
+      // A recovery reply can wait for a replacement runner. The retiring runner
+      // must drain the accepted turn write without joining that reply.
+      void (async () => {
+        const catalogEntry = params.agentCatalogEntry !== undefined ? params.agentCatalogEntry
+          : params.sessionAgentCatalog ? params.sessionAgentCatalog.agentDefinitionsById.get(params.policyAgentId)?.catalogEntry
+          : findCatalogEntry(params.policyAgentId);
+        const parsed = classifySelectedConnectedServiceRuntimeFailure(
+          event.diagnostic,
+          readConnectedServiceChildSelectionsFromEnv(environment)?.values() ?? [],
+          readDeclaredCatalogConnectedAccountServiceIds(catalogEntry),
+        );
+        const runtimeIssueFingerprint = buildUsageLimitIssueFingerprint(issue);
+        const activeModel = params.readActiveModelSelection?.()
+          ?? (params.opts.modelSelection?.v === 2 ? params.opts.modelSelection.ref : undefined);
+        const gatewayTurnFailed = issue.failureCause?.failureReason === 'unclassified_provider_error'
+          && activeModel !== undefined && 'source' in activeModel && activeModel.source === 'connected_account';
+        // The gateway's request-auth owner has the original refusal. An Agent may
+        // return an opaque error instead of naming the limit it saw upstream.
+        if (!parsed && (issue.source === 'usage_limit' || gatewayTurnFailed)) {
+          try {
+            await notifyDaemonConnectedServiceRuntimeAuthFailure({
+              reportId: runtimeIssueFingerprint, sessionId: params.session.sessionId, modelSourceFailure: { runtimeIssueFingerprint },
+            }, { timeoutMs: null });
+          } catch {
+            logger.warn('[connected-services] Failed-turn report for the model source could not complete');
+          }
+          return;
+        }
+        if (!parsed || parsed.connectedServiceRecovery === 'unavailable') return;
+        const classification = { ...parsed, runtimeIssueFingerprint };
         try {
-          await notifyDaemonConnectedServiceRuntimeAuthFailure({
-            reportId: runtimeIssueFingerprint, sessionId: params.session.sessionId, modelSourceFailure: { runtimeIssueFingerprint },
-          }, { timeoutMs: null });
+          const report = await reportConnectedServiceRuntimeAuthFailureToDaemon({
+            sessionId: params.session.sessionId,
+            classification,
+          });
+          if (shouldExit) return;
+          if (report.report === null) {
+            logger.warn('[connected-services] Failed-turn recovery report was not accepted by the daemon');
+          }
+          const projection = projectConnectedServiceRuntimeAuthRecoveryReport({ report, classification });
+          const transcriptEvent = report.projection?.transcriptEvent;
+          if (transcriptEvent && isRecord(report.result) && report.result.status === 'scoped_access_ended') {
+            await params.session.enqueueSessionEventCommitted(transcriptEvent);
+            endAfterCurrentTurn();
+          } else if (projection.localTranscriptEvent) {
+            await params.session.enqueueSessionEventCommitted(projection.localTranscriptEvent);
+          } else if (projection.requiresFallback && report.statusMessage) {
+            await params.session.enqueueSessionEventCommitted({ type: 'message', message: report.statusMessage });
+          }
         } catch {
-          logger.warn('[connected-services] Failed-turn report for the model source could not complete');
+          logger.warn('[connected-services] Failed-turn recovery reporting could not complete');
         }
-        return;
-      }
-      if (!parsed || parsed.connectedServiceRecovery === 'unavailable') return;
-      const classification = { ...parsed, runtimeIssueFingerprint };
-      try {
-        const report = await reportConnectedServiceRuntimeAuthFailureToDaemon({
-          sessionId: params.session.sessionId,
-          classification,
-        });
-        if (report.report === null) {
-          logger.warn('[connected-services] Failed-turn recovery report was not accepted by the daemon');
-        }
-        const projection = projectConnectedServiceRuntimeAuthRecoveryReport({ report, classification });
-        const transcriptEvent = report.projection?.transcriptEvent;
-        if (transcriptEvent && isRecord(report.result) && report.result.status === 'scoped_access_ended') {
-          await params.session.enqueueSessionEventCommitted(transcriptEvent);
-          endAfterCurrentTurn();
-        } else if (projection.localTranscriptEvent) {
-          await params.session.enqueueSessionEventCommitted(projection.localTranscriptEvent);
-        } else if (projection.requiresFallback && report.statusMessage) {
-          await params.session.enqueueSessionEventCommitted({ type: 'message', message: report.statusMessage });
-        }
-      } catch {
-        logger.warn('[connected-services] Failed-turn recovery reporting could not complete');
-      }
+      })().catch(() => {
+        logger.warn('[connected-services] Could not report accepted turn failure');
+      });
     },
     ...(params.opts.startedBy === 'daemon'
       ? {

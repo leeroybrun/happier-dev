@@ -270,7 +270,9 @@ export function registerRunnerTerminationHandlers(params: Readonly<{
           // Diagnostics must never replace the original termination outcome.
         }
       });
-    const completion = new Promise<void>((resolve) => {
+    // A hosted exit lets the daemon start a replacement in this process.
+    // Wait until the old command has closed its Session before reporting that exit.
+    const completion = sessionScope?.end ? terminationWork : new Promise<void>((resolve) => {
       const timer = setTimeout(() => resolve(), terminationTimeoutMs);
       terminationWork.finally(() => {
         clearTimeout(timer);
