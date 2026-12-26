@@ -509,6 +509,39 @@ describe('buildUniversalSearchSections', () => {
         expect(ids.indexOf('externalConversations')).toBeGreaterThan(ids.indexOf('transcript'));
     });
 
+    it('names the other Home visibly and aloud on message and file matches', async () => {
+        const homeNames = new Map([['home-a', 'Office'], ['home-d', 'Plain']]);
+        const scope = { serverId: 'home-a', machineId: 'su-office', rootPath: '/search2' };
+        const transcript: UniversalSearchResult = {
+            id: 'su-equinoxe', scopeKey: 'office', sourceId: 'transcript', kind: 'session', title: 'su Équinoxe',
+            conversation: { snippet: 'su-transcript-azalea', query: 'azalea', machineLabel: 'su-office' },
+            target: { kind: 'session', sessionId: 'su-equinoxe', serverId: 'home-a', accountId: 'office-account' },
+        };
+        const file: UniversalSearchResult = {
+            id: 'su-équinoxe.txt', scopeKey: 'office', sourceId: 'files', kind: 'workspaceFile', title: 'su-équinoxe.txt',
+            subtitle: '/search2', target: { kind: 'workspaceFile', scope, path: 'su-équinoxe.txt',
+                workspaceRefId: 'workspace', sessionId: null, serverId: 'home-a', accountId: 'office-account' },
+        };
+        const sections = dynamicSections(buildUniversalSearchSections({
+            ...input({ query: 'azalea',
+                transcript: { status: 'ready', resolverKey: 'messages', resolve: async () => [transcript] },
+                files: { status: 'ready', resolverKey: 'files', resolve: async () => [file] },
+            }),
+            homeNames,
+        }));
+        const signal = new AbortController().signal;
+        const message = (await sections.find(section => section.id === 'transcript')!.resolve('azalea', signal)).options[0]!;
+        const fileRow = (await sections.find(section => section.id === 'files')!.resolve('équinoxe', signal)).options[0]!;
+        const renderedMessage = await renderScreen(<PlanOptionRow option={message} stepId="root" rootTestID="palette"
+            isSelected={false} isFocused={false} onSelect={() => {}} onPushStep={() => {}} />);
+        expect.soft(message.accessibilityLabel).toBe('su Équinoxe, su-transcript-azalea, su-office · Office');
+        expect.soft(renderedMessage.getTextContent()).toContain('su-office · Office');
+        expect(fileRow.subtitle).toBe('/search2 · Office');
+        const renderedFile = await renderScreen(<PlanOptionRow option={fileRow} stepId="root" rootTestID="palette"
+            isSelected={false} isFocused={false} onSelect={() => {}} onPushStep={() => {}} />);
+        expect(renderedFile.getTextContent()).toContain('/search2 · Office');
+    });
+
     it('presents a conversation hit by what it matched and whose conversation it is', async () => {
         const hit = (id: string, conversation: UniversalSearchResult['conversation']): UniversalSearchResult => ({
             id, scopeKey: 'home', sourceId: 'transcript', kind: 'externalConversation', title: id, conversation,

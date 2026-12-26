@@ -1,8 +1,22 @@
 import type { IconName } from '@/components/ui/icons/Icon';
 import type { SelectionListOption } from '@/components/ui/selectionList';
+import { resolveServerProfileScopeIdForIdentifier } from '@/sync/domains/server/serverProfiles';
 import { sameQueryMarks } from '@/components/ui/text/queryRanges';
 
 import type { UniversalSearchResult, UniversalSearchTarget } from './universalSearchResult';
+
+export function readUniversalSearchHomeName(
+    homeNames: ReadonlyMap<string, string> | undefined,
+    serverId: string | null | undefined,
+): string | undefined {
+    return homeNames && homeNames.size > 1 && serverId
+        ? homeNames.get(serverId) ?? homeNames.get(resolveServerProfileScopeIdForIdentifier(serverId))
+        : undefined;
+}
+
+export function appendUniversalSearchHome(subtitle: string | null | undefined, home: string | undefined): string | undefined {
+    return subtitle && home ? `${subtitle} · ${home}` : home ?? subtitle ?? undefined;
+}
 
 const projection = Symbol('universalSearchOptionProjection');
 
@@ -12,6 +26,7 @@ type OptionInputs = Readonly<{
     onCommit: (result: UniversalSearchResult) => void;
     fileLine: unknown;
     titleQuery: string | undefined;
+    homeName: string | undefined;
 }>;
 type ProjectedOption = SelectionListOption & Readonly<{ [projection]?: OptionInputs }>;
 
@@ -63,7 +78,7 @@ export function projectUniversalSearchOption(
 ): SelectionListOption {
     const before = (previous as ProjectedOption | undefined)?.[projection];
     if (previous && before && before.iconName === inputs.iconName && before.onCommit === inputs.onCommit
-        && before.fileLine === inputs.fileLine && sameResult(before.result, inputs.result)
+        && before.homeName === inputs.homeName && before.fileLine === inputs.fileLine && sameResult(before.result, inputs.result)
         && sameQueryMarks(previous.label, before.titleQuery, inputs.titleQuery)) return previous;
     return Object.assign(build(), { [projection]: inputs });
 }

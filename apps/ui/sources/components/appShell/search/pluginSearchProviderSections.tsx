@@ -47,6 +47,7 @@ import type {
     SelectionListOption,
 } from '@/components/ui/selectionList';
 import type { ActiveServerAccountScopeLifetime } from '@/sync/domains/scope/activeServerAccountScope';
+import { appendUniversalSearchHome, readUniversalSearchHomeName } from './universalSearchOptionProjection';
 import { resolveServerProfileScopeIdForIdentifier } from '@/sync/domains/server/serverProfiles';
 import { machineNotAnsweringFailure, presentPluginSearchFailure } from './universalSearchMachineFailures';
 import { boundedReplyHints } from './searchBoundedReplyHints';
@@ -92,6 +93,7 @@ export type BuildPluginSearchProviderSectionsInput = Readonly<{
      */
     scopedLaunchFacts: PluginSurfaceScopedLaunchFacts | null | undefined;
     /** Selected Home inventory; its presence owner decides reachability. */
+    homeNames?: ReadonlyMap<string, string>;
     homeMachines?: readonly Readonly<{ machineId: string; name: string; reachable: boolean }>[];
     /** Rows the host will render for one provider section. */
     rowLimit?: number;
@@ -266,7 +268,7 @@ function buildDatabaseCatalogueSection(
         id,
         title: t('projects.deployments.services.databases'),
         resolverKey: [id, input.accountLifetimeRevision, scopedLaunchFacts.serverId, scopedLaunchFacts.machineId,
-            listAction.occurrenceId, openAction.occurrenceId].join('|'),
+            listAction.occurrenceId, openAction.occurrenceId, readUniversalSearchHomeName(input.homeNames, scopedLaunchFacts.serverId)].join('|'),
         // Empty query is a UI state, not a wire request.
         visibleWhen: (value: string) => value.trim().length > 0,
         seedFromInput: () => '',
@@ -296,7 +298,7 @@ function buildDatabaseCatalogueSection(
                     options.push({
                         id: `${id}${PLUGIN_SEARCH_ROW_ID_SEPARATOR}${workbenchTargetKey(descriptor.target)}`,
                         label: descriptor.databaseName ?? descriptor.label,
-                        subtitle: databaseFacts(descriptor),
+                        subtitle: appendUniversalSearchHome(databaseFacts(descriptor), readUniversalSearchHomeName(input.homeNames, scopedLaunchFacts.serverId)),
                         icon: () => <Icon name="database" size={16} />,
                         onSelect: () => input.onCommitActivation(
                             () => invoke(openDatabaseAction, projectNativeJsonValueForTransport({ descriptor })),
@@ -486,7 +488,7 @@ export function buildPluginSearchProviderSections(
                         return {
                             id: `${sectionId}${PLUGIN_SEARCH_ROW_ID_SEPARATOR}${item.id}`,
                             label: item.title,
-                            ...(item.subtitle === undefined ? {} : { subtitle: item.subtitle }),
+                            subtitle: appendUniversalSearchHome(item.subtitle, readUniversalSearchHomeName(input.homeNames, scopedLaunchFacts.serverId)),
                             ...(item.icon === undefined
                                 ? {}
                                 // The row visual is host-owned: a provider names a
@@ -521,7 +523,7 @@ export function buildPluginSearchProviderSections(
             return [Object.freeze({
                 id: sectionId,
                 title,
-                resolverKey: `${sectionId}|${providerScope.serverId ?? ''}|${providerScope.machineId ?? ''}|${provider.occurrenceId}|${JSON.stringify(readPluginUiContributionOrigin(provider)?.executionOrigin ?? null)}|account:${input.accountLifetimeRevision ?? 0}${queryAction.execution.target === 'account' ? `|query:${queryAction.occurrenceId}|machines:${JSON.stringify(homeMachines)}` : ''}`,
+                resolverKey: `${sectionId}|${providerScope.serverId ?? ''}|${providerScope.machineId ?? ''}|${provider.occurrenceId}|${readUniversalSearchHomeName(input.homeNames, providerScope.serverId) ?? ''}|${JSON.stringify(readPluginUiContributionOrigin(provider)?.executionOrigin ?? null)}|account:${input.accountLifetimeRevision ?? 0}${queryAction.execution.target === 'account' ? `|query:${queryAction.occurrenceId}|machines:${JSON.stringify(homeMachines)}` : ''}`,
                 // Empty query is a UI state, not a wire request.
                 visibleWhen: (value: string) => value.trim().length > 0,
                 resultFiltering: 'provider' as const,

@@ -32,7 +32,7 @@ import { useCodeTextFile } from '@/components/projects/files/code/useCodeTextFil
 import type { WorkspaceScopeBase } from '@/sync/domains/workspaces/workspaceScope';
 import type { UniversalSearchSourceFocus } from './UniversalSearchRuntimeContext';
 import { boundedReplyHints } from './searchBoundedReplyHints';
-import { hasUniversalSearchOptionProjection, projectUniversalSearchOption } from './universalSearchOptionProjection';
+import { appendUniversalSearchHome, hasUniversalSearchOptionProjection, projectUniversalSearchOption, readUniversalSearchHomeName } from './universalSearchOptionProjection';
 
 const EMPTY_WORKSPACE_SCOPE: WorkspaceScopeBase = { serverId: '', machineId: '', rootPath: '' };
 
@@ -196,6 +196,7 @@ export type BuildUniversalSearchSectionsInput = Readonly<{
     query: string;
     /** This mounted producer's current output; retain unchanged rows by their scoped identity. */
     previousSections?: readonly SelectionListSectionDescriptor[];
+    homeNames?: ReadonlyMap<string, string>;
     commands: readonly Command[];
     commandActions?: CommandPaletteOptionActions;
     sessions: readonly UniversalSearchSessionEntity[];
@@ -370,11 +371,16 @@ function FileContentDetail({ match: hit, scope }: Readonly<{ match: FileContentL
 }
 
 /** A Text-in-files hit's second line: the matching line, or its context while the row is active. */
-function FileContentSubtitle({ match }: Readonly<{ match: FileContentLine }>) {
+function FileContentSubtitle({ match, homeName }: Readonly<{ match: FileContentLine; homeName?: string }>) {
     const focused = useRowFocused();
-    return focused && (match.before.length > 0 || match.after.length > 0)
+    const { theme } = useUnistyles();
+    const snippet = focused && (match.before.length > 0 || match.after.length > 0)
         ? <FileContentPreview match={match} />
         : <FileContentSnippet match={match} />;
+    return homeName ? <View>
+        {snippet}
+        <Text style={[Typography.variant('meta'), { color: theme.colors.text.tertiary }]}>{homeName}</Text>
+    </View> : snippet;
 }
 
 /**
@@ -534,24 +540,26 @@ function toOption(
     result: UniversalSearchResult,
     iconName: IconName,
     onCommit: (result: UniversalSearchResult) => void,
+    homeName: string | undefined,
     fileLine?: FileContentLine,
     /** The typed query: a row whose title is the text that matched tints it. */
     titleQuery?: string,
     previous?: SelectionListOption,
 ): SelectionListOption {
-    return projectUniversalSearchOption(previous, { result, iconName, onCommit, fileLine, titleQuery }, () => ({
+    const conversationWhere = appendUniversalSearchHome(result.conversation?.machineLabel, homeName);
+    return projectUniversalSearchOption(previous, { result, iconName, onCommit, fileLine, titleQuery, homeName }, () => ({
         id: buildUniversalSearchOptionId(result.sourceId, result.scopeKey, result.id),
         testID: `universal-search:option:${result.sourceId}:${result.id}`,
         label: result.target.kind === 'workspaceFile' && !result.fileContent && result.target.anchor && 'startLine' in result.target.anchor
             // A `path:line` hit says where it lands.
             ? `${result.title}:${result.target.anchor.startLine}`
             : result.conversation ? stripMarkdown(result.title) : result.title,
-        ...(result.subtitle ? { subtitle: result.subtitle } : {}),
+        ...((result.subtitle || homeName) ? { subtitle: appendUniversalSearchHome(result.subtitle, homeName) } : {}),
         ...(result.fileContent
             ? { labelHighlightQuery: '' }
             : titleQuery && !result.conversation ? { labelHighlightQuery: titleQuery } : {}),
         ...(result.fileContent ? {
-            subtitleContent: () => <FileContentSubtitle match={fileLine ?? { ...result.fileContent!, columns: [result.fileContent!] }} />,
+            subtitleContent: () => <FileContentSubtitle homeName={homeName} match={fileLine ?? { ...result.fileContent!, columns: [result.fileContent!] }} />,
             detailContent: () => <FileContentDetail match={fileLine ?? { ...result.fileContent!, columns: [result.fileContent!] }}
                 scope={result.target.kind === 'workspaceFile' ? result.target.scope : null} />,
         } : {}),
@@ -566,10 +574,10 @@ function toOption(
             const symbol: SymbolMetadata = result.symbol;
             return {
                 // The scope token already names the file; the row says what the symbol is and where it sits.
-                subtitle: undefined,
+                subtitle: homeName,
                 labelContent: () => <SymbolRowLabel name={result.title} symbol={symbol} query={titleQuery} />,
                 rightAccessory: () => <SymbolLine line={symbol.line} />,
-                accessibilityLabel: [result.title, symbol.container, t('universalSearch.content.atLine', { line: symbol.line })].filter(Boolean).join(', '),
+                accessibilityLabel: [result.title, symbol.container, t('universalSearch.content.atLine', { line: symbol.line }), homeName].filter(Boolean).join(', '),
                 detailContent: () => <QuickOpenFilePreview scope={target.scope} path={target.path} line={symbol.line} symbol={result.title} />,
             };
         })() : {}),
@@ -580,9 +588,9 @@ function toOption(
             subtitleContent: () => <ConversationHitSummary
                 snippet={resolveConversationHitSnippet({ title: result.title, snippet: result.conversation!.snippet, query: result.conversation!.query })}
                 query={result.conversation!.query}
-                where={result.conversation!.machineLabel} atMs={result.conversation!.atMs} />,
+                where={conversationWhere} atMs={result.conversation!.atMs} />,
             // The row's spoken name is what it shows: the conversation, what matched, where.
-            accessibilityLabel: [stripMarkdown(result.title), formatConversationHitSnippet(result.conversation.snippet), result.conversation.machineLabel].filter(Boolean).join(', '),
+            accessibilityLabel: [stripMarkdown(result.title), formatConversationHitSnippet(result.conversation.snippet), conversationWhere].filter(Boolean).join(', '),
         } : {}),
         ...(result.searchText ? { searchText: result.searchText } : {}),
         ...(result.exactSearchText ? { exactSearchText: result.exactSearchText } : {}),
@@ -600,11 +608,17 @@ function toOption(
     }));
 }
 
+function resultHomeName(homeNames: ReadonlyMap<string, string> | undefined, { target }: UniversalSearchResult) {
+    return readUniversalSearchHomeName(homeNames, 'scope' in target ? target.scope.serverId : 'serverId' in target ? target.serverId : null);
+}
+
 function buildDynamicSection(
     input: Readonly<{
         sourceId: string;
         title: string;
         source: UniversalSearchSource;
+        homeNames?: ReadonlyMap<string, string>;
+        homeNamesKey: string;
         iconName: IconName;
         rowLimit?: number;
         minQueryLength?: number;
@@ -643,7 +657,7 @@ function buildDynamicSection(
         id: input.sourceId,
         // In the Text in files scope the token in the field names the group; the status row leads instead.
         ...(input.groupByFile ? {} : { title: input.title, rightAccessory: input.scopeLabel }),
-        resolverKey: `${input.sourceId}|${source.resolverKey}`,
+        resolverKey: `${input.sourceId}|${source.resolverKey}${input.homeNamesKey}`,
         visibleWhen: (value: string) => (input.preserveQuery ? value.length : value.trim().length) >= (input.minQueryLength ?? 1),
         resultFiltering: 'provider',
         showSkeletonsOnFirstLoad: true,
@@ -663,7 +677,7 @@ function buildDynamicSection(
                 // so any row read alone, spoken or scrolled to, still says where it lands.
                 const lines = groupFileContentLines(page.results);
                 const options: SelectionListOption[] = lines.length === 0
-                    ? page.results.slice(0, input.rowLimit).map((result) => toOption(result, input.iconName, input.onCommit, undefined, seed.trim() || undefined,
+                    ? page.results.slice(0, input.rowLimit).map((result) => toOption(result, input.iconName, input.onCommit, resultHomeName(input.homeNames, result), undefined, seed.trim() || undefined,
                         previousById.get(buildUniversalSearchOptionId(result.sourceId, result.scopeKey, result.id))))
                     : input.groupByFile
                         ? (() => {
@@ -674,15 +688,16 @@ function buildDynamicSection(
                             }
                             return lines.flatMap(({ result, line }, index): SelectionListOption[] => {
                             const location = `${line.path}:${line.line}`;
+                            const homeName = resultHomeName(input.homeNames, result);
                             const lineOption: SelectionListOption = {
-                                ...toOption(result, input.iconName, input.onCommit, line),
+                                ...toOption(result, input.iconName, input.onCommit, homeName, line),
                                 label: location,
                                 labelContent: () => <FileContentLineLabel match={line} gutterDigits={gutterDigitsByPath.get(line.path) ?? 1} />,
                                 // The code is the row's title here; the file heading above says where.
-                                subtitle: undefined, subtitleContent: undefined,
+                                subtitle: homeName, subtitleContent: undefined,
                                 // An empty mark slot keeps the code on the file name's edge.
                                 icon: () => <View style={{ width: MENU_ROW_METRICS.iconBoxSizePx }} />,
-                                accessibilityLabel: `${location} ${line.text.trim()}`,
+                                accessibilityLabel: [`${location} ${line.text.trim()}`, homeName].filter(Boolean).join(', '),
                             };
                             if (index > 0 && lines[index - 1]!.line.path === line.path) return [lineOption];
                             const matches = lines.filter((entry) => entry.line.path === line.path)
@@ -698,12 +713,13 @@ function buildDynamicSection(
                         })()
                         : lines.slice(0, input.rowLimit).map(({ result, line }) => {
                             const location = `${line.path}:${line.line}`;
+                            const homeName = resultHomeName(input.homeNames, result);
                             return {
-                                ...toOption(result, input.iconName, input.onCommit, line),
+                                ...toOption(result, input.iconName, input.onCommit, homeName, line),
                                 label: location,
                                 labelContent: () => <FileContentLabel match={line} />,
                                 labelEllipsizeMode: 'head' as const,
-                                accessibilityLabel: `${location} ${line.text.trim()}`,
+                                accessibilityLabel: [`${location} ${line.text.trim()}`, homeName].filter(Boolean).join(', '),
                             };
                         });
                 if (input.sourceId === UNIVERSAL_SEARCH_SOURCE_IDS.fileContent && !input.groupByFile && input.onShowAll && (options.length > 0 || page.hasMore)) {
@@ -742,7 +758,7 @@ function buildDynamicSection(
                             // A heading, not a choice: the keyboard passes over it.
                             disabled: true,
                             content: <QuickOpenGroupHeading title={t('universalSearch.quickOpen.recent')} />,
-                        }, ...noMatch.recent.slice(0, NO_MATCH_RECENT_ROWS).map(result => toOption(result, 'file', input.onCommit)));
+                        }, ...noMatch.recent.slice(0, NO_MATCH_RECENT_ROWS).map(result => toOption(result, 'file', input.onCommit, resultHomeName(input.homeNames, result))));
                     }
                 }
                 if (input.sourceId === UNIVERSAL_SEARCH_SOURCE_IDS.files && page.hasMore && source.loadMore) {
@@ -846,7 +862,8 @@ function buildVirtualizedFilesOptions(input: BuildUniversalSearchSectionsInput):
         items, optionCount: ids.length, stateKey: '',
         getOption: index => {
             if (!focusable(index)) throw new RangeError('Unknown quick-open option');
-            return toOption(index < recent.length ? recent[index]! : changed.getResult(changedIndexes[index - recent.length]!), 'file', input.onCommitResult);
+            const result = index < recent.length ? recent[index]! : changed.getResult(changedIndexes[index - recent.length]!);
+            return toOption(result, 'file', input.onCommitResult, resultHomeName(input.homeNames, result));
         },
         getOptionId: index => ids[index] ?? '',
         findOptionIndexById: id => positions.get(id)?.optionIndex ?? -1,
@@ -885,14 +902,17 @@ export function buildUniversalSearchBaseSections(
     const queryPresence = hasQuery ? 'x' : '';
     const rowLimit = input.rowLimit ?? UNIVERSAL_SEARCH_PAGE_SIZE;
     const onCommit = input.onCommitResult;
+    const homeNamesKey = input.homeNames?.size ? `|homes:${JSON.stringify([...input.homeNames])}` : '';
+    const dynamicSection = (section: Omit<Parameters<typeof buildDynamicSection>[0], 'homeNames' | 'homeNamesKey'>) =>
+        buildDynamicSection({ ...section, homeNames: input.homeNames, homeNamesKey });
     const previousOptions = new Map(previousSections?.flatMap(section => section.kind === 'static'
         ? section.options.filter(hasUniversalSearchOptionProjection).map(option => [option.id, option] as const) : []));
     const localOption = (result: UniversalSearchResult, iconName: IconName, optionTitleQuery?: string) =>
-        toOption(result, iconName, onCommit, undefined, optionTitleQuery,
+        toOption(result, iconName, onCommit, resultHomeName(input.homeNames, result), undefined, optionTitleQuery,
             previousOptions.get(buildUniversalSearchOptionId(result.sourceId, result.scopeKey, result.id)));
     const sections: SelectionListSectionDescriptor[] = [];
     const scopedToContent = input.source === 'fileContent';
-    if (input.source === 'symbols') return buildDynamicSection({ sourceId: 'symbols',
+    if (input.source === 'symbols') return dynamicSection({ sourceId: 'symbols',
         title: t('universalSearch.quickOpen.symbols'), source: input.symbols ?? { status: 'absent' },
         iconName: 'file', minQueryLength: 0, onCommit }).map(section => ({ kind: 'dynamic' as const, ...section }));
     if (input.source === 'files') {
@@ -906,17 +926,17 @@ export function buildUniversalSearchBaseSections(
                 kind: 'static', id, title, options: results.map(result => localOption(result, 'file')),
             }] : []);
             if (input.filesStatusHint && groups.length > 0) return groups.map((group, index) => index === 0 ? { ...group, resultHint: input.filesStatusHint } : group);
-            if (input.filesStatusHint) return buildDynamicSection({ sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.files,
+            if (input.filesStatusHint) return dynamicSection({ sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.files,
                 title: t('universalSearch.sections.files'), source: { status: 'unavailable',
                     resolverKey: input.files.status === 'absent' ? input.filesStatusHint : input.files.resolverKey, hint: input.filesStatusHint },
                 iconName: 'file', minQueryLength: 0, onCommit }).map(section => ({ kind: 'dynamic' as const, ...section }));
             // Nothing recent and nothing changed yet: the folder's own files, never "No matches" for an empty query (lab FB2).
-            if (groups.length === 0) return buildDynamicSection({ sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.files,
+            if (groups.length === 0) return dynamicSection({ sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.files,
                 title: t('universalSearch.sections.files'), source: input.files, iconName: 'file', minQueryLength: 0, onCommit,
             }).map(section => ({ kind: 'dynamic' as const, ...section }));
             return groups;
         }
-        return buildDynamicSection({ sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.files, title: t('universalSearch.sections.files'),
+        return dynamicSection({ sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.files, title: t('universalSearch.sections.files'),
             source: input.files, iconName: 'file', onCommit,
             ...(input.filesNoMatch ? { noMatch: { ...input.filesNoMatch, recent: input.recentFiles ?? [] } } : {}),
         }).map(section => ({ kind: 'dynamic' as const, ...section }));
@@ -948,7 +968,7 @@ export function buildUniversalSearchBaseSections(
             resultTransition: 'none' as const,
             resolve: async () => ({ options: folderSuggestions(folders.slice(0, INLINE_FILE_CONTENT_LINES)) }),
         }]
-        : buildDynamicSection({ sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.fileContent, title: t('universalSearch.content.textInFiles'), source: input.fileContent ?? { status: 'absent' }, iconName: 'file', preserveQuery: true, scopeLabel: input.fileContentScopeLabel, onShowAll: input.onShowAllFileMatches, onCommit,
+        : dynamicSection({ sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.fileContent, title: t('universalSearch.content.textInFiles'), source: input.fileContent ?? { status: 'absent' }, iconName: 'file', preserveQuery: true, scopeLabel: input.fileContentScopeLabel, onShowAll: input.onShowAllFileMatches, onCommit,
         // Inline (lab G1) the group shows the best few lines and then "All N matches"; the scope lists every line by file.
         ...(scopedToContent ? { groupByFile: true } : { rowLimit: INLINE_FILE_CONTENT_LINES }) }).map((section) => ({ kind: 'dynamic' as const, ...section }));
     if (scopedToContent) return contentSections;
@@ -1049,7 +1069,7 @@ export function buildUniversalSearchBaseSections(
                             title: page.title,
                             ...(subtitle ? { subtitle } : {}),
                             target: { kind: 'settingsPage', route: page.route },
-                        }, 'sliders-horizontal', onCommit, undefined, undefined,
+                        }, 'sliders-horizontal', onCommit, undefined, undefined, undefined,
                             previousById.get(buildUniversalSearchOptionId(UNIVERSAL_SEARCH_SOURCE_IDS.settings,
                                 buildUniversalSearchScopeKey(['settings']), page.id)));
                     }),
@@ -1100,7 +1120,7 @@ export function buildUniversalSearchBaseSections(
         });
     }
 
-    for (const section of buildDynamicSection({
+    for (const section of dynamicSection({
         sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.transcript,
         title: t('universalSearch.sections.messages'),
         source: input.transcript,
@@ -1111,7 +1131,7 @@ export function buildUniversalSearchBaseSections(
         sections.push({ kind: 'dynamic', ...section });
     }
 
-    for (const section of buildDynamicSection({
+    for (const section of dynamicSection({
         sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.files,
         title: t('universalSearch.sections.files'),
         source: input.files,
@@ -1122,7 +1142,7 @@ export function buildUniversalSearchBaseSections(
     }
 
     sections.push(...contentSections);
-    for (const section of buildDynamicSection({
+    for (const section of dynamicSection({
         sourceId: UNIVERSAL_SEARCH_SOURCE_IDS.commits,
         title: t('universalSearch.sections.commits'),
         source: input.commits,

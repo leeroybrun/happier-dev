@@ -40,6 +40,7 @@ import { resolveAgentCatalogProjection } from '@/agents/backendCatalog/agentCata
 import { useMachineListForServer } from '@/sync/domains/state/storage';
 import { getMachineSentenceName, resolveSettledMachineDisplayNames } from '@/utils/sessions/machineDisplayNames';
 import { describeConversationSearchCoverage } from './conversationSearchCoverage';
+import { appendUniversalSearchHome } from './universalSearchOptionProjection';
 import { conversationSourceHasGroup, orderConversationSourceGroups, readConversationSourceGroup } from './conversationSourceGroup';
 import { COMMAND_SURFACE_DETAIL_PANE } from '@/modal/components/card/commandSurfaceCard';
 import { readExternalSessionExchange } from '@/components/sessions/external/browse/readExternalSessionExchange';
@@ -52,6 +53,7 @@ export type ExternalConversationSearchResultsProps = Readonly<{
     machineIds?: readonly string[];
     query: string;
     machineLabel: string;
+    homeName?: string;
     accountLifetime: ServerAccountScopeLifetime;
     onBack(): void;
     onRequestClose(): void;
@@ -437,7 +439,7 @@ function buildContentSourceModel(props: ContentSourceProps) {
             path: readExternalSessionBrowseCandidatePath(candidate), homeDir: props.homeDir, agentLabel: source.label, machineLabel: props.machineLabel, thread: candidate.thread });
         const relativeTime = candidate.updatedAtMs > 0 ? formatShortRelativeTime(candidate.updatedAtMs) : '';
         return { key: readExternalSessionBrowseCandidateKey(candidate), candidate, title: stripMarkdown(identity.title),
-            meta: [identity.secondaryLabel, relativeTime].filter(Boolean).join(' · '),
+            meta: [appendUniversalSearchHome(identity.secondaryLabel, props.homeName), relativeTime].filter(Boolean).join(' · '),
             open: () => openCurrent(candidate), show: onShow, agentId: source.agentId,
             isCurrent: () => selectionCurrent() && candidateCurrent(candidate),
             exchange: { request: { machineId: props.target.machineId, agentId: source.agentId, source: source.source, remoteSessionId: candidate.remoteSessionId },
@@ -463,7 +465,10 @@ function ConversationResultCandidate({ candidate, source: model }: Readonly<{ ca
         titleHighlightQuery={props.query.trim() || undefined}
         contentAlign="start"
         icon={<AgentIcon agentId={source.agentId} size={ICON_SIZE.md} />}
-        accessibilityLabel={match ? `${t('externalSessions.browseContentOpen')}: ${stripMarkdown(identity.title)}` : stripMarkdown(identity.title)}
+        accessibilityLabel={appendUniversalSearchHome(
+            match ? `${t('externalSessions.browseContentOpen')}: ${stripMarkdown(identity.title)}` : stripMarkdown(identity.title),
+            props.homeName,
+        )}
         showChevron={false}
         onPress={open}
         onHoverIn={highlightThis}
@@ -475,7 +480,7 @@ function ConversationResultCandidate({ candidate, source: model }: Readonly<{ ca
         bottomElementInset="text"
         bottomElement={<ConversationHitSummary
             snippet={resolveConversationHitSnippet({ title: identity.title, snippet: candidate.match?.snippet ?? t('externalSessions.browseContentNotSearchable'), query: props.query })}
-            query={props.query} where={identity.secondaryLabel} atMs={candidate.updatedAtMs} messageCount={candidate.messageCount}
+            query={props.query} where={appendUniversalSearchHome(identity.secondaryLabel, props.homeName)} atMs={candidate.updatedAtMs} messageCount={candidate.messageCount}
             status={props.statusInMeta ? resolveConversationHitStatusLabel(candidate) : null} testID={`external-session-candidate-match:${candidate.remoteSessionId}`} />} /></View>;
 }
 

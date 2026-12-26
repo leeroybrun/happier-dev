@@ -119,6 +119,7 @@ import { useTerminalJumpStep } from '@/components/sessions/terminal/jump/useTerm
 import { useTerminalJumpScopeChrome } from '@/components/sessions/terminal/jump/useTerminalJumpScopeChrome';
 
 import { activateUniversalSearchResult } from './activateUniversalSearchResult';
+import { readUniversalSearchHomeName } from './universalSearchOptionProjection';
 import { useWorkspaceFileOpener } from '@/components/workspaces/files/useWorkspaceFileOpener';
 import {
     applyUniversalSearchQueryPresentation,
@@ -468,7 +469,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         const homeMachines = rows ?? [];
         return [serverId, resolveSettledMachineDisplayNames(homeMachines, resolveMachineDisplayNames(homeMachines))];
     })), [sessionMachineInventories]);
-    const sessionHomeNames = React.useMemo(() => new Map(profiles.map(profile => [resolveServerProfileScopeId(profile), profile.name])), [profiles]);
+    const homeNames = React.useMemo(() => new Map(profiles.map(profile => [resolveServerProfileScopeId(profile), profile.name])), [profiles]);
     const machineHomeById = React.useMemo(() => new Map(
         machines.flatMap((machine) => machine.metadata?.homeDir ? [[machine.id, machine.metadata.homeDir] as const] : []),
     ), [machines]);
@@ -490,7 +491,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
             buildUniversalSearchSessionTitleKey(scope.accountId!, canonicalScopeServerId, sessionId))
         : undefined, [canonicalScopeServerId, scope.accountId, selectedCredentialIsCurrent, pinnedSessionIds]);
     const rowSessionEntities = useRowDerivationCache<UniversalSearchSessionEntity>([sessionCredentialBindings,
-        sessionMachineNamesByServerId, sessionHomeNames, allHomeSessions, sessionOrganizationListViewStates, readRowWorkspace]);
+        sessionMachineNamesByServerId, sessionOrganizationListViewStates, readRowWorkspace]);
     const sessionEntities = React.useMemo<readonly UniversalSearchSessionEntity[]>(() => {
         if (source !== undefined || terminalScope !== null) return EMPTY_SESSION_ENTITIES;
         const nowMs = Date.now();
@@ -519,8 +520,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
             const projectLabel = withoutFolder
                 ? t('session.folderless.chats')
                 : workspace?.label?.trim() || path.split(/[\\/]/).filter(Boolean).pop() || '';
-            const subtitle = [projectLabel, sessionMachineNamesByServerId.get(canonicalServerId)?.get(machineId) ?? '',
-                ...(allHomeSessions ? [sessionHomeNames.get(canonicalServerId) ?? ''] : [])].filter(Boolean).join(' · ');
+            const subtitle = [projectLabel, sessionMachineNamesByServerId.get(canonicalServerId)?.get(machineId)].filter(Boolean).join(' · ');
             // The Session list's own mark owner decides which Agent leads the row.
             const agentId = readSessionRowPresentationAgentId(session);
             const entity: UniversalSearchSessionEntity = {
@@ -595,7 +595,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
                     return deriveSessionEntity(binding, canonicalServerId, session, readNeedsYou(session));
                 });
         }).sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.updatedAt - a.updatedAt);
-    }, [allHomeSessions, hasQuery, isSessionVisible, pinnedSessionSearchIds, rowSessionEntities, readRowWorkspace, sessionHomeNames, sessionMachineNamesByServerId, sessionCredentialBindings, sessionListRowsByServerId, sessionOrganizationListViewStates, source, terminalScope]);
+    }, [allHomeSessions, hasQuery, isSessionVisible, pinnedSessionSearchIds, rowSessionEntities, readRowWorkspace, sessionMachineNamesByServerId, sessionCredentialBindings, sessionListRowsByServerId, sessionOrganizationListViewStates, source, terminalScope]);
     useSessionSearchContentDemand({
         rows: sessionListRowsByServerId,
         serverIds: sessionSearchServerIds,
@@ -872,13 +872,13 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         };
         // The structural corpus belongs to this inventory projection, never to each query/result batch.
         return buildUniversalSearchSections({
-            query: '', source: 'files', commands: [], sessions: [], projects: [], searchSettingsPages: () => [],
+            query: '', source: 'files', homeNames, commands: [], sessions: [], projects: [], searchSettingsPages: () => [],
             transcript: { status: 'absent' }, files: { status: 'absent' }, commits: { status: 'absent' }, pluginSections: [],
             recentFiles: recentFileResults, changedFileSource, changedFilesScope: activeSession ? 'session' : 'folder',
             ...(workspaceScopeUnreachable ? { filesStatusHint: t('universalSearch.quickOpen.offline', { machine: machineLabel }) } : {}),
             onCommitResult: commitSearchResult,
         }, 'virtualized');
-    }, [commitSearchResult, activeSession?.id, changedFileLines, machineLabel, quickOpenSources.changed, recentFileResults, scope.accountId, source, workspaceRef?.id, workspaceScope, workspaceScopeUnreachable]);
+    }, [commitSearchResult, activeSession?.id, changedFileLines, homeNames, machineLabel, quickOpenSources.changed, recentFileResults, scope.accountId, source, workspaceRef?.id, workspaceScope, workspaceScopeUnreachable]);
     const emptyFileSelection = React.useRef('');
     React.useEffect(() => {
         const basis = `${workspaceResolverKey}|${source ?? ''}|${query}`;
@@ -1088,6 +1088,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         },
         projection: pluginProjection.pluginUiProjection,
         homeMachines: pluginSearchHomeMachines,
+        homeNames,
         localize: localizePluginText,
         scopedLaunchFacts: {
             serverId: scope.serverId,
@@ -1102,7 +1103,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         onCommitActivation: (run, machineClientPluginId) => {
             committedPluginActivationRef.current = { run, machineClientPluginId };
         },
-    }), [accountLifetime, appShellPluginProjection.interactionEnabled, catalogueProjection, clientRegistrationRevision, currentUiContextReader, localizePluginText, pluginAccount.revision, pluginNavigationBinding?.openSurface, pluginProjection, pluginScopeIsCurrent, pluginSearchHomeMachines, readCurrentCatalogueProjection, scope.machineId, scope.serverId]);
+    }), [accountLifetime, appShellPluginProjection.interactionEnabled, catalogueProjection, clientRegistrationRevision, currentUiContextReader, homeNames, localizePluginText, pluginAccount.revision, pluginNavigationBinding?.openSurface, pluginProjection, pluginScopeIsCurrent, pluginSearchHomeMachines, readCurrentCatalogueProjection, scope.machineId, scope.serverId]);
 
     const accountIdByServerId = React.useMemo(() => new Map(
         [...credentialBindings].map(([serverId, binding]) => [serverId, binding.accountId]),
@@ -1256,6 +1257,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
     const baseSearchSections = React.useMemo(() => source === 'files' && !hasQuery && emptyFileProjection?.virtualizedOptionSource
         ? emptyFileProjection : buildUniversalSearchBaseSections({
         hasQuery,
+        homeNames,
         previousSections: previousSearchSections.current,
         commands: props.commands,
         commandActions,
@@ -1280,7 +1282,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
         commits,
         pluginSections,
         onCommitResult: commitSearchResult,
-    }, 'virtualized'), [commandActions, commitSearchResult, activeFilePath, activeSession, searchEverything, fileContentFolderLabel, emptyFileProjection, commits, fileContent, fileContentFolders, fileContentScopeLabel, files, pluginSections, projects, props.commands, hasQuery, recentFileResults, searchSettingsPages, sessionEntities, sessionInventoryStatus, pinnedSessionSearchIds, settingsCatalog.searchRevision, showAllFileMatches, source, symbolsSource, transcript, workspaceResolverKey, workspaceScope, workspaceScopeUnreachable, machineLabel]);
+    }, 'virtualized'), [commandActions, commitSearchResult, activeFilePath, activeSession, searchEverything, fileContentFolderLabel, emptyFileProjection, commits, fileContent, fileContentFolders, fileContentScopeLabel, files, pluginSections, projects, props.commands, hasQuery, homeNames, recentFileResults, searchSettingsPages, sessionEntities, sessionInventoryStatus, pinnedSessionSearchIds, settingsCatalog.searchRevision, showAllFileMatches, source, symbolsSource, transcript, workspaceResolverKey, workspaceScope, workspaceScopeUnreachable, machineLabel]);
     previousSearchSections.current = baseSearchSections.sections;
     const hasLocalQueryMatch = React.useMemo(() => {
         const trimmed = query.trim();
@@ -1674,6 +1676,7 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
     const listAccessibilityLabel = terminalJump ? t('terminalWorkspace.jump.title') : t('tools.names.search');
     if (externalConversationSearch?.accountLifetime.isCurrent()) {
         return <ExternalConversationSearchResults {...externalConversationSearch}
+            homeName={readUniversalSearchHomeName(homeNames, externalConversationSearch.target.serverId)}
             onBack={() => setExternalConversationSearch(null)}
             onRequestClose={props.onRequestClose}
             onOpenSession={async (sessionId, target, find) => {
