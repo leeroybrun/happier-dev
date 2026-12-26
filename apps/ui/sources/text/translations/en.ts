@@ -10940,8 +10940,9 @@ const enSession = {
       connected_account_not_lendable: 'This sign-in can’t be lent to another person’s Machine. Pick an API key for this start, or start it on your own Machine.',
       access_only_expired: 'The sign-in you picked has expired. Reconnect it in Connected Accounts, then start again.',
       access_only_expiry_unavailable: 'This sign-in doesn’t record when it ends, so it can’t be lent to another person’s Machine. Reconnect it in Connected Accounts, then start again.',
-      // Isolation causes share errors.agentIsolationUnavailable in the presentation owner, a read-only Role errors.rolePolicyUnenforceable.
-    } satisfies Record<Exclude<AgentStartupFailureCode, 'role_policy_unenforceable'> | RequesterSessionRuntimeRefusalCode
+      // Isolation causes share errors.agentIsolationUnavailable in the presentation owner, a read-only Role errors.rolePolicyUnenforceable,
+      // an unreachable conversation workflows.problem.conversationUnavailable.
+    } satisfies Record<Exclude<AgentStartupFailureCode, 'role_policy_unenforceable' | 'codex_continuation_unreachable'> | RequesterSessionRuntimeRefusalCode
       | Exclude<keyof typeof SESSION_PREPARATION_FAILURE_PREVIEWS,
         'agent_isolation_unavailable' | 'filesystem_identity_custody_unavailable' | AgentIsolationLaunchMaterialFailureCode>, string> & Record<string, string>,
     cloudAccountRequired: ({ connect }: Readonly<{ connect: string }>) => `No account is chosen for this Agent in the cloud, and one chosen for your computer isn’t used there. In Settings, open the Agent and use “${connect}” in its cloud row. You can take the same account.`,
