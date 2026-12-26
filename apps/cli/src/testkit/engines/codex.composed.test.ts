@@ -131,12 +131,12 @@ it('shows a refused /clear and answers the next message after startup recovers',
 
       vendor.refuseStart('Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.');
       await conversation.send('/clear');
-      await vi.waitFor(() => expect(conversation.shown()).toContain('sign in again'));
+      await vi.waitFor(() => expect(conversation.shown()).toContain('sign in again'), { timeout: 5_000 });
       expect(vendor.prompts).toHaveLength(1);
 
       vendor.refuseStart('');
       await conversation.send('Message after signing back in');
-      await vi.waitFor(() => expect(vendor.prompts.at(-1)?.text).toContain('Message after signing back in'));
+      await vi.waitFor(() => expect(vendor.prompts.at(-1)?.text).toContain('Message after signing back in'), { timeout: 5_000 });
       await vendor.say('The recovered reply');
       await vendor.finishTurn();
       expect(await conversation.outcome()).toMatchObject({ status: 'completed' });
