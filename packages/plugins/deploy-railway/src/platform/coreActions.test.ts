@@ -115,6 +115,22 @@ it.each([
   expect(requests).toHaveLength(1);
 }));
 
+it.each([
+  [null, 'provider_request_failed', 'railway_invalid_request'],
+  [{ serviceInstanceDeployV2: nativeDeploymentId }, 'outcome_unknown', 'railway_graphql_unavailable'],
+])('distinguishes Railway deploy validation refusal from partial data %j', (data, code, errorCode) => withVendor(() => ({
+  data,
+  errors: [{ message: 'Invalid input', extensions: { code: 'BAD_USER_INPUT' } }],
+}), async (kit, requests) => {
+  await expect(kit.invokeAction('deploy', deploy)).rejects.toMatchObject({
+    code,
+    data: { retryable: false, failureCause: {
+      phase: 'deployment.railway.send', errorCode, nativeErrorCode: 'BAD_USER_INPUT', httpStatus: 200,
+    } },
+  });
+  expect(requests).toHaveLength(1);
+}));
+
 it('preserves uncertainty when the exact deployment response exceeds the host limit', () => withVendor(() => {
   throw new PluginError({ code: 'plugin_fetch_response_too_large' });
 }, async (kit, requests) => {
