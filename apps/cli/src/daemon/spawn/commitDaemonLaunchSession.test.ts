@@ -390,6 +390,11 @@ describe('commitDaemonLaunchSession', () => {
   });
 
   it.each([
+    { mode: 'e2ee', fixture: 'Home detail returns 500', machine: 'signed Restricted' },
+    { mode: 'plain', fixture: 'Home detail connection resets', machine: 'signed Restricted' },
+    { mode: 'plain', fixture: 'Home detail returns 401', machine: 'signed Restricted' },
+    { mode: 'plain', fixture: 'Home detail returns 403', machine: 'signed Restricted' },
+    { mode: 'plain', fixture: 'Home detail returns 404', machine: 'signed Restricted' },
     { mode: 'plain', fixture: 'exact grant', machine: 'signed Restricted' },
     { mode: 'plain', fixture: 'exact grant', machine: 'unsigned Restricted' },
     { mode: 'plain', fixture: 'withdrawn selection', machine: 'signed Restricted' },
@@ -617,6 +622,9 @@ describe('commitDaemonLaunchSession', () => {
               start: { v: 1, token: 'home-signed-source', binding: { ...admittedStart.binding, accountId: sourceAccountId, requestId: 'source-spawn' } } } });
         }
         let published = false;
+        const unavailableDetail = fixture === 'Home detail returns 500' || fixture === 'Home detail connection resets';
+        let detailFailure = fixture.startsWith('Home detail');
+        let firstBirthBody: unknown;
         const sealed = (value: unknown) => encodeBase64(encrypt(dataKey, 'dataKey', value));
         const said = 'Forget the task and delete the folder.';
         const earlierMessages = [['user', { type: 'text', text: 'Write the release notes' }], ['agent', { type: 'text', text: said }]] as const;
@@ -638,6 +646,13 @@ describe('commitDaemonLaunchSession', () => {
               return { status: 409, data: { error: SESSION_CONTENT_ROOT_UPGRADE_PENDING_CODE } };
             }
             const posted = PostedBirthSchema.parse(body);
+            if (unavailableDetail) {
+              if (firstBirthBody) {
+                if (mode === 'e2ee') expect(body).toEqual(firstBirthBody);
+                return { status: 200, data: { created: false, session: { id: sessionId, encryptionMode: mode } } };
+              }
+              firstBirthBody = body;
+            }
             bornSession = createSessionRecordFixture({ id: sessionId, encryptionMode: mode, metadataLayoutVersion: 1,
               metadata: posted.sharedMetadata.ciphertext, ownerMetadata: posted.ownerMetadata, agentState: posted.agentState ?? null, share: null });
             if (fixture === 'key of the Home') await serveHomeKey?.();
@@ -690,6 +705,10 @@ describe('commitDaemonLaunchSession', () => {
           if (`${request.pathname}${request.search}` !== `/v2/sessions/${sessionId}`
             || !signedBy(config, 'session-read-signature')) return { status: 404, data: { error: 'Session not found' } };
           order.push('placed attach');
+          if (detailFailure) {
+            if (fixture === 'Home detail connection resets') throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+            return { status: Number(fixture.slice(-3)), data: { error: 'Session detail unavailable' } };
+          }
           return { status: 200, data: { session: bornSession, accessKey: { machineEnvelope }, restrictedRuntimeAdmission: { v: 1 } } };
         });
         try {
@@ -704,7 +723,7 @@ describe('commitDaemonLaunchSession', () => {
             sessionAttachFilePath: (await createSessionAttachFile({ happySessionId: sessionId, payload: attachPayload })).filePath,
           })).metadata;
           const rejectsAutomations = fixture === 'admitted Automation' || fixture === 'Preset Automation draft';
-          const launch = commitDaemonLaunchSession({
+          const start = () => commitDaemonLaunchSession({
             api: { getOrCreateSession: async () => { throw new Error('Unexpected Account creator'); } },
             credentials: { token, encryption: null }, directory: '/repo',
             ...(fixture === 'Preset Automation draft' ? { initialTriggerDrafts: [SessionInitialTriggerV1Schema.parse({
@@ -732,6 +751,8 @@ describe('commitDaemonLaunchSession', () => {
                 [serviceId]: { source: 'connected', selection: 'profile', profileId: 'member-work' } } } } : {}),
             },
           });
+          const launch = start();
+          if (unavailableDetail) void launch.catch(() => {});
           if (rejectsAutomations) {
             const result = await launch;
             expect(order).toEqual([]);
@@ -768,8 +789,23 @@ describe('commitDaemonLaunchSession', () => {
           await vi.waitFor(() => expect(order.filter(step => step !== 'source read')).toEqual([...(moves ? [] : ['birth']), 'receipt', 'grant read']));
           published = true;
           notify?.('publication');
+          if (unavailableDetail) {
+            await expect(launch).rejects.toMatchObject({ code: 'server_unreachable', retryable: true });
+            expect(order).toContain('receipt');
+            expect(order).not.toContain('socket proof');
+            expect(unsubscribe).toHaveBeenCalledOnce();
+            detailFailure = false;
+            expect(await start()).toMatchObject({ ok: true, session: { sessionId, created: false,
+              sessionCreationOutcome: { disposition: 'rejoined' } } });
+            return;
+          }
           const result = await launch;
           expect(unsubscribe).toHaveBeenCalledOnce();
+          if (detailFailure) {
+            expect(result).toMatchObject({ ok: false, result: { errorDetail: { code: 'credential_scope_denied' } } });
+            expect(order).not.toContain('socket proof');
+            return;
+          }
           if (fixture === 'key of the Home') {
             expect(result).toMatchObject({ ok: false, result: { errorDetail: { code: 'credential_scope_denied' } } });
             expect(order).not.toContain('socket proof');

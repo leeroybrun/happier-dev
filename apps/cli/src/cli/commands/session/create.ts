@@ -242,6 +242,7 @@ export async function cmdSessionCreate(
     }
     const launchError = 'launchError' in created ? created.launchError : undefined;
     const launchMessage = code === 'agent_signed_out'
+      || launchError?.code === 'server_unreachable'
       || launchError?.code === SESSION_CONTENT_ROOT_UPGRADE_PENDING_CODE
       || (launchError?.code === 'CHILD_EXITED_BEFORE_WEBHOOK' && launchError.childExit)
       ? launchError?.message ?? code : code;

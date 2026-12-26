@@ -212,7 +212,7 @@ export async function commitDaemonLaunchSession(input: Readonly<{
     }
     // The grants and the Session open with one key: the one the person's sealed start brought.
     const sessionRead = { sessionId: birth.sessionId, binding: authorization.binding, authority, token, signal,
-      sessionKeyDigest: requester?.sessionKeyDigest };
+      sessionKeyDigest: requester?.sessionKeyDigest, reportHomeReadFailure: true as const };
     const grants = await readRestrictedDaemonSessionEnvironment({
       sessionId: birth.sessionId, binding: authorization.binding, authority, token, selection, connectedSelection, teamSelection, signal,
       suppliedSecretNames: requester?.startValues?.secretEnvironmentNames ?? [], chosenSkills: requester?.startValues?.skills ?? [],

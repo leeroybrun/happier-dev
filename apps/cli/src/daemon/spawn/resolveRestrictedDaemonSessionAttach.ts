@@ -1,11 +1,14 @@
+import { PluginError } from '@happier-dev/plugin-sdk/errors';
 import type { ExternalActionExecutionAuthorizationBindingV1 } from '@happier-dev/protocol/actions/externalActionApi';
 import { bindRestrictedSessionSocketSigningPathV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationAuthorizationV1';
 import { resolveSessionAutoResumeAdmissionV1, SESSION_EXPLICIT_STOP_METADATA_KEY } from '@happier-dev/protocol/sessions/metadata/sessionExplicitStopV1';
 
+import { classifyServerEndpointError } from '@/api/client/classifyServerEndpointError';
 import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { openInstallationSealedDataKey } from '@/api/machine/openMachineInstallationDataKey';
 import { digestScopedSessionKey } from '@happier-dev/protocol/crypto/scopedSessionKeyDigestV1';
 import { readConfirmedRestrictedMachineInstallation } from '@/daemon/machineIdentity/pairedInstallationBinding';
+import { REQUESTER_HOME_READ_UNAVAILABLE_MESSAGE } from '@/daemon/sessionEncryption/requesterCurrentness';
 import { buildExistingSessionAttachContext } from '@/daemon/sessionEncryption/resolveExistingSessionAttachContext';
 import { opensWaitingSessionMessage } from '@/session/transport/encryption/openWaitingSessionMessage';
 import { resolveSessionTransportContextFromMaterial, type SessionTransportEncryptionMaterial } from '@/session/transport/encryption/sessionEncryptionContext';
@@ -27,6 +30,7 @@ type RestrictedDaemonSessionRead = Readonly<{
   /** Which key the person's sealed start brought. An encrypted Session under any other key does not open. */
   sessionKeyDigest: string | undefined;
   signal?: AbortSignal;
+  reportHomeReadFailure?: true;
 }>;
 
 /**
@@ -40,22 +44,31 @@ export async function openRestrictedDaemonSession(input: RestrictedDaemonSession
   const { sessionId, binding, authority, token, signal } = input;
   const { machineId, installationId, serverIdentityId: homeId } = binding;
   const path = `/v2/sessions/${encodeURIComponent(sessionId)}`;
+  const recipientPromise = binding.accountEncryptionMode === 'e2ee'
+    ? readConfirmedRestrictedMachineInstallation({
+        scope: { v: 1, homeId, machineId, installationId }, token, serverId: authority.projection.serverId,
+      }).then(
+        value => ({ ok: true as const, value }),
+        error => ({ ok: false as const, error }),
+      )
+    : null;
+  const headers = await authority.authorizeRequest({ method: 'GET', path }, signal).catch(() => {
+    signal?.throwIfAborted();
+    return null;
+  });
+  if (!headers) return null;
+  const detail = await runWithServerHttpBaseUrl(authority.projection.serverHttpBaseUrl, () =>
+    fetchRestrictedSessionAttachDetail({ token, sessionId, reason: 'manual-recovery', signal,
+      resolveAuthorizationHeaders: request => request.method === 'GET' && request.path === path ? headers : null })).catch(error => {
+    signal?.throwIfAborted();
+    if (input.reportHomeReadFailure && classifyServerEndpointError(error).retryable) {
+      throw new PluginError({ code: 'server_unreachable', retryable: true, message: REQUESTER_HOME_READ_UNAVAILABLE_MESSAGE }, { cause: error });
+    }
+    return null;
+  });
+  if (!detail?.runtimeAdmitted || detail.session.id !== sessionId || detail.session.encryptionMode !== binding.accountEncryptionMode) return null;
+  const rawSession = detail.session;
   try {
-    const recipientPromise = binding.accountEncryptionMode === 'e2ee'
-      ? readConfirmedRestrictedMachineInstallation({
-          scope: { v: 1, homeId, machineId, installationId }, token, serverId: authority.projection.serverId,
-        }).then(
-          value => ({ ok: true as const, value }),
-          error => ({ ok: false as const, error }),
-        )
-      : null;
-    const headers = await authority.authorizeRequest({ method: 'GET', path }, signal);
-    if (!headers) return null;
-    const detail = await runWithServerHttpBaseUrl(authority.projection.serverHttpBaseUrl, () =>
-      fetchRestrictedSessionAttachDetail({ token, sessionId, reason: 'manual-recovery', signal,
-        resolveAuthorizationHeaders: request => request.method === 'GET' && request.path === path ? headers : null }));
-    if (!detail?.runtimeAdmitted || detail.session.id !== sessionId || detail.session.encryptionMode !== binding.accountEncryptionMode) return null;
-    const rawSession = detail.session;
     if (binding.accountEncryptionMode === 'plain' && detail.machineEnvelope === null) {
       return { rawSession, material: { mode: 'plain' } };
     }

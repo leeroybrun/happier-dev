@@ -1,3 +1,4 @@
+import { isPluginError } from '@happier-dev/plugin-sdk/errors';
 import type { ExternalActionExecutionAuthorizationBindingV1 } from '@happier-dev/protocol/actions/externalActionApi';
 import { machineSecretGrantSubjectKey } from '@happier-dev/protocol/deployments/machineSecretGrantV1';
 import type { MachineSessionSecretGrantContentV1 } from '@happier-dev/protocol/deployments/machineSessionSecretGrantV1';
@@ -242,8 +243,9 @@ export async function readRestrictedDaemonSessionEnvironment(input: Readonly<{
         if (readSignal?.aborted) resume();
       });
     }
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
+    if (isPluginError(error) && error.code === 'server_unreachable') throw error;
     return deadline?.aborted ? missing : null;
   } finally {
     seed?.fill(0);

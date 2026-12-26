@@ -6,6 +6,8 @@ import { resolveOfflineReconnectionBackoffDelayMs } from '@/api/offline/serverCo
 import { delayUnrefAbortable } from '@/utils/time';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+export const REQUESTER_HOME_READ_UNAVAILABLE_MESSAGE = 'Requester Home is temporarily unavailable. Retry when it is available.';
+
 const REQUESTER_SESSION_CUSTODY_REFUSAL_CODES = [
   // Prior daemons reported all binding and Home refusals under this code.
   'requester_session_custody_binding_mismatch',
@@ -69,7 +71,7 @@ export function projectRequesterHomeReadFailure(error: unknown): unknown {
     const code = 'project_requester_home_unavailable';
     const cause = projectActionFailureCauseV1(error, 'requester.home_read');
     return new PluginError({ code, retryable: true,
-      message: 'Requester Home is temporarily unavailable. Retry when it is available.',
+      message: REQUESTER_HOME_READ_UNAVAILABLE_MESSAGE,
       failureCause: failure?.failureCause ?? {
         ...cause, errorCode: cause.errorCode ?? (unavailableActionRead ? 'server_unreachable' : code),
         httpStatus: cause.httpStatus ?? classification.statusCode ?? null,

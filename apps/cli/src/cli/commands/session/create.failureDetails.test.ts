@@ -315,7 +315,7 @@ it.each([
   }
 });
 
-it.each(['provider', 'unknown_model', 'unoffered_model', 'agent_signed_out', 'child_exit', 'content_root_pending', 'admission', 'wait_admission', 'wait_timeout', 'team_authentication', 'default_agent_unavailable'] as const)('preserves the typed %s cause through public Action transport and JSON or thrown Session-create errors', async (kind) => {
+it.each(['provider', 'unknown_model', 'unoffered_model', 'agent_signed_out', 'child_exit', 'content_root_pending', 'home_unavailable', 'admission', 'wait_admission', 'wait_timeout', 'team_authentication', 'default_agent_unavailable'] as const)('preserves the typed %s cause through public Action transport and JSON or thrown Session-create errors', async (kind) => {
   const waitsAfterCreation = kind === 'wait_admission' || kind === 'wait_timeout';
   const sessionId = 'c123456789012345678901234';
   const providerError = createProviderErrorV1('provider_endpoint_unavailable', {
@@ -338,11 +338,20 @@ it.each(['provider', 'unknown_model', 'unoffered_model', 'agent_signed_out', 'ch
     code: SESSION_CONTENT_ROOT_UPGRADE_PENDING_CODE,
     message: 'Open the Happier app signed in to this Account, then try again.',
   };
+  const homeUnavailable = {
+    kind: 'launch_error' as const,
+    code: 'server_unreachable',
+    message: 'Requester Home is temporarily unavailable. Retry when it is available.',
+  };
   const result = kind === 'content_root_pending'
     ? SessionSpawnNewResultV1Schema.parse(projectSessionSpawnFailure({
         errorCode: 'SPAWN_VALIDATION_FAILED',
         errorMessage: contentRootRefusal.message,
         errorDetail: contentRootRefusal,
+      }))
+    : kind === 'home_unavailable'
+    ? SessionSpawnNewResultV1Schema.parse(projectSessionSpawnFailure({
+        errorCode: 'SPAWN_FAILED', sessionId, errorMessage: homeUnavailable.message, errorDetail: homeUnavailable,
       }))
     : kind === 'team_authentication'
     ? SessionSpawnNewResultV1Schema.parse({ type: 'error', code: 'session_access_authentication_required', retryable: false })
@@ -409,6 +418,7 @@ it.each(['provider', 'unknown_model', 'unoffered_model', 'agent_signed_out', 'ch
           ? { code: 'target_unavailable', details: { reason: 'agent_contribution_unavailable' }, effectAttempted: false }
           : kind === 'wait_timeout' ? { code: 'timeout', sessionId }
           : kind === 'content_root_pending' ? { code: 'spawn_failed', launchError: contentRootRefusal }
+          : kind === 'home_unavailable' ? { code: 'spawn_failed', retryable: true, sessionId, launchError: homeUnavailable }
           : kind === 'child_exit' ? { code: 'spawn_failed', launchError: {
             code: 'CHILD_EXITED_BEFORE_WEBHOOK', childExit: { code: 1, signal: null },
           } }
@@ -431,6 +441,7 @@ it.each(['provider', 'unknown_model', 'unoffered_model', 'agent_signed_out', 'ch
           : kind === 'unoffered_model' ? { message: expect.stringContaining('does not offer the model “no-such-model”') }
           : kind === 'child_exit' ? { message: expect.stringContaining('module_not_found: nacl-fast.js') }
           : kind === 'content_root_pending' ? { message: expect.stringContaining(contentRootRefusal.message) }
+          : kind === 'home_unavailable' ? { message: expect.stringContaining(homeUnavailable.message) }
           : kind === 'team_authentication' ? { message: expect.stringMatching(/sign in.*method.*team/i) } : {}),
         });
         if (waitsAfterCreation) expect(thrown.message).toContain(sessionId);
