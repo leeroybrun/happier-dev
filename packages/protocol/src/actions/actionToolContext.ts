@@ -42,7 +42,10 @@ export function bindContextualActionToolInput(params: Readonly<{
 }>): unknown {
   if (!params.input || typeof params.input !== 'object' || Array.isArray(params.input)) return params.input;
   const defaults = params.contextualDefaults ?? getActionContextualDefaults(params.actionId, params.input);
-  const input = params.input as Readonly<Record<string, unknown>>;
+  const given = params.input as Readonly<Record<string, unknown>>;
+  // The Action spec prints each default's name; an Agent that sends the name back means the default.
+  const named = Object.entries(defaults ?? {}).filter(([field, name]) => given[field] === name).map(([field]) => field);
+  const input = named.length === 0 ? given : Object.fromEntries(Object.entries(given).filter(([field]) => !named.includes(field)));
   const additions: Record<string, unknown> = {};
   if (defaults?.discussionId === 'current_discussion' && !Object.prototype.hasOwnProperty.call(input, 'discussionId')) {
     const value = normalizeContextValue(params.context.defaultDiscussionId);
@@ -112,5 +115,5 @@ export function bindContextualActionToolInput(params: Readonly<{
       additions.browserSessionId = sessionId;
     }
   }
-  return Object.keys(additions).length === 0 ? params.input : { ...input, ...additions };
+  return Object.keys(additions).length === 0 ? input : { ...input, ...additions };
 }

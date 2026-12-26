@@ -44,10 +44,14 @@ describe('Session Machine defaults through the agent tool surface', () => {
       const defaulted = await invoke('session-machine', {});
       expect(defaulted, JSON.stringify(defaulted)).toMatchObject({ ok: true });
       expect(targets.at(-1)).toMatchObject({ machineId: 'session-machine' });
+      // The Action spec prints this word as the default, so an Agent may send it back.
+      expect(await invoke('session-machine', { machineId: 'current_session_machine' })).toMatchObject({ ok: true });
+      expect(targets.at(-1)).toMatchObject({ machineId: 'session-machine' });
       expect(await invoke('session-machine', { machineId: 'explicit-machine' })).toMatchObject({ ok: true });
       expect(targets.at(-1)).toMatchObject({ machineId: 'explicit-machine' });
       const before = targets.length;
       expect(await invoke(undefined, {})).toMatchObject({ ok: false, errorCode: 'invalid_parameters' });
+      expect(await invoke(undefined, { machineId: 'current_session_machine' })).toMatchObject({ ok: false, errorCode: 'invalid_parameters' });
       expect(targets).toHaveLength(before);
       refused = true;
       const denied = { ok: false, errorCode: 'permission_denied', error: 'permission_denied' };
