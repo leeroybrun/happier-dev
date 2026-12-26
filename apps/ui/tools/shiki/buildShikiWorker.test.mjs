@@ -26,6 +26,7 @@ test('emitted Shiki web worker bundles Oniguruma WASM without grammars or themes
         );
 
         const replies = [];
+        let nextReply = Promise.withResolvers();
         const context = {
             TextEncoder,
             TextDecoder,
@@ -37,6 +38,9 @@ test('emitted Shiki web worker bundles Oniguruma WASM without grammars or themes
             ArrayBuffer,
             DataView,
             WebAssembly,
+            Blob,
+            DecompressionStream,
+            Response,
             URL,
             atob,
             btoa,
@@ -45,7 +49,11 @@ test('emitted Shiki web worker bundles Oniguruma WASM without grammars or themes
             clearTimeout,
             queueMicrotask,
             console,
-            postMessage: (message) => replies.push(structuredClone(message)),
+            postMessage: (message) => {
+                const reply = structuredClone(message);
+                replies.push(reply);
+                nextReply.resolve(reply);
+            },
         };
         context.self = context;
         context.globalThis = context;
@@ -64,7 +72,7 @@ test('emitted Shiki web worker bundles Oniguruma WASM without grammars or themes
             ],
         };
 
-        await context.onmessage({
+        context.onmessage({
             data: {
                 id: 1,
                 type: 'tokenizeLines',
@@ -76,15 +84,16 @@ test('emitted Shiki web worker bundles Oniguruma WASM without grammars or themes
                 grammars: tsGrammar,
             },
         });
-        await new Promise((r) => setTimeout(r, 150));
+        const tokens = await nextReply.promise;
 
         assert.equal(replies.length, 1);
-        assert.equal(replies[0].ok, true);
+        assert.equal(tokens.ok, true, tokens.error);
         assert.equal(replies[0].id, 1);
         assert.equal(replies[0].tokensByLine[0].map((t) => t.text).join(''), 'const answer = 42;');
         assert.equal(replies[0].tokensByLine[0].find((t) => t.text === 'const')?.color, '#123456');
 
-        await context.onmessage({
+        nextReply = Promise.withResolvers();
+        context.onmessage({
             data: {
                 id: 2,
                 type: 'tokenizeScopeLines',
@@ -93,10 +102,10 @@ test('emitted Shiki web worker bundles Oniguruma WASM without grammars or themes
                 lines: ['export class Box {', '  read(): void {}', '}'],
             },
         });
-        await new Promise((r) => setTimeout(r, 50));
+        const scope = await nextReply.promise;
 
         assert.equal(replies.length, 2);
-        assert.equal(replies[1].ok, true);
+        assert.equal(scope.ok, true, scope.error);
         assert.equal(replies[1].scopeLines[0].find((t) => t.text === 'Box')?.column, 13);
     } finally {
         await rm(directory, { recursive: true, force: true });

@@ -29,8 +29,6 @@ const exclude = [
   'apps/ui/scripts/webHmrOptOutComposition.test.mjs',
   'apps/ui/tools/atmosphere/buildAtmosphereRenderers.test.mjs',
   'apps/ui/tools/iroh/productionCarrierPageSeam.test.mjs',
-  'apps/ui/tools/password/buildPasswordKdfWorker.test.mjs',
-  'apps/ui/tools/shiki/buildShikiWorker.test.mjs',
   // Build-input, native package, QA and worker-shard fixtures disagree with current source or host tools.
   'apps/ui/scripts/ensureWorkspacePackagesBuilt.test.mjs',
   'apps/ui/scripts/nativeModulesPackageContract.test.mjs',

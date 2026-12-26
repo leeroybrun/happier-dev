@@ -27,21 +27,26 @@ test('the emitted crypto worker opens canonical envelopes without Metro, Node or
         const selected = [vectors.directSecretKey, vectors.compatibilitySeed, vectors.undersizedDataKeyEnvelope, vectors.oversizedDataKeyEnvelope];
         const replies = [];
         const context = {
-            TextEncoder, TextDecoder, Uint8Array,
+            TextEncoder, TextDecoder, Uint8Array, performance,
             postMessage: (message, transfer) => replies.push(structuredClone(message, { transfer })),
         };
         runInNewContext(await readFile(outputFile, 'utf8'), context);
-        const data = selected.map(vector => ({
-            envelope: new Uint8Array(Buffer.from(vector.envelope.hex, 'hex')),
-            recipientSecretKeyOrSeed: new Uint8Array(Buffer.from(vector.recipientSecretKeyOrSeed.hex, 'hex')),
-        }));
-        context.onmessage({ data });
-        assert.equal(replies.length, 1);
-        assert.equal(replies[0].status, 'ok');
-        assert.deepEqual(replies[0].items.map(item => item?.byteLength ?? null), [32, 32, null, null]);
-        assert.equal(Buffer.from(replies[0].items[0]).toString('hex') === vectors.directSecretKey.dataKey.hex, true);
-        assert.equal(Buffer.from(replies[0].items[1]).toString('hex') === vectors.compatibilitySeed.dataKey.hex, true);
-        assert.equal(data.every(item => item.recipientSecretKeyOrSeed.every(byte => byte === 0)), true);
+        assert.deepEqual(replies.shift(), { status: 'ready' });
+        const opened = [];
+        for (const vector of selected) {
+            const recipientSecretKeyOrSeed = new Uint8Array(Buffer.from(vector.recipientSecretKeyOrSeed.hex, 'hex'));
+            const envelope = new Uint8Array(Buffer.from(vector.envelope.hex, 'hex'));
+            await context.onmessage({ data: { items: [envelope], recipientSecretKeyOrSeed } });
+            assert.equal(replies.length, 1);
+            const reply = replies.shift();
+            assert.equal(reply.status, 'ok');
+            assert.equal(reply.items.length, 1);
+            opened.push(reply.items[0]);
+            assert.equal(recipientSecretKeyOrSeed.every(byte => byte === 0), true);
+        }
+        assert.deepEqual(opened.map(item => item?.byteLength ?? null), [32, 32, null, null]);
+        assert.equal(Buffer.from(opened[0]).toString('hex') === vectors.directSecretKey.dataKey.hex, true);
+        assert.equal(Buffer.from(opened[1]).toString('hex') === vectors.compatibilitySeed.dataKey.hex, true);
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
