@@ -71,6 +71,7 @@ describe('requester Account currentness while disconnected', () => {
       expect(outcomes).toHaveLength(1);
       await settled;
       if (scenario === 'abort') expect(outcomes[0]).toBe(abort.signal.reason);
+      else if (scenario === 'auth_failed') expect(outcomes[0]).toMatchObject({ code: 'not_authenticated', response: { status: 401 } });
       else {
         expect(outcomes[0]).toBeInstanceOf(AccountEncryptionCurrentnessUnavailableError);
         expect(outcomes[0]).toMatchObject({ retryable: true });

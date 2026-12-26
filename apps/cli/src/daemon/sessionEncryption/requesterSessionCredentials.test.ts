@@ -520,6 +520,7 @@ async function home(options: Readonly<{ sessionId?: string; creationMachineId?: 
   let sessionRole: 'owner' | 'view' = 'owner';
   let sessionDeleted = false;
   let loseDuringVerification = false;
+  let revokedBearer: string | undefined;
   let unavailablePath: string | null = null;
   let acpCatalog: AcpCatalogRecordV1 = { v: 1, definitions: [] };
   let settingsAvailable = true;
@@ -559,6 +560,8 @@ async function home(options: Readonly<{ sessionId?: string; creationMachineId?: 
     const path = request.url.split('?', 1)[0]!;
     requests.push({ path, url: request.url, bearer: request.headers.authorization, purpose: request.headers['x-happier-request-purpose'],
       ...(signed ? { sessionActionAuthorized: true as const } : {}) });
+    if (revokedBearer && request.headers.authorization === `Bearer ${revokedBearer}`)
+      return reply.code(401).send({ error: 'invalid_token' });
     if (request.headers[EXTERNAL_ACTION_EXECUTION_AUTHORIZATION_HEADER.toLowerCase()] && !signed)
       return reply.code(403).send({ error: 'access_denied' });
     if (path === unavailablePath) return reply.code(503).send({ error: 'home_unavailable' });
@@ -721,6 +724,7 @@ async function home(options: Readonly<{ sessionId?: string; creationMachineId?: 
     setMachineRole: (value: 'manage' | 'use') => { machineRole = value; for (const row of machineRows) row.access.role = value; },
     readReturnedRows: () => ({ machine: machineRowsReturned, grants: grantRowsReturned }),
     setSessionActionAuthorization: (value: ExternalActionExecutionAuthorizationV1) => { sessionActionAuthorization = value; },
+    revokeBearer: (token: string) => { revokedBearer = token; },
     setUnavailablePath: (value: string | null) => { unavailablePath = value; },
     setSettingsAvailable: (value: boolean) => { settingsAvailable = value; },
     setAcpCatalog: (record: AcpCatalogRecordV1) => { acpCatalog = record; },
@@ -1864,6 +1868,56 @@ describe('requester Session lifecycle custody', () => {
       } finally { host.setUnavailablePath(null); vi.restoreAllMocks(); await prepared.cleanupOnFailure(); }
     },
   );
+
+  it('reopens a protected guest Session with its fresh sign-in while the old observer is still held', async () => {
+    const secret = new Uint8Array(32).fill(23);
+    const host = await home({ encryptionSecret: secret });
+    const binding = { happyHomeDir: directory!, sessionId: 'session', attribution, homeServerIdentityId: 'srv_original_home' };
+    const freshToken = credentials.token.replace(/\.signature$/, '.fresh-signature');
+    const sockets = new Map<string, ReturnType<typeof createApiSessionSocketStub>>();
+    const refused = createDeferred();
+    let revoked = false;
+    socketBoundary.connect = auth => {
+      const { token } = auth as { token: string };
+      const socket = createApiSessionSocketStub();
+      sockets.set(token, socket);
+      if (token === credentials.token) {
+        const connect = socket.connect.getMockImplementation()!;
+        socket.connect.mockImplementation(() => {
+          if (!revoked) return connect();
+          socket.trigger('connect_error', Object.assign(new Error('invalid-token'), { data: { statusCode: 401, error: 'invalid-token' } }));
+          refused.resolve();
+          return socket;
+        });
+      }
+      return socket;
+    };
+    // A Session on Alice's computer can still retain Bob's old observation at revocation.
+    const old = acquireRequesterAccountEncryptionCurrentness({ ...attribution, serverBaseUrl: origin, token: credentials.token });
+    try {
+      await old.read();
+      revoked = true;
+      host.revokeBearer(credentials.token);
+      const oldSocket = sockets.get(credentials.token)!;
+      oldSocket.connected = false;
+      oldSocket.trigger('disconnect', 'io server disconnect');
+      await refused.promise;
+      await createRequesterSessionCredentialCustody({ ...binding,
+        credentials: { token: freshToken, encryption: { type: 'legacy', secret } } });
+      const recovered = await resolveRequesterSessionBootstrap({ ...binding, serverHttpBaseUrl: origin,
+        machineAdmissionBoundary: host.boundary });
+      try {
+        expect(recovered?.credentials.token).toBe(freshToken);
+        expect(await recovered?.isCurrent()).toBe(true);
+        expect(sockets.has(freshToken)).toBe(true);
+        await expect(old.read()).rejects.toMatchObject({ code: 'not_authenticated', response: { status: 401 } });
+        await old.dispose();
+        expect(await recovered?.isCurrent()).toBe(true);
+        expect(host.requests.some(request => request.bearer === 'Bearer alice-daemon'
+          && request.path === '/v1/account/encryption/currentness')).toBe(false);
+      } finally { await recovered?.dispose(); }
+    } finally { await old.dispose(); socketBoundary.connect = undefined; }
+  });
 
   it('recovers protected Session custody when a peer with its exact credential disposes during admission', async () => {
     const secret = new Uint8Array(32).fill(23);

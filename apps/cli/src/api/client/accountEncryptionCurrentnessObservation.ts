@@ -12,6 +12,7 @@ import { fetchAccountEncryptionCurrentnessFromServer, AccountEncryptionCurrentne
 import { readAccountEncryptionCurrentnessFromAttempt, recordAccountEncryptionCurrentnessInAttempt, runWithAccountEncryptionCurrentnessAttempt } from './accountEncryptionCurrentnessAttempt';
 import { normalizeServerHttpBaseUrl, resolveServerHttpBaseUrl, runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { classifyTransportErrorToProbeResult } from '@/api/connection/classifyTransportErrorToProbeResult';
+import { createAuthenticationHttpStatusError, isAuthenticationStatus } from './httpStatusError';
 import { readAccountIdFromToken } from '@/cloud/decodeJwtPayload';
 import { logger } from '@/ui/logger';
 import { DEFAULT_ACCOUNT_CHANGES_PAGE_LIMIT, fetchChanges } from '@/api/changes';
@@ -120,6 +121,7 @@ type SharedObservation = Omit<Observation, 'readHomeSessionDefaults' | 'captureL
     peek(): AccountEncryptionIdentity | null;
     /** On this connection the Home took back what it had said about the Account's encryption. */
     isWithdrawn(): boolean;
+    authenticationRefusal(): ReturnType<typeof createAuthenticationHttpStatusError> | undefined;
     releaseCredential(token: string): Promise<void>;
 };
 
@@ -429,7 +431,9 @@ function isAccountWakeOutsideFollowKinds(body: unknown, machineAvailabilityDeman
 export function acquireRequesterAccountEncryptionCurrentness(scope: Scope): Observation {
     const key = scopeKey(scope);
     let shared = observations.get(key);
-    if (!shared) {
+    // A fresh admitted sign-in starts its own channel after revocation. Existing
+    // holders keep the refusal they received through the previous channel.
+    if (!shared || (shared.authenticationRefusal() && !shared.references.has(scope.token))) {
         shared = createObservation(scope);
         observations.set(key, shared);
     }
@@ -539,10 +543,10 @@ export function acquireRequesterAccountEncryptionCurrentness(scope: Scope): Obse
             subscriptions.clear();
             if (--credentialReferences.count === 0) owned.references.delete(scope.token);
             if (owned.references.size !== 0) {
-                await owned.releaseCredential(scope.token);
+                if (observations.get(key) === owned) await owned.releaseCredential(scope.token);
                 return;
             }
-            observations.delete(key);
+            if (observations.get(key) === owned) observations.delete(key);
             await owned.dispose();
         },
     };
@@ -553,6 +557,7 @@ function createObservation(scope: Scope): SharedObservation {
     let activeToken = scope.token;
     let activeTransport: ManagedConnectionTransport | undefined;
     let connectionReady: Promise<void> | null = null;
+    let authenticationRefusal: ReturnType<typeof createAuthenticationHttpStatusError> | undefined;
     let stopping: Promise<void> | null = null;
     let lifetime = new AbortController();
     const retirement = new AbortController();
@@ -955,7 +960,11 @@ function createObservation(scope: Scope): SharedObservation {
             createTransport,
             probeReadiness: async () => ({ status: 'ready' }), classifyTransportErrorToProbeResult,
             onStateChange: state => { for (const waiter of connectionWaiters) waiter(state); },
-            onAuthFailed: () => {
+            onAuthFailed: ({ probe }) => {
+                const status = probe.statusCode;
+                if (isAuthenticationStatus(status)) {
+                    authenticationRefusal = createAuthenticationHttpStatusError(status, 'Requester sign-in refused');
+                }
                 connected = false; invalidate(); currentness.disconnected();
                 publishEnvironmentAccess({ kind: 'retired' });
                 publishInventory({ kind: 'disconnected' });
@@ -1007,6 +1016,7 @@ function createObservation(scope: Scope): SharedObservation {
                 connectionWaiters.delete(settle);
             }
         }
+        if (authenticationRefusal) throw authenticationRefusal;
         if (!connected) throw Object.assign(new AccountEncryptionCurrentnessUnavailableError(), { retryable: true });
         return readerSignal;
     };
@@ -1108,6 +1118,7 @@ function createObservation(scope: Scope): SharedObservation {
             const nextToken = references.keys().next().value;
             if (nextToken === undefined) return;
             activeToken = nextToken;
+            authenticationRefusal = undefined;
             activeTransport = undefined;
             connected = false;
             invalidate();
@@ -1137,6 +1148,7 @@ function createObservation(scope: Scope): SharedObservation {
         isCurrent: expected => !disposed && (unsupported || connected && currentness.isCurrent(expected)),
         peek: currentness.peek,
         isWithdrawn: () => connected && withdrawn,
+        authenticationRefusal: () => authenticationRefusal,
         async read(signal, options) {
             const readerSignal = await prepareRead(signal, options);
             return unsupported ? projectAccountEncryptionIdentity(await readFallback(readerSignal))
