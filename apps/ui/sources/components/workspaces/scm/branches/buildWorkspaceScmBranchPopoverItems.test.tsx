@@ -73,6 +73,10 @@ describe('buildWorkspaceScmBranchPopoverItems (Git lab BR)', () => {
         const { worktreeItems } = buildWorkspaceScmBranchPopoverItems({ ...base, canCreateWorktrees: true, canLaunchWorktreeSession: true,
             hasMachineTarget, worktreeRows: [{ path: '/repo/.dev/worktree/dev', branch: 'dev' }] });
         expect(worktreeItems.find(({ id }) => id === 'worktree:remove:/repo/.dev/worktree/dev')?.disabled).toBe(!hasMachineTarget);
+        // Each row that waits for the computer says so.
+        const waiting = worktreeItems.filter(({ subtitle }) => subtitle === 'surfaceState.unreachable.title').map(({ id }) => id);
+        expect(waiting).toEqual(hasMachineTarget ? []
+            : ['worktree:create-current-branch', 'worktree:prune', 'worktree:remove:/repo/.dev/worktree/dev']);
     });
 
     // The menu draws a checked row's check beside its designation; a row that drew its own showed two.

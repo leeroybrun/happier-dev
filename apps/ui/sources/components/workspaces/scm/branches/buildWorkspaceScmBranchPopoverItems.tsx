@@ -65,14 +65,15 @@ export function buildWorkspaceScmBranchPopoverItems(input: Readonly<{
     const worktreeItems: SelectableMenuItem[] = [];
     const glyph = (name: React.ComponentProps<typeof Icon>['name']) => <Icon name={name} size={15} color={input.checkIconColor} />;
     const startCategory = t('sessionGitBranches.category.start');
+    const waitsForMachine = input.hasMachineTarget ? null : t('surfaceState.unreachable.title');
 
     if (input.canCreateWorktrees) {
         worktreeItems.push({
             id: 'worktree:create-current-branch',
             title: t('files.branchMenu.worktrees.createFromCurrentBranchTitle'),
-            subtitle: input.currentBranch
+            subtitle: waitsForMachine ?? (input.currentBranch
                 ? t('files.branchMenu.worktrees.createFromCurrentBranchSubtitle', { branch: input.currentBranch })
-                : t('files.branchMenu.worktrees.createFromCurrentBranchDetachedSubtitle'),
+                : t('files.branchMenu.worktrees.createFromCurrentBranchDetachedSubtitle')),
             category: t('sessionGitBranches.category.worktrees'),
             left: glyph('git-branch'),
             disabled: !input.hasMachineTarget || !input.currentBranch,
@@ -80,7 +81,7 @@ export function buildWorkspaceScmBranchPopoverItems(input: Readonly<{
         worktreeItems.push({
             id: 'worktree:prune',
             title: t('files.branchMenu.worktrees.pruneTitle'),
-            subtitle: t('files.branchMenu.worktrees.pruneSubtitle'),
+            subtitle: waitsForMachine ?? t('files.branchMenu.worktrees.pruneSubtitle'),
             category: t('sessionGitBranches.category.worktrees'),
             disabled: !input.hasMachineTarget,
         });
@@ -104,7 +105,7 @@ export function buildWorkspaceScmBranchPopoverItems(input: Readonly<{
                 worktreeItems.push({
                     id: `worktree:remove:${worktree.path}`,
                     title: t('files.branchMenu.worktrees.removeTitle'),
-                    subtitle: t('files.branchMenu.worktrees.removeSubtitle', { target: worktree.branch ?? worktree.path }),
+                    subtitle: waitsForMachine ?? t('files.branchMenu.worktrees.removeSubtitle', { target: worktree.branch ?? worktree.path }),
                     category: t('sessionGitBranches.category.worktrees'),
                     disabled: !input.hasMachineTarget,
                 });
