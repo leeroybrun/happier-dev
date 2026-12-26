@@ -22113,6 +22113,7 @@ const voicePresenceTranslations = { fr: {
             ready: "Prêt à envoyer", changed: "La page a changé. Vérifie-la à nouveau.", destination: "Destination", button: "Bouton",
             hidden: "Masqué", empty: "Vide",
             sending: "Envoi…", sent: "Envoyé", notSent: "Non envoyé", draftKept: "Le brouillon est toujours sur la page.",
+            formEmptiedUnconfirmed: "Le formulaire est vide, mais la page n’a pas confirmé l’envoi.",
             unconfirmed: "Envoi non confirmé", checkPage: "Vérifie la page avant de réessayer.", cancelled: "Arrêté",
             youHaveControl: "Je n’ai rien envoyé, car tu as la main sur la page. Dis « continue » pour me la rendre.",
         },

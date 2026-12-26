@@ -313,9 +313,14 @@ export function createVoiceBrowserWork(host: Readonly<{
         }
         const clicked = interaction?.kind === 'submission';
         const pageMessages = clicked ? interaction.messages : [];
+        const formEmptied = clicked && page?.resultSummary.formEmptied === true;
         submit = null;
-        patch({ phase: 'unconfirmed', review: null, messages: clicked ? [t('browserTool.clickedPage'), ...pageMessages] : pageMessages });
-        return { ok: false, errorCode: 'outcome_unknown', error: 'outcome_unknown', details: { status: 'unconfirmed', clicked, pageMessages } };
+        const messages = clicked
+            ? [formEmptied ? t('voicePresence.browserWork.formEmptiedUnconfirmed') : t('browserTool.clickedPage'), ...pageMessages]
+            : pageMessages;
+        patch({ phase: 'unconfirmed', review: null, messages });
+        return { ok: false, errorCode: 'outcome_unknown', error: 'outcome_unknown',
+            details: { status: 'unconfirmed', clicked, pageMessages, ...(formEmptied ? { formEmptied } : {}) } };
     }
 
     /** Leave a hold. A draft that was waiting is read and asked again, whatever changed meanwhile. */

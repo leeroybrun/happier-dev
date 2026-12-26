@@ -21936,6 +21936,7 @@ const voicePresenceTranslations = { 'zh-Hant': {
             ready: "可以傳送", changed: "頁面已變更，請重新核對。", destination: "傳送至", button: "按鈕",
             hidden: "已隱藏", empty: "空白",
             sending: "正在傳送…", sent: "已傳送", notSent: "未傳送", draftKept: "草稿仍在頁面中。",
+            formEmptiedUnconfirmed: "表單現在已清空，但頁面沒有確認已傳送。",
             unconfirmed: "無法確認是否已傳送", checkPage: "請先檢查頁面，再重試。", cancelled: "已停止",
             youHaveControl: "頁面由你控制，所以我沒有傳送任何內容。說「繼續」即可把控制權交還給我。",
         },

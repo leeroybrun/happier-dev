@@ -22040,6 +22040,7 @@ const voicePresenceTranslations = { it: {
             ready: "Pronto per l’invio", changed: "La pagina è cambiata. Ricontrollala.", destination: "Destinazione", button: "Pulsante",
             hidden: "Nascosto", empty: "Vuoto",
             sending: "Invio in corso…", sent: "Inviato", notSent: "Non inviato", draftKept: "La bozza è ancora nella pagina.",
+            formEmptiedUnconfirmed: "Il modulo ora è vuoto, ma la pagina non ha confermato l’invio.",
             unconfirmed: "Invio non confermato", checkPage: "Controlla la pagina prima di riprovare.", cancelled: "Interrotto",
             youHaveControl: "Non ho inviato nulla perché hai tu il controllo della pagina. Di’ “continua” per ridarmelo.",
         },

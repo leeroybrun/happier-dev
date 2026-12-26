@@ -142,8 +142,8 @@ function canonicalForm(form: BrowserReviewedFormV1): BrowserReviewedFormV1 {
 
 /**
  * What the page shows after the click. `settled: false` means keep looking; its outcome is what stands if time runs out.
- * An alert is quoted and never accepted, and neither is a form that still holds the draft. A form that is gone counts
- * as accepted once the page says something new or another page opened; its absence alone says nothing.
+ * An alert is quoted and never accepted, and neither is a form that still holds the draft. An emptied form
+ * keeps waiting for a visible receipt. A form that is gone needs a new notice or another document.
  */
 export function reviewedOutcomeExpression(locator: string, form: BrowserReviewedFormV1): string {
   const hadText = form.fields.some(field => typeof field.value === 'string' && field.value !== '');
@@ -161,14 +161,18 @@ export function reviewedOutcomeExpression(locator: string, form: BrowserReviewed
     if (form) {
       const typed = controlsOf(form).filter(field => field instanceof HTMLTextAreaElement
         || field instanceof HTMLInputElement && !['checkbox', 'radio', 'file'].includes(field.type));
-      if (${hadText} && typed.length > 0 && typed.every(field => field.value === '')) {
-        return { settled: true, outcome: alerted ? 'unconfirmed' : 'accepted', messages: fresh };
-      }
-      const blocked = form.noValidate ? [] : controlsOf(form).filter(field => field.matches(':invalid'))
+      const emptied = ${hadText} && typed.length > 0 && typed.every(field => field.value === '');
+      // Resetting after a send can make required fields invalid again.
+      const blocked = emptied || form.noValidate ? [] : controlsOf(form).filter(field => field.matches(':invalid'))
         .map(field => [labelOf(field), text(field.validationMessage)].filter(Boolean).join(': '));
       const errors = fieldErrors(form);
       if (blocked.length > 0) return { settled: true, outcome: 'refused', messages: blocked };
       if (errors.some(error => !seen.includes(error))) return { settled: true, outcome: 'refused', messages: errors };
+      if (emptied) {
+        if (alerted) return { settled: true, outcome: 'unconfirmed', messages: fresh, formEmptied: true };
+        if (fresh.length > 0) return { settled: true, outcome: 'accepted', messages: fresh };
+        return { ...waiting, formEmptied: true };
+      }
       if (fresh.length > 0) return { settled: true, outcome: 'unconfirmed', messages: fresh };
       return errors.length > 0 ? { settled: false, outcome: 'refused', messages: errors } : waiting;
     }

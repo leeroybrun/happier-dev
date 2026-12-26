@@ -522,6 +522,7 @@ export function createControlAdapterAutomationTransport(input: Readonly<{
     handle: BrowserSidecarCdpPageHandle, locator: string, form: BrowserReviewedFormV1, context: BrowserAutomationAdapterExecutionContext,
   ): Promise<BrowserAutomationCdpInputResult> {
     let last = BrowserInteractionResultV1Schema.parse({ kind: 'submission', outcome: 'unconfirmed', messages: [] });
+    let formEmptied = false;
     // An acknowledged activation gets one look even if Take over stopped further observation.
     const { signal, ...scope } = context;
     const look = signal?.aborted ? scope : context;
@@ -532,7 +533,10 @@ export function createControlAdapterAutomationTransport(input: Readonly<{
         const seen = contextId === null ? null
           : record(evaluateValue(await evaluate(handle, reviewedOutcomeExpression(locator, form), look, contextId)));
         const parsed = BrowserInteractionResultV1Schema.safeParse({ kind: 'submission', outcome: seen?.outcome, messages: seen?.messages });
-        if (parsed.success) last = parsed.data;
+        if (parsed.success) {
+          last = parsed.data;
+          formEmptied = seen?.formEmptied === true;
+        }
         if (seen?.settled === true) break;
       } catch {
         // A navigation replaces the document mid-look; the next look reads the new one.
@@ -541,7 +545,7 @@ export function createControlAdapterAutomationTransport(input: Readonly<{
       if (signal?.aborted || context.deadlineMs === undefined) break;
       await delay(Math.min(100, Math.max(0, context.deadlineMs - Date.now())));
     } while (!signal?.aborted);
-    return { ok: true, interactionResult: last };
+    return { ok: true, interactionResult: last, ...(formEmptied ? { data: { formEmptied } } : {}) };
   }
 
   async function withHandledDialogs(

@@ -22053,6 +22053,7 @@ const voicePresenceTranslations = { ca: {
             ready: "A punt per enviar", changed: "La pàgina ha canviat. Torna-la a revisar.", destination: "S’envia a", button: "Botó",
             hidden: "Ocult", empty: "Buit",
             sending: "S’està enviant…", sent: "Enviat", notSent: "No enviat", draftKept: "L’esborrany continua a la pàgina.",
+            formEmptiedUnconfirmed: "Ara el formulari és buit, però la pàgina no n’ha confirmat l’enviament.",
             unconfirmed: "No s’ha pogut confirmar l’enviament", checkPage: "Revisa la pàgina abans de tornar-ho a provar.", cancelled: "Aturat",
             youHaveControl: "No he enviat res perquè tens el control de la pàgina. Digues «continua» per tornar-me’l.",
         },

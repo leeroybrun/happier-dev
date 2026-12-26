@@ -854,6 +854,36 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
         await card.unmount();
     });
 
+    it('says it cannot confirm the send when the page only empties the form', async () => {
+        allowSpokenApproval(true);
+        const { feature, sent, site, work } = draft;
+        await draft.fill('#to', 'nora@example.test');
+        const asked = await draft.askToSend();
+        draft.readOut();
+        await draft.personSpeaks();
+        let clicks = 0;
+        document.querySelector('#send')!.addEventListener('click', () => { clicks += 1; });
+        site.respond = () => { document.querySelector<HTMLInputElement>('#to')!.value = ''; };
+
+        const card = await renderScreen(<VoiceBrowserWorkCard onStop={() => { void feature.controlSharedWork('stop'); }} />);
+        try {
+            let result: Awaited<ReturnType<typeof draft.tool>> | undefined;
+            await act(async () => {
+                result = await draft.tool('approval_request_decide', { artifactId: asked.artifactId, decision: 'approve' });
+            });
+            const outcome = t('voicePresence.browserWork.formEmptiedUnconfirmed');
+            expect(result).toMatchObject({
+                status: 'error', errorCode: 'outcome_unknown', summary: outcome,
+            });
+            expect(card.getTextContent()).toContain(outcome);
+            expect(work.read()).toMatchObject({ phase: 'unconfirmed', review: null, messages: [outcome] });
+            expect(clicks).toBe(1);
+            expect(sent).toEqual(['nora@example.test']);
+        } finally {
+            await card.unmount();
+        }
+    });
+
     it.each([
         { source: 'Voice card', clicked: false, confirmed: false },
         { source: 'Voice card', clicked: true, confirmed: true },

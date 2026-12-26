@@ -21975,6 +21975,7 @@ const voicePresenceTranslations = { es: {
             ready: "Listo para enviar", changed: "La página cambió. Revísala de nuevo.", destination: "Se envía a", button: "Botón",
             hidden: "Oculto", empty: "Vacío",
             sending: "Enviando…", sent: "Enviado", notSent: "No enviado", draftKept: "El borrador sigue en la página.",
+            formEmptiedUnconfirmed: "El formulario está vacío, pero la página no ha confirmado el envío.",
             unconfirmed: "No se pudo confirmar el envío", checkPage: "Revisa la página antes de volver a intentarlo.", cancelled: "Detenido",
             youHaveControl: "No he enviado nada porque tienes el control de la página. Di «continúa» para devolvérmelo.",
         },

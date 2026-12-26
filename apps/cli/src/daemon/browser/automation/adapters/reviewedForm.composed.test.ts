@@ -47,6 +47,12 @@ function openedPage(html: string) {
   document.body.innerHTML = html;
 }
 
+function emptyDraft() {
+  for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('#to, #subject, textarea, [type="password"]')) {
+    field.value = '';
+  }
+}
+
 describe('reviewed submit on a managed page', () => {
   it('reads what the form would send, without hidden or secret values', async () => {
     const { page, execute, read } = await draftPage(() => {});
@@ -177,11 +183,16 @@ describe('reviewed submit on a managed page', () => {
   const show = (html: string) => { document.body.innerHTML = html; };
   const FAILED = '<p role="alert">Something went wrong</p>';
   it.each([
+    ['the page only empties the form', emptyDraft, 'unconfirmed', [], true],
+    ['the page empties the form before a late receipt', () => {
+      emptyDraft();
+      setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<p role="status">Message sent</p>'), 150);
+    }, 'accepted', ['Message sent']],
     ['an alert replaces the form', () => show(FAILED), 'unconfirmed', ['Something went wrong']],
     ['the page empties the form beside an alert', () => {
-      for (const field of document.querySelectorAll<HTMLInputElement>('#to, #subject, textarea, [type="password"]')) field.value = '';
+      emptyDraft();
       document.body.insertAdjacentHTML('beforeend', FAILED);
-    }, 'unconfirmed', ['Something went wrong']],
+    }, 'unconfirmed', ['Something went wrong'], true],
     ['a sending view replaces the form before an alert', () => {
       show('<h1>Sending</h1>');
       setTimeout(() => show(FAILED), 150);
@@ -193,10 +204,12 @@ describe('reviewed submit on a managed page', () => {
     ['the form goes away without a word', () => show('<h1>Inbox</h1>'), 'unconfirmed', ['Inbox']],
     ['another page opens', () => { openedPage('<h1>Thank you</h1>'); }, 'accepted', ['Thank you']],
     ['another page opens with an alert', () => { openedPage(FAILED); }, 'unconfirmed', ['Something went wrong']],
-  ] as const)('reports what the page showed when %s', async (_case, respond, outcome, messages) => {
+  ] as const)('reports what the page showed when %s', async (_case, respond, outcome, messages, formEmptied) => {
     const { execute, read, send } = await draftPage(respond);
     await execute('setValue', { locator: '#to', value: 'nora@example.test' });
-    await expect(send(await read(), 600)).resolves.toMatchObject({ status: 'succeeded',
+    const result = await send(await read(), 600);
+    expect(result).toMatchObject({ status: 'succeeded',
       interactionResult: { kind: 'submission', outcome, messages } });
+    expect(result.resultSummary.formEmptied).toBe(formEmptied);
   });
 });

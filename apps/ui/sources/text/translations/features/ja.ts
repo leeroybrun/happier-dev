@@ -21976,6 +21976,7 @@ const voicePresenceTranslations = { ja: {
             ready: "送信の準備ができました", changed: "ページが変わりました。もう一度確認してください。", destination: "送信先", button: "ボタン",
             hidden: "非表示", empty: "空欄",
             sending: "送信中…", sent: "送信しました", notSent: "送信されていません", draftKept: "下書きはページに残っています。",
+            formEmptiedUnconfirmed: "フォームは空になりましたが、ページに送信の確認は表示されませんでした。",
             unconfirmed: "送信を確認できませんでした", checkPage: "もう一度試す前にページを確認してください。", cancelled: "停止しました",
             youHaveControl: "ページはあなたが操作中なので、何も送信していません。「続けて」と言うと、操作を私に戻せます。",
         },

@@ -21916,6 +21916,7 @@ const voicePresenceTranslations = { 'zh-Hans': {
             ready: "可以发送", changed: "页面已更改，请重新核对。", destination: "发送到", button: "按钮",
             hidden: "已隐藏", empty: "空",
             sending: "正在发送…", sent: "已发送", notSent: "未发送", draftKept: "草稿仍在页面中。",
+            formEmptiedUnconfirmed: "表单现在已清空，但页面没有确认已发送。",
             unconfirmed: "无法确认是否已发送", checkPage: "请先检查页面，再重试。", cancelled: "已停止",
             youHaveControl: "页面由你控制，所以我没有发送任何内容。说“继续”即可把控制权交还给我。",
         },

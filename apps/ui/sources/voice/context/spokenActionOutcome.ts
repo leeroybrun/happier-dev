@@ -171,6 +171,7 @@ export function resolveSpokenActionOutcome(entry: LocalVoiceAgentToolResultEntry
       return t('voicePresence.browserWork.notSent');
     }
     if (owner === approvalRequestDecideActionId && unconfirmed && record(envelope?.details)?.clicked === true) {
+      if (record(envelope?.details)?.formEmptied === true) return t('voicePresence.browserWork.formEmptiedUnconfirmed');
       return `${t('browserTool.clickedPage')}. ${t('voicePresence.browserWork.unconfirmed')}`;
     }
     const message = resolveActionExecutionFailureMessage(entry.result, unknown) ?? unknown;
