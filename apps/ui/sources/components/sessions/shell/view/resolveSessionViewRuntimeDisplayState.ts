@@ -9,6 +9,7 @@ import { LruMap } from '@/utils/cache/lruMap';
 import { readSessionListShellCacheMaxEntriesFromEnv } from '../sessionListShellCacheConfig';
 import type { SessionMachineReachability } from '@/sync/domains/machines/reachability/resolveSessionMachineReachability';
 import type { SessionMachineListing } from '@/components/sessions/access/sessionMachineAccessRemoved';
+import type { SessionViewEmbeddedPresentation } from '../embedded/embeddedSessionPresentation';
 import type { SessionViewExternalControlFooter } from './resolveSessionViewExternalControlFooter';
 
 export type SessionViewRuntimeDisplayState = Readonly<{
@@ -28,6 +29,7 @@ type Input = Readonly<{
     isMachineReachable: boolean;
     machineReachability: SessionMachineReachability;
     allowInputWhileInactive: boolean;
+    embeddedReadOnlyNotice?: SessionViewEmbeddedPresentation['readOnlyNotice'];
     localLaunchStarting?: boolean;
     /** A non-terminal external import or takeover operation exists (its card owns the way forward). */
     externalOperationBlocksNewOperation: boolean;
@@ -69,6 +71,7 @@ function buildCacheKey(input: Input): string {
         input.isMachineReachable ? 1 : 0,
         input.machineReachability,
         input.allowInputWhileInactive ? 1 : 0,
+        input.embeddedReadOnlyNotice ?? null,
         input.localLaunchStarting === true,
         hasExternalWayForward(input) ? 1 : 0,
         input.providerName,
@@ -123,7 +126,8 @@ export function resolveSessionViewRuntimeDisplayState(input: Input): SessionView
                 body: t('session.machineOfflineNoticeBody', { machine: input.machineName }),
             }
         // A recipient without owner facts gets no resume verdict; what they do know is that they can only read.
-        : !inactiveUi.shouldShowInput && !hasExternalWayForward(input) && input.session.access?.capabilities.submitAgentInput === false
+        : (!inactiveUi.shouldShowInput || input.embeddedReadOnlyNotice === 'readOnly')
+            && !hasExternalWayForward(input) && input.session.access?.capabilities.submitAgentInput === false
             ? { title: t('session.sharing.viewOnlyMode'), body: '' }
             : null;
 

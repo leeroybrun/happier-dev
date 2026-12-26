@@ -133,6 +133,13 @@ describe('resolveSessionViewRuntimeDisplayState not-resumable notice', () => {
             .toEqual(expect.objectContaining({ title: t('session.machineDeleted') }));
     });
 
+    it('shows the Embed read-only notice while an active Session has an open question', () => {
+        const session = createSessionFixture({ active: true, pendingUserActionRequestCount: 1,
+            access: createSessionAccessFixture('view', { approveRuntimePermissions: true }) });
+        expect(resolveNotice({ session, isSessionActive: true, embeddedReadOnlyNotice: 'readOnly' }))
+            .toEqual({ title: t('session.sharing.viewOnlyMode'), body: '' });
+    });
+
     it('says a stopped Session can only be read, to a person who can read but not write in it', () => {
         const withAccess = (accessLevel: 'view' | 'edit'): ReturnType<typeof createSessionFixture> => createSessionFixture({
             active: false,

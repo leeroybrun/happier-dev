@@ -1332,6 +1332,14 @@ it.each([
   expect(await openRpcResponse(encryptionKey, await rpc.handleRequest(admitted))).toEqual({
     proof, constraints: { models: null, permissionModes: ['read-only'] },
   });
+  const wrongKeyRequest = { ...request,
+    params: await sealRpcRequest(new Uint8Array(32).fill(18), request.method, input) };
+  const wrongKeyReply = await rpc.handleRequest({ ...wrongKeyRequest,
+    callerInputAuthorization: { ...proof, binding: { ...proof.binding,
+      requestEnvelopeDigest: computeExternalActionSocketRpcRequestDigestV1({ ...wrongKeyRequest, target }),
+    } },
+  });
+  expect(wrongKeyReply).toMatchObject({ errorCode: RPC_ERROR_CODES.UPDATE_REQUIRED });
   const otherMethod = method === SESSION_RPC_METHODS.SESSION_USER_MESSAGE_SEND
     ? RPC_METHODS.SESSION_USER_ACTION_ANSWER : SESSION_RPC_METHODS.SESSION_USER_MESSAGE_SEND;
   const otherActionId = actionId === 'session.message.send' ? 'session.user_action.answer' : 'session.message.send';

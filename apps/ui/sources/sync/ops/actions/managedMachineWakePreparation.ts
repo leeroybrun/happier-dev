@@ -8,6 +8,7 @@ import { readMachineControlTargetForSession, readMachineControlTargetForSessionA
 import { areServerAccountScopesEqual } from '@/sync/domains/scope/serverAccountScope';
 import { resolveServerScopedMachine } from '@/sync/domains/machines/resolveServerScopedMachine';
 import { storage } from '@/sync/domains/state/storage';
+import { isSessionAccessRecipient } from '@/sync/engine/sessions/normalizeSessionAccessProjection';
 import { isMachineAwayUntilOwnDeviceStartsIt } from '@/sync/domains/session/input/pendingActivationWakeDecision';
 import { isMachineReachable } from '@/sync/domains/machines/reachability/machineReachability';
 import { getSyncSingleton } from '@/sync/runtime/getSyncSingleton';
@@ -31,6 +32,14 @@ export async function prepareUiManagedMachineWake(
     // receiver. The app only prepares operations that need an enrolled daemon.
     if (request.machineRuntimeDemand.target.kind === 'managed-machine') return null;
     if (!account) return { ok: false as const, errorCode: 'admission_unavailable', error: 'admission_unavailable' };
+    // An Embed or somebody a Session is shared with can't wake its owner's computer; the Home takes the Action to it.
+    if (request.machineRuntimeDemand.target.kind === 'session' && request.actionId !== 'session.message.send') {
+        if (account.credentialAuthorityKind === 'api_token') return null;
+        const state = storage.getState();
+        const session = areServerAccountScopesEqual(state.profileScope, account.accountLifetime.scope)
+            ? state.sessions[request.machineRuntimeDemand.target.sessionId] : undefined;
+        if (session && isSessionAccessRecipient(session.access, session.accessLevel)) return null;
+    }
     // The Home can't start such a computer for a message; this device may hold the key.
     if (request.machineRuntimeDemand.activation === 'accepted-input' && request.machineRuntimeDemand.target.kind === 'session') {
         const target = readMachineControlTargetForSession({ ...account.accountLifetime.scope, sessionId: request.machineRuntimeDemand.target.sessionId });

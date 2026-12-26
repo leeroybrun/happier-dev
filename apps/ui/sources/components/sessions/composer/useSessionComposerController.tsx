@@ -5253,6 +5253,7 @@ export function useSessionComposerController({
         machineReachability,
         allowInputWhileInactive: persistedVoiceComposerRouting?.kind === 'adapter_text'
             || (resumeEligibility === 'unknown' && isResumable),
+        embeddedReadOnlyNotice: embedded?.readOnlyNotice,
         externalOperationBlocksNewOperation: externalSessionOperationShell.blocksNewOperation,
         externalControlFooter,
         providerName,

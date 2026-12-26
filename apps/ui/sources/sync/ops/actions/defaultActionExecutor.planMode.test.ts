@@ -3105,6 +3105,28 @@ describe('default Action executor mode and catalog contracts', () => {
     expect(dismissal?.params).toMatchObject({ id: 'q2', approved: false, answeringClientCategory: 'web' });
     expect(dismissal?.params).not.toHaveProperty('answers');
   });
+  it('answers a shared Session question without reading the owner Machine', async () => {
+    const sessionId = 'shared-question';
+    const access = createSessionAccessFixture('edit');
+    const { ownerMetadata: _privateOwnerMetadata, ...source } = createPlainSessionCurrentProjectionRecordFixture({ id: sessionId, active: true });
+    const row = SessionCurrentProjectionRecordV1Schema.parse({ ...source,
+      effectiveAccess: { v: 1, level: 'edit', sources: [{ kind: 'direct', shareId: 'share' }], capabilities: access.capabilities },
+      share: { accessLevel: 'edit', canApprovePermissions: false },
+    });
+    homes.answer(serverId, `/v2/sessions/${sessionId}?accessProjectionVersion=1`, { body: { session: row } });
+    storage.getState().applySessions([createSessionFixture({ id: sessionId, serverId, active: true, access,
+      accessLevel: 'edit', metadataLayoutVersion: 1, metadata: JSON.parse(row.metadata!), ownerMetadataView: null })]);
+    daemonAnswer = () => ({ ok: true });
+
+    const { createAppSessionTranscriptActions } = await import('@/components/sessions/transcript/source/appSessionTranscriptActions');
+    await createAppSessionTranscriptActions(sessionId, serverId)
+      .answerUserAction({ id: 'shared-question-1', turnId: 'turn-2', answers: { Question: ['One'] } });
+
+    expect(outgoing).toEqual([{ method: `${sessionId}:${RPC_METHODS.SESSION_USER_ACTION_ANSWER}`,
+      params: expect.objectContaining({ id: 'shared-question-1', turnId: 'turn-2', answers: { Question: ['One'] } }) }]);
+    expect(outgoing[0]?.params).not.toHaveProperty('requestCreatedAt');
+    expect(homes.requestsFor(`/v2/sessions/${sessionId}?accessProjectionVersion=1`)).toHaveLength(0);
+  });
   it.each([
     ['html', 'approved'], ['html', 'denied'], ['board_button', 'approved'], ['board_button', 'denied'],
   ] as const)('refuses %s that answers a permission prompt as %s, directly or through an approval for that answer', async (document, decision) => {

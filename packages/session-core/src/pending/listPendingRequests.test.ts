@@ -3,6 +3,8 @@ import type { AgentStateRequestCoverageOptions } from '@happier-dev/agents';
 import { SessionStatusResultSchema } from '@happier-dev/protocol/sessions/control/contract';
 import { buildSessionTurnsProjectionV1 } from '@happier-dev/protocol/sessions/turns/sessionTurnV1';
 import type { Message } from "../messages/messageTypes.js";
+import { normalizeRawMessage, RawRecordSchema } from '../raw/index.js';
+import { createReducer, reducer } from '../reducer/index.js';
 import { AgentStateSchema } from '../state/agentState.js';
 import { readSharedMetadataActionConfirmationState } from "./readSharedMetadataPendingRequestFacts.js";
 import {
@@ -123,6 +125,35 @@ describe('public status pending request projection', () => {
         expect(derivePendingRequestFlags({ ...facts, agentState: { requests: {} } }, [transcript]).hasPendingUserActionRequests).toBe(false);
     });
 
+    it('opens a native question from existing recipient transcript rows and closes it on result or cancellation', () => {
+        const facts = createPendingFacts({ active: true,
+            projected: { permissionCount: 0, userActionCount: 1, observedAt: 2_400 } });
+        const state = createReducer();
+        const questionInput = { questions: [{ question: 'Which marker?', options: [{ label: 'Apple' }] }] };
+        const reduceTool = (id: string, createdAt: number, data: Record<string, unknown>, eventKind: string) => {
+            const record = RawRecordSchema.parse({ role: 'agent',
+                content: { type: 'acp', agentId: 'opencode', data },
+                meta: { source: 'runtime', runtimeEventKind: eventKind, runtimeTurnId: 'native-turn-1' },
+            });
+            const row = normalizeRawMessage(id, id, createdAt, record);
+            if (!row) throw new Error('Expected a readable tool row');
+            return reducer(state, [row], null).messages;
+        };
+        const messages = reduceTool('question-row', 2_400,
+            { type: 'tool-call', name: 'AskUserQuestion', callId: 'native-question', input: questionInput }, 'tool-call');
+        expect(listPendingRequests(facts, messages)).toEqual([
+            expect.objectContaining({ id: 'native-question', turnId: 'native-turn-1', arguments: questionInput, createdAt: null }),
+        ]);
+        expect(listPendingRequests({ ...facts, agentState: { requests: {} } }, messages)).toEqual([]);
+        expect(listPendingRequests({ ...facts, archivedAt: 2_500 }, messages)).toEqual([]);
+        expect(listPendingRequests({ ...facts, latestTurnId: 'native-turn-1', latestTurnStatus: 'cancelled' }, messages)).toEqual([]);
+        expect(listPendingRequests({ ...facts, projected: { permissionCount: 0, userActionCount: 0, observedAt: 2_500 } }, messages)).toEqual([]);
+        const answered = reduceTool('answer-row', 2_500,
+            { type: 'tool-result', callId: 'native-question', output: { answers: ['Apple'] }, isError: false }, 'tool-result');
+        expect(answered).toMatchObject([{ kind: 'tool-call', tool: { state: 'completed' } }]);
+        expect(listPendingRequests(facts, answered)).toEqual([]);
+    });
+
     it('keeps the time the Agent asked when the transcript row came later, so the answer names the open question', () => {
         const facts = createPendingFacts({ active: true, agentState: { requests: {
             question: { tool: 'AskUserQuestion', kind: 'user_action', turnId: 'turn', createdAt: 100, arguments: {} },
@@ -133,6 +164,10 @@ describe('public status pending request projection', () => {
                 permission: { id: 'question', turnId: 'turn', status: 'pending', kind: 'user_action' } }, children: [] };
         expect(listPendingRequests(facts, [transcript])).toEqual([
             expect.objectContaining({ id: 'question', turnId: 'turn', createdAt: 100 }),
+        ]);
+        const recipient = { ...facts, agentState: null, projected: { permissionCount: 0, userActionCount: 1, observedAt: 2_400 } };
+        expect(listPendingRequests(recipient, [transcript])).toEqual([
+            expect.objectContaining({ id: 'question', turnId: 'turn', createdAt: null }),
         ]);
     });
 

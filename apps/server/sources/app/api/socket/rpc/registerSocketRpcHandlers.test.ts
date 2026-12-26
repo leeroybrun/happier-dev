@@ -1464,6 +1464,28 @@ describe("registerSocketRpcHandlers", () => {
         expect(effect).toHaveBeenCalledOnce();
     });
 
+    it.each([
+        { viewerSessionId: 'sess_1', actions: ['session.transcript.get'], scenario: 'without Send' },
+        { viewerSessionId: 'sess_2', actions: ['session.transcript.get', 'session.message.send'], scenario: 'bound to another Session' },
+    ])('refuses to forward a question answer from a viewer $scenario', async ({ viewerSessionId, actions }) => {
+        sessionFindUniqueMock.mockResolvedValue(createOwnedSessionAccessRow());
+        accountFindUniqueMock.mockResolvedValue({ status: 'active', tokenEpoch: 3, encryptionMode: 'e2ee' });
+        const { socket, admission, principal } = createTokenViewer(viewerSessionId);
+        principal.grant.actions.ids = actions;
+        const method = `sess_1:${RPC_METHODS.SESSION_USER_ACTION_ANSWER}`;
+        const effect = vi.fn(async () => ({ ok: true }));
+        const target = { id: 'session-daemon', data: { clientType: 'session-scoped' }, timeout: () => ({ emitWithAck: effect }) };
+        const { io } = createTargetRoutingIo({ [`rpc:user-1:${method}`]: [target], [target.id]: [target] });
+        registerSocketRpcHandlers({ userId: 'user-1', socket: socket as unknown as Socket, io,
+            ephemeralRunnerAdmission: admission, sessionPublisherPresence: createSessionPublisherPresence() });
+
+        const refused = vi.fn();
+        await triggerSocketHandler(socket, SOCKET_RPC_EVENTS.CALL, { method, params: 'sealed-answer' }, refused);
+
+        expect(refused).toHaveBeenCalledWith(expect.objectContaining({ ok: false, errorCode: RPC_ERROR_CODES.FORBIDDEN }));
+        expect(effect).not.toHaveBeenCalled();
+    });
+
     it('refuses a captured wider viewer grant when the real issuer observes in-flight narrowing', async () => {
         sessionFindUniqueMock.mockResolvedValue(createOwnedSessionAccessRow());
         accessKeyFindUniqueMock.mockResolvedValue({ session: { accountId: 'user-1' }, machine: { revokedAt: null, replacedByMachineId: null } });

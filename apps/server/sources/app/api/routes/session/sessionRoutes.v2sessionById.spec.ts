@@ -1,6 +1,9 @@
 import { sessionDirectGrantProjectionFixture } from '@/app/session/access/sessionAccess.testkit';
 import { beforeEach, describe, expect, it } from "vitest";
 import { V2SessionByIdResponseSchema } from "@happier-dev/protocol";
+import { buildEmbedParentGrantV1, EmbedConfigV1Schema } from "@happier-dev/protocol/embed";
+import type { Message } from "@happier-dev/session-core/messages";
+import { listPendingUserActionRequests } from "@happier-dev/session-core/pending";
 import { SessionCurrentProjectionRecordV1Schema } from "@happier-dev/protocol/sessions/listing/response";
 
 import { posePortableDbProvider } from "../../testkit/dbMocks";
@@ -824,6 +827,88 @@ describe("sessionRoutes v2 session by id", () => {
         expect(JSON.stringify(res.session)).not.toMatch(
             /oRoBAgMEBQYHCAkKCwwNDg8QERITFBUWFxh8aC0\+8\+YDECLScN6uQTItPyWVR7XbQA==|full-owner-agent-state/,
         );
+    });
+
+    it.each([
+        ["plain", "share"], ["e2ee", "share"],
+        ["plain", "embedSend"], ["e2ee", "embedSend"],
+        ["plain", "embedApprove"], ["e2ee", "embedApprove"],
+    ] as const)("resolves a transcript question from the %s %s recipient response", async (mode, recipient) => {
+        const now = new Date(100);
+        const isEmbed = recipient !== "share";
+        const send = recipient === "embedSend";
+        const embedConfig = EmbedConfigV1Schema.parse({ v: 1, ui: { attachments: false }, newChat: null,
+            organization: { folderId: null, tagIds: [] }, style: null });
+        const row = {
+            id: "shared-question",
+            seq: 2,
+            currentStorageState: "hosted" as const,
+            accountId: isEmbed ? "u1" : "owner",
+            ...(mode === "plain" ? { account: { status: "active", encryptionMode: "plain", publicKey: null, contentPublicKey: null, contentPublicKeySig: null } } : {}),
+            encryptionMode: mode,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            metadata: mode === "plain" ? JSON.stringify({ v: 1 }) : "shared-metadata",
+            metadataVersion: 1,
+            ownerMetadata: mode === "plain" ? JSON.stringify({ t: "plain", v: { v: 1 } }) : STORED_OWNER_METADATA_ENVELOPE_V1,
+            metadataLayoutVersion: 1,
+            agentState: "owner-only-state",
+            agentStateVersion: 7,
+            pendingPermissionRequestCount: 0,
+            pendingUserActionRequestCount: 1,
+            pendingRequestObservedAt: now,
+            pendingCount: 0,
+            pendingVersion: 0,
+            dataEncryptionKey: null,
+            active: true,
+            lastActiveAt: now,
+            grants: isEmbed ? [] : [{ id: "account-grant", principalKind: "account", accountId: null, teamId: null, teamGroupId: null,
+                effectiveAt: null, requiredByTeamPolicy: false, account: { status: "active" }, team: null, teamGroup: null,
+                encryptedDataKey: mode === "plain" ? null : Buffer.from([4, 5]), accessLevel: "edit", canApprovePermissions: false }],
+        };
+        const read = async (count: number) => {
+            const sessionId = `${row.id}-${count}`;
+            mockSessionByIdRow({ ...row, id: sessionId, pendingUserActionRequestCount: count });
+            const route = await createSessionRouteTestBuilder("GET", "/v2/sessions/:sessionId");
+            const { response } = await route.invoke({ params: { sessionId }, ...(isEmbed ? {
+                authTokenKind: "api_token", authAuthority: "account_automation",
+                apiTokenPrincipal: { parentTokenId: "embed", embedConfig, grant: {
+                    ...buildEmbedParentGrantV1({ send, approve: !send, changeModel: false, models: null,
+                        permissionModes: null, sites: ["https://embed.test"], create: null }, embedConfig),
+                    targets: { sessions: [sessionId], machines: [] },
+                } },
+            } : {}) });
+            const { session } = V2SessionByIdResponseSchema.parse(response);
+            expect(session.agentState).toBeNull();
+            expect(session.pendingUserActionRequestCount).toBe(count);
+            expect(session.effectiveAccess?.capabilities.submitAgentInput).toBe(!isEmbed || send);
+            return {
+                sessionId: session.id,
+                active: session.active,
+                agentState: session.agentState,
+                actionConfirmations: null,
+                presentationCompletedRequests: null,
+                projected: { permissionCount: session.pendingPermissionRequestCount ?? null,
+                    userActionCount: session.pendingUserActionRequestCount ?? null, observedAt: session.pendingRequestObservedAt ?? null },
+            };
+        };
+        const question: Extract<Message, { kind: "tool-call" }> = {
+            id: "question-message", kind: "tool-call", localId: null, createdAt: 100, children: [],
+            tool: { id: "question-tool", name: "AskUserQuestion", input: {}, state: "running", createdAt: 100,
+                startedAt: null, completedAt: null, description: null,
+                permission: { id: "question", turnId: "asking-turn", status: "pending", kind: "user_action" } },
+        };
+        const facts = await read(1);
+        expect(listPendingUserActionRequests(facts, [question])).toEqual([
+            expect.objectContaining({ id: "question", turnId: "asking-turn", createdAt: null }),
+        ]);
+        expect(listPendingUserActionRequests({ ...facts, archivedAt: 200 }, [question])).toEqual([]);
+        expect(listPendingUserActionRequests({ ...facts, latestTurnId: "asking-turn", latestTurnStatus: "cancelled" }, [question])).toEqual([]);
+        const answered: typeof question = { ...question, tool: { ...question.tool, state: "completed",
+            permission: { id: "question", turnId: "asking-turn", status: "approved", kind: "user_action" } } };
+        expect(listPendingUserActionRequests(facts, [answered])).toEqual([]);
+        expect(listPendingUserActionRequests(await read(0), [question])).toEqual([]);
     });
 
     it("refuses shared detail disclosure when the owning plain Account has an encrypted owner envelope", async () => {

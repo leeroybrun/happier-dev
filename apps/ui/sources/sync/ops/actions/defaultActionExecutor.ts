@@ -23,7 +23,7 @@ import { resolveAmbientConnectedAccountModelForModelIntent, resolveAmbientTeamCr
 import { actionInputValidationFailure } from '@happier-dev/protocol/actions/executor/actionInputValidation';
 import { readActionOutputDiagnostic, withActionFailureCauseDiagnostic } from '@happier-dev/protocol/actions/executor/actionFailureDiagnostic';
 import { logPluginSurfaceDiagnostic } from '@/components/plugins/shared/pluginSurfaceDiagnosticLog';
-import { isSessionSpawnNewActionIdV1, keepsReviewedRequestOnConfirmV1, REVIEW_NEW_ROUND_ACTION_ID_V1, REVIEW_START_ACTION_ID_V1, SESSION_GOAL_ACTION_IDS_V1, SESSION_MESSAGE_SEND_ACTION_ID_V1, SESSION_OPEN_ACTION_ID_V1, SESSION_ROLLBACK_ACTION_ID_V1, SESSION_SPAWN_NEW_ACTION_ID_V1, SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1, PROJECT_SERVICE_RELOCATE_ACTION_ID_V1, EXTERNAL_SESSION_MATERIALIZE_START_ACTION_ID } from '@happier-dev/protocol/actions/actionIds';
+import { isSessionSpawnNewActionIdV1, keepsReviewedRequestOnConfirmV1, REVIEW_NEW_ROUND_ACTION_ID_V1, REVIEW_START_ACTION_ID_V1, SESSION_GOAL_ACTION_IDS_V1, SESSION_MESSAGE_SEND_ACTION_ID_V1, SESSION_OPEN_ACTION_ID_V1, SESSION_ROLLBACK_ACTION_ID_V1, SESSION_SPAWN_NEW_ACTION_ID_V1, SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1, SESSION_USER_ACTION_ANSWER_ACTION_ID_V1, PROJECT_SERVICE_RELOCATE_ACTION_ID_V1, EXTERNAL_SESSION_MATERIALIZE_START_ACTION_ID } from '@happier-dev/protocol/actions/actionIds';
 import { resolveAuthCredentialsScopeKey } from '@/auth/storage/resolveAuthCredentialsScopeKey';
 import { isComputerRuntimeActionId } from '@happier-dev/protocol/actions/executor/computer';
 import { readLocalServiceControlActionRequest, resolveLocalServiceDomainActionRpcBinding } from '@happier-dev/protocol/actions/specs/localServices';
@@ -8031,7 +8031,7 @@ export function createDefaultActionExecutor(opts?: DefaultActionExecutorOptions)
     const transport: ApiTokenActionTransport = {
       request: scoped.request, target: { kind: 'session', sessionId: scoped.sessionId }, onActionAcknowledged: scoped.onActionAcknowledged,
     };
-    return { transport, presentation };
+    return { transport, presentation, scoped };
   };
   const apiTokenComposerSubmissionFailure = (actionId: ActionId) =>
     actionId === 'session.message.send' && opts?.sessionMessageComposerSubmission
@@ -8068,6 +8068,14 @@ export function createDefaultActionExecutor(opts?: DefaultActionExecutorOptions)
     if (custodyFailure) return custodyFailure;
     const api = await apiTokenTransport(context);
     if (api) {
+      if (actionId === SESSION_USER_ACTION_ANSWER_ACTION_ID_V1 && api.scoped?.accountMode === 'e2ee') {
+        const { scoped } = api;
+        if (resolveSessionIdFromInput(input, actionContext) !== scoped.sessionId || !scoped.isCurrent()) {
+          return { ok: false, errorCode: 'action_account_scope_changed', error: 'action_account_scope_changed' };
+        }
+        // The frame only has its Session key. Home authorizes the child on the Session RPC.
+        return await ordinary().execute(actionId, input, { ...actionContext, serverId: scoped.serverId }).then(api.presentation.settled);
+      }
       const failure = apiTokenComposerSubmissionFailure(actionId);
       if (failure) return failure;
       const prepared = prepareAuthoredInput();

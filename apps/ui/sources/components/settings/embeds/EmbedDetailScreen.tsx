@@ -418,6 +418,7 @@ const EmbedDetail = React.memo(function EmbedDetail(props: Readonly<{ token: Api
             <EmbedCapabilitiesSection
                 draft={draft}
                 onChange={setDraft}
+                showChangeModel={state.encryptionAvailability === 'plain'}
                 onOpenPermissionModes={() => setStep('modes')}
                 permissionModesSummary={summarizeApiTokenGrantPermissionModes(draft.access.permissionModes, agentType)}
             />

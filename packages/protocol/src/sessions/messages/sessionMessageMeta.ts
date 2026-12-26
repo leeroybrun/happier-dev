@@ -204,6 +204,7 @@ export function createSessionMessageMetaSchema(zod: typeof z) {
       is_sidechain: zod.optional(zod.unknown()),
       isThinking: zod.optional(zod.unknown()),
       runtimeEventKind: zod.optional(zod.unknown()),
+      runtimeTurnId: zod.catch(zod.optional(zod.nullable(zod.string().check(zod.trim(), zod.minLength(1)))), undefined),
       sidechainAssistantModelId: zod.catch(zod.optional(zod.string().check(zod.trim(), zod.minLength(1))), undefined),
       // Marks a full tool snapshot, so its later live updates replace the row instead of counting as repeats.
       runtimeToolSnapshotV1: zod.optional(zod.unknown()),

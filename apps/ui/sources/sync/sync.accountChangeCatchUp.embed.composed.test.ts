@@ -8,7 +8,7 @@ import { renderHook } from '@/dev/testkit/hooks/renderHook';
 import { TargetActionApprovalRequestV1Schema } from '@happier-dev/protocol/approvals/targetActionApprovalRequestV1';
 
 describe('sync AccountChange catch-up projection · embedded Sessions', () => {
-    it('sends an awake encrypted Embed message using the frame Session key', async () => {
+    it('sends an awake encrypted Embed message and answers an Agent question using the frame Session key', async () => {
         vi.stubGlobal('window', { location: { pathname: '/embed/session/embed' }, localStorage: globalThis.localStorage,
             addEventListener: vi.fn(), removeEventListener: vi.fn() });
         await loadTestSync();
@@ -44,9 +44,27 @@ describe('sync AccountChange catch-up projection · embedded Sessions', () => {
         const authorizations: string[] = [];
         const plaintextAction = vi.fn(() => jsonResponse({ v: 1, actionId: 'session.message.send',
             execution: { ok: false, errorCode: 'client_required', error: 'client_required' } }));
+        const { createAppSessionTranscriptActions } = await import('@/components/sessions/transcript/source/appSessionTranscriptActions');
+        const { socketRpcCodec } = await import('@happier-dev/sync-client');
+        const { RPC_METHODS } = await import('@happier-dev/protocol/rpc');
         const received: unknown[] = [];
+        const receivedAnswers: unknown[] = [];
+        const answerMethod = `${sessionId}:${RPC_METHODS.SESSION_USER_ACTION_ANSWER}`;
+        let answerResult: { ok: true } | { ok: false; errorCode: string; error: string } = { ok: true };
         const message = 'A private prompt from the Embed';
-        configureNextTestSocket(configureConnectedServerSocketBoundary);
+        configureNextTestSocket((socket) => {
+            configureConnectedServerSocketBoundary(socket);
+            vi.spyOn(socket, 'timeout').mockReturnValue(socket);
+            vi.spyOn(socket, 'emitWithAck').mockImplementation(async (event, payload) => {
+                if (event !== 'rpc-call') return { v: 1, ok: true, admittedSessionIds: [] };
+                expect(payload.method).toBe(answerMethod);
+                expect(typeof payload.params).toBe('string');
+                const content = { mode: 'e2ee' as const, cipher };
+                const { params, callId } = await socketRpcCodec.decodeRequestParams(content, payload.params, answerMethod);
+                receivedAnswers.push(params);
+                return { ok: true, result: await socketRpcCodec.encodeResponse(content, answerResult, callId) };
+            });
+        });
         const fetchHome = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
             const url = new URL(String(input));
             const authorization = new Headers(init?.headers).get('authorization');
@@ -61,7 +79,7 @@ describe('sync AccountChange catch-up projection · embedded Sessions', () => {
                 case '/v1/auth/api-tokens/self': return jsonResponse(AccountApiTokenSelfV1Schema.parse({
                     accountId: ACCOUNT_ID, accountEncryptionMode: 'e2ee', credentialId: tokenId,
                     parentTokenId: '00000000-0000-4000-8000-000000000002', expiresAt: null, embedConfig: null,
-                    grant: { v: 1, actions: { families: ['messaging', 'session_transcripts'], ids: [] },
+                    grant: { v: 1, actions: { families: ['messaging', 'session_transcripts'], ids: ['session.user_action.answer'] },
                         targets: { sessions: [sessionId], machines: [] }, approve: false, origins: [origin],
                         models: null, permissionModes: ['default'], create: null },
                 }));
@@ -87,6 +105,10 @@ describe('sync AccountChange catch-up projection · embedded Sessions', () => {
                         pending: { localId: write.localId }, pendingVersion: 2 });
                 }
                 case '/v1/actions/session.message.send': return plaintextAction();
+                case '/v1/actions/session.user_action.answer': return jsonResponse({
+                    v: 1, actionId: 'session.user_action.answer',
+                    execution: { ok: false, errorCode: 'client_required', error: 'client_required' },
+                });
                 default: throw new Error(`Request escaped the frame: ${url.pathname}`);
             }
         });
@@ -113,6 +135,16 @@ describe('sync AccountChange catch-up projection · embedded Sessions', () => {
             expect(receipt).toMatchObject({ persistence: 'pending', localId: 'embed-first-send',
                 wake: { attempted: false, state: 'not_needed' } });
             expect(plaintextAction).not.toHaveBeenCalled();
+            const actions = createAppSessionTranscriptActions(sessionId, endpointUrl);
+            const answer = { id: 'question-1', turnId: 'turn-2', answers: { 'Which marker?': ['Pear'] } };
+            await actions.answerUserAction(answer);
+            expect(receivedAnswers).toEqual([expect.objectContaining({
+                id: answer.id, turnId: answer.turnId, answers: answer.answers, approved: true,
+            })]);
+            expect(receivedAnswers[0]).not.toHaveProperty('requestCreatedAt');
+            answerResult = { ok: false, errorCode: 'permission_request_not_found', error: 'permission_request_not_found' };
+            await expect(actions.answerUserAction(answer)).rejects.toMatchObject({ code: answerResult.errorCode });
+            expect(fetchHome.mock.calls.map(([url]) => new URL(String(url)).pathname)).not.toContain('/v1/actions/session.user_action.answer');
             expect(new Set(authorizations)).toEqual(new Set([`Bearer ${token}`]));
         } finally {
             await auth.unmount();
