@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 
 import { renderBackdrop, ATMOSPHERE_LOOKS, orderedFade } from "./atmosphere.mjs";
 import { createPlanetFrame, createPlanetDots } from "../../apps/website/src/r11/engines/planet.mjs";
@@ -105,7 +104,7 @@ test("W76 RED->GREEN: website engines/planet.mjs createPlanetFrame avoids per-ce
 });
 
 test("W76 RED->GREEN: website engines/diagram/diagram.js draw() performs 0 per-frame DOM classList.contains lookups", () => {
-  const src = readFileSync(resolve(process.cwd(), "apps/website/src/r11/engines/diagram/diagram.js"), "utf8");
+  const src = readFileSync(new URL("../../apps/website/src/r11/engines/diagram/diagram.js", import.meta.url), "utf8");
   const drawIdx = src.indexOf("function draw()");
   assert.ok(drawIdx > 0, "expected function draw() in diagram.js");
   const drawEnd = src.indexOf("/* ── Panel", drawIdx);
