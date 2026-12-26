@@ -435,7 +435,9 @@ export function HappierTreeRow(props: HappierTreeRowProps) {
                 ) : props.meta ?? null}
                 {props.trailing || props.renderActions ? (
                   <View style={{ position: 'relative', flexDirection: 'row', alignItems: 'center' }}>
-                    {props.trailing ?? null}
+                    {props.trailing && props.renderActions && !props.touch
+                      ? <View style={actions ? { opacity: 0 } : undefined} pointerEvents={actions ? 'none' : 'auto'}>{props.trailing}</View>
+                      : props.trailing ?? null}
                     {actions ? (
                       <View style={props.touch
                         ? ROW_ACTIONS_HIDDEN_ANCHOR_STYLE

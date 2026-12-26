@@ -299,20 +299,21 @@ describe('virtualized List data ownership', () => {
     mount.unmount();
   });
 
-  it('routes the slash shortcut only to the List that currently contains focus', async () => {
+  it('routes slash to the nearest visible List, respecting text entry and other regions', async () => {
     const mount = mountList(
       <>
-        <button data-testid="outside-list">Outside</button>
+        <nav><button data-testid="outside-list">Outside</button></nav>
         {['alpha', 'beta'].map((id) => (
-          <List
-            key={id}
-            accessibilityLabel={`${id} findings`}
-            items={[{ id, label: id }]}
-            keyForItem={(item) => item.id}
-            renderItem={(item) => <List.Item title={item.label} />}
-            search={{ label: `Search ${id}`, testID: `search-${id}`, filter: () => true }}
-            selection={{ defaultSelectedKey: id }}
-          />
+          <div key={id} data-pane={id}>
+            <List
+              accessibilityLabel={`${id} findings`}
+              items={[{ id, label: id }]}
+              keyForItem={(item) => item.id}
+              renderItem={(item) => <List.Item title={item.label} />}
+              search={{ label: `Search ${id}`, testID: `search-${id}`, filter: () => true }}
+              selection={{ defaultSelectedKey: id }}
+            />
+          </div>
         ))}
       </>,
     );
@@ -330,6 +331,13 @@ describe('virtualized List data ownership', () => {
     const outsideSlash = await pressSlashFrom(outside);
     expect(outsideSlash.defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(outside);
+    outside?.blur();
+    mount.container.querySelector<HTMLElement>('[data-pane="beta"]')!.style.display = 'none';
+    const bodySlash = await pressSlashFrom(document.body);
+    expect(bodySlash.defaultPrevented).toBe(true);
+    const search = mount.container.querySelector<HTMLInputElement>('[data-testid="search-alpha"]');
+    expect(document.activeElement).toBe(search);
+    expect((await pressSlashFrom(search)).defaultPrevented).toBe(false);
     mount.unmount();
   });
 

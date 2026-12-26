@@ -930,11 +930,15 @@ function HappierCollectionListImpl(props: HappierCollectionListProps): ReactElem
   const titleRow = (<>
       {showHeader ? (
         <View ref={headerRef} style={props.subtitle ? [headerStyle, headerWithSubtitleStyle] : bandOnGrid ? [headerStyle, headerWithBandStyle] : headerStyle}>
+          {/* Keep the funnel mounted in the same slot when F reveals the field and opens its menu. */}
+          {searchInTitleRow || retainSearchAction ? (
+            <CollectionFoldedSearchContext.Provider value={searchOpen ? null : foldedSearch}>
+              <View style={!searchInTitleRow ? { display: 'none' } : props.createAction != null
+                ? [titleRowSearchSlotStyle, titleRowSearchBeforeNewStyle] : titleRowSearchSlotStyle}>{searchField}</View>
+            </CollectionFoldedSearchContext.Provider>
+          ) : null}
           {searchInTitleRow ? (
-            <>
-              <View style={props.createAction != null ? [titleRowSearchSlotStyle, titleRowSearchBeforeNewStyle] : titleRowSearchSlotStyle}>{searchField}</View>
-              {props.createAction != null ? <View style={headerTrailingStyle}>{props.createAction}</View> : null}
-            </>
+            props.createAction != null ? <View style={headerTrailingStyle}>{props.createAction}</View> : null
           ) : (<>
           <View style={hasAccessory ? [headingStyle, headingWithAccessoryStyle] : headingStyle}
             {...(hasAccessory ? { onLayout: onHeadingLayout } : {})}>
@@ -987,11 +991,7 @@ function HappierCollectionListImpl(props: HappierCollectionListProps): ReactElem
       {band && bandOnGrid && props.strip != null && props.stripLines != null ? (
         <View style={bandLinesStyle}>{props.stripLines}</View>
       ) : null}
-      {searchInTitleRow ? null : retainSearchAction ? (
-        <CollectionFoldedSearchContext.Provider value={searchOpen ? null : foldedSearch}>
-          <View style={{ display: searchOpen ? 'contents' : 'none' }}>{searchField}</View>
-        </CollectionFoldedSearchContext.Provider>
-      ) : searchField}
+      {searchCollapses ? null : searchField}
       {/* What is on, said once under the toolbar it narrows, on the field's edges (DESIGN.md "One filter pattern"). */}
       {props.conditions != null ? <View style={toolsLed ? tools.filters : tools.untitledFilters}>{props.conditions}</View> : null}
       {showFilters ? <View style={toolsLed || props.conditions != null ? tools.filters : tools.untitledFilters}>{props.filters!.content}</View> : null}

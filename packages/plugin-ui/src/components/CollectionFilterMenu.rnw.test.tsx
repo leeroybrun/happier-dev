@@ -258,9 +258,13 @@ async function mountColumn(edits: CollectionConditionEdit[], collapsible = false
 describe('every funnel, wherever its list stands (delta 29)', () => {
   it('reveals the collapsed search and opens its one filter menu on the first F', async () => {
     const fixture = await mountColumn([], true);
-    expect(document.querySelector('button[aria-pressed="false"]')?.textContent).toBe('Search agents');
+    const toggle = Array.from(document.querySelectorAll('button[aria-pressed="false"]'))
+      .find(button => button.textContent === 'Search agents');
+    expect(toggle).toBeDefined();
     await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true })); });
-    expect(document.querySelector('button[aria-pressed="true"]')?.textContent).toBe('Search agents');
+    expect(toggle?.isConnected).toBe(false);
+    expect(document.querySelector('input[placeholder="Search agents"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Filter"]')?.getAttribute('aria-expanded')).toBe('true');
     await expect(fixture.getByRole('menu')).resolves.toBeDefined();
     expect(document.querySelectorAll('input[placeholder="Add filter…"]')).toHaveLength(1);
   });

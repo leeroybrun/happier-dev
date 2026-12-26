@@ -15,7 +15,7 @@ import { Row, Stack } from './Layout.js';
 import { usePluginUiFocusTarget, usePluginUiFocusTargetBindingInternal } from './Focus.js';
 import { usePluginTheme, usePluginTranslation } from './PluginUiProvider.js';
 import { useListHasAuthoredSelectionBar, useListMultiSelectionStoreSnapshot, type ListMultiSelectionStore } from './ListMultiSelection.js';
-import { isHappierTextEntryTarget } from '../presentation/interaction/textEntryTarget.js';
+import { SEARCH_FOCUS_KEY, useCollectionShortcut } from './collectionShortcut.js';
 
 /** Package-private chrome shared by List and every Collection presentation. Filtering stays with the data owner. */
 export type ListCollectionSearch = Readonly<{
@@ -45,9 +45,7 @@ function ListCollectionSearchField(props: ComponentProps<typeof HappierTextField
   return <HappierTextField {...props} {...(action == null ? {} : { action })} />;
 }
 
-/** The `/` key focuses the field (web, with focus inside the list); the field says so as a key cap. */
-const SEARCH_FOCUS_KEY = '/';
-
+/** The `/` key focuses the visible list's search field on web. */
 export function useListCollectionSearch(
   search: ListCollectionSearch | undefined,
   rootRef: RefObject<unknown>,
@@ -60,8 +58,6 @@ export function useListCollectionSearch(
    */
   onEscapeEmpty?: () => boolean,
 ) {
-  const focusSearchRef = useRef(onFocusSearch);
-  focusSearchRef.current = onFocusSearch;
   const escapeEmptyRef = useRef(onEscapeEmpty);
   escapeEmptyRef.current = onEscapeEmpty;
   const [uncontrolledQuery, setUncontrolledQuery] = useState(search?.defaultValue ?? '');
@@ -109,23 +105,11 @@ export function useListCollectionSearch(
       return start === current.start && end === current.end ? current : { start, end };
     });
   }, [query]);
-  const enabled = search !== undefined;
-  useEffect(() => {
-    if (!enabled || Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const listener = (event: KeyboardEvent) => {
-      if (event.key !== SEARCH_FOCUS_KEY || event.isComposing || event.defaultPrevented) return;
-      const root = rootRef.current as unknown as { contains?: (node: Node) => boolean } | null;
-      const element = event.composedPath()[0];
-      if (!(element instanceof Node) || !root?.contains?.(element)) return;
-      if (isHappierTextEntryTarget(element)) return;
-      if (focusSearchRef.current) {
-        focusSearchRef.current();
-        event.preventDefault();
-      } else if (target.focus()) event.preventDefault();
-    };
-    document.addEventListener('keydown', listener);
-    return () => document.removeEventListener('keydown', listener);
-  }, [enabled, rootRef, target]);
+  useCollectionShortcut(SEARCH_FOCUS_KEY, search !== undefined, () => rootRef.current, () => {
+    if (!onFocusSearch) return target.focus();
+    onFocusSearch();
+    return true;
+  });
   const control = search === undefined ? null : <ListCollectionSearchField
     appearance="search" label={search.label} placeholder={search.placeholder ?? search.label} value={displayed}
     onChangeText={change} onCompositionChange={composition} onEscape={onEscape === undefined ? () => clear() || (escapeEmptyRef.current?.() ?? false) : () => { onEscape(); return true; }}

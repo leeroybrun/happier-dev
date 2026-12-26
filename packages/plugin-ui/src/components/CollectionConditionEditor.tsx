@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Platform, View } from 'react-native';
 
 import {
@@ -28,7 +28,7 @@ import { Icon } from './Icon.js';
 import { Menu, Popover, SheetMenu, type MenuGroup, type MenuItem, type MenuRadioGroup } from './Overlay.js';
 import { PopoverTriggerShortcutContext } from './overlayFieldTrigger.js';
 import { usePluginTheme, usePluginTranslation, type PluginTranslate } from './PluginUiProvider.js';
-import { isHappierTextEntryTarget } from '../presentation/interaction/textEntryTarget.js';
+import { FILTER_MENU_KEY, useCollectionShortcut } from './collectionShortcut.js';
 
 /**
  * The saved views a list keeps, as the filter menu's last section (`useCollectionSavedViewsSelection` gives the rows and
@@ -179,9 +179,10 @@ export function CollectionFilterMenu(props: CollectionFilterMenuProps): ReactEle
   const foldedSearch = useContext(CollectionFoldedSearchContext);
   const toolbarSearch = useContext(CollectionToolbarSearchContext);
   const shortcutEnabled = props.trigger !== 'add' && (!toolbarSearch?.columnFolded || toolbarSearch.shown);
-  useFilterKey(shortcutEnabled, () => foldedSearch?.listRef.current ?? anchor.current, () => {
+  useCollectionShortcut(FILTER_MENU_KEY, shortcutEnabled, () => foldedSearch?.listRef.current ?? anchor.current, () => {
     foldedSearch?.reveal?.();
     setOpen(true);
+    return true;
   });
   const named = props.activeCount ? `${labels.title}: ${props.activeCount}` : labels.title;
   const done = filter.doneLabel === undefined ? undefined
@@ -211,85 +212,6 @@ export function CollectionFilterMenu(props: CollectionFilterMenuProps): ReactEle
     </PopoverTriggerShortcutContext.Provider>
     </View>
   );
-}
-
-/**
- * F opens a list's filter menu (polish lab `filters:menu`), for every funnel wherever its list stands. One document
- * listener serves every mounted funnel; the press goes to the funnel nearest the reader's focus (the deepest shared
- * ancestor; the most recently mounted among equals), never to one hidden in a retained pane, and never from a text field.
- * Focus inside a page region (a pane, the main page, a dialog) keeps the press in that region: a pane whose list has no
- * funnel of its own opens nothing, rather than the filter of another region's list (the sidebar's Sessions, say).
- */
-type FunnelEntry = { node: () => unknown; open: () => void };
-const FILTER_MENU_KEY = 'F';
-const funnels = new Set<FunnelEntry>();
-let funnelListener: ((event: KeyboardEvent) => void) | null = null;
-
-function sharedDepth(a: Node, b: Node): number {
-  const chain = new Set<Node>();
-  for (let at: Node | null = a; at !== null; at = at.parentNode) chain.add(at);
-  let depth = 0;
-  let shared: Node | null = b;
-  while (shared !== null && !chain.has(shared)) shared = shared.parentNode;
-  for (let at = shared; at !== null; at = at.parentNode) depth += 1;
-  return depth;
-}
-
-/** The page regions a focused element belongs to: ARIA landmark roles and their native elements, plus dialogs. */
-const FOCUS_REGION = '[role="region"],[role="main"],[role="navigation"],[role="complementary"],[role="dialog"],main,nav,aside,dialog';
-
-function focusRegion(from: Node): Element | null {
-  const element = from instanceof Element ? from : from.parentElement;
-  return element?.closest(FOCUS_REGION) ?? null;
-}
-
-function isPresented(node: HTMLElement): boolean {
-  if (!node.isConnected || node.closest('[aria-hidden="true"]') !== null) return false;
-  for (let at: HTMLElement | null = node; at !== null; at = at.parentElement) {
-    if (getComputedStyle(at).display === 'none') return false;
-  }
-  return true;
-}
-
-function onFilterKey(event: KeyboardEvent): void {
-  if (event.key.toUpperCase() !== FILTER_MENU_KEY || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.defaultPrevented) return;
-  const target = event.composedPath()[0];
-  if (isHappierTextEntryTarget(target)) return;
-  const from = target instanceof Node ? target : document.body;
-  const region = focusRegion(from);
-  let best: Readonly<{ entry: FunnelEntry; depth: number }> | null = null;
-  for (const entry of funnels) {
-    const node = entry.node();
-    // A funnel in a hidden (retained) pane has no box: it is not the one the reader sees.
-    if (!(node instanceof HTMLElement) || !isPresented(node)) continue;
-    if (region !== null && !region.contains(node)) continue;
-    const depth = sharedDepth(node, from);
-    if (best === null || depth >= best.depth) best = { entry, depth };
-  }
-  if (best === null) return;
-  best.entry.open();
-  event.preventDefault();
-}
-
-function useFilterKey(enabled: boolean, node: () => unknown, open: () => void): void {
-  const latest = useRef({ node, open });
-  latest.current = { node, open };
-  useEffect(() => {
-    if (!enabled || Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const entry: FunnelEntry = { node: () => latest.current.node(), open: () => latest.current.open() };
-    funnels.add(entry);
-    if (funnelListener === null) {
-      funnelListener = onFilterKey;
-      document.addEventListener('keydown', funnelListener);
-    }
-    return () => {
-      funnels.delete(entry);
-      if (funnels.size === 0 && funnelListener !== null) {
-        document.removeEventListener('keydown', funnelListener);
-        funnelListener = null;
-      }
-    };
-  }, [enabled]);
 }
 
 const TokenFilterContext = createContext<CollectionFilter | null>(null);
