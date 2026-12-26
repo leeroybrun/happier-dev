@@ -1,3 +1,6 @@
+import {
+  isDirectSourceRuntimeMode, prepareDirectSourceDaemonLaunch, resolveDirectSourceRuntimeLaunch,
+} from './runtime/launch/directSourceRuntime.mjs';
 import { assertStackTestLifecycleScope } from './utils/stack/test_lifecycle_scope.mjs';
 import { killProcessTree, spawnProc, run, runCapture, runCaptureResult } from './utils/proc/proc.mjs';
 import { resolveAuthSeedFromEnv, resolveAutoCopyFromMainEnabled } from './utils/stack/startup.mjs';
@@ -27,7 +30,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { appendFile, chmod, copyFile, mkdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { getComponentDir, getRootDir, resolveStackBaseDir, resolveStackEnvPath } from './utils/paths/paths.mjs';
+import { getComponentDir, getRepoDir, getRootDir, resolveStackBaseDir, resolveStackEnvPath } from './utils/paths/paths.mjs';
 import { parseEnvToObject } from './utils/env/dotenv.mjs';
 import { ensureEnvFileUpdated } from './utils/env/env_file.mjs';
 import { getCliHomeDirFromEnvOrDefault } from './utils/stack/dirs.mjs';
@@ -2039,10 +2042,19 @@ export async function startLocalDaemonWithAuth({
   if (readStackRuntimeDaemonDesiredState(runtimeState, { cliIdentity }) === 'stopped') {
     return { ok: true, started: false, reason: 'daemon-stopped-by-owner' };
   }
-  // Recovery consumes the same selected source launch as explicit reloads.
-  // A long-lived runner may still hold its original launch arguments.
-  let selectedSource = sourceRuntimeLaunchUpdate?.launch
-    ?? runtimeState?.sourceRuntimeLaunch;
+  // A direct recovery must use the current checkout even if the previous
+  // generation was a source bundle and its launch record is still present.
+  const directRecovery = !runtimeBacked && !sourceRuntimeLaunchUpdate && isDirectSourceRuntimeMode(env)
+    ? { repoDir: getRepoDir(getRootDir(import.meta.url), env),
+      stackBaseDir: runtimeStatePath ? dirname(runtimeStatePath) : resolveStackBaseDir(stackName, env).baseDir,
+      env }
+    : null;
+  if (directRecovery && !ensureRunningOnly) {
+    sourceRuntimeLaunchUpdate = await prepareDirectSourceDaemonLaunch(directRecovery);
+  }
+  let selectedSource = sourceRuntimeLaunchUpdate?.launch ?? (directRecovery
+    ? resolveDirectSourceRuntimeLaunch({ repoDir: directRecovery.repoDir, component: 'daemon' }).launch
+    : runtimeState?.sourceRuntimeLaunch);
   const sourceActiveCliDir = resolveActiveCliDirForDaemonLaunch(env);
   const sourceDistSelection = resolveGuardedLocalCliDistSelection({ cliBin, activeCliDir: sourceActiveCliDir }).resolvedDist;
   if (!selectedSource && !runtimeBacked && isGuardedSourceCliDistEntrypoint({
@@ -2100,7 +2112,8 @@ export async function startLocalDaemonWithAuth({
     cliIdentity: resolvedCliIdentity,
     cliLaunchSpec,
   });
-  if (sourceRuntimeLaunchUpdate) {
+  function recordRelayEnvInSourceLaunch() {
+    if (!sourceRuntimeLaunchUpdate) return;
     // Every daemon of the Stack reads this record on self-restart, so it holds
     // nothing of one daemon's own home, such as its command path.
     const relay = readIrohRelayConfigFromEnv(daemonEnv);
@@ -2294,6 +2307,11 @@ export async function startLocalDaemonWithAuth({
       .catch(error => console.warn(`[local] failed to retain daemon preflight decision (${error.code ?? 'write-failed'})`));
     if (keep) return { started: false };
   }
+  if (directRecovery && ensureRunningOnly) {
+    sourceRuntimeLaunchUpdate = await prepareDirectSourceDaemonLaunch(directRecovery);
+    Object.assign(daemonEnv, sourceRuntimeLaunchUpdate.launch.env);
+  }
+  recordRelayEnvInSourceLaunch();
   if (!ensureRunningOnly && preserveSessionsOnRestart) {
     if (!forceRestart || !sourceRuntimeLaunchUpdate || !runtimeStatePath) {
       throw new Error('[stack] session-preserving source restart requires a prepared source daemon launch and runtime state.');

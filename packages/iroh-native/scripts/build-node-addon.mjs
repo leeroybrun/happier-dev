@@ -11,14 +11,27 @@
 // Rust targets; pass `--musl` on musl hosts (the artifact name stays
 // platform-arch because one host has exactly one libc).
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepareRustToolchain, readPinnedRustChannel, resolveRustCargoBinDir } from "./ensure-rust-toolchain.mjs";
 import { readFileSync } from "node:fs";
 
 const defaultPackageDir = dirname(dirname(fileURLToPath(import.meta.url)));
+function publishNativeArtifact(source, artifact, executable = false) {
+  const directory = dirname(artifact);
+  mkdirSync(directory, { recursive: true });
+  const pending = join(directory, `.tmp.native-${randomUUID()}`);
+  try {
+    copyFileSync(source, pending);
+    if (executable) chmodSync(pending, 0o755);
+    renameSync(pending, artifact);
+  } finally {
+    rmSync(pending, { force: true });
+  }
+}
+
 const crateLibName = "happier_iroh_node";
 
 const DYLIB_NAMES = {
@@ -147,9 +160,7 @@ export async function buildNodeAddon({
   // Relay-fixture bytes are development-only and must never share the package's
   // publishable `native/` directory with the ordinary lifecycle addon.
   const artifact = join(artifactDir, resolveArtifactName(platform, arch, { testRelayFixture }));
-  mkdirSync(artifactDir, { recursive: true });
-  rmSync(artifact, { force: true });
-  copyFileSync(dylib, artifact);
+  publishNativeArtifact(dylib, artifact);
   if (!testRelayFixture && !addonOnly) {
     await buildSessionHolder({ packageDir, env, cargoTargetDir, artifactDir, platform, arch, profile, musl, offline, runCommand });
     await buildSessionTargetHolders({ packageDir, env, cargoTargetDir, artifactDir, profile, offline, runCommand, prepareTargetToolchain });
@@ -191,10 +202,7 @@ export async function buildSessionTargetHolders({
         [pathName]: [env[pathName], resolveRustCargoBinDir(env)].filter(Boolean).join(delimiter) },
     });
     const artifact = join(artifactDir, resolveSessionTargetHolderArtifactName(arch));
-    mkdirSync(dirname(artifact), { recursive: true });
-    rmSync(artifact, { force: true });
-    copyFileSync(join(cargoTargetDir, target, profile, "happier-session-holder"), artifact);
-    chmodSync(artifact, 0o755);
+    publishNativeArtifact(join(cargoTargetDir, target, profile, "happier-session-holder"), artifact, true);
     artifacts.push(artifact);
   }
   return artifacts;
@@ -276,10 +284,7 @@ export async function buildSessionHolder({
   });
   const built = join(cargoTargetDir, target, profile, `happier-session-holder${platform === "win32" ? ".exe" : ""}`);
   const artifact = join(artifactDir, resolveSessionHolderArtifactName(platform, arch));
-  mkdirSync(artifactDir, { recursive: true });
-  rmSync(artifact, { force: true });
-  copyFileSync(built, artifact);
-  if (platform !== "win32") chmodSync(artifact, 0o755);
+  publishNativeArtifact(built, artifact, platform !== "win32");
   return artifact;
 }
 

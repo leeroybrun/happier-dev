@@ -1209,8 +1209,11 @@ toolchain owner (`ensure-rust-toolchain.mjs`, platform `session-targets`). The h
 part of every build: an Agent launch on a build without it is refused with the typed
 `session_holder_unavailable` error; nothing spawns an Agent without its holder. Source
 checkouts get it from the one CLI source native preparation (`prepareNativeCustody` in
-`apps/cli/src/test-setup.ts`, used by test setup and dev-target validation), which builds
-the Go process-custody helper and then the holder through this builder. Each is ready
+`apps/cli/scripts/prepareNativeCustody.ts`), which builds the Go process-custody helper
+and then the holder through this builder. Direct Stack daemon starts use it for the host
+executables before replacing a running daemon and reuse the source bundle's Cargo cache.
+Direct Stack CLI and daemon commands use the configured checkout even when a previous
+source bundle's launch and selection are still recorded. Each is ready
 only when its recorded input identity (the holder: crate sources and manifest, workspace
 manifest and lock, Rust pin, target and flags, `readSessionHolderInputIdentity`) and its
 output digest match (`isPublishedNativeArtifactCurrent`, records in

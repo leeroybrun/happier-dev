@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { IROH_NATIVE_ROOT, isIrohNativeBuildInput } from '../../build/sourceRuntimeNativeInputs.mjs';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { parentPort, Worker, workerData } from 'node:worker_threads';
@@ -225,6 +227,21 @@ function readCargoWorkspaceMembers(cargoDir) {
   return [...members.matchAll(/"([^"]+)"/gu)].map(match => match[1]);
 }
 
+function cargoWorkspaceInputPaths(root) {
+  return readCargoWorkspaceMembers(join(root, 'rust')).map(member => `rust/${member}`);
+}
+
+/** The same declared Cargo workspace and shipped inputs a source bundle captures. */
+export function readSourceRuntimeIrohInputDigests(repoDir) {
+  const root = join(repoDir, IROH_NATIVE_ROOT);
+  const inputs = readWorkspaceBuildInputs(root, {
+    includeShippedFiles: existsSync(join(root, 'package.json')),
+    additionalInputPaths: cargoWorkspaceInputPaths(root),
+  }).map(path => `${IROH_NATIVE_ROOT}/${path}`).filter(isIrohNativeBuildInput);
+  return Object.fromEntries(inputs.filter(path => lstatSync(join(repoDir, path)).isFile())
+    .map(path => [path, createHash('sha256').update(readFileSync(join(repoDir, path))).digest('hex')]));
+}
+
 function resolveRelativeSourceFile(repoDir, importer, specifier) {
   const base = resolve(repoDir, dirname(importer), specifier);
   const tsMapped = /\.[cm]?js$/.test(base)
@@ -356,14 +373,14 @@ async function collectSourceComponentBuildInputs({ repoDir, component, includeAu
             : path === 'apps/server' ? ['prisma', relative(root, join(repoDir, COMMITTED_MIGRATIONS_DESCRIPTOR))]
               // Cargo resolves every declared workspace member, so the capture holds
               // each one, shipped in the Node package's files or not (WASM, the holder).
-              : path === 'packages/iroh-native' ? readCargoWorkspaceMembers(join(root, 'rust')).map(member => `rust/${member}`)
+              : path === IROH_NATIVE_ROOT ? cargoWorkspaceInputPaths(root)
                 : component === 'daemon' && path.startsWith('packages/plugins/') ? ['managed-runtime'] : [],
     };
     // The first-party addon is built from captured Rust, never captured from a
     // host's previously published native output.
     const inputs = readWorkspaceBuildInputs(root, options).filter(input =>
       !derivedBrowserBundles.has(path ? `${path}/${input}` : input)
-      && (path !== 'packages/iroh-native' || !/^native(?:-test)?\//.test(input)));
+      && (path !== IROH_NATIVE_ROOT || !/^native(?:-test)?\//.test(input)));
     for (const input of inputs) {
       if (path === 'apps/ui' && (Object.values(SOURCE_UI_ASSET_OUTPUT_PATHS).includes(input)
         || basename(input) === SOURCE_UI_ASSET_RECORD_FILENAME

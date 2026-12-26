@@ -1052,6 +1052,14 @@ export function startDevReloadCoordinator(
     async reloadNow() {
       if (closed || isShuttingDown?.()) return ['the Stack is stopping'];
       askedNow = true;
+      // The watcher already consumed failed observations to avoid automatic retry loops.
+      // An explicit checkout refresh retries those failures even when the files did not move.
+      const failedTargets = [...failures.keys()].filter(target => !tracksServingRef(target));
+      if (failedTargets.length) {
+        clearScheduledRetry();
+        retryEpisodeState = 'initial';
+        for (const target of failedTargets) forcedTargets.add(target);
+      }
       this.requestReconcile();
       await inFlightPromise;
       return [...failures.values()];

@@ -1180,6 +1180,7 @@ test('a Stack without --watch takes its checkout when the reload-now file appear
   await fs.mkdir(stackBaseDir);
   await fs.writeFile(source, 'first');
   const loaded = [];
+  let serving;
   let refuse = false;
   let duringRestart = null;
   const coordinator = startDevReloadCoordinator({ gatherMs: 120_000, observeChanges: false,
@@ -1188,6 +1189,7 @@ test('a Stack without --watch takes its checkout when the reload-now file appear
       loaded.push(await fs.readFile(source, 'utf8'));
       const work = duringRestart; duringRestart = null; await work?.();
       if (refuse) throw new Error('the Home refused to start');
+      serving = loaded.at(-1);
     } }],
     logger: { log() {}, warn() {}, error() {} } });
   t.after(() => coordinator.close());
@@ -1209,7 +1211,12 @@ test('a Stack without --watch takes its checkout when the reload-now file appear
   await fs.writeFile(wish, '');
   await settled();
   assert.match(await fs.readFile(join(stackBaseDir, 'reload-failed'), 'utf8'), /server restart failed: the Home refused to start/);
+  assert.equal(serving, 'third, longer');
   refuse = false;
+  await fs.writeFile(wish, '');
+  await settled();
+  assert.equal(serving, 'fourth, does not start', 'the same checkout is retried once the fault clears');
+  assert.equal(fsSync.existsSync(join(stackBaseDir, 'reload-failed')), false);
   await fs.writeFile(source, 'fifth, this one starts again');
   await fs.writeFile(wish, '');
   await settled();

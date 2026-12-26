@@ -686,10 +686,12 @@ test('a refresh moves the running seat in place; a seat that is down starts agai
     'packages/protocol/scripts/generate-embedded-feature-policies.mjs': '',
     'packages/cli-common/registerSourceRuntime.mjs': '',
     'apps/stack/scripts/qa/app-seat-computers.mjs': `
-      import { appendFileSync } from 'node:fs';
-      appendFileSync(process.env.TEST_STACK_CALLS, 'computers ' + process.argv.slice(2).join(' ') + '\\n');`,
+      import { appendFileSync, existsSync } from 'node:fs';
+      appendFileSync(process.env.TEST_STACK_CALLS, 'computers ' + process.argv.slice(2).join(' ') + '\\n');
+      if (existsSync(process.env.TEST_COMPUTER_REFUSAL)) process.exitCode = 1;`,
   });
   Object.assign(fixture.env, {
+    TEST_COMPUTER_REFUSAL: join(fixture.root, 'computer-refusal'),
     TEST_STACK_CALLS: join(fixture.root, 'stack-calls'),
     TEST_SERVICE_ARGS: join(fixture.root, 'service-args'),
     TEST_STOPS: join(fixture.root, 'stops'),
@@ -715,13 +717,16 @@ test('a refresh moves the running seat in place; a seat that is down starts agai
   execFileSync('git', ['-C', source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
     'commit', '--quiet', '--allow-empty', '-m', 'next']);
   const next = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  execFileSync('git', ['-C', source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
+    'commit', '--quiet', '--allow-empty', '-m', 'newer']);
+  const newer = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   execFileSync('git', ['-C', source, 'push', '--quiet', join(fixture.state, 'source.git'), 'HEAD:refs/heads/next']);
   writeFileSync(fixture.env.TEST_STACK_CALLS, '');
   const stackDir = join(fixture.root, 'stack-state', 'app-seat-demo');
   // The running Stack answers each request: the file goes when the reload is over.
   const loaded = join(fixture.root, 'loaded');
   const stack = spawn('bash', ['-c', `while :; do if [ -e "$1/reload-now" ]; then
-    git -C "$2" rev-parse HEAD >> "$3"; [ ! -e "$3.refuse" ] || echo 'server restart failed' > "$1/reload-failed"; rm "$1/reload-now"; fi; sleep 0.05; done`,
+    rm -f "$1/reload-failed"; git -C "$2" rev-parse HEAD >> "$3"; [ ! -e "$3.refuse" ] || echo 'server restart failed' > "$1/reload-failed"; rm "$1/reload-now"; fi; sleep 0.05; done`,
   'stack', stackDir, join(seat, 'checkout'), loaded], { stdio: 'ignore' });
   t.after(() => stack.kill('SIGKILL'));
 
@@ -737,10 +742,31 @@ test('a refresh moves the running seat in place; a seat that is down starts agai
   assert.equal(existsSync(fixture.env.TEST_STOPS), false, 'nothing is stopped');
   assert.equal(readFileSync(fixture.env.TEST_STACK_CALLS, 'utf8'), `computers app-seat-demo ${first}\n`);
 
+  const lastComputerCall = () => readFileSync(fixture.env.TEST_STACK_CALLS, 'utf8').trimEnd().split('\n').at(-1);
+  // An existing seat can enter its first refresh without a saved baseline.
+  execFileSync('git', ['-C', join(seat, 'checkout'), 'update-ref', '-d', 'refs/worktree/happier-last-successful-refresh']);
+  writeFileSync(fixture.env.TEST_COMPUTER_REFUSAL, '');
+  assert.notEqual(refresh('lane-a', first).status, 0);
+  rmSync(fixture.env.TEST_COMPUTER_REFUSAL);
+  const retry = refresh('lane-a', first);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(lastComputerCall(), `computers app-seat-demo ${next}`, 'same revision retries the failed computer cut');
+
+  writeFileSync(fixture.env.TEST_COMPUTER_REFUSAL, '');
+  assert.notEqual(refresh('lane-a', next).status, 0);
+  rmSync(fixture.env.TEST_COMPUTER_REFUSAL);
+  const advanced = refresh('lane-a', newer);
+  assert.equal(advanced.status, 0, advanced.stderr);
+  assert.equal(lastComputerCall(), `computers app-seat-demo ${first}`, 'newer revision still covers the failed computer cut');
+
   writeFileSync(`${loaded}.refuse`, '');
   const refused = refresh('lane-a', first);
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /server restart failed/u);
+  rmSync(`${loaded}.refuse`);
+  const recovered = refresh('lane-a', first);
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(lastComputerCall(), `computers app-seat-demo ${newer}`, 'failed Home reload leaves the last successful baseline intact');
 
   writeFileSync(fixture.env.TEST_DOWN, '');
   writeFileSync(fixture.env.TEST_SERVICE_ARGS, '');

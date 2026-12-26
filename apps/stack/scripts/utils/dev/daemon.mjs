@@ -1,4 +1,4 @@
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
 
 import { readRunningStackIdentityDaemons, restartStackIdentityDaemons } from '../../stack/identity_daemon_reload.mjs';
@@ -20,8 +20,9 @@ import {
 } from '../stack/runtime_daemon_state.mjs';
 import { isPidAlive, readStackRuntimeStateFile } from '../stack/runtime_state.mjs';
 import { resolveHappyCliRuntimeInputGroups } from '../proc/cli_runtime_inputs.mjs';
+import { daemonNativeWatchPaths } from '../../build/sourceRuntimeNativeInputs.mjs';
 import { readSelectedSourceRuntimeRecord } from '../../runtime/shared/source_bundle_record.mjs';
-import { directSourceEditsReach, isDirectSourceRuntimeMode, resolveDirectSourceRuntimeLaunch } from '../../runtime/launch/directSourceRuntime.mjs';
+import { directSourceEditsReach, isDirectSourceRuntimeMode, prepareDirectSourceDaemonLaunch } from '../../runtime/launch/directSourceRuntime.mjs';
 
 const inFlightDevDaemonStarts = new Map();
 
@@ -57,8 +58,7 @@ export async function prepareDevDaemonSourceRuntime({
 } = {}) {
   if (isDirectSourceRuntimeMode(env)) {
     logger.log('[local] daemon: running checkout source directly (no bundle)');
-    return resolveDirectSourceRuntimeLaunch({ repoDir: sourceRuntimeOptions.repoDir, component: 'daemon',
-      stackBaseDir: sourceRuntimeOptions.stackBaseDir });
+    return await prepareDirectSourceDaemonLaunch({ ...sourceRuntimeOptions, env });
   }
   if (!preparedSourceIdentity) logger.log(`[local] daemon: preparing ${reuseSelected ? 'retained' : 'current'} source generation`);
   const { committed, stackBaseDir, signal, requireRetainedRecovery } = sourceRuntimeOptions ?? {};
@@ -87,7 +87,11 @@ export async function prepareDevDaemonSourceRuntime({
 }
 
 export function createHappyCliReloadDescriptors({ cliDir, existsSyncImpl = existsSync } = {}) {
-  return resolveHappyCliRuntimeInputGroups({ cliDir, existsSyncImpl }).map((group) => ({
+  // Native sources are no input of the built CLI: the start of a direct daemon makes their programs.
+  const native = daemonNativeWatchPaths.map(path => join(cliDir, '../..', path)).filter(existsSyncImpl);
+  return [...resolveHappyCliRuntimeInputGroups({ cliDir, existsSyncImpl }),
+    ...(native.length ? [{ id: 'daemon:native', target: 'daemon', paths: native }] : []),
+  ].map((group) => ({
     ...group,
     readSignature: () => readHappyCliWatchChangeSignature(group.paths),
     readSignatureAsync: (_descriptor, options) => readHappyCliWatchChangeSignatureAsync(group.paths, options),
@@ -375,7 +379,7 @@ export function createHappyCliReloadExecutor({
     async build({ sourceRevision, forced, readChangedFiles } = {}) {
       if (!startDaemon) return { skipped: true, reason: 'daemon-disabled' };
       successor = null;
-      if (running && !forced && !await directSourceEditsReach(running.launch, readChangedFiles)
+      if (running && !forced && !await directSourceEditsReach(running.launch, readChangedFiles, sourceRuntimeOptions?.repoDir)
         && (await pingDaemonImpl({ cliHomeDir, serverUrl: internalServerUrl, internalServerUrl, env, stackName }))?.ok === true) {
         logger.log('[local] watch: the daemon does not run the changed source; skipping restart.');
         return { ok: true, skipped: true, runsCheckout: true, reason: 'daemon-does-not-run-changed-source' };

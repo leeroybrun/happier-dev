@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+import {
+  IROH_NATIVE_ROOT, PROCESS_CUSTODY_ROOT, isDaemonNativeBuildInput, sourceRuntimeCargoTarget, sourceRuntimeIrohInputDigest,
+} from '../../build/sourceRuntimeNativeInputs.mjs';
 
 export { isDirectSourceRuntimeMode } from '../shared/runtime_mode.mjs';
 
@@ -23,14 +27,14 @@ function prepareLoadedSource({ stackBaseDir, component, identity }) {
 /** Whether an edit since `launch` was prepared can change what its process runs. The process
  * loads a module only through the source loader, so a module it never listed (a test, a file of
  * types, another component's code) cannot. Other files can be read without the loader. */
-export async function directSourceEditsReach(launch, readChangedFiles) {
+export async function directSourceEditsReach(launch, readChangedFiles, daemonRepoDir) {
   if (!launch?.loadedSource || !readChangedFiles) return true;
   const [changed, loaded] = await Promise.all([readChangedFiles(launch.loadedSource.preparedAtMs),
     readFile(launch.loadedSource.path, 'utf8').catch(() => null)]);
   if (!changed || !loaded) return true;
   const files = new Set(loaded.split('\n'));
   return changed.some(path => {
-    if (!SOURCE_FILE.test(path)) return true;
+    if (!SOURCE_FILE.test(path) || (daemonRepoDir && isDaemonNativeBuildInput(relative(daemonRepoDir, path).replaceAll('\\', '/')))) return true;
     try { return files.has(realpathSync(path)); } catch { return files.has(path); }
   });
 }
@@ -60,6 +64,35 @@ export function resolveDirectSourceRuntimeLaunch({ repoDir, component, stackBase
     loadsBeforeActivation: serverComponent !== 'happier-server',
     env: { ...loadedSourceEnv, HAPPIER_SOURCE_RUNTIME_ONE_SHOT: '1',
       HAPPIER_SOURCE_RUNTIME_TRANSFORM_DIR: join(stackBaseDir, 'cache', 'direct-source-tsx') } } };
+}
+
+/** Build the required host Session executables before a launch can replace a running daemon. */
+export async function prepareDirectSourceDaemonLaunch({ repoDir, stackBaseDir, env = process.env, signal }) {
+  // Source-runtime fixtures can omit the entire native source closure.
+  if (existsSync(join(repoDir, PROCESS_CUSTODY_ROOT)) || existsSync(join(repoDir, IROH_NATIVE_ROOT, 'rust'))) {
+    const { prepareNativeCustody } = await import('../../../../cli/scripts/prepareNativeCustody.ts');
+    const { runCapture, redactFailureDiagnostic } = await import('../../utils/proc/proc.mjs');
+    try {
+      await prepareNativeCustody(join(repoDir, 'apps/cli'),
+        (command, args, options) => runCapture(command, args, { ...options, signal }), {
+          env,
+          sessionTargets: false,
+          log: line => { if (line.includes(' rebuilt ')) console.error(line); },
+          resolveCargoTargetDir: async () => {
+            const { readSourceRuntimeIrohInputDigests } = await import('../../utils/fs/workspaceBuildInputs.mjs');
+            return sourceRuntimeCargoTarget(join(dirname(stackBaseDir), 'source-bundles'),
+              sourceRuntimeIrohInputDigest(readSourceRuntimeIrohInputDigests(repoDir)));
+          },
+        });
+    } catch (error) {
+      const stderr = error.cause?.err ?? error.cause?.stderr;
+      const reason = typeof stderr === 'string' && stderr.trim()
+        ? `${error.message.split('\n')[0]}: ${stderr.trim().split(/\r?\n/u).join(' ')}`
+        : error.message.split('\n')[0];
+      throw new Error(redactFailureDiagnostic(reason, env), { cause: error });
+    }
+  }
+  return resolveDirectSourceRuntimeLaunch({ repoDir, stackBaseDir, component: 'daemon' });
 }
 
 const SQLITE_MIGRATIONS = 'apps/server/prisma/sqlite/migrations/';

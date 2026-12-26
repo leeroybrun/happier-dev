@@ -214,7 +214,8 @@ const liveInProcessHosts = new Set<InProcessHost>();
 
 async function createHarness(startupFailure?: Error,
   readTrustedCaller: Parameters<typeof startSessionHost>[0]['readTrustedCaller'] = () => captureProcessBirthWitness(process.pid),
-  runSessionCommand?: Parameters<typeof startSessionHost>[0]['runSessionCommand']) {
+  runSessionCommand?: Parameters<typeof startSessionHost>[0]['runSessionCommand'],
+  processEnv: NodeJS.ProcessEnv = {}) {
   peerHelper.path ??= resolvePeerHelper();
   const releaseSessions: Array<() => void> = [];
   const hostedEnvironments: Array<Readonly<Record<string, string | undefined>>> = [];
@@ -285,7 +286,7 @@ async function createHarness(startupFailure?: Error,
     },
   });
   const sessionHost = createDaemonSessionHost({
-    processEnv: { ...process.env, HAPPIER_HOME_DIR: configuration.happyHomeDir },
+    processEnv: { ...process.env, HAPPIER_HOME_DIR: configuration.happyHomeDir, ...processEnv },
     directory: testHome,
     logDebug: () => {},
   });
@@ -2208,7 +2209,8 @@ describe.skipIf(process.platform === 'win32')('daemon session host placement', (
     updated.releaseAll();
   });
 
-  it('lets a stale host finish a running answer after a CLI update before it hands over', { timeout: 120_000 }, async () => {
+  it.each(['installed CLI update', 'direct source cut'] as const)(
+    'lets a stale host finish a running answer after a %s before it hands over', { timeout: 120_000 }, async update => {
     // The Agent has no holder that a newer host could adopt: ending the host would cut its answer.
     let answering = true;
     let reads = 0;
@@ -2228,12 +2230,15 @@ describe.skipIf(process.platform === 'win32')('daemon session host placement', (
     const launchesBeforeUpdate = census.hostLaunches;
 
     for (const socket of hostSockets) socket.destroy();
-    const updated = await createHarness();
+    const updated = await createHarness(undefined, undefined, undefined, update === 'direct source cut'
+      ? { HAPPIER_SOURCE_RUNTIME_LOADED_FILES: join(testHome, 'loaded.txt') } : {});
     const reattached = { trackingKey: a.record.trackingKey, pid: a.record.pid, happySessionId: a.record.happySessionId,
       startedBy: 'daemon' as const, processStartTimeMs: 1_000, processCommand: HOST_COMMAND,
       reattachedFromDiskMarker: true, spawnOptions: { directory: testHome } } as TrackedSession;
     updated.tracked.set(reattached.trackingKey, reattached);
-    expect(updated.adoptReattached([reattached], () => false)).toBe(1);
+    // Both direct source processes name the same checkout path after it moves.
+    expect(updated.adoptReattached([reattached], () => update === 'direct source cut')).toBe(1);
+    expect(updated.sessionHost.isCurrentHostProcess?.(process.pid)).toBe(false);
 
     // Asked to hand over, the host reads its Sessions' work (this daemon asks for no live work itself).
     await vi.waitFor(() => expect(reads).toBeGreaterThan(0), { timeout: 20_000 });

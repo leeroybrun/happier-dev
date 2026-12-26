@@ -1,3 +1,4 @@
+import { IROH_NATIVE_ROOT, sourceRuntimeCargoTarget, sourceRuntimeIrohInputDigest } from './sourceRuntimeNativeInputs.mjs';
 import { captureRuntimeDependencies } from './captured_runtime_dependencies.mjs';
 import { removeOwnedDirectorySync, setBundleReadOnly } from '../utils/fs/fs.mjs';
 import { removeOwnedDirectory } from '../utils/fs/remove_owned_directory.mjs';
@@ -1931,10 +1932,6 @@ async function buildSourceRuntimeBundleInProcess({ repoDir, outputDir, component
   }
 }
 
-function sourceRuntimeCargoTarget(outputDir, irohInputDigest) {
-  return join(dirname(outputDir), 'iroh-cargo-target', 'source-runtime', irohInputDigest);
-}
-
 async function consumeSourceRuntimeBuildInputs({ repoDir, outputDir, component, serverComponent, dbProvider, retainedPluginUiInventoryPath, retainedRuntime, sharedSourceInputs, pinCheckout, captureServerDependencies, recordPayloadDigests, env, signal, onOutputReady }) {
   if (component !== 'daemon' && component !== 'server') throw new Error(`Unsupported source runtime component: ${component}`);
   repoDir = resolve(repoDir);
@@ -1972,7 +1969,7 @@ async function consumeSourceRuntimeBuildInputs({ repoDir, outputDir, component, 
       const guestStarted = performance.now();
       console.error(`[source-bundle] phase=guest-payload component=${component} status=building`);
       built.guestPayload = await buildSourceGuestPayload({ repoDir, sourceRepoDir, outputDir,
-        cargoTargetDir: built.irohInputDigest && sourceRuntimeCargoTarget(outputDir, built.irohInputDigest),
+        cargoTargetDir: built.irohInputDigest && sourceRuntimeCargoTarget(dirname(outputDir), built.irohInputDigest),
         ...(captured.dependencyRootDir ? { dependencyRootDir } : {}),
         targets: guestPayloadTargets, sourceCapture, env, signal,
         onTiming: ({ phase, target, elapsedMs }) => {
@@ -2358,17 +2355,13 @@ async function emitSourceRuntimeBundle({ repoDir, sourceRepoDir, dependencyRootD
   }
   if (irohPackageRoot) {
     const started = performance.now();
-    const packagePath = 'packages/iroh-native';
-    const nativeInputs = Object.entries(sourceInputDigests).filter(([path]) =>
-      path.startsWith(`${packagePath}/rust/`) || path === `${packagePath}/rust-toolchain.toml`
-        || path === `${packagePath}/scripts/build-node-addon.mjs`
-        || path === `${packagePath}/scripts/ensure-rust-toolchain.mjs`).sort(([a], [b]) => a.localeCompare(b));
-    irohInputDigest = createHash('sha256').update(JSON.stringify([process.platform, process.arch, nativeInputs])).digest('hex');
+    const packagePath = IROH_NATIVE_ROOT;
+    irohInputDigest = sourceRuntimeIrohInputDigest(sourceInputDigests);
     const { buildNodeAddon } = await import(pathToFileURL(join(repoDir, packagePath, 'scripts/build-node-addon.mjs')).href);
     // A cold nl3 Rust build measured 76 s. Share intermediates beside the
     // external runtime outputs, never inside the checkout Metro watches or a
     // completed read-only bundle. Runtimes only load their private addon copy.
-    const cargoTargetDir = sourceRuntimeCargoTarget(outputDir, irohInputDigest);
+    const cargoTargetDir = sourceRuntimeCargoTarget(dirname(outputDir), irohInputDigest);
     const addonPath = await buildNodeAddon({ packageDir: join(repoDir, packagePath),
       artifactDir: join(irohPackageRoot, 'native'), cargoTargetDir, env,
       runCommand: (command, args, options) => runCapture(command, args, { ...options, signal }) });

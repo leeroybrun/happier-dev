@@ -4,6 +4,7 @@ set -euo pipefail
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 seat_slice=happier-qa.slice
+seat_refresh_ref=refs/worktree/happier-last-successful-refresh
 
 seat_unit() {
   local role=metro
@@ -520,6 +521,7 @@ launch() {
 
   flock 8
   [[ ! -e "$seat/stopped" ]] || fail "Seat $label was stopped"
+  git -C "$checkout" update-ref "$seat_refresh_ref" "$revision"
   printf '%s %s %s\n' "$home_url" "$app_url" "$peer_origin" > "$seat/urls"
   printf '%s\n%s\n%s\n' "$url" "$backend" "$warning"
   if [[ $mode == both ]]; then printf '%s\n%s\n' "$app_url" "$app_backend"; fi
@@ -558,6 +560,8 @@ restart_seat() {
   start_seat_service
   flock -u 8
   publish_seat
+  flock 8
+  [[ ! -e "$seat/stopped" ]] || fail "Seat $label was stopped"
 }
 
 refresh_seat() {
@@ -603,7 +607,11 @@ refresh_seat() {
   umask 077
   exec 8>"$seat/operation.lock"
   flock 8
-  previous=$(git -C "$checkout" rev-parse HEAD)
+  if ! previous=$(git -C "$checkout" rev-parse --verify "$seat_refresh_ref" 2>/dev/null); then
+    # Save the baseline of a pre-existing seat before its first attempted cut.
+    previous=$(git -C "$checkout" rev-parse HEAD)
+    git -C "$checkout" update-ref "$seat_refresh_ref" "$previous"
+  fi
   if systemctl --user is-active --quiet "$unit" &&
       grep -qx 'HAPPIER_STACK_RUNTIME_MODE=direct' "$HAPPIER_STACK_STORAGE_DIR/$stack/env"; then
     git -C "$checkout" checkout --quiet --force --detach "$revision"
@@ -616,6 +624,7 @@ refresh_seat() {
     node --conditions=happier-source --import ./packages/cli-common/registerSourceRuntime.mjs \
       apps/stack/scripts/qa/app-seat-computers.mjs "$stack" "$previous" >&2
   ) fi
+  git -C "$checkout" update-ref "$seat_refresh_ref" "$revision"
   printf '%s\n' "$warning"
   printf 'SOURCE %s\n' "$revision"
 }

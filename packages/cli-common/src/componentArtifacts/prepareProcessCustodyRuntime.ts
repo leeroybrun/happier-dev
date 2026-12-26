@@ -59,32 +59,33 @@ function processCustodyPublication(payloadDir: string, target: BinaryTarget) {
 }
 
 /** Source-test readiness of the Go helper without building it. */
-export async function isProcessCustodyRuntimeCurrent({ repoRoot, payloadDir, target }: {
-  repoRoot: string; payloadDir: string; target: BinaryTarget;
+export async function isProcessCustodyRuntimeCurrent({ repoRoot, payloadDir, target, env }: {
+  repoRoot: string; payloadDir: string; target: BinaryTarget; env?: NodeJS.ProcessEnv;
 }): Promise<boolean> {
   const { executablePath, identityPath } = processCustodyPublication(payloadDir, target);
   return await isPublishedNativeArtifactCurrent({ identityPath, executablePath, executable: target.os !== 'windows',
-    inputIdentity: await readProcessCustodyRuntimeInputIdentity(repoRoot, target) });
+    inputIdentity: await readProcessCustodyRuntimeInputIdentity(repoRoot, target, env) });
 }
 
 /** Prepare the mutable source-test executable without taking the CLI dist lease. */
-export async function prepareProcessCustodyRuntime({ repoRoot, payloadDir, target, runCommand }: {
+export async function prepareProcessCustodyRuntime({ repoRoot, payloadDir, target, runCommand, env }: {
   repoRoot: string;
   payloadDir: string;
   target: BinaryTarget;
   runCommand: RunCommand;
+  env?: NodeJS.ProcessEnv;
 }): Promise<void> {
   const { executablePath, identityPath } = processCustodyPublication(payloadDir, target);
   const publicationDir = dirname(identityPath);
-  const inputIdentity = await readProcessCustodyRuntimeInputIdentity(repoRoot, target);
+  const inputIdentity = await readProcessCustodyRuntimeInputIdentity(repoRoot, target, env);
   const isCurrent = () => isPublishedNativeArtifactCurrent({ identityPath, executablePath, inputIdentity, executable: target.os !== 'windows' });
   // This is a read-validated fast path, not a presence marker. Equal inputs
   // with altered/missing output bytes must still go through the producer.
   if (await isCurrent()) return;
   const temporaryPayload = await mkdtemp(join(tmpdir(), 'happier-cli-native-custody-'));
   try {
-    const built = await stageProcessCustodyRuntime({ repoRoot, payloadDir: temporaryPayload, target, runCommand });
-    if (await readProcessCustodyRuntimeInputIdentity(repoRoot, target) !== inputIdentity) {
+    const built = await stageProcessCustodyRuntime({ repoRoot, payloadDir: temporaryPayload, target, runCommand, env });
+    if (await readProcessCustodyRuntimeInputIdentity(repoRoot, target, env) !== inputIdentity) {
       throw new Error('[component-artifacts] process custody inputs changed during build');
     }
     const sha256 = createHash('sha256').update(await readFile(built.executablePath)).digest('hex');

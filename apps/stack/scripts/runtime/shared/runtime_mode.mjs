@@ -58,7 +58,7 @@ function resolveStackRuntimeModeOnly({ argv, env, activeRuntimeState }) {
 
   // A direct Stack keeps no current capture: a retained one would be old code.
   const namesRevision = args.some(arg => /^--(?:rev|overlay|source-revision)(?:=|$)/u.test(arg));
-  if ((wantsSource || runtimeValue === 'source') && isDirectSourceRuntimeMode(env) && !namesRevision) {
+  if ((wantsRuntime || wantsSource) && runtimeValue !== 'built' && isDirectSourceRuntimeMode(env) && !namesRevision) {
     return { mode: 'source', source: 'flag', direct: true };
   }
   if (wantsRuntime) {

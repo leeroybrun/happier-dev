@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { directSourceEditsReach, isDirectSourceRuntimeMode, prepareDirectSourceServerDatabase, resolveDirectSourceRuntimeLaunch } from './directSourceRuntime.mjs';
@@ -129,6 +129,77 @@ test('stack daemon start in direct mode launches the checkout CLI instead of a s
   const loadedFiles = context.cliLaunchSpec.env.HAPPIER_SOURCE_RUNTIME_LOADED_FILES;
   assert.ok(loadedFiles, 'a direct Stack computer must record the files it loads for seat refresh');
   assert.equal(loadedFiles, context.sourceRuntimeLaunchUpdate.launch.loadedSource.path);
+});
+
+test('a direct daemon prepares missing and stale native custody before launch', { skip: process.platform !== 'linux' }, async t => {
+  const fixture = await createCheckout(t, 'hstack-direct-daemon-native-');
+  const goSource = fixture.path('apps/cli/native/processcustody/main.go');
+  const rustSource = fixture.path('packages/iroh-native/rust/happier-session-holder/src/main.rs');
+  for (const dir of ['bin', 'apps/cli/native/processcustody', 'packages/iroh-native/rust/happier-session-holder/src']) {
+    await mkdir(fixture.path(dir), { recursive: true });
+  }
+  await writeFile(fixture.path('apps/cli/native/processcustody/go.mod'), 'module fixture\n');
+  await writeFile(goSource, 'go-v1');
+  await writeFile(rustSource, 'rust-v1');
+  await writeFile(fixture.path('bin/go'), `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === 'env') console.log('{}');
+else fs.copyFileSync('main.go', args[args.indexOf('-o') + 1]);
+`, { mode: 0o755 });
+  await writeFile(fixture.path('bin/cargo'), `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (process.env.FAKE_CARGO_FAIL) {
+  console.error('fixture compiler refused source');
+  process.exit(1);
+}
+const output = path.join(process.env.CARGO_TARGET_DIR, args[args.indexOf('--target') + 1], 'release');
+fs.mkdirSync(output, { recursive: true });
+fs.copyFileSync('rust/happier-session-holder/src/main.rs', path.join(output, 'happier-session-holder'));
+`, { mode: 0o755 });
+  const env = { ...process.env, PATH: [fixture.path('bin'), process.env.PATH].join(delimiter),
+    HAPPIER_STACK_STACK: 'direct-native', HAPPIER_STACK_STORAGE_DIR: fixture.path('stacks'),
+    HAPPIER_STACK_REPO_DIR: fixture.root, HAPPIER_STACK_RUNTIME_MODE: 'direct' };
+  const prepare = overrides => resolveStackRuntimeLaunchContext({ env: { ...env, ...overrides }, purpose: 'daemon-start' });
+  const custody = fixture.path('apps/cli/tools/unpacked/happier-process-custody');
+  const holder = fixture.path(`packages/iroh-native/native/happier-session-holder.linux-${process.arch}`);
+
+  await prepare();
+  assert.equal(await readFile(custody, 'utf8'), 'go-v1');
+  assert.equal(await readFile(holder, 'utf8'), 'rust-v1');
+  const initial = await stat(holder);
+  await prepare({ FAKE_CARGO_FAIL: '1' });
+  assert.equal((await stat(holder)).ino, initial.ino, 'current parts are not republished');
+  await writeFile(goSource, 'go-v2');
+  await writeFile(rustSource, 'rust-v2');
+  await assert.rejects(prepare({ FAKE_CARGO_FAIL: '1' }), /session-holder.*fixture compiler refused source/i);
+  assert.equal(await readFile(holder, 'utf8'), 'rust-v1', 'a compiler failure preserves the previous executable');
+  await prepare();
+  assert.equal(await readFile(custody, 'utf8'), 'go-v2');
+  assert.equal(await readFile(holder, 'utf8'), 'rust-v2');
+  assert.notEqual((await stat(holder)).ino, initial.ino, 'publication replaces the old inode');
+});
+
+test('direct commands select the checkout even when the previous daemon came from a retained selection', async t => {
+  const fixture = await createCheckout(t, 'hstack-direct-previous-selection-');
+  const stackBaseDir = fixture.path('stacks/direct-live');
+  const entrypoint = join(stackBaseDir, 'source-runtime/old/index.mjs');
+  await mkdir(join(stackBaseDir, 'source-runtime/old'), { recursive: true });
+  await writeFile(entrypoint, 'export {}');
+  await writeFile(join(stackBaseDir, 'source-runtime/selected-daemon.json'), JSON.stringify({ entrypoint }));
+  const env = { HAPPIER_STACK_STACK: 'direct-live', HAPPIER_STACK_STORAGE_DIR: fixture.path('stacks'),
+    HAPPIER_STACK_REPO_DIR: fixture.root, HAPPIER_STACK_RUNTIME_MODE: 'direct' };
+  const activeRuntimeState = { sourceRuntimeLaunch: { entrypoint, cliDir: join(stackBaseDir, 'source-runtime/old') },
+    sourceRuntimeIdentities: { daemon: { loaded: 'old', selected: 'old' } } };
+  const expected = fixture.path('apps/cli/src/index.ts');
+  for (const purpose of ['cli', 'sign-in', 'status', 'stop', 'daemon-start']) {
+    assert.equal((await resolveStackRuntimeLaunchContext({ env, activeRuntimeState, purpose })).cliLaunchSpec?.entrypoint,
+      expected, purpose);
+  }
+  assert.equal((await resolveStackRuntimeLaunchContext({ argv: ['--runtime'], env, activeRuntimeState,
+    purpose: 'daemon-start' })).cliLaunchSpec?.entrypoint, expected, 'bare runtime follows direct');
 });
 
 test('a direct Home start deploys committed SQLite migrations and refreshes the Prisma clients when they change', async t => {

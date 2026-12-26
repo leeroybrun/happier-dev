@@ -150,6 +150,7 @@ const isRevisionCli = isCliEntrypoint && existsSync(join(repoDir, SOURCE_REVISIO
 const isDaemonHostedCli = isCliEntrypoint && !isRevisionCli && (await import(
   new URL('../../apps/cli/src/cli/readStartedByArg.mjs', import.meta.url)
 )).isDaemonHostedCliInvocation(process.argv.slice(2));
+const isSessionHostCli = isCliEntrypoint && !isRevisionCli && process.argv[2] === 'session-host';
 // Scope the index for long-lived hosts. Revision trees already own their
 // cache directory and retirement, and mutable checkouts use ignored state.
 const oneShot = process.env.HAPPIER_SOURCE_RUNTIME_ONE_SHOT === '1';
@@ -229,10 +230,10 @@ toolingPin?.registerResolution();
 
 // Stack direct mode restarts its Home or daemon only for edits to files that process runs, and
 // only the loader knows them. Workers do not see this process's entrypoint, so it hands them the
-// list. An agent's own commands inherit the variable from the daemon and must not add to its list.
+// list. Its Session host contributes to the same list. Agent commands that inherit it do not.
 const loadedFilesKey = 'happier.source-runtime.loaded-files';
 const loadedFiles = workers.isMainThread
-  ? ((isDaemonHostedCli || entrypoint?.startsWith(join(repoDir, 'apps', 'server', 'sources') + sep))
+  ? ((isDaemonHostedCli || isSessionHostCli || entrypoint?.startsWith(join(repoDir, 'apps', 'server', 'sources') + sep))
     && process.env.HAPPIER_SOURCE_RUNTIME_LOADED_FILES) || null
   : workers.getEnvironmentData(loadedFilesKey);
 if (loadedFiles && nodeModule.registerHooks) {

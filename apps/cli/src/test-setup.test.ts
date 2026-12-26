@@ -518,7 +518,7 @@ describe('CLI test global setup', () => {
                 resolveProjectRoot: () => projectRoot,
                 runCommand: async () => { throw unavailable; },
             },
-        })).rejects.toBe(unavailable);
+        })).rejects.toMatchObject({ cause: unavailable });
         await expect(stat(executablePath)).rejects.toMatchObject({ code: 'ENOENT' });
     });
 

@@ -695,7 +695,9 @@ export function createDaemonSessionHost(params: Readonly<{
         const { pid, processStartTimeMs } = tracked;
         const known = adoptedHosts.get(pid);
         if (known) return known;
-        const current = isCurrentHost?.(tracked) ?? true;
+        // A direct-source replacement runs from the same mutable checkout path as the old host.
+        // Reattach its existing Sessions, but use the normal handover and admit new Sessions separately.
+        const current = !params.processEnv.HAPPIER_SOURCE_RUNTIME_LOADED_FILES && (isCurrentHost?.(tracked) ?? true);
         const host = createRunningHost(pid, undefined, processStartTimeMs);
         usedHosts.add(host);
         const adoptedHost = { host, current, reconciled: [] };

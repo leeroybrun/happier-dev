@@ -19,18 +19,18 @@ import { PROCESS_CUSTODY_RUNTIME_BINARY_BASE_NAME } from '../process/processCust
  */
 const GO_BUILD_FLAGS = ['build', '-trimpath', '-buildvcs=false'];
 
-function buildEnvironment(target: BinaryTarget): NodeJS.ProcessEnv {
-  return { ...process.env, CGO_ENABLED: '0', GOOS: target.os,
+function buildEnvironment(target: BinaryTarget, env = process.env): NodeJS.ProcessEnv {
+  return { ...env, CGO_ENABLED: '0', GOOS: target.os,
     GOARCH: target.arch === 'x64' ? 'amd64' : target.arch };
 }
 
 /** Input identity for this producer's module, flags and effective toolchain. */
-export async function readProcessCustodyRuntimeInputIdentity(repoRoot: string, target: BinaryTarget): Promise<string> {
+export async function readProcessCustodyRuntimeInputIdentity(repoRoot: string, target: BinaryTarget, env = process.env): Promise<string> {
   const cwd = join(repoRoot, 'apps', 'cli', 'native', 'processcustody');
   const hash = createHash('sha256');
   hash.update(JSON.stringify({ recipe: GO_BUILD_FLAGS, os: target.os, arch: target.arch,
     go: execFileSync('go', ['env', '-json', 'GOVERSION', 'GOFLAGS', 'GOEXPERIMENT', 'GOAMD64', 'GOARM', 'GOARM64'],
-      { cwd, env: buildEnvironment(target), encoding: 'utf8' }) }));
+      { cwd, env: buildEnvironment(target, env), encoding: 'utf8' }) }));
   async function visit(directory: string, prefix = ''): Promise<void> {
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -55,12 +55,14 @@ export async function stageProcessCustodyRuntime({
   target,
   runCommand,
   prebuiltExecutablePath,
+  env = process.env,
 }: {
   repoRoot: string;
   payloadDir: string;
   target: BinaryTarget;
   runCommand: RunCommand;
   prebuiltExecutablePath?: string;
+  env?: NodeJS.ProcessEnv;
 }): Promise<{ executablePath: string }> {
   const toolsDir = join(payloadDir, 'tools', 'unpacked');
   const executablePath = join(toolsDir, resolveProcessCustodyRuntimeExecutableName(target));
@@ -105,7 +107,7 @@ export async function stageProcessCustodyRuntime({
       '.',
     ], {
       cwd: join(repoRoot, 'apps', 'cli', 'native', 'processcustody'),
-      env: buildEnvironment(target),
+      env: buildEnvironment(target, env),
     });
   }
   if (target.os !== 'windows' && !prebuiltExecutablePath) {
