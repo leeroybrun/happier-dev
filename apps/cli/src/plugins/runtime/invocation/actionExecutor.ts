@@ -564,12 +564,6 @@ export function createTargetActionExecutor(deps: Readonly<{
         ...(args.approvalContext ? { reviewedChildContext: args.approvalContext } : {}),
       });
       if (admission.status !== 'admitted') {
-        if (admission.status === 'failed') {
-          return Object.freeze({
-            kind: 'settled' as const,
-            result: await finish({ ...admission, actionHandlerInvocation: 'notStarted' }),
-          });
-        }
         if (admission.status === 'deferred') {
           return Object.freeze({
             kind: 'settled' as const,
@@ -578,7 +572,7 @@ export function createTargetActionExecutor(deps: Readonly<{
         }
         return Object.freeze({
           kind: 'settled' as const,
-          result: await finish(unavailable(admission.code, admission.data)),
+          result: await finish({ ...admission, actionHandlerInvocation: 'notStarted' }),
         });
       }
       const { action: admittedAction, serviceBinding } = admission.action;

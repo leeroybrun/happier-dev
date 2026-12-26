@@ -821,7 +821,12 @@ export function createPluginActionPresentUserGate<TAction>(deps: Readonly<{
           ? presentUserDeferred(artifactId)
           : presentUserUnavailable('plugin_action_current_intent_unavailable');
       }
-      if (intent.status !== 'approved') return presentUserUnavailable(intent.code, intent.code, intent.mismatch, intent.data?.details);
+      if (intent.status !== 'approved') {
+        const message = intent.code === PLUGIN_ACTION_CURRENT_INTENT_REJECTED_CODE
+          ? 'The person declined. Nothing changed.'
+          : intent.code;
+        return presentUserUnavailable(intent.code, message, intent.mismatch, intent.data?.details);
+      }
       // Consume consent against the operands about to run, without resolving
       // policy or plugin metadata again. Mutable input cannot retarget approval.
       let consumedFingerprint: string;

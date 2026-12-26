@@ -674,6 +674,7 @@ describe('createPluginActionInvocation', () => {
     })).resolves.toMatchObject({
       status: 'unavailable',
       code: 'plugin_action_current_intent_rejected',
+      message: 'The person declined. Nothing changed.',
     });
 
     let current = true;

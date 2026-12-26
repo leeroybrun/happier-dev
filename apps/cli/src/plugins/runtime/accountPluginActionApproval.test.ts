@@ -46,7 +46,7 @@ it.each([
     { scenario: 'azure_approve', surface: 'agent' },
     { scenario: 'azure_approve', surface: 'mcp' },
     { scenario: 'machine_provenance', surface: 'cli' },
-    { scenario: 'reject', surface: 'cli' },
+    { scenario: 'reject', surface: 'agent' },
     { scenario: 'disable', surface: 'cli' },
     { scenario: 'uncertain', surface: 'cli' },
     { scenario: 'cancel', surface: 'cli' },
@@ -394,7 +394,11 @@ it.each([
                 expect(await deciding.execute('approval.request.decide', { artifactId, decision: 'approve' }, decisionContext))
                     .toMatchObject({ ok: false, errorCode: 'approval_not_open' });
             } else if (scenario === 'reject') {
-                expect(result).toMatchObject({ ok: false, errorCode: 'plugin_action_current_intent_rejected' });
+                expect(result).toMatchObject({
+                    ok: false,
+                    errorCode: 'plugin_action_current_intent_rejected',
+                    error: 'The person declined. Nothing changed.',
+                });
                 expect(readApproval().status).toBe('rejected');
             } else if (scenario === 'disable' || nested) {
                 expect(result, JSON.stringify(result)).toMatchObject({ ok: false, errorCode: 'plugin_action_generation_retired' });
