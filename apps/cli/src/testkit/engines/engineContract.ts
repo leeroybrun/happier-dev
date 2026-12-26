@@ -274,10 +274,8 @@ const conversations = Object.values(import.meta.glob<ConversationRecording>('./r
  */
 const OPEN_FAULTS: Readonly<Record<string, string>> = {
   'Claude, background Run: shows a background report and answers the next message': '32',
-  'Claude, background Run: shows the plan and continues after approval (conversation recorded': '5',
+  // Its plan is a to-do list, a tool call; a Run without a Session keeps no record of its tool calls.
   'Kilo, background Run: shows the drafted plan (conversation recorded': '5',
-  'Codex, Session: shows the plan (conversation recorded': '5',
-  'Codex, background Run: shows the plan (conversation recorded': '5',
 };
 
 /** The processes that were started for this conversation's folder: the Agent and what holds it. */
@@ -583,7 +581,8 @@ export const describeEngine = (agent: string, withEngine: WithSimulatedEngine, r
             if (step.status) expect(await conversation.outcome()).toEqual({ ...COMPLETED, status: step.status });
             if (step.shown) {
               const { shown } = step;
-              await waitFor(() => expect(conversation.shown()).toContain(shown)).catch(() => { missing.push(shown); });
+              // What a person reads: the conversation, and the question that waits for them.
+              await waitFor(() => expect(conversation.shown() + JSON.stringify(conversation.pendingAsks)).toContain(shown)).catch(() => { missing.push(shown); });
             }
             if (step.approve || step.questionAnswers) {
               await waitFor(() => expect(conversation.openAsks).toBe(1));
