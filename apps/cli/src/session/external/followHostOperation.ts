@@ -129,6 +129,8 @@ export function createExternalSessionFollowHostOperation(params: Readonly<{
                 ? request.accountContext.credentials
                 : await readStoredCredentials().catch(() => null);
             if (!credentials) return unavailable('plugin_external_follow_unavailable');
+            const waitForAccountReconnect = request.options.projection === 'terminal'
+                && request.options.admissionDeadlineAtMs === undefined ? true : undefined;
             const loaded = request.providerSessionTarget
                 ? await admitProviderSessionFollowSource({
                     credentials,
@@ -140,11 +142,14 @@ export function createExternalSessionFollowHostOperation(params: Readonly<{
                     linkData: request.providerSessionTarget.linkData,
                     signal: request.options.signal,
                     deadlineAtMs: request.options.admissionDeadlineAtMs,
+                    waitForAccountReconnect,
                 })
                 : await loadLinkedExternalSession({
                     credentials,
                     sessionId: request.sessionId,
                     machineId: params.machineId,
+                    signal: request.options.signal,
+                    waitForAccountReconnect,
                     expectedIdentity: {
                         agentId,
                         machineId: params.machineId,

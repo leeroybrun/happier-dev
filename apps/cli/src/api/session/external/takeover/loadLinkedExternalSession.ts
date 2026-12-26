@@ -290,6 +290,7 @@ async function fetchSessionRecordWithEncryptionMode(params: Readonly<{
   accountEncryptionCurrentness?: AccountEncryptionCurrentnessResponse;
   signal?: AbortSignal;
   deadlineAtMs?: number;
+  waitForAccountReconnect?: true;
   treatAccessRefusalAsMissing?: true;
 }>): Promise<
   | Readonly<{
@@ -303,25 +304,31 @@ async function fetchSessionRecordWithEncryptionMode(params: Readonly<{
   let rawSession: RawSessionRecord | null;
   let accountEncryptionCurrentness: AccountEncryptionCurrentnessResponse;
   try {
-    [rawSession, accountEncryptionCurrentness] = await Promise.all([
-      fetchSessionById({
-        reason: 'session-control',
-        token: params.credentials.token,
-        sessionId: params.sessionId,
-        ...(params.signal ? { signal: params.signal } : {}),
-        ...(params.deadlineAtMs === undefined
-          ? {}
-          : { deadlineAtMs: params.deadlineAtMs }),
-      }).catch(error => {
-        const status = params.treatAccessRefusalAsMissing ? readHttpStatus(error) : null;
-        if (status === 401 || status === 403) return null;
-        throw error;
-      }),
-      params.accountEncryptionCurrentness ?? readAccountEncryptionCurrentnessForRead({
-        credentials: params.credentials, token: params.credentials.token,
-        ...(params.signal ? { signal: params.signal } : {}),
-      }),
-    ]);
+    const fetchSession = () => fetchSessionById({
+      reason: 'session-control',
+      token: params.credentials.token,
+      sessionId: params.sessionId,
+      ...(params.signal ? { signal: params.signal } : {}),
+      ...(params.deadlineAtMs === undefined
+        ? {}
+        : { deadlineAtMs: params.deadlineAtMs }),
+    }).catch(error => {
+      const status = params.treatAccessRefusalAsMissing ? readHttpStatus(error) : null;
+      if (status === 401 || status === 403) return null;
+      throw error;
+    });
+    const readCurrentness = () => params.accountEncryptionCurrentness ?? readAccountEncryptionCurrentnessForRead({
+      credentials: params.credentials, token: params.credentials.token,
+      ...(params.signal ? { signal: params.signal } : {}),
+      ...(params.waitForAccountReconnect ? { waitForReconnect: true } : {}),
+    });
+    if (params.waitForAccountReconnect) {
+      // The daemon may still be reconnecting when the runner commits its native identity.
+      accountEncryptionCurrentness = await readCurrentness();
+      rawSession = await fetchSession();
+    } else {
+      [rawSession, accountEncryptionCurrentness] = await Promise.all([fetchSession(), readCurrentness()]);
+    }
   } catch {
     return {
       ok: false,
@@ -456,6 +463,7 @@ export async function authenticateOwnedExternalSessionRecord(params: Readonly<{
   accountEncryptionCurrentness?: AccountEncryptionCurrentnessResponse;
   signal?: AbortSignal;
   deadlineAtMs?: number;
+  waitForAccountReconnect?: true;
   treatAccessRefusalAsMissing?: true;
 }>): Promise<
   | (Readonly<{ ok: true }> & OwnedExternalSessionRecord)
@@ -524,6 +532,7 @@ export async function loadLinkedExternalSession(params: Readonly<{
   expectedIdentity?: ExpectedCurrentExternalSessionLinkIdentity;
   signal?: AbortSignal;
   deadlineAtMs?: number;
+  waitForAccountReconnect?: true;
 }>, deps: LoadLinkedExternalSessionDeps = {}): Promise<
   | Readonly<{ ok: true; session: LoadedLinkedExternalSession }>
   | Readonly<{ ok: false; errorCode: 'invalid_request' | 'agent_unavailable'; error: string }>

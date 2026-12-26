@@ -233,7 +233,7 @@ export function peekObservedAccountEncryptionCurrentness(scope: Readonly<{
 /** Full retained response for consumers already inside this exact Account/Home admission. */
 export function readObservedAccountEncryptionCurrentnessWitness(scope: Readonly<{
     token: string; serverBaseUrl: string; signal?: AbortSignal;
-}>, options?: Readonly<{ refresh?: true }>): Promise<AccountEncryptionCurrentnessResponse> | null {
+}>, options?: Pick<WitnessReadOptions, 'refresh' | 'waitForReconnect'>): Promise<AccountEncryptionCurrentnessResponse> | null {
     const observed = admittedObservation(scope);
     if (observed) return readAdmittedObservation(observed, scope, () => observed.readWitness(scope.signal, options));
     const connectedHeld = admittedConnectedCurrentness(scope, options);
@@ -297,12 +297,17 @@ export async function readAccountEncryptionCurrentnessForRead(
         held?: CredentialAccountEncryptionCurrentness | null;
         /** Optional pinned currentness revision; a mismatch forces a fresh read. */
         expectedRevision?: number;
+        /** A live caller may wait on the exact Account observation's managed connection. */
+        waitForReconnect?: true;
     }>,
 ): Promise<AccountEncryptionCurrentnessResponse> {
-    const { held, expectedRevision, ...read } = params;
+    const { held, expectedRevision, waitForReconnect, ...read } = params;
     const serverBaseUrl = read.serverBaseUrl ?? resolveServerHttpBaseUrl();
     if (!read.request && canBorrowAccountCurrentness(read.token, read.authorizationHeaders)) {
-        const observed = readObservedAccountEncryptionCurrentnessWitness({ token: read.token, serverBaseUrl, signal: read.signal });
+        const observed = readObservedAccountEncryptionCurrentnessWitness(
+            { token: read.token, serverBaseUrl, signal: read.signal },
+            waitForReconnect ? { waitForReconnect } : undefined,
+        );
         const borrowed = observed ?? (held?.getDiagnosticState().connected ? held.readWitness(read.signal) : null);
         if (borrowed) {
             const witness = await borrowed;

@@ -1,10 +1,14 @@
 import { createServer } from 'node:http';
+import { setImmediate } from 'node:timers/promises';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
 import { createAccountScopedCryptoMaterialSnapshotV1 } from '@happier-dev/protocol/crypto/accountScopedCipher';
 import { convertContentPublicKeyFingerprintToAccountEncryptionMigrateKeyFingerprintV1 } from '@happier-dev/protocol/account/encryptionKeyFingerprintV1';
 import type { AccountEncryptionCurrentnessResponse } from '@happier-dev/protocol/account/encryptionMode';
 import type { AutomationEventDeclarationReleaseV1, PluginMachineMaterializationRefV1 } from '@happier-dev/protocol';
+import { encodeBase64, encrypt } from '@/api/encryption';
+import { admitProviderSessionFollowSource } from '@/session/external/admitProviderSessionFollowSource';
+import { createSessionNotificationContextFixture } from '@/testkit/backends/sessionFixtures';
 import { createRequesterCurrentnessSocketHarness } from '@/testkit/backends/requesterCurrentnessSocketHarness';
 import { createAutomationEventAdoptedDefinitionSetHostV1 } from '@/plugins/runtime/automations/automationEventAdoptedDefinitionSetHost';
 import { readProjectAccountRowsObservation } from '@/workspaces/projectAccountRows';
@@ -40,6 +44,14 @@ async function heldObservationFixture() {
     const currentness: AccountEncryptionCurrentnessResponse = { mode: 'e2ee', version: 1, signingKeyFingerprint: 'signing-current',
         contentKeyFingerprint: fingerprint, updatedAt: 1 };
     const modeReads = { currentness: 0, mode: 0 };
+    const sessionId = 'running-terminal-session';
+    const rawSession = {
+        ...createSessionNotificationContextFixture(sessionId),
+        encryptionMode: 'e2ee' as const,
+        dataEncryptionKey: null,
+        metadata: encodeBase64(encrypt(secret, 'legacy', { machineId: 'machine', flavor: 'claude' })),
+    };
+    let sessionReadsWhileDisconnected = 0;
     const server = createServer((request, response) => {
         const chunks: Buffer[] = [];
         request.on('data', chunk => chunks.push(chunk));
@@ -53,6 +65,13 @@ async function heldObservationFixture() {
             if (url === '/v1/account/encryption/currentness') { modeReads.currentness++; return reply(200, currentness); }
             if (url === '/v1/account/encryption') { modeReads.mode++; return reply(200, { mode: currentness.mode, updatedAt: currentness.updatedAt }); }
             if (request.method === 'GET') {
+                if (url === `/v2/sessions/${sessionId}`) {
+                    if (!channel.clients.some(client => client.connected)) {
+                        sessionReadsWhileDisconnected++;
+                        return reply(503, { error: 'offline' });
+                    }
+                    return reply(200, { session: rawSession });
+                }
                 if ([ACP_CATALOG_ROWS_ROUTE_V1, MCP_SERVER_CATALOG_ROWS_ROUTE_V1, NOTIFICATION_CHANNELS_ROUTE_V1,
                     PROVIDER_CONNECTIONS_ROWS_ROUTE_V1].some(route => url === route)) {
                     return reply(200, { status: 'deleted', revision: 1 });
@@ -77,7 +96,8 @@ async function heldObservationFixture() {
     const holder = acquireRequesterAccountEncryptionCurrentness({ accountId, token, serverBaseUrl: base });
     await holder.read();
     return {
-        base, accountId,
+        base, accountId, channel, sessionId,
+        sessionReadsWhileDisconnected: () => sessionReadsWhileDisconnected,
         credentials: { token, encryption: { type: 'legacy' as const, secret } },
         modeReads: () => ({ ...modeReads }),
         async close() {
@@ -103,6 +123,30 @@ it('peeks the held Account encryption mode for its exact bearer without making a
     await fixture.close();
     close = null;
     expect(peekObservedAccountEncryptionCurrentness(scope)).toBeNull();
+});
+
+it('admits a waiting native terminal follow when the Account channel reconnects', async () => {
+    const fixture = await heldObservationFixture();
+    close = fixture.close;
+    await fixture.channel.disconnect();
+    const request = {
+        credentials: fixture.credentials,
+        sessionId: fixture.sessionId,
+        agentId: 'claude',
+        machineId: 'machine',
+        remoteSessionId: '33333333-3333-3333-3333-333333333333',
+        source: { kind: 'claudeConfig' },
+        signal: new AbortController().signal,
+        waitForAccountReconnect: true,
+    } as const;
+    let settled = false;
+    const follow = runWithServerHttpBaseUrl(fixture.base, () => admitProviderSessionFollowSource(request));
+    void follow.finally(() => { settled = true; });
+    await setImmediate();
+    expect(settled).toBe(false);
+    await fixture.channel.reconnect();
+    await expect(follow).resolves.toMatchObject({ ok: true, session: { remoteSessionId: request.remoteSessionId } });
+    expect(fixture.sessionReadsWhileDisconnected()).toBe(0);
 });
 
 it('refreshes an adopted Automation definition set 21 times without an Account mode HTTP read', async () => {

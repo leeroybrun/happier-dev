@@ -22,6 +22,7 @@ export async function admitProviderSessionFollowSource(params: Readonly<{
     linkData?: PluginAgentExternalSessionLinkData;
     signal?: AbortSignal;
     deadlineAtMs?: number;
+    waitForAccountReconnect?: true;
 }>): Promise<
     | Readonly<{ ok: true; session: ExternalSessionFollowSource }>
     | Readonly<{ ok: false; error: string; errorCode: 'invalid_request' | 'agent_unavailable' }>
