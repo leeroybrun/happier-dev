@@ -61,7 +61,7 @@ describe('Account Directory supporting protocol contracts', () => {
       v: 1 as const,
       homeServerIdentityId: httpsDescriptor.homeServerIdentityId,
       canonicalServerUrl: httpsDescriptor.canonicalServerUrl,
-      label: 'Personal Home',
+      label: { content: { t: 'plain' as const, v: 'Personal Home' }, recipientEnvelope: null },
       connectionDescriptor: httpsDescriptor,
       createdAtMs: 1_700_000_000_000,
       updatedAtMs: 1_700_000_000_001,
@@ -88,6 +88,7 @@ describe('Account Directory supporting protocol contracts', () => {
     const value = {
       v: 1 as const,
       accountId: 'account-1',
+      encryptionMode: 'e2ee' as const,
       displayName: 'Ada Lovelace',
       avatar: null,
       linkedAuthenticationMethods: [{ providerId: 'github', login: 'ada' }],
