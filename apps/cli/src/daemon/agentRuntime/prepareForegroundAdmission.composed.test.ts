@@ -19,6 +19,11 @@ import { consumeProviderBindingLaunchHandoffFromEnvironments } from '@/plugins/r
 import { composeProviderBindingMaterialization, createProviderBindingLaunchMaterializationCleanup } from '@/providers/spawn/compose';
 import { FX_STATE_SHARING } from '../../../../../packages/plugins/fx/src/agent/auth/connectedAccount';
 import { withForegroundProviderFixture } from './prepareForegroundAdmission.providers.testkit';
+import { withRealForegroundAdmissionFixture } from './foregroundAdmission.testkit';
+import { bindRawSpawnStartCorrespondence } from '@/session/shared/sessionCreationCorrespondence';
+import { buildCommittedLaunchMetadata } from '@/agent/runtime/createSessionMetadata';
+import { resolveSessionMessageModel } from '@/session/services/resolveSessionMessageModel';
+import { buildBackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { refreshActiveProfileCatalog } from '@/settings/profiles/hydrateProfileCatalog';
 import { readStoredCredentials } from '@/persistence';
@@ -122,6 +127,30 @@ function launchMemberCli() {
 afterEach(() => vi.restoreAllMocks());
 
 describe('foreground admission composed real Provider authorization seam', () => {
+  it.each([
+    { agentId: 'ohMyPi', pluginId: 'happier.agent.ohmypi' },
+    { agentId: 'pi', pluginId: 'happier.agent.pi' },
+  ])('delivers the explicit model to the first message of a raw $agentId Session', async ({ agentId, pluginId }) => {
+    await withRealForegroundAdmissionFixture({ runtimeOptions: { pluginIds: [pluginId] } }, async fixture => {
+      const backendTarget = { kind: 'backend', backendId: agentId, sourceKind: 'built_in' } as const;
+      const selection = { v: 1, updatedAt: 1, ref: {
+        agentTargetKey: buildBackendTargetKeyV2(backendTarget), providerConnectionId: null, modelId: 'standin-9',
+      } } as const;
+      const result = await fixture.prepare({ agentId, backendTarget, selection, sessionBirth: {} });
+      if (!result.ok) throw new Error(JSON.stringify(result.error));
+      const { startRecipe, modelSelection } = result.prepared;
+      const sessionCreationCorrespondence = startRecipe ? bindRawSpawnStartCorrespondence({
+        execution: { machineId: 'machine-1', directory: { kind: 'path', path: fixture.directory } },
+        recipe: startRecipe,
+      }) : undefined;
+      const metadata = buildCommittedLaunchMetadata({ directory: fixture.directory,
+        options: { modelSelection: modelSelection ?? undefined, sessionCreationCorrespondence } });
+
+      expect(resolveSessionMessageModel({ metadata })).toEqual({ modelId: selection.ref.modelId, selection });
+    });
+  });
+
+
   it.skipIf(process.platform !== 'linux')('identifies the installed generation from the member terminal argv read by Linux census', async () => {
     const restore = await simulatePublishedMemberCli();
     try {
