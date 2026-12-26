@@ -3,7 +3,7 @@
 
 import type { ActionFailureCauseV1 } from '../../errors/index.js';
 import type { JsonValue } from '../../identity.js';
-import type { ActionDtoShape_018437f8f05070dd, ActionDtoShape_11574700c7eb01af, ActionDtoShape_117d6137ce55c4ec, ActionDtoShape_12bbfd990caac010, ActionDtoShape_1eb71fe3d50135eb, ActionDtoShape_21fe659c8d668dc2, ActionDtoShape_2671802692acc1d9, ActionDtoShape_2fe6006562f0c18f, ActionDtoShape_31fbead0d313586a, ActionDtoShape_3325621bb5e693ff, ActionDtoShape_3e00d61ead5141ee, ActionDtoShape_442ce1a90e0f3366, ActionDtoShape_679bc43f11196ece, ActionDtoShape_731723e8c29b7659, ActionDtoShape_77f1d2aa5379ec59, ActionDtoShape_7d917989e67547d1, ActionDtoShape_85297778f1f012ef, ActionDtoShape_8bdfc2b5aa558278, ActionDtoShape_8ff43e0e44977d01, ActionDtoShape_9460ef8b4ec81f44, ActionDtoShape_9bd52cb8774da89a, ActionDtoShape_a72513205e583987, ActionDtoShape_b0d7a2be80e6867a, ActionDtoShape_cbfa97b8aa3d1361, ActionDtoShape_da872101393cd06a, ActionDtoShape_e9e9c992468c1793, ActionDtoShape_f34f01cf94ab096f } from './pluginActionDtoShapes.generated.js';
+import type { ActionDtoShape_018437f8f05070dd, ActionDtoShape_11574700c7eb01af, ActionDtoShape_117d6137ce55c4ec, ActionDtoShape_12bbfd990caac010, ActionDtoShape_1eb71fe3d50135eb, ActionDtoShape_2671802692acc1d9, ActionDtoShape_2fe6006562f0c18f, ActionDtoShape_31fbead0d313586a, ActionDtoShape_3325621bb5e693ff, ActionDtoShape_3e00d61ead5141ee, ActionDtoShape_442ce1a90e0f3366, ActionDtoShape_679bc43f11196ece, ActionDtoShape_6a2db32d2f3aec41, ActionDtoShape_731723e8c29b7659, ActionDtoShape_77f1d2aa5379ec59, ActionDtoShape_7d917989e67547d1, ActionDtoShape_85297778f1f012ef, ActionDtoShape_8bdfc2b5aa558278, ActionDtoShape_8ff43e0e44977d01, ActionDtoShape_9460ef8b4ec81f44, ActionDtoShape_9bd52cb8774da89a, ActionDtoShape_a72513205e583987, ActionDtoShape_b0d7a2be80e6867a, ActionDtoShape_cbfa97b8aa3d1361, ActionDtoShape_da872101393cd06a, ActionDtoShape_e9e9c992468c1793, ActionDtoShape_f34f01cf94ab096f } from './pluginActionDtoShapes.generated.js';
 import type { SessionTargetV1 } from './pluginActionDtoSupport.generated.js';
 
 export type SessionTranscriptsActionInputById = {
@@ -102,7 +102,7 @@ export type SessionTranscriptsActionResultById = {
         reply: {
             v: 1;
             status: 'available';
-            progress: ActionDtoShape_21fe659c8d668dc2;
+            progress: ActionDtoShape_6a2db32d2f3aec41;
             verifiedPersonQuestion?: true | undefined;
             recipient?: ActionDtoShape_731723e8c29b7659;
             returnRecipient?: ActionDtoShape_731723e8c29b7659;
