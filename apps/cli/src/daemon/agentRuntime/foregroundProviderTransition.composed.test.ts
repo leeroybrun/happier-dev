@@ -2,14 +2,17 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { z } from 'zod/mini';
+import { resolveAgentCliOverrideEnvKey } from '@happier-dev/cli-common/agents/resolution';
 
 import {
   authorizeCurrentAgentRuntimeDaemonModelTransition,
   dispatchCurrentRunnerDaemonPluginService,
 } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceAuthorityClient';
+import { prepareRunnerProviderBindingReplacement } from '@/agent/runtime/session/process/runnerDaemonPluginServices';
 import { configuration } from '@/configuration';
 import { readCredentials } from '@/persistence';
 import { createAdmittedPluginRuntimeFixture } from '@/plugins/testkit/admittedRuntime';
+import { writeExecutableShim } from '@/testkit/fs/executableShim';
 import { ConnectedServiceRuntimeRegistry } from '../connectedServices/runtimeRegistry/registry';
 import { registerExternalSessionIdentity } from '../sessions/onHappySessionWebhook';
 import { reattachTrackedSessionsFromMarkers } from '../sessions/reattachFromMarkers';
@@ -24,6 +27,8 @@ it.each([
   { initialModel: 'provider', agentId: undefined, label: 'config-file Agent' },
   { initialModel: 'default', agentId: undefined, label: 'config-file Agent' },
   { initialModel: 'default', agentId: 'pi', label: 'Pi' },
+  { initialModel: 'default', agentId: 'claude', label: 'Claude' },
+  { initialModel: 'default', agentId: 'codex', label: 'Codex' },
 ] as const)('changes Provider models in a terminal Session launched on $initialModel with $label across a daemon restart', { timeout: 60_000 }, async ({ initialModel, agentId }) => {
   await withForegroundProviderFixture({ ...(agentId ? { agentId } : { configFileAgent: true }), additionalProviderConnection: true,
     settings: { version: 1, providerSecretValue: 'selected-terminal-key' } }, async (fixture) => {
@@ -31,6 +36,19 @@ it.each([
     const registry = new ConnectedServiceRuntimeRegistry();
     const credentials = await readCredentials();
     if (!credentials) throw new Error('Foreground fixture credentials unavailable');
+    let daemonEnvironment: NodeJS.ProcessEnv | undefined;
+    if (agentId === 'claude' || agentId === 'codex') {
+      const version = agentId === 'claude' ? '2.1.292' : 'codex-cli 0.147.0';
+      const command = await writeExecutableShim({
+        dir: fixture.directory,
+        fileName: process.platform === 'win32' ? `${agentId}.cmd` : agentId,
+        contents: process.platform === 'win32' ? `@echo off\r\necho ${version}\r\n` : `#!/bin/sh\necho '${version}'\n`,
+      });
+      daemonEnvironment = {
+        PATH: fixture.directory, [resolveAgentCliOverrideEnvKey(agentId)]: command,
+        CLAUDE_CONFIG_DIR: fixture.directory, CODEX_HOME: fixture.directory,
+      };
+    }
     const startHost = (tracked: TrackedSessionMap, controller = fixture.runtime.controller) => createRequesterSessionControlRuntimeFixture({
       happyHomeDir: fixture.home,
       activeServerDir: configuration.activeServerDir,
@@ -39,6 +57,7 @@ it.each([
       machineId: 'machine-1',
       custodianAccountId: 'foreground-account',
       credentials,
+      processEnv: daemonEnvironment,
       connectedServicesMaterializationBaseDir: join(fixture.home, 'connected-services'),
       registry,
       trackedSessions: tracked,
@@ -114,29 +133,30 @@ it.each([
           } });
       };
       const open = async (invocationId: string, selection: typeof provider) => {
-        await expect(send({ kind: 'plugin_services.prepare_v1', requestId: invocationId, invocationId, providerTransition: selection }))
-          .resolves.toMatchObject({ providerTransition: {
-            handoff: { materialization: { kind: 'configFile' }, sessionBindingMetadata: {
-              connectionId: selection.providerConnectionId, model: { id: selection.modelId },
-            } },
-            ...(!agentId ? { environmentOverlay: expect.arrayContaining([
-              { name: 'PROVIDER_KEY', value: 'selected-terminal-key', source: 'provider' },
-            ]) } : {}),
-          } });
+        const prepared = await prepareRunnerProviderBindingReplacement({
+          selection, signal: new AbortController().signal, dispatch: send,
+        });
+        expect(prepared.handoff.sessionBindingMetadata).toMatchObject({
+          connectionId: selection.providerConnectionId, model: { id: selection.modelId },
+        });
+        if (!agentId) {
+          expect(prepared.handoff.materialization.kind).toBe('configFile');
+          expect(prepared.environmentOverlay).toContainEqual({ name: 'PROVIDER_KEY', value: 'selected-terminal-key', source: 'provider' });
+        }
         await authorize(`running-${invocationId}`, selection);
+        return prepared.cleanup;
       };
-      const close = (invocationId: string) => send({ kind: 'plugin_services.close_v1', requestId: `close-${invocationId}`, invocationId });
       const switchProviders = async (prefix: string) => {
-        await open(`${prefix}-first`, provider);
+        const closeFirst = await open(`${prefix}-first`, provider);
         const secondModel = { ...provider, modelId: 'model-b' };
         await authorize(`${prefix}-another-model`, secondModel);
-        await open(`${prefix}-second`, secondModel);
-        await close(`${prefix}-first`);
-        await open(`${prefix}-other`, { ...provider, providerConnectionId: fixture.additionalConnectionId });
-        await close(`${prefix}-second`);
-        await close(`${prefix}-other`);
-        await open(`${prefix}-back`, provider);
-        await close(`${prefix}-back`);
+        const closeSecond = await open(`${prefix}-second`, secondModel);
+        await closeFirst();
+        const closeOther = await open(`${prefix}-other`, { ...provider, providerConnectionId: fixture.additionalConnectionId });
+        await closeSecond();
+        await closeOther();
+        const closeBack = await open(`${prefix}-back`, provider);
+        await closeBack();
       };
       if (initialModel === 'provider') await authorize('original-launch', provider);
       await switchProviders('before');
@@ -160,8 +180,8 @@ it.each([
         await authorize('restored-running', provider);
       }
       expect(reattachedSessions.get(tracked.trackingKey)?.spawnOptions?.modelSelection?.ref).toEqual(runningModel);
-      await open('after-other-provider', { ...provider, providerConnectionId: fixture.additionalConnectionId });
-      await close('after-other-provider');
+      const closeAfterOther = await open('after-other-provider', { ...provider, providerConnectionId: fixture.additionalConnectionId });
+      await closeAfterOther();
       await switchProviders('after');
     } finally {
       await admission.dispose();

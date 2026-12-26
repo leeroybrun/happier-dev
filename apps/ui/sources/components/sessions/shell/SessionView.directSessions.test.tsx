@@ -7381,7 +7381,8 @@ describe('SessionView (direct sessions)', () => {
     }));
   });
 
-  it('names the connected account a Session runs on before anybody opens the model list', async () => {
+  it('names the applied connected account and settles Continue when its new model is running', async () => {
+    featureEnabledState.providers = true;
     connectedAccountProjection = DaemonContributionRegistryProjectionDescribeResponseSchema.parse({
       protocolVersion: 1,
       projection: { ...readyAgentInventory.projection, agentsById: {
@@ -7427,6 +7428,37 @@ describe('SessionView (direct sessions)', () => {
       expect(routeChip?.collapsedContentPopover?.label)
         .toBe(t('connectedServices.authChip.runsThrough', { source: 'My OpenRouter key' }));
     });
+    const next = { ...connected, modelId: 'next-model' };
+    const binding = { purpose: connected.purpose, target: { kind: 'account' as const, account: { service, accountId: 'mine' } } };
+    const tuple = (modelId: string) => ({ agentTargetKey, providerConnectionId: null, modelId });
+    modelTransitionReply = () => SessionModelTransitionResultV1Schema.parse({ ok: true, status: 'armed',
+      activeSelection: tuple(modelId), requestedSelection: tuple(next.modelId) });
+    const picker = await mountSessionModelPicker(screen);
+    await act(async () => { await picker.props.onSelect(next, binding); });
+    await settleDirectSessionView();
+    expect(findAgentInput(screen).props.armedRouteContinuation).toBeTruthy();
+
+    await act(async () => {
+      const current = storage.getState().sessions.s1;
+      storage.getState().applySessions([{ ...current, metadata: { ...current.metadata,
+        modelSelectionIntentV2: { v: 2, updatedAt: 12, ref: next },
+      } }]);
+    });
+    await settleDirectSessionView();
+    expect(findAgentInput(screen).props.armedRouteContinuation).toBeTruthy();
+
+    await act(async () => {
+      const current = storage.getState().sessions.s1;
+      storage.getState().applySessions([{ ...current, metadata: { ...current.metadata,
+        sessionModelsV1: { v: 1, agentId: 'codex', updatedAt: 13, currentModelId: next.modelId,
+          availableModels: [{ id: next.modelId, name: 'Next model' }],
+          activeSelectionV1: { v: 2, source: 'runtime_apply', runner,
+            selection: tuple(next.modelId), connectedAccountSelection: next },
+        },
+      } }]);
+    });
+    await settleDirectSessionView();
+    expect(findAgentInput(screen).props.armedRouteContinuation).toBeFalsy();
   });
 
   it('rechecks a mounted current Provider binding after a pushed binding refusal without a catalog change', async () => {

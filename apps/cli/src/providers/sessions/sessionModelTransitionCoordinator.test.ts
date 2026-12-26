@@ -294,6 +294,7 @@ function createHarness(params?: Readonly<{
   initialActiveTargetConfirmed?: boolean;
   readModelSelectionIntent?: Parameters<typeof createSessionModelTransitionCoordinator>[0]['readModelSelectionIntent'];
   startLeftAccountOut?: () => boolean;
+  getRuntimeLifetimeSignal?: () => AbortSignal;
   authoritativeRuntimeReadback?: boolean;
   checkCurrentPublisherAuthority?: () => Promise<boolean>;
   readRuntimeModelId?: () => Promise<string | null> | string | null;
@@ -351,6 +352,7 @@ function createHarness(params?: Readonly<{
     initialActiveTargetConfirmed: params?.initialActiveTargetConfirmed ?? true,
     readModelSelectionIntent: params?.readModelSelectionIntent ?? (() => null),
     ...(params?.startLeftAccountOut ? { startLeftAccountOut: params.startLeftAccountOut } : {}),
+    getRuntimeLifetimeSignal: params?.getRuntimeLifetimeSignal,
     isCurrentRun: () => currentRun,
     checkCurrentPublisherAuthority:
       params?.checkCurrentPublisherAuthority ?? (async () => true),
@@ -399,8 +401,8 @@ it.each([
   const selection = provider('pc_replacement', 'next');
   const authorize = createSessionModelTransitionAuthorizer({ sessionId: 'session-1', machineId: 'machine-1', agentId: 'claude',
     agentTargetKey: selection.agentTargetKey, nativeModelApplyPolicy: 'restart_session', readActiveTarget: () => initialTarget });
-  const { coordinator, publishActive } = createHarness({ initialTarget, authorize });
   const runtime = new AbortController();
+  const { coordinator, publishActive } = createHarness({ initialTarget, authorize, getRuntimeLifetimeSignal: () => runtime.signal });
   const runWithActiveSelection = vi.fn(async () => {
     throw new Error('The refused prompt must never dispatch');
   });
@@ -408,7 +410,7 @@ it.each([
     const result = await coordinator.submit(selection, {
       source: 'prompt',
       runWithActiveSelection,
-      restartRuntime: { required: true, getRuntimeLifetimeSignal: () => runtime.signal, async run() {
+      restartRuntime: { required: true, async run() {
         runtime.abort();
         throw new PluginError({
           code, retryable: false, details: { cause: { stage: 'invocation_projection', code } },
@@ -852,6 +854,11 @@ describe('createSessionModelTransitionCoordinator', () => {
       await expect(harness.coordinator.submit(ref, differentPool)).resolves.toMatchObject({
         ok: false, status: 'restart_required', reason: 'provider_binding_changed',
       });
+      const runWithActiveSelection = vi.fn();
+      await expect(harness.coordinator.submit(ref, { source: 'prompt', runWithActiveSelection })).resolves.toMatchObject({
+        ok: false, status: 'restart_required', reason: 'provider_binding_changed',
+      });
+      expect(runWithActiveSelection).not.toHaveBeenCalled();
       expect(harness.applyRuntime).not.toHaveBeenCalled();
     } finally { await harness.coordinator.dispose(); }
   });

@@ -3987,6 +3987,8 @@ async function runHostedSessionRuntime(
       // read the owner envelope where that intent was committed.
       return currentLifecycleSession.canWriteOwnerMetadata() ? null : startupSeed.modelSelection;
     },
+    startedInTerminal: runtimeOpts.startedBy === 'terminal',
+    getRuntimeLifetimeSignal: () => runtime.getRuntimeLifetimeSignal?.(),
     startLeftAccountOut: () => startLeftSignInOut || hasConnectedAccountSuppressedBy(currentLifecycleSession.getMetadataSnapshot()?.connectedServices,
       initialActiveTargetBasis.runtimeBindingBasis?.agentSupport.authIsolation.suppressConnectedServiceIds ?? []),
     isCurrentRun: () => modelTransitionOwnerCurrent,

@@ -2164,7 +2164,9 @@ requires a fresh launch admission rather than falling back to native credentials
 A Session or message model named by id alone keeps a chosen `connected_account`
 source, so that admission checks the id against the same account's catalog.
 Naming `providerConnectionId: null` or choosing `default` still leaves the
-account. A prompt never reopens in place to do so; it settles `restart_required`.
+account. In a terminal Session using the person's own launch environment, the
+next prompt can reopen the Agent on its own sign-in. Launches that require the
+daemon to stage sign-in again return `restart_required`.
 
 Other native purposes consume producer-exported service identities and service
 materializations. Kimi Code key delivery preserves the selected region, and

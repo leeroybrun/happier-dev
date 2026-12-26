@@ -2310,7 +2310,7 @@ export async function createNativeAgentRuntimeSessionPlan(params: Readonly<{
                 const connectedAccountReplacement = successorSelection?.v === 2 && successorSelection.ref.source === 'connected_account'
                     ? successorSelection.ref : undefined;
                 const replaceLaunchBinding = successorSelection !== undefined && (
-                    connectedAccountReplacement !== undefined ||
+                    connectedAccountReplacement !== undefined || launchHandoff?.selection !== undefined ||
                     (startProviderFilesRemoved && selectedProviderConnectionId !== null) ||
                     selectedProviderConnectionId !== launchConnectionId
                     || (launchHandoff?.sessionBindingMetadata !== undefined
@@ -2454,7 +2454,7 @@ export async function createNativeAgentRuntimeSessionPlan(params: Readonly<{
                     sessionInputForOpen = {
                         ...sessionInputForOpen,
                         runtimePreferences: { ...sessionInputForOpen.runtimePreferences, modelSelection: successorSelection },
-                        bootstrap: projectNativeProviderReplacementEnvironment(sessionInputForOpen.bootstrap, launchHandoff, successor?.environmentOverlay ?? [],
+                        bootstrap: projectNativeProviderReplacementEnvironment(sessionInputForOpen.bootstrap, launchHandoff, params.agent, successor?.environmentOverlay ?? [],
                             // A Preset with a sign-in of its own keeps the terminal's away, as at its start.
                             signInNames.some(name => presetNames.includes(name)) ? [] : signInNames),
                     };

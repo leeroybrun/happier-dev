@@ -287,8 +287,14 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
         const purposeBindings = await resolveManagedProviderPurposeBindingSnapshot({ implementationIdentity: provider.identity,
           connectedAccounts: [group.source.family], purposeBindingIntents: { v: 1, bindings: [binding] },
           resolveBindingIntent: async () => binding, signal });
+        // A retained own-account source claim spans model changes in this Session.
+        // Publish the endpoints backed by that purpose when the claim is first opened.
+        const endpointTemplateIds = binding.target.kind === 'account'
+          ? runtime.endpointTemplateIds.filter(id => id === carrierEndpointTemplateId || group.source.family.endpointTemplateIds?.includes(id))
+          : undefined;
         const acquired = await acquireBrokerSourceOperation({ custody, identity: provider.identity,
           contributionKey: buildQualifiedPluginContributionKey(provider.identity), endpointTemplateId: carrierEndpointTemplateId,
+          ...(endpointTemplateIds ? { endpointTemplateIds } : {}),
           operationClaim: { kind: 'providerBroker', operation: scope }, purposeBindings, bindingSelections: runtimeSelections,
           modelCatalogs: projectManagedConnectedAccountModelCatalogs([
             { purpose, sourceRevision: group.sourceRevision, catalogObserved: group.catalogObserved, rows: group.rows },

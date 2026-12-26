@@ -32,6 +32,8 @@ export async function acquireBrokerSourceOperation(input: Readonly<{
   identity: ManagedProviderExplicitStartCustodyRequest['identity'];
   contributionKey: string;
   endpointTemplateId: string;
+  /** Other declared endpoints available under the same retained source claim. */
+  endpointTemplateIds?: readonly string[];
   operationClaim: ManagedProviderExplicitStartCustodyRequest['operationClaim'];
   purposeBindings: ManagedProviderExplicitStartCustodyRequest['purposeBindings'];
   memberPools?: ManagedProviderExplicitStartCustodyRequest['memberPools'];
@@ -110,7 +112,7 @@ export async function acquireBrokerSourceOperation(input: Readonly<{
       identity: input.identity,
       request: {
         reason: 'explicitStartLocal',
-        endpointTemplateIds: [input.endpointTemplateId],
+        endpointTemplateIds: input.endpointTemplateIds ?? [input.endpointTemplateId],
       },
       purposeBindings: input.purposeBindings,
       ...(input.memberPools ? { memberPools: input.memberPools } : {}),

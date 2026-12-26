@@ -38,6 +38,7 @@ export function createSharedGatewayRegistryTestkit(input: Readonly<{
     catalog?: ProviderContributionV1['catalog'];
     catalogModels?: readonly ProviderCatalogProbeModelV1[];
     connectedAccountModels?: readonly Readonly<{ id: string; name: string }>[];
+    secondaryEndpoint?: true;
     /** The Account service the gateway spends; its own fixture service by default. */
     connectedAccountService?: Readonly<{ pluginId: string; localId: string }>;
     connectedAccountCatalogAgent?: Readonly<{ pluginId: string; localId: string }>;
@@ -54,6 +55,7 @@ export function createSharedGatewayRegistryTestkit(input: Readonly<{
     const controller = input.controller ?? createPluginReloadController();
     const identity = { pluginId, localId: 'gateway' };
     const purposes = input.connectedAccountCatalogAgent ? ['upstream', 'empty-upstream', 'static-upstream'] : ['upstream'];
+    const endpointTemplateIds = input.secondaryEndpoint ? ['api', 'api-secondary'] : ['api'];
     const purposeBindings = { v: 1 as const, bindings: purposes.map(purpose => ({ purpose: { consumer: identity, purpose },
         target: { kind: 'account' as const, account: { service: input.connectedAccountService ?? { pluginId, localId: 'accounts' }, accountId: `${purpose}-account` } } })) };
     const readCredentials = vi.spyOn(persistence, 'readStoredCredentials').mockResolvedValue({
@@ -99,17 +101,18 @@ export function createSharedGatewayRegistryTestkit(input: Readonly<{
                 providers: [{ v: 1, id: 'gateway', name: 'Gateway', kind: 'aggregator',
                     ...(input.credential === undefined ? {} : { credential: input.credential }),
                     ...(input.compatibilityOverrides === undefined ? {} : { compatibilityOverrides: input.compatibilityOverrides }),
-                    endpointTemplates: [{ id: 'api', protocol: 'openai-responses', baseUrl: 'https://example.test/v1',
-                        capabilities: { streaming: 'supported', toolRoundTrips: 'supported', statefulResponses: 'unknown', reasoningControls: 'supported' } }],
+                    endpointTemplates: endpointTemplateIds.map(id => ({
+                        id, protocol: id === 'api-secondary' ? 'openai-chat' : 'openai-responses', baseUrl: 'https://example.test/v1',
+                        capabilities: { streaming: 'supported', toolRoundTrips: 'supported', statefulResponses: 'unknown', reasoningControls: 'supported' } })),
                     catalog: input.catalog ?? { source: 'static', manualModelPolicy: 'allowed', staticModels: [{ id: 'example', name: 'Example' }] },
                     connectedAccounts: purposes.map(purpose => ({ purpose, title: { key: `${purpose}.title`, fallback: 'Upstream account' },
-                        service: input.connectedAccountService ?? 'accounts', required: false, materializationKinds: ['httpHeaders'], endpointTemplateIds: ['api'],
+                        service: input.connectedAccountService ?? 'accounts', required: false, materializationKinds: ['httpHeaders'], endpointTemplateIds,
                         ...(purpose === 'static-upstream' ? { staticModels: [{ id: 'static-only', name: 'Static only' }] }
                             : input.connectedAccountModels ? { staticModels: input.connectedAccountModels } : {}),
                         ...(purpose !== 'static-upstream' && input.connectedAccountCatalogAgent
                             ? { catalogObservation: { agent: input.connectedAccountCatalogAgent } } : {}) })),
                     requestAuthUses: purposes.map(purpose => ({ purpose, materialization: { kind: 'httpHeaders', origin: 'https://api.example.test', headerNames: ['authorization'] } })),
-                    managedRuntime: { kind: 'managed', sharing: 'connectionMachine', endpointTemplateIds: ['api'],
+                    managedRuntime: { kind: 'managed', sharing: 'connectionMachine', endpointTemplateIds,
                         ...(input.sourceEnvelopeTransport ? { sourceEnvelopeTransport: input.sourceEnvelopeTransport } : {}),
                          } }],
             } : {},
@@ -142,7 +145,7 @@ export function createSharedGatewayRegistryTestkit(input: Readonly<{
             res.end(JSON.stringify(consumer.modelCatalogs??null));return;
           }
         ` : '';
-        const script = `const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(join(directory, 'gateway-started'))},String(process.pid));fs.appendFileSync(${JSON.stringify(join(directory, 'gateway-starts'))},String(process.pid)+"\\n");require("node:http").createServer((req,res)=>{${catalogEvidenceRoute}if(req.method==="POST"&&req.url==="/v1/responses"){let body="";req.on("data",chunk=>{body+=chunk});req.on("end",()=>{let input;try{input=JSON.parse(body).input}catch{}fs.appendFileSync(${JSON.stringify(join(directory, 'gateway-inputs'))},input+"\\n");${inference}});return;}if(req.url==="/v1/models"){res.setHeader("content-type","application/json");res.end(JSON.stringify({object:"list",data:${JSON.stringify(catalogModels.map(model => ({ ...model, object: 'model',
+        const script = `const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(join(directory, 'gateway-started'))},String(process.pid));fs.appendFileSync(${JSON.stringify(join(directory, 'gateway-starts'))},String(process.pid)+"\\n");require("node:http").createServer((req,res)=>{${catalogEvidenceRoute}if(req.method==="POST"&&(req.url==="/v1/responses"||req.url==="/v1/chat/completions")){let body="";req.on("data",chunk=>{body+=chunk});req.on("end",()=>{let input;try{input=JSON.parse(body).input}catch{}fs.appendFileSync(${JSON.stringify(join(directory, 'gateway-inputs'))},input+"\\n");${inference}});return;}if(req.url==="/v1/models"){res.setHeader("content-type","application/json");res.end(JSON.stringify({object:"list",data:${JSON.stringify(catalogModels.map(model => ({ ...model, object: 'model',
           ...(model.connectedAccountPurposes ? { happier_connected_account_purposes: model.connectedAccountPurposes,
             connectedAccountPurposes: undefined } : {}),
         })))} }));return;}res.end(req.url==="/pid"?String(process.pid):"ok")}).listen(Number(process.env.PORT),"127.0.0.1")`;
@@ -171,7 +174,8 @@ export function createSharedGatewayRegistryTestkit(input: Readonly<{
                     clientAccess: { kind: 'hostBearer', injectEnvironmentKey: 'MANAGEMENT_TOKEN', headerName: 'authorization', scheme: 'Bearer' }
                 });
                 await service.waitUntilHealthy();
-                return { service, endpoints: [{ endpointTemplateId: 'api', endpoint: { kind: 'servicePath', path: '/v1' } }] };
+                return { service, endpoints: (request.endpointTemplateIds ?? ${JSON.stringify(endpointTemplateIds)}).map(endpointTemplateId =>
+                    ({ endpointTemplateId, endpoint: { kind: 'servicePath', path: '/v1' } })) };
             } });
         }` : 'export function activate() {}');
         const distribution = await createLocalPathPluginDistributionIdentity(root);

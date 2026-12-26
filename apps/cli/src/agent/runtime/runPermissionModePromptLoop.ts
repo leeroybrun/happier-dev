@@ -1530,7 +1530,6 @@ export async function runPermissionModePromptLoop(opts: {
             ).status;
           },
           { required: runtimeRestartRequired,
-            getRuntimeLifetimeSignal: () => opts.runtime.getRuntimeLifetimeSignal?.(),
             run: async () => {
             const intent = readReopenIntent(!runtimeRestartRequired
               || opts.runtime.shouldResumeAfterPermissionModeChange?.() !== false);

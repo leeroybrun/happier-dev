@@ -5,6 +5,7 @@ import type { CallerInputConstraintsV1, ModelSelectionApplyPolicy, ProviderBound
 import { areConnectedAccountSessionModelRefsEqual, SessionModelRefSchema, type ConnectedAccountSessionModelRefV2, type SessionModelRef } from '@happier-dev/protocol/providers/selection/v2';
 import { createProviderErrorV1, ProviderErrorCodeV1Schema } from '@happier-dev/protocol/providers/errors';
 import { readNonBlankOpaqueIdentifier } from '@happier-dev/protocol/strings/opaqueIdentifier';
+import { sameStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue';
 import type { ActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { formatSessionModelTransitionFailureCode, projectSessionModelTransitionRequestedSelectionV1, type SessionModelMutationExpectedV1, type SessionModelMutationScopeV1 } from '@happier-dev/protocol/sessions/control/modelTransitionV1';
 import type { AgentRuntimeDiagnosticDataV1 } from '@happier-dev/protocol/runtime/agentRuntimeDiagnosticV1';
@@ -72,8 +73,6 @@ export type SessionModelTransitionApplyResult =
 export type SessionModelTransitionRestart = Readonly<{
   required: boolean;
   run: () => Promise<void>;
-  /** The current native owner exposes whether replacement left any deliverable runtime. */
-  getRuntimeLifetimeSignal?: () => AbortSignal | null | undefined;
 }>;
 
 /**
@@ -394,6 +393,9 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
   readModelSelectionIntent: () => SessionModelSelection | null;
   /** Whether this start left out an account or a key of the person's own because the Provider replaces it. */
   startLeftAccountOut?: () => boolean;
+  /** A foreground runner still holds the environment from the person's terminal. */
+  startedInTerminal?: boolean;
+  getRuntimeLifetimeSignal?: () => AbortSignal | null | undefined;
   isCurrentRun: () => boolean;
   checkCurrentPublisherAuthority: () => Promise<boolean>;
   authorize: (
@@ -554,7 +556,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
   let publisherAuthorityUnavailable = false;
   // The Home didn't answer the last save of what runs. The restart or the next report writes what is current by then.
   let activeSaveOwed = false;
-  let armedSelection: SessionModelRef | null = null;
+  let armedSelection: Readonly<{ ref: SessionModelRef; connectedAccountBinding?: QualifiedConnectedAccountPurposeBindingV1 }> | null = null;
   // An accepted configuration owns dispatch, but only runtime evidence owns
   // Running. Retain its prior materialization basis for model-only readback.
   let awaitingRuntimeConfirmation = params.initialActiveTargetConfirmed === false
@@ -834,7 +836,11 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
       observedAppliedTarget = null;
     }
     // Opening again on the model it had leaves a choice waiting for the next message in place.
-    if (armedSelection && sameSelection(projectSessionModelTransitionRequestedSelectionV1(armedSelection), target.selection)) {
+    if (armedSelection && ('source' in armedSelection.ref && armedSelection.ref.source === 'connected_account'
+      ? areConnectedAccountSessionModelRefsEqual(armedSelection.ref, target.connectedAccountSelection)
+        && (armedSelection.connectedAccountBinding === undefined
+          || sameStrictJsonValue(armedSelection.connectedAccountBinding, target.connectedAccountBinding))
+      : sameSelection(projectSessionModelTransitionRequestedSelectionV1(armedSelection.ref), target.selection))) {
       armedSelection = null;
     }
     readbackReconciliationRequested = true;
@@ -1311,14 +1317,29 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
     const retainedV2Ref = retainedIntent?.v === 2 ? retainedIntent.ref : null;
     const desiredModel = explicitModel?.ref ?? retainedV2Ref;
     const connectedAccountSelection = desiredModel?.source === 'connected_account' ? desiredModel : null;
-    const activeConnectedAccount = activeTarget.connectedAccountSelection;
-    const sameConnectedAccountRoute = connectedAccountSelection !== null && activeConnectedAccount !== undefined
-      && areConnectedAccountSessionModelRefsEqual({ ...activeConnectedAccount, modelId: connectedAccountSelection.modelId }, connectedAccountSelection)
-      && (proposal.connectedAccountBinding === undefined
-        || isDeepStrictEqual(activeTarget.connectedAccountBinding, proposal.connectedAccountBinding));
-    const carriesActiveConnectedAccountSelection = sameConnectedAccountRoute && sameSelection(activeTarget.selection, proposal.selection);
-    const reopensConnectedAccount = sameConnectedAccountRoute && !carriesActiveConnectedAccountSelection
-      && activeTarget.connectedAccountBinding !== undefined;
+    // The durable intent names a purpose. The armed choice also knows the exact account the person picked.
+    const connectedAccountBinding = proposal.connectedAccountBinding ?? (isDeepStrictEqual(armedSelection?.ref, connectedAccountSelection)
+      ? armedSelection?.connectedAccountBinding : undefined);
+    const armProposal = () => ({ ref: proposal.modelRef, connectedAccountBinding });
+    const matchesConnectedAccountRoute = (target: AuthorizedSessionModelTransitionTarget) => connectedAccountSelection !== null
+      && target.connectedAccountSelection !== undefined
+      && areConnectedAccountSessionModelRefsEqual({
+        ...target.connectedAccountSelection,
+        modelId: connectedAccountSelection.modelId,
+        // A single own account can offer compatible models over several gateway endpoints.
+        // The daemon validates and materializes the picked endpoint before the next prompt.
+        endpointTemplateId: target.connectedAccountBinding?.target.kind === 'account'
+          ? connectedAccountSelection.endpointTemplateId : target.connectedAccountSelection.endpointTemplateId,
+      }, connectedAccountSelection)
+      && (connectedAccountBinding === undefined
+        || sameStrictJsonValue(target.connectedAccountBinding, connectedAccountBinding));
+    const sameConnectedAccountRoute = matchesConnectedAccountRoute(activeTarget);
+    const carriesActiveConnectedAccountSelection = sameConnectedAccountRoute
+      && areConnectedAccountSessionModelRefsEqual(activeTarget.connectedAccountSelection, connectedAccountSelection);
+    const reopenedConnectedAccountBinding = sameConnectedAccountRoute
+      ? carriesActiveConnectedAccountSelection ? undefined : activeTarget.connectedAccountBinding
+        : matchesConnectedAccountRoute(params.initialActiveTarget) ? params.initialActiveTarget.connectedAccountBinding : undefined;
+    const reopensConnectedAccount = reopenedConnectedAccountBinding !== undefined;
     // A gateway whose pool runs on a shared Team account opened that account, not itself.
     const activeTeam = readTeamRoute(activeTarget);
     // Read before anything closes: a closed Agent no longer says which account it had opened.
@@ -1347,7 +1368,9 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
       await settleBeforeRuntimeEffect(proposal, failure(status, activeTarget.selection, proposal.selection, reason, failureCause));
       return;
     }
-    if ((requiresConnectedAccountRestart || leavesConnectedAccountForNative) && proposal.source === 'prompt') {
+    const canReopenOnOwnSignIn = params.startedInTerminal === true
+      && activeTarget.connectedAccountSelection !== undefined && sharedGatewayId === null;
+    if ((requiresConnectedAccountRestart || (leavesConnectedAccountForNative && !canReopenOnOwnSignIn)) && proposal.source === 'prompt') {
       await settleBeforeRuntimeEffect(proposal, failure('restart_required', activeTarget.selection,
         proposal.selection, 'provider_binding_changed'));
       return;
@@ -1389,7 +1412,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
       && isActivePromptModelSelection(retainedIntent.ref)
       && sameSelection(projectSessionModelTransitionRequestedSelectionV1(retainedIntent.ref), proposal.selection);
     const promptCarriesDurableIntent = proposal.source === 'prompt'
-      && (armedSelection === null || isDeepStrictEqual(armedSelection, proposal.modelRef))
+      && (armedSelection === null || isDeepStrictEqual(armedSelection.ref, proposal.modelRef))
       && (carriesRetainedTeamIntent || carriesRetainedConnectedAccountIntent || carriesRetainedPersonalIntent);
     // The composer can echo the selection already admitted for this runtime on
     // every turn. Prompt custody still owns the effect on that runtime.
@@ -1420,7 +1443,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
           selection: proposal.selection, policy: 'restart_session', providerBinding: null,
           sessionBindingMetadata: null, runtimeBindingBasis: null, revalidateBeforeEffect: async () => false,
           ...(reopensConnectedAccount && connectedAccountSelection ? {
-            connectedAccountSelection, connectedAccountBinding: activeTarget.connectedAccountBinding,
+            connectedAccountSelection, connectedAccountBinding: reopenedConnectedAccountBinding,
           } : {}),
         };
       } else {
@@ -1428,6 +1451,9 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
           || (proposal.source !== 'prompt' && carriesActiveConnectedAccountSelection)
           || carriesOpenedSelection ? activeTarget
           : await params.authorize(proposal.selection, proposal.callerInputConstraints);
+      }
+      if (leavesConnectedAccountForNative && canReopenOnOwnSignIn) {
+        target = { ...target, policy: 'restart_session' };
       }
       if ((carriesActiveTeamSelection && target !== activeTarget)
         || requiresTeamReopen) {
@@ -1521,9 +1547,11 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
       return;
     }
 
-    const retainsOpenedTarget = !requiresConnectedAccountRestart
+    const runtimeClosed = params.getRuntimeLifetimeSignal?.()?.aborted === true;
+    const sameOpenedTarget = !requiresConnectedAccountRestart
       && !requiresTeamReopen
       && sameAuthorizedTarget(activeTarget, target);
+    const retainsOpenedTarget = !runtimeClosed && sameOpenedTarget;
     if (
       proposal.restartRuntime?.required !== true
       && retainsOpenedTarget
@@ -1541,8 +1569,9 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
       return;
     }
 
-    if (target.policy === 'restart_session' && !proposal.restartRuntime && !reopensConnectedAccount) {
-      armedSelection = proposal.modelRef;
+    if (target.policy === 'restart_session' && !proposal.restartRuntime
+      && !reopensConnectedAccount && !(runtimeClosed && sameOpenedTarget)) {
+      armedSelection = armProposal();
       // The admitted selection itself needs a restart only when its Provider
       // binding changed after admission (endpoint/credential/re-consent). Name
       // that closed Provider refusal so callers present its restart recovery.
@@ -1555,14 +1584,14 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
       return;
     }
 
-    if (proposal.applyTiming === 'next_prompt' || (reopensConnectedAccount && !proposal.restartRuntime)
-      || (proposal.source === 'metadata' && armedSelection && isDeepStrictEqual(armedSelection, proposal.modelRef))) {
-      armedSelection = proposal.modelRef;
+    if (proposal.applyTiming === 'next_prompt' || ((reopensConnectedAccount || runtimeClosed) && !proposal.restartRuntime)
+      || (proposal.source === 'metadata' && armedSelection && isDeepStrictEqual(armedSelection.ref, proposal.modelRef))) {
+      armedSelection = armProposal();
       await settleBeforeRuntimeEffect(proposal, { ok: true, status: 'armed',
         activeSelection: activeTarget.selection, requestedSelection: proposal.selection });
       return;
     }
-    if (armedSelection && !isDeepStrictEqual(armedSelection, proposal.modelRef)) armedSelection = null;
+    if (armedSelection && !isDeepStrictEqual(armedSelection.ref, proposal.modelRef)) armedSelection = null;
 
     const previousTarget = activeTarget;
     const previousModel = proposal.runWithActiveSelection ? readTransitionModelRef(previousTarget) : undefined;
@@ -1676,7 +1705,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
       proposal.effectStarted = true;
       forwardEffectObservationRevision = runtimeObservationRevision;
       expectedRuntimeEffect = target.selection;
-      let applied: SessionModelTransitionApplyResult = target.policy === 'restart_session' || restart?.required === true
+      let applied: SessionModelTransitionApplyResult = target.policy === 'restart_session' || runtimeClosed || restart?.required === true
         ? { status: 'requires_restart' as const }
         : await safelyApply(target);
       if (applied.status === 'requires_restart' && restart) {
@@ -1697,7 +1726,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
           target = runtimeReplacement.target;
           applied = await safelyApply(target);
         } catch (error) {
-          const lifetimeEnded = restart.getRuntimeLifetimeSignal?.()?.aborted === true;
+          const lifetimeEnded = params.getRuntimeLifetimeSignal?.()?.aborted === true;
           const { offersRestart, reason, failureCause } = projectSessionModelTransitionException(error, 'runtime_apply_failed');
           applied = {
             status: 'unproven',
@@ -1794,7 +1823,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
       return;
     }
     if (applied.status !== 'applied' && applied.status !== 'deferred') {
-      if (applied.status === 'requires_restart') armedSelection = proposal.modelRef;
+      if (applied.status === 'requires_restart') armedSelection = armProposal();
       const promptRefused = applied.status !== 'requires_restart' && proposal.source === 'prompt';
       if (replacementLifetimeEnded && activeTeam) {
         // The next reopen returns to the account that worked, until an Agent is open again and names its own.
@@ -1811,7 +1840,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
         && !isDeepStrictEqual(workingModelRef, proposal.modelRef);
       // A command may instead leave its choice armed for the next message, which then decides.
       const choiceRefused = promptRefused || (applied.status !== 'requires_restart' && proposal.source === 'command'
-        && !isDeepStrictEqual(armedSelection, proposal.modelRef));
+        && !isDeepStrictEqual(armedSelection?.ref, proposal.modelRef));
       let teamAccountNotRestored = false;
       if (choiceRefused && refusedAnotherChoice && refusedIntentUpdatedAt !== undefined) {
         try {
@@ -2588,7 +2617,7 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
   };
 
   const readArmedSelection = (): SessionModelRef | null => {
-    if (armedSelection) return armedSelection;
+    if (armedSelection) return armedSelection.ref;
     const intent = params.readModelSelectionIntent();
     if (intent?.v !== 2) return null;
     if (intent.ref.source === 'connected_account') {
@@ -2636,9 +2665,13 @@ export function createSessionModelTransitionCoordinator(params: Readonly<{
       if (runtimeReplacement) return runtimeReplacement.personalSelection;
       // Recovery reopens the admitted route before the prompt applies its
       // model transition. The durable intent may already name a pending route.
-      if (activeTarget.connectedAccountSelection) return areConnectedAccountSessionModelRefsEqual(
-        activeTarget.connectedAccountSelection, params.initialActiveTarget.connectedAccountSelection)
-        ? undefined : { v: 2, ref: activeTarget.connectedAccountSelection, updatedAt: params.readModelSelectionIntent()?.updatedAt ?? 0 };
+      if (activeTarget.connectedAccountSelection) {
+        const intent = params.readModelSelectionIntent();
+        return areConnectedAccountSessionModelRefsEqual(activeTarget.connectedAccountSelection, params.initialActiveTarget.connectedAccountSelection)
+          && intent?.v === 2 && intent.ref.source === 'connected_account'
+          && areConnectedAccountSessionModelRefsEqual(activeTarget.connectedAccountSelection, intent.ref)
+          ? undefined : { v: 2, ref: activeTarget.connectedAccountSelection, updatedAt: intent?.updatedAt ?? 0 };
+      }
       if (readTeamRoute(activeTarget)) return undefined;
       return { v: 1, ref: activeTarget.selection, updatedAt: params.readModelSelectionIntent()?.updatedAt ?? 0 };
     },

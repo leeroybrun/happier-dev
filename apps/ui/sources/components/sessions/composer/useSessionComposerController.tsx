@@ -1205,6 +1205,14 @@ export function useSessionComposerController({
         session.active,
     ]);
     const selectedTeamCredentialModel = modelSelectionDisposition?.selectedTeamCredentialModel ?? null;
+    // The requester-scoped status can name the launch binding before the runner reports its applied model.
+    const confirmedProviderRoute = providerBindingStatus.status?.status === 'current' ? providerModelSelection?.ref : null;
+    const appliedConnectedAccountBindings = React.useMemo(() => providerLaunchBinding?.managedPurposeBindings?.bindings
+        ?? readSessionConnectedAccountRouteBindings({
+            selection: modelSelectionDisposition?.activeRouteSelection ?? modelSelectionDisposition?.lastAppliedRouteSelection
+                ?? confirmedProviderRoute ?? modelSelectionDisposition?.contextRouteSelection,
+            metadata: ownerMetadata, agentId, projection: declarationProjection,
+        }), [agentId, confirmedProviderRoute, declarationProjection, modelSelectionDisposition, ownerMetadata, providerLaunchBinding]);
     const durableModelSelectionIntentUpdatedAt = Math.max(
         modelSelectionDisposition?.proposedIntent?.updatedAt ?? 0,
         modelSelectionDisposition?.proposedSelectionV2?.updatedAt ?? 0,
@@ -1279,7 +1287,7 @@ export function useSessionComposerController({
                 === sessionModelSelectionKey(modelTransitionActionRequired.requestedSelection) && (
             sessionModelSelectionKey(sessionModelPickerValueFromRef(modelSelectionDisposition?.activeRouteSelection))
                 !== sessionModelSelectionKey(modelTransitionActionRequired.requestedSelection)
-            || !providerLaunchBinding?.managedPurposeBindings?.bindings.some(binding =>
+            || !appliedConnectedAccountBindings.some(binding =>
                 sameStrictJsonValue(binding, modelTransitionActionRequired.connectedAccountBinding))
         )) return;
         // Once the durable echo arrives, the disposition owns whether the
@@ -1287,7 +1295,7 @@ export function useSessionComposerController({
         setModelTransitionActionRequired(null);
     }, [durableModelSelectionIntentUpdatedAt, modelPublicationRequiresRestart, modelSelectionDisposition?.selectionTransitionPending,
         modelSelectionDisposition?.activeRouteSelection, modelSelectionDisposition?.proposedSelectionV2,
-        modelSelectionDisposition?.proposedSelection, modelTransitionActionRequired, providerLaunchBinding?.managedPurposeBindings]);
+        modelSelectionDisposition?.proposedSelection, modelTransitionActionRequired, appliedConnectedAccountBindings]);
     // Full Agent Settings belong to deferred details; the retained Session reads its visible policy inputs.
     const settings = useSettingsValues([
         'backendEnabledByTargetKey',
@@ -6024,14 +6032,6 @@ export function useSessionComposerController({
             const { kind: _kind, ...ref } = requested;
             return { source: 'team_resource' as const, ...ref };
         }, [effectiveModelTransitionActionRequired?.requestedSelection]);
-        // The requester-scoped status read can name the launch binding while the runner's
-        // applied-model observation is absent. This is presentation evidence only.
-        const confirmedProviderRoute = providerBindingStatus.status?.status === 'current' ? providerModelSelection?.ref : null;
-        const sessionConnectedAccountBindings = React.useMemo(() => readSessionConnectedAccountRouteBindings({
-            selection: modelSelectionDisposition?.activeRouteSelection ?? modelSelectionDisposition?.lastAppliedRouteSelection ?? confirmedProviderRoute
-                ?? modelSelectionDisposition?.contextRouteSelection,
-            metadata: ownerMetadata, agentId, projection: declarationProjection,
-        }), [agentId, confirmedProviderRoute, declarationProjection, modelSelectionDisposition, ownerMetadata]);
         const sessionAuthRoute = React.useMemo<Parameters<typeof useSessionConnectedServicesAuthSwitch>[0]['route']>(() => ({
                 phase: session.active === true || (!modelSelectionDisposition?.proposedSelectionV2 && !modelSelectionDisposition?.contextSelection)
                     ? 'running' : 'draft',
@@ -6045,14 +6045,14 @@ export function useSessionComposerController({
                 appliedProviderSource: providerLaunchBinding ? {
                     connectionId: providerLaunchBinding.connectionId, ...providerLaunchBinding.displaySnapshot,
                 } : null,
-                appliedConnectedAccountBindings: providerLaunchBinding?.managedPurposeBindings?.bindings ?? sessionConnectedAccountBindings,
+                appliedConnectedAccountBindings,
                 selectedConnectedAccountBinding: visibleLocalModelTransitionActionRequired?.connectedAccountBinding,
                 transitionPending: Boolean(requestedRouteSelection) || (modelSelectionDisposition?.selectionTransitionPending ?? false),
                 sources: providerModelProjection.data?.groups,
                 teamSources: teamCredentialCatalog.resources.map(resource => ({
                     teamId: resource.teamId, resourceId: resource.id, displayName: teamCredentialCatalog.displayNames[resource.id] ?? t('common.unavailable'),
                 })),
-        }), [session.active, modelSelectionDisposition, requestedRouteSelection, providerLaunchBinding, sessionConnectedAccountBindings, confirmedProviderRoute,
+        }), [session.active, modelSelectionDisposition, requestedRouteSelection, providerLaunchBinding, appliedConnectedAccountBindings, confirmedProviderRoute,
             visibleLocalModelTransitionActionRequired?.connectedAccountBinding,
             providerModelProjection.data?.groups, teamCredentialCatalog.displayNames, teamCredentialCatalog.resources]);
         const activePoolPin = session[SESSION_OWNER_METADATA_PROJECTION]?.ownerMetadata.connectedServices?.multiProviderPoolPinV1;

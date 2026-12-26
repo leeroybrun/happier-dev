@@ -32,6 +32,7 @@ export async function createManagedRunLaunchFixture(input: Readonly<{ directory?
   agentIsolation?: Parameters<typeof createSharedGatewayRegistryTestkit>[0]['agentIsolation'];
   catalogModels?: Parameters<typeof createSharedGatewayRegistryTestkit>[0]['catalogModels'];
   connectedAccountModels?: Parameters<typeof createSharedGatewayRegistryTestkit>[0]['connectedAccountModels'];
+  secondaryGatewayEndpoint?: true;
   gatewayAccountService?: Parameters<typeof createSharedGatewayRegistryTestkit>[0]['connectedAccountService'];
   observedAccountCatalog?: true;
   /** The Agent can open a stopped conversation again. */
@@ -72,6 +73,7 @@ export async function createManagedRunLaunchFixture(input: Readonly<{ directory?
     ...(input.happyHomeDir ? { happyHomeDir: input.happyHomeDir } : {}),
     ...(input.catalogModels ? { catalogModels: input.catalogModels } : {}),
     ...(input.connectedAccountModels ? { connectedAccountModels: input.connectedAccountModels } : {}),
+    ...(input.secondaryGatewayEndpoint ? { secondaryEndpoint: true } : {}),
     ...(input.gatewayAccountService ? { connectedAccountService: input.gatewayAccountService } : {}),
     ...(input.observedAccountCatalog ? { connectedAccountCatalogAgent: { pluginId, localId: 'agent' } } : {}),
     ...(input.sourceEnvelopeTransport ? { sourceEnvelopeTransport: input.sourceEnvelopeTransport } : {}),

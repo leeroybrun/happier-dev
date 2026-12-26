@@ -66,6 +66,7 @@ function runOn(working: SessionModelRef, policy: 'live' | 'restart_session' = 'r
     initialActiveTarget: { ...target(projectSessionModelTransitionRequestedSelectionV1(working)),
       ...('source' in working && working.source === 'connected_account' ? { connectedAccountSelection: working } : {}) },
     initialActiveTargetConfirmed: true,
+    getRuntimeLifetimeSignal: () => lifetime.signal,
     ...(conversation ? { conversation } : {}),
     readModelSelectionIntent: () => readSaved(metadata),
     isCurrentRun: () => true, checkCurrentPublisherAuthority: async () => true,
@@ -99,7 +100,7 @@ function runOn(working: SessionModelRef, policy: 'live' | 'restart_session' = 'r
       await transfer({ abortSignal: new AbortController().signal, dispatch: async () => undefined }); } }),
     pickElsewhere: (ref: SessionModelRef) => { metadata = save(metadata, ref, Date.now() + 60_000); },
     refuse: async (ref: SessionModelRef, whileReopening?: () => void, outcome: 'refused' | 'unknown' | Error = 'refused') => await coordinator.submit(ref, { source: 'prompt',
-      restartRuntime: { getRuntimeLifetimeSignal: () => lifetime.signal, run: async () => {
+      restartRuntime: { run: async () => {
         whileReopening?.();
         if (outcome === 'unknown') throw new Error('The open Agent did not confirm that it closed');
         closed = true;
@@ -233,6 +234,17 @@ describe('a refused model switch', () => {
       expect(startOn(session.readMetadata())).toEqual({ ref: picked, team: null });
       // The way back is a pick like any other: it brings the Team's account along.
       expect(startOn(save(session.readMetadata(), team('shared'), Date.now() + 60_000))).toEqual({ ref: team('shared'), team: 'resource' });
+    } finally { await session.coordinator.dispose(); }
+  });
+
+  it('does not report the last Provider as already active while its Agent is closed', async () => {
+    const working = account('personal');
+    const session = runOn(working);
+    try {
+      const broken = own('pc_broken', 'broken');
+      expect(await session.coordinator.submit(broken, { source: 'command' })).toMatchObject({ status: 'restart_required' });
+      expect(await session.refuse(broken)).toMatchObject({ ok: false, status: 'apply_failed' });
+      expect(await session.coordinator.submit(working, { source: 'command' })).toMatchObject({ ok: true, status: 'armed' });
     } finally { await session.coordinator.dispose(); }
   });
 

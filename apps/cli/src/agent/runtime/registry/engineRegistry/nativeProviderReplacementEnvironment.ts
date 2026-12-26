@@ -1,4 +1,6 @@
 import type { SessionEnvOverlayV1 } from '@happier-dev/protocol';
+import { readProviderNamesOfPickedLaunch } from '@/agent/runtime/launchEnvironment';
+import type { ResolvedAgentContribution } from '@/plugins/projection/registry/types';
 import type { ProviderBindingLaunchHandoffV1 } from '@/plugins/runtime/providerBindings/handoff';
 import type { PluginSessionBindingInput } from '@/plugins/runtime/runtimeCore/plugin/sessionLaunch';
 import { projectProviderLaunchEnvironment } from '@/providers/lifecycle/projectLaunchEnvironment';
@@ -7,11 +9,13 @@ import { normalizeUnsetEnvKeys, stripUnsetEnvironmentVariables } from '@/utils/p
 export function projectNativeProviderReplacementEnvironment(
     bootstrap: PluginSessionBindingInput['bootstrap'],
     previousBinding: ProviderBindingLaunchHandoffV1 | undefined,
+    agent: ResolvedAgentContribution,
     overlay: SessionEnvOverlayV1,
     /** Names the person's own process still holds: the next open decides on them anew. */
     ownNames: readonly string[] = [],
 ): PluginSessionBindingInput['bootstrap'] {
-    const previousKeys = previousBinding?.sessionBindingMetadata?.runtimeBindingBasis?.agentSupport.authIsolation.ownedEnvKeys ?? [];
+    const previousKeys = previousBinding?.selection ? readProviderNamesOfPickedLaunch([agent], {})
+        : previousBinding?.sessionBindingMetadata?.runtimeBindingBasis?.agentSupport.authIsolation.ownedEnvKeys ?? [];
     const previousHome = previousBinding?.materialization.kind === 'configFile' ? previousBinding.materialization.nativeHome : undefined;
     // The previous Provider's own home goes with it. The conversation is in the ordinary one.
     const next = projectProviderLaunchEnvironment([
