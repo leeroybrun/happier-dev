@@ -368,7 +368,9 @@ test('non-watching Metro bundles the current locale map after its initial crawl 
     const registry = path.join(ui, 'registry.js');
     writeFileSync(registry, 'exports.registerAsset = asset => asset;');
     delete require.cache[require.resolve(configPath)];
-    const config = require(configPath);
+    const config = await require('metro').loadConfig({ cwd: uiRoot, config: configPath });
+    // The app middleware closes over the source config before Metro merges its defaults.
+    require(configPath).projectRoot = ui;
     config.projectRoot = ui;
     config.watchFolders = [ui, path.dirname(require.resolve('metro-runtime/package.json'))];
     config.resolver.useWatchman = false;

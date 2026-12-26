@@ -16,7 +16,6 @@ const exclude = [
   'apps/ui/scripts/metroChunkSerialization.test.mjs',
   'apps/ui/scripts/metroCompactOutput.test.mjs',
   'apps/ui/scripts/metroDependencyConsumption.test.mjs',
-  'apps/ui/scripts/metroInstalledModuleWatchRoots.test.mjs',
   'apps/ui/scripts/sourcePluginUiCompiler.test.mjs',
   'apps/ui/scripts/sourcePluginUiInventoryCost.test.mjs',
   'apps/ui/scripts/sourcePluginUiInventoryLifecycle.test.mjs',
