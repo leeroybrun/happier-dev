@@ -61,6 +61,57 @@ describe('native primary-display and macOS contract', () => {
       expect(native.tools.filter(tool => tool.name === 'press_key' || tool.name === 'type_text')).toHaveLength(2);
     } finally { await driver.close(); }
   });
+  it.each(['stop', 'take control', 'stop sharing', 'finish'] as const)(
+    'delivers long Unicode text in order and drains only the current native piece on %s', async mode => {
+      const expected = 'a👩🏽‍💻e\u0301\n'.repeat(1_000);
+      const pieces: string[] = [];
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      native.call.mockImplementation(async ({ name, arguments: args }) => {
+        if (name === 'get_window_state') return captureResult();
+        if (name === 'type_text') {
+          pieces.push(String(args.text));
+          if (pieces.length === 1) {
+            started.resolve();
+            await release.promise;
+          }
+        }
+        return { structuredContent: { effect: 'unverifiable' } };
+      });
+      const driver = await createManagedComputerDriver({ displayId: ':73', executablePath: '/managed/native-driver' });
+      const source = createComputerCaptureSource({ sessionId: 'long-text', target, createDriver: async () => driver });
+      const stop = new AbortController();
+      try {
+        const observation = await source.observe();
+        const operation = { kind: 'type', text: expected } as const;
+        const typing = source.input(observation.captureId, operation, 'agent', stop.signal);
+        await started.promise;
+        const interruption = mode === 'take control' ? source.interrupt() : mode === 'stop sharing' ? source.close() : undefined;
+        if (mode === 'stop') stop.abort();
+        release.resolve();
+        const outcome = await typing;
+        await interruption;
+        const intactBoundary = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(expected);
+        let offset = 0;
+        for (const piece of pieces) {
+          expect(piece.length).toBeGreaterThan(0);
+          expect(intactBoundary.containing(offset)?.index).toBe(offset);
+          offset += piece.length;
+        }
+        if (mode === 'finish') {
+          expect(pieces.length).toBeGreaterThan(1);
+          expect(pieces.join('')).toBe(expected);
+          expect(outcome).toMatchObject({ status: 'dispatched' });
+        } else {
+          expect(pieces).toHaveLength(1);
+          expect(pieces[0]).toBe(expected.slice(0, offset));
+          expect(offset).toBeLessThan(expected.length);
+          expect(outcome).toMatchObject({ status: 'interrupted', completion: 'known', code: 'text_partially_typed' });
+        }
+      } finally { release.resolve(); await source.close(); await driver.close(); }
+    },
+  );
+
   it('consumes admitted agent authority without a second present-user floor at the Computer route', async () => {
     native.call.mockImplementation(async ({ name }) => name === 'list_windows' ? { structuredContent: {
       windows: [{ pid: target.pid, window_id: target.windowId, title: 'Fixture' }],

@@ -284,7 +284,24 @@ async function createCuaComputerDriver(params: Readonly<{ displayId: string; exe
         } }); break;
         case 'click': calls.push({ name: 'click', args: { capture_id: captureId, x: operation.x, y: operation.y, button: operation.button ?? 'left',
           ...(operation.clickCount ? { count: operation.clickCount } : {}) } }); break;
-        case 'type': calls.push({ name: 'type_text', args: { text: operation.text } }); break;
+        case 'type': {
+          // Cua 0.37.0 on X11 injected about one key per 10 ms (100–1000 ASCII keys on nl3).
+          // Aim for roughly a quarter second of typing per piece; native settlement can take longer.
+          const pieceSize = 24;
+          const text = operation.text;
+          if (text.length <= pieceSize) {
+            calls.push({ name: 'type_text', args: { text } });
+            break;
+          }
+          const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text);
+          for (let start = 0; start < text.length;) {
+            const boundary = graphemes.containing(start + pieceSize);
+            const end = boundary ? (boundary.index === start ? start + boundary.segment.length : boundary.index) : text.length;
+            calls.push({ name: 'type_text', args: { text: text.slice(start, end) } });
+            start = end;
+          }
+          break;
+        }
         case 'press': calls.push({ name: 'press_key', args: { key: operation.key,
           ...(operation.modifiers?.length ? { modifiers: operation.modifiers } : {}) } }); break;
         case 'drag': {
@@ -307,7 +324,10 @@ async function createCuaComputerDriver(params: Readonly<{ displayId: string; exe
           : { ...nativeTarget, ...call.args, delivery_mode: deliveryMode });
       };
       let result: NativeToolResult = { structuredContent: { effect: 'unverifiable' } };
+      let completedTextPiece = false;
       for (const call of calls) {
+        if (operation.kind === 'type' && context?.signal?.aborted) return { status: 'interrupted', completion: 'known',
+          ...(completedTextPiece ? { code: 'text_partially_typed' } : {}) };
         const first = !admitted;
         admitted = true;
         result = await deliver(call);
@@ -329,6 +349,11 @@ async function createCuaComputerDriver(params: Readonly<{ displayId: string; exe
           result = await deliver({ ...call, args });
         }
         if (result.isError || result.structuredContent?.effect === 'refused') break;
+        if (operation.kind === 'type') {
+          const effect = result.structuredContent?.effect;
+          if (effect !== 'confirmed' && effect !== 'unverifiable' && effect !== 'suspected_noop') break;
+          completedTextPiece = true;
+        }
       }
       if (result.isError || result.structuredContent?.effect === 'refused') {
         const code = nativeRefusalCode(result);
@@ -351,7 +376,8 @@ async function createCuaComputerDriver(params: Readonly<{ displayId: string; exe
         if ((operation.kind === 'click' && (code === 'capture_action_refused' || code === 'capture_id_invalid' || code === 'capture_not_found'
           || code === 'capture_target_mismatch' || code === 'point_outside_window' || code === 'capture_expired'
           || code === 'capture_generation_mismatch' || code === 'capture_frame_mismatch' || code === 'capture_coordinate_invalid'))
-          || (operation.kind === 'type' && code === 'browser_field_needs_keystrokes') || refusedBackgroundClass) return { status: 'failed', code };
+          || (operation.kind === 'type' && !completedTextPiece && code === 'browser_field_needs_keystrokes')
+          || (refusedBackgroundClass && !completedTextPiece)) return { status: 'failed', code };
         native.quarantine();
         return { status: 'interrupted', completion: 'unknown', code };
       }
