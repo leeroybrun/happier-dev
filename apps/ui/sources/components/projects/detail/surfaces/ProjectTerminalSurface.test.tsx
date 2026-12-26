@@ -256,6 +256,66 @@ describe('Project terminal through the incumbent pane workspace', () => {
             await vi.waitFor(() => expect(readSessionTerminalWorkspaceForScope(scopeId)?.tabs).toHaveLength(2));
         } finally { await screen?.unmount(); await home.dispose(); }
     });
+    it('keeps a Project Shell readable when reattaching after returning from the phone layout fails', async () => {
+        const serverId = 'srv_project_retained_shell';
+        const workspace = { serverId, workspaceId: 'accepted', machineId: 'machine', rootPath: '/accepted' };
+        const ref = { id: workspace.workspaceId, serverId, machineId: workspace.machineId, rootPath: workspace.rootPath, createdAtMs: 1 };
+        const home = await serveCensusHome(serverId, [ref], undefined, [], true);
+        let screen: Awaited<ReturnType<typeof renderScreen>> | undefined;
+        try {
+            publishAppliedActiveServerSnapshot(getActiveServerSnapshot());
+            await vi.waitFor(() => expect(readCurrentProjectAccountRows(storage.getState())).toMatchObject({ status: 'ready', workspaceRefs: [ref] }));
+            const scopeId = buildProjectPaneScopeId(workspace.workspaceId, serverId);
+            const terminalId = 'project-pty';
+            const line = 'project marker\r\n';
+            const bytes = Buffer.from(line);
+            const nextRead = createDeferred<unknown>();
+            let terminalKey: string | undefined;
+            let reconnectFails = false;
+            outputRpc.mockImplementation(async ({ method, payload }) => {
+                switch (method) {
+                    case RPC_METHODS.DAEMON_TERMINAL_LIST:
+                        if (reconnectFails && payload.workspace) return { ok: false, errorCode: 'server_unreachable', error: 'server_unreachable' };
+                        return { ok: true, terminals: terminalKey ? [{ terminalId, terminalKey, cwd: workspace.rootPath, ended: false, exit: null }] : [],
+                            machineShell: { ok: true, cwd: workspace.rootPath } };
+                    case RPC_METHODS.DAEMON_TERMINAL_ENSURE:
+                        terminalKey = payload.terminalKey;
+                        return { ok: true, terminalId, reused: false };
+                    case RPC_METHODS.DAEMON_TERMINAL_STREAM_READ_BYTES:
+                        return payload.byteOffset === 0 ? {
+                            ok: true, terminalId, frames: [{ t: 'bytes', terminalId, seq: 0, byteOffset: 0, byteLength: bytes.length,
+                                encoding: 'base64', data: bytes.toString('base64') }],
+                            nextByteOffset: bytes.length, availableByteOffset: bytes.length, droppedBeforeByteOffset: 0, done: false, holdForOutput: true,
+                        } : nextRead.promise;
+                    case RPC_METHODS.DAEMON_TERMINAL_STREAM_ACK:
+                        return { ok: true };
+                    default:
+                        throw new Error(`Unexpected RPC ${method}`);
+                }
+            });
+            const tree = (phone: boolean) => <AppPaneProvider><RoutedProjectTerminal scopeId={scopeId} workspace={workspace} workspaceRef={ref} phone={phone} /></AppPaneProvider>;
+            screen = await renderScreen(tree(false));
+            await vi.waitFor(() => expect(screen!.findAllByType(SessionTerminalWorkspaceView)).toHaveLength(1));
+            await act(async () => screen!.findAllByType(SessionTerminalWorkspaceView)[0]!.props.onNewShell());
+            await vi.waitFor(() => expect(screen!.findAllByType('XtermBoundary')).toHaveLength(1));
+            await act(async () => screen!.findByType('XtermBoundary').props.onReady(80, 24));
+            await vi.waitFor(() => expect(terminalKey && readTerminalSurfaceState(terminalKey)?.output).toBe(line));
+
+            viewport.width = 390;
+            await screen.update(tree(true));
+            await vi.waitFor(() => expect(screen!.findAllByType(SessionTerminalPageView)[0]?.props.renderTerminals).toBe(true));
+            reconnectFails = true;
+            viewport.width = 1440;
+            await screen.update(tree(false));
+            await vi.waitFor(() => expect(screen!.findAllByType('XtermBoundary')).toHaveLength(1));
+            await act(async () => screen!.findByType('XtermBoundary').props.onReady(80, 24));
+            await vi.waitFor(() => expect(screen!.findByType(EmbeddedTerminalPane).props.controller)
+                .toMatchObject({ status: 'error', error: 'server_unreachable' }));
+            expect(readTerminalSurfaceState(terminalKey!)?.output).toBe(line);
+            expect(screen.findByTestId('workspace-embedded-terminal-overlay')).toBeNull();
+        } finally { await screen?.unmount(); await home.dispose(); }
+    });
+
     it.each(['running', 'missing'])('keeps desktop-created Shell Close, phone renderer and each New intent usable when the native Shell is %s', async nativeState => {
         vi.mocked(Modal.confirm).mockClear();
         const serverId = `srv_polish_controls_${nativeState}`;

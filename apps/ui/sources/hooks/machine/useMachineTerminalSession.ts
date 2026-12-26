@@ -565,6 +565,11 @@ export function useMachineTerminalSession(params: Readonly<{
                             terminalPreviewDecoderRef.current = cachedSurfaceState.previewDecoder ?? createTerminalUtf8ProjectionDecoder();
                         }
                     }
+                    // Retained output proves this PTY started even if reattachment fails before its first read.
+                    if (cachedSurfaceState.terminalId === terminalIdRef.current && cachedSurfaceState.output
+                        && requestedAdmissionRef.current !== 'restart') {
+                        hasEstablishedTerminalRef.current = true;
+                    }
                     hydrateTerminalRendererIfNeeded();
                 }
             };
