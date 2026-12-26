@@ -119,9 +119,11 @@ test('unchanged captured plugin UI inputs run zero graph or artifact compilers',
   plugins[0].manifest.displayName = 'changed declaration';
   counts.graphs = counts.artifacts = 0;
   const manifestChanged = await prepare('manifest-value', hostChanged.outputPath);
-  assert.equal(counts.artifacts, 1, 'the evaluated manifest value remains an artifact compiler input');
-  const original = await readFile(join(second.artifactRoots.alpha, 'react-native/panel/entry.cjs.bundle'), 'utf8');
   const { WORKSPACE_PACKAGE_BUILD_INPUT_RECORD } = await import('../../../packages/cli-common/packageBuildOutputTargets.mjs');
+  const updatedDeclaration = JSON.parse(await readFile(join(manifestChanged.artifactRoots.alpha, WORKSPACE_PACKAGE_BUILD_INPUT_RECORD), 'utf8'));
+  assert.equal(updatedDeclaration.manifest.displayName, 'changed declaration');
+  assert.equal(counts.artifacts, 0, 'a display-only change publishes the new declaration without recompiling UI');
+  const original = await readFile(join(second.artifactRoots.alpha, 'react-native/panel/entry.cjs.bundle'), 'utf8');
   const { SOURCE_PLUGIN_UI_IMPORT_CONDITIONS } = await import('../../../scripts/workspaces/sourcePluginUiBuildOptions.mjs');
   // Retained records can come from the former graph policy that included host
   // sources. A policy repair must replace that membership before reuse.
@@ -180,6 +182,8 @@ test('unchanged captured plugin UI inputs run zero graph or artifact compilers',
   assert.deepEqual(counts, { graphs: 0, artifacts: 0 }, 'unchanged resolver conditions retain zero compiler work');
 
   plugins[0].manifest.displayName = 'adopted while source moved';
+  await write(join(sourceRoot, 'packages/plugins/alpha/src/panel.ts'),
+    'export function renderSurface() { return "before-mid-build-edit"; }');
   editDuringAlphaBuild = true;
   const moving = await prepare('moving-source', sameConditions.outputPath, ['browser']);
   assert.match(await readFile(join(moving.artifactRoots.alpha, 'react-native/panel/entry.cjs.bundle'), 'utf8'), /edited-during-build/);

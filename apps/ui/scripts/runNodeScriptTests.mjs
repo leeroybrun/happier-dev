@@ -15,7 +15,6 @@ const exclude = [
   'apps/ui/scripts/sourcePluginUiCompiler.test.mjs',
   'apps/ui/scripts/sourcePluginUiInventoryCost.test.mjs',
   'apps/ui/scripts/sourcePluginUiInventoryLifecycle.test.mjs',
-  'apps/ui/scripts/sourcePluginUiReuse.test.mjs',
   'apps/ui/scripts/studioHostedMetro.test.mjs',
   'apps/ui/scripts/syncLazyMetroGraph.test.mjs',
   'apps/ui/scripts/webCliCommonBoundary.test.mjs',
