@@ -1,8 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, resolve, sep, type win32 } from 'node:path';
 
-import { derivePluginAccountExecutionArtifactSlots } from '@happier-dev/protocol/plugins/contributions/catalog';
-import { PluginCollectionMigrationArtifactReferenceV1Schema } from '@happier-dev/protocol/plugins/data/collectionContributionV1';
+import { discoverPluginUiArtifactDeclarations } from '@happier-dev/protocol/plugins/contributions/catalog';
 
 import { PluginUiBuildError } from './errors.js';
 
@@ -47,95 +46,6 @@ function asRecord(value: unknown): UnknownRecord | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as UnknownRecord)
     : null;
-}
-
-function asRecords(value: unknown): readonly UnknownRecord[] {
-  return Array.isArray(value)
-    ? value
-        .map(asRecord)
-        .filter((entry): entry is UnknownRecord => entry !== null)
-    : [];
-}
-
-function addReference(
-  references: Map<string, Set<string>>,
-  artifactId: unknown,
-  exportName: unknown,
-): void {
-  if (typeof artifactId !== 'string' || !artifactId.trim()) return;
-  if (typeof exportName !== 'string' || !exportName.trim()) return;
-  const exports = references.get(artifactId) ?? new Set<string>();
-  exports.add(exportName);
-  references.set(artifactId, exports);
-}
-
-function discoverReferences(manifest: UnknownRecord) {
-  const references = new Map<string, Set<string>>();
-  const contributes = asRecord(manifest.contributes) ?? {};
-  const ui = asRecord(contributes.ui);
-  for (const renderer of asRecords(ui?.renderers)) {
-    if (renderer.kind === 'reactNative')
-      addReference(references, renderer.artifact, 'renderSurface');
-  }
-  for (const action of [...asRecords(contributes.actions), ...asRecords(contributes.resources)]) {
-    const execution = asRecord(action.execution);
-    const client = asRecord(execution?.client);
-    if (execution?.target === 'client')
-      addReference(references, client?.artifactId, client?.exportName);
-  }
-  for (const { registrationRight: { target } } of derivePluginAccountExecutionArtifactSlots(contributes)) {
-    addReference(references, target.artifactId, target.exportName);
-  }
-  for (const provider of asRecords(contributes.voiceProviders)) {
-    if (provider.kind !== 'conversation') continue;
-    const client = asRecord(provider.client);
-    addReference(references, client?.artifactId, client?.exportName);
-  }
-  for (const family of ['dragSources', 'dropTargets', 'workItems'] as const) {
-    for (const contribution of asRecords(contributes[family])) {
-      const client = asRecord(contribution.client);
-      addReference(references, client?.artifactId, client?.exportName);
-    }
-  }
-  let migrationArtifact: Readonly<{
-    artifactId: string;
-    exportName: 'collectionMigrations';
-  }> | null = null;
-  for (const collection of asRecords(contributes.accountCollections)) {
-    if (asRecords(collection.migrations).length === 0) continue;
-    const parsed = PluginCollectionMigrationArtifactReferenceV1Schema.safeParse(
-      collection.migrationArtifact,
-    );
-    if (!parsed.success) {
-      throw new PluginUiBuildError(
-        'collection_migration_artifact_missing',
-        `Account Collection "${String(collection.id ?? '')}" must declare its exact migration Artifact`,
-      );
-    }
-    if (
-      migrationArtifact &&
-      (migrationArtifact.artifactId !== parsed.data.artifactId ||
-        migrationArtifact.exportName !== parsed.data.exportName)
-    ) {
-      throw new PluginUiBuildError(
-        'collection_migration_artifact_ambiguous',
-        'All Account Collections with migrations must select the same exact migration Artifact',
-      );
-    }
-    migrationArtifact = parsed.data;
-  }
-  if (migrationArtifact) {
-    // An artifact may deliberately carry several declared executable
-    // exports, but only this Account Collection reference grants migration
-    // authority. A renderer-only declaration therefore remains
-    // insufficient even when its bundle happens to export this name.
-    addReference(
-      references,
-      migrationArtifact.artifactId,
-      migrationArtifact.exportName,
-    );
-  }
-  return { references, migrationArtifact };
 }
 
 function collectRelevantExportTargets(value: unknown): readonly string[] {
@@ -190,20 +100,27 @@ export function isManifestArtifactPathWithinProjectRoot(
   );
 }
 
-function discoverExecutablePluginUiArtifactsFromParsed(
+function readArtifactDeclarations(manifest: UnknownRecord) {
+  const declaration = discoverPluginUiArtifactDeclarations(asRecord(manifest.contributes) ?? {});
+  if (!declaration.ok) throw new PluginUiBuildError(declaration.code, declaration.message);
+  return declaration;
+}
+
+function resolveExecutableArtifacts(
   projectRoot: string,
   packageJson: UnknownRecord,
   manifest: UnknownRecord,
+  { artifacts: declarations, migrationArtifact }: ReturnType<typeof readArtifactDeclarations>,
   exportConditions?: readonly string[],
 ): readonly DiscoveredExecutablePluginUiArtifact[] {
-  const { references, migrationArtifact } = discoverReferences(manifest);
+  const references = [...declarations].filter(([, declaration]) => declaration.tier === 'reactNative');
   const exportsMap = asRecord(packageJson.exports);
   for (const exportKey of Object.keys(exportsMap ?? {})) {
     const packagedArtifactId =
       /^\.\/happier-plugin-ui\/react-native\/(.+)\/entry\.cjs\.bundle$/u.exec(
         exportKey,
       )?.[1];
-    if (packagedArtifactId && !references.has(packagedArtifactId)) {
+    if (packagedArtifactId && declarations.get(packagedArtifactId)?.tier !== 'reactNative') {
       throw new PluginUiBuildError(
         'artifact_output_export_undeclared',
         `Packaged Plugin UI export "${exportKey}" requires a manifest artifact producer`,
@@ -211,7 +128,7 @@ function discoverExecutablePluginUiArtifactsFromParsed(
       );
     }
   }
-  if (references.size === 0) return Object.freeze([]);
+  if (references.length === 0) return Object.freeze([]);
   if (!exportsMap) {
     throw new PluginUiBuildError(
       'package_exports_missing',
@@ -229,7 +146,7 @@ function discoverExecutablePluginUiArtifactsFromParsed(
   }
 
   const artifacts: DiscoveredExecutablePluginUiArtifact[] = [];
-  for (const [artifactId, requestedExports] of [...references.entries()].sort(
+  for (const [artifactId, { requestedExports }] of references.sort(
     ([left], [right]) => left.localeCompare(right),
   )) {
     const exportKey = `./happier-plugin-ui/${artifactId}`;
@@ -258,7 +175,7 @@ function discoverExecutablePluginUiArtifactsFromParsed(
       Object.freeze({
         artifactId,
         entryPath,
-        requestedExports: Object.freeze([...requestedExports].sort()),
+        requestedExports: Object.freeze(requestedExports),
         ...(migrationArtifact?.artifactId === artifactId
           ? { collectionMigrationManifest: manifest }
           : {}),
@@ -281,30 +198,21 @@ export async function discoverExecutablePluginUiArtifacts(
     readFile(resolve(projectRoot, 'package.json'), 'utf8'),
     readFile(manifestPath, 'utf8'),
   ]);
-  return discoverExecutablePluginUiArtifactsFromParsed(
+  const manifest = JSON.parse(manifestRaw) as UnknownRecord;
+  return resolveExecutableArtifacts(
     projectRoot,
     JSON.parse(packageJsonRaw) as UnknownRecord,
-    JSON.parse(manifestRaw) as UnknownRecord,
+    manifest,
+    readArtifactDeclarations(manifest),
     exportConditions,
   );
 }
 
-function collectHostedStaticArtifactIds(manifest: UnknownRecord): readonly string[] {
-  const contributes = asRecord(manifest.contributes);
-  const ui = asRecord(contributes?.ui);
-  const artifactIds = new Set<string>();
-  for (const renderer of asRecords(ui?.renderers)) {
-    if (renderer.kind !== 'hostedWeb') continue;
-    const source = asRecord(renderer.source);
-    if (
-      source?.kind !== 'artifact' ||
-      typeof source.artifact !== 'string' ||
-      !source.artifact.trim()
-    )
-      continue;
-    artifactIds.add(source.artifact);
-  }
-  return [...artifactIds].sort();
+function hostedStaticArtifactIds({ artifacts }: ReturnType<typeof readArtifactDeclarations>): readonly string[] {
+  return [...artifacts]
+    .filter(([, declaration]) => declaration.tier === 'hostedWeb')
+    .map(([id]) => id)
+    .sort();
 }
 
 function resolveHostedStaticArtifactsFromParsed(
@@ -337,7 +245,7 @@ export async function discoverHostedStaticPluginUiArtifacts(
   const manifest = JSON.parse(
     await readFile(manifestPath, 'utf8'),
   ) as UnknownRecord;
-  const artifactIds = collectHostedStaticArtifactIds(manifest);
+  const artifactIds = hostedStaticArtifactIds(readArtifactDeclarations(manifest));
   if (artifactIds.length === 0) return Object.freeze([]);
   const packageJson = JSON.parse(await readFile(resolve(projectRoot, 'package.json'), 'utf8')) as UnknownRecord;
   return resolveHostedStaticArtifactsFromParsed(projectRoot, artifactIds, packageJson);
@@ -366,8 +274,9 @@ export function discoverPluginUiArtifactsFromManifest(
   manifest: UnknownRecord,
   exportConditions?: readonly string[],
 ) {
-  const executable = discoverExecutablePluginUiArtifactsFromParsed(projectRoot, packageJson, manifest, exportConditions);
-  const hostedIds = collectHostedStaticArtifactIds(manifest);
+  const declarations = readArtifactDeclarations(manifest);
+  const executable = resolveExecutableArtifacts(projectRoot, packageJson, manifest, declarations, exportConditions);
+  const hostedIds = hostedStaticArtifactIds(declarations);
   const hostedStatic = hostedIds.length === 0
     ? Object.freeze([])
     : resolveHostedStaticArtifactsFromParsed(projectRoot, hostedIds, packageJson);

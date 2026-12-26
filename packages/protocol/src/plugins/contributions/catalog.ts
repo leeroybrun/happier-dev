@@ -1,3 +1,5 @@
+import { readRecord, readRecordListProperty } from '../../inputs/inputRecords.js';
+import { PluginCollectionMigrationArtifactReferenceV1Schema } from '../data/collectionContributionV1.js';
 import { zodSchemaToJsonSchemaObject } from '../../actions/actionInputJsonSchema.js';
 import { PLUGIN_MEDIA_SOURCE_ACTION_ROLES_V1 } from './mediaSource.js';
 import type { z } from '../../zodRuntimePolicy.js';
@@ -1477,6 +1479,111 @@ export function derivePluginAccountExecutionArtifactSlots(
     };
   }
   return Object.freeze(slots);
+}
+
+function addReference(
+  references: Map<string, Set<string>>,
+  artifactId: unknown,
+  exportName: unknown,
+): void {
+  if (typeof artifactId !== 'string' || !artifactId.trim()) return;
+  if (typeof exportName !== 'string' || !exportName.trim()) return;
+  const exports = references.get(artifactId) ?? new Set<string>();
+  exports.add(exportName);
+  references.set(artifactId, exports);
+}
+
+/** Generated artifact declarations consumed by both the SDK builder and archive admission. */
+export function discoverPluginUiArtifactDeclarations(contributes: Readonly<Record<string, unknown>>) {
+  const references = new Map<string, Set<string>>();
+  const hostedIds = new Set<string>();
+  for (const renderer of readRecordListProperty(contributes.ui, 'renderers')) {
+    if (renderer.kind === 'reactNative') {
+      addReference(references, renderer.artifact, 'renderSurface');
+    } else if (renderer.kind === 'hostedWeb') {
+      const source = readRecord(renderer.source);
+      if (source.kind === 'artifact' && typeof source.artifact === 'string' && source.artifact.trim()) {
+        hostedIds.add(source.artifact);
+      }
+    }
+  }
+  for (const action of [...readRecordListProperty(contributes, 'actions'), ...readRecordListProperty(contributes, 'resources')]) {
+    const execution = readRecord(action.execution);
+    const client = readRecord(execution.client);
+    if (execution.target === 'client') addReference(references, client.artifactId, client.exportName);
+  }
+  for (const { registrationRight: { target } } of derivePluginAccountExecutionArtifactSlots(contributes)) {
+    addReference(references, target.artifactId, target.exportName);
+  }
+  for (const provider of readRecordListProperty(contributes, 'voiceProviders')) {
+    if (provider.kind !== 'conversation') continue;
+    const client = readRecord(provider.client);
+    addReference(references, client.artifactId, client.exportName);
+  }
+  for (const family of ['dragSources', 'dropTargets', 'workItems'] as const) {
+    for (const contribution of readRecordListProperty(contributes, family)) {
+      const client = readRecord(contribution.client);
+      addReference(references, client.artifactId, client.exportName);
+    }
+  }
+  let migrationArtifact: Readonly<{
+    artifactId: string;
+    exportName: 'collectionMigrations';
+  }> | null = null;
+  for (const collection of readRecordListProperty(contributes, 'accountCollections')) {
+    if (readRecordListProperty(collection, 'migrations').length === 0) continue;
+    const parsed = PluginCollectionMigrationArtifactReferenceV1Schema.safeParse(
+      collection.migrationArtifact,
+    );
+    if (!parsed.success) {
+      return {
+        ok: false,
+        code: 'collection_migration_artifact_missing',
+        message: `Account Collection "${String(collection.id ?? '')}" must declare its exact migration Artifact`,
+      } as const;
+    }
+    if (
+      migrationArtifact &&
+      (migrationArtifact.artifactId !== parsed.data.artifactId ||
+        migrationArtifact.exportName !== parsed.data.exportName)
+    ) {
+      return {
+        ok: false,
+        code: 'collection_migration_artifact_ambiguous',
+        message: 'All Account Collections with migrations must select the same exact migration Artifact',
+      } as const;
+    }
+    migrationArtifact = parsed.data;
+  }
+  if (migrationArtifact) {
+    // An artifact may deliberately carry several declared executable
+    // exports, but only this Account Collection reference grants migration
+    // authority. A renderer-only declaration therefore remains
+    // insufficient even when its bundle happens to export this name.
+    addReference(
+      references,
+      migrationArtifact.artifactId,
+      migrationArtifact.exportName,
+    );
+  }
+  const artifacts = new Map<string, Readonly<{
+    tier: 'hostedWeb' | 'reactNative';
+    requestedExports: readonly string[];
+  }>>();
+  for (const [id, exports] of references) {
+    if (hostedIds.has(id)) {
+      return {
+        ok: false,
+        code: 'artifact_tier_conflict',
+        message: `UI artifact ${id} is assigned conflicting UI artifact tiers`,
+      } as const;
+    }
+    artifacts.set(id, { tier: 'reactNative', requestedExports: [...exports].sort() });
+  }
+  for (const id of hostedIds) {
+    artifacts.set(id, { tier: 'hostedWeb', requestedExports: [] });
+  }
+  return { ok: true, artifacts, migrationArtifact } as const;
 }
 
 function appendRegistrationRight(

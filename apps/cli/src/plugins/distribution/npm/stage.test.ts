@@ -66,6 +66,7 @@ type FixtureOverrides = Readonly<{
   uiArtifactBytes?: Uint8Array;
   includeUiRenderer?: boolean;
   includeVoiceProvider?: boolean;
+  includeCollectionMigration?: boolean;
   voiceProviderPlatforms?: readonly ('web' | 'ios' | 'android')[];
   clientAction?: Readonly<{
     id?: string;
@@ -180,6 +181,22 @@ async function createCandidateFixture(overrides: FixtureOverrides = {}): Promise
         },
         placementBindings: ['detailsPanel'],
         dangerLevel: 'safe',
+      }] : [],
+      accountCollections: overrides.includeCollectionMigration ? [{
+        id: 'notes',
+        schemaVersion: 2,
+        readableSchemaVersions: [1],
+        schema: {
+          type: 'object',
+          properties: { id: { type: 'string', maxLength: 256 }, tag: { type: 'string' } },
+          required: ['id'],
+          additionalProperties: false,
+        },
+        rowIdField: 'id',
+        indexes: [],
+        serverReadable: ['id'],
+        migrationArtifact: { artifactId, exportName: 'collectionMigrations' },
+        migrations: [{ id: 'notes-v1-to-v2', fromSchemaVersion: 1, toSchemaVersion: 2 }],
       }] : [],
       resources: (overrides.packageAssets ?? []).map((asset) => ({
         id: asset.id,
@@ -433,6 +450,44 @@ describe('stageDownloadedNpmArtifactCandidate', () => {
       ok: false,
       rejection: { code: 'ui_artifact_manifest_invalid' },
     });
+  });
+
+  it('admits a declared Account Collection migration artifact without a renderer', async () => {
+    const fixture = await createCandidateFixture({
+      includeUiRenderer: false,
+      includeCollectionMigration: true,
+      artifactContributionId: 'migrations',
+      artifactTier: 'reactNative',
+      artifactExportNames: ['collectionMigrations'],
+    });
+
+    const result = await stageDownloadedNpmArtifactCandidate({
+      candidate: fixture.candidate,
+      stagingParentPath: fixture.stagingParentPath,
+    });
+    expect(result, result.ok ? undefined : JSON.stringify(result.rejection)).toMatchObject({
+      ok: true,
+      candidate: { generatedUiArtifacts: { artifactIds: ['migrations'] } },
+    });
+  });
+
+  it.each([
+    { exports: ['activate', 'activateAction'], expected: { ok: true } },
+    { exports: ['activate'], expected: { ok: false, rejection: { code: 'ui_artifact_identity_mismatch' } } },
+  ])('checks every declared export when contributions share one artifact ($exports)', async ({ exports, expected }) => {
+    const fixture = await createCandidateFixture({
+      includeUiRenderer: false,
+      includeVoiceProvider: true,
+      clientAction: { artifactId: 'voice-runtime-web', exportName: 'activateAction' },
+      artifactContributionId: 'voice-runtime-web',
+      artifactTier: 'reactNative',
+      artifactExportNames: exports,
+    });
+
+    await expect(stageDownloadedNpmArtifactCandidate({
+      candidate: fixture.candidate,
+      stagingParentPath: fixture.stagingParentPath,
+    })).resolves.toMatchObject(expected);
   });
 
   it('accepts a Voice-only generated web client artifact without a fake UI renderer', async () => {

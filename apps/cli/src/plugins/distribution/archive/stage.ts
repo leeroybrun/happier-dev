@@ -7,6 +7,7 @@ import { createPluginCompatibilityProjectionV1 } from '@happier-dev/protocol/plu
 import { createPackageAssetArchiveV1, readDeclaredPackageAssetsV1 } from '@happier-dev/protocol/plugins/availability/packageAssetV1';
 import type { PluginCompatibilityProjectionV1 } from '@happier-dev/protocol';
 import type { PackageAssetArchiveV1 } from '@happier-dev/protocol/plugins/availability';
+import { discoverPluginUiArtifactDeclarations } from '@happier-dev/protocol/plugins/contributions/catalog';
 import { PluginUiArtifactDigestV1Schema } from '@happier-dev/protocol/plugins/ui/artifactIntegrity';
 import { PluginUiArtifactsManifestV2Schema } from '@happier-dev/protocol/plugins/ui/uiArtifactsManifest';
 import type { PluginUiArtifactsManifestEntryV2, PluginUiArtifactsManifestV2 } from '@happier-dev/protocol/plugins/ui';
@@ -293,76 +294,6 @@ function validatePublishedEntrypoints(
   }
 }
 
-type ExpectedUiArtifact = Readonly<{
-  tier: 'hostedWeb' | 'reactNative';
-  expectedExecutable?: Readonly<{
-    exportName: string;
-  }>;
-}>;
-
-function expectedUiArtifacts(manifest: CanonicalPluginManifest): ReadonlyMap<string, ExpectedUiArtifact> {
-  const expected = new Map<string, ExpectedUiArtifact>();
-  const claim = (artifact: Readonly<{
-    id: string;
-    tier: 'hostedWeb' | 'reactNative';
-    expectedExecutable?: Readonly<{
-      exportName: string;
-    }>;
-  }>): void => {
-    const current = expected.get(artifact.id);
-    if (current && current.tier !== artifact.tier) {
-      reject('manifest_invalid', `UI artifact ${artifact.id} is assigned conflicting UI artifact tiers`);
-    }
-    if (
-      current?.expectedExecutable
-      && artifact.expectedExecutable
-      && current.expectedExecutable.exportName !== artifact.expectedExecutable.exportName
-    ) {
-      reject('manifest_invalid', `UI artifact ${artifact.id} is assigned conflicting executable exports`);
-    }
-    const expectedExecutable = current?.expectedExecutable ?? artifact.expectedExecutable;
-    expected.set(artifact.id, Object.freeze({
-      tier: artifact.tier,
-      ...(expectedExecutable ? { expectedExecutable } : {}),
-    }));
-  };
-  for (const renderer of manifest.contributes.ui.renderers) {
-    const artifact = renderer.kind === 'reactNative'
-      ? { id: renderer.artifact, tier: 'reactNative' as const }
-      : renderer.kind === 'hostedWeb' && renderer.source.kind === 'artifact'
-        ? { id: renderer.source.artifact, tier: 'hostedWeb' as const }
-        : undefined;
-    if (!artifact) continue;
-    claim(artifact);
-  }
-  for (const provider of manifest.contributes.voiceProviders) {
-    if (provider.kind !== 'conversation') continue;
-    claim({
-      id: provider.client.artifactId,
-      tier: 'reactNative',
-      expectedExecutable: Object.freeze({
-        exportName: provider.client.exportName,
-      }),
-    });
-  }
-  for (const action of manifest.contributes.actions) {
-    const executable = action.execution.target === 'client'
-      ? action.execution.client
-      : action.execution.target === 'account'
-        ? action.execution.account
-        : undefined;
-    if (!executable) continue;
-    claim({
-      id: executable.artifactId,
-      tier: 'reactNative',
-      expectedExecutable: Object.freeze({
-        exportName: executable.exportName,
-      }),
-    });
-  }
-  return expected;
-}
-
 function readUiFilePath(value: string): string {
   const path = value.trim();
   if (!path || path.startsWith('/') || /^[A-Za-z]:/u.test(path) || path.includes('\\')) {
@@ -408,7 +339,9 @@ async function validateUiArtifacts(input: Readonly<{
   signal?: AbortSignal;
 }>): Promise<StagedNpmCompatiblePluginArchive['generatedUiArtifacts']> {
   assertStagingNotAborted(input.signal);
-  const expected = expectedUiArtifacts(input.manifest);
+  const declarations = discoverPluginUiArtifactDeclarations(input.manifest.contributes);
+  if (!declarations.ok) reject('manifest_invalid', declarations.message);
+  const expected = declarations.artifacts;
   const expectedIds = [...expected.keys()].sort((left, right) => left.localeCompare(right));
   const manifestFile = input.inventoryByPath.get(UI_ARTIFACTS_MANIFEST_PATH);
   const packagedFiles = [...input.inventoryByPath.keys()]
@@ -474,8 +407,7 @@ async function validateUiArtifacts(input: Readonly<{
     }
     if (
       entry.tier === 'reactNative'
-      && expectation.expectedExecutable
-      && !entry.executable.exports.includes(expectation.expectedExecutable.exportName)
+      && expectation.requestedExports.some((name) => !entry.executable.exports.includes(name))
     ) {
       reject(
         'ui_artifact_identity_mismatch',
