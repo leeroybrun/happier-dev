@@ -1,3 +1,5 @@
+/** @vitest-environment jsdom */
+
 /**
  * The columned VIRTUALIZED renderer, mounted.
  *

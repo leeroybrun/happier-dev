@@ -1,3 +1,5 @@
+/** @vitest-environment jsdom */
+
 /**
  * The gap between stacked CARDS, at every column count.
  *

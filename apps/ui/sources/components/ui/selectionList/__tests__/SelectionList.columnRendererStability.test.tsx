@@ -1,3 +1,5 @@
+/** @vitest-environment jsdom */
+
 /**
  * A MEASUREMENT MAY NOT PICK THE RENDERER.
  *

@@ -8,8 +8,17 @@ import * as documentMapping from './composerTextDocMapping';
 import type { ComposerEditorReference } from './composerEditorTypes';
 
 const instances: ReturnType<typeof createComposerEditorController>[] = [];
+function createTestController(...args: Parameters<typeof createComposerEditorController>) {
+    const controller = createComposerEditorController(...args);
+    instances.push(controller);
+    return controller;
+}
+
 afterEach(() => {
-    for (const instance of instances.splice(0)) instance.destroy();
+    const controllers = instances.splice(0);
+    for (const controller of controllers) controller.destroy();
+    // Returning a controller to the pool leaves its ProseMirror DOM observer alive.
+    for (const editor of new Set(controllers.map(controller => controller.editor))) editor.destroy();
     document.body.replaceChildren();
     vi.restoreAllMocks();
 });
@@ -37,7 +46,7 @@ describe('composerEditorController.web ProseMirror reuse cost contract', () => {
         const ref1 = makeReference('session:one', 'One', 0);
         const chipDestroy = vi.fn();
         const onChange1 = vi.fn();
-        const ctrl1 = createComposerEditorController(host1, {
+        const ctrl1 = createTestController(host1, {
             text: `${ref1.token} hello`,
             references: [ref1],
             onChange: onChange1,
@@ -68,7 +77,7 @@ describe('composerEditorController.web ProseMirror reuse cost contract', () => {
             const initialReferences = stepRef ? [stepRef] : [];
             const onChange = vi.fn();
             const stepChipDestroy = vi.fn();
-            const ctrl = createComposerEditorController(host, {
+            const ctrl = createTestController(host, {
                 text: initialText,
                 references: initialReferences,
                 onChange,
@@ -117,10 +126,8 @@ describe('composerEditorController.web ProseMirror reuse cost contract', () => {
         const hostB = document.createElement('div');
         document.body.append(hostA, hostB);
 
-        const ctrlA = createComposerEditorController(hostA, { text: 'alpha' });
-        instances.push(ctrlA);
-        const ctrlB = createComposerEditorController(hostB, { text: 'beta' });
-        instances.push(ctrlB);
+        const ctrlA = createTestController(hostA, { text: 'alpha' });
+        const ctrlB = createTestController(hostB, { text: 'beta' });
 
         expect(ctrlA.editor).not.toBe(ctrlB.editor);
         expect(ctrlA.read().text).toBe('alpha');
@@ -135,8 +142,7 @@ describe('composerEditorController.web ProseMirror reuse cost contract', () => {
         const host = document.createElement('div');
         document.body.append(host);
         const toDocSpy = vi.spyOn(documentMapping, 'composerTextToDoc');
-        const ctrl = createComposerEditorController(host, { text: '' });
-        instances.push(ctrl);
+        const ctrl = createTestController(host, { text: '' });
 
         expect(ctrl.read()).toEqual({ text: '', references: [], selection: { start: 0, end: 0 } });
         expect(toDocSpy).not.toHaveBeenCalled();
