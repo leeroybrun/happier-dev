@@ -2,7 +2,7 @@ import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { SESSION_MANAGER_NOTICE_HTTP_PATH_V1 } from '@happier-dev/protocol/sessions/follow/sessionManagerV1';
-import { UsageAnalyticsQueryResponseSchema, USAGE_NATIVE_EVENT_INGEST_BATCH_PATH, UsageNativeEventIngestBatchRequestSchema } from '@happier-dev/protocol/usage/usageAnalyticsContracts';
+import { UsageAnalyticsQueryResponseSchema, UsageEventIngestRequestSchema, USAGE_NATIVE_EVENT_INGEST_BATCH_PATH, UsageNativeEventIngestBatchRequestSchema } from '@happier-dev/protocol/usage/usageAnalyticsContracts';
 import { UsageSourcesActionListV1Schema, UsageSourceResultV1Schema } from '@happier-dev/protocol/usage/usageSources';
 import {
   USAGE_SOURCE_CONSENT_SET_ACTION_ID, USAGE_SOURCE_DISCOVER_ACTION_ID, USAGE_SOURCE_GET_ACTION_ID, USAGE_SOURCE_HISTORY_DELETE_ACTION_ID,
@@ -204,7 +204,7 @@ it('counts everything once when the daemon dies between two parts of a history b
       return { machine, query, until, onEach };
     };
     const sentKeys = () => new Set((fixture.requestProxy?.entries() ?? []).filter(entry => isBatch(entry) && entry.statusCode === 200)
-      .flatMap(entry => UsageNativeEventIngestBatchRequestSchema.parse(JSON.parse(entry.body!.text)).events.map(event => event.externalKey!)));
+      .flatMap(entry => UsageNativeEventIngestBatchRequestSchema.parse(JSON.parse(entry.body!.text)).events.map(event => UsageEventIngestRequestSchema.parse(event).externalKey!)));
 
     const { machine, query, until } = await start('native-usage-crash');
     await until(1_000_035);

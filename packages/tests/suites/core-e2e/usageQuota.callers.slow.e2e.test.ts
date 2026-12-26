@@ -18,6 +18,7 @@ import { connect } from '../../../sdk/src/index.public';
 import { startProjectDaemonFixture } from '../../src/testkit/daemon/projectDaemon';
 import { connectStdioMcp, parseMcpActionExecuteResult } from '../../src/testkit/externalMcp';
 import { fetchJson } from '../../src/testkit/http';
+// @ts-expect-error The live kit is plain JavaScript.
 import { connectClaudeQuotaAccounts, QUOTA_METER_ID, startClaudeQuotaVendor } from '../../src/testkit/liveQa/usageLiveQuotaVendor.mjs';
 import { resolveCliTestLaunchSpec } from '../../src/testkit/process/cliLaunchSpec';
 import { createRunDirs } from '../../src/testkit/runDir';
@@ -108,7 +109,7 @@ it('shares observed quota across callers and keeps one personal pace target afte
     expect(completed?.index.lifecycle).toBe('completed');
     expect(parse(completed?.progress.result)).toEqual(expected);
 
-    const launch = await resolveCliTestLaunchSpec({ testDir, env: process.env }, { preferSourceEntrypoint: true, skipSharedDepsBuild: true });
+    const launch = await resolveCliTestLaunchSpec({ testDir, env: process.env }, { preferSourceEntrypoint: true });
     onTestFinished(() => launch.cleanup?.());
     const invokeCli = async (label: string, actionId: string, actionInput: unknown) => {
       const cli = await runCliJson({
