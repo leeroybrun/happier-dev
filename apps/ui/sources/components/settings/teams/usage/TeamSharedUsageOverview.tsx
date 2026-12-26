@@ -93,7 +93,7 @@ export function TeamSharedUsageOverview(props: Readonly<{
           } } : {})}
         />
       </ItemGroup>
-      {shown.budgets?.length ? budgets : null}
+      {budgets}
       </>
     );
   }

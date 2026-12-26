@@ -545,6 +545,20 @@ describe('Budget this month', () => {
     await screen.unmount();
   });
 
+  it('lets an owner set the first amount before anybody shares', async () => {
+    const serverId = await home({ ...ADMIN, managePolicy: true });
+    harness.answer(serverId, SHARED_PATH, { body: { budgets: [], members: roster.map((row) => member({ accountId: row.accountId })) } });
+    harness.answer(serverId, POLICY_PATH, { body: teamSummaryFixture({ capabilities: teamCapabilitiesFixture({ ...ADMIN, managePolicy: true }), counts: null }) });
+    const screen = await usagePage(serverId);
+    await vi.waitFor(() => expect(ids(screen)).toContain('team-shared-usage-empty'));
+    await act(async () => { screen.pressByTestId('team-usage-budgets-edit'); });
+    await act(async () => { screen.changeTextByTestId('team-usage-budget-field-team', '90'); });
+    await act(async () => { screen.pressByTestId('team-usage-budgets-save'); });
+    await vi.waitFor(() => expect(harness.requestsFor(POLICY_PATH).map((request) => request.input))
+      .toEqual([{ v: 1, teamId: 'team-1', usageBudgets: [{ subject: { kind: 'team' }, monthlyUsd: 90 }] }]));
+    await screen.unmount();
+  });
+
   it('keeps what was typed and says why when the Home refuses it', async () => {
     const serverId = await budgetHome([]);
     harness.answer(serverId, POLICY_PATH, { status: 400, body: { error: 'invalid_team_input' } });
