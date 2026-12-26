@@ -294,6 +294,9 @@ select the target. Queries return every match. `setValue` replaces existing cont
 appends by default. Managed keyboard input establishes focus before dispatch and refuses a missing or
 unfocusable target. Injected uploads attach the complete admitted file set or return a typed
 refusal. `waitFor` uses the containing Action's deadline, and cancellation retires its page timer.
+With a `text_changed` condition, the page compares the selected element's current text revision
+with `since` and returns the new text and revision. Omit `since` to read the baseline. The Action
+redacts the returned text and passes the revision through. Voice reports changes in the redacted text.
 
 Diagnostic scalar results and property expansion preserve full supported values. Object previews
 retain their presentation bounds and disclose clipped values or omitted properties; the inspector

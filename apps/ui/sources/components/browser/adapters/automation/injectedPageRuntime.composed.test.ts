@@ -186,6 +186,26 @@ describe('mounted browser Action to installed collector', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it('returns a new revision for raw text changes and redacts the reported value', async () => {
+        const host = mountCollector();
+        document.body.insertAdjacentHTML('beforeend', '<output id="boxes">12 https://example.test/boxes?token=private</output>');
+        const locator = '#boxes';
+        const baseline = await host.run('waitFor', { locator, condition: { kind: 'text_changed' } });
+        expect(baseline).toMatchObject({ status: 'succeeded', resultSummary: { text: '12 https://example.test/boxes', revision: expect.any(Number) } });
+        const { revision } = baseline.resultSummary as { revision: number };
+        expect(host.messages.map(raw => JSON.parse(raw))).toContainEqual(expect.objectContaining({
+            module: 'automation', ok: true, data: expect.objectContaining({ revision }),
+        }));
+        const changed = host.run('waitFor', { locator, condition: { kind: 'text_changed', since: revision } });
+        await vi.advanceTimersByTimeAsync(200);
+        document.querySelector(locator)!.textContent = '12 https://example.test/boxes?token=next';
+        await vi.advanceTimersByTimeAsync(100);
+        const result = await changed;
+        expect(result).toMatchObject({ status: 'succeeded', resultSummary: { text: '12 https://example.test/boxes', revision: expect.any(Number) } });
+        expect(result.resultSummary.revision).not.toBe(revision);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it.each(['cancel', 'expiry'] as const)('retires the collector wait on outer %s', async mode => {
         const host = mountCollector();
         const result = host.run('waitFor', { selector: '#never' }, 5_000);

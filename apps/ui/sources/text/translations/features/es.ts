@@ -21965,6 +21965,7 @@ const voicePresenceTranslations = { es: {
             shareDetails: ({ processor }) => `Voz puede enviar el texto, la estructura y capturas de pantalla de esta pestaña a ${processor}. Enviar un formulario requiere tu confirmación.`,
             selector: "Qué buscar (selector CSS)", waitSeconds: "Tiempo de espera en segundos", watch: "Avísame cuando aparezca algo",
             stopWatch: "Dejar de vigilar", watchUnavailable: "No se pudo vigilar esta pestaña.", matched: "Ha aparecido en la página.",
+            textChanged: ({ text }) => `Ahora dice «${text}».`,
         },
         browserWork: {
             working: "Trabajando en el navegador", paused: "En pausa", pause: "Pausar", next: "Revisar antes de enviar",

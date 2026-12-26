@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import * as React from 'react';
 import { act } from 'react-test-renderer';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readVoiceHostText } from '@/voice/session/types';
+import { readVoiceHostText, type VoiceHostTextNow } from '@/voice/session/types';
 import { createActionExecutor } from '@happier-dev/protocol/actions/actionExecutor';
 import { ActionExecuteFailureSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { normalizeActionsSettingsV1 } from '@happier-dev/protocol/actions/actionSettings';
@@ -55,7 +55,7 @@ const DRAFT = `
     <label>Subject <input id="subject" name="subject"></label>
     <button id="send">Send</button>
   </form>`;
-const initial = { profileScope: storage.getState().profileScope, settings: storage.getState().settings };
+const initial = { profileScope: storage.getState().profileScope, settingsScope: storage.getState().settingsScope, settings: storage.getState().settings };
 
 /** Voice shares a real form with Allow Use; the Machine decides, admits input and works on that document as it does live. */
 async function shareDraft(custodian?: Readonly<{ accountId: string; displayName: string }>) {
@@ -173,10 +173,15 @@ async function shareDraft(custodian?: Readonly<{ accountId: string; displayName:
             readState: () => ({ viewsById: { [page.viewId]: view } }) } as unknown as BrowserRuntimeControlAdapter }); // The card only reads the view.
 
     const heard: { text: string; continues: boolean }[] = []; // What the call's model hears after its tool call was answered.
+    const announcements: string[] = [];
     registerVoiceAdapters([{ id: snapshot.adapterId, engineKind: 'local', resolveContextChannel: () => ({ hostAuthoredContext: 'session_context',
-        sendContextualUpdate() {}, sendTextMessage(message: string | (() => Readonly<{ text: string; continuesPersonTurn: boolean }>), _context?: string, admit?: () => boolean) {
+        sendContextualUpdate() {}, sendTextMessage(message: string | VoiceHostTextNow, _context?: string, admit?: () => boolean) {
             if (admit?.() === false) return;
             const { text, continuesPersonTurn } = readVoiceHostText(message);
+            if (typeof message === 'function' && message.exact && !message.exact.heard) {
+                announcements.push(text);
+                return;
+            }
             heard.push({ text, continues: continuesPersonTurn });
         } }) } as unknown as Parameters<typeof registerVoiceAdapters>[0][number]]);
     const ledger = createVoiceSpokenDecisionLedger();
@@ -210,7 +215,7 @@ async function shareDraft(custodian?: Readonly<{ accountId: string; displayName:
         return results[0]!;
     };
     return {
-        page, sent, site, controls, feature, serverId, scope, machineId, asks, machine: machine.service, work: feature.browserWork, call, tool, said, heard,
+        page, sent, site, controls, feature, serverId, scope, machineId, asks, machine: machine.service, work: feature.browserWork, call, tool, said, heard, announcements,
         /** What the call says in these words after the last tool call, instead of a reply the model writes. */
         asksAloud: () => asksAloud,
         shareAgain: (access: 'see' | 'use') => picker?.disclose({ key: 'draft', access })?.share(),
@@ -230,6 +235,9 @@ async function shareDraft(custodian?: Readonly<{ accountId: string; displayName:
             publishRegisteredBrowserViews();
         },
         closeTab: unmountBrowser,
+        disconnectVoice() {
+            setVoiceSessionSnapshot({ ...snapshot, status: 'disconnected', canStop: false });
+        },
         endVoice() {
             setVoiceSessionSnapshot({ ...snapshot, status: 'disconnected', canStop: false });
             unregister();
@@ -306,6 +314,88 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
             await reopened.unmount();
         }
     });
+
+    it.each(['once', 'spoken Stop', 'Glance Stop', 'share ends', 'call ends'] as const)('reports shared Browser text changes with Glance closed and ends on %s', async (end) => {
+        const mode = end === 'once' ? undefined : 'continuous';
+        storage.setState({ settingsScope: storage.getState().profileScope });
+        expect(draft.shareAgain('see')).toBe(true);
+        document.body.insertAdjacentHTML('beforeend', '<output id="boxes">12</output>');
+        const boxes = document.querySelector('#boxes')!;
+        if (end === 'once') boxes.textContent = '12 https://example.test/boxes?token=one';
+        const started = await draft.tool('startVoiceWatch', { target: { kind: 'browser', locator: '#boxes', ...(mode ? { mode } : {}) } });
+        expect(started.status, JSON.stringify(started)).toBe('success');
+        expect(started.output).toMatchObject({ status: 'completed' });
+        const lastWait = () => machineEffect.mock.calls.flatMap(call => {
+            const [input] = call;
+            const action = BrowserAutomationActionRequestV1Schema.parse(input);
+            const condition = action.payload.condition;
+            return action.actionKind === 'waitFor' && typeof condition === 'object' && condition !== null
+                && 'since' in condition && typeof condition.since === 'number' ? [{ call, revision: condition.since }] : [];
+        }).at(-1);
+        await vi.waitFor(() => expect(lastWait()).toBeDefined());
+        const initial = lastWait()!;
+        if (end === 'share ends') {
+            // Let the Machine's normal read deadline expire before the page changes.
+            await vi.waitFor(() => expect(lastWait()?.call).not.toBe(initial.call), { timeout: 15_000 });
+            expect(lastWait()?.revision).toBe(initial.revision);
+        }
+        if (end === 'once') {
+            boxes.textContent = '12 https://example.test/boxes?token=two';
+            await vi.waitFor(() => expect(lastWait()?.revision).not.toBe(initial.revision));
+            expect(draft.announcements).toEqual([]);
+        }
+        const beforeFirstReport = lastWait()!;
+        expect(draft.heard).toEqual([]);
+        boxes.textContent = '23';
+        await vi.waitFor(() => expect(draft.announcements).toEqual([
+            t('voicePresence.browser.textChanged', { text: '23' }),
+        ]));
+        if (mode === 'continuous') {
+            await vi.waitFor(() => expect(lastWait()?.revision).not.toBe(beforeFirstReport.revision));
+            const beforeSecondReport = lastWait()!;
+            boxes.textContent = '24';
+            await vi.waitFor(() => expect(draft.announcements).toEqual([
+                t('voicePresence.browser.textChanged', { text: '23' }),
+                t('voicePresence.browser.textChanged', { text: '24' }),
+            ]));
+            await vi.waitFor(() => expect(lastWait()?.revision).not.toBe(beforeSecondReport.revision));
+        }
+        const pending = lastWait()?.call[1];
+        if (end === 'spoken Stop') {
+            const speech = createRealtimeBargeInCoordinator({
+                beginOutputInterruptionCandidate: () => 'retained',
+                resolveOutputInterruptionCandidate: () => {},
+                interrupt: async () => {},
+                onStopWatching: () => draft.feature.controlSharedWork('stop_watching'),
+                transitionToSpeaking: () => {},
+                transitionToConnected: () => {},
+                getControlSessionId: () => 'mail',
+                getInterruptionPolicy: () => 'client_two_stage',
+            });
+            try {
+                await speech.onTranscript({ role: 'user', type: 'voice.transcript.final', text: 'Stop watching.' });
+            } finally {
+                speech.reset();
+            }
+        } else if (end === 'Glance Stop') {
+            const card = await renderScreen(<VoiceVisualControls canUseBrowserTools processor="Voice" />);
+            try {
+                expect(card.getTextContent()).toContain(t('voicePresence.browser.textChanged', { text: '24' }));
+                await card.pressByTestIdAsync('voice-glance-browser-stop-watch');
+            } finally {
+                await card.unmount();
+            }
+        } else if (end === 'share ends') {
+            draft.stopSharing();
+        } else if (end === 'call ends') {
+            draft.disconnectVoice();
+        }
+        if (mode === 'continuous') await vi.waitFor(() => expect(pending?.aborted).toBe(true));
+        else expect(lastWait()?.call).toBe(beforeFirstReport.call);
+        boxes.textContent = '25';
+        expect(draft.announcements).toHaveLength(mode === 'continuous' ? 2 : 1);
+        expect(draft.heard).toEqual([]);
+    }, 20_000);
 
     it('fills, reviews, asks again after a change, sends on a later yes, keeps a refused draft and reports only a send it saw', async () => {
         allowSpokenApproval(true);

@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserActiveTargetV1Schema, normalizeBrowserActiveTargetRect, readBrowserActiveTargetLabel } from '@happier-dev/protocol/browser/events/activeTarget';
 import { browserViewContextId, browserViewKey } from '@happier-dev/protocol/browser/view/key';
 import { normalizeBrowserAutomationLocator, parseLocator, type ParsedLocator } from '@happier-dev/protocol/browser/automation/locators';
+import { synthesizeBrowserWaitMatcher } from '@happier-dev/protocol/browser/automation/waitFor';
 import type { BrowserAutomationSecretFillRequestV1, BrowserAutomationActionRequestV1, BrowserAutomationJavaScriptDialogSummaryV1 } from '@happier-dev/protocol/browser/automation/v1';
 import type { SecretFillSettlementV1 } from '@happier-dev/protocol/computer/v1';
 import type { ConfidentialSecretFillTarget } from '../../../surfaces/confidentialSecretFill';
@@ -103,10 +104,11 @@ function queryLocatorExpression(selector: string | ParsedLocator): string {
   })()`;
 }
 
-function waitForLocatorExpression(selector: string | ParsedLocator): string {
+function waitForLocatorExpression(selector: string | ParsedLocator, condition: unknown): string {
   const locator = parseLocator(selector);
   const elementExpression = synthesizeLocatorElementExpression(locator);
-  return `(() => !!(${elementExpression}))()`;
+  if (condition === undefined) return `(() => !!(${elementExpression}))()`;
+  return `(${synthesizeBrowserWaitMatcher()})(${elementExpression}, ${JSON.stringify(condition)})`;
 }
 
 // Resolves a selector to a rendered fragment's center + focuses it (so keyboard verbs target it).
@@ -726,10 +728,12 @@ export function createControlAdapterAutomationTransport(input: Readonly<{
           if (!selector) {
             return { ok: false, errorCode: 'unsupported_action' };
           }
+          const expression = waitForLocatorExpression(selector, query.payload.condition);
           while (true) {
-            const present = evaluateValue(await evaluate(handle, waitForLocatorExpression(selector), query));
+            const value = evaluateValue(await evaluate(handle, expression, query));
             if (query.signal?.aborted || query.deadlineMs !== undefined && Date.now() >= query.deadlineMs) return browserCdpOperationFailure(query);
-            if (present === true) return { ok: true, data: { present: true } };
+            const match = value === true ? { present: true } : record(value);
+            if (match) return { ok: true, data: match };
             // Direct seam callers have no containing action; they can only request a single probe.
             if (query.deadlineMs === undefined) return { ok: false, errorCode: 'timed_out' };
             await delay(Math.min(100, Math.max(0, query.deadlineMs - Date.now())), undefined, { signal: query.signal });

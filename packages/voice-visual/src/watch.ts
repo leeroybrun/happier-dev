@@ -138,12 +138,21 @@ function createConditionWatchSource<K extends 'run' | 'browser'>(
     signal: AbortSignal,
     wait: (operation: AbortSignal) => Promise<VoiceWatchEvent<K>>,
     unavailableCode: string,
+    continueOnChange = false,
 ): WatchSource<K> {
     return {
         kind,
         signal,
+        continueOnChange,
         subscribe(receive, operation) {
-            void wait(operation).then(receive, cause => {
+            const observe = async () => {
+                while (!operation.aborted) {
+                    const event = await wait(operation);
+                    receive(event);
+                    if (!continueOnChange || event.status !== 'changed') return;
+                }
+            };
+            void observe().catch(cause => {
                 if (!operation.aborted) receive({ status: 'unavailable', code: unavailableCode, cause });
             });
             return undefined;
@@ -163,8 +172,10 @@ export function createRunWatchSource(
 export function createBrowserWatchSource(
     selection: VoiceVisualSelection,
     waitForCondition: (selection: VoiceVisualSelection, signal: AbortSignal) => Promise<BrowserConditionResult>,
+    continueOnChange = false,
 ): WatchSource<'browser'> {
-    return createConditionWatchSource('browser', selection.signal, operation => waitForCondition(selection, operation), 'browser_condition_unavailable');
+    return createConditionWatchSource('browser', selection.signal, operation => waitForCondition(selection, operation),
+        'browser_condition_unavailable', continueOnChange);
 }
 
 type WatchSurface = Readonly<{

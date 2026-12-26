@@ -22058,6 +22058,7 @@ const voicePresenceTranslations = { pl: {
             shareDetails: ({ processor }) => `Funkcja głosowa może wysłać tekst, strukturę i zrzuty ekranu tej karty do ${processor}. Wysłanie formularza wymaga Twojego potwierdzenia.`,
             selector: "Czego szukać (selektor CSS)", waitSeconds: "Czas oczekiwania w sekundach", watch: "Powiedz mi, gdy coś się pojawi",
             stopWatch: "Zakończ obserwację", watchUnavailable: "Nie udało się obserwować tej karty.", matched: "Pojawiło się na stronie.",
+            textChanged: ({ text }) => `Teraz jest tam napisane „${text}”.`,
         },
         browserWork: {
             working: "Pracuje w przeglądarce", paused: "Wstrzymano", pause: "Wstrzymaj", next: "Sprawdź przed wysłaniem",

@@ -22043,6 +22043,7 @@ const voicePresenceTranslations = { ca: {
             shareDetails: ({ processor }) => `Veu pot enviar el text, l’estructura i captures de pantalla d’aquesta pestanya a ${processor}. Enviar un formulari requereix la teva confirmació.`,
             selector: "Què cal buscar (selector CSS)", waitSeconds: "Temps d’espera en segons", watch: "Avisa’m quan aparegui alguna cosa",
             stopWatch: "Deixa de vigilar", watchUnavailable: "No s’ha pogut vigilar la pestanya.", matched: "Ha aparegut a la pàgina.",
+            textChanged: ({ text }) => `Ara hi diu «${text}».`,
         },
         browserWork: {
             working: "Treballant al navegador", paused: "En pausa", pause: "Posa en pausa", next: "Revisa abans d’enviar",

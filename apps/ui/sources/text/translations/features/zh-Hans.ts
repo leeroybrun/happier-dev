@@ -21906,6 +21906,7 @@ const voicePresenceTranslations = { 'zh-Hans': {
             shareDetails: ({ processor }) => `语音功能可以将此标签页的页面文字、结构和截图发送给 ${processor}。提交表单需要你确认。`,
             selector: "要查找的内容（CSS 选择器）", waitSeconds: "等待时间（秒）", watch: "有内容出现时告诉我",
             stopWatch: "停止监视", watchUnavailable: "无法监视此标签页。", matched: "已在页面上出现。",
+            textChanged: ({ text }) => `现在显示“${text}”。`,
         },
         browserWork: {
             working: "正在浏览器中操作", paused: "已暂停", pause: "暂停", next: "发送前核对",

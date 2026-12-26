@@ -22103,6 +22103,7 @@ const voicePresenceTranslations = { fr: {
             shareDetails: ({ processor }) => `Voice peut envoyer le texte, la structure et des captures d’écran de cet onglet à ${processor}. L’envoi d’un formulaire requiert ta confirmation.`,
             selector: "Ce qu’il faut chercher (sélecteur CSS)", waitSeconds: "Temps d’attente en secondes", watch: "Préviens-moi quand quelque chose apparaît",
             stopWatch: "Arrêter la surveillance", watchUnavailable: "Impossible de surveiller cet onglet.", matched: "C’est apparu sur la page.",
+            textChanged: ({ text }) => `Il est maintenant écrit « ${text} ».`,
         },
         browserWork: {
             working: "Travaille dans le navigateur", paused: "En pause", pause: "Mettre en pause", next: "Vérifier avant l’envoi",

@@ -228,7 +228,7 @@ export type VoiceVisualWatchUnavailable = Readonly<{ status: 'unavailable'; code
 type WatchMatch = {
     run: Readonly<{ status: 'finished'; runStatus: ExecutionRunTerminalStatus }>;
     region: Readonly<{ status: 'changed' }>;
-    browser: Readonly<{ status: 'matched' }>;
+    browser: Readonly<{ status: 'matched' }> | Readonly<{ status: 'changed'; text: string; continuing: boolean }>;
 };
 export type VoiceWatchEvent<K extends VoiceVisualWatchKind> = WatchMatch[K] | VoiceVisualWatchUnavailable | Readonly<{ status: 'observing' }>;
 export type VoiceVisualWatchSource<K extends VoiceVisualWatchKind> = Readonly<{
@@ -365,6 +365,7 @@ export type VoiceVisualFeatureModule = Readonly<{
     createBrowserWatchSource(
         selection: VoiceVisualSelection,
         waitForCondition: (selection: VoiceVisualSelection, signal: AbortSignal) => Promise<VoiceVisualBrowserCondition>,
+        continueOnChange?: boolean,
     ): VoiceVisualWatchSource<'browser'>;
     showDesktopGuidance(invoke: DesktopOverlayInvoke, source: VoiceVisualGuidanceSource, presentation: VoiceVisualOverlayPresentation):
         Promise<VoiceVisualGuidanceResult>;

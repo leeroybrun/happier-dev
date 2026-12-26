@@ -22015,6 +22015,7 @@ const voicePresenceTranslations = { pt: {
             shareDetails: ({ processor }) => `A Voz pode enviar o texto, a estrutura e capturas de tela desta aba para ${processor}. O envio de um formulário exige sua confirmação.`,
             selector: "O que procurar (seletor CSS)", waitSeconds: "Tempo de espera em segundos", watch: "Avise quando algo aparecer",
             stopWatch: "Parar de monitorar", watchUnavailable: "Não foi possível monitorar esta aba.", matched: "Apareceu na página.",
+            textChanged: ({ text }) => `Agora diz “${text}”.`,
         },
         browserWork: {
             working: "Trabalhando no navegador", paused: "Em pausa", pause: "Pausar", next: "Revisar antes de enviar",

@@ -21926,6 +21926,7 @@ const voicePresenceTranslations = { 'zh-Hant': {
             shareDetails: ({ processor }) => `語音功能可以將此分頁的頁面文字、結構和螢幕截圖傳給 ${processor}。提交表單前須經你確認。`,
             selector: "要尋找的內容（CSS 選擇器）", waitSeconds: "等待時間（秒）", watch: "有內容出現時告訴我",
             stopWatch: "停止監看", watchUnavailable: "無法監看此分頁。", matched: "已在頁面上出現。",
+            textChanged: ({ text }) => `現在顯示「${text}」。`,
         },
         browserWork: {
             working: "正在瀏覽器中操作", paused: "已暫停", pause: "暫停", next: "傳送前核對",

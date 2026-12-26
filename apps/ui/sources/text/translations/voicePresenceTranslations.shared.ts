@@ -62,6 +62,7 @@ export type VoicePresenceTranslation = Readonly<{
         chooseTab: string; changeShare: string; noTabs: string; shareUnavailable: string;
         shareDetails: (params: Readonly<{ processor: string }>) => string;
         selector: string; waitSeconds: string; watch: string; stopWatch: string; watchUnavailable: string; matched: string;
+        textChanged: (params: Readonly<{ text: string }>) => string;
     }>;
     /** What Voice does in a shared Browser tab, and the review before a form is sent. */
     browserWork: Readonly<Record<
@@ -127,6 +128,7 @@ export const voicePresenceTranslationsEnglish = { en: {
             shareDetails: ({ processor }) => `Voice can send page text, page structure and screenshots from this tab to ${processor}. Submitting a form requires your confirmation.`,
             selector: 'What to look for (CSS selector)', waitSeconds: 'Wait time in seconds', watch: 'Tell me when something appears',
             stopWatch: 'Stop watching', watchUnavailable: 'Could not watch this tab.', matched: 'It appeared on the page.',
+            textChanged: ({ text }) => `It says ${text} now.`,
         },
         browserWork: {
             working: "Working in the browser", paused: "Paused", pause: "Pause", next: "Review before sending",

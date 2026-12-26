@@ -4,6 +4,7 @@ import { INJECTED_AUTOMATION_DIALOG_RUNTIME } from './dialogs.js';
 import { isBrowserAutomationMutatingActionKind } from '@happier-dev/protocol/browser/automation/v1';
 import { normalizeBrowserActiveTargetRect, readBrowserActiveTargetLabel } from '@happier-dev/protocol/browser/events/activeTarget';
 import { normalizeBrowserAutomationLocator, parseLocator, readBrowserElementName, readBrowserElementRole, resolveBrowserLocatorElements } from '@happier-dev/protocol/browser/automation/locators';
+import { synthesizeBrowserWaitMatcher } from '@happier-dev/protocol/browser/automation/waitFor';
 
 const ELEMENT_DESCRIPTION_RUNTIME = `
   function selectorPathFor(node) {
@@ -691,6 +692,8 @@ export const INJECTED_ELEMENTS_RUNTIME = `
     }
   }
 
+  var matchAutomationWait = ${synthesizeBrowserWaitMatcher()};
+
   function handleAutomationWaitFor(command, startedAt) {
     var payload = command.payload || {};
     var pollMs = Math.max(25, Math.min(Number(payload.pollMs || 100), 1000));
@@ -700,14 +703,14 @@ export const INJECTED_ELEMENTS_RUNTIME = `
     var pending = { commandId: command.commandId, cancel: function () { finish(false, 'user_canceled'); } };
     automationTimers.push(pending);
 
-    function finish(ok, errorCode) {
+    function finish(ok, errorCode, data) {
       if (settled) return;
       settled = true;
       if (timerId) {
         clearTimeout(timerId);
       }
       automationTimers = automationTimers.filter(function (wait) { return wait !== pending; });
-      postAutomationResult(command, startedAt, ok, ok ? { matched: true } : {}, errorCode);
+      postAutomationResult(command, startedAt, ok, data || {}, errorCode);
     }
 
     function check() {
@@ -716,8 +719,9 @@ export const INJECTED_ELEMENTS_RUNTIME = `
         finish(false, 'timed_out');
         return;
       }
-      if (queryAutomationElements(payload).length > 0) {
-        finish(true);
+      var match = matchAutomationWait(firstAutomationElement(payload), payload.condition);
+      if (match) {
+        finish(true, undefined, match.present ? { matched: true } : match);
         return;
       }
       timerId = setTimeout(function () {

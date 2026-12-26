@@ -2140,13 +2140,14 @@ export function createBundledRealtimeProviderRuntime(
     else waitingRequests.push({ attemptId, text, context, admit });
     sendWaitingRequest();
   };
+  let playingHostStatement = false;
   function sendWaitingRequest(): void {
     if (waitingRequests.length === 0) return;
     const attemptId = runtime!.getOwnedAttemptId();
     waitingRequests = waitingRequests.filter(waiting => waiting.attemptId === attemptId && waiting.followUp?.result.isUntold() !== false);
     // A muted PCM microphone sends nothing, not even the silence that ends a sound.
     const inputClosed = attemptId !== null && resourceAttempts.get(attemptId)?.microphoneMode === 'host_pcm' && mic.isMuted();
-    if (spokenObservation) return;
+    if (spokenObservation || playingHostStatement) return;
     const speaking = projectAdapterSnapshot(host.machine.getSnapshot()).mode === 'speaking';
     const isReady = ({ followUp }: typeof waitingRequests[number]) => followUp && !followUp.result.isOvertaken()
       // Some providers need their last sound to end before a tool's reply begins.
@@ -2165,12 +2166,30 @@ export function createBundledRealtimeProviderRuntime(
       const { text, continuesPersonTurn } = readVoiceHostText(next.text);
       const exact = typeof next.text === 'function' ? next.text.exact : undefined;
       if (exact) {
-        if (!config.playHostText || exact.signal.aborted) continue;
+        if (exact.signal.aborted) continue;
+        const acknowledge = exact.heard;
+        if (!acknowledge) {
+          playingHostStatement = true;
+          const play = async () => {
+            try {
+              const output = await config.playHostText?.({ text, signal: exact.signal });
+              if (!output || output.status === 'unavailable') {
+                await speakDeviceText(text, undefined, { signal: exact.signal, isCurrent: next.admit });
+              }
+            } finally {
+              playingHostStatement = false;
+              sendWaitingRequest();
+            }
+          };
+          fireAndForget(play(), { tag: 'VoiceConversation.exactAnnouncement' });
+          return;
+        }
+        if (!config.playHostText) continue;
         let started = false;
         const onStarted = () => {
           if (started || exact.signal.aborted) return;
           started = true;
-          exact.heard();
+          acknowledge();
         };
         fireAndForget(config.playHostText({ text, signal: exact.signal, onStarted }).then(({ status }) => {
           if (status === 'completed') onStarted();

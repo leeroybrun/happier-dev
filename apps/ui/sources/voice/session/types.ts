@@ -56,8 +56,8 @@ export type VoiceAdapterSurfaceCapabilities = Readonly<{
  * what the person last asked for and may look at what they shared then, but it is never the person's own yes.
  */
 export type VoiceHostTextNow = (() => Readonly<{ text: string; continuesPersonTurn: boolean }>) & Readonly<{
-  /** A host question that must be spoken as written. Only completed playback admits an answer. */
-  exact?: Readonly<{ signal: AbortSignal; heard(): void }>;
+  /** Host words spoken as written. Questions supply a playback acknowledgment. */
+  exact?: Readonly<{ signal: AbortSignal; heard?(): void }>;
 }>;
 
 /** What to send for host words, read at the moment they go out. */

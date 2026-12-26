@@ -21966,6 +21966,7 @@ const voicePresenceTranslations = { ja: {
             shareDetails: ({ processor }) => `音声機能はこのタブのページのテキスト、構造、スクリーンショットを${processor}に送信できます。フォームを送信する際は確認が必要です。`,
             selector: "探すもの（CSSセレクター）", waitSeconds: "待ち時間（秒）", watch: "何か表示されたら知らせる",
             stopWatch: "監視を停止", watchUnavailable: "このタブを監視できませんでした。", matched: "ページに表示されました。",
+            textChanged: ({ text }) => `今は「${text}」と表示されています。`,
         },
         browserWork: {
             working: "ブラウザーで作業中", paused: "一時停止中", pause: "一時停止", next: "送信前に確認",

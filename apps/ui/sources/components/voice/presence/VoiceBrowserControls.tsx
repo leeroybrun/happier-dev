@@ -307,9 +307,10 @@ function BrowserConditionWatch({ feature, selection }: Readonly<{
     const timeoutMs = Number(seconds) * 1000;
     const locatorValue = locator.trim();
     const message = resolveVoiceBrowserWatchMessage(state);
+    const watching = state?.status === 'watching' || (state?.status === 'changed' && 'continuing' in state && state.continuing);
     return <View style={styles.column}>
-        {state?.status === 'watching' ? <RoundButton size="small" display="secondary"
-            title={t('voicePresence.browser.stopWatch')} onPress={() => feature.stopWatching(selection)} />
+        {watching ? <RoundButton size="small" display="secondary"
+            testID="voice-glance-browser-stop-watch" title={t('voicePresence.browser.stopWatch')} onPress={() => feature.stopWatching(selection)} />
             : editing ? <>
                 <FieldTextInput value={locator} onChangeText={setLocator} autoCapitalize="none" monospace
                     accessibilityLabel={t('voicePresence.browser.selector')} placeholder={t('voicePresence.browser.selector')} />
@@ -325,6 +326,6 @@ function BrowserConditionWatch({ feature, selection }: Readonly<{
                 title={t('voicePresence.browser.watch')} onPress={() => setEditing(true)} /></View>}
         {message ? <Text variant="meta">{message}</Text> : null}
         <PoliteAccessibilityStatus statusTestID="voice-browser-watch-announcement"
-            transitionKey={state?.status ?? 'idle'} announcement={watch.readSpoken() ? '' : message} />
+            transitionKey={message || state?.status || 'idle'} announcement={watch.readSpoken() ? '' : message} />
     </View>;
 }

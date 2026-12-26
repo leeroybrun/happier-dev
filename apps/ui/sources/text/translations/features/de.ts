@@ -21705,6 +21705,7 @@ const voicePresenceTranslations = { de: {
             shareDetails: ({ processor }) => `Voice kann Seitentext, Seitenstruktur und Screenshots dieses Tabs an ${processor} senden. Das Absenden eines Formulars erfordert deine Bestätigung.`,
             selector: "Wonach gesucht wird (CSS-Selektor)", waitSeconds: "Wartezeit in Sekunden", watch: "Sag mir, wenn etwas erscheint",
             stopWatch: "Beobachtung beenden", watchUnavailable: "Dieser Tab konnte nicht beobachtet werden.", matched: "Es ist auf der Seite erschienen.",
+            textChanged: ({ text }) => `Dort steht jetzt „${text}“.`,
         },
         browserWork: {
             working: "Arbeitet im Browser", paused: "Pausiert", pause: "Pausieren", next: "Vor dem Senden prüfen",

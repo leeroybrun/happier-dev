@@ -22030,6 +22030,7 @@ const voicePresenceTranslations = { it: {
             shareDetails: ({ processor }) => `Voce può inviare il testo, la struttura e le schermate di questa scheda a ${processor}. L’invio di un modulo richiede la tua conferma.`,
             selector: "Cosa cercare (selettore CSS)", waitSeconds: "Tempo di attesa in secondi", watch: "Avvisami quando appare qualcosa",
             stopWatch: "Interrompi monitoraggio", watchUnavailable: "Impossibile monitorare questa scheda.", matched: "È apparso nella pagina.",
+            textChanged: ({ text }) => `Ora c’è scritto «${text}».`,
         },
         browserWork: {
             working: "Al lavoro nel browser", paused: "In pausa", pause: "Metti in pausa", next: "Controlla prima di inviare",

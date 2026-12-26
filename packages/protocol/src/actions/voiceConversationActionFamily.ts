@@ -6,6 +6,7 @@ import { z } from '../zodRuntimePolicy.js';
 import type { PreNormalizedActionSpec } from './actionSpecs.js';
 import { SessionVoicePreferenceV1Schema } from '../sessions/instructions/sessionVoicePreferenceV1Schema.js';
 import { VoiceAttemptPresentationSchema } from '../voice/attemptPresentation.js';
+import { voiceBrowserLocatorSchema } from '../browser/automation/v1.js';
 export type VoiceConversationActionId = typeof VOICE_CONVERSATION_ACTION_IDS[number];
 export function isVoiceConversationActionId(value: string): value is VoiceConversationActionId {
   return (VOICE_CONVERSATION_ACTION_IDS as readonly string[]).includes(value);
@@ -67,6 +68,7 @@ const WatchInputSchema = lazyZodSchema(() => z.strictObject({ target: z.discrimi
   /** Without a Session, the Run belongs to the Session this call acts in. */
   z.strictObject({ kind: z.literal('run'), runId: IdSchema, sessionId: z.optional(IdSchema) }),
   z.strictObject({ kind: z.literal('marked_region'), mode: z.optional(z.enum(['once', 'continuous'])) }),
+  z.strictObject({ kind: z.literal('browser'), locator: voiceBrowserLocatorSchema(), mode: z.optional(z.enum(['once', 'continuous'])) }),
 ]) }));
 export const VoiceConversationActionInputSchemas = {
   'ui.voice_global.say.start': z.strictObject({ text: z.string().check(z.trim(), z.minLength(1)) }),
@@ -200,7 +202,7 @@ export const VoiceConversationActionOutputSchemas = {
 } as const;
 
 /** How Voice picks what to watch; every id is one a list gave it. */
-const VOICE_WATCH_DESCRIPTION = 'Tell the person aloud when something ends or changes during this call. Choose target.kind by what they asked about: "session" when a Session finishes its work (its sessionId from listSessions); "run" when one Run ends (its runId and sessionId from listExecutionRuns); "marked_region" when something in the shared Computer picture changes (no id). For "marked_region", choose target.mode "once" for "tell me when" (ends at the first change) or "continuous" for "keep telling me" (reports each change until stopped). It watches the part they marked, else the whole picture. No mark is needed, so never draw one for it. Never invent an id. If the answer is ok:false nothing is watched: say so and promise nothing. Once started, Voice speaks by itself, so do not wait or ask again.';
+const VOICE_WATCH_DESCRIPTION = 'Tell the person aloud when something ends or changes during this call. Use target.kind "session" when a Session finishes its work (sessionId from listSessions), "run" when one Run ends (runId and sessionId from listExecutionRuns), "browser" for changing text in the shared Browser tab, or "marked_region" for a change in the shared Computer picture. For "browser", read the tab with browser.automation.semanticSnapshot and use a stable locator for the element whose text changes, preferably its selector from that read. Do not locate it by the changing text. For "marked_region", use the marked part or the whole picture if no part was marked. Never draw a mark or invent an id. For either visual target, use "once" (the default) for "tell me when" or "continuous" for "keep telling me". If the answer is ok:false, tell the person. If started, confirm you are watching and let Voice report the changes automatically.';
 
 /** What a person reads in Settings, approvals and the form. Agents read `description`. */
 const VOICE_CONVERSATION_ACTION_SUMMARIES = {
@@ -220,7 +222,7 @@ const VOICE_CONVERSATION_ACTION_SUMMARIES = {
   'ui.voice_global.hold_begin': 'Start speaking in hold-to-talk. At rest this starts Voice for one held turn.',
   'ui.voice_global.hold_release': 'Finish speaking in hold-to-talk and send what you said.',
   'ui.voice_global.hold_cancel': 'Stop speaking in hold-to-talk without sending anything.',
-  'ui.voice_global.watch.start': 'Hear aloud when a Session or Run finishes, or when the part you marked in the shared Computer picture changes.',
+  'ui.voice_global.watch.start': 'Hear when a Session or Run finishes, when a marked Computer region changes, or when text changes in the shared Browser tab.',
   'ui.voice_global.brief.request': 'Hear a spoken summary of what needs you in your Inbox.',
   'ui.voice_global.brief.retry': 'Ask for the spoken summary again when it failed.',
   'ui.voice_global.brief.stop': 'Stop the spoken summary.',
@@ -328,7 +330,7 @@ function createVoiceConversationActionSpecs() {
     ] : id === 'ui.voice_global.continue_conversation' || id === 'ui.voice_global.conversations.open'
       ? [{ path: 'conversationSessionAddress', title: 'Exact Voice conversation', widget: 'json', required: true }]
     : id === 'ui.voice_global.conversations.list' ? []
-    : id === 'ui.voice_global.watch.start' ? [{ path: 'target', title: 'What to watch', description: 'A Session, a Run, or the shared picture: the part marked there, else all of it.', widget: 'json', required: true }]
+    : id === 'ui.voice_global.watch.start' ? [{ path: 'target', title: 'What to watch', description: 'A Session, a Run, a marked Computer region, or text in the shared Browser tab.', widget: 'json', required: true }]
     : id.startsWith('ui.voice_global.brief.') ? [{ path: 'expectedAttemptId', title: 'Voice conversation', widget: 'text' }]
     : id === 'ui.voice_global.position.set' ? [
       { path: 'x', title: 'Horizontal position', widget: 'number', required: true },

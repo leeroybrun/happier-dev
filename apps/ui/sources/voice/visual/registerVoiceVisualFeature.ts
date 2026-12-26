@@ -45,6 +45,7 @@ import type {
     MountedVoiceVisualTurn,
     MountedVoiceVisualTurnPorts,
     VoiceVisualSelection,
+    VoiceVisualBrowserCondition,
     VoiceVisualComputerFrame,
     VoiceVisualRunWatchResult,
     VoiceVisualWatchState,
@@ -106,6 +107,7 @@ type RegisteredVoiceVisualFeature = Omit<VoiceVisualFeatureModule,
         readSpoken(): boolean;
         start(selection: VoiceVisualSelection, input: VoiceBrowserAutomationOperandsV1, requestId: string,
             execute: VoiceVisualBrowserActionDispatch<ActionExecuteResult>): void;
+        startShared(locator: string, continuing: boolean): string | null;
     }>;
     runWatch: Readonly<{
         read(runKey?: string): VoiceRunWatchState | null;
@@ -492,10 +494,59 @@ export async function registerVoiceVisualFeature(
     let browserWatchSpoken = false;
     const browserWatch = registered.createVoiceWatch(state => {
         browserWatchState = state;
+        if (state.status === 'stopped') browserReports = {};
         const reports = browserReports;
-        browserWatchSpoken = report(resolveVoiceBrowserWatchMessage(state), () => browserReports === reports);
+        const selection = watchedBrowser;
+        const message = resolveVoiceBrowserWatchMessage(state);
+        const isWanted = () => browserReports === reports && selection?.signal.aborted === false;
+        browserWatchSpoken = state.kind === 'browser' && state.status === 'changed' && selection && message
+            ? voiceHooks.onWatchReport(Object.assign(() => ({ text: message, continuesPersonTurn: false }), {
+                exact: { signal: selection.signal },
+            }), isWanted)
+            : report(message, isWanted);
         for (const listener of browserWatchListeners) listener();
     }, error => fireAndForget(Promise.reject(error), { tag: 'VoiceBrowser.watch.cleanup' }));
+    function startBrowserWatch(selection: VoiceVisualSelection,
+        input: Readonly<{ payload: VoiceBrowserAutomationOperandsV1['payload']; timeoutMs?: number }>, requestId: string,
+        execute: VoiceVisualBrowserActionDispatch<ActionExecuteResult>, textWatch?: Readonly<{ continuing: boolean }>) {
+        if (attempt.signal.aborted) return;
+        browserReports = {};
+        watchedBrowser = selection;
+        const dispatch = bindMountedBrowserTools(selection, execute);
+        let baseline: { text: string; revision: number } | undefined;
+        let nextRequestId: string | undefined = requestId;
+        const wait = async (signal: AbortSignal): Promise<VoiceVisualBrowserCondition> => {
+            while (!signal.aborted) {
+                const operands = textWatch ? {
+                    ...input,
+                    payload: { ...input.payload, condition: { kind: 'text_changed', ...(baseline ? { since: baseline.revision } : {}) } },
+                } : input;
+                const result = await dispatch('browser.automation.waitFor', operands, nextRequestId ?? randomUUID(), signal);
+                nextRequestId = undefined;
+                if (!result.ok) {
+                    // The Machine's normal Action deadline bounds each wait, while the share bounds the watch.
+                    if (baseline && result.errorCode === 'timed_out'
+                        && BrowserAutomationActionResultV1Schema.safeParse(result.details).data?.status === 'timed_out') continue;
+                    return { status: 'unavailable', code: result.errorCode, cause: result };
+                }
+                const answer = BrowserAutomationActionResultV1Schema.safeParse(result.result);
+                if (!answer.success || answer.data.status !== 'succeeded') {
+                    return { status: 'unavailable', code: 'browser_condition_unavailable', cause: result };
+                }
+                if (!textWatch) return { status: 'matched' };
+                const { text, revision } = answer.data.resultSummary;
+                // An older host can answer the appearance wait without understanding the text condition.
+                if (typeof text !== 'string' || typeof revision !== 'number') {
+                    return { status: 'unavailable', code: 'browser_condition_unavailable', cause: result };
+                }
+                const changed = baseline !== undefined && baseline.text !== text;
+                baseline = { text, revision };
+                if (changed) return { status: 'changed', text, continuing: textWatch.continuing };
+            }
+            return { status: 'unavailable', code: 'browser_condition_unavailable' };
+        };
+        browserWatch.start(registered.createBrowserWatchSource(selection, (_held, signal) => wait(signal), textWatch?.continuing));
+    }
     const regionWatchListeners = new Set<() => void>();
     let watchedRegion: {
         binding: VoiceVisualComputerBinding;
@@ -794,17 +845,12 @@ export async function registerVoiceVisualFeature(
                 browserWatchListeners.add(listener);
                 return () => { browserWatchListeners.delete(listener); };
             },
-            start(selection, input, requestId, execute) {
-                if (attempt.signal.aborted) return;
-                browserReports = {};
-                watchedBrowser = selection;
-                browserWatch.start(registered.createBrowserWatchSource(selection, async (held, signal) => {
-                    const result = await bindMountedBrowserTools(held, execute)('browser.automation.waitFor', input, requestId, signal);
-                    if (!result.ok) return { status: 'unavailable', code: result.errorCode, cause: result };
-                    const wait = BrowserAutomationActionResultV1Schema.safeParse(result.result);
-                    if (wait.success && wait.data.status === 'succeeded') return { status: 'matched' };
-                    return { status: 'unavailable', code: 'browser_condition_unavailable', cause: result };
-                }));
+            start: startBrowserWatch,
+            startShared(locator, continuing) {
+                const selection = registered.readVoiceVisualSelection(attempt.attemptId);
+                if (!selection || selection.signal.aborted) return 'voice_watch_share_required';
+                startBrowserWatch(selection, { payload: { locator } }, randomUUID(), executeBrowserControl, { continuing });
+                return null;
             },
         },
         regionWatch: {

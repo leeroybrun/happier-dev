@@ -4354,7 +4354,7 @@ export const USE_CASES: UseCaseRecord[] = [
             },
             {
                 q: 'Can it keep an eye on something?',
-                a: 'Yes. Mark an area and say what you are waiting for, such as a deploy finishing. Voice tells you when that part changes, then stops watching. Ask it to keep telling you, and it goes on until you stop it.',
+                a: 'Yes. Mark an area and say what you are waiting for, such as a deploy finishing. You can also share a Browser tab and ask Voice to read out the new text when it changes. Happier reports once and stops watching by default. Ask it to keep telling you to hear each change.',
             },
         ],
     },
