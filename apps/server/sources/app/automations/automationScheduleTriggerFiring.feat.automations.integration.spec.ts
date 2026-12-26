@@ -281,6 +281,38 @@ describe("Automation schedule trigger firing (integration)", () => {
         await expect(readRuns()).resolves.toHaveLength(1);
     });
 
+    it.each(["online", "offline", "workflow off"] as const)(
+        "does not record a one-time occurrence that passed while disabled (%s)",
+        async (scenario) => {
+            vi.useFakeTimers({ toFake: ["Date"] });
+            try {
+                vi.setSystemTime(new Date(dueAt.getTime() - 60_000));
+                const trigger = await seedOnce(scenario !== "offline");
+                const io = { to: () => ({ emit: () => {} }) } as Parameters<typeof setAutomationEnabled>[0]["io"];
+                const setEnabled = async (enabled: boolean, expectedRevision: number) => {
+                    if (scenario === "workflow off") {
+                        await setAutomationEnabled({ accountId, automationId, enabled, io });
+                    } else {
+                        await updateAutomationTrigger({ accountId, automationId, triggerId: trigger.id,
+                            enabled, expectedRevision, trigger: { kind: "schedule", schedule: {
+                                kind: "once", scheduledAt: dueAt.getTime(),
+                            } } });
+                    }
+                };
+                await setEnabled(false, trigger.revision);
+                vi.setSystemTime(new Date(dueAt.getTime() + 1));
+                await runAutomationScheduleWorkerPass({ now: new Date() });
+                await expect(readRuns()).resolves.toEqual([]);
+
+                await setEnabled(true, trigger.revision + 1);
+                await runAutomationScheduleWorkerPass({ now: new Date() });
+                await expect(readRuns()).resolves.toEqual([]);
+            } finally {
+                vi.useRealTimers();
+            }
+        },
+    );
+
     it("withdraws Machine retention residency once the one-time schedule has fired", async () => {
         await seedOnce();
         const readAssignments = () => listDaemonAssignments({ accountId, machineId: MACHINE_ID,

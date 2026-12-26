@@ -11907,8 +11907,10 @@ In unreleased 0.3 source, the schedule union also accepts
 `{ kind: 'once', scheduledAt: <epoch milliseconds> }`. The existing schedule
 worker admits its occurrence through the same Run owner. Admission consumes
 its `remainingOccurrences` from 1 to 0 and clears `nextRunAt`; cursor recovery
-does not rearm it. The trigger remains readable with its history. A target
-offline at the due instant produces a terminal `missed` occurrence with
+does not rearm it. Disabling a trigger or its Automation clears the cursor.
+Cursor reconciliation only arms a one-time schedule without a cursor when its
+saved time is still in the future. The trigger remains readable with its history.
+A target offline at the due instant produces a terminal `missed` occurrence with
 `machine_offline`, rather than queued work that fires on reconnect. If later
 presence transitions have erased evidence for the due instant, admission also
 records `missed`, with `machine_presence_at_due_unavailable`; it never guesses

@@ -81,6 +81,7 @@ import { useSessionPullRequestChoices } from './SessionTriggerPullRequestPicker'
 import {
   formatScheduleTimeInput,
   readOnceDateTimeBound,
+  requiresFutureRetainedOnceTime,
   resolveOnceSchedule,
   type SpentOnceSchedulePresentation,
 } from './triggerSchedule';
@@ -173,6 +174,7 @@ export function WorkflowTriggerBlock(
     title: string;
     when: TriggerWhenValue | null;
     enabled: boolean;
+    scheduleSetOff?: boolean;
     /** The trigger draft has changes that Save has not applied. */
     unsaved?: boolean;
     /** The When is not complete yet, so Save does not include it. */
@@ -384,6 +386,7 @@ export function WorkflowTriggerBlock(
           testID={props.testID}
           when={when}
           onChange={props.onChangeWhen}
+          enabled={props.enabled && !props.scheduleSetOff}
           savedNextRunAt={props.savedNextRunAt}
           savedScheduleHold={props.savedScheduleHold}
           accountLifetime={props.accountLifetime}
@@ -781,6 +784,7 @@ function ScheduleTrackRows(
     testID: string;
     when: ScheduleWhen;
     onChange: (next: TriggerWhenValue) => void;
+    enabled: boolean;
     savedNextRunAt?: number | null;
     savedScheduleHold?: ScheduleHold;
     accountLifetime?: ServerAccountScopeLifetime | null;
@@ -878,7 +882,8 @@ function ScheduleTrackRows(
             trackKey={`${props.testID}-at`}
           >
             <LocalDateTimeEditor
-              nowMs={readOnceDateTimeBound(when.once)}
+              nowMs={readOnceDateTimeBound(when.once, Date.now(),
+                requiresFutureRetainedOnceTime(props.enabled, props.savedNextRunAt, props.spentOnce !== null))}
               value={when.once}
               onChange={commands.changeOnceDateTime}
               testIDPrefix={`${props.testID}-once`}

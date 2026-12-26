@@ -155,7 +155,7 @@ export function useWorkflowSentenceDraft(intent: WorkflowSentenceEditorIntent,
         if (!isCurrent() || lifetime === null) return { status: 'unavailable' };
         if (savingRef.current) return { status: 'refused', reason: 'save_pending' };
         const incomplete = triggers.incomplete;
-        if (Object.keys(incomplete.edits).length > 0 || incomplete.pending.some(row => row.deploymentEvent === undefined)) {
+        if (triggers.hasExpiredOnceTime() || Object.keys(incomplete.edits).length > 0 || incomplete.pending.some(row => row.deploymentEvent === undefined)) {
             setFailed(t('workflows.save.failedBody'));
             return { status: 'refused', reason: 'invalid_workflow' };
         }

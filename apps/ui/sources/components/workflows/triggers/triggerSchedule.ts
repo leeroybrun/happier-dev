@@ -19,6 +19,10 @@ export function isSpentOnceSchedule(trigger: OnceScheduleSource): boolean {
         && (trigger.nextRunAt ?? null) === null;
 }
 
+export function requiresFutureRetainedOnceTime(enabled: boolean, nextRunAt: number | null | undefined, spent: boolean): boolean {
+    return enabled && nextRunAt == null && !spent;
+}
+
 /** A one-time instant in the viewer's clock: the year only when it isn't this year, and no zone. */
 export function formatOnceScheduleInstant(scheduledAt: number): string {
     return formatWithCachedDateTimeFormatter(scheduledAt, getPreferredLanguage(), {
@@ -74,17 +78,24 @@ export function formatOnceScheduleStateLabel(state: ReturnType<typeof readOnceSc
 /**
  * The instant a one-time schedule's date and time must come after, for the At field's own message. While
  * "Or after" has text it decides the time, so the At beside it is moot and bound to nothing; a saved
- * occurrence may already be past, so only an edited date and time must choose a future instant.
+ * occurrence can be past when its editor allows it. Compare a retained instant at its exact
+ * precision even though the fields display only the local date and minute.
  */
-export function readOnceDateTimeBound(draft: OnceScheduleDraft, nowMs = Date.now()): number | undefined {
+export function readOnceDateTimeBound(draft: OnceScheduleDraft, nowMs = Date.now(), requireFutureRetained = false): number | undefined {
     if (draft.relative.trim().length > 0) return undefined;
-    return draft.scheduledAt === undefined ? nowMs : (parseHappierLocalDateTime(draft) ?? draft.scheduledAt) - 1;
+    if (draft.scheduledAt === undefined) return nowMs;
+    const displayedAt = parseHappierLocalDateTime(draft) ?? draft.scheduledAt;
+    return requireFutureRetained ? displayedAt + (nowMs - draft.scheduledAt) : displayedAt - 1;
 }
 
 /** Resolve relative text only at the trigger editor's confirmation boundary, never on a timer. */
-export function resolveOnceSchedule(draft: OnceScheduleDraft, nowMs = Date.now()): number | null {
+export function resolveOnceSchedule(draft: OnceScheduleDraft, nowMs = Date.now(), requireFutureRetained = false): number | null {
     const relative = draft.relative.trim();
-    if (relative.length === 0) return draft.scheduledAt ?? resolveHappierFutureLocalDateTime(draft, nowMs);
+    if (relative.length === 0) {
+        if (draft.scheduledAt !== undefined && !requireFutureRetained) return draft.scheduledAt;
+        const resolved = resolveHappierFutureLocalDateTime(draft, readOnceDateTimeBound(draft, nowMs, requireFutureRetained) ?? nowMs);
+        return resolved === null ? null : draft.scheduledAt ?? resolved;
+    }
     const match = /^(?:in\s+)?(\d+(?:\.\d+)?)\s*(min(?:ute)?s?|h(?:ours?)?|d(?:ays?)?)$/iu.exec(relative);
     if (!match) return null;
     const duration = Number(match[1]) * (match[2]!.toLowerCase().startsWith('m') ? 60_000

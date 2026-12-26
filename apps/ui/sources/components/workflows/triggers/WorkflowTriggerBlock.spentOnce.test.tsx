@@ -52,13 +52,14 @@ function block(
   when: ReturnType<typeof readScheduleWhen>,
   nextRunAt: number | null,
   history?: React.ReactNode,
+  enabled = true,
 ) {
   return (
     <WorkflowTriggerBlock
       testID="t"
       title="Once at Nov 24, 3:00 PM"
       when={when}
-      enabled
+      enabled={enabled}
       incomplete={false}
       startOptions={[]}
       onSelectStart={vi.fn()}
@@ -73,6 +74,34 @@ function block(
     />
   );
 }
+
+it.each([
+  { state: 'enabled and unarmed', enabled: true, remainingOccurrences: 1, nextRunAt: null, needsNewTime: true },
+  { state: 'off', enabled: false, remainingOccurrences: 1, nextRunAt: null, needsNewTime: false },
+  { state: 'armed', enabled: true, remainingOccurrences: 1, nextRunAt: scheduledAt, needsNewTime: false },
+  { state: 'finished', enabled: true, remainingOccurrences: 0, nextRunAt: null, needsNewTime: false },
+])('uses the At field validation for a retained past time ($state)', async ({
+  enabled, remainingOccurrences, nextRunAt, needsNewTime,
+}) => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(scheduledAt + 1);
+  try {
+    const screen = await renderScreen(block(
+      { ...once, remainingOccurrences, nextRunAt },
+      readScheduleWhen(once.schedule),
+      nextRunAt,
+      undefined,
+      enabled,
+    ));
+    try {
+      expect(screen.findByTestId('t-once-past-instant') !== null).toBe(needsNewTime);
+    } finally {
+      await screen.unmount();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 // R12 M12: a consumed one-time trigger stays enabled on the server. It reads as finished, offers no switch that
 // would read as armed, and its At field is the way to schedule it again.

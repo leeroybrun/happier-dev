@@ -26,6 +26,8 @@ import {
 import { isExactTurnWorkflowTrigger } from './exactTurnWorkflowTrigger';
 import { readCurrentExactTurnWorkflowTrigger } from './readCurrentExactTurnWorkflowTrigger';
 import { formatTriggerSetSentence, formatTriggerSummary } from './formatTriggerSummary';
+import { readScheduleWhen } from './sessionTriggerForm';
+import { isSpentOnceSchedule, requiresFutureRetainedOnceTime, resolveOnceSchedule } from './triggerSchedule';
 import { EMPTY_WORKFLOW_TRIGGER_INCOMPLETE, type WorkflowTriggerIncomplete } from './workflowTriggerStarts';
 import {
     EMPTY_WORKFLOW_TRIGGER_DRAFT,
@@ -99,6 +101,8 @@ export type WorkflowTriggerEditing = Readonly<{
     incomplete: WorkflowTriggerIncomplete;
     /** All authored When rows are configured; Save must not discard unfinished intent. */
     complete: boolean;
+    /** Save checks the current clock so a time can pass while the draft is open. */
+    hasExpiredOnceTime: () => boolean;
     updateIncomplete: (update: (current: WorkflowTriggerIncomplete) => WorkflowTriggerIncomplete) => void;
     status: 'loading' | 'ready' | 'failed';
     retry: () => void;
@@ -235,6 +239,17 @@ export function useWorkflowTriggerEditing(params: Readonly<{
         return captureWorkflowTriggerSnapshot(latest.set, draftOverride ?? latest.draft, identify, rowIdentities.knownDefinitions);
     }, [identity, identify, rowIdentities]);
     const readDraft = React.useCallback(() => stateRef.current.draft, []);
+    const hasExpiredOnceTime = React.useCallback(() => {
+        const { set, draft } = stateRef.current;
+        if (set?.enabled === false) return false;
+        const now = Date.now();
+        return projectWorkflowTriggerRows(set, draft).some(({ enabled, trigger }) => {
+            if (trigger.kind !== 'schedule' || trigger.schedule.kind !== 'once'
+                || !requiresFutureRetainedOnceTime(enabled, 'nextRunAt' in trigger ? trigger.nextRunAt : null, isSpentOnceSchedule(trigger))) return false;
+            const { once } = readScheduleWhen(trigger.schedule);
+            return once !== undefined && resolveOnceSchedule(once, now, true) === null;
+        });
+    }, []);
     const isEdited = React.useCallback((current: WorkflowTriggerIncomplete = incomplete) =>
         !sameStrictJsonValue(stateRef.current.draft, starting.draft, { omitUndefinedObjectMembers: true })
         || !sameStrictJsonValue(current, starting.incomplete, { omitUndefinedObjectMembers: true }), [incomplete, starting]);
@@ -419,5 +434,5 @@ export function useWorkflowTriggerEditing(params: Readonly<{
     const complete = incomplete.pending.length === 0 && Object.keys(incomplete.edits).length === 0;
     return { set, acceptedRevision: accepted ? accepted.set?.revision ?? null : undefined, lifetimeSession, draft, scheduleModes, readDraft, triggerEvents: eventProjection?.triggerEvents, valuesNeedSetup, intendedTriggers: eventProjection?.intendedTriggers, setDraft, startWith, starting, isEdited, captureSnapshot, restoreSnapshot, followWhere, status, retry,
         dirty: !complete || isWorkflowTriggerDraftDirty(draft), incomplete, complete,
-        updateIncomplete, summary, hasTriggerRow, save };
+        updateIncomplete, summary, hasTriggerRow, hasExpiredOnceTime, save };
 }

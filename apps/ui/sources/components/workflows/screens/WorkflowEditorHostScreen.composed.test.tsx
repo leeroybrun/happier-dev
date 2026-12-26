@@ -8108,6 +8108,43 @@ describe('WorkflowEditorHostScreen trigger save persistence (FIN-1209)', () => {
         expect(screen.findAll(node => typeof node.type === 'string'
             && node.props.accessibilityLabel === 'workflows.triggers.popover.expression')).not.toHaveLength(0);
     });
+    it('saves a retained past one-time schedule off and asks for a future time before enabling it', async () => {
+        const boundary = await serveMountedDraftActionHome();
+        const project = { machineId: 'machine-a', directory: '/owned/fixture-fa29' };
+        setEditorMachines([createMachineFixture({ id: project.machineId, activeAt: Date.now() })]);
+        const screen = await renderScreen(<WorkflowEditorHostScreen source={{ kind: 'saved', definitionId: SAVED_TRIGGER_WORKFLOW_ID }} />);
+        await vi.waitFor(() => expect(readBodyProps()?.saveStatus?.kind).toBe('saved'));
+        const section = () => {
+            const node = readBodyProps()!.triggersSection;
+            if (!React.isValidElement<React.ComponentProps<typeof WorkflowTriggerSection>>(node)) {
+                throw new Error('Expected WorkflowTriggerSection');
+            }
+            return node.props;
+        };
+        const scheduledAt = Date.now() - 60_000;
+        await act(async () => readBodyProps()!.onChangeProjectTarget!(project));
+        await act(async () => section().onChangeDraft(editWorkflowTriggerDraft(section().draft, {
+            kind: 'add', clientId: 'once-off',
+            trigger: { kind: 'schedule', enabled: false, schedule: { kind: 'once', scheduledAt } },
+        })));
+        await saveDirectlyFromUi();
+        expect(boundary.automationCreates).toHaveLength(1);
+        await vi.waitFor(() => expect(section().set?.triggers).toMatchObject([{ enabled: false }]));
+        const triggerId = section().set!.triggers[0]!.id;
+        const edit = (value: Parameters<typeof editWorkflowTriggerDraft>[1]) => act(async () =>
+            section().onChangeDraft(editWorkflowTriggerDraft(section().draft, value)));
+        await edit({ kind: 'update', triggerId, enabled: true });
+        await act(async () => {
+            const result = await readBodyProps()!.mountedDraftActions!.execute('workflow.authoring.draft.save', {});
+            expect(result).toMatchObject({ status: 'refused', reason: 'workflow_trigger_setup_required' });
+        });
+        expect([...boundary.automations.values()][0]?.triggers).toMatchObject([{ enabled: false }]);
+        await edit({ kind: 'update', triggerId, trigger: { kind: 'schedule', schedule: { kind: 'once', scheduledAt: Date.now() + 60_000 } } });
+        await saveDirectlyFromUi();
+        await vi.waitFor(() => expect(section().set?.triggers).toMatchObject([{ enabled: true }]));
+        await screen.unmount();
+    });
+
     it('persists a disabled daily schedule trigger on Save even when personal placement memory fails, and reads back both rename and trigger', async () => {
         const boundary = await serveMountedDraftActionHome();
         const project = { machineId: 'machine-a', directory: '/owned/fixture-fa29' };

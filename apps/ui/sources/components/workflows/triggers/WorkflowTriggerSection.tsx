@@ -544,6 +544,7 @@ export function WorkflowTriggerSection(props: WorkflowTriggerSectionProps): Reac
                     title={edited !== undefined ? startTitle(edited) : formatTriggerSummary(row.trigger)}
                     when={when}
                     enabled={row.enabled}
+                    scheduleSetOff={props.set?.enabled === false}
                     unsaved={row.trigger.kind === 'pluginEvent' && isFolderFileArrivedEventRefV1(row.trigger.eventRef)
                         && (row.kind === 'new' || row.changed)}
                     incomplete={edited !== undefined}

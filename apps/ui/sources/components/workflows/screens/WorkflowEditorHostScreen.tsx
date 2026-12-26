@@ -1586,7 +1586,8 @@ function WorkflowEditorHostScreenReady(props: Readonly<{
         let draft = upgrading && !openedDraft.name.trim() ? { ...openedDraft, name: t('workflows.page.untitled') } : openedDraft;
         const { pending, edits } = snapshot.incompleteTriggers;
         const observationRows = pending.filter(row => row.nativeEvent !== undefined || row.deploymentEvent !== undefined);
-        if (!triggers.complete && (copying || Object.keys(edits).length > 0 || observationRows.length !== pending.length)) {
+        if (triggers.hasExpiredOnceTime()
+            || !triggers.complete && (copying || Object.keys(edits).length > 0 || observationRows.length !== pending.length)) {
             return { status: 'refused', reason: 'workflow_trigger_setup_required' };
         }
         const definitionChanged = upgrading || canEditDefinition && (copying || saved === null

@@ -193,7 +193,8 @@ export async function ensureAutomationScheduleCursorsTx(params: Readonly<{
             nextRunAt: trigger.nextRunAt,
             scheduledAt: trigger.scheduledAt,
         });
-        if (!dueAt) continue;
+        // A one-time instant that passed without an armed cursor is unavailable for new admission.
+        if (!dueAt || (trigger.scheduleKind === "once" && dueAt <= params.now)) continue;
         const dueKey = dueAt.getTime();
         const group = triggersByDueAt.get(dueKey);
         if (group) group.triggers.push({ id: trigger.id, revision: trigger.revision });
