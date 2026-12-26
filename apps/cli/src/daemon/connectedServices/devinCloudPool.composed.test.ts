@@ -74,9 +74,20 @@ it('keeps a cloud Session on its chosen pool from the start, past a refused acco
         const key = String(input.headers?.authorization).replace(/^Bearer /u, '');
         const reply = (status: number, body: unknown) => ({ status, headers: {}, finalUrl: input.url, body: new TextEncoder().encode(JSON.stringify(body)) });
         if (key === refusedKey) return reply(401, {});
-        if (input.method === 'POST') accepted.push({ key, text: JSON.stringify(input.body instanceof Uint8Array ? new TextDecoder().decode(input.body) : input.body) });
-        if (input.url.includes('/messages') && input.method === 'GET') return reply(200, { has_next_page: false, end_cursor: null, items: [
-            { event_id: `reply-${accepted.length}`, source: 'devin', message: `Reply ${accepted.length}`, created_at: Math.floor(Date.now() / 1000) + 1 }] });
+        if (input.method === 'POST') {
+            if (!(input.body instanceof Uint8Array)) throw new Error('Expected encoded JSON request body');
+            const body = JSON.parse(new TextDecoder().decode(input.body));
+            const text = body.prompt ?? body.message;
+            if (typeof text !== 'string') throw new Error('Expected a submitted prompt');
+            accepted.push({ key, text });
+        }
+        if (input.url.includes('/messages') && input.method === 'GET') {
+            const createdAt = Math.floor(Date.now() / 1000);
+            return reply(200, { has_next_page: false, end_cursor: null, items: accepted.flatMap(({ text }, index) => [
+                { event_id: `prompt-${index + 1}`, source: 'user', origin: 'api', message: text, created_at: createdAt },
+                { event_id: `reply-${index + 1}`, source: 'devin', message: `Reply ${index + 1}`, created_at: createdAt },
+            ]) });
+        }
         return reply(200, { session_id: 'devin-session', org_id: 'org', url: 'https://app.devin.ai/sessions/devin-session', status: 'running',
             status_detail: 'waiting_for_user', acus_consumed: 0, pull_requests: [] });
     };
@@ -153,6 +164,6 @@ it('keeps a cloud Session on its chosen pool from the start, past a refused acco
             expect(reopened.refreshRuntimeAuth).not.toHaveBeenCalled();
         } finally { await reopened.stop(); }
         expect(accepted.map(({ key }) => key)).toEqual(['first-key', 'second-key', 'second-key']);
-        expect(accepted.map(({ text }) => ['message one', 'message lost', 'message two', 'message three'].find(id => text.includes(id)))).toEqual(['message one', 'message two', 'message three']);
+        expect(accepted.map(({ text }) => text)).toEqual(['message one', 'message two', 'message three']);
     } finally { homeHttp.mockRestore(); }
 });
