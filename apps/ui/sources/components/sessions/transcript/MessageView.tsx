@@ -2160,10 +2160,7 @@ function ToolCallBlock(props: {
         <TranscriptTurnChangesCard
           sessionId={props.sessionId}
           serverId={props.toolChromeCommon.serverId ?? null}
-          turnId={turnChanges.turnId}
-          files={turnChanges.files}
-          firstHunkAnchors={turnChanges.firstHunkAnchors}
-          repositoryRelative={turnChanges.repositoryRelative}
+          {...turnChanges}
           messageId={toolRouteMessageId}
           fileOpenEnabled={props.interaction.canOpenFiles === true}
         />

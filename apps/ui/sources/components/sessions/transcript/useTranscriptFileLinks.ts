@@ -11,6 +11,8 @@ import { splitInputIntoDirectoryAndLeaf } from '@/utils/path/browseSegments';
 import { resolveMachineAbsolutePath } from '@/sync/domains/fileSystem/resolveMachineAbsolutePath';
 import { resolveWorkspaceTargetForSession } from '@/sync/domains/session/resolveWorkspaceTargetForSession';
 import { resolveWorkspaceFilePath, resolveWorkspaceFileReference } from '@/utils/workspaceFileReferences/resolveWorkspaceFileReference';
+import { buildSessionDetailsHref } from '@/components/sessions/panes/url/sessionPaneUrlState';
+import { resolveSessionPaneScreenRoutePath } from '@/components/workspaceCockpit/session/sessionCockpitState';
 import { useOptionalSessionTranscriptSource } from './source/SessionTranscriptSourceContext';
 import type { StructuredMessageRendererParams } from './structured/structuredMessageRegistry';
 
@@ -84,4 +86,33 @@ export function useTranscriptFileLinks(params: Readonly<{
         openPath(target.filePath, { anchor: target.anchor, anchorSource: target.source, view: target.source === 'diff' ? 'changes' : 'view' });
     }, [openPath]);
     return { canOpen: enabled, onMarkdownLinkPress, openPath, onJumpToAnchor: enabled ? jumpToAnchor : undefined };
+}
+
+export function useOpenTranscriptTurnFiles(params: Readonly<{
+    sessionId: string;
+    serverId?: string | null;
+    turnId: string;
+    destination?: 'workspace' | 'turn';
+    files: readonly Readonly<{ fullPath: string }>[];
+    openPath: (path: string) => boolean;
+    canOpenFiles: boolean;
+}>) {
+    const source = useOptionalSessionTranscriptSource();
+    const navigate = source?.navigate;
+    const { sessionId, serverId, turnId, destination, files, openPath, canOpenFiles } = params;
+    return React.useMemo(() => {
+        if (!navigate || !canOpenFiles) return null;
+        if (destination === 'workspace') {
+            const href = resolveSessionPaneScreenRoutePath(sessionId, 'browse', { serverId });
+            return () => {
+                if (files.length === 1 && openPath(files[0]!.fullPath)) return;
+                navigate(href);
+            };
+        }
+        const href = buildSessionDetailsHref({
+            sessionId, serverId: serverId ?? null,
+            details: { kind: 'scmReview', comparison: { kind: 'turnCheckpoint', turnId }, view: 'files' },
+        });
+        return () => navigate(href);
+    }, [canOpenFiles, destination, files, navigate, openPath, serverId, sessionId, turnId]);
 }

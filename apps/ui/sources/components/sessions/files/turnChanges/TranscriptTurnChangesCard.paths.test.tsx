@@ -22,6 +22,45 @@ let fixture: Awaited<ReturnType<typeof createSessionFilesViewFixture>> | undefin
 afterEach(async () => { standardCleanup(); await fixture?.dispose(); });
 
 describe('transcript captured file navigation', () => {
+    it('opens the working file from an OpenCode Write turn outside Git', async () => {
+        const turn = readTurnChangesFromDiffTool({ name: 'Diff', input: {
+            _happier: {
+                ...createTurnDiffToolMetadataFixture('codex', {
+                    sessionId: 'session-1', turnId: 'turn-write', source: 'provider_tool', confidence: 'best_effort',
+                    turnStatus: 'completed', seqRange: { startSeqInclusive: 6, endSeqInclusive: 38 },
+                    repositoryCheckpoint: { version: 1, scopeId: 'scope', baseRefSource: 'unavailable',
+                        contentConfidence: 'unavailable', attributionScope: 'unknown', receipts: [], unavailableReason: 'not_repo' },
+                }),
+                agent: { pluginId: 'happier.agent.opencode', localId: 'opencode' }, provider: 'opencode',
+                workspaceMutationSignal: 'turn-change-set',
+            },
+            files: [{ file_path: 'turn-note.txt', change_kind: 'modified', source: 'provider_tool', confidence: 'best_effort',
+                provider: 'opencode', provider_message_id: 'call-write', description: 'Write',
+                unified_diff: 'diff --git a/turn-note.txt b/turn-note.txt\n--- a/turn-note.txt\n+++ b/turn-note.txt\n@@ -0,0 +0,0 @@\n# Write' }],
+        } });
+        if (!turn) throw new Error('Expected the recorded Write turn to decode');
+        fixture = await createSessionFilesViewFixture({ rootPath: '/plain', serverIdentityId: 'srv_transcript_nested' });
+        fixture.setSnapshot(fileViewSnapshot({ rootPath: '/plain', isRepo: false }));
+        fixture.storage.setState({ isDataReady: true });
+        const navigate = vi.fn();
+        const source = createTestSessionTranscriptSource({ sessionId: fixture.session.id, serverId: fixture.scope.serverId,
+            workspacePath: '/plain', navigate });
+        const catalog = resolveCompactAppDestinations({ pages: [], builtins: { externalSessions: false, inbox: true, workflows: false, friends: false } });
+        let navigation: WorkspaceNavigationContextValue | undefined;
+        const screen = await fixture.render(<WorkspaceProvider enabled catalog={catalog}>{owner => {
+            navigation = owner;
+            return wrapWithSessionTranscriptSource(<TranscriptTurnChangesCard sessionId={fixture!.session.id}
+                serverId={fixture!.scope.serverId} {...turn} fileOpenEnabled />, source);
+        }}</WorkspaceProvider>);
+        await screen.pressByTestIdAsync('turn-changes-card:turn-write-open-files');
+        expect(navigate).not.toHaveBeenCalled();
+        await vi.waitFor(() => {
+            const hrefs = Object.values(navigation!.state.tabs).map(tab => hrefForDestinationRef(catalog, tab.target));
+            const queries = hrefs.filter(href => href != null).map(href => new URL(href, 'https://happier.test').searchParams);
+            expect(queries.some(query => query.get('path') === 'turn-note.txt' && query.get('fileView') === 'view')).toBe(true);
+        });
+    });
+
     it.each([
         { basis: 'checkpoint', publishAfterMount: false },
         { basis: 'checkpoint', publishAfterMount: true },

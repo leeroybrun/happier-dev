@@ -3,7 +3,7 @@ import * as React from 'react';
 import { buildSessionDetailsHref } from '@/components/sessions/panes/url/sessionPaneUrlState';
 import { useSessionTranscriptSource } from '@/components/sessions/transcript/source/SessionTranscriptSourceContext';
 import type { ScmFileStatus } from '@/scm/scmStatusFiles';
-import { useTranscriptFileLinks } from '@/components/sessions/transcript/useTranscriptFileLinks';
+import { useOpenTranscriptTurnFiles, useTranscriptFileLinks } from '@/components/sessions/transcript/useTranscriptFileLinks';
 import type { ReviewCommentAnchor } from '@/sync/domains/input/reviewComments/reviewCommentTypes';
 import { storage } from '@/sync/domains/state/storage';
 import { useMachineField, useServerScopedMachineLabel } from '@/sync/store/hooks';
@@ -17,12 +17,14 @@ import { t } from '@/text';
 import { TurnChangesCard } from './TurnChangesCard';
 import { openProjectFilesReturn } from './projectFilesReturn/ProjectFilesReturnModal';
 import { useSessionProjectFilesReturnSource } from './projectFilesReturn/useSessionProjectFilesReturnSource';
+import type { TurnChangesFromDiffTool } from './readTurnChangesFromDiffTool';
 
 export type TranscriptTurnChangesCardProps = Readonly<{
     sessionId: string;
     serverId?: string | null;
     turnId: string;
     files: readonly ScmFileStatus[];
+    filesDestination?: TurnChangesFromDiffTool['filesDestination'];
     /** Set only by canonical checkpoint projection; legacy provider paths retain the Session base. */
     repositoryRelative?: boolean;
     firstHunkAnchors?: Readonly<Record<string, ReviewCommentAnchor>>;
@@ -32,8 +34,7 @@ export type TranscriptTurnChangesCardProps = Readonly<{
 }>;
 
 /**
- * The turn-end card in the transcript (WT9-R): the turn's own Diff evidence, opening Files on exactly
- * this turn's comparison. Both entrances keep the turn identity even after the working copy changes.
+ * The turn-end card in the transcript (WT9-R): the turn's own Diff evidence and its Files links.
  */
 export const TranscriptTurnChangesCard = React.memo(function TranscriptTurnChangesCard(props: TranscriptTurnChangesCardProps) {
     const source = useSessionTranscriptSource();
@@ -46,15 +47,10 @@ export const TranscriptTurnChangesCard = React.memo(function TranscriptTurnChang
         sessionId: props.sessionId, serverId: props.serverId,
         workspacePath: rootPath, canOpenFiles: canOpen, routeMessageId: props.messageId,
     });
-    const openInFiles = React.useMemo(() => {
-        if (!navigate || !canOpen) return null;
-        const href = buildSessionDetailsHref({
-            sessionId: props.sessionId,
-            serverId: props.serverId ?? null,
-            details: { kind: 'scmReview', comparison: { kind: 'turnCheckpoint', turnId: props.turnId }, view: 'files' },
-        });
-        return () => navigate(href);
-    }, [canOpen, navigate, props.serverId, props.sessionId, props.turnId]);
+    const openInFiles = useOpenTranscriptTurnFiles({
+        sessionId: props.sessionId, serverId: props.serverId, turnId: props.turnId,
+        destination: props.filesDestination, files: props.files, openPath, canOpenFiles: canOpen,
+    });
     const workspace = React.useMemo(() => ({ serverId: props.serverId ?? null, rootPath }), [props.serverId, rootPath]);
     const frontSession = React.useMemo(() => (canOpen ? { sessionId: props.sessionId, serverId: props.serverId ?? null, rootPath: props.repositoryRelative ? repositoryRoot ?? openedRepositoryRoot : undefined } : null),
         [canOpen, props.sessionId, props.serverId, props.repositoryRelative, repositoryRoot, openedRepositoryRoot]);
