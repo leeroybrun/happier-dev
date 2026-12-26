@@ -9,6 +9,10 @@ import test from 'node:test';
 
 const uiRoot = fileURLToPath(new URL('../..', import.meta.url));
 const require = createRequire(path.join(uiRoot, 'package.json'));
+const expo = createRequire(require.resolve('expo/package.json'));
+const cli = createRequire(expo.resolve('@expo/cli/package.json'));
+const {getConfig} = cli('@expo/config');
+const {loadMetroConfigAsync} = cli('./build/src/start/server/metro/instantiateMetro.js');
 
 test('generated selected-icon registries resolve only their published leaves in Metro', async () => {
     const fixture = mkdtempSync(path.join(tmpdir(), 'happier-icon-graph-'));
@@ -23,10 +27,13 @@ test('generated selected-icon registries resolve only their published leaves in 
             execFileSync(process.execPath, [path.join(uiRoot, 'scripts/icons', generator), path.join(fixture, mapping), path.join(fixture, output)]);
         }
         writeFileSync(path.join(fixture, 'index.ts'), "export {HUGE_ICON_REGISTRY} from './iconRegistryHuge.generated'; export {ICON_REGISTRY} from './iconRegistry.generated';");
-        const config = require(path.join(uiRoot, 'metro.config.js'));
+        const {config} = await loadMetroConfigAsync(uiRoot, {maxWorkers: 2}, {
+            exp: getConfig(uiRoot).exp,
+            isExporting: false,
+            getMetroBundler: () => server.getBundler().getBundler(),
+        });
         config.watchFolders = [...config.watchFolders, fixture];
         config.resolver.nodeModulesPaths = [path.join(uiRoot, 'node_modules'), path.resolve(uiRoot, '../../node_modules')];
-        config.maxWorkers = 2;
         config.cacheStores = [new (require('metro-cache').FileStore)({root: path.join(fixture, 'transforms')})];
         config.fileMapCacheDirectory = path.join(fixture, 'filemap');
         mkdirSync(config.fileMapCacheDirectory, {recursive: true});
