@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 
 import type { Message } from "@happier-dev/session-core/messages";
+import { installClampedWebScrollGeometry } from '@/dev/testkit/legend/webScrollGeometry';
 
 import {
     estimateTranscriptRowHeightFromCache,
@@ -16,8 +17,9 @@ import {
     buildTranscriptItemHeightSignatureKey,
     type TranscriptItemHeightValiditySignature,
 } from './transcriptItemHeightCache';
+import { resolveFontScaleKey, resolveTranscriptRowWidthBucket } from './rowRenderKeys';
 import { createTestTranscriptMeasurementReconciler } from './transcriptMeasurementReconciler';
-import type { TranscriptRowShellItem } from './transcriptRowShellSignature';
+import { buildTranscriptRowShellSignature, type TranscriptRowShellItem } from './transcriptRowShellSignature';
 
 vi.mock('react-native', async () => vi.importActual('react-native-web'));
 
@@ -62,6 +64,7 @@ const FORMER_CEILING_PX = 20_000;
 const CAPTURED_GIANT_ROW_PX = 21_849;
 
 let viewportPx = 600;
+let viewportWidthPx = 800;
 
 type ProbeRow = Readonly<{
     id: string;
@@ -87,6 +90,7 @@ type ResizeObserverRecord = Readonly<{
 }>;
 
 const resizeObservers = new Set<ResizeObserverRecord>();
+const scrollMethodDescriptors = Object.getOwnPropertyDescriptors(HTMLElement.prototype);
 
 function rect(width: number, height: number): DOMRectReadOnly {
     return {
@@ -104,13 +108,13 @@ function rect(width: number, height: number): DOMRectReadOnly {
 
 function measuredRect(element: Element): DOMRectReadOnly {
     const htmlElement = element as HTMLElement;
-    if (htmlElement.id === 'giant-row-host') return rect(800, viewportPx);
+    if (htmlElement.id === 'giant-row-host') return rect(viewportWidthPx, viewportPx);
     if (htmlElement.style.overflowY === 'auto' || htmlElement.style.overflow === 'auto') {
-        return rect(800, viewportPx);
+        return rect(viewportWidthPx, viewportPx);
     }
     const row = htmlElement.querySelector<HTMLElement>('[data-testid^="giant-row-"]');
-    if (row) return rect(800, Number(row.dataset.height ?? 72));
-    return rect(800, Number.parseFloat(htmlElement.style.height || '0') || 80);
+    if (row) return rect(viewportWidthPx, Number(row.dataset.height ?? 72));
+    return rect(viewportWidthPx, Number.parseFloat(htmlElement.style.height || '0') || 80);
 }
 
 function flushResizeObservers(): void {
@@ -198,6 +202,7 @@ describe('the installed Legend positions a transcript row from this owner\'s siz
         vi.useFakeTimers();
         resizeObservers.clear();
         viewportPx = 600;
+        viewportWidthPx = 800;
         reconciler = createTestTranscriptMeasurementReconciler();
         messagesById = new Map<string, Message>();
         vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -247,34 +252,15 @@ describe('the installed Legend positions a transcript row from this owner\'s siz
                 return measuredRect(this).width;
             },
         });
-        Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
-            configurable: true,
-            get() {
-                return (this as HTMLElement & { __scrollTop?: number }).__scrollTop ?? 0;
-            },
-            set(value: number) {
-                (this as HTMLElement & { __scrollTop?: number }).__scrollTop = Math.max(0, value);
-            },
+        vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+            let height = this.clientHeight;
+            for (const descendant of this.querySelectorAll<HTMLElement>('[style]')) {
+                height = Math.max(height, Number.parseFloat(descendant.style.height) || 0);
+            }
+            return height;
         });
-        // jsdom implements neither; Legend's web build calls `scrollBy` for the MVCP adjust it
-        // schedules whenever a row's size CHANGES, which is exactly what the size-version tests
-        // below provoke. Same shim as the renderer harnesses in `viewport/shell/renderer`.
-        Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
-            configurable: true,
-            value(options: ScrollToOptions | number, y?: number) {
-                const top = typeof options === 'number' ? (y ?? 0) : (options.top ?? 0);
-                (this as HTMLElement & { __scrollTop?: number }).__scrollTop = Math.max(0, top);
-            },
-        });
-        Object.defineProperty(HTMLElement.prototype, 'scrollBy', {
-            configurable: true,
-            value(options: ScrollToOptions | number, y?: number) {
-                const delta = typeof options === 'number' ? (y ?? 0) : (options.top ?? 0);
-                (this as HTMLElement & { scrollTo: (o: ScrollToOptions) => void }).scrollTo({
-                    top: (this as HTMLElement).scrollTop + delta,
-                });
-            },
-        });
+        Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, writable: true, value() {} });
+        installClampedWebScrollGeometry();
     });
 
     afterEach(() => {
@@ -282,6 +268,11 @@ describe('the installed Legend positions a transcript row from this owner\'s siz
         container.remove();
         vi.useRealTimers();
         vi.restoreAllMocks();
+        for (const method of ['scrollTo', 'scrollBy'] as const) {
+            const descriptor = scrollMethodDescriptors[method];
+            if (descriptor) Object.defineProperty(HTMLElement.prototype, method, descriptor);
+            else Reflect.deleteProperty(HTMLElement.prototype, method);
+        }
         vi.unstubAllGlobals();
     });
 
@@ -304,7 +295,7 @@ describe('the installed Legend positions a transcript row from this owner\'s siz
         header?: React.ReactElement,
     ): React.ReactElement {
         return (
-            <div id="giant-row-host" style={{ height: viewportPx }}>
+            <div id="giant-row-host" style={{ height: viewportPx, width: viewportWidthPx }}>
                 <LegendList
                     data={data}
                     drawDistance={0}
@@ -451,11 +442,27 @@ describe('the installed Legend positions a transcript row from this owner\'s siz
         }) as number;
 
         const listRef = React.createRef<LegendListRef>();
-        const streaming = messageSignature();
+        const signatureAtWidth = (width: number) => buildTranscriptRowShellSignature({
+            activeThinkingMessageId: null,
+            expandedToolCallsAnchorMessageIds: new Set(),
+            forkMessageMetadataById: null,
+            getMessageById: (id) => messagesById.get(id) ?? null,
+            getMessageRevisionById: () => 1,
+            groupingMode: 'linear',
+            item: messageItem('A'),
+            latestCommittedActivityKey: 'msg:A',
+            resolveSuggestedRepliesAnswered: () => false,
+            resolveThinkingExpanded: () => false,
+            sessionActive: true,
+            widthBucket: resolveTranscriptRowWidthBucket(width),
+            fontScaleKey: resolveFontScaleKey(1),
+        });
+        const streaming = signatureAtWidth(viewportWidthPx);
         await act(async () => {
             root.render(renderList(buildRows(streaming), listRef));
         });
         await flushLegendWork();
+        expect(listRef.current!.getState().sizes.get('A')).toBe(MEASURED_REPLY_PX);
         reconciler.recordMeasuredHeight({ signature: streaming, heightPx: MEASURED_REPLY_PX });
 
         act(() => {
@@ -463,15 +470,21 @@ describe('the installed Legend positions a transcript row from this owner\'s siz
         });
         await flushLegendWork();
 
-        // Still streaming, but the presentation changes (a thinking block resolving into the reply),
-        // so the version moves and the measured size is dropped while the row is still growing.
-        const stillGrowing = messageSignature({ kind: 'message:agent2' });
+        expect(document.querySelector('[data-testid="giant-row-A"]')).toBeNull();
+
+        // Narrowing the transcript changes the row's wrap while the reply is still streaming.
+        viewportWidthPx = 390;
+        const stillGrowing = signatureAtWidth(viewportWidthPx);
+        expect(stillGrowing.rowState).toBe('streaming');
+        expect(buildTranscriptItemHeightSignatureKey(stillGrowing))
+            .not.toBe(buildTranscriptItemHeightSignatureKey(streaming));
         await act(async () => {
             root.render(renderList(buildRows(stillGrowing), listRef));
         });
         await flushLegendWork();
 
         const state = listRef.current!.getState();
+        expect(document.querySelector('[data-testid="giant-row-A"]')).toBeNull();
         expect(state.sizes.has('A')).toBe(false);
         expect(state.positionAtIndex(1)).toBe(contentEstimatePx);
         expect(state.positionAtIndex(1)).not.toBe(MEASURED_REPLY_PX);
