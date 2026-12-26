@@ -11,6 +11,7 @@ import { PROJECT_CONTEXT_ACTION_SPECS } from '../../packages/protocol/src/action
 import { PROJECT_READINESS_ACTION_SPECS_V1 } from '../../packages/protocol/src/actions/specs/projectReadiness.ts';
 import { MACHINE_PRESET_HTTP_ACTION_IDS_V1 } from '../../packages/protocol/src/machines/managed/machinePresetActionIdsV1.ts';
 import { SCM_WORKTREE_REMOVE_ACTION_ID_V1 } from '../../packages/protocol/src/actions/scmActionIdsV1.ts';
+import { BOT_TEMPLATE_DRAFT_ACTION_ID_V1, BOT_TEMPLATE_OPEN_ACTION_ID_V1 } from '../../packages/protocol/src/bots/templates/botTemplateActionIdsV1.ts';
 import { MACHINE_SERVICE_LOGS_READ_ACTION_ID } from '../../packages/protocol/src/local/services/actionIdsV1.ts';
 import { MachineGuardActivityWayBackV1Schema } from '../../packages/protocol/src/machines/guard/activityV1.ts';
 import { buildGuardStopWarningPushDataV1, readGuardStopWarningPushActionV1 } from '../../packages/protocol/src/activity/webhookPayload.ts';
@@ -31,7 +32,7 @@ const report = () => uiReport ??= readCurrentUiActionParity();
 test('operator Economics controls dispatch their declared Home Actions', () => {
   const reads = 'apps/ui/sources/sync/api/home/apiHomeEconomics.ts';
   const costs = 'apps/ui/sources/sync/ops/home/homeEconomicsOperations.ts';
-  const economics = readCurrentUiActionParity([reads, costs]);
+  const economics = report();
   for (const [filePath, ids] of [
     [reads, [HOME_ECONOMICS_OVERVIEW_READ_ACTION_ID_V1, HOME_ECONOMICS_ANALYSIS_READ_ACTION_ID_V1,
       HOME_ECONOMICS_PERIOD_READ_ACTION_ID_V1, HOME_ECONOMICS_CSV_EXPORT_ACTION_ID_V1]],
@@ -48,21 +49,23 @@ test('operator Economics controls dispatch their declared Home Actions', () => {
 });
 
 test('paid plan information links use the shared external-link Action', () => {
-  const parity = readCurrentUiActionParity([
+  const paths = new Set([
     'apps/ui/sources/components/plans/offer/PurchaseLegalFinePrint.tsx',
     'apps/ui/sources/components/settings/plans/PlanAddOns.tsx',
     'apps/ui/sources/components/settings/plans/PlanSupporterScreen.tsx',
   ]);
-  assert.deepEqual(parity.findings.filter(finding => finding.code === 'direct_external_link'), []);
+  assert.deepEqual(report().findings.filter(finding => (
+    paths.has(finding.filePath) && finding.code === 'direct_external_link'
+  )), []);
 });
 
 test('the Plans Supporter ring uses the Account Action from Plans and the purchase thank-you', () => {
   const paths = [
     'apps/ui/sources/components/settings/plans/PlanSupporterScreen.tsx',
     'apps/ui/sources/components/plans/offer/SupporterThanks.tsx',
+    'apps/ui/sources/sync/domains/purchases/settleFirstSupporterRing.ts',
   ];
-  const parity = readCurrentUiActionParity(paths);
-  assert.deepEqual(new Set(parity.actions.filter(site => site.actionId === SUPPORTER_RING_SET_ACTION_ID_V1)
+  assert.deepEqual(new Set(report().actions.filter(site => site.actionId === SUPPORTER_RING_SET_ACTION_ID_V1)
     .map(site => site.filePath)), new Set(paths));
 });
 
@@ -146,7 +149,7 @@ test('Bot template entry doors use the shared agent-visible Action opener', () =
     || path === 'apps/ui/sources/components/sessions/access/sessionShareSheetAdapter.tsx'
     || path === 'apps/ui/sources/components/sessions/access/SessionAccessEditor.tsx';
   assert.deepEqual(report().findings.filter(site => owns(site.filePath)), []);
-  for (const actionId of ['prompt_doc.get', 'template.draft', 'template.open']) {
+  for (const actionId of ['roles.get', BOT_TEMPLATE_DRAFT_ACTION_ID_V1, BOT_TEMPLATE_OPEN_ACTION_ID_V1]) {
     assert.ok(report().actions.some(site => site.filePath.endsWith('/openBotTemplate.ts') && site.actionId === actionId), actionId);
     for (const surface of ['agent', 'mcp'] as const) {
       assert.ok(listActionSpecsForCatalogSurface({ surface }).some(spec => spec.id === actionId));
@@ -168,14 +171,13 @@ test('Store controls and shared Add effects use agent-visible Action admission',
 
 // Filesystem/source analysis belongs to the Node tooling harness, not a loaded UI worker.
 test('person-only Review verdict controls retain exact parity dispositions', () => {
-  const paths = [
-    'apps/ui/sources/components/reviews/useReviewHumanActions.ts',
-    'apps/ui/sources/sync/domains/reviews/humanApi.ts',
-  ];
+  const control = 'apps/ui/sources/components/reviews/useReviewHumanActions.ts';
+  const transport = 'apps/ui/sources/sync/domains/reviews/humanApi.ts';
+  const inReview = (site: { filePath: string }) => site.filePath === control || site.filePath === transport;
   const actionId = REVIEW_HUMAN_ACTION_IDS_V1.submitVerdict;
-  const verdictSites = report().actions.filter(site => site.actionId === actionId && paths.includes(site.filePath));
-  assert.deepEqual(verdictSites.map(site => site.filePath).sort(), [...paths].sort());
-  assert.deepEqual(report().findings.filter(site => site.operation === actionId && paths.includes(site.filePath)), []);
+  const verdictSites = report().actions.filter(site => site.actionId === actionId && inReview(site));
+  assert.deepEqual(verdictSites.map(site => site.filePath), [control]);
+  assert.deepEqual(report().findings.filter(site => site.operation === actionId && inReview(site)), []);
   for (const site of verdictSites) {
     assert.ok(report().exclusions.some(excluded => excluded.filePath === site.filePath && excluded.line === site.line));
   }

@@ -22,11 +22,6 @@ export const SOURCE_PARITY_EXCLUSIONS: readonly Readonly<{
     reason: 'The shared Home Action adapter forwards verdict submission with present-user authority; Reviews plan 02 U6 intentionally forbids agent submission even after approval.',
   },
   {
-    filePath: 'apps/ui/sources/sync/domains/reviews/humanApi.ts',
-    operation: REVIEW_HUMAN_ACTION_IDS_V1.submitVerdict,
-    reason: 'The Review human HTTP executor forwards the authenticated person’s verdict below Action admission; Reviews plan 02 U6 intentionally forbids agent submission even after approval.',
-  },
-  {
     filePath: 'apps/ui/sources/components/sessions/new/hooks/useCreateNewSession.ts',
     operation: 'seedAndOpenNewSession:submittedPoolRecovery',
     reason: 'Post-launch Pool refusal recovery restores the already-admitted submitted draft after its launcher retires. This is not a new user authoring open; a fresh Action would re-admit the existing operation and could block its recovery.',

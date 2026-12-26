@@ -799,16 +799,24 @@ export function collectUiActionParity(files: readonly UiParitySource[], specs: r
         .map(spec => spec.id) : undefined;
     }
     function contextualCallbackParameter(callback: ts.SignatureDeclaration, index: number): ts.TypeNode | undefined {
+      if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return undefined;
       const field = callback.parent;
-      if (!ts.isPropertyAssignment(field)) return undefined;
-      const object = field.parent;
-      const call = object.parent;
-      if (!ts.isObjectLiteralExpression(object) || !ts.isCallExpression(call)
-        || !ts.isIdentifier(call.expression)) return undefined;
-      const owner = declaration(call.getSourceFile().fileName, call.expression.text);
+      const property = ts.isPropertyAssignment(field) && ts.isObjectLiteralExpression(field.parent) ? field : undefined;
+      const argument = property ? property.parent : callback;
+      const call = argument.parent;
+      if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return undefined;
+      const called = call.expression;
+      const local = lookup(called, called.text);
+      if (local && local !== bindings.get(source)?.get(called.text)) return undefined;
+      const owner = declaration(call.getSourceFile().fileName, called.text);
       if (!owner || !ts.isFunctionDeclaration(owner)) return undefined;
-      const expected = owner.parameters[call.arguments.indexOf(object)]?.type;
-      const key = field.name.getText().replaceAll(/['"]/g, '');
+      const expected = owner.parameters[call.arguments.indexOf(argument)]?.type;
+      if (!expected) return undefined;
+      if (!property) {
+        const signature = typeDefinition(expected);
+        return ts.isFunctionTypeNode(signature) ? signature.parameters[index]?.type : undefined;
+      }
+      const key = property.name.getText().replaceAll(/['"]/g, '');
       function parameter(type: ts.TypeNode): ts.TypeNode | undefined {
         type = typeDefinition(type);
         if (ts.isIntersectionTypeNode(type)) return type.types.map(parameter).find(Boolean);
@@ -818,7 +826,7 @@ export function collectUiActionParity(files: readonly UiParitySource[], specs: r
         const signature = member && ts.isPropertySignature(member) && member.type ? typeDefinition(member.type) : undefined;
         return signature && ts.isFunctionTypeNode(signature) ? signature.parameters[index]?.type : undefined;
       }
-      return expected && parameter(expected);
+      return parameter(expected);
     }
     function collect(node: ts.Node): void {
       if (ts.isImportSpecifier(node)) {

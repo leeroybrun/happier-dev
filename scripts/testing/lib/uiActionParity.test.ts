@@ -17,23 +17,31 @@ const specs = [
   { id: 'settings.set', surfaces: { ui: true, agent: true, mcp: true, cli: true }, cli: { commands: [{ path: ['settings', 'set'] }] } },
 ];
 
-test('contextual Action callbacks retain finite operands through imported object parameters', () => {
+test('contextual Action callbacks retain finite operands through imported parameters', () => {
   const report = collectUiActionParity([
     { filePath: 'apps/ui/sources/sessionCommands.ts', content: `
       type Params = Readonly<{ execute(actionId: 'demo.edit' | 'demo.missing', input: unknown): void }>;
       export function buildCommands(params: Params) {}
       export function prepareCommands(params: Params & Readonly<{ presented: boolean }>) {}
       export function unknownCommands(params: Readonly<{ execute(actionId: string, input: unknown): void }>) {}
+      type Execute = (actionId: 'demo.edit' | 'demo.missing', input: unknown) => void;
+      export function buildDirectCommands(execute: Execute) {}
+      export function unknownDirectCommands(execute: (actionId: string, input: unknown) => void) {}
     ` },
     { filePath: 'apps/ui/sources/components/Example.tsx', content: `
       import { buildCommands, prepareCommands, unknownCommands } from '../sessionCommands';
+      import { buildDirectCommands, unknownDirectCommands } from '../sessionCommands';
       buildCommands({ execute: (actionId, input) => executor.execute(actionId, input) });
       prepareCommands({ presented: true, execute: (actionId, input) => executor.execute(actionId, input) });
       unknownCommands({ execute: (actionId, input) => executor.execute(actionId, input) });
+      buildDirectCommands((actionId, input) => executor.execute(actionId, input));
+      unknownDirectCommands((actionId, input) => executor.execute(actionId, input));
     ` },
   ], specs, []);
-  assert.deepEqual(report.actions.map(site => site.actionId), ['demo.edit', 'demo.missing', 'demo.edit', 'demo.missing']);
-  assert.deepEqual(report.findings.map(site => site.code), ['unregistered_action', 'unregistered_action', 'dynamic_action']);
+  assert.deepEqual(report.actions.map(site => site.actionId), ['demo.edit', 'demo.missing', 'demo.edit', 'demo.missing', 'demo.edit', 'demo.missing']);
+  assert.deepEqual(report.findings.map(site => site.code), [
+    'unregistered_action', 'unregistered_action', 'dynamic_action', 'unregistered_action', 'dynamic_action',
+  ]);
 });
 
 test('catalog placement iteration checks its real Action ids while unknown list producers remain findings', () => {
