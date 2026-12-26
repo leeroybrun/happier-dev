@@ -16,8 +16,13 @@ type InstalledKeys = Readonly<{ installationId: string; installationPrivateKey: 
 /** The one place this computer opens what was sealed to it, with the X-Wing key it holds. */
 export async function withInstallationXWing<T>(installation: InstalledKeys,
   open: (installationXWing: InstallationXWingOpenerV1) => T): Promise<T> {
-  const seed = await readOrCreateInstallationXWingSeed({ installationId: installation.installationId,
-    publicKey: encodeBase64(installation.installationPrivateKey.slice(-ED25519_PUBLIC_KEY_BYTES), 'base64url') });
+  return withInstallationXWingIdentity({ installationId: installation.installationId,
+    publicKey: encodeBase64(installation.installationPrivateKey.subarray(-ED25519_PUBLIC_KEY_BYTES), 'base64url') }, open);
+}
+
+export async function withInstallationXWingIdentity<T>(installation: Pick<MachineInstallationIdentityV1, 'installationId' | 'publicKey'>,
+  open: (installationXWing: InstallationXWingOpenerV1) => T): Promise<T> {
+  const seed = await readOrCreateInstallationXWingSeed(installation);
   try {
     const recipient = await createXWingDraft11Recipient(seed);
     try {

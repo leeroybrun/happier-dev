@@ -295,7 +295,7 @@ it('retains and retires sealed Workflow trigger custody for Machine Use without 
     input: { executionTarget: { serverId: attribution.serverId, machineId: 'machine' }, scopeId: 'schedule', operation },
     requesterBootstrap: { v: 1 as const, disposition: 'ordinary_requester' as const, credentials: { token: credentials.token } } });
   const seal = (operation: 'retain' | 'retire') => sealSessionRequesterBootstrapRpcRequestV1({ request: request(operation),
-    installationId: 'installation', installationPublicKey: host.keyPair.publicKey, randomBytes: tweetnacl.randomBytes });
+    installationId: 'installation', ...installationRecipientFixture(host.keyPair), randomBytes: tweetnacl.randomBytes });
   const options = { rpcContext: { callerAuthority: 'present_user' as const,
     machineAdmission: { actorAccountId: 'bob', custodianAccountId: 'alice', machineId: 'machine',
     installationId: 'installation', role: 'use' as const, encryptionMode: 'plain' as const }, verifyMachineAdmissionCurrent: async () => true } };
@@ -322,7 +322,7 @@ it('retains and retires sealed Workflow trigger custody for Machine Use without 
   await readOrCreateInstallationXWingSeed(installation));
   const sealed = sealSessionRequesterBootstrapRpcRequestV1({ request: { ...nightly, armedWorkflow,
     input: { ...nightly.input, scopeId: 'nightly', automationId: 'automation' } },
-  installationId: 'installation', installationPublicKey: host.keyPair.publicKey, randomBytes: tweetnacl.randomBytes });
+  installationId: 'installation', ...installationRecipientFixture(host.keyPair), randomBytes: tweetnacl.randomBytes });
   expect(await rpc.invokeLocal(method, sealed, options)).toEqual({ ok: true });
   const withWorkflow = await acquireWorkflowRequesterCredentials({ ...binding, scopeId: 'nightly' });
   expect(withWorkflow).toMatchObject({ armedWorkflow: { triggerId: 'nightly', sealedStart: armedWorkflow } });
@@ -330,7 +330,7 @@ it('retains and retires sealed Workflow trigger custody for Machine Use without 
   // Their next save decides alone: an Account that is plain by now sends no Workflow, and the old copy goes.
   const savedAgain = sealSessionRequesterBootstrapRpcRequestV1({ request: { ...nightly,
     input: { ...nightly.input, scopeId: 'nightly', automationId: 'automation' } },
-  installationId: 'installation', installationPublicKey: host.keyPair.publicKey, randomBytes: tweetnacl.randomBytes });
+  installationId: 'installation', ...installationRecipientFixture(host.keyPair), randomBytes: tweetnacl.randomBytes });
   expect(await rpc.invokeLocal(method, savedAgain, options)).toEqual({ ok: true });
   const withoutWorkflow = await acquireWorkflowRequesterCredentials({ ...binding, scopeId: 'nightly' });
   expect(withoutWorkflow?.attribution.accountId).toBe('bob');
@@ -354,7 +354,7 @@ it('finishes a guest schedule save when Home refuses the custody read', async ()
     request: { kind: 'requester_session_bootstrap_v1', scope: 'workflow_trigger',
       input: { executionTarget: { serverId: attribution.serverId, machineId: attribution.machineId }, scopeId: 'schedule', operation },
       requesterBootstrap: { v: 1, disposition: 'ordinary_requester', credentials: { token: credentials.token } } },
-    installationId: attribution.installationId, installationPublicKey: host.keyPair.publicKey, randomBytes: tweetnacl.randomBytes,
+    installationId: attribution.installationId, ...installationRecipientFixture(host.keyPair), randomBytes: tweetnacl.randomBytes,
   });
   const save = (operation: 'retain' | 'retire') => rpc.invokeLocal(RPC_METHODS.DAEMON_WORKFLOW_REQUESTER_CUSTODY, request(operation),
     { signal: controller.signal, rpcContext: { callerAuthority: 'present_user',
@@ -2821,7 +2821,7 @@ describe('requester Session lifecycle custody', () => {
       requesterBootstrap: { v: 1 as const, disposition: 'ordinary_requester' as const,
         credentials: encodeStoredCredentials(credentials) } };
     const sealed = sealSessionRequesterHandoffPreflightBootstrapRpcRequestV1({ request,
-      installationId: 'installation', installationPublicKey: host.keyPair.publicKey,
+      installationId: 'installation', ...installationRecipientFixture(host.keyPair),
       randomBytes: length => new Uint8Array(length).fill(7) });
     const boundary = { serverId: attribution.serverId, serverHttpBaseUrl: origin, happyHomeDir: directory!,
       getObservedServerIdentityId: () => 'srv_requester_home',
@@ -3923,7 +3923,7 @@ describe('requester Session lifecycle custody', () => {
   it.each(['missing', 'missing, then again after the first one was disposed', 'malformed', 'wrong-session', 'wrong-home'] as const)('recovers Pending requester birth only from absent exact custody (%s)', async state => {
     const host = await home();
     const sealed = sealSessionRequesterBootstrapRpcRequestV1({ installationId: attribution.installationId,
-      installationPublicKey: host.keyPair.publicKey, randomBytes: tweetnacl.randomBytes,
+      ...installationRecipientFixture(host.keyPair), randomBytes: tweetnacl.randomBytes,
       request: { kind: 'requester_session_bootstrap_v1', input: { executionTarget: { serverId: attribution.serverId,
         machineId: attribution.machineId }, directory: { kind: 'path', path: '/tmp/project' },
         agentTarget: { kind: 'agent', identity: { pluginId: 'happier.agent.codex', localId: 'codex' } } },

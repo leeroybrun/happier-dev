@@ -39,13 +39,13 @@ import { readTransferableSessionKey } from '@/sync/encryption/readTransferableSe
 import { MACHINE_PREPARED_BIRTH_PROJECTION_V1 } from '@happier-dev/protocol/machines/machineReadBatchV1';
 import { readMachineRows } from '@/sync/api/machines/machineRowsApi';
 import { readConfirmedOwnExecutorKeyPin, readOpenedExecutorKeyPin } from '@/sync/api/externalActionAccountTransport';
-import { readMachineInstallationPublicKey } from '@/sync/domains/machines/machineInstallationPublicKey';
+import { loadMachineRowRecipientV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationAuthorizationV1';
 import { resolveRunnerMachineContentKeyTrustV1 } from '@/sync/domains/machines/runnerMachineContentKeyTrust';
 import { runWithServerRequestAuthorityForServerAccountScope } from '@/sync/runtime/orchestration/serverScopedRpc/createServerRequestWithServerScope';
 import { readSessionSnapshotForAuthority } from '@/sync/runtime/orchestration/serverScopedRpc/readSessionSnapshotForAuthority';
 import { resolveScopedMachineTransport } from '@/sync/runtime/orchestration/serverScopedRpc/serverScopedRpcPool';
 import { throwIfAborted } from '@/utils/runtime/abortSignals';
-import { proveSessionRequesterRequestV1, sealSessionRequesterBootstrapRpcRequestV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
+import { prepareInstalledRequestSealerV1, proveSessionRequesterRequestV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { decodeEncryptedDataKeyEnvelopeV1Base64 } from '@happier-dev/protocol/crypto/encryptedDataKeyEnvelopeV1';
 import { ENCRYPTED_DATA_KEY_SELF_TAG } from '@happier-dev/protocol/crypto/encryptedDataKeyEnvelopeFormatV1';
 import { buildRequesterSessionCreationContext, prepareRequesterAccountCredentials, resolveAccountProofKeys } from './requesterSessionSpawnPreparation';
@@ -123,6 +123,7 @@ async function resolvePreparedBirthNativeSandbox(
  */
 function readPreparedBirthExecutorKeyPin(account: LazyActionAccountContext, accountMode: 'plain' | 'e2ee', machine: MachinePublishedRowV1) {
     if (accountMode === 'plain') return undefined;
+    if (machine.access && machine.access.custodian.accountId !== account.accountId) return readOpenedExecutorKeyPin(account, machine.id);
     const confirmed = readConfirmedOwnExecutorKeyPin(account, machine);
     return confirmed === undefined ? readOpenedExecutorKeyPin(account, machine.id) : confirmed;
 }
@@ -142,9 +143,10 @@ export async function readUiPreparedBirthTarget(account: LazyActionAccountContex
     const machine = (await readMachineRows({ readTransport, projection: MACHINE_PREPARED_BIRTH_PROJECTION_V1, includeAccessClass: true,
         machineIds: [machineId], signal })).get(machineId);
     account.assertCurrent();
-    const installationId = machine?.installationId;
-    const installationPublicKey = readMachineInstallationPublicKey(machine?.installationPublicKey);
-    if (!machine || !installationId || !installationPublicKey) return null;
+    if (!machine) return null;
+    const recipient = await loadMachineRowRecipientV1(machine);
+    account.assertCurrent();
+    if (!recipient) return null;
     if (machine.access?.sessionStart === 'scoped') return 'scoped';
     // The person's own Full Cloud Machine takes the current format once the recovery key was replaced: nothing else
     // opens a new Session key then. Before that its starts keep the format every supported Home accepts for it.
@@ -155,7 +157,7 @@ export async function readUiPreparedBirthTarget(account: LazyActionAccountContex
     const writesSessionSelf = accountMode === 'e2ee'
         && accountEncryption.pqEnrollmentAvailable === true && ownContentRootTarget;
     if (!writesSessionSelf) await requireMachineRequesterCustodyAccessV1({ requesterAccountId: account.accountId, accountEncryptionMode: accountMode, machine });
-    return { machine, installationId, installationPublicKey, accountEncryption, ownContentRootTarget, writesSessionSelf };
+    return { machine, recipient, accountEncryption, ownContentRootTarget, writesSessionSelf };
 }
 
 /** The template's own first words, admitted by the ordinary Pending owner once for this start. */
@@ -300,8 +302,13 @@ export async function createUiPreparedSessionBirthV1<TStarted = never>(
     const target = await readUiPreparedBirthTarget(account, input.executionTarget.machineId, args.signal);
     if (target === 'scoped' && ordinary) return startScopedTemplateSession(account, args, input, continuation, hostOnboarding, ordinary);
     if (!target || target === 'scoped') return { type: 'error', code: 'target_unavailable', retryable: true };
-    const { machine, installationId, installationPublicKey, accountEncryption, ownContentRootTarget, writesSessionSelf } = target;
+    const { machine, recipient, accountEncryption, ownContentRootTarget, writesSessionSelf } = target;
+    const { installationId } = recipient;
     const { accountMode, encryption } = accountEncryption;
+    const prepareSealer = () => prepareInstalledRequestSealerV1({ ...recipient, machineId: machine.id, randomBytes,
+        executorKeyPin: readPreparedBirthExecutorKeyPin(account, accountMode, machine) });
+    const foreign = machine.access && machine.access.custodian.accountId !== account.accountId;
+    const checkedSealer = foreign ? prepareSealer() : undefined;
     const nativeSandbox = await resolvePreparedBirthNativeSandbox(account, input, machine, accountEncryption, args.signal);
     const modelSelection = readAuthoredSessionModelSelection(input) ?? undefined;
     const modelBinding = modelSelection?.v === 2 && modelSelection.ref.source === 'team_resource'
@@ -439,10 +446,11 @@ export async function createUiPreparedSessionBirthV1<TStarted = never>(
             if (!usesOwnRoot && writesSessionSelf) await requireMachineRequesterCustodyAccessV1({ requesterAccountId: account.accountId, accountEncryptionMode: accountMode, machine });
             return submitHostOnboarding(account, args, hostOnboarding, accountEncryption, { sessionId: birth.sessionId,
                 dataEncryptionKey: birth.value.dataEncryptionKey }, input.executionTarget.machineId, async () => {
-                const requesterCredentials = usesOwnRoot ? undefined : await prepareRequesterAccountCredentials(account, {
+                const seal = usesOwnRoot ? undefined : checkedSealer ?? prepareSealer();
+                const requesterCredentials = !seal ? undefined : await prepareRequesterAccountCredentials(account, {
                     machineId: machine.id, ownMachine: machine.access?.custodian.accountId === account.accountId }, args.signal);
                 account.assertCurrent();
-                return !requesterCredentials
+                return !seal || !requesterCredentials
                     ? { v: 1 as const, kind: 'own_content_root_v1' as const, installationId }
                     : (() => {
                         const request = {
@@ -450,10 +458,8 @@ export async function createUiPreparedSessionBirthV1<TStarted = never>(
                             requesterBootstrap: { ...buildRequesterSessionCreationContext(requesterCredentials),
                                 sessionId: birth.sessionId, sessionCreationDisposition: birth.disposition },
                         } as const;
-                        return sealSessionRequesterBootstrapRpcRequestV1({
-                            request: accountMode === 'e2ee' ? proveSessionRequesterRequestV1(request, resolveAccountProofKeys(account.credentials)) : request,
-                            installationId, installationPublicKey, randomBytes,
-                            executorKeyPin: readPreparedBirthExecutorKeyPin(account, accountMode, machine) }).requesterBootstrap;
+                        return seal(accountMode === 'e2ee' ? proveSessionRequesterRequestV1(request, resolveAccountProofKeys(account.credentials)) : request)
+                            .requesterBootstrap;
                     })();
             });
         },

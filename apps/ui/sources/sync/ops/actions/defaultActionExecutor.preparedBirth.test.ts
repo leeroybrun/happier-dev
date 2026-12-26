@@ -1,4 +1,4 @@
-import { installationRecipientAnswerFixture, installationXWingFixture } from '../../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
+import { installationRecipientAnswerFixture, installationXWingFixture, machineRowKeysFixture, installationXWingPublicKeyFixture } from '../../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { PROFILE_REFERENCE_GUARD_ROUTE_V1, PROFILE_RECORDS_ROUTE_V1, PROFILE_RECORD_READ_ROUTE_V1, PROFILE_ROWS_ROUTE_V1,
     ProfileRowMutationV1Schema, ProfileRowReadRequestV1Schema, openProfileRecordContentV1,
     type ProfileRecordContentV1 } from '@happier-dev/protocol/profiles/profileRecordV1';
@@ -57,7 +57,8 @@ const birthInstallation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fil
 /** What the computer's daemon publishes at its start: the installation key, confirmed with the Account content root. */
 function confirmedBirthInstallation(id: string, secret: Uint8Array, homeId = 'srv_birth', installationId = 'test-installation') {
     return { installationKeySelfBindingV1: sealMachineInstallationKeySelfBindingV1({
-        target: { homeId, accountId: 'recipient', machineId: id, installationId, installationPublicKey: birthInstallation.publicKey },
+        target: { homeId, accountId: 'recipient', machineId: id, installationId, installationPublicKey: birthInstallation.publicKey,
+            installationXWingPublicKey: installationXWingPublicKeyFixture(birthInstallation.publicKey) },
         contentRoot: deriveAccountContentRootV2(secret), randomBytes: tweetnacl.randomBytes }) };
 }
 function answerBirthMachineRead(serverId: string, isolationV1?: { environment: 'managed-guest'; provisionerId: string }, confirmedBy?: Uint8Array) {
@@ -66,7 +67,7 @@ function answerBirthMachineRead(serverId: string, isolationV1?: { environment: '
             ...createPlainMachineRowFixture({ id, accountId: 'recipient', ...(isolationV1 ? {
                 machine: createMachineFixture({ id, metadata: createMachineMetadataFixture({ isolationV1 }) }),
             } : {}) }),
-            installationPublicKey: encodeBase64(birthInstallation.publicKey, 'base64'),
+            ...machineRowKeysFixture(birthInstallation, 'test-installation'),
             accessClass: 'full',
             ...(confirmedBy ? confirmedBirthInstallation(id, confirmedBy) : {}),
         }));
@@ -183,7 +184,7 @@ it.each([
             const row = createPlainMachineRowFixture({ id, accountId: 'recipient' });
             return { ...row, metadata: null, accessClass, access: { ...row.access, resourceMode: 'e2ee' },
                 ...(target === 'cloud' ? { managedMachineRef: { homeId: 'srv_birth', managedId: 'own-cloud' } } : {}),
-                installationPublicKey: encodeBase64(birthInstallation.publicKey, 'base64') };
+                ...machineRowKeysFixture(birthInstallation, 'test-installation') };
         });
         return { body: await response.json() };
     } });
@@ -255,7 +256,7 @@ it.each([
                     accessClass: outcome === 'restricted' ? 'restricted' as const : 'full' as const,
                     ...(outcome === 'ephemeral' ? { kind: 'ephemeral_session_runner' as const } : {}),
                     access: { ...row.access, resourceMode: 'e2ee' },
-                    installationPublicKey: encodeBase64(birthInstallation.publicKey, 'base64'),
+                    ...machineRowKeysFixture(birthInstallation, 'test-installation'),
                     ...(outcome === 'unconfirmed_installation' ? {} : confirmedBirthInstallation(id, new Uint8Array(32).fill(9))) };
             });
             return { body: await response.json() };
@@ -490,7 +491,7 @@ it.each([
         expect(sealedBootstrap && typeof sealedBootstrap === 'object' ? Reflect.get(sealedBootstrap, 'kind') : null)
             .toBe('installation_sealed_v1');
         const openedBootstrap = openSessionRequesterBootstrapRpcRequestV1({ request: sealedBootstrap,
-            machineId: 'asleep-machine', installationId: 'test-installation', installationPrivateKey: birthInstallation.secretKey });
+            machineId: 'asleep-machine', installationId: 'test-installation', installationXWing: installationXWingFixture(birthInstallation.secretKey) });
         expect(openedBootstrap !== null, 'Pending onboarding must carry decryptable requester custody for its committed Session').toBe(true);
         if (!openedBootstrap) throw new Error('Pending requester custody unavailable');
         expect(openedBootstrap.input).toEqual(input);
@@ -536,7 +537,7 @@ it('greets with the Session\'s own key where an encrypted Account gives the comp
     homes.answer(serverId, 'GET /v1/account/encryption/currentness', { body: createAccountEncryptionCurrentnessFixtureForCredentials(credentials) });
     homes.answer(serverId, 'POST /v1/machines/read-batch', { select: async raw => ({ body: await createMachineReadBatchResponseFixture(raw, id => ({
         ...createPlainMachineRowFixture({ id, accountId: 'somebody-else' }), metadata: null, accessClass: 'full',
-        installationPublicKey: encodeBase64(birthInstallation.publicKey, 'base64'),
+        ...machineRowKeysFixture(birthInstallation, 'test-installation'),
         access: { role: 'use', resourceMode: 'e2ee', accessState: 'ready', sessionStart: 'scoped',
             custodian: { accountId: 'somebody-else', displayName: 'Test Account' } },
     })).json() }) });
@@ -647,7 +648,7 @@ async function runTemplateCopy({ mode, requireApproval, refused, scopedCustodian
     homes.answer(serverId, '/v1/machines/offline-template-machine', { body: { machine: {
         ...createPlainMachineRowFixture({ id: 'offline-template-machine', accountId: 'recipient' }),
         accessClass: scopedAccess ? 'restricted' : 'full', ...(scopedAccess ? { access: scopedAccess } : {}),
-        installationId: 'asleep-installation', installationPublicKey: refused ? null : encodeBase64(installationKeys.publicKey, 'base64'),
+        installationId: 'asleep-installation', ...machineRowKeysFixture(installationKeys, 'asleep-installation'), installationPublicKey: refused ? null : encodeBase64(installationKeys.publicKey, 'base64'),
         ...(mode === 'e2ee' ? confirmedBirthInstallation('offline-template-machine', new Uint8Array(32).fill(7), 'srv_template_birth', 'asleep-installation') : {}),
     } } });
     const expectBearer = (init: RequestInit | undefined) => {

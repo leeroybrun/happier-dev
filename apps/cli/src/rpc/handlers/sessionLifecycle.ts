@@ -36,7 +36,7 @@ import { readProvenSessionRequesterRequestV1, SessionRequesterBootstrapRpcReques
     SessionRequesterHandoffPreflightBootstrapRpcRequestV1Schema, openSessionRequesterHandoffPreflightBootstrapRpcRequestV1,
     SessionRequesterHandoffWorkspaceCaptureRpcRequestV1Schema, openSessionRequesterHandoffWorkspaceCaptureRpcRequestV1,
     type SessionRequesterHandoffBootstrapRpcRequestV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
-import { decodeBase64 } from '@happier-dev/protocol/crypto/base64';
+import { withInstallationXWingIdentity } from '@/daemon/externalActions/openInstalledControllerCodec';
 import { REQUESTER_SESSION_RUNTIME_REFUSAL_PREVIEWS, type RequesterSessionRuntimeRefusalCode } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
 import type { CurrentMachineInstallation } from '@/daemon/identity/currentMachineInstallation';
 import { captureRequesterCurrentnessRefusal, readRequesterSessionCustodyRefusalCode,
@@ -277,10 +277,10 @@ export async function withSessionHandoffRequesterBootstrap(params: Readonly<{
         catch (error) { return sessionControlThrownFailure(error, 'session.handoff.requester_bootstrap.installation'); }
         const opened = installation && installation.machineId === context.machineAdmission.machineId
             && installation.identity.installationId === context.machineAdmission.installationId
-            ? (readOnly ? openSessionRequesterHandoffPreflightBootstrapRpcRequestV1 : capture ? openSessionRequesterHandoffWorkspaceCaptureRpcRequestV1
-                : openSessionRequesterHandoffBootstrapRpcRequestV1)({
-                request: parsed.data, machineId: installation.machineId, installationId: installation.identity.installationId,
-                installationPrivateKey: decodeBase64(installation.identity.privateKey, 'base64url') }) : null;
+            ? await withInstallationXWingIdentity(installation.identity, installationXWing =>
+                (readOnly ? openSessionRequesterHandoffPreflightBootstrapRpcRequestV1 : capture ? openSessionRequesterHandoffWorkspaceCaptureRpcRequestV1
+                    : openSessionRequesterHandoffBootstrapRpcRequestV1)({ request: parsed.data, machineId: installation.machineId,
+                    installationId: installation.identity.installationId, installationXWing })) : null;
         if (!opened) return refused('opening');
         bootstrap = opened.requesterBootstrap;
     } else if (readOnly || capture) return refused('credentials');
@@ -533,9 +533,9 @@ export function registerSessionSpawnNewRpcHandlers(params: Readonly<{
             const installation = await boundary.readInstallation?.().catch(() => null);
             const opened = installation && installation.machineId === context.machineAdmission.machineId
                 && installation.identity.installationId === context.machineAdmission.installationId
-                ? openSessionRequesterBootstrapRpcRequestV1({ request: parsed.data,
-                    machineId: installation.machineId, installationId: installation.identity.installationId,
-                    installationPrivateKey: decodeBase64(installation.identity.privateKey, 'base64url') }) : null;
+                ? await withInstallationXWingIdentity(installation.identity, installationXWing =>
+                    openSessionRequesterBootstrapRpcRequestV1({ request: parsed.data, machineId: installation.machineId,
+                        installationId: installation.identity.installationId, installationXWing })) : null;
             if (!opened) return { ok: false, errorCode: 'target_unavailable', error: 'target_unavailable' };
             requesterBootstrap = opened.requesterBootstrap;
             armedWorkflow = opened.scope === 'workflow_trigger' ? opened.armedWorkflow : undefined;

@@ -338,9 +338,9 @@ sealing, the sealing owner compares the Ed25519 key with the expected fingerprin
 It uses `installation_key_mismatch` and `installation_key_unbound` for pin
 failures.
 
-**One format.** Everything `sealInstallationContext` makes is sealed to the
-installation's X-Wing key (`openInstallationSealedContext` opens it).
-There is no X25519 form of these packets. The pin names the Ed25519 key, so the
+**One format.** Actions, requester Session starts, Handoffs, Workflow triggers
+and kept schedules seal their installation packets to the computer's X-Wing
+key. They share the installation key check and box opener. The pin names the Ed25519 key, so the
 X-Wing key beside it needs its own proof (`assertXWingKeyNamedV1`):
 
 - A pin from the Account's own binding names both keys. Another X-Wing key is

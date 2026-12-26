@@ -1,6 +1,5 @@
 import type { RequestOriginDeclaration } from '@happier-dev/protocol/telemetryRequestOrigin';
-import { MachineInstallationXWingKeySignatureV1Schema, MachineInstallationXWingPublicKeySchema } from '@happier-dev/protocol/machines/identity/installationKeySchemas';
-import { loadInstallationKeysV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationAuthorizationV1';
+import { loadMachineRowRecipientV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationAuthorizationV1';
 import type { MachineTargetNotCurrentReasonV1 } from '@happier-dev/protocol/machines/machineTargetNotCurrentReasonV1';
 import { MACHINE_ACTION_BOOTSTRAP_PROJECTION_V1 } from '@happier-dev/protocol/machines/machineReadBatchV1';
 import { cliRequestOrigin } from '@/api/client/requestOrigin';
@@ -37,10 +36,10 @@ import { proveMachineRpcAccountRequestV1 } from '@happier-dev/protocol/crypto/ac
 import { resolveAccountProofKeys } from '@/auth/accountProofKeys';
 import { resolveRequesterCustodyMachineRpcMethodV1 } from '@happier-dev/protocol/sessions/creation/sessionMachineEncryptionAdmission';
 import { ACTION_OPERATION_RPC_METHODS_V1 } from '@happier-dev/protocol/actions/operations/v1';
-import { SessionRequesterBootstrapRpcRequestV1Schema, sealSessionRequesterBootstrapRpcRequestV1,
-  SessionRequesterHandoffBootstrapRpcRequestV1Schema, sealSessionRequesterHandoffBootstrapRpcRequestV1,
-  SessionRequesterHandoffPreflightBootstrapRpcRequestV1Schema, sealSessionRequesterHandoffPreflightBootstrapRpcRequestV1,
-  SessionRequesterHandoffWorkspaceCaptureRpcRequestV1Schema, sealSessionRequesterHandoffWorkspaceCaptureRpcRequestV1,
+import { prepareInstalledRequestSealerV1, SessionRequesterBootstrapRpcRequestV1Schema,
+  SessionRequesterHandoffBootstrapRpcRequestV1Schema,
+  SessionRequesterHandoffPreflightBootstrapRpcRequestV1Schema,
+  SessionRequesterHandoffWorkspaceCaptureRpcRequestV1Schema,
   type ExternalActionRequesterInvocationV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { SessionSpawnNewInputV2Schema, projectSessionSpawnNewActionInputV2,
   type SessionSpawnNewActionAuthoringInputV2 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2';
@@ -884,7 +883,7 @@ export async function callExactMachineRpc(call: Readonly<{
         && (request.kind === 'requester_session_bootstrap_v1' || request.kind === 'requester_session_handoff_bootstrap_v1'
           || request.kind === 'requester_session_handoff_preflight_bootstrap_v1'
           || request.kind === 'requester_session_handoff_workspace_capture_v1')) {
-        let privateRequest = request.kind === 'requester_session_bootstrap_v1'
+        const privateRequest = request.kind === 'requester_session_bootstrap_v1'
           ? SessionRequesterBootstrapRpcRequestV1Schema.parse(request) : request.kind === 'requester_session_handoff_bootstrap_v1'
             ? SessionRequesterHandoffBootstrapRpcRequestV1Schema.parse(request)
             : request.kind === 'requester_session_handoff_workspace_capture_v1'
@@ -919,24 +918,15 @@ export async function callExactMachineRpc(call: Readonly<{
         if (expectedMethod === RPC_METHODS.DAEMON_WORKFLOW_REQUESTER_CUSTODY && !('kind' in bootstrap)) {
           throw new MachineRpcTargetNotCurrentError(machineId, 'private_target_mismatch');
         }
-        if (custodyAccess === 'deliver' && !('kind' in bootstrap)) {
-          // The Account key proof covers the request it was made for, and only the person's own Machine reads it.
-          const { accountKeyProof: _ownMachineProof, ...ordinary } = bootstrap;
-          bootstrap = { ...ordinary, credentials: { ...bootstrap.credentials,
-            token: await requestOtherComputerSignIn(bootstrap.credentials.token, { machineId,
-              serverHttpBaseUrl: params.serverUrl ?? resolveServerHttpBaseUrl(), signal: attemptSignal }) } };
-          privateRequest = { ...privateRequest, requesterBootstrap: bootstrap } as typeof privateRequest;
-          request = privateRequest;
-        }
         if ('kind' in bootstrap) {
           if (bootstrap.installationId !== machineTarget.installationId) throw new MachineRpcTargetNotCurrentError(machineId, 'installation_mismatch');
-        } else if (machineCodec?.mode === 'plain' || privateRequest.kind === 'requester_session_handoff_preflight_bootstrap_v1'
+        } else if (custodyAccess === 'deliver' || machineCodec?.mode === 'plain'
+          || privateRequest.kind === 'requester_session_handoff_preflight_bootstrap_v1'
           || privateRequest.kind === 'requester_session_handoff_workspace_capture_v1') {
-          const installationId = machineTarget.installationId;
-          const encodedKey = machineTarget.installationPublicKey;
-          if (!installationId || typeof encodedKey !== 'string') throw new MachineRpcTargetNotCurrentError(machineId, 'installation_key_unavailable');
-          const publicKey = decodeBase64(encodedKey, 'base64');
-          if (encodeBase64(publicKey, 'base64') !== encodedKey) throw new MachineRpcTargetNotCurrentError(machineId, 'installation_key_invalid');
+          const recipient = await loadMachineRowRecipientV1(machineTarget);
+          if (!recipient) throw createActionExecuteFailureError({
+            ok: false, errorCode: 'target_unavailable', error: 'target_unavailable', effectAttempted: false,
+          });
           const executorKeyPin = machineCodec?.mode === 'plain' ? undefined : await readRecipientMachineExecutorKeyPin({
             credentials: params.credentials, machineId, serverHttpBaseUrl: params.serverUrl ?? resolveServerHttpBaseUrl(),
             readRow: async () => ({ ...machineTarget, id: machineId }),
@@ -944,15 +934,16 @@ export async function callExactMachineRpc(call: Readonly<{
               ?? readAuthenticatedHomeServerIdentityId({ serverUrl: params.serverUrl ?? resolveServerHttpBaseUrl(),
                 token: params.credentials.token, ...(attemptSignal ? { signal: attemptSignal } : {}) }),
             ...(attemptSignal ? { signal: attemptSignal } : {}) });
-          const sealing = { installationId, installationPublicKey: publicKey, executorKeyPin,
-            randomBytes: (length: number) => new Uint8Array(randomBytes(length)) };
-          request = privateRequest.kind === 'requester_session_bootstrap_v1'
-            ? sealSessionRequesterBootstrapRpcRequestV1({ ...sealing, request: { ...privateRequest, requesterBootstrap: bootstrap } })
-            : privateRequest.kind === 'requester_session_handoff_bootstrap_v1'
-              ? sealSessionRequesterHandoffBootstrapRpcRequestV1({ ...sealing, request: { ...privateRequest, requesterBootstrap: bootstrap } })
-              : privateRequest.kind === 'requester_session_handoff_workspace_capture_v1'
-                ? sealSessionRequesterHandoffWorkspaceCaptureRpcRequestV1({ ...sealing, request: { ...privateRequest, requesterBootstrap: bootstrap } })
-                : sealSessionRequesterHandoffPreflightBootstrapRpcRequestV1({ ...sealing, request: { ...privateRequest, requesterBootstrap: bootstrap } });
+          const seal = prepareInstalledRequestSealerV1({ ...recipient, machineId, executorKeyPin,
+            randomBytes: (length: number) => new Uint8Array(randomBytes(length)) });
+          if (custodyAccess === 'deliver') {
+            // The Account key proof is only for the person's own Machine.
+            const { accountKeyProof: _ownMachineProof, ...ordinary } = bootstrap;
+            bootstrap = { ...ordinary, credentials: { ...bootstrap.credentials,
+              token: await requestOtherComputerSignIn(bootstrap.credentials.token, { machineId,
+                serverHttpBaseUrl: params.serverUrl ?? resolveServerHttpBaseUrl(), signal: attemptSignal }) } };
+          }
+          request = seal({ ...privateRequest, requesterBootstrap: bootstrap });
         }
       }
       await connect();
@@ -994,19 +985,12 @@ export async function callExactMachineRpc(call: Readonly<{
             if (actsOnSession && machineTarget.access?.sessionStart === 'scoped' && machineTarget.accessClass !== 'full') {
               throw createActionExecuteFailureError(refuseActionOnSessionWithoutRequesterSignInV1());
             }
-            const encodedKey = machineTarget.installationPublicKey;
             if (!moveChild && (machineTarget.installationId !== transportAuthorization.binding.installationId
               || transportAuthorization.binding.machineId !== machineId)) {
               throw new MachineRpcTargetNotCurrentError(machineId, 'root_target_mismatch');
             }
-            if (!machineTarget.installationId || typeof encodedKey !== 'string') throw new MachineRpcTargetNotCurrentError(machineId, 'installation_key_unavailable');
-            const publicKey = decodeBase64(encodedKey, 'base64');
-            if (encodeBase64(publicKey, 'base64') !== encodedKey) throw new MachineRpcTargetNotCurrentError(machineId, 'installation_key_invalid');
-            const xWingKey = MachineInstallationXWingPublicKeySchema.safeParse(machineTarget.installationXWingPublicKey);
-            if (!xWingKey.success) throw new MachineRpcTargetNotCurrentError(machineId, 'installation_key_unavailable');
-            const keySignature = MachineInstallationXWingKeySignatureV1Schema.safeParse(machineTarget.installationXWingKeySignature);
-            const recipient = await loadInstallationKeysV1({ installationPublicKey: encodeBase64(publicKey, 'base64url'),
-              installationXWingPublicKey: xWingKey.data, installationXWingKeySignature: keySignature.success ? keySignature.data : undefined });
+            const recipient = await loadMachineRowRecipientV1(machineTarget);
+            if (!recipient) throw new MachineRpcTargetNotCurrentError(machineId, 'installation_key_unavailable');
             const custodian = machineTarget.access?.custodian;
             const sealed = await seal({ authorization: transportAuthorization,
               ...(custodian ? { destinationCustodianAccountId: custodian.accountId } : {}),
@@ -1014,7 +998,7 @@ export async function callExactMachineRpc(call: Readonly<{
               purpose: { kind: 'machine_rpc', method: params.method, params: request,
                 ...((deploymentChild || creationChild || childFamily === 'backup_receiver_setup' || childFamily === 'session_project_files_source'
                   || childFamily === 'session_workspace_return_capture') && reviewedChild ? { reviewedChild } : {}),
-                ...(moveChild && !readinessChild ? { recipient: { machineId, installationId: machineTarget.installationId } } : {}) }, ...recipient });
+                ...(moveChild && !readinessChild ? { recipient: { machineId, installationId: recipient.installationId } } : {}) }, ...recipient });
             if (!sealed || !sealed.requesterAccountContext) throw new Error('Requester Account custody unavailable');
             foreignCustodian = Boolean(requester && custodian && custodian.accountId !== sealed.binding.accountId);
             transportAuthorization = sealed;

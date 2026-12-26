@@ -131,7 +131,7 @@ import { MachineTargetV1Schema, type MachineAccessRefusalCodeV1 } from '@happier
 import { prepareUiManagedWorkflowPlacement } from '@/sync/api/machines/managedPresetAcquireOrigin';
 import { readMachineInstallationPublicKey } from '@/sync/domains/machines/machineInstallationPublicKey';
 import { resolveFreshMachineAdministrationExecutionTarget } from '@/sync/domains/machines/administration/useTargetSelection';
-import { areServerAccountScopesEqual, readServerAccountScopeOwnerLifetime, type ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAccountScope';
+import { areServerAccountScopesEqual, readServerAccountScopeOwnerLifetime, type ServerAccountScope, type ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAccountScope';
 import { captureServerCredentialAccountScopeLifetime } from '@/sync/domains/scope/serverCredentialAccountScope';
 import { storage } from '@/sync/domains/state/storageStore';
 import { readSessionListRowForServerId } from '@/sync/domains/session/listing/sessionListRowStateLookup';
@@ -267,7 +267,11 @@ export async function executeOriginalAccountRequesterOperation(params: Readonly<
 
 /** The reader's opened Machine content for the installation sealer; a Machine it cannot open stays Home-vouched. */
 export function readOpenedExecutorKeyPin(account: LazyActionAccountContext, machineId: string) {
-    if (!areServerAccountScopesEqual(storage.getState().profileScope, account.accountLifetime.scope)) return undefined;
+    return readOpenedExecutorKeyPinForScope(account.accountLifetime.scope, machineId);
+}
+
+export function readOpenedExecutorKeyPinForScope(scope: ServerAccountScope | null, machineId: string) {
+    if (!areServerAccountScopesEqual(storage.getState().profileScope, scope)) return undefined;
     const machine = storage.getState().machines[machineId];
     if (!machine?.metadata || machine.availability?.kind === 'locked' || !machine.storageMode) return undefined;
     return readExecutorKeyPinFromMachineContentV1({ machineId, contentMode: machine.storageMode,

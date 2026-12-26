@@ -1,4 +1,4 @@
-import { installationKeysAnswerFixture, installationRecipientAnswerFixture, installationXWingFixture } from '../../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
+import { installationKeysAnswerFixture, installationRecipientAnswerFixture, installationXWingFixture, installationRecipientFixture, machineRowKeysFixture } from '../../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { admitAccountWritePolicy } from '@happier-dev/protocol/crypto/accountScopedCipher';
 import { MACHINE_ACTION_BOOTSTRAP_PROJECTION_V1 } from '@happier-dev/protocol/machines/machineReadBatchV1';
 import { MachinePublishedRowWireV1Schema } from '@happier-dev/protocol/machines/machineContentKeyTransitionV1';
@@ -629,7 +629,7 @@ describe('callMachineRpc', () => {
         // The sign-in for the target check is sealed for the installation Home names.
         installationId: `${machineId}-installation`, accessClass: 'full',
         access: { custodian: { accountId: 'owner', displayName: 'Owner' }, role: 'manage', resourceMode: 'plain', accessState: 'ready' },
-        installationPublicKey: encodeBase64(tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3)).publicKey) } } };
+        ...machineRowKeysFixture(tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3)), `${machineId}-installation`) } } };
     });
     const receiver = new RpcHandlerManager({ scopePrefix: 'machine-source', localMachineId: 'machine-source',
       encryptionMode: 'plain', authorizeRequest: async () => ({ ok: true }), logger: () => {} });
@@ -822,7 +822,7 @@ describe('callMachineRpc', () => {
         credentials: { token: 'private-bob-token' } },
     } as const;
     const machine = { storageMode: 'plain', id: 'machine-session',
-      installationId: 'installed-current', installationPublicKey: encodeBase64(installation.publicKey), accessClass: 'full',
+      installationId: 'installed-current', ...machineRowKeysFixture(installation, 'installed-current'), accessClass: 'full',
       access: { custodian: { accountId: 'alice', displayName: 'Alice' }, role: 'manage', resourceMode: 'plain',
         accessState: 'ready' },
       dataEncryptionKey: encodeBase64(new TextEncoder().encode(JSON.stringify({ t: 'plain', v: null }))),
@@ -834,7 +834,7 @@ describe('callMachineRpc', () => {
       expect(JSON.stringify(payload)).not.toContain('private-bob-token');
       expect(openSessionRequesterBootstrapRpcRequestV1({ request: payload.params,
         machineId: 'machine-session', installationId: 'installed-current',
-        installationPrivateKey: installation.secretKey })?.requesterBootstrap.credentials)
+        installationXWing: installationXWingFixture(installation.secretKey) })?.requesterBootstrap.credentials)
         .toEqual({ token: createOtherComputerSignInToken('private-bob-token', 'machine-session') });
       ack({ ok: true, result: { sessionId: 'bob-session' } });
     });
@@ -843,7 +843,7 @@ describe('callMachineRpc', () => {
       requireCurrentMachine: true })).resolves.toEqual({ sessionId: 'bob-session' });
     for (const kind of ['persistent', 'ephemeral_session_runner'] as const) {
       axiosGet.mockImplementation(async (_url, options) => ({ data: { machine: { storageMode: 'plain', id: 'machine-session', kind,
-        installationId: 'installed-current', installationPublicKey: encodeBase64(installation.publicKey),
+        installationId: 'installed-current', ...machineRowKeysFixture(installation, 'installed-current'),
         dataEncryptionKey: MACHINE_PLAIN_DATA_KEY_MARKER,
         ...(options?.headers?.[MACHINE_ACCESS_CLASS_HTTP_HEADER_V1] === '1'
           ? { accessClass: kind === 'persistent' ? 'restricted' : 'full' } : {}),
@@ -851,7 +851,7 @@ describe('callMachineRpc', () => {
           accessState: 'ready' },
       } } }));
       const sealed = sealSessionRequesterBootstrapRpcRequestV1({ request,
-        installationId: 'installed-current', installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+        installationId: 'installed-current', ...installationRecipientFixture(installation, 'installed-current'), randomBytes: tweetnacl.randomBytes });
       for (const bootstrap of [request, sealed]) {
         await expect(callExactMachineRpc({ credentials: { token: callerToken, encryption: null },
           machineId: 'machine-session', method: RPC_METHODS.SESSION_SPAWN_NEW, request: bootstrap,
@@ -873,13 +873,13 @@ describe('callMachineRpc', () => {
       agentTarget: { kind: 'agent', identity: { pluginId: 'happier.agent.codex', localId: 'codex' } },
     }, requesterBootstrap: { v: 1, disposition: 'ordinary_requester', credentials: { token: callerToken } } } as const;
     axiosGet.mockResolvedValue({ data: { machine: { id: 'machine-session', kind: 'persistent', storageMode: 'plain', accessClass,
-      installationId: 'installed-current', installationPublicKey: encodeBase64(installation.publicKey),
+      installationId: 'installed-current', ...machineRowKeysFixture(installation, 'installed-current'),
       dataEncryptionKey: MACHINE_PLAIN_DATA_KEY_MARKER,
       access: { custodian: { accountId: 'bob', displayName: 'Bob' }, role: 'manage', resourceMode: 'plain', accessState: 'ready' },
     } } });
     socket.emit.mockImplementation((_event, _payload, ack) => ack({ ok: true, result: { sessionId: 'bob-session' } }));
     const sealed = sealSessionRequesterBootstrapRpcRequestV1({ request, installationId: 'installed-current',
-      installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+      ...installationRecipientFixture(installation, 'installed-current'), randomBytes: tweetnacl.randomBytes });
     for (const payload of [request, sealed]) {
       const error: unknown = await callExactMachineRpc({ credentials: { token: callerToken, encryption: null },
         machineId: 'machine-session', method: RPC_METHODS.SESSION_SPAWN_NEW, request: payload,
@@ -897,13 +897,13 @@ describe('callMachineRpc', () => {
     axiosGet.mockImplementation(async url => String(url).endsWith('/v1/account/encryption')
       ? { status: 200, data: { mode: 'e2ee', updatedAt: 1 } }
       : { status: 200, data: { machine: { storageMode: 'plain', id: machineId, kind: 'persistent',
-        installationId: 'installed-current', installationPublicKey: encodeBase64(installation.publicKey), accessClass: 'full',
+        installationId: 'installed-current', ...machineRowKeysFixture(installation, 'installed-current'), accessClass: 'full',
         dataEncryptionKey: MACHINE_PLAIN_DATA_KEY_MARKER,
         access: { custodian: { accountId: 'alice', displayName: 'Alice' }, role: 'manage', resourceMode: 'plain', accessState: 'ready', sessionStart: 'scoped' },
       } } });
     socket.emit.mockImplementation((_event, _payload, ack) => ack({ ok: true, result: { ok: true } }));
     const requesterBootstrap = { v: 1, disposition: 'ordinary_requester', credentials: { token: 'fixture-requester' } } as const;
-    const seal = { installationId: 'installed-current', installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes };
+    const seal = { installationId: 'installed-current', ...installationRecipientFixture(installation, 'installed-current'), randomBytes: tweetnacl.randomBytes };
     const call = { credentials: { token: callerToken, encryption: null }, machineId, requireCurrentMachine: true } as const;
     await expect(callExactMachineRpc({ ...call, method: RPC_METHODS.SESSION_SPAWN_NEW,
       request: sealSessionRequesterBootstrapRpcRequestV1({ ...seal, request: { kind: 'requester_session_bootstrap_v1', requesterBootstrap,
@@ -926,18 +926,18 @@ describe('callMachineRpc', () => {
       requesterBootstrap: { v: 1, disposition: 'ordinary_requester', credentials: { token: 'fixture-requester' } },
     } as const;
     const seal = (id: string) => sealSessionRequesterBootstrapRpcRequestV1({ installationId: id,
-      installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes, request: bootstrap });
+      ...installationRecipientFixture(installation, id), randomBytes: tweetnacl.randomBytes, request: bootstrap });
     axiosGet.mockImplementation(async url => String(url).endsWith('/v1/account/encryption')
       ? { status: 200, data: { mode: 'plain', updatedAt: 1 } }
       : { status: 200, data: { machine: { storageMode: 'plain', id: machineId,
-        installationId, installationPublicKey: encodeBase64(installation.publicKey), accessClass: 'full',
+        installationId, ...machineRowKeysFixture(installation, installationId), accessClass: 'full',
         dataEncryptionKey: encodeBase64(new TextEncoder().encode(JSON.stringify({ t: 'plain', v: null }))),
       } } });
     socket.emit.mockImplementation((_event, payload, ack) => {
       expect(payload.method).toBe(`${machineId}:${RPC_METHODS.DAEMON_WORKFLOW_REQUESTER_CUSTODY}`);
       expect(JSON.stringify(payload)).not.toContain('fixture-requester');
       expect(openSessionRequesterBootstrapRpcRequestV1({ request: payload.params, machineId, installationId,
-        installationPrivateKey: installation.secretKey })).toEqual(bootstrap);
+        installationXWing: installationXWingFixture(installation.secretKey) })).toEqual(bootstrap);
       ack({ ok: true, result: { ok: true } });
     });
     const params = { credentials: { token: 'bob-token', encryption: null }, machineId, requireCurrentMachine: true };
@@ -963,7 +963,7 @@ describe('callMachineRpc', () => {
       targetPath: '/workspace',
     }, requesterBootstrap: { v: 1, disposition: 'ordinary_requester', credentials: { token: 'private-bob-token' } } } as const;
     const machine = { storageMode: 'plain', id: 'machine-session',
-      installationId: 'installed-current', installationPublicKey: encodeBase64(installation.publicKey), accessClass: 'full',
+      installationId: 'installed-current', ...machineRowKeysFixture(installation, 'installed-current'), accessClass: 'full',
       dataEncryptionKey: encodeBase64(new TextEncoder().encode(JSON.stringify({ t: 'plain', v: null }))),
     };
     axiosGet.mockImplementation(async url => String(url).endsWith('/v1/account/encryption')
@@ -982,17 +982,21 @@ describe('callMachineRpc', () => {
     expect(JSON.stringify(emitted)).not.toContain('private-bob-token');
   });
 
-  it.each(['same', 'another'] as const)('seals an own encrypted Machine\'s handoff check when its content names %s installation key', async named => {
+  it.each(['same', 'another signing', 'another X-Wing', 'missing X-Wing'] as const)('sends an own encrypted Machine\'s handoff check only to its checked key (%s)', async named => {
     const installation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3));
     const { encryption } = accountDataKeyCredentials(3);
     const credentials = { token: `header.${Buffer.from(JSON.stringify({ sub: 'bob' })).toString('base64url')}.signature`, encryption };
     const contentKey = new Uint8Array(32).fill(4);
-    const publicKey = named === 'same' ? installation.publicKey : tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(5)).publicKey;
+    const publicKey = named !== 'another signing' ? installation.publicKey : tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(5)).publicKey;
     const codec = createMachineContentCodec({ encryptionMode: 'e2ee', encryptionVariant: 'dataKey', encryptionKey: contentKey });
     const machine = { id: 'machine-session', kind: 'persistent', storageMode: 'e2ee', seq: 1, active: true, activeAt: 1, createdAt: 1, updatedAt: 1,
       revokedAt: null, replacedByMachineId: null, accessClass: 'full', daemonState: null, daemonStateVersion: 0, metadataVersion: 1,
       metadata: codec.encodeStored({ host: 'mac', platform: 'darwin', happyCliVersion: '0.3.0', happyHomeDir: '/home', homeDir: '/home', installationPublicKey: Buffer.from(publicKey).toString('base64url') }),
-      installationId: 'installed-current', installationPublicKey: encodeBase64(installation.publicKey),
+      installationId: 'installed-current', ...machineRowKeysFixture(installation, 'installed-current'),
+      ...(named === 'another X-Wing' ? {
+        installationXWingPublicKey: machineRowKeysFixture(tweetnacl.sign.keyPair(), 'installed-current').installationXWingPublicKey,
+      } : {}),
+      ...(named === 'missing X-Wing' ? { installationXWingPublicKey: null, installationXWingKeySignature: null } : {}),
       dataEncryptionKey: publishedMachineDataEncryptionKey({ contentKey, recipientPublicKey: encryption.publicKey }),
       access: { custodian: { accountId: 'bob', displayName: 'Bob' }, role: 'manage', resourceMode: 'e2ee', accessState: 'ready' } };
     axiosGet.mockImplementation(async url => String(url).endsWith('/v1/account/encryption')
@@ -1009,7 +1013,7 @@ describe('callMachineRpc', () => {
         targetMachineId: 'machine-session', sourceSessionStorageMode: 'persisted', targetPath: '/workspace' },
       requesterBootstrap: { v: 1, disposition: 'ordinary_requester', credentials: { token: credentials.token } } } });
     if (named === 'same') await expect(sent).resolves.toEqual({ ok: true });
-    else await expect(sent).rejects.toMatchObject({ errorCode: 'installation_key_mismatch' });
+    else await expect(sent).rejects.toMatchObject({ errorCode: named === 'missing X-Wing' ? 'target_unavailable' : 'installation_key_mismatch' });
     expect(emitted).toBe(named === 'same' ? 1 : 0);
   });
 
@@ -1026,7 +1030,7 @@ describe('callMachineRpc', () => {
       // The content names the published key in every case; only the binding decides.
       metadata: codec.encodeStored({ host: 'mac', platform: 'darwin', happyCliVersion: '0.3.0', happyHomeDir: '/home', homeDir: '/home',
         installationPublicKey: Buffer.from(installation.publicKey).toString('base64url') }),
-      installationId: 'installed-current', installationPublicKey: encodeBase64(installation.publicKey),
+      installationId: 'installed-current', ...machineRowKeysFixture(installation, 'installed-current'),
       dataEncryptionKey: publishedMachineDataEncryptionKey({ contentKey, recipientPublicKey: encryption.publicKey }),
       ...(proof === 'unconfirmed' ? {} : { installationKeySelfBindingV1: sealMachineInstallationKeySelfBindingV1({
         target: { homeId: 'srv_own', accountId: 'bob', machineId: 'machine-session', installationId: 'installed-current', installationPublicKey: installation.publicKey },
@@ -1071,7 +1075,7 @@ describe('callMachineRpc', () => {
         return { status: 200, data: { machine: { id: machineId, kind: 'persistent', storageMode: 'plain', active: true,
           revokedAt: null, replacedByMachineId: null,
           accessClass: machineId === 'target' ? accessClass : 'full',
-          installationId: `${machineId}-installation`, installationPublicKey: encodeBase64(installation.publicKey),
+          installationId: `${machineId}-installation`, ...machineRowKeysFixture(installation, `${machineId}-installation`),
           dataEncryptionKey: MACHINE_PLAIN_DATA_KEY_MARKER,
           access: { custodian: { accountId: 'bob', displayName: 'Bob' }, role: 'manage', resourceMode: 'plain', accessState: 'ready' },
         } } };
@@ -1222,7 +1226,7 @@ describe('callMachineRpc', () => {
       if (String(url).endsWith('/v1/account/encryption')) return { status: 200, data: { mode: 'plain', updatedAt: 1 } };
       return { status: 200, data: { machine: { storageMode: 'plain', id: 'machine-session', kind: 'persistent',
         active: true, revokedAt: null, replacedByMachineId: null,
-        installationId: 'installed-current', installationPublicKey: encodeBase64(installation.publicKey), accessClass: 'full',
+        installationId: 'installed-current', ...machineRowKeysFixture(installation, 'installed-current'), accessClass: 'full',
         access: { custodian: { accountId: 'alice', displayName: 'Alice' }, role: 'use', resourceMode: 'plain', accessState: 'ready' },
         dataEncryptionKey: encodeBase64(new TextEncoder().encode(JSON.stringify({ t: 'plain', v: null }))),
       } } };

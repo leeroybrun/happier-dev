@@ -1,3 +1,4 @@
+import { installationRecipientFixture, installationXWingFixture } from '../../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import tweetnacl from 'tweetnacl';
@@ -70,9 +71,9 @@ async function withAdaOnGracesComputer(run: (fixture: Readonly<{
                 const sealed = sealSessionRequesterBootstrapRpcRequestV1({ request: { kind: 'requester_session_bootstrap_v1', scope: 'workflow_trigger',
                     input: { executionTarget: { serverId: homeId, machineId }, scopeId: 'nightly', operation: 'retain' },
                     requesterBootstrap: await prepareRequesterSessionForSpawn(account, machineId) },
-                    installationId, installationPublicKey: installation.publicKey, randomBytes: size => new Uint8Array(randomBytes(size)) });
+                    installationId, ...installationRecipientFixture(installation, installationId), randomBytes: size => new Uint8Array(randomBytes(size)) });
                 const opened = openSessionRequesterBootstrapRpcRequestV1({ request: sealed, machineId, installationId,
-                    installationPrivateKey: installation.secretKey });
+                    installationXWing: installationXWingFixture(installation.secretKey) });
                 if (!opened || !('credentials' in opened.requesterBootstrap)) throw new Error('The computer could not open its request');
                 return opened.requesterBootstrap.credentials.token;
             } finally { account.dispose(); }

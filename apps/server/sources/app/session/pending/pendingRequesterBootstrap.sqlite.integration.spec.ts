@@ -1,3 +1,4 @@
+import { installationRecipientFixture } from '../../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { randomUUID, randomBytes } from 'node:crypto';
 import type { Socket } from 'socket.io';
 import tweetnacl from 'tweetnacl';
@@ -88,7 +89,7 @@ describe('admitted Pending requester bootstrap custody', () => {
             kind: 'requester_session_bootstrap_v1', input,
             requesterBootstrap: { v: 1, disposition: 'ordinary_requester', credentials: { token },
                 sessionId: session.id, sessionCreationDisposition: 'created' },
-        }, installationId: machine.installationId!, installationPublicKey: installation.publicKey,
+        }, installationId: machine.installationId!, ...installationRecipientFixture(installation, machine.installationId!),
             randomBytes: length => new Uint8Array(randomBytes(length)) });
         const onboarding = buildSessionHostOnboardingInputV1({ templateName: 'Recipient Bot', templateVersion: '1.0.0' });
         const localId = `plugin-input-v1:${encodeBase64(randomBytes(32), 'base64url')}`;

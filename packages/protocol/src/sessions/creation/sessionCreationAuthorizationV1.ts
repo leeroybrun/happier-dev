@@ -6,7 +6,7 @@ import { RPC_METHODS } from '../../rpc/methods.js';
 import { MachineInstallationProofV1Schema } from '../../machines/identity/installationIdentity.js';
 import { createCanonicalJsonSigningInput } from '../../crypto/canonicalJson.js';
 import { computeCanonicalDomainSeparatedDigest } from '../../crypto/canonicalDigest.js';
-import { decodeBase64, encodeBase64 } from '../../crypto/base64.js';
+import { decodeBase64, decodeCanonicalPaddedBase64, encodeBase64 } from '../../crypto/base64.js';
 import type { ExternalActionExecutionAuthorizationBindingV1, ExternalActionExecutionAuthorizationV1 } from '../../actions/externalActionApi.js';
 import { isSessionActionChildCreationRootV1 } from './sessionCreationActionIdsV1.js';
 import { deriveActionChildRequestIdV1 } from '../../workflows/workflowInvocationIdentityV1.js';
@@ -15,7 +15,9 @@ import { parseSavedSecretRefV1 } from '../../account/settings/savedSecretReferen
 import { listSecretReferenceOverlayV1BindingNames, readSecretReferenceOverlayV1Reference, SecretReferenceOverlayV1Schema, type SecretReferenceOverlayV1 } from '../../profiles/secretReferenceOverlayV1.js';
 import { XWING_DRAFT11_PUBLIC_KEY_BYTES } from '../../crypto/encryptedDataKeyEnvelopeFormatV1.js';
 import { decodeCanonicalBase64UrlFixedLength } from '../../machines/peer/mediation/strictBase64Url.js';
-import type { MachineInstallationBindingPayloadV1 } from '../../machines/identity/installationKeySchemas.js';
+import { MachineInstallationXWingKeySignatureV1Schema, MachineInstallationXWingPublicKeySchema,
+  type MachineInstallationBindingPayloadV1 } from '../../machines/identity/installationKeySchemas.js';
+import { ED25519_PUBLIC_KEY_BYTES, isValidEd25519PublicKey } from '../../crypto/ed25519.js';
 import type { InstallationRecipientV1 } from './sessionRequesterBootstrapV1.js';
 import type { SessionDataKeyCipher } from '../../crypto/sessionDataKeyBundleV0.js';
 import type { MachineSessionSecretGrantContentV1, SessionSecretGrantRequestV1 } from '../../deployments/machineSessionSecretGrantV1.js';
@@ -169,6 +171,24 @@ export async function loadInstallationKeysV1(keys: Readonly<{
   return { installationPublicKey: decodeBase64(keys.installationPublicKey, 'base64url'),
     installationXWing: { publicKey: decodeBase64(keys.installationXWingPublicKey, 'base64url'), kem: await loadXWingDraft11() },
     installationXWingKeySignature: keys.installationXWingKeySignature };
+}
+
+/** Convert an exact Machine row into the common installation sealing input. */
+export async function loadMachineRowRecipientV1(row: Readonly<{
+  installationId?: string | null;
+  installationPublicKey?: unknown;
+  installationXWingPublicKey?: unknown;
+  installationXWingKeySignature?: unknown;
+}>) {
+  if (!row.installationId || typeof row.installationPublicKey !== 'string') return null;
+  const xWing = MachineInstallationXWingPublicKeySchema.safeParse(row.installationXWingPublicKey);
+  if (!xWing.success) return null;
+  const publicKey = decodeCanonicalPaddedBase64(row.installationPublicKey, ED25519_PUBLIC_KEY_BYTES, ED25519_PUBLIC_KEY_BYTES);
+  if (!publicKey || !isValidEd25519PublicKey(publicKey)) return null;
+  const signature = MachineInstallationXWingKeySignatureV1Schema.safeParse(row.installationXWingKeySignature);
+  return { installationId: row.installationId, installationXWingPublicKey: xWing.data,
+    ...await loadInstallationKeysV1({ installationPublicKey: encodeBase64(publicKey, 'base64url'),
+      installationXWingPublicKey: xWing.data, installationXWingKeySignature: signature.data }) };
 }
 
 /** The verified recipient in the form every installation sealer takes. */

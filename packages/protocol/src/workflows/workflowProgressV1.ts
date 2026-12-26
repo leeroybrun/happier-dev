@@ -1,3 +1,4 @@
+import { installationKeyRefusedMessage, INSTALLATION_KEY_REFUSAL_CODES_V1 } from '../sessions/creation/sessionMachineEncryptionAdmission.js';
 import { DiscussionWorkflowProducerV1Schema } from '../discussions/content.js';
 import { FILESYSTEM_WRITE_GUARD_ERROR_CODES } from '../actions/filesystemActionFamily.js';
 import { FilesystemEffectFailureDetailsV1Schema } from '../machines/filesystemFailure.js';
@@ -1167,6 +1168,7 @@ const WORKFLOW_OPERATION_ERROR_CODES_WITHOUT_DETAILS_V1 = [
 ] as const;
 
 export const WORKFLOW_OPERATION_ERROR_CODES_V1 = [
+  ...INSTALLATION_KEY_REFUSAL_CODES_V1,
   'recipient_key_unavailable',
   'recipient_changed',
   ...WORKFLOW_OPERATION_ERROR_CODES_WITHOUT_DETAILS_V1,
@@ -1183,6 +1185,7 @@ export const WORKFLOW_RUN_RECIPIENT_KEY_NEXT_STEP_V1 = 'restore_account_recipien
 
 // The same closed meaning selects localized app copy and the Action's plain-text explanation.
 const workflowProblemCopy = {
+  installationKeyRefused: { key: 'deploymentRecovery.remedy.installation_key_unbound', text: installationKeyRefusedMessage('that computer') },
   approvalWantedBody: { key: 'workflows.run.approvalWantedBody', text: "This Action needs approval before it can continue." },
   authenticationFailed: { key: 'errors.authenticationFailed', text: "Authentication failed. Sign in to the Home again." },
   admission_unavailable: { key: 'session.startFailure.cause.admission_unavailable', text: "The requested work cannot be admitted right now." },
@@ -1314,6 +1317,8 @@ export const WORKFLOW_OPERATION_PROBLEM_COPY_V1 = {
   custody_pending: workflowProblemCopy.custodyPending,
   requester_custody_unavailable: workflowProblemCopy.requesterCustodyUnavailable,
   requester_account_material_unavailable: workflowProblemCopy.requesterCustodyUnavailable,
+  installation_key_unbound: workflowProblemCopy.installationKeyRefused,
+  installation_key_mismatch: workflowProblemCopy.installationKeyRefused,
   recipient_key_unavailable: workflowProblemCopy.recipientKeyUnavailable,
   recipient_changed: workflowProblemCopy.recipientChanged,
   content_unavailable: workflowProblemCopy.contentUnavailable,
@@ -1409,6 +1414,10 @@ export const WorkflowActionFailureV1Schema = lazyZodSchema(() => {
   // remain closed by the owning variant below.
   const envelope = z.omit(ActionExecuteFailureSchema, { errorCode: true, details: true });
   return z.discriminatedUnion('errorCode', [
+  z.extend(envelope, {
+    errorCode: z.enum(INSTALLATION_KEY_REFUSAL_CODES_V1),
+    details: z.object({ machineId: z.string(), recovery: z.literal('restart_daemon') }),
+  }),
   z.extend(envelope, {
     errorCode: z.literal('cancelled'),
   }),

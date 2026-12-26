@@ -1,3 +1,5 @@
+import * as installationStore from '@/daemon/identity/store';
+import { machineRowKeysFixture, installationXWingFixture, installationXWingSeedFixture } from '../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AutomationRunCauseSchema } from '@happier-dev/protocol/automations/automationRunCause';
 import fastify from 'fastify';
@@ -78,6 +80,8 @@ describe('CLI workflow trigger Account codec', () => {
   let closeHome: () => Promise<void>;
   afterEach(async () => { await closeHome(); vi.restoreAllMocks(); });
   beforeEach(async () => {
+    vi.spyOn(installationStore, 'readOrCreateInstallationXWingSeed')
+      .mockImplementation(async identity => installationXWingSeedFixture(Buffer.from(identity.publicKey, 'base64url')));
     for (const adapter of Object.values(network)) adapter.mockReset();
     // Home HTTP: both Account encryption answers describe the same Account.
     const home = fastify();
@@ -201,7 +205,7 @@ describe('CLI workflow trigger Account codec', () => {
     const installation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(17));
     network.publishedMachine.mockResolvedValue({ row: { id: 'shared-machine', installationId: 'installation',
       accessClass: effectiveAccessClass,
-      installationPublicKey: Buffer.from(installation.publicKey).toString('base64'), access: {
+      ...machineRowKeysFixture(installation), access: {
         custodian: { accountId: 'machine-owner', displayName: 'Owner' },
       } }, legacyOwnerOnly: false });
     const { createCliWorkflowTriggerActions } = await import('./workflowTriggers');
@@ -220,7 +224,7 @@ describe('CLI workflow trigger Account codec', () => {
     const installation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(17));
     network.publishedMachine.mockResolvedValue({ row: { id: 'shared-machine', installationId: 'installation',
       accessClass: effectiveAccessClass,
-      installationPublicKey: Buffer.from(installation.publicKey).toString('base64'), access: {
+      ...machineRowKeysFixture(installation), access: {
         custodian: { accountId: 'machine-owner', displayName: 'Owner' },
       } }, legacyOwnerOnly: false });
     const { createCliWorkflowTriggerActions } = await import('./workflowTriggers');
@@ -261,7 +265,7 @@ describe('CLI workflow trigger Account codec', () => {
       expect(network.machineRpc).toHaveBeenCalledOnce();
       const [{ request }] = network.machineRpc.mock.calls[0]!;
       expect(openSessionRequesterBootstrapRpcRequestV1({ request, machineId: project.machineId, installationId: 'installation',
-        installationPrivateKey: installation.secretKey })).toMatchObject({
+        installationXWing: installationXWingFixture(installation.secretKey) })).toMatchObject({
         requesterBootstrap: { credentials: { token: createOtherComputerSignInToken('session-requester', project.machineId) } } });
     }
   });
@@ -271,7 +275,7 @@ describe('CLI workflow trigger Account codec', () => {
     const installation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(17));
     network.publishedMachine.mockResolvedValue({ row: { id: 'shared-machine', installationId: 'installation',
       accessClass: 'full',
-      installationPublicKey: Buffer.from(installation.publicKey).toString('base64'), access: {
+      ...machineRowKeysFixture(installation), access: {
       custodian: { accountId: 'machine-owner', displayName: 'Owner' },
     } }, legacyOwnerOnly: false });
     const { createCliWorkflowTriggerActions } = await import('./workflowTriggers');
@@ -286,7 +290,7 @@ describe('CLI workflow trigger Account codec', () => {
       if (operation === 'retain') expect(network.create).not.toHaveBeenCalled();
       else expect(network.create).toHaveBeenCalledOnce();
       expect(openSessionRequesterBootstrapRpcRequestV1({ request, machineId, installationId: 'installation',
-        installationPrivateKey: installation.secretKey })).toMatchObject({
+        installationXWing: installationXWingFixture(installation.secretKey) })).toMatchObject({
         scope: 'workflow_trigger', input: { executionTarget: { serverId: 'home', machineId },
           operation, scopeId: expect.any(String), automationId: expect.any(String) },
         requesterBootstrap: { credentials: { token: createOtherComputerSignInToken('requester', machineId) } },
@@ -361,7 +365,7 @@ describe('CLI workflow trigger Account codec', () => {
         installationId: 'installation', role: 'use', encryptionMode: 'plain' } } }));
     network.publishedMachine.mockResolvedValue({ row: { id: 'shared-machine', installationId: 'installation',
       accessClass: 'full',
-      installationPublicKey: Buffer.from(installation.publicKey).toString('base64'),
+      ...machineRowKeysFixture(installation),
       access: { custodian: { accountId: 'machine-owner', displayName: 'Owner' }, role: 'use', resourceMode: 'plain', accessState: 'ready' } },
       legacyOwnerOnly: false });
     const token = `e30.${Buffer.from(JSON.stringify({ sub: 'requester', tokenEpoch: 1,
@@ -401,14 +405,14 @@ describe('CLI workflow trigger Account codec', () => {
     const contentKeyFingerprint = convertContentPublicKeyFingerprintToAccountEncryptionMigrateKeyFingerprintV1(material.contentPublicKeyFingerprint);
     network.currentness.mockResolvedValue({ mode: 'e2ee', version: 1, signingKeyFingerprint: null, contentKeyFingerprint, updatedAt: 1 });
     const installation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(17));
-    const computerSeed = new Uint8Array(32).fill(11);
+    const computerSeed = installationXWingSeedFixture(installation.publicKey);
     await mkdir(dirname(configuration.installationIdentityFile), { recursive: true });
     await writeFile(configuration.installationIdentityFile, JSON.stringify({ version: 1, installationId: 'installation', createdAt: 1,
       publicKey: Buffer.from(installation.publicKey).toString('base64url'), privateKey: Buffer.from(installation.secretKey).toString('base64url'),
       xWingSeed: Buffer.from(computerSeed).toString('base64url') }), { mode: 0o600 });
     onTestFinished(async () => { await rm(configuration.installationIdentityFile, { force: true }); });
     const row = { id: 'shared-machine', installationId: 'installation', accessClass: 'full',
-      installationPublicKey: Buffer.from(installation.publicKey).toString('base64'), access: { sessionStart: 'scoped',
+      ...machineRowKeysFixture(installation), access: { sessionStart: 'scoped',
         custodian: { accountId: 'machine-owner', displayName: 'Owner' }, role: 'manage', resourceMode: 'plain', accessState: 'ready' } };
     network.publishedMachine.mockResolvedValue({ row, legacyOwnerOnly: false });
     const computerKey = Buffer.from((await createXWingDraft11Recipient(computerSeed)).publicKey).toString('base64url');
@@ -520,7 +524,7 @@ describe('CLI workflow trigger Account codec', () => {
       { surface: 'cli', authority: 'present_user' });
     const firstSaved = stored;
     const opened = openSessionRequesterBootstrapRpcRequestV1({ request: network.machineRpc.mock.calls[0]![0].request, machineId: row.id,
-      installationId: 'installation', installationPrivateKey: installation.secretKey });
+      installationId: 'installation', installationXWing: installationXWingFixture(installation.secretKey) });
     for (const encoding of ['base64', 'base64url'] as const) expect(JSON.stringify(opened)).not.toContain(Buffer.from(secret).toString(encoding));
     if (!opened || !('armedWorkflow' in opened) || !opened.armedWorkflow || !written.triggerId) throw new Error('Expected the kept Workflow');
     const kept = await openRetainedArmedWorkflowV1({ sealedStart: opened.armedWorkflow, installationXWingSeed: computerSeed,
@@ -567,7 +571,7 @@ describe('CLI workflow trigger Account codec', () => {
     network.session.mockResolvedValue(await served('own-session', row.id, sessionKey));
     const forSession = await schedule();
     const sent = openSessionRequesterBootstrapRpcRequestV1({ request: network.machineRpc.mock.calls[0]![0].request, machineId: row.id,
-      installationId: 'installation', installationPrivateKey: installation.secretKey });
+      installationId: 'installation', installationXWing: installationXWingFixture(installation.secretKey) });
     if (!sent || !('armedWorkflow' in sent) || !sent.armedWorkflow || !forSession.triggerId) throw new Error('Expected the kept Workflow of the Session');
     const keptForSession = await openRetainedArmedWorkflowV1({ sealedStart: sent.armedWorkflow, installationXWingSeed: computerSeed,
       holder: { homeId: 'srv_home', accountId: 'requester', automationId: forSession.set.automationId, triggerId: forSession.triggerId,
@@ -583,7 +587,7 @@ describe('CLI workflow trigger Account codec', () => {
           input: { sessionId: { kind: 'literal', value: 'own-session' }, message: { kind: 'literal', value: 'Hi' } } }] }) },
       project: { machineId: row.id, directory: '/work' }, trigger }, { surface: 'cli', authority: 'present_user' });
       const bootstrap = openSessionRequesterBootstrapRpcRequestV1({ request: network.machineRpc.mock.calls[0]![0].request, machineId: row.id,
-        installationId: 'installation', installationPrivateKey: installation.secretKey });
+        installationId: 'installation', installationXWing: installationXWingFixture(installation.secretKey) });
       if (!bootstrap || !('armedWorkflow' in bootstrap) || !bootstrap.armedWorkflow || !write.triggerId) throw new Error('Expected the kept Workflow of the step');
       const keptForStep = await openRetainedArmedWorkflowV1({ sealedStart: bootstrap.armedWorkflow, installationXWingSeed: computerSeed,
         holder: { homeId: 'srv_home', accountId: 'requester', automationId: write.set.automationId, triggerId: write.triggerId,
@@ -669,9 +673,9 @@ describe('CLI workflow trigger Account codec', () => {
     await renewKeptWorkflowAccounts(own);
     stored = renewed;
     const otherKey = Buffer.from((await createXWingDraft11Recipient(new Uint8Array(32).fill(12))).publicKey).toString('base64url');
-    network.preparedMachine.mockImplementation(async () => ({ machineId: row.id, status: 'found', machine: { ...row, managedMachineRef: null,
-      metadata: null, metadataVersion: 0, daemonState: null, daemonStateVersion: 0, installationXWingPublicKey: otherKey } }));
+    network.publishedMachine.mockResolvedValue({ row: { ...row, installationXWingPublicKey: otherKey }, legacyOwnerOnly: false });
     await renewKeptWorkflowAccounts(own);
+    network.publishedMachine.mockResolvedValue({ row, legacyOwnerOnly: false });
     expect(network.machineRpc).toHaveBeenCalledOnce();
     expect(network.reconcile).toHaveBeenCalledOnce();
 

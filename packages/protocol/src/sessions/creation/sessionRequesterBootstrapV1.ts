@@ -1,3 +1,4 @@
+import { installationKeyRefusedMessage, type INSTALLATION_KEY_REFUSAL_CODES_V1 } from './sessionMachineEncryptionAdmission.js';
 import { SessionIdSchema } from '../idsV1.js';
 import { WorkflowRunIdV1Schema } from '../../workflows/workflowIdsV1.js';
 import { AdmittedPresetSecretBindingsV1Schema } from '../../profiles/secretReferenceOverlayV1.js';
@@ -26,12 +27,10 @@ import { readSessionStopChildTargetV1 } from '../../actions/sessionFolderArchive
 import { SessionSpawnNewInputV2Schema } from './sessionSpawnNewInputV2.js';
 import { isSessionProjectFilesSourceOpenChildRecipientOperandV1, projectManagedWorkflowGuestProjectV1,
   readManagedWorkflowProjectFilesPlacementV1 } from './sessionProjectFilesOpenV1.js';
-import { ed25519 } from '@noble/curves/ed25519';
 import { decodeBase64, encodeBase64 } from '../../crypto/base64.js';
 import { createRequesterAccountKeyProofV1, RequesterAccountKeyProofV1Schema, type AccountProofKeysV1, type RequesterAccountKeyProofV1 } from '../../crypto/accountKeyProofV1.js';
 import { ENCRYPTED_DATA_KEY_SELF_TAG, readEncryptedDataKeyEnvelopeV1Base64Tag } from '../../crypto/encryptedDataKeyEnvelopeFormatV1.js';
-import { sealBoxBundle, openBoxBundleWithSecretKey } from '../../crypto/boxBundle.js';
-import { isValidEd25519PublicKey, ED25519_SECRET_KEY_BYTES } from '../../crypto/ed25519.js';
+import { isValidEd25519PublicKey } from '../../crypto/ed25519.js';
 import { createCanonicalJsonSigningInput } from '../../crypto/canonicalJson.js';
 import { SessionHandoffPrepareTargetPrivateRequestV1Schema, SessionHandoffExistingStateCheckRequestV3Schema } from '../control/handoff/handoffSchemas.js';
 import { ExternalActionExecutionAuthorizationV1Schema, ExternalActionManagedContinuationV1Schema, ExternalActionRequestEnvelopeSchema, ExternalActionTargetV1Schema,
@@ -1074,9 +1073,10 @@ export function readExecutorKeyPinFromMachineContentV1(machine: Readonly<{ machi
     installationKeyFingerprint: computeMachineInstallationKeyFingerprintV1(decodeBase64(machine.installationPublicKey, 'base64url')) };
 }
 
-function refuseInstallationKey(code: 'installation_key_unbound' | 'installation_key_mismatch',
-  details: Readonly<Record<string, unknown>>, message: string = code): never {
-  throw createActionExecuteFailureError({ ok: false, errorCode: code, error: message, effectAttempted: false, details: { ...details } });
+function refuseInstallationKey(code: typeof INSTALLATION_KEY_REFUSAL_CODES_V1[number],
+  details: Readonly<Record<string, unknown>>, message?: string): never {
+  const error = message ?? (details.recovery === 'restart_daemon' ? installationKeyRefusedMessage('that computer') : code);
+  throw createActionExecuteFailureError({ ok: false, errorCode: code, error, effectAttempted: false, details: { ...details } });
 }
 
 function isInstallationKeyPinnedV1(pin: InstallationKeyPinV1, machineId: string, fingerprint: string): boolean {
@@ -1200,17 +1200,29 @@ function sealInstallationContext(input: InstallationRecipientV1 & Readonly<{
   pinnedByEnvironment?: boolean;
   machineId: string; accountEncryptionMode: 'plain' | 'e2ee' | undefined; executorKeyPin?: InstallationKeyPinV1 | null | undefined;
 }>) {
+  const seal = prepareInstallationSealer(input.accountEncryptionMode === 'e2ee' ? input
+    : { ...input, executorKeyPin: undefined, pinnedByEnvironment: false });
+  return seal(input.plaintext, input.context);
+}
+
+type InstallationSealerInput = InstallationRecipientV1 & Readonly<{
+  machineId: string; installationId: string; randomBytes(length: number): Uint8Array;
+  pinnedByEnvironment?: boolean; executorKeyPin?: InstallationKeyPinV1 | null | undefined;
+}>;
+
+/** Check the installation once, before preparing any work for it. */
+function prepareInstallationSealer(input: InstallationSealerInput) {
   if (!isValidEd25519PublicKey(input.installationPublicKey)) throw new Error('invalid_installation_public_key');
-  if (input.accountEncryptionMode === 'e2ee') {
-    assertExecutorKeyPinnedV1(input);
-    if (input.executorKeyPin || input.pinnedByEnvironment) assertXWingKeyNamedV1({ ...input,
-      pinnedXWingPublicKey: input.executorKeyPin?.installationXWingPublicKey });
-  }
-  const ciphertext = sealXWingBoxV1({ plaintext: new TextEncoder().encode(JSON.stringify(input.plaintext)),
-    recipientPublicKey: input.installationXWing.publicKey, purpose: 'requester-bootstrap', context: input.context,
-    kem: input.installationXWing.kem, randomBytes: input.randomBytes });
-  return { kind: 'installation_sealed_v1' as const, installationId: input.installationId,
-    ciphertext: encodeBase64(ciphertext, 'base64url') };
+  assertExecutorKeyPinnedV1(input);
+  if (input.executorKeyPin || input.pinnedByEnvironment) assertXWingKeyNamedV1({ ...input,
+    pinnedXWingPublicKey: input.executorKeyPin?.installationXWingPublicKey });
+  return (plaintext: unknown, context: Uint8Array) => {
+    const ciphertext = sealXWingBoxV1({ plaintext: new TextEncoder().encode(JSON.stringify(plaintext)),
+      recipientPublicKey: input.installationXWing.publicKey, purpose: 'requester-bootstrap', context,
+      kem: input.installationXWing.kem, randomBytes: input.randomBytes });
+    return { kind: 'installation_sealed_v1' as const, installationId: input.installationId,
+      ciphertext: encodeBase64(ciphertext, 'base64url') };
+  };
 }
 
 function projectRequesterAccountContextPurpose(input: ExternalActionRequesterAccountContextPurposeV1, machineId: string) {
@@ -1676,23 +1688,29 @@ function readInstalledRequestMachineId(request: InstalledRequest): string {
   return request.kind === 'requester_session_bootstrap_v1' ? request.input.executionTarget.machineId : request.input.targetMachineId;
 }
 
-type SealInstalledRequestInput<T extends InstalledRequest> = Readonly<{
-  request: T; installationId: string; installationPublicKey: Uint8Array; randomBytes(length: number): Uint8Array;
-  /** From the Machine content the sender opened; see `readExecutorKeyPinFromMachineContentV1`. */
-  executorKeyPin?: InstallationKeyPinV1 | null | undefined;
-}>;
+/** Pending stores only the box. Its opener knows the installation and reads the Session binding inside. */
+function installedRequestBoxContextV1({ machineId, installationId }: Readonly<{ machineId: string; installationId: string }>): Uint8Array {
+  return new TextEncoder().encode(createCanonicalJsonSigningInput({ kind: 'installed_request', machineId, installationId }));
+}
+
+type SealInstalledRequestInput<T extends InstalledRequest> =
+  Omit<InstallationSealerInput, 'machineId' | 'pinnedByEnvironment'> & Readonly<{ request: T }>;
+
+/** A checked recipient and its bound sealer, usable before the request's contents are prepared. */
+export function prepareInstalledRequestSealerV1(input: Omit<InstallationSealerInput, 'pinnedByEnvironment'>) {
+  const seal = prepareInstallationSealer(input);
+  const context = installedRequestBoxContextV1(input);
+  return <T extends InstalledRequest>(request: T) => {
+    const plaintext = InstallationPlaintextV1Schema.parse({ v: 1, machineId: input.machineId,
+      installationId: input.installationId, request });
+    if (readInstalledRequestMachineId(plaintext.request) !== input.machineId) throw new Error('private_target_mismatch');
+    const { requesterBootstrap: _requesterBootstrap, armedWorkflow: _armedWorkflow, ...routing } = { armedWorkflow: undefined, ...request };
+    return { ...routing, requesterBootstrap: seal(plaintext, context) };
+  };
+}
 
 function sealInstalledRequest<T extends InstalledRequest>(input: SealInstalledRequestInput<T>) {
-  if (!isValidEd25519PublicKey(input.installationPublicKey)) throw new Error('invalid_installation_public_key');
-  assertExecutorKeyPinnedV1({ ...input, machineId: readInstalledRequestMachineId(input.request) });
-  const plaintext = InstallationPlaintextV1Schema.parse({ v: 1, machineId: readInstalledRequestMachineId(input.request),
-    installationId: input.installationId, request: input.request });
-  const ciphertext = sealBoxBundle({ plaintext: new TextEncoder().encode(JSON.stringify(plaintext)),
-    recipientPublicKey: ed25519.utils.toMontgomery(input.installationPublicKey), randomBytes: input.randomBytes });
-  const { requesterBootstrap: _requesterBootstrap, armedWorkflow: _armedWorkflow, ...request } = { armedWorkflow: undefined, ...input.request };
-  return { ...request,
-    requesterBootstrap: { kind: 'installation_sealed_v1' as const, installationId: plaintext.installationId,
-      ciphertext: encodeBase64(ciphertext, 'base64url') } };
+  return prepareInstalledRequestSealerV1({ ...input, machineId: readInstalledRequestMachineId(input.request) })(input.request);
 }
 
 function withoutAccountKeyProof<T extends Readonly<{ requesterBootstrap: object }>>(request: T) {
@@ -1716,7 +1734,7 @@ export function readProvenSessionRequesterRequestV1(request: InstalledRequest): 
   return { request: withoutAccountKeyProof(request), ...(accountKeyProof ? { proof: accountKeyProof } : {}) };
 }
 
-/** Existing box framing; confidentiality is independent of Machine content storage mode. */
+/** Confidentiality is independent of Machine content storage mode. */
 export function sealSessionRequesterBootstrapRpcRequestV1(input: SealInstalledRequestInput<OpenedRequest>) {
   const request = SessionRequesterBootstrapOpenedRequestV1Schema.parse(input.request);
   return sealInstalledRequest({ ...input, request });
@@ -1734,38 +1752,32 @@ export function sealSessionRequesterHandoffWorkspaceCaptureRpcRequestV1(input: S
   return sealInstalledRequest({ ...input, request: SessionRequesterHandoffWorkspaceCaptureOpenedRequestV1Schema.parse(input.request) });
 }
 
+export type OpenInstalledRequestInput = Readonly<{
+  request: unknown; machineId: string; installationId: string; installationXWing: InstallationXWingOpenerV1;
+}>;
+
 /** The host supplies its current local installation, never a caller-selected key. */
-export function openSessionRequesterBootstrapRpcRequestV1(input: Readonly<{
-  request: unknown; machineId: string; installationId: string; installationPrivateKey: Uint8Array;
-}>): OpenedRequest | null {
+export function openSessionRequesterBootstrapRpcRequestV1(input: OpenInstalledRequestInput): OpenedRequest | null {
   const request = openInstalledRequest(input, true);
   return request?.kind === 'requester_session_bootstrap_v1' ? request : null;
 }
 
-export function openSessionRequesterHandoffBootstrapRpcRequestV1(input: Readonly<{
-  request: unknown; machineId: string; installationId: string; installationPrivateKey: Uint8Array;
-}>): OpenedHandoffRequest | null {
+export function openSessionRequesterHandoffBootstrapRpcRequestV1(input: OpenInstalledRequestInput): OpenedHandoffRequest | null {
   const request = openInstalledRequest(input);
   return request?.kind === 'requester_session_handoff_bootstrap_v1' ? request : null;
 }
 
-export function openSessionRequesterHandoffPreflightBootstrapRpcRequestV1(input: Readonly<{
-  request: unknown; machineId: string; installationId: string; installationPrivateKey: Uint8Array;
-}>): OpenedHandoffPreflightRequest | null {
+export function openSessionRequesterHandoffPreflightBootstrapRpcRequestV1(input: OpenInstalledRequestInput): OpenedHandoffPreflightRequest | null {
   const request = openInstalledRequest(input);
   return request?.kind === 'requester_session_handoff_preflight_bootstrap_v1' ? request : null;
 }
 
-export function openSessionRequesterHandoffWorkspaceCaptureRpcRequestV1(input: Readonly<{
-  request: unknown; machineId: string; installationId: string; installationPrivateKey: Uint8Array;
-}>): OpenedHandoffWorkspaceCaptureRequest | null {
+export function openSessionRequesterHandoffWorkspaceCaptureRpcRequestV1(input: OpenInstalledRequestInput): OpenedHandoffWorkspaceCaptureRequest | null {
   const request = openInstalledRequest(input);
   return request?.kind === 'requester_session_handoff_workspace_capture_v1' ? request : null;
 }
 
-function openInstalledRequest(input: Readonly<{
-  request: unknown; machineId: string; installationId: string; installationPrivateKey: Uint8Array;
-}>, allowSealedSessionBirth = false): InstalledRequest | null {
+function openInstalledRequest(input: OpenInstalledRequestInput, allowSealedSessionBirth = false): InstalledRequest | null {
   try {
     const parsed = z.union([SessionRequesterBootstrapRpcRequestV1Schema, SessionRequesterHandoffBootstrapRpcRequestV1Schema,
       SessionRequesterHandoffPreflightBootstrapRpcRequestV1Schema, SessionRequesterHandoffWorkspaceCaptureRpcRequestV1Schema]).safeParse(input.request);
@@ -1774,12 +1786,9 @@ function openInstalledRequest(input: Readonly<{
       : parsed.success && 'kind' in parsed.data.requesterBootstrap ? parsed.data.requesterBootstrap : null;
     if (!sealed || sealed.installationId !== input.installationId
       || parsed.success && (parsed.data.kind === 'requester_session_bootstrap_v1' ? parsed.data.input.executionTarget.machineId
-        : parsed.data.input.targetMachineId) !== input.machineId
-      || input.installationPrivateKey.length !== ED25519_SECRET_KEY_BYTES) return null;
-    const opened = openBoxBundleWithSecretKey({ bundle: decodeBase64(sealed.ciphertext, 'base64url'),
-      recipientSecretKey: ed25519.utils.toMontgomerySecret(input.installationPrivateKey.subarray(0, 32)) });
-    if (!opened) return null;
-    const plaintext = InstallationPlaintextV1Schema.safeParse(JSON.parse(new TextDecoder().decode(opened)));
+        : parsed.data.input.targetMachineId) !== input.machineId) return null;
+    const plaintext = InstallationPlaintextV1Schema.safeParse(
+      openInstallationSealedValue(sealed, installedRequestBoxContextV1(input), input.installationXWing));
     if (!plaintext.success || plaintext.data.machineId !== input.machineId
       || plaintext.data.installationId !== input.installationId
       || readInstalledRequestMachineId(plaintext.data.request) !== input.machineId) return null;

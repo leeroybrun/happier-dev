@@ -17,6 +17,7 @@ import { readdir, rm } from 'node:fs/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import { readProvenSessionRequesterRequestV1, type ProvenRequesterRequestV1, openSessionRequesterBootstrapRpcRequestV1, type ExternalActionRequesterInvocationV1, type RequesterActionChoicesV1, type SessionRequesterBootstrapV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
+import { withInstallationXWing } from '@/daemon/externalActions/openInstalledControllerCodec';
 import { decodeBase64 } from '@happier-dev/protocol/crypto/base64';
 import type { SessionPendingRequesterBootstrapV1 } from '@happier-dev/protocol/sessions/messages/sessionPendingMachineAdmissionV1';
 import type { ManagedWorkspaceRefV2 } from '@happier-dev/protocol/workspaces/workspaceRefV1';
@@ -1128,10 +1129,12 @@ export async function resolveRequesterSessionBootstrapFromCustody(input: Readonl
       || target.homeId !== await boundary.getObservedServerIdentityId?.()
       || expected && !isDeepStrictEqual(expected, attribution)) return null;
     if (descriptor.requesterBootstrap.kind !== 'installation_sealed_v1') return null;
-    const opened = openSessionRequesterBootstrapRpcRequestV1({ request: descriptor.requesterBootstrap,
-      machineId: boundary.machineId, installationId: installation.installationId,
-      installationPrivateKey: typeof installation.privateKey === 'string'
-        ? decodeBase64(installation.privateKey, 'base64url') : installation.privateKey });
+    const privateKey = typeof installation.privateKey === 'string'
+      ? decodeBase64(installation.privateKey, 'base64url') : installation.privateKey;
+    const opened = await withInstallationXWing({ installationId: installation.installationId,
+      installationPrivateKey: privateKey }, installationXWing =>
+      openSessionRequesterBootstrapRpcRequestV1({ request: descriptor.requesterBootstrap,
+        machineId: boundary.machineId, installationId: installation.installationId, installationXWing }));
     if (!opened || opened.scope === 'workflow_trigger' || !('sessionId' in opened.requesterBootstrap)
       || opened.requesterBootstrap.sessionId !== input.sessionId) return null;
     const credentials = decodeStoredCredentials(opened.requesterBootstrap.credentials);

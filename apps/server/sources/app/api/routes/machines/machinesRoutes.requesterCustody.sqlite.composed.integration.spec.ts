@@ -1,3 +1,4 @@
+import { installationXWingFixture, installationXWingPublicKeyFixture } from '../../../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { Server } from 'socket.io';
@@ -62,7 +63,8 @@ describe('SQLite Machine access projection → UI requester Account delivery', (
                 homeDir: '/home/alice', happyHomeDir: '/home/alice/.happier' }),
             daemonState: encodePlainMachineStoredContent({ status: 'running' }),
             dataEncryptionKey: decodeBase64(MACHINE_PLAIN_DATA_KEY_MARKER), installationId: randomUUID(),
-            installationPublicKey: installation.publicKey } });
+            installationPublicKey: installation.publicKey,
+            installationXWingPublicKey: installationXWingPublicKeyFixture(installation.publicKey) } });
         await inTx(tx => setEligibleMachineAccessGrantInTx(tx, { actorAccountId: owner.id, machineId: machine.id,
             principal: { kind: 'account', accountId: requester.id }, level: 'view' }));
         // No Home offers Restricted as a choice yet; a stored Restricted share must hold all the same.
@@ -122,7 +124,7 @@ describe('SQLite Machine access projection → UI requester Account delivery', (
                 expect(emitted).toHaveLength(1);
                 expect(JSON.stringify(emitted)).not.toContain(madeForMachine);
                 const opened = openSessionRequesterBootstrapRpcRequestV1({ request: emitted[0], machineId: machine.id,
-                    installationId: machine.installationId!, installationPrivateKey: installation.secretKey });
+                    installationId: machine.installationId!, installationXWing: installationXWingFixture(installation.secretKey) });
                 expect(opened?.requesterBootstrap.credentials.token === madeForMachine).toBe(true);
             }
         } finally {

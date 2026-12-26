@@ -48,7 +48,8 @@ import {
 } from './machineRpcTimeoutError';
 import { resolveMachineRpcTargetServerId } from './resolveMachineRpcTargetServerId';
 import { resolveRunnerMachineContentKeyTrustV1 } from '@/sync/domains/machines/runnerMachineContentKeyTrust';
-import { readMachineInstallationPublicKey } from '@/sync/domains/machines/machineInstallationPublicKey';
+import { loadMachineRowRecipientV1 } from '@happier-dev/protocol/sessions/creation/sessionCreationAuthorizationV1';
+import { MACHINE_PREPARED_BIRTH_PROJECTION_V1 } from '@happier-dev/protocol/machines/machineReadBatchV1';
 import {
     isMachineRequestReachabilityFailure,
     recordMachineRequestFailed,
@@ -91,6 +92,8 @@ type ScopedMachineTransportSelection = Readonly<{
     mode: 'plain' | 'e2ee';
     installationId?: string | null;
     installationPublicKey?: string | null;
+    installationXWingPublicKey?: string | null;
+    installationXWingKeySignature?: string | null;
     accessClass?: MachineAccessClassV1;
     access?: AccessibleMachineAccessV1;
     machineKind?: 'persistent' | 'ephemeral_session_runner';
@@ -113,30 +116,34 @@ async function prepareScopedMachineRequestPayload<A>(
     const { SessionRequesterBootstrapRpcRequestV1Schema, sealSessionRequesterBootstrapRpcRequestV1 } =
         await import('@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1');
     const request = SessionRequesterBootstrapRpcRequestV1Schema.safeParse(params.payload);
-    if (privateBootstrap) await requireMachineRequesterCustodyAccessV1({ requesterAccountId: target.targetAccountId ?? '',
+    const custodyAccess = privateBootstrap ? await requireMachineRequesterCustodyAccessV1({ requesterAccountId: target.targetAccountId ?? '',
         accountEncryptionMode: readAccountMode,
         // Its sender sealed it after asking this same owner, and an encrypted Account's schedule brings no Account key.
         scopedStart: request.success && request.data.scope === 'workflow_trigger' && 'kind' in request.data.requesterBootstrap,
-        machine: { access: transport.access, accessClass: transport.accessClass, kind: transport.machineKind } });
-    if (transport.mode !== 'plain') return params.payload;
-    const installationId = transport.installationId;
-    const publicKey = readMachineInstallationPublicKey(transport.installationPublicKey);
+        machine: { access: transport.access, accessClass: transport.accessClass, kind: transport.machineKind } }) : undefined;
+    if (transport.mode !== 'plain' && custodyAccess !== 'deliver') return params.payload;
     const expectedMethod = request.success && request.data.scope === 'workflow_trigger'
         ? RPC_METHODS.DAEMON_WORKFLOW_REQUESTER_CUSTODY : RPC_METHODS.SESSION_SPAWN_NEW;
-    if (params.method !== expectedMethod || !request.success || !installationId || !publicKey
+    if (params.method !== expectedMethod || !request.success
         || request.data.input.executionTarget.machineId !== target.machineId
         || request.data.input.executionTarget.serverId !== target.targetServerId) {
         throw createRpcCallError({ error: 'Private Machine payload requires an encrypted transport', errorCode: 'MACHINE_ENCRYPTION_UNAVAILABLE' });
     }
     if ('kind' in request.data.requesterBootstrap) {
-        if (request.data.requesterBootstrap.installationId !== installationId) {
+        if (request.data.requesterBootstrap.installationId !== transport.installationId) {
             throw createRpcCallError({ error: 'Private Machine payload has a stale installation', errorCode: 'MACHINE_ENCRYPTION_UNAVAILABLE' });
         }
         return request.data;
     }
+    const recipient = await loadMachineRowRecipientV1(transport);
+    if (!recipient) throw createRpcCallError({ error: 'Machine installation key unavailable', errorCode: 'target_unavailable' });
+    const executorKeyPin = transport.mode === 'e2ee'
+        ? (await import('@/sync/api/externalActionAccountTransport')).readOpenedExecutorKeyPinForScope(
+            createServerAccountScope(target.targetServerId, target.targetAccountId), target.machineId)
+        : undefined;
     return sealSessionRequesterBootstrapRpcRequestV1({ request: {
         ...request.data, requesterBootstrap: request.data.requesterBootstrap,
-    }, installationId, installationPublicKey: publicKey, randomBytes: getRandomBytes });
+    }, ...recipient, executorKeyPin, randomBytes: getRandomBytes });
 }
 
 function createMachineRpcTimeoutError(params: Readonly<{
@@ -494,7 +501,7 @@ async function machineRpcWithServerTransport<R, A>(
                     === resolveAuthCredentialsScopeKey(credentials ?? { token: context.token })
                     ? observedMachine : null,
             );
-            const machineForTransport = privateBootstrap && !admittedMachine?.accessClass ? undefined : admittedMachine;
+            const machineForTransport = privateBootstrap && (!admittedMachine?.accessClass || !admittedMachine.installationXWingPublicKey) ? undefined : admittedMachine;
             // On Sync's own applied Home, Account and credential, its push-maintained
             // Machine projection is the authority the same Home would serve: no row read.
             const capturedProjection = params.contentFree ? null : await timeoutBudget.runWithinTimeout('scoped', async () =>
@@ -515,7 +522,8 @@ async function machineRpcWithServerTransport<R, A>(
             // independent runner-trust preparation can yield to ready peers.
             machineRowsPreparation = !params.contentFree && !machineForTransport && !projected && context.readTransport
                 ? prepareMachineRows({ readTransport: context.readTransport, signal: setupCancellation.signal,
-                    includeAccessClass: privateBootstrap }) : undefined;
+                    includeAccessClass: privateBootstrap,
+                    ...(privateBootstrap ? { projection: MACHINE_PREPARED_BIRTH_PROJECTION_V1 } : {}) }) : undefined;
             // Authentication/socket readiness does not depend on opening Machine content.
             // Both preparations consume the same caller deadline; no RPC is emitted until
             // the fresh key/access checks below have admitted its exact content context.

@@ -4,7 +4,7 @@ import { DEFAULT_ACTIONS_SETTINGS_V1 } from '../../account/settings/accountSetti
 import { DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1, ProviderConnectionsCatalogV1Schema } from '../../providers/connections/connectionRowsV1.js';
 import { SESSION_SPAWN_MACHINE_SETUP_CHILDREN_V1 } from '../../machines/managed/actionIdsV1.js';
 import { projectExternalActionMachineRuntimeDemandV1 } from '../../actions/actionSpecs.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import tweetnacl from 'tweetnacl';
 import * as bootstrap from './sessionRequesterBootstrapV1.js';
 import { SessionHandoffPrepareTargetRequestSchema } from '../control/handoff/handoffSchemas.js';
@@ -128,8 +128,7 @@ describe('requester bootstrap installation confidentiality', () => {
 
   describe('Account keys', () => {
     const installation = tweetnacl.sign.keyPair();
-    const recipient = { machineId: 'machine', installationId: 'installation', installationXWing: installationXWingFixture(installation.secretKey),
-      installationPrivateKey: installation.secretKey };
+    const recipient = { machineId: 'machine', installationId: 'installation', installationXWing: installationXWingFixture(installation.secretKey) };
     const key = () => encodeBase64(tweetnacl.randomBytes(32), 'base64');
     const keyed = [
       ['the content root', { rotatedContent: { contentRoot: key(), recoveryLocator: key() } }],
@@ -150,7 +149,7 @@ describe('requester bootstrap installation confidentiality', () => {
       randomBytes: tweetnacl.randomBytes });
     const sealStart = (credentials: { token: string }) => bootstrap.sealSessionRequesterBootstrapRpcRequestV1({
       request: { ...request, requesterBootstrap: { ...request.requesterBootstrap, credentials } },
-      installationId: 'installation', installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+      installationId: 'installation', ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes });
 
     it.each(keyed)('never enter a box: %s is refused for an own and for another person\'s Machine', (_name, keys) => {
       const credentials = { token: 'fixture-bearer', ...keys };
@@ -1036,15 +1035,15 @@ describe('requester bootstrap installation confidentiality', () => {
     if (typeof seal !== 'function' || typeof open !== 'function') throw new Error('Missing private preflight carrier');
     const installation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3));
     const sealed = seal({ request: preflight, installationId: 'installation',
-      installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+      ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes });
     expect(JSON.stringify(sealed)).not.toContain(request.requesterBootstrap.credentials.token);
     const read = (value: unknown, installationId = 'installation') => open({ request: value, machineId: 'machine',
-      installationId, installationPrivateKey: installation.secretKey });
+      installationId, installationXWing: installationXWingFixture(installation.secretKey) });
     expect(read(sealed)).toEqual(preflight);
     expect(read(sealed, 'replacement')).toBeNull();
     expect(read({ ...sealed, input: { ...preflight.input, sessionId: 'another-session' } })).toBeNull();
     expect(bootstrap.openSessionRequesterHandoffBootstrapRpcRequestV1({ request: sealed, machineId: 'machine',
-      installationId: 'installation', installationPrivateKey: installation.secretKey })).toBeNull();
+      installationId: 'installation', installationXWing: installationXWingFixture(installation.secretKey) })).toBeNull();
   });
   it('seals the existing-Session handoff on the same installed-key carrier without changing its identity', () => {
     const handoff = { kind: 'requester_session_handoff_bootstrap_v1', input: {
@@ -1058,11 +1057,17 @@ describe('requester bootstrap installation confidentiality', () => {
     expect(typeof open).toBe('function');
     if (typeof seal !== 'function' || typeof open !== 'function') throw new Error('Missing private handoff carrier');
     const installation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3));
-    const sealed = seal({ request: handoff, installationId: 'installation',
-      installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+    const recipient = installationRecipientFixture(installation);
+    const executorKeyPin = { machineId: 'machine', installationKeyFingerprint: computeMachineInstallationKeyFingerprintV1(installation.publicKey) };
+    const randomBytes = vi.fn(tweetnacl.randomBytes);
+    expect(() => seal({ request: handoff, installationId: 'installation', ...recipient, executorKeyPin, randomBytes,
+      installationXWing: installationRecipientFixture(tweetnacl.sign.keyPair()).installationXWing }))
+      .toThrow(expect.objectContaining({ errorCode: 'installation_key_mismatch', effectAttempted: false }));
+    expect(randomBytes).not.toHaveBeenCalled();
+    const sealed = seal({ request: handoff, installationId: 'installation', ...recipient, executorKeyPin, randomBytes });
     expect(JSON.stringify(sealed)).not.toContain(request.requesterBootstrap.credentials.token);
     const read = (value: unknown, installationId = 'installation', installationPrivateKey = installation.secretKey) =>
-      open({ request: value, machineId: 'machine', installationId, installationPrivateKey });
+      open({ request: value, machineId: 'machine', installationId, installationXWing: installationXWingFixture(installationPrivateKey) });
     expect(read(sealed)).toEqual(handoff);
     expect(read(sealed, 'replacement')).toBeNull();
     expect(read(sealed, 'installation', tweetnacl.sign.keyPair().secretKey)).toBeNull();
@@ -1070,9 +1075,9 @@ describe('requester bootstrap installation confidentiality', () => {
     expect(read({ ...sealed, input: { ...handoff.input, sourceMachineId: 'different-source' } })).toBeNull();
     expect(SessionHandoffPrepareTargetRequestSchema.safeParse({ ...handoff.input, predecessorExtension: true }).success).toBe(true);
     expect(() => seal({ request: { ...handoff, input: { ...handoff.input, predecessorExtension: true } },
-      installationId: 'installation', installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes })).toThrow();
+      installationId: 'installation', ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes })).toThrow();
     expect(bootstrap.openSessionRequesterBootstrapRpcRequestV1({ request: sealed, machineId: 'machine',
-      installationId: 'installation', installationPrivateKey: installation.secretKey })).toBeNull();
+      installationId: 'installation', installationXWing: installationXWingFixture(installation.secretKey) })).toBeNull();
   });
   it.each(['retain', 'retire'] as const)('seals %s Workflow custody on the existing private installation carrier', operation => {
     const scoped = { kind: 'requester_session_bootstrap_v1', scope: 'workflow_trigger',
@@ -1080,11 +1085,11 @@ describe('requester bootstrap installation confidentiality', () => {
       requesterBootstrap: request.requesterBootstrap } as const;
     const installation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3));
     const sealed = bootstrap.sealSessionRequesterBootstrapRpcRequestV1({ request: scoped,
-      installationId: 'installation', installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+      installationId: 'installation', ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes });
     expect(bootstrap.SessionRequesterBootstrapRpcRequestV1Schema.safeParse(sealed).success).toBe(true);
     expect(JSON.stringify(sealed)).not.toContain(request.requesterBootstrap.credentials.token);
     const open = (value: unknown, installationId = 'installation') => bootstrap.openSessionRequesterBootstrapRpcRequestV1({
-      request: value, machineId: 'machine', installationId, installationPrivateKey: installation.secretKey });
+      request: value, machineId: 'machine', installationId, installationXWing: installationXWingFixture(installation.secretKey) });
     expect(open(sealed)).toEqual(scoped);
     expect(open(sealed, 'another-installation')).toBeNull();
     expect(open({ ...sealed, input: { ...scoped.input, scopeId: 'another-trigger' } })).toBeNull();
@@ -1093,8 +1098,17 @@ describe('requester bootstrap installation confidentiality', () => {
     expect(open({ ...sealed, scope: 'session' })).toBeNull();
     // A schedule's own Workflow travels inside the same box, never beside it.
     const withWorkflow = { ...scoped, armedWorkflow: 'sealed-workflow' };
+    const recipient = installationRecipientFixture(installation);
+    const executorKeyPin = { machineId: 'machine', installationKeyFingerprint: computeMachineInstallationKeyFingerprintV1(installation.publicKey) };
+    const randomBytes = vi.fn(tweetnacl.randomBytes);
+    for (const request of [scoped, withWorkflow]) {
+      expect(() => bootstrap.sealSessionRequesterBootstrapRpcRequestV1({ request, installationId: 'installation',
+        ...recipient, executorKeyPin, randomBytes, installationXWing: installationRecipientFixture(tweetnacl.sign.keyPair()).installationXWing }))
+        .toThrow(expect.objectContaining({ errorCode: 'installation_key_mismatch', effectAttempted: false }));
+    }
+    expect(randomBytes).not.toHaveBeenCalled();
     const carried = bootstrap.sealSessionRequesterBootstrapRpcRequestV1({ request: withWorkflow,
-      installationId: 'installation', installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+      installationId: 'installation', ...recipient, executorKeyPin, randomBytes });
     expect(carried).not.toHaveProperty('armedWorkflow');
     expect(bootstrap.SessionRequesterBootstrapRpcRequestV1Schema.safeParse(carried).success).toBe(true);
     expect(open(carried)).toEqual(withWorkflow);
@@ -1104,15 +1118,14 @@ describe('requester bootstrap installation confidentiality', () => {
   it('carries no requester sign-in bytes and opens only for the current exact installation and authored input', () => {
     const installation = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3));
     const sealed = bootstrap.sealSessionRequesterBootstrapRpcRequestV1({ request,
-      installationId: 'installation', installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+      installationId: 'installation', ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes });
     expect(bootstrap.SessionRequesterBootstrapRpcRequestV1Schema.safeParse(sealed).success).toBe(true);
     expect(JSON.stringify(sealed)).not.toContain(request.requesterBootstrap.credentials.token);
     const open = (value: unknown, installationId = 'installation', installationPrivateKey = installation.secretKey) =>
-      bootstrap.openSessionRequesterBootstrapRpcRequestV1({ request: value, machineId: 'machine', installationId, installationPrivateKey });
+      bootstrap.openSessionRequesterBootstrapRpcRequestV1({ request: value, machineId: 'machine', installationId, installationXWing: installationXWingFixture(installationPrivateKey) });
     expect(open(sealed)).toEqual(request);
     expect(open(sealed, 'replacement-installation')).toBeNull();
     expect(open(sealed, 'installation', tweetnacl.sign.keyPair().secretKey)).toBeNull();
-    expect(open(sealed, 'installation', installation.secretKey.subarray(0, 32))).toBeNull();
     expect(open({ ...sealed, input: { ...request.input, directory: { kind: 'path', path: '/another' } } })).toBeNull();
     const ciphertext = sealed.requesterBootstrap.ciphertext;
     expect(open({ ...sealed, requesterBootstrap: { ...sealed.requesterBootstrap,
@@ -1335,10 +1348,10 @@ describe('requester bootstrap installation confidentiality', () => {
     const boundRequest = { ...request, requesterBootstrap: { ...request.requesterBootstrap,
       sessionId: 'offline-session', sessionCreationDisposition: 'created' as const } };
     const sealed = bootstrap.sealSessionRequesterBootstrapRpcRequestV1({ request: boundRequest,
-      installationId: 'installation', installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+      installationId: 'installation', ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes });
     const open = (machineId = 'machine', installationId = 'installation', installationPrivateKey = installation.secretKey) =>
       bootstrap.openSessionRequesterBootstrapRpcRequestV1({ request: sealed.requesterBootstrap,
-        machineId, installationId, installationPrivateKey });
+        machineId, installationId, installationXWing: installationXWingFixture(installationPrivateKey) });
     const opened = open()?.requesterBootstrap;
     expect(opened && 'sessionId' in opened ? {
       sessionId: opened.sessionId, sessionCreationDisposition: opened.sessionCreationDisposition,
@@ -1348,9 +1361,9 @@ describe('requester bootstrap installation confidentiality', () => {
     expect(open('machine', 'installation', tweetnacl.sign.keyPair().secretKey)).toBeNull();
     expect(JSON.stringify(sealed.requesterBootstrap).includes(request.requesterBootstrap.credentials.token)).toBe(false);
     const unbound = bootstrap.sealSessionRequesterBootstrapRpcRequestV1({ request,
-      installationId: 'installation', installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes });
+      installationId: 'installation', ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes });
     expect(bootstrap.openSessionRequesterBootstrapRpcRequestV1({ request: unbound.requesterBootstrap,
-      machineId: 'machine', installationId: 'installation', installationPrivateKey: installation.secretKey })).toBeNull();
+      machineId: 'machine', installationId: 'installation', installationXWing: installationXWingFixture(installation.secretKey) })).toBeNull();
   });
 
   it('seals a request for an installed Machine only to the key that Machine publishes in its own content', () => {
@@ -1359,14 +1372,17 @@ describe('requester bootstrap installation confidentiality', () => {
       sessionId: 'offline-session', sessionCreationDisposition: 'created' as const } };
     const seal = (executorKeyPin?: ReturnType<typeof bootstrap.readExecutorKeyPinFromMachineContentV1>) =>
       bootstrap.sealSessionRequesterBootstrapRpcRequestV1({ request: boundRequest, installationId: 'installation',
-        installationPublicKey: installation.publicKey, randomBytes: tweetnacl.randomBytes, executorKeyPin });
+        ...installationRecipientFixture(installation), randomBytes: tweetnacl.randomBytes, executorKeyPin });
     const pin = (key: Uint8Array | null) => bootstrap.readExecutorKeyPinFromMachineContentV1({ machineId: 'machine', contentMode: 'e2ee',
       installationPublicKey: key && Buffer.from(key).toString('base64url') });
     expect(() => seal(pin(tweetnacl.sign.keyPair().publicKey))).toThrow(expect.objectContaining({ errorCode: 'installation_key_mismatch' }));
+    expect(() => seal({ ...pin(installation.publicKey)!, installationXWingPublicKey:
+      installationRecipientAnswerFixture(tweetnacl.sign.keyPair()).installationXWingPublicKey })).toThrow(
+      expect.objectContaining({ errorCode: 'installation_key_mismatch' }));
     expect(() => seal(pin(null))).toThrow(expect.objectContaining({ errorCode: 'installation_key_unbound' }));
     for (const sealed of [seal(pin(installation.publicKey)), seal()]) {
       expect(bootstrap.openSessionRequesterBootstrapRpcRequestV1({ request: sealed.requesterBootstrap, machineId: 'machine',
-        installationId: 'installation', installationPrivateKey: installation.secretKey })?.requesterBootstrap)
+        installationId: 'installation', installationXWing: installationXWingFixture(installation.secretKey) })?.requesterBootstrap)
         .toMatchObject({ sessionId: 'offline-session' });
     }
   });
@@ -1386,7 +1402,7 @@ describe('requester bootstrap installation confidentiality', () => {
   it('rejects malformed or small-order installation keys before sealing sensitive material', () => {
     for (const installationPublicKey of [new Uint8Array(31), new Uint8Array(32)]) {
       expect(() => bootstrap.sealSessionRequesterBootstrapRpcRequestV1({ request, installationId: 'installation',
-        installationPublicKey, randomBytes: tweetnacl.randomBytes })).toThrow();
+        ...installationRecipientFixture(tweetnacl.sign.keyPair()), installationPublicKey, randomBytes: tweetnacl.randomBytes })).toThrow('invalid_installation_public_key');
     }
   });
 });

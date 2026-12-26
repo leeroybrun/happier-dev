@@ -5,7 +5,7 @@ import type { StoredCredentials } from '@/persistence';
 import { buildCurrentAccountStoredContentCompatibilityHttpHeaders } from '@/api/clientCompatibility/cliClientCompatibility';
 import { resolveServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { MACHINE_ACCESS_CLASS_HTTP_HEADER_V1 } from '@happier-dev/protocol/machines/machineAccessV1';
-import { MACHINE_ACTION_BOOTSTRAP_PROJECTION_V1, MACHINE_PREPARED_BIRTH_PROJECTION_V1, MachineReadBatchResponseV1Schema } from '@happier-dev/protocol/machines/machineReadBatchV1';
+import { MACHINE_ACTION_BOOTSTRAP_PROJECTION_V1 } from '@happier-dev/protocol/machines/machineReadBatchV1';
 import { MachineContentKeyUnavailableError } from './machineDataEncryptionKey';
 
 type MachineReadOptions = Readonly<{ signal?: AbortSignal; authorization?: ExternalActionExecutionAuthorizationV1; effectActionId?: string; includeAccessClass?: boolean }>;
@@ -36,17 +36,6 @@ export async function readPublishedMachineRow(machineId: string, credentials: St
   options?: MachineReadOptions,
 ): Promise<MachinePublishedRowV1 | null> {
   return (await readPublishedMachineObservation(machineId, credentials, options, false))?.row ?? null;
-}
-
-/** The key a start for this Machine is sealed to. The Home gives it only with the prepared read. */
-export async function readMachineInstallationXWingPublicKey(machineId: string, credentials: StoredCredentials, signal?: AbortSignal): Promise<string | undefined> {
-  const response = await axios.post(`${resolveServerHttpBaseUrl()}/v1/machines/read-batch`, { machineIds: [machineId] }, {
-    headers: { ...buildCurrentAccountStoredContentCompatibilityHttpHeaders(), Accept: MACHINE_PREPARED_BIRTH_PROJECTION_V1,
-      Authorization: `Bearer ${credentials.token}` },
-    ...(signal ? { signal } : {}),
-  });
-  const [result] = MachineReadBatchResponseV1Schema.parse(response.data).results;
-  return result?.status === 'found' && result.machineId === machineId ? result.machine.installationXWingPublicKey : undefined;
 }
 
 /** Private Account Session custody qualification, not a fabricated access DTO. */

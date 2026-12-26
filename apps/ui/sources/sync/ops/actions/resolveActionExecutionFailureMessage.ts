@@ -647,6 +647,9 @@ function readFailureFallbackMessage(record: Record<string, unknown>, options?: F
     const deploymentRefusal = code === 'template_domain_required' || code === 'deployment_docker_socket_access_denied' || code === 'artifact_encryption_material_unavailable'
         || (code === 'installation_key_unbound' && asRecord(record.details)?.recovery !== 'telemetry_setup') ? readDeploymentRefusalRecoveryText(code, record.details) : null;
     if (deploymentRefusal) return deploymentRefusal.remedy;
+    if (code === 'installation_key_mismatch' && asRecord(record.details)?.recovery === 'restart_daemon') {
+        return readDeploymentRefusalRecoveryText('installation_key_unbound', record.details)?.remedy ?? null;
+    }
     // The Home refused the target Machine as offline (its admission's typed availability diagnostic, carried as the
     // HTTP refusal body or as the diagnostic itself): say so instead of a bare "Request failed."
     const targetDetails = code === 'target_unavailable' ? asRecord(record.details) : null;

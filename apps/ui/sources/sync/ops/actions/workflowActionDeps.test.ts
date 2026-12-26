@@ -1,3 +1,4 @@
+import { machineRowKeysFixture, installationXWingFixture, installationXWingSeedFixture } from '../../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { createXWingDraft11Recipient } from '@happier-dev/protocol/crypto/xWingDraft11';
 import { MACHINE_PREPARED_BIRTH_PROJECTION_V1 } from '@happier-dev/protocol/machines/machineReadBatchV1';
 import { openRetainedArmedWorkflowV1 } from '@happier-dev/protocol/automations/automationArmedWorkflowMaterialV1';
@@ -111,7 +112,7 @@ import { deriveAccountContentRootV2 } from '@happier-dev/protocol/crypto/keyDeri
 import { QualifiedConnectedAccountProfileV4Schema } from '@happier-dev/protocol/connect/qualifiedConnectedAccountsV4';
 import { ManagedMachinePresetGetResultV1Schema } from '@happier-dev/protocol/machines/managed/managedMachinePresetV1';
 import { createPlainSessionCurrentProjectionRecordFixture, createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
-import { createAnsweredMachineFixture, createPlainMachineRowFixture, createMachineReadBatchResponseFixture } from '@/dev/testkit/fixtures/machineFixtures';
+import { createAnsweredMachineFixture, createMachineFixture, createMachineMetadataFixture, createPlainMachineRowFixture, createMachineReadBatchResponseFixture } from '@/dev/testkit/fixtures/machineFixtures';
 import { publishMachineInventoryForTest } from '@/dev/testkit/harness/machinePresence';
 import { isMachineReachable } from '@/sync/domains/machines/reachability/machineReachability';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
@@ -447,9 +448,10 @@ async function installPullRequestProjection(h: Awaited<ReturnType<typeof createH
 }
 
 const claudeAgent: AgentExecutionTargetV1 = { kind: 'agent', identity: { pluginId: 'happier.agent.claude', localId: 'claude' } };
-const otherComputerXWingSeed = new Uint8Array(32).fill(11);
+const otherComputer = tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9));
+const otherComputerXWingSeed = installationXWingSeedFixture(otherComputer.publicKey);
 
-async function createHarness(mode: 'plain' | 'e2ee' = 'plain', options: Readonly<{ workflowResult?: boolean; renewal?: Readonly<{ initial: string; renewed: string }>; malformed?: boolean; locked?: boolean; identity?: boolean; historicalSecret?: Uint8Array; replacedSecret?: Uint8Array; withoutOriginalKey?: boolean; credentialKind?: 'account' | 'account_directory' | 'ephemeral_session_runner'; automations?: readonly AutomationDefinitionListItem[]; cleanupFailure?: boolean; beforeAutomationDeleteResponse?: () => Promise<void>; beforeAutomationListResponse?: () => Promise<void>; featureReadFailure?: boolean; featureReadStatus?: number; automationsEnabled?: boolean; sharedMachine?: boolean; scopedStart?: boolean; custodyAccessClass?: 'full' | 'restricted' | 'unknown'; missingMachine?: boolean; automationCreateRefusal?: string; readDefaultAgent?: () => AgentExecutionTargetV1 | undefined }> = {}) {
+async function createHarness(mode: 'plain' | 'e2ee' = 'plain', options: Readonly<{ workflowResult?: boolean; renewal?: Readonly<{ initial: string; renewed: string }>; malformed?: boolean; locked?: boolean; identity?: boolean; historicalSecret?: Uint8Array; replacedSecret?: Uint8Array; withoutOriginalKey?: boolean; credentialKind?: 'account' | 'account_directory' | 'ephemeral_session_runner'; automations?: readonly AutomationDefinitionListItem[]; cleanupFailure?: boolean; beforeAutomationDeleteResponse?: () => Promise<void>; beforeAutomationListResponse?: () => Promise<void>; featureReadFailure?: boolean; featureReadStatus?: number; automationsEnabled?: boolean; sharedMachine?: boolean; scopedStart?: boolean; namesAnotherXWingKey?: boolean; custodyAccessClass?: 'full' | 'restricted' | 'unknown'; missingMachine?: boolean; automationCreateRefusal?: string; readDefaultAgent?: () => AgentExecutionTargetV1 | undefined }> = {}) {
     const home = await upsertAndActivateServer({ serverUrl: `https://workflow-${mode}-${crypto.randomUUID()}.test`, scope: 'tab' });
     const homeId = options.identity || options.replacedSecret || mode === 'e2ee' ? `srv_workflow-${crypto.randomUUID()}` : null;
     if (homeId) await setServerProfileIdentityForUrl(home.serverUrl, homeId);
@@ -564,13 +566,14 @@ async function createHarness(mode: 'plain' | 'e2ee' = 'plain', options: Readonly
         if (target.pathname === '/v1/machines') return json([]);
         if (target.pathname === '/v1/machines/read-batch') return createMachineReadBatchResponseFixture(init?.body, id => options.missingMachine ? null : ({
             ...createPlainMachineRowFixture({ id, accountId: options.sharedMachine ? 'custodian' : accountId }),
-            installationPublicKey: encodeBase64(tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).publicKey),
+            ...machineRowKeysFixture(otherComputer, 'test-installation'),
             ...(options.custodyAccessClass === 'unknown' || new Headers(init?.headers).get(MACHINE_ACCESS_CLASS_HTTP_HEADER_V1) !== '1'
                 ? {} : { accessClass: options.custodyAccessClass ?? 'full' }),
             ...(options.scopedStart ? { access: { ...createPlainMachineRowFixture({ id, accountId: 'custodian' }).access, sessionStart: 'scoped' as const } } : {}),
             // Only the prepared read carries the key a sealed start needs.
             ...(options.scopedStart && new Headers(init?.headers).get('accept') === MACHINE_PREPARED_BIRTH_PROJECTION_V1
-                ? { installationXWingPublicKey: encodeBase64(otherComputerXWing.publicKey, 'base64url') } : {}),
+                ? { installationXWingPublicKey: options.namesAnotherXWingKey ? machineRowKeysFixture(tweetnacl.sign.keyPair(), 'test-installation').installationXWingPublicKey
+                    : encodeBase64(otherComputerXWing.publicKey, 'base64url') } : {}),
         }));
         const accessMachineId = /^\/v1\/machines\/([^/]+)\/access$/.exec(target.pathname)?.[1];
         if (accessMachineId && !options.missingMachine) {
@@ -3165,6 +3168,27 @@ describe('UI Workflow Action front door', () => {
         } finally { h.account.dispose(); }
     });
 
+    it('refuses to send or save a kept schedule when Home names another X-Wing key', async () => {
+        const previousState = storage.getState();
+        const h = await createHarness('e2ee', { sharedMachine: true, scopedStart: true, namesAnotherXWingKey: true });
+        try {
+            await upsertAndActivateServer({ serverUrl: h.home.serverUrl, scope: 'device' });
+            await publishMachineInventoryForTest(h.account, [createMachineFixture({
+                id: 'machine-a', storageMode: 'e2ee', metadata: createMachineMetadataFixture({
+                    installationPublicKey: encodeBase64(otherComputer.publicKey, 'base64url'),
+                }),
+            })]);
+            await expect(h.execute('workflow.trigger.add', { target: { kind: 'inline', definition },
+                project: { machineId: 'machine-a', directory: '/repo' }, trigger: scheduleTrigger }, h.context))
+                .resolves.toMatchObject({ ok: false, errorCode: 'installation_key_mismatch', effectAttempted: false });
+            expect(machineRpc).not.toHaveBeenCalled();
+            expect(h.automationRows.size).toBe(0);
+        } finally {
+            storage.setState(previousState, true);
+            h.account.dispose();
+        }
+    });
+
     it('leaves an encrypted Account’s schedule on another person’s Full computer with the Workflow it runs, and no Account key', async () => {
         const h = await createHarness('e2ee', { sharedMachine: true, scopedStart: true });
         machineRpc.mockResolvedValue({ ok: true });
@@ -3176,7 +3200,7 @@ describe('UI Workflow Action front door', () => {
             const { payload } = machineRpc.mock.calls[0]![0];
             expect(payload).not.toHaveProperty('armedWorkflow');
             const opened = openSessionRequesterBootstrapRpcRequestV1({ request: payload, machineId: 'machine-a',
-                installationId: 'test-installation', installationPrivateKey: tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).secretKey });
+                installationId: 'test-installation', installationXWing: installationXWingFixture(otherComputer.secretKey) });
             const { credentials } = h.account;
             if (!('secret' in credentials) || typeof credentials.secret !== 'string') throw new Error('Expected encrypted Account credentials');
             expect(JSON.stringify(opened)).not.toContain(credentials.secret);
@@ -3247,7 +3271,7 @@ describe('UI Workflow Action front door', () => {
             expect(added, JSON.stringify(added)).toMatchObject({ ok: true });
             const { set: { automationId }, triggerId } = WorkflowTriggerWriteResultV1Schema.parse((added as { result: unknown }).result);
             const opened = openSessionRequesterBootstrapRpcRequestV1({ request: machineRpc.mock.calls[0]![0].payload, machineId: 'machine-a',
-                installationId: 'test-installation', installationPrivateKey: tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).secretKey });
+                installationId: 'test-installation', installationXWing: installationXWingFixture(otherComputer.secretKey) });
             if (!opened || !('armedWorkflow' in opened) || !opened.armedWorkflow || !triggerId) throw new Error('Expected the kept Workflow');
             const kept = await openRetainedArmedWorkflowV1({ sealedStart: opened.armedWorkflow, installationXWingSeed: otherComputerXWingSeed,
                 holder: { homeId: h.account.serverIdentityId!, accountId, automationId, triggerId, machineId: 'machine-a', installationId: 'test-installation' } });
@@ -3263,7 +3287,7 @@ describe('UI Workflow Action front door', () => {
                 expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
                 const { set, triggerId } = WorkflowTriggerWriteResultV1Schema.parse((result as { result: unknown }).result);
                 const sent = openSessionRequesterBootstrapRpcRequestV1({ request: machineRpc.mock.calls[0]![0].payload, machineId: 'machine-a',
-                    installationId: 'test-installation', installationPrivateKey: tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).secretKey });
+                    installationId: 'test-installation', installationXWing: installationXWingFixture(otherComputer.secretKey) });
                 if (!sent || !('armedWorkflow' in sent) || !sent.armedWorkflow || !triggerId) throw new Error('Expected the kept Workflow');
                 const listed = await h.execute('workflow.trigger.list', { automationId: set.automationId }, h.context);
                 const [read] = WorkflowTriggerListResultV1Schema.parse((listed as { result: unknown }).result).sets;
@@ -3389,7 +3413,7 @@ describe('UI Workflow Action front door', () => {
             const { set: { automationId }, triggerId } = WorkflowTriggerWriteResultV1Schema.parse((added as { result: unknown }).result);
             const kept = async () => {
                 const opened = openSessionRequesterBootstrapRpcRequestV1({ request: machineRpc.mock.calls.at(-1)![0].payload, machineId: 'machine-a',
-                    installationId: 'test-installation', installationPrivateKey: tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).secretKey });
+                    installationId: 'test-installation', installationXWing: installationXWingFixture(otherComputer.secretKey) });
                 if (!opened || !('armedWorkflow' in opened) || !opened.armedWorkflow || !triggerId) throw new Error('Expected the kept Workflow');
                 return (await openRetainedArmedWorkflowV1({ sealedStart: opened.armedWorkflow, installationXWingSeed: otherComputerXWingSeed,
                     holder: { homeId: h.account.serverIdentityId!, accountId, automationId, triggerId, machineId: 'machine-a',
@@ -3448,7 +3472,7 @@ describe('UI Workflow Action front door', () => {
             expect(added, JSON.stringify(added)).toMatchObject({ ok: true });
             const { set: { automationId }, triggerId } = WorkflowTriggerWriteResultV1Schema.parse((added as { result: unknown }).result);
             const opened = openSessionRequesterBootstrapRpcRequestV1({ request: machineRpc.mock.calls.at(-1)![0].payload, machineId: 'machine-a',
-                installationId: 'test-installation', installationPrivateKey: tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).secretKey });
+                installationId: 'test-installation', installationXWing: installationXWingFixture(otherComputer.secretKey) });
             if (!opened || !('armedWorkflow' in opened) || !opened.armedWorkflow || !triggerId) throw new Error('Expected the kept Workflow');
             return (await openRetainedArmedWorkflowV1({ sealedStart: opened.armedWorkflow, installationXWingSeed: otherComputerXWingSeed,
                 holder: { homeId: h.account.serverIdentityId!, accountId, automationId, triggerId, machineId: 'machine-a', installationId: 'test-installation' } }))?.signIns;
@@ -3482,7 +3506,7 @@ describe('UI Workflow Action front door', () => {
             const { set: { automationId }, triggerId } = WorkflowTriggerWriteResultV1Schema.parse((added as { result: unknown }).result);
             const kept = async () => {
                 const opened = openSessionRequesterBootstrapRpcRequestV1({ request: machineRpc.mock.calls.at(-1)![0].payload, machineId: 'machine-a',
-                    installationId: 'test-installation', installationPrivateKey: tweetnacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).secretKey });
+                    installationId: 'test-installation', installationXWing: installationXWingFixture(otherComputer.secretKey) });
                 if (!opened || !('armedWorkflow' in opened) || !opened.armedWorkflow || !triggerId) throw new Error('Expected the kept Workflow');
                 return (await openRetainedArmedWorkflowV1({ sealedStart: opened.armedWorkflow, installationXWingSeed: otherComputerXWingSeed,
                     holder: { homeId: h.account.serverIdentityId!, accountId, automationId, triggerId, machineId: 'machine-a',
@@ -3607,7 +3631,7 @@ describe('UI Workflow Action front door', () => {
                 requireEncryptedPayload: true });
             expect(JSON.stringify(retained)).not.toContain(h.account.credentials.token);
             const opened = openSessionRequesterBootstrapRpcRequestV1({ request: retained.payload,
-                machineId: 'machine-a', installationId: 'test-installation', installationPrivateKey: receiver.secretKey });
+                machineId: 'machine-a', installationId: 'test-installation', installationXWing: installationXWingFixture(receiver.secretKey) });
             expect(opened).toMatchObject({ scope: 'workflow_trigger', input: { scopeId: triggerId, automationId, operation: 'retain' },
                 requesterBootstrap: { credentials: { token: createOtherComputerSignInTokenForTests(accountId, 'machine-a') } } });
             expect(h.automationRows.has(automationId)).toBe(true);

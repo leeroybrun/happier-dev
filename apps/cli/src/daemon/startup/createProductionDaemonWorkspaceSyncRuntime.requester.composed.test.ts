@@ -1728,7 +1728,7 @@ it.skipIf(process.platform !== 'linux').each([
         workspaceAction: action, ...input }, requesterBootstrap: {
         v: 1, disposition: 'ordinary_requester', credentials: await encodeRequesterCredentials(setup.credentials) } },
       installationId: installed.installation.installationId,
-      installationPublicKey: Buffer.from(installed.installation.publicKey, 'base64url'), randomBytes: tweetnacl.randomBytes });
+      ...await readOwnInstallationRecipient(installed.installation), randomBytes: tweetnacl.randomBytes });
     const authorization = await prepareExternalActionHandoffPreflightAuthorization({ authorization: root, input: request,
       machineId: installed.machineId, sourceMachineId: 'member-source', sourceInstallationId: 'member-source-installation',
       privateKey: Buffer.from(sourceKey.secretKey).toString('base64url'), serverHttpBaseUrl: installed.serverHttpBaseUrl, credentials: setup.credentials });
