@@ -127,6 +127,7 @@ import {
     clearLaunchingNewSessionFirstTurn,
     confirmNewSessionFirstTurn,
     getFirstTurnRefusalLabelKey,
+    hasManualNewSessionFirstTurnArrived,
     presentCreatedNewSession,
     projectLaunchingNewSessionFirstTurn,
     projectSettledNewSessionFirstTurn,
@@ -204,6 +205,8 @@ import {
     clearCapturedNewSessionDraftAfterLaunch,
     preserveCreatedSessionDraftAfterUnacceptedFirstTurn,
     preserveCreatedSessionSuccessorDraft,
+    preserveRecoveredNewSessionFirstTurnDraft,
+    readCapturedNewSessionFirstTurnText,
     readNewSessionDraftLaunchConfigurationUpdatedAtMs,
     releaseNewSessionDraftLaunchAttempt,
 } from '@/components/sessions/new/modules/newSessionDraftLifecycle';
@@ -218,7 +221,7 @@ import type { QualifiedConnectedAccountPurposeV1 } from '@happier-dev/protocol/c
 import { readSpawnAttemptCustodyState } from '@/sync/domains/session/spawn/spawnAttemptNonceStore';
 import type { ManagedMachineSelectionDraft, ManagedMachineAcquisitionDraft } from '@/sync/domains/state/newSessionManagedMachineDraft';
 import { isDeferredManagedMachineAuthorPresetDraft, readManagedMachineSelectionReceipt, readManagedMachineSelectionName, managedMachineCreationIntent } from '@/sync/domains/state/newSessionManagedMachineDraft';
-import { flushSessionDraftLocally, getSessionDraftSnapshot } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
+import { flushSessionDraftLocally, getSessionDraftSnapshot, readSessionDraftLaunchCurrentness } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
 import type { NewSessionPreparedInstructions } from '../modules/newSessionLaunchIntent';
 import { isManagedMachineGone } from '@/components/settings/machines/managed/managedMachineDeleteReview';
 import { managedCreationThrownFailure, matchesManagedCreationRequest, readManagedHomeCreationProgress, runManagedMachineCreation, settleEarlierManagedCreation, usesManagedHomeCreationRow, type ManagedMachineCreationProgress } from '@/components/settings/machines/managed/managedMachineCreation';
@@ -908,6 +911,8 @@ export function useCreateNewSession(params: Readonly<{
         let managedStartAttemptId: string | null = null;
         /** The Start asked for again is older than the draft: the edits since stay with the person. */
         let keepsEditedDraft = false;
+        let recoveredManagedStart: Readonly<{ scope: ServerAccountScope; draftId: string; requestId: string }> | null = null;
+        let reopensManagedSession = false;
         let managedAgentUpdate: SessionAgentUpdateNoticeV1 | undefined;
         let agentInstallConsent: SessionSpawnNewInputV2['agentInstallConsent'];
         const readVendorRecipeAgent = () => {
@@ -1358,7 +1363,18 @@ export function useCreateNewSession(params: Readonly<{
                 if (startsOnly && !startsOnly.refused && !warmed && !managedChildSessionId && !createsMachineOnly) {
                     managedChildSessionId = await findManualSessionCreation(account, acquisition.requestId) ?? undefined;
                     if (!isCurrent()) return;
-                    if (managedChildSessionId && lastSent?.signature !== signature) {
+                }
+                if (managedChildSessionId && !agentStart) {
+                    reopensManagedSession = true;
+                    const { draftScope, draftId } = submitted;
+                    const requestId = acquisition.requestId;
+                    if (draftScope && draftId && readSessionDraftLaunchCurrentness({
+                        scope: draftScope, address: { kind: 'newSession', draftId }, userAttemptId: requestId,
+                    })) {
+                        // Settle the first Send against the revisions stored before it left this device.
+                        recoveredManagedStart = { scope: draftScope, draftId, requestId };
+                        managedStartAttemptId = requestId;
+                    } else if (lastSent?.signature !== signature) {
                         // That Session got what was sent then. This draft may hold more, so it stays, ready for a new start.
                         keepsEditedDraft = true;
                         managedAcquisitionRef.current = null;
@@ -1395,7 +1411,7 @@ export function useCreateNewSession(params: Readonly<{
                         ...submitted.authoringDraft, executionTarget: enrolled.authoringDraft.executionTarget,
                     } } : {}),
                 };
-                const afterCreated = opts.afterCreated;
+                const afterCreated = reopensManagedSession && opts.deferAcceptedDraftClearToDocument ? undefined : opts.afterCreated;
                 let bindingSettled = false;
                 accountRetainedForBinding = true;
                 opts = { ...opts, afterCreated: async created => {
@@ -1749,7 +1765,7 @@ export function useCreateNewSession(params: Readonly<{
             const hasSeededPostCreateAction = sourceDraft?.localSupplement.newSessionLocalState?.postCreateAction !== undefined;
             // Keep the submitted draft available for its one-shot Action and notice before handing it off.
             const handOffBeforeFollowUp = hasSeededPostCreateAction ? undefined : handOffAdmittedLaunch;
-            submittedDraftCurrentness = current.draftScope && current.draftId && !keepsEditedDraft
+            submittedDraftCurrentness = current.draftScope && current.draftId && !keepsEditedDraft && !recoveredManagedStart
                 ? captureNewSessionDraftWorkflowCurrentness({
                     scope: current.draftScope,
                     draftId: current.draftId,
@@ -3463,6 +3479,22 @@ export function useCreateNewSession(params: Readonly<{
                     }
                     return;
                 } else {
+                    if (recoveredManagedStart) {
+                        const original = recoveredManagedStart;
+                        const text = readCapturedNewSessionFirstTurnText({
+                            scope: original.scope, draftId: original.draftId, launchUserAttemptId: original.requestId,
+                        });
+                        if (text && !await hasManualNewSessionFirstTurnArrived({
+                            sessionId: createdSessionId, authorScope: executionAccountScope, requestId: original.requestId,
+                        })) {
+                            if (!isLaunchScopeStillActive()) return;
+                            await preserveRecoveredNewSessionFirstTurnDraft({
+                                sourceScope: original.scope, draftId: original.draftId, destinationScope: executionAccountScope,
+                                sessionId: createdSessionId, text,
+                            });
+                        }
+                        if (!isLaunchScopeStillActive()) return;
+                    }
                     if (hostSpawnExecutorRef.current && current.draftScope && current.draftId && isLaunchScopeStillActive()) {
                         current.flushComposerInput?.();
                         preserveCreatedSessionSuccessorDraft({
@@ -3475,14 +3507,14 @@ export function useCreateNewSession(params: Readonly<{
                     launchAttempt = markNewSessionLaunchAttemptComplete(launchAttempt);
                     // Draft consumption belongs to successful launch settlement. Destination hydration
                     // and opening are independent, and later edits still belong to the draft.
-                    if (!opts?.deferAcceptedDraftClearToDocument && mountedRef.current && submittedLaunch.isSubmittedDraftShown()) {
+                    if ((!opts?.deferAcceptedDraftClearToDocument || recoveredManagedStart) && mountedRef.current && submittedLaunch.isSubmittedDraftShown()) {
                         current.disableDraftPersistence?.();
                     }
                     launchedDraftCleared = isLaunchScopeStillCurrent();
                     await clearCompletedDraft(launchAttempt.attemptId);
                     if (hasSeededPostCreateAction) handOffAdmittedLaunch();
                     if (opts?.onAfterCreatedSettled && isLaunchScopeStillActive()) {
-                        reportAfterCreatedSettlement(initialInputWasNotAccepted
+                        reportAfterCreatedSettlement(initialInputWasNotAccepted || reopensManagedSession && opts.deferAcceptedDraftClearToDocument
                             ? { status: 'rejected' }
                             : { status: 'accepted', sessionId: createdSessionId });
                     }

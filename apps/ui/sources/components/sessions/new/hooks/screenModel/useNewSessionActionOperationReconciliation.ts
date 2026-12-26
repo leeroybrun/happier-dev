@@ -1,8 +1,4 @@
 import * as React from 'react';
-import { moveAttachmentDraftsForKey } from '@/components/sessions/attachments/attachmentDraftMemoryStore';
-import { resolveSessionAttachmentDraftScope, sessionAttachmentDraftKey } from '@/components/sessions/attachments/sessionAttachmentDraftStore';
-import { newSessionAttachmentDraftKey } from '@/components/sessions/new/attachments/newSessionAttachmentDraftStore';
-import { resolveNewSessionDraftAttachmentFlowId } from '@/components/sessions/new/attachments/newSessionDraftAttachmentFlowId';
 import type { ActionOperationSnapshotV1 } from '@happier-dev/protocol/actions/operations/v1';
 
 import { actionOperationPresentationCoordinator } from '@/components/inbox/actionOperations/actionOperationPresentationRuntime';
@@ -14,13 +10,13 @@ import {
 import { createNewSessionActionOperationOrigin } from '@/components/sessions/new/navigation/newSessionActionOperationOrigin';
 import {
     confirmNewSessionFirstTurn,
-    hasNewSessionFirstTurnArrived,
+    hasManualNewSessionFirstTurnArrived,
     presentCreatedNewSession,
     projectSettledNewSessionFirstTurn,
 } from '@/components/sessions/new/navigation/presentCreatedNewSession';
 import {
     clearCapturedNewSessionDraftAfterLaunch,
-    preserveCreatedSessionDraftAfterUnacceptedFirstTurn,
+    preserveRecoveredNewSessionFirstTurnDraft,
     readCapturedNewSessionFirstTurnText,
     releaseNewSessionDraftLaunchAttempt,
 } from '@/components/sessions/new/modules/newSessionDraftLifecycle';
@@ -31,8 +27,6 @@ import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope
 import { CREATED_SESSION_NOT_AVAILABLE_LOCALLY_ERROR } from '@/sync/runtime/sessionMessageDeliveryErrors';
 import { captureExceptionIfEnabled } from '@/utils/system/sentry';
 import { settleSpawnAttemptCustodyFromActionOperation } from '@/sync/domains/session/spawn/spawnAttemptNonceStore';
-import { deriveSessionCreationTagV1, PRESENT_USER_SESSION_CREATION_NAMESPACE } from '@happier-dev/protocol/sessions/creation/sessionCreationIdentityV1';
-import { buildSessionSpawnInitialInputLocalIdV1 } from '@happier-dev/protocol/sessions/messages/spawnedFirstTurn';
 import type { SessionSpawnNewInitialInputDispositionV1 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
 import type { QualifiedActionOperation } from '@/sync/domains/actionOperations/qualifiedActionOperation';
 import type { ActionApprovalContinuation } from '@/components/approvals/actionApprovalContinuation';
@@ -113,15 +107,12 @@ async function settleCreatedNewSessionLaunch(input: Readonly<{
         const accepted = initialInput?.status === 'accepted' || initialInput?.status === 'alreadyAccepted';
         const firstTurnLocalId = initialInput && 'localId' in initialInput ? initialInput.localId : custody?.firstTurnLocalId;
         if (capturedFirstTurnText && !accepted) {
-            preserveCreatedSessionDraftAfterUnacceptedFirstTurn({
-                scope: { serverId: destinationServerId, accountId: destinationAccountId },
+            await preserveRecoveredNewSessionFirstTurnDraft({
+                sourceScope: draftScope, draftId: input.draftId,
+                destinationScope: { serverId: destinationServerId, accountId: destinationAccountId },
                 sessionId,
-                draftText: capturedFirstTurnText,
+                text: capturedFirstTurnText,
             });
-            // Its files are still on the draft, which is cleared below. One this device can't store stands there with its error.
-            await moveAttachmentDraftsForKey(newSessionAttachmentDraftKey(resolveNewSessionDraftAttachmentFlowId(input.draftId), draftScope),
-                sessionAttachmentDraftKey(resolveSessionAttachmentDraftScope({ serverId: destinationServerId, accountId: destinationAccountId, sessionId })))
-                .catch(error => captureExceptionIfEnabled(error, { tags: { area: 'new_session', action: 'move_created_session_files' } }));
         }
         input.disableDraftPersistence();
         await clearCapturedNewSessionDraftAfterLaunch({
@@ -265,9 +256,7 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
                 if (!sessionId) { settled = true; return; }
                 // A created Session doesn't say whether it got the message, so its Home is asked.
                 const text = readCapturedNewSessionFirstTurnText({ scope: draftScope, draftId: params.draftId, launchUserAttemptId: requestId });
-                const localId = buildSessionSpawnInitialInputLocalIdV1({ sessionCreationTag: deriveSessionCreationTagV1({
-                    callerCreationNamespace: PRESENT_USER_SESSION_CREATION_NAMESPACE, creationKey: buildManualSessionCreationKey(requestId) }) });
-                const arrived = await hasNewSessionFirstTurnArrived({ sessionId, authorScope: executionScope, localId });
+                const arrived = await hasManualNewSessionFirstTurnArrived({ sessionId, authorScope: executionScope, requestId });
                 if (!isStillActive()) return;
                 // That computer may still be handing it over, so what it has not said stays on the draft.
                 if (!acquisition && !arrived) { settled = true; return; }

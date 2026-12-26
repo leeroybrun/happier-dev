@@ -2067,26 +2067,55 @@ describe('multi-Home Session creation composition', () => {
         } finally { await screen.unmount(); }
     });
 
-    it('shows on Home at once the computer an unfinished start left in its draft', async () => {
+    it.each(['unknown', 'prewarming', 'installing', 'setting up'] as const)('shows on Home the computer a draft left %s on reload', async state => {
+        const { ManagedMachineReadSnapshotV1Schema } = await import('@happier-dev/protocol/machines/managed/managedMachineV1');
         const coreHttp = await createDraftSurfaceCoreHttpBoundary();
-        sessionHttpBoundary = async url => coreHttp(new URL(url).pathname);
+        let inventoryReads = 0;
+        let pendingMachine: ReturnType<typeof ManagedMachineReadSnapshotV1Schema.parse> | undefined;
+        const launch = { provider: { pluginId: 'custom.compute', localId: 'native' }, schemaVersion: 1, name: 'Box', choices: {} };
+        const content = { t: 'plain' as const, v: { v: 1 as const, name: launch.name, launch } };
+        sessionHttpBoundary = async url => {
+            const path = new URL(url).pathname;
+            if (pendingMachine && state !== 'unknown' && path === managedMachineActionEndpointPathV1('machines.managed.list')) {
+                inventoryReads += 1;
+                return Response.json(ManagedMachineActionOutputSchemasV1['machines.managed.list'].parse({
+                    machines: [{ machine: pendingMachine, presetContent: { content, recipientEnvelope: null } }],
+                }));
+            }
+            return coreHttp(path);
+        };
         ({ homeA, homeAScopeId, homeAToken } = await arrangeFocusedHomeA('home-unfinished-start', { applyConnectionManager: true }));
         const { storage } = await import('@/sync/domains/state/storage');
         await storage.getState().activateSettingsScope({ serverId: homeAScopeId, accountId: 'account-a' });
         storage.getState().applySettingsLocal({ newSessionDraftEntryMode: 'resumePrevious' });
         const scope = { serverId: homeAScopeId, accountId: 'account-a' };
         const draftId = '00000000-0000-4000-8000-000000000942';
-        const { writeNewSessionDraft, writeSessionDraftLocalSupplement } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
+        const { captureSessionDraftLaunchCurrentness, flushSessionDraftLocally, writeNewSessionDraft, writeSessionDraftLocalSupplement } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
         const selection = { kind: 'preset' as const, homeId: homeA.serverIdentityId!, id: 'preset-a', revision: 1 };
+        const { createManagedMachineSelectionDraft } = await import('@/sync/domains/state/newSessionManagedMachineDraft');
+        pendingMachine = ManagedMachineReadSnapshotV1Schema.parse({
+            id: 'half-installed', homeId: selection.homeId, custodianAccountId: 'account-a',
+            preset: { id: selection.id, revision: selection.revision, contentEncryptionMode: 'plain' },
+            allocation: 'unsubmitted', creationState: 'active', desired: 'start', desiredWhen: 'now', intentRevision: 0,
+            retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false,
+            creationRequestId: 'earlier-send', homeCreation: { pending: true },
+            ...(state === 'setting up' ? { enrolledMachineId: 'joining' } : {}),
+        });
+        const address = { kind: 'newSession', draftId } as const;
         writeNewSessionDraft({ scope, draftId, materializationIntent: 'userEdit', patch: { text: 'Fix the build' } });
-        writeSessionDraftLocalSupplement({ scope, address: { kind: 'newSession', draftId }, patch: { newSessionLocalState: {
-            targetServerId: homeAScopeId, managedMachineAcquisition: { requestId: 'earlier-send', selection, managedId: 'half-installed' },
-            managedMachineSelection: { selection, archiveEffect: 'keep', receipt: {
-                launch: { provider: { pluginId: 'custom.compute', localId: 'native' }, schemaVersion: 1, name: 'Box', choices: {} },
-                controller: { machineId: 'controller', installationId: 'installation' }, optionStatus: 'current', prerequisites: [],
+        writeSessionDraftLocalSupplement({ scope, address, patch: { newSessionLocalState: {
+            targetServerId: homeAScopeId, managedMachineAcquisition: { requestId: 'earlier-send', selection, ...(state === 'unknown' ? { managedId: 'half-installed' } : {}) },
+            managedMachineSelection: createManagedMachineSelectionDraft({ selection, archiveEffect: 'keep',
+                presetOrigin: { id: selection.id, homeId: selection.homeId, revision: selection.revision, homeCreates: true },
+                presetContentOverride: { content }, receipt: {
+                launch,
+                optionStatus: 'current', prerequisites: [],
                 billing: { location: 'local', stoppedBilling: 'not-billed' }, retentionCapabilities: { supportedIntents: ['start', 'stop', 'delete'] },
-                retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false } },
+                retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false } }),
         } } });
+        const sent = state === 'installing' || state === 'setting up';
+        if (sent) captureSessionDraftLaunchCurrentness({ scope, address, userAttemptId: 'earlier-send' });
+        await flushSessionDraftLocally({ scope, address });
         rememberOrdinaryNewSessionDraftId(scope, draftId);
         const { HubComposerSection } = await import('@/components/hub/composer/HubComposerSection');
         const { DestinationInstanceContext } = await import('@/components/appShell/workspace/destinationInstanceContext');
@@ -2101,6 +2130,13 @@ describe('multi-Home Session creation composition', () => {
             // Nobody touched the composer.
             await vi.waitFor(() => expect(screen.findByTestId('hub-composer.open')).toBeNull());
             expect(composerText(screen.root.findByType(AgentInput))).toBe('Fix the build');
+            if (state !== 'unknown') {
+                await vi.waitFor(() => {
+                    expect(inventoryReads).toBeGreaterThan(0);
+                    expect(screen.findByTestId('new-session-managed-run')).toBeTruthy();
+                });
+                expect(screen.root.findByType(AgentInput).props.isSending).toBe(sent);
+            }
         } finally { await screen.unmount(); }
     });
 

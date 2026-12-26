@@ -1,7 +1,9 @@
 import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
 import { composerRefV1Key } from '@happier-dev/protocol/plugins/ui/composerRef';
-import { writeSessionAttachmentDrafts } from '@/components/sessions/attachments/sessionAttachmentDraftStore';
-import { readNewSessionAttachmentDrafts } from '../attachments/newSessionAttachmentDraftStore';
+import { resolveSessionAttachmentDraftScope, sessionAttachmentDraftKey, writeSessionAttachmentDrafts } from '@/components/sessions/attachments/sessionAttachmentDraftStore';
+import { moveAttachmentDraftsForKey } from '@/components/sessions/attachments/attachmentDraftMemoryStore';
+import { captureExceptionIfEnabled } from '@/utils/system/sentry';
+import { newSessionAttachmentDraftKey, readNewSessionAttachmentDrafts } from '../attachments/newSessionAttachmentDraftStore';
 import { resolveNewSessionDraftAttachmentFlowId } from '../attachments/newSessionDraftAttachmentFlowId';
 import { clearOrdinaryNewSessionDraftIdExact } from '@/sync/domains/state/newSessionTargetUiState';
 import {
@@ -68,6 +70,22 @@ export function preserveCreatedSessionDraftAfterUnacceptedFirstTurn(params: Read
         patch: { text: draftText },
         materializationIntent: 'seeded',
     });
+}
+
+export async function preserveRecoveredNewSessionFirstTurnDraft(params: Readonly<{
+    sourceScope: ServerAccountScope;
+    draftId: string;
+    destinationScope: ServerAccountScope;
+    sessionId: string;
+    text: string;
+}>): Promise<void> {
+    preserveCreatedSessionDraftAfterUnacceptedFirstTurn({
+        scope: params.destinationScope, sessionId: params.sessionId, draftText: params.text,
+    });
+    await moveAttachmentDraftsForKey(
+        newSessionAttachmentDraftKey(resolveNewSessionDraftAttachmentFlowId(params.draftId), params.sourceScope),
+        sessionAttachmentDraftKey(resolveSessionAttachmentDraftScope({ ...params.destinationScope, sessionId: params.sessionId })),
+    ).catch(error => captureExceptionIfEnabled(error, { tags: { area: 'new_session', action: 'move_created_session_files' } }));
 }
 
 /**

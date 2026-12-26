@@ -1182,7 +1182,11 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         { made: 'its controller', reload: 'before its request was answered', later: 'Written after Send' },
         { made: 'the Home', reload: 'while the Home still worked', later: null, disk: 'commit' },
         { made: 'the Home', reload: 'while the Home still worked', later: null, disk: 'abort' },
-        { made: 'the Home', reload: 'while the Home still worked', later: null, stopped: 'cancel' },
+        { made: 'the Home', reload: 'while the Home still worked', later: null, stopped: 'cancel before inventory' },
+        { made: 'the Home', reload: 'while the Home still worked', later: null, stopped: 'cancel after inventory' },
+        { made: 'the Home', reload: 'after the Session started', later: null, pressedAgain: true },
+        { made: 'the Home', reload: 'after the Session started', later: 'Written after Send', pressedAgain: true },
+        { made: 'the Home', reload: 'after the Session started', later: null, pressedAgain: true, arrived: false },
         { made: 'the Home', reload: 'while the Home still worked', later: null, stopped: 'failure' },
         { made: 'the Home', reload: 'after the Session started', later: 'Written after Send' },
         { made: 'its controller', reload: 'before its request was answered', later: null, deleted: 'before the answer' },
@@ -1190,9 +1194,9 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         { made: 'the Home', reload: 'after the Session started', later: null, deleted: 'while its Session is looked up' },
         { made: 'its controller', reload: 'before its request was answered', later: null, arrived: false },
         { made: 'the Home', reload: 'after the Session started', later: null, arrived: false },
-    ])('settles the draft of a start on a computer made by $made after a reload $reload (newer text: $later, deleted: $deleted, stopped: $stopped, first message arrived: $arrived, disk: $disk)', async ({ made, reload, later, deleted, stopped, arrived = true, disk }) => {
+    ])('settles the draft of a start on a computer made by $made after a reload $reload (newer text: $later, deleted: $deleted, stopped: $stopped, first message arrived: $arrived, disk: $disk, pressed again: $pressedAgain)', async ({ made, reload, later, deleted, stopped, arrived = true, disk, pressedAgain = false }) => {
         const { readNewSessionDraftFromRepository, writeNewSessionDraftToRepository } = await import('@/components/sessions/composer/newSessionDraftRepositoryAdapter');
-        const { flushSessionDraft, flushSessionDraftLocally, getSessionComposerDraftSnapshot, reloadSessionDraftFromLocalPersistence,
+        const { deleteSessionDraft, flushSessionDraft, flushSessionDraftLocally, getSessionComposerDraftSnapshot, listNewSessionDraftProjections, reloadSessionDraftFromLocalPersistence,
             resetSessionDraftRepositoryForTests, writeNewSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
         const { buildNewSessionAuthoringDraftFromResolvedInputs } = await import('@/components/sessions/authoring/draft/sessionAuthoringDraftAdapters');
         const { writeNewSessionAttachmentDrafts } = await import('../attachments/newSessionAttachmentDraftStore');
@@ -1253,6 +1257,10 @@ describe('useCreateNewSession (projection currentness admission)', () => {
             onTestFinished(() => storageWrite.mockRestore());
         }
         if (home) managedConsentHttp = async (path, init) => {
+            if (path === managedMachineActionEndpointPathV1('machines.managed.birth.get')) {
+                // A Session produced for this request can be found by its creation tag before the computer links to it.
+                return Response.json({ source: null });
+            }
             if (path === '/v1/machines/managed/controller/admit') {
                 if (disk) {
                     durableBeforeAdmission = committed;
@@ -1301,7 +1309,9 @@ describe('useCreateNewSession (projection currentness admission)', () => {
             await flushSessionDraft({ scope, address });
         }
         resetSessionDraftRepositoryForTests();
-        if (disk) await reloadSessionDraftFromLocalPersistence({ scope, address });
+        if (disk || pressedAgain || stopped?.startsWith('cancel')) {
+            await reloadSessionDraftFromLocalPersistence({ scope, address });
+        }
         managedActionHttp = null;
 
         if (home) managedPresetContent = { content, recipientEnvelope: null };
@@ -1333,14 +1343,21 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         const acquisition = draft()!.managedMachineAcquisition!;
         expect(acquisition).toMatchObject({ requestId });
         expect(acquisition.managedId).toBeUndefined();
-        const composer = home && !ready && !deleted ? await mount(null, {
-            managedMachineSelection: selection, managedMachineAcquisition: acquisition, draftScope: scope, draftId,
-            selectedMachineId: null, selectedMachine: null, promptStore: createNewSessionPromptStore(draft()!.input),
-            onManagedMachineAcquisitionChange: () => {}, onManagedMachineEnrolled: async () => {},
-        }) : null;
+        const replace = vi.fn();
+        let composer: Awaited<ReturnType<typeof mount>> | null = null;
+        if (home && (!ready || pressedAgain) && !deleted) {
+            composer = await mount(null, {
+                managedMachineSelection: selection, managedMachineAcquisition: acquisition, draftScope: scope, draftId,
+                selectedMachineId: pressedAgain ? 'm1' : null,
+                selectedMachine: pressedAgain ? createMachineFixture({ id: 'm1', storageMode: 'plain' }) : null,
+                promptStore: createNewSessionPromptStore(later ?? draft()!.input),
+                launchUserAttemptId: draft()?.launchUserAttemptId, router: { push: vi.fn(), replace },
+                onManagedMachineAcquisitionChange: () => {},
+                onManagedMachineEnrolled: async () => {},
+            });
+        }
         const { NewSessionDraftsSection } = await import('@/components/sessions/shell/NewSessionDraftsSection');
         const drafts = composer ? await renderScreen(React.createElement(NewSessionDraftsSection), { wrapper: runtime.Wrapper }) : null;
-        const replace = vi.fn();
         let deleting = false;
         let given = false;
         const lookup = createDeferred<void>();
@@ -1349,12 +1366,24 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         if (!arrived) writeNewSessionAttachmentDrafts(resolveNewSessionDraftAttachmentFlowId(draftId), [file], scope);
         const reopened = await renderHook(() => useNewSessionActionOperationReconciliation({ draftId, draftScope: scope,
             requestId: draft()?.launchUserAttemptId ?? null, managedMachineAcquisition: given ? null : draft()?.managedMachineAcquisition ?? null,
-            localCreationInFlight: deleting, disableDraftPersistence: vi.fn(), resetLaunchRequestId: vi.fn(), router: { replace } }),
+            localCreationInFlight: deleting || pressedAgain, disableDraftPersistence: vi.fn(), resetLaunchRequestId: vi.fn(), router: { replace } }),
         { wrapper: runtime.Wrapper });
         try {
-            if (later) writeNewSessionDraft({ scope, draftId, patch: { text: later }, materializationIntent: 'userEdit' });
+            if (later) await act(async () => { writeNewSessionDraft({ scope, draftId, patch: { text: later }, materializationIntent: 'userEdit' }); });
             expect(drafts?.findByTestId(`session-draft-launching:new-session:${draftId}`) ?? null).toBeNull();
-            await act(async () => { work(ready); });
+            if (stopped === 'cancel before inventory') {
+                expect(composer!.getCurrent().retainedManagedMachine).toBeNull();
+                managedMachine = row(false);
+            } else {
+                await act(async () => { work(ready); });
+            }
+            const settled = vi.fn();
+            const afterCreated = vi.fn();
+            if (pressedAgain) {
+                await act(async () => { await startCreation(composer!, {
+                    afterCreated, onAfterCreatedSettled: settled, deferAcceptedDraftClearToDocument: true,
+                }); });
+            }
             if (!ready) {
                 // Nothing has started yet: the draft keeps its card and its text.
                 expect(replace).not.toHaveBeenCalled();
@@ -1367,12 +1396,19 @@ describe('useCreateNewSession (projection currentness admission)', () => {
                             progress: current.managedMachineCreationProgress, retainedMachine: current.retainedManagedMachine,
                             retryCreation: current.retryManagedMachineCreation, cancel: current.cancelManagedMachineCreation });
                     };
-                    if (stopped === 'cancel') {
+                    if (stopped?.startsWith('cancel')) {
+                        if (stopped === 'cancel after inventory') {
+                            await vi.waitFor(() => expect(composer.getCurrent().retainedManagedMachine?.machine.id).toBe('made'));
+                        }
                         await act(async () => { composer.getCurrent().cancelManagedMachineCreation(); });
                         await vi.waitFor(() => expect(managedDeleteRequests).toMatchObject([
                             { actionId: 'machines.managed.delete', input: { managedId: 'made' } },
                         ]));
                         expect(managedAcquireRequests).toHaveLength(1);
+                        expect(managedMachine).toMatchObject({ desired: 'delete', allocation: 'confirmed-absent' });
+                        expect(managedSessionLookups).toEqual([]);
+                        expect(spawnRequests).toEqual([]);
+                        expect(replace).not.toHaveBeenCalled();
                         expect(draft()?.input).toBe('Submitted work');
                         return;
                     }
@@ -1423,6 +1459,11 @@ describe('useCreateNewSession (projection currentness admission)', () => {
             expect(replace.mock.calls[0]![0]).toContain('/session/created-session');
             // The sent message is gone from the draft, newer text is not, and its next Send is a new start.
             expect(draft()?.input ?? '').toBe(later ?? '');
+            expect(listNewSessionDraftProjections(scope).some(row => row.draftId === draftId)).toBe(Boolean(later));
+            if (pressedAgain) {
+                expect(settled).toHaveBeenCalledExactlyOnceWith({ status: 'rejected' });
+                expect(afterCreated).not.toHaveBeenCalled();
+            }
             // A message its Session never got stands in that Session's own box; one that arrived is not offered again.
             expect(getSessionComposerDraftSnapshot(scope, { kind: 'session', sessionId: 'created-session' })?.composer.text.value ?? '')
                 .toBe(arrived ? '' : 'Submitted work');
@@ -1441,6 +1482,7 @@ describe('useCreateNewSession (projection currentness admission)', () => {
             await reopened.unmount();
             await composer?.unmount();
             await drafts?.unmount();
+            if (!arrived) await deleteSessionDraft({ scope, address: { kind: 'session', sessionId: 'created-session' } });
             resetSessionDraftRepositoryForTests();
         }
     });

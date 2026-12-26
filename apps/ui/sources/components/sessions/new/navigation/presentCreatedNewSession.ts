@@ -1,6 +1,8 @@
 import type { SessionSpawnNewInitialInputDispositionV1 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
 import type { SessionSpawnNewInitialInputV1 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2';
 import { HAPPIER_STRUCTURED_INPUT_METADATA_KEY_V1 } from '@happier-dev/protocol/runtime/input/structuredInputV1';
+import { deriveSessionCreationTagV1, PRESENT_USER_SESSION_CREATION_NAMESPACE } from '@happier-dev/protocol/sessions/creation/sessionCreationIdentityV1';
+import { buildSessionSpawnInitialInputLocalIdV1 } from '@happier-dev/protocol/sessions/messages/spawnedFirstTurn';
 import { actionOperationPresentationCoordinator } from '@/components/inbox/actionOperations/actionOperationPresentationRuntime';
 import { getSessionInputFailureLabelKey } from '@/components/sessions/pending/pendingMessageVisualState';
 import { buildScopedSessionRouteHref } from '@/hooks/session/sessionRouteServerScope';
@@ -22,6 +24,7 @@ import { getSessionStorageKind } from '@/sync/domains/session/sessionStorageKind
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import { requireSpawnedSessionVisibleForRoute } from '@/sync/runtime/orchestration/serverScopedRpc/localSessionRouteReadiness';
 import { sessionScreenSingular } from '@/components/navigation/root/sessionScreenSingular';
+import { buildManualSessionCreationKey } from '@/sync/domains/session/spawn/manualSessionSpawnOperation';
 
 type CreatedNewSessionRouter = Readonly<{
     replace(path: unknown, options?: unknown): void;
@@ -127,6 +130,20 @@ export async function hasNewSessionFirstTurnArrived(params: Parameters<typeof re
     } catch {
         return false;
     }
+}
+
+export function hasManualNewSessionFirstTurnArrived(params: Readonly<{
+    sessionId: string;
+    authorScope: ServerAccountScope;
+    requestId: string;
+}>): Promise<boolean> {
+    const localId = buildSessionSpawnInitialInputLocalIdV1({
+        sessionCreationTag: deriveSessionCreationTagV1({
+            callerCreationNamespace: PRESENT_USER_SESSION_CREATION_NAMESPACE,
+            creationKey: buildManualSessionCreationKey(params.requestId),
+        }),
+    });
+    return hasNewSessionFirstTurnArrived({ sessionId: params.sessionId, authorScope: params.authorScope, localId });
 }
 
 /**

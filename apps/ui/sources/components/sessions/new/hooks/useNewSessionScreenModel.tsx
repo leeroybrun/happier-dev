@@ -5422,6 +5422,11 @@ export function useNewSessionScreenModel(input?: Readonly<{
     const credentialDefaultsBlockLine = !poolMaySupplyLaunchRoute && connectedAccountDefaultsStatus === 'unavailable'
         ? discoveredConnectedAccountDefaultsBlockLine : null;
     const managedCreationStopping = managedMachineCreationProgress.kind === 'acquiring' && managedMachineCreationProgress.stopping === true;
+    // The Home's pending row covers both prepared computers and submitted Sessions.
+    // Only the pending work that took this draft's Send keeps the composer in its sending state.
+    const composerIsCreating = isCreating || heldSubmission !== null
+        || (managedMachineCreationProgress.kind === 'enrollment_pending' && managedMachineAcquisition !== null
+            && persistedDraft?.launchUserAttemptId === managedMachineAcquisition.requestId);
     const startingText = describeNewSessionStart(selectedMachineStartsOnSend ? composerMachineName : null);
     const launchStatus = React.useMemo(
         () => buildNewSessionLaunchStatus({ isCreating: isCreating || heldSubmission !== null || temporaryComputerLaunchActive, launchPresentation,
@@ -5867,7 +5872,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
             newSessionAfterSendMode,
             registerTemporaryComputerReplacementLaunch,
             canCreate: canSend,
-            isCreating: isCreating || heldSubmission !== null,
+            isCreating: composerIsCreating,
             pendingLaunchAttempt,
             launchPendingPreviewText: launchPresentation === 'machine' ? startingText : null,
             providerLaunchError,
@@ -5929,7 +5934,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
             newSessionAfterSendMode,
             registerTemporaryComputerReplacementLaunch,
             canCreate: canSend,
-            isCreating: isCreating || heldSubmission !== null,
+            isCreating: composerIsCreating,
             pendingLaunchAttempt,
             launchPendingPreviewText: launchPresentation === 'machine' ? startingText : null,
             providerLaunchError,
