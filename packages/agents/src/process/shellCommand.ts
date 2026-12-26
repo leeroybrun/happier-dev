@@ -58,10 +58,13 @@ export function buildPowerShellCommand(args: readonly string[]): string {
   return `& ${args.map((arg) => quoteForPowerShell(String(arg))).join(' ')}`;
 }
 
-export function buildEncodedPowerShellCommand(args: readonly string[]): string {
-  const script = buildPowerShellCommand(args);
+export function buildEncodedPowerShellInvocation(script: string): [executable: string, ...args: string[]] {
   const encodedScript = Buffer.from(script, 'utf16le').toString('base64');
-  return `powershell.exe -NoProfile -NonInteractive -EncodedCommand ${encodedScript}`;
+  return ['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript];
+}
+
+export function buildEncodedPowerShellCommand(args: readonly string[]): string {
+  return buildEncodedPowerShellInvocation(buildPowerShellCommand(args)).join(' ');
 }
 
 export function buildShellCommand(

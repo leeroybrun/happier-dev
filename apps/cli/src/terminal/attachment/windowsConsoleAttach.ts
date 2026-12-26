@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 
+import { buildEncodedPowerShellInvocation } from '@happier-dev/agents/process/shellCommand';
+
 function buildFocusConsoleScript(pid: number): string {
   return [
     '$ErrorActionPreference = "Stop";',
@@ -15,14 +17,15 @@ function buildFocusConsoleScript(pid: number): string {
     'if (-not $p.MainWindowHandle -or $p.MainWindowHandle -eq 0) { exit 1 }',
     '[HappierWin32]::ShowWindowAsync($p.MainWindowHandle, 9) | Out-Null;',
     '[HappierWin32]::SetForegroundWindow($p.MainWindowHandle) | Out-Null;',
-  ].join(' ');
+  ].join('\n');
 }
 
 export async function focusWindowsConsoleWindow(params: {
   pid: number;
 }): Promise<number> {
   return await new Promise((resolve) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', buildFocusConsoleScript(params.pid)], {
+    const [executable, ...args] = buildEncodedPowerShellInvocation(buildFocusConsoleScript(params.pid));
+    const child = spawn(executable, args, {
       stdio: 'inherit',
       shell: false,
       windowsHide: true,
