@@ -1478,7 +1478,6 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     // The web rail's natural height (kept while the rail is folded) and the presentation notices above it.
     const [variableContentBeforeInputHeightPx, setVariableContentBeforeInputHeightPx] = React.useState(0);
     const [presentationFeedbackHeightPx, setPresentationFeedbackHeightPx] = React.useState(0);
-    const fallbackInputMaxHeight = props.inputMaxHeight ?? defaultInputMaxHeight;
     // The field row's rhythm for this pointer: compact on the desktop, roomy under a finger (owner, 2026-12-01).
     const fieldRhythm = useAgentInputFieldRhythm();
     const fieldContainerChromeHeightPx = fieldRhythm.containerPaddingY * 2;
@@ -1508,10 +1507,17 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         props.minHeight ?? 0,
         fieldLineHeightPx + AGENT_INPUT_FIELD_PADDING_Y * 2 + fieldContainerChromeHeightPx,
     );
-    const landscapeMinimumCardHeight = fullScreenLandscapeKeyboard
+    const nativeFieldPaddingY = embeddedPanel ? 0
+        : fullScreenLandscapeKeyboard ? AGENT_INPUT_FIELD_PADDING_Y : AGENT_INPUT_NATIVE_FIELD_PADDING_Y;
+    const landscapeInputHeight = fullScreenLandscapeKeyboard ? fieldLineHeightPx * 2 + nativeFieldPaddingY * 2 : undefined;
+    const preferredInputMaxHeight = props.inputMaxHeight ?? defaultInputMaxHeight;
+    const fallbackInputMaxHeight = landscapeInputHeight === undefined
+        ? preferredInputMaxHeight
+        : Math.max(preferredInputMaxHeight, landscapeInputHeight);
+    const landscapeMinimumCardHeight = landscapeInputHeight !== undefined
         ? panelChromeOutsideTextSection + Math.max(
             oneLineInputContainerHeightPx,
-            fieldLineHeightPx * 2 + (embeddedPanel ? 0 : AGENT_INPUT_NATIVE_FIELD_PADDING_Y * 2 + fieldContainerChromeHeightPx),
+            landscapeInputHeight + (embeddedPanel ? 0 : fieldContainerChromeHeightPx),
         )
         : undefined;
     // The keyboard scaffold already supplies the rotated window's available room.
@@ -4751,7 +4757,6 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     );
     // Embedded, the host card's rhythm places the text: the field adds no inset above or below it.
     const fieldPaddingY = embeddedPanel ? 0 : AGENT_INPUT_FIELD_PADDING_Y;
-    const nativeFieldPaddingY = embeddedPanel ? 0 : AGENT_INPUT_NATIVE_FIELD_PADDING_Y;
     // Embedded, the footer's controls end the prompt's own line instead of adding a rail under it: "+" and
     // any chips, then the field tools, then the trailing cluster. Every node here is the footer's own, placed
     // once, so "+" keeps its menu, attachments and anchors.

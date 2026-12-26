@@ -334,7 +334,7 @@ describe('AgentInput (enter to send on native)', () => {
         function composer(keyboardHeight: number) {
             return (
                 <AgentInput sessionId="session-1" sessionKeyboardHeight={keyboardHeight}
-                    maxPanelHeight={150} value={'Gallery witness\nSecond line'} placeholder="p"
+                    maxPanelHeight={150} inputMaxHeight={63 / 2.625} value={'Gallery witness\nSecond line'} placeholder="p"
                     fieldAccessory={<React.Fragment>Dictate</React.Fragment>}
                     onChangeText={mocks.onChangeText} onSend={mocks.onSend}
                     autocompleteKinds={[]} autocompleteSuggestions={async () => []}
@@ -357,6 +357,16 @@ describe('AgentInput (enter to send on native)', () => {
             const screen = await renderScreen(composer(560 / 2.625));
             await screen.update(composer(0));
             expect(fieldTools(screen).length).toBeGreaterThan(0);
+            await screen.unmount();
+        });
+
+        it('makes room for two draft lines above Send despite the measured 24 dp Session cap', async () => {
+            const screen = await renderScreen(composer(560 / 2.625));
+            const field = screen.findAll((node) => node.props?.testID === 'session-composer-input'
+                && typeof node.props?.maxHeight === 'number')[0]!;
+            const { maxHeight, paddingTop, paddingBottom } = field.props;
+            const { lineHeight } = findNativeTextInput(screen).props.typography;
+            expect(maxHeight - paddingTop - paddingBottom).toBeGreaterThanOrEqual(lineHeight * 2);
             await screen.unmount();
         });
     });
