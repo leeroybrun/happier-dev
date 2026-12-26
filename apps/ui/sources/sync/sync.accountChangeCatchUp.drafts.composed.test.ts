@@ -1,13 +1,21 @@
 import { createSessionDraftAccountStorageFixture } from '@/dev/testkit/fixtures/sessionDraftFixtures';
 // Load the Account fixture before modules that depend on its platform boundaries.
-import { ACCOUNT_ID, ACCOUNT_TOKEN, type SyncAccountChangeCatchUpHarness, type SyncAccountChangeWakeSchedulingHarness, accountChangeWake, changesResponse, domainHttp, jsonResponse, restoreTestAccount, sockets, loadTestSync } from './accountChangeCatchUpTestFixture';
-import { describe, expect, it, vi } from 'vitest';
+import { ACCOUNT_ID, ACCOUNT_TOKEN, type SyncAccountChangeWakeSchedulingHarness, accountChangeWake, changesResponse, domainHttp, jsonResponse, kvStore, restoreTestAccount, sockets } from './accountChangeCatchUpTestFixture';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPlainSessionCurrentProjectionRecordFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import { projectLegacySessionAccessCapabilitiesV1 } from '@happier-dev/protocol/sessions/access/sessionEffectiveAccessV1';
 import { SESSION_DRAFT_V2_ROUTE_LIST } from '@happier-dev/protocol/drafts/sessionDraftsV2';
 import { encodeBase64 } from '@happier-dev/protocol/crypto/base64';
 
 describe('sync AccountChange catch-up projection · Session drafts', () => {
+    beforeEach(async ({ onTestFinished }) => {
+        const { clearBrowserRecords } = await import('./domains/state/browserRecordStorage');
+        onTestFinished(async () => {
+            await clearBrowserRecords();
+            kvStore.clear();
+        });
+    });
+
     it('recovers draft changes and persists the cursor across Account-change wakes without rereading 188 held drafts', async () => {
         const drafts = await import('./ops/sessionDrafts/sessionDraftRepository');
         const { createSessionDraftCipher } = await import('./encryption/sessionDraftEncryption');
@@ -174,20 +182,22 @@ describe('sync AccountChange catch-up projection · Session drafts', () => {
             expect(drafts.listNewSessionDraftProjections(scope)).toHaveLength(187);
         } finally {
             vi.useRealTimers();
-            drafts.resetSessionDraftRepositoryForTests();
         }
     });
 
-    it.each(['present', 'malformed', 'absent', 'deleted'] as const)('materializes a cold Session draft from one change page without transcript or Account collection reads (%s)', async status => {
-        await loadTestSync();
-        // Prior cases retain device-local drafts. The restored empty Home census
-        // confirms those rows absent through the genuine exact-read boundary.
-        domainHttp.mockImplementation(async ({ url }) => new URL(url).pathname === '/v2/account/session-drafts/read'
-            ? jsonResponse({ status: 'absent' }) : Response.json({}, { status: 404 }));
+    it.each([
+        { name: 'present', status: 'present', revision: 0 },
+        { name: 'malformed', status: 'malformed', revision: 0 },
+        { name: 'absent', status: 'absent', revision: 0 },
+        { name: 'deleted', status: 'deleted', revision: 0 },
+        { name: 'deletion exact read absent', status: 'present', revision: 1, deletionReadStatus: 'absent' },
+        { name: 'deletion exact read deleted', status: 'present', revision: 1, deletionReadStatus: 'deleted' },
+    ] as const)('materializes a cold Session draft without transcript or Account collection reads ($name)', async scenario => {
+        const { name, status, revision } = scenario;
         const { Encryption } = await import('./encryption/encryption');
         const { decodeBase64, encodeBase64 } = await import('@happier-dev/protocol/crypto/base64');
         const { createSessionDraftCipher } = await import('./encryption/sessionDraftEncryption');
-        const { createSessionDraftRepository, getSessionDraftSnapshot } = await import('./ops/sessionDrafts/sessionDraftRepository');
+        const { createSessionDraftRepository, getSessionComposerDraftSnapshot, getSessionDraftSnapshot } = await import('./ops/sessionDrafts/sessionDraftRepository');
         const { SESSION_DRAFT_V2_ROUTE_READ } = await import('@happier-dev/protocol/drafts/sessionDraftsV2');
         const { SessionCurrentProjectionRecordV1Schema } = await import('@happier-dev/protocol/sessions/listing/response');
         const { storage } = await import('./domains/state/storage');
@@ -195,7 +205,7 @@ describe('sync AccountChange catch-up projection · Session drafts', () => {
         const { createSessionListRenderableSessionFixture } = await import('@/dev/testkit/fixtures/sessionFixtures');
         const secret = new Uint8Array(32).fill(42);
         const authorEncryption = await Encryption.create(secret);
-        const address = { kind: 'session' as const, sessionId: 'cold-draft-session' };
+        const address = { kind: 'session' as const, sessionId: `cold-draft-session-${name.replaceAll(' ', '-')}` };
         await authorEncryption.initializeSessions(new Map([[address.sessionId, null]]));
         const sessionEncryption = authorEncryption.getSessionEncryption(address.sessionId)!;
         const cipher = createSessionDraftCipher({ accountStorage: createSessionDraftAccountStorageFixture('e2ee', { type: 'legacy', secret }),
@@ -209,7 +219,7 @@ describe('sync AccountChange catch-up projection · Session drafts', () => {
         const scope = getActiveServerAccountScope();
         if (!scope) throw new Error('Restoration must establish the Account scope');
         const { sync } = await import('./syncEngine');
-        const syncHarness = sync as unknown as SyncAccountChangeCatchUpHarness & {
+        const syncHarness = sync as unknown as SyncAccountChangeWakeSchedulingHarness & {
             encryption: Awaited<ReturnType<typeof Encryption.create>>;
             ensureSessionDraftRepositoryRuntimeReady(): Promise<void>;
         };
@@ -237,19 +247,27 @@ describe('sync AccountChange catch-up projection · Session drafts', () => {
             effectiveAccess: { v: 1, level: 'owner', sources: [{ kind: 'owner' }],
                 capabilities: projectLegacySessionAccessCapabilitiesV1({ level: 'owner' }) },
         });
+        let deletionReadStatus: 'absent' | 'deleted' | undefined;
         domainHttp.mockImplementation(async ({ url }) => {
             const path = new URL(url).pathname;
-            if (path === SESSION_DRAFT_V2_ROUTE_READ) return jsonResponse(status === 'absent' ? { status } : {
-                status: status === 'malformed' ? 'present' : status,
-                record: { address, revision: 0, createdAt: 1, updatedAt: 1,
-                    content: status === 'deleted' ? null : status === 'malformed' ? tamperedContent : content },
-            });
+            if (path === SESSION_DRAFT_V2_ROUTE_READ) {
+                if (deletionReadStatus === 'absent') return jsonResponse({ status: 'absent' });
+                if (deletionReadStatus === 'deleted') return jsonResponse({
+                    status: 'deleted', record: { address, revision: 2, createdAt: 1, updatedAt: 2, content: null },
+                });
+                return jsonResponse(status === 'absent' ? { status } : {
+                    status: status === 'malformed' ? 'present' : status,
+                    record: { address, revision, createdAt: 1, updatedAt: 1,
+                        content: status === 'deleted' ? null : status === 'malformed' ? tamperedContent : content },
+                });
+            }
             if (path === `/v2/sessions/${address.sessionId}`) return jsonResponse({ session: sessionRecord });
             return Response.json({}, { status: 404 });
         });
+        const entityId = `session-draft:session/${address.sessionId}`;
         changesResponse.mockResolvedValue({ changes: [{ cursor: 1, kind: 'account',
-            entityId: `session-draft:session/${address.sessionId}`, changedAt: 1,
-            hint: { v: 1, sessionDraft: true, address, revision: 0, status: status === 'deleted' ? 'deleted' : 'present' },
+            entityId, changedAt: 1,
+            hint: { v: 1, sessionDraft: true, address, revision, status: status === 'deleted' ? 'deleted' : 'present' },
         }], nextCursor: '1' });
         paths.length = 0;
         changesResponse.mockClear();
@@ -270,5 +288,31 @@ describe('sync AccountChange catch-up projection · Session drafts', () => {
         expect(paths.filter(path => path === `/v2/sessions/${address.sessionId}`)).toHaveLength(status === 'present' || status === 'malformed' ? 1 : 0);
         expect(paths.every(path => ['/v2/changes', SESSION_DRAFT_V2_ROUTE_READ, `/v2/sessions/${address.sessionId}`].includes(path))).toBe(true);
         expect(storage.getState().sessionMessages[address.sessionId]?.isLoaded).not.toBe(true);
+
+        if ('deletionReadStatus' in scenario) {
+            expect(getSessionComposerDraftSnapshot(scope, address)?.composer.text.value).toBe('retained draft');
+            deletionReadStatus = scenario.deletionReadStatus;
+            paths.length = 0;
+            changesResponse.mockClear();
+            const deletion = {
+                cursor: 2, kind: 'account', entityId, changedAt: 2,
+                hint: { v: 2, sessionDraftV2: true, address, revision: 2, status: 'deleted' },
+            };
+            await syncHarness.handleUpdate({
+                ...accountChangeWake('cold-draft-deleted'), seq: 2,
+                body: {
+                    t: 'account-change', changeKinds: ['account'], entityIds: [entityId],
+                    rows: { v: 1, after: 1, page: { changes: [deletion], nextCursor: 2 } },
+                },
+            });
+            await syncHarness.resumeInFlight;
+            expect(getSessionDraftSnapshot(scope, address)).toBeNull();
+            expect(getSessionComposerDraftSnapshot(scope, address)).toBeNull();
+            expect(syncHarness.changesCursor).toBe('2');
+            const { loadChangesCursor } = await import('./domains/state/persistence');
+            expect(loadChangesCursor(syncHarness.getChangesCursorScope())).toBe('2');
+            expect(paths.filter(path => path === SESSION_DRAFT_V2_ROUTE_READ)).toHaveLength(1);
+            expect(changesResponse).not.toHaveBeenCalled();
+        }
     });
 });
