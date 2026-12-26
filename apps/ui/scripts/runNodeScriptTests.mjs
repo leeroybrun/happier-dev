@@ -9,9 +9,9 @@ const exclude = [
   'apps/ui/tools/iroh/browserMachineTransferJourney.test.mjs',
   'apps/ui/modules/happier-activity-notifications/tests/nativeAlertTurnIdentityJvm.test.mjs',
   'apps/ui/modules/happier-crypto-worker/tests/contentCodec.swift.test.mjs',
+  'apps/ui/tools/postinstall/notificationResponseCompletion.test.mjs',
   // Local bundle, Metro and plugin inventory builds failed or exhausted the shared runner.
   'apps/ui/scripts/connectedAccountsMetro.test.mjs',
-  'apps/ui/scripts/expoWidgetsNativeBundle.test.mjs',
   'apps/ui/scripts/generateBundledPluginUiArtifacts.test.mjs',
   'apps/ui/scripts/icons/registryMetroGraph.test.mjs',
   'apps/ui/scripts/metroCacheRetention.test.mjs',
@@ -52,8 +52,7 @@ const exclude = [
   'apps/ui/scripts/tauri_package_scripts.test.mjs',
   'apps/ui/scripts/validateExpoWidgetsNativeSync.test.mjs',
   'apps/ui/tools/plugins/expoWidgetsDeploymentTarget.test.mjs',
-  // These postinstall fixtures need the expected installed dependency files or a Swift host.
-  'apps/ui/tools/postinstall/notificationResponseCompletion.test.mjs',
+  // These postinstall fixtures need the expected installed dependency files.
   'apps/ui/tools/postinstall/patchFailure.test.mjs',
   'apps/ui/tools/postinstall/reactNativeUnistylesWebCss.test.mjs',
   'apps/ui/tools/postinstall/workletsRemoteFunctionLifetime.test.mjs',

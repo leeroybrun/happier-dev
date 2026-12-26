@@ -4574,6 +4574,11 @@ jobs:
           node -e 'if (process.platform !== "darwin") throw new Error("Required Swift native fixture check needs Darwin")'
           node --test apps/ui/modules/happier-crypto-worker/tests/contentCodec.swift.test.mjs
 
+      - name: Verify native notification response completion
+        if: ${{ matrix.platform == 'ios' }}
+        working-directory: apps/ui
+        run: pnpm run test:notifications:ios-native:local
+
   ci_summary:
     if: ${{ always() && !(!inputs.select_jobs_explicitly && ((github.event_name == 'workflow_dispatch' && github.ref_name == 'v0.3') || (github.event_name == 'push' && startsWith(github.ref_name, 'hotfix/')))) }}
     name: CI result summary (all lanes)
