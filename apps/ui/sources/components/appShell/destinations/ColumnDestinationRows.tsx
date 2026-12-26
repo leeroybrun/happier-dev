@@ -147,6 +147,7 @@ export const ColumnRow = React.memo(function ColumnRow(props: Readonly<{
     title: string;
     icon: IconName;
     subtitle?: string;
+    /** A passive badge or count. The row is the only control. */
     rightElement?: React.ReactNode;
     selected: boolean;
     disabled?: boolean;
@@ -178,6 +179,7 @@ export const ColumnRow = React.memo(function ColumnRow(props: Readonly<{
         // `icon`, not `leftElement`: only `icon` is resized to the density's glyph scale.
         icon={<Icon name={props.icon} color={theme.colors.text.secondary} />}
         rightElement={props.rightElement}
+        rightElementPassive
         density="compact"
         showChevron={false}
         showDivider={false}

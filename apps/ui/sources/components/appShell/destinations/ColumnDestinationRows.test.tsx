@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 // The static storage graph reaches the Socket.IO transport; register its external boundary before any import.
 vi.mock('socket.io-client', async (importOriginal) =>
@@ -154,6 +154,26 @@ describe('ColumnDestinationRows', () => {
         surfaceState.platformOS = 'web';
         surfaceState.isTablet = false;
         setCatalog({ pages: [page('notes', { requestedPlacement: { kind: 'column', column: 'sessions' } })] });
+    });
+
+    it('exposes an Inbox row with a passive badge as a named navigation button', async () => {
+        const { ColumnRow } = await import('./ColumnDestinationRows');
+        const openInbox = vi.fn();
+        const screen = await render(<ColumnRow
+            testID="app-sidebar-nav:inbox"
+            href="/inbox"
+            title="Inbox"
+            icon="tray"
+            rightElement={<Text>1</Text>}
+            selected={false}
+            onPress={openInbox}
+        />);
+        expect(screen.findHostByTestId('app-sidebar-nav:inbox')?.props).toMatchObject({
+            role: 'button',
+            accessibilityLabel: 'Inbox',
+        });
+        await screen.pressByTestIdAsync('app-sidebar-nav:inbox');
+        expect(openInbox).toHaveBeenCalledOnce();
     });
 
     it('lists only the entries placed in its column, selected while their page is open', async () => {
