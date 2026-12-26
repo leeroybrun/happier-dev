@@ -555,6 +555,16 @@ export function createActionApprovalContinuation(
                 return;
             }
             input.onObservedSettlement?.();
+            const decision = inspection.request.decision;
+            if (status === 'rejected' && decision?.kind === 'reject' && decision.decidingAccountId) {
+                input.onFailed('approval_rejected', {
+                    ok: false,
+                    errorCode: 'approval_rejected',
+                    error: 'approval_rejected',
+                    details: { decidingAccountId: decision.decidingAccountId },
+                });
+                return;
+            }
             const failure = status === 'failed' || status === 'outcome_unknown'
                 ? readApprovalExecutionFailure(inspection.request)
                 : null;

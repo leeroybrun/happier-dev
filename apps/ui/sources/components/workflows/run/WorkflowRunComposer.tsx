@@ -114,6 +114,7 @@ import { WorkflowRefusalMachineLink } from './WorkflowRefusalMachineLink';
 import { WorkflowStartDetailsLead } from './WorkflowStartDetailsLead';
 import type { WorkflowRunPendingComputer } from './resolveWorkflowRunPresetMachine';
 import { WorkflowPendingRunStopButton, WorkflowStartingLine } from './WorkflowStartingLine';
+import { useApprovalAccountLabel } from '@/components/approvals/useApprovalAccountLabel';
 import { ActionApprovalPendingNotice } from '@/components/approvals/ActionApprovalPendingNotice';
 import { SectionActionButton } from '@/components/ui/lists/SectionActionButton';
 import type { WorkflowPendingRunApproval, WorkflowPendingRunStop } from './useWorkflowRunNowController';
@@ -261,7 +262,7 @@ export type WorkflowRunComposerProps = Readonly<{
    * Why the last Start was refused, from the canonical Workflow problem owner.
    */
   startProblem?: (Pick<WorkflowProblemPresentation, 'message' | 'technicalDetails' | 'startRecovery' | 'machineLink'>
-    & Partial<Pick<WorkflowProblemPresentation, 'accessibilitySemantics'>>) | null;
+    & Partial<Pick<WorkflowProblemPresentation, 'accessibilitySemantics' | 'declinedByAccountId'>>) | null;
   startDisabled?: boolean;
   /** No folder is chosen where this start needs one: said in the readiness line, beside a missing input or Team. */
   startNeedsFolder?: boolean;
@@ -356,6 +357,15 @@ function WorkflowRunAgentSummary(props: Readonly<{
     agentLabel: engine?.label ?? t('workflows.input.unavailable') });
   return <Item testID={props.testID} title={t('workflows.page.sections.agentTitle')}
     subtitle={summary} showChevron={false} subtitleLines={0} />;
+}
+
+function WorkflowApprovalDeclineReason({ serverId, decidingAccountId, fallback }: Readonly<{
+  serverId: string | null;
+  decidingAccountId: string;
+  fallback: string;
+}>) {
+  const decider = useApprovalAccountLabel(serverId, decidingAccountId, 'sentence');
+  return decider ? `${t('detailPages.approval.requester.declinedBy')} ${decider}` : fallback;
 }
 
 /** One start presentation; FIN owns defaults, validation and the admitted input map. */
@@ -1281,7 +1291,13 @@ export function WorkflowRunComposer(
                           : styles.required
                   }
                 >
-                  {reason}
+                  {reason === props.startProblem?.message && props.startProblem.declinedByAccountId ? (
+                    <WorkflowApprovalDeclineReason
+                      serverId={props.serverId ?? null}
+                      decidingAccountId={props.startProblem.declinedByAccountId}
+                      fallback={reason}
+                    />
+                  ) : reason}
                 </Text>
               </View>
             )}

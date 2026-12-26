@@ -73,6 +73,7 @@ export type WorkflowProblemPresentation = Readonly<{
     message: string;
     repair: WorkflowProblemRepair;
     startRecovery?: 'choose_own_machine';
+    declinedByAccountId?: string;
     /** The Agent the Run's computer didn't have; the Run's page names it with that computer. */
     missingAgentId?: string;
     /** A refused start's way to the computer it concerns, or to the Run that computer works for, for whoever draws the refusal. */
@@ -313,9 +314,14 @@ export function resolveWorkflowProblemPresentation(
     target?: Readonly<{ machineName?: string | null }>,
 ): WorkflowProblemPresentation {
     if (error instanceof WorkflowActionError && error.rawCode === 'approval_rejected') {
+        const details = error.rawDetails;
+        const declinedByAccountId = details && typeof details === 'object'
+            && 'decidingAccountId' in details && typeof details.decidingAccountId === 'string'
+            ? details.decidingAccountId : undefined;
         return {
             ...present(null, { ...GENERIC_SHAPE, repair: 'none', accessibilitySemantics: 'status' }),
             message: formatApprovalDecisionFailureLabel(error.rawCode) ?? t('approvals.status.rejected'),
+            declinedByAccountId,
         };
     }
     const problem = resolveWorkflowProblemCopy(error, scope);

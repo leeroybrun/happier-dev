@@ -252,7 +252,7 @@ describe('exact deferred Action settlement', () => {
                 const previous = JSON.parse(artifact.body) as ApprovalRequestV2;
                 const { execution: _execution, decision: _decision, ...open } = previous;
                 const request = { ...open, status,
-                    ...(status === 'rejected' ? { decision: { kind: 'reject' as const, decidedAtMs: 2 } } : {}) };
+                    ...(status === 'rejected' ? { decision: { kind: 'reject' as const, decidedAtMs: 2, decidingAccountId: 'other-person' } } : {}) };
                 recorded = { ...artifact, body: JSON.stringify(request), header: buildApprovalRequestArtifactHeaderV1(request) };
             }
             const lifetime = { scope: { serverId: 'home-1', accountId: 'account-1' }, isCurrent: () => true,
@@ -263,7 +263,8 @@ describe('exact deferred Action settlement', () => {
             });
             expect(settled).toMatchObject(status === 'executed'
                 ? { ok: true, result: { kind: 'composed' } }
-                : { ok: false, errorCode: status === 'foreign' ? 'approval_binding_mismatch' : `approval_${status}` });
+                : { ok: false, errorCode: status === 'foreign' ? 'approval_binding_mismatch' : `approval_${status}`,
+                    ...(status === 'rejected' ? { details: { decidingAccountId: 'other-person' } } : {}) });
         });
 
 });
