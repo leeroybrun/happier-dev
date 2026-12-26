@@ -100,7 +100,7 @@ it.each([false, true])('cancels a shared Session wait without a Machine grant (t
         metadata: { path: '/shared', host: 'Session owner' },
         ...(temporaryThrottle ? { lastRuntimeIssue: {
             v: 1, scope: 'primary_session', status: 'failed', code: 'provider_temporary_throttle', source: 'agent_status_error',
-            occurredAt: armedAtMs, provider: 'codex', temporaryThrottle: { v: 1, recoverability: 'retry', retryAfterMs: 12_000 },
+            occurredAt: armedAtMs, temporaryThrottle: { v: 1, recoverability: 'retry', retryAfterMs: 12_000 },
         } } : {}),
     });
     const sessionResponse = { body: createPlainSessionByIdResponseFixture(session) };

@@ -3905,7 +3905,7 @@ function deferActionPort<T>(create: () => T): () => T {
         provider: agentId, resumePromptMode, ...options,
       })),
     sessionUsageLimitSwitchAccountNow: async ({ sessionId, serverId, agentId }) =>
-      runUsageLimitRecovery(SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1.switchAccountNow, sessionId, serverId, options => sessionUsageLimitSwitchAccountNow(sessionId, {
+      runUsageLimitRecovery(SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1.checkNow, sessionId, serverId, options => sessionUsageLimitSwitchAccountNow(sessionId, {
         provider: agentId, ...options,
       })),
     sessionUsageLimitConsumeResetCredit: async ({ sessionId, serverId, agentId, issueFingerprint }) =>
