@@ -54,11 +54,15 @@ describe('Session-control RPC write classification', () => {
       { ...origin, sourceTurnId: '' },
     ]) expect(parseSocketRpcAuthorizationContext({ ...authorization, origin: invalidOrigin })).toBeNull();
     expect(parseSocketRpcAuthorizationContext({ ...authorization, extra: true })).toBeNull();
-    for (const unrelated of ['roles.create', 'roles.list', 'session.goal.set', 'session.permission.respond']) {
+    for (const unrelated of ['roles.create', 'roles.list', 'session.permission.respond']) {
       expect(isSessionActionRpcMethodV1(`report:${unrelated}`)).toBe(false);
     }
     expect(isSessionActionRpcMethodV1('report:session.roles.configuration.set')).toBe(true);
     expect(isSessionActionRpcMethodV1('report:session.notes.set')).toBe(true);
+    expect(isSessionActionRpcMethodV1(`report:${SESSION_RPC_METHODS.SESSION_GOAL_SET}`)).toBe(true);
+    expect(resolveSocketRpcSessionWriteAuthorization(`report:${SESSION_RPC_METHODS.SESSION_GOAL_SET}`)).toMatchObject({
+      authority: 'submitAgentInput', routeToSessionOwnerDaemon: true,
+    });
     expect(isSessionActionRpcMethodV1('report:skills.read')).toBe(true);
     expect(resolveSocketRpcSessionAuthorization('report:session.update.post')).toMatchObject({
       authority: 'submitAgentInput', actionId: 'session.update.post', routeToSessionOwnerDaemon: true,

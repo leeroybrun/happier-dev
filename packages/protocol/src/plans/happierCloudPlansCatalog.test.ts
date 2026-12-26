@@ -85,6 +85,7 @@ describe('HAPPIER_CLOUD_PLANS_CATALOG_V1', () => {
       hostedIngressEventsPerSeatPerMonth: 10_000,
       includedManagedServers: 3,
       voiceMinutesPerMemberPerMonth: 60,
+      cloudComputerHoursPerMemberPerMonth: 30,
       hostedAnalyticsEventsPerMonthPooled: 500_000,
       hostedAnalyticsRetentionDays: 90,
     });

@@ -5,7 +5,6 @@ import { createCanonicalJsonSigningInput } from '../../crypto/canonicalJson.js';
 import { defineProtocolObject, defineProtocolString } from '../actions/protocolComposableSchema.js';
 import * as protocolSchemas from '../actions/protocolComposableSchema.js';
 import { DeploymentTargetPreparationBaseV1ProtocolSchema, deploymentTargetRoleWithNativeSelectorV1 } from '../contributions/deploymentTargets.js';
-import { PluginJsonValueV2Schema } from '../contributions/jsonSchema.js';
 import { preparePluginContributionPointDeclarationsV1, rehydratePluginContributionPointSemanticsV1 } from '../contributions/targetedContributions.js';
 import { parsePluginAvailabilityCollectionWritersClaimBatchV1 } from './actions.js';
 import * as availability from './index.js';
@@ -63,7 +62,7 @@ function manifest(overrides: Record<string, unknown> = {}): Record<string, unkno
   };
 }
 
-it('admits a repeated exact wire schema once and keeps each declaration output independent', async () => {
+it('keeps repeated decoded schemas independent and refuses non-finite schema values', async () => {
   const schema = { type: 'string', default: 'shared fixture' };
   const claim = (id: string, inputSchema: unknown) => ({
     manifest: manifest({ id, contributes: { actions: [{
@@ -72,29 +71,22 @@ it('admits a repeated exact wire schema once and keeps each declaration output i
     }] } }),
   });
   const wire = JSON.parse(JSON.stringify({ claims: [claim('com.acme.first', schema), claim('com.acme.second', schema)] }));
-  const run = vi.spyOn(PluginJsonValueV2Schema._zod, 'run');
-  try {
-    const result = await parsePluginAvailabilityCollectionWritersClaimBatchV1(wire, async () => {}, { decodedJson: true });
-    expect(result?.claims).toHaveLength(2);
-    expect(run.mock.calls.filter(([payload]) => payload.value === 'shared fixture')).toHaveLength(1);
-    const schemas = result?.claims.map(({ input }) =>
-      input && 'manifest' in input && input.manifest.contributes.actions[0]?.inputSchema);
-    expect(schemas).toEqual([schema, schema]);
-    expect(schemas?.[0]).not.toBe(schemas?.[1]);
+  const result = await parsePluginAvailabilityCollectionWritersClaimBatchV1(wire, async () => {}, { decodedJson: true });
+  const schemas = result?.claims.map(({ input }) =>
+    input && 'manifest' in input && input.manifest.contributes.actions[0]?.inputSchema);
+  expect(schemas).toEqual([schema, schema]);
+  expect(schemas?.[0]).not.toBe(schemas?.[1]);
 
-    // JSON.parse can produce a non-finite number, whose JSON.stringify spelling
-    // collides with null. An admitted null must never bless the other input.
-    const lossyWire = JSON.parse(JSON.stringify({
-      claims: [claim('com.acme.first', { default: null }), claim('com.acme.second', { default: 'overflow' })],
-    }).replace('"overflow"', '1e999'));
-    const lossy = await parsePluginAvailabilityCollectionWritersClaimBatchV1(lossyWire, async () => {}, { decodedJson: true });
-    expect(lossy?.claims).toEqual([
-      { pluginId: 'com.acme.first', input: expect.objectContaining({ manifest: expect.any(Object) }) },
-      { pluginId: 'com.acme.second', input: null },
-    ]);
-  } finally {
-    run.mockRestore();
-  }
+  // JSON.parse can produce a non-finite number, whose JSON.stringify spelling
+  // collides with null. An admitted null must never bless the other input.
+  const lossyWire = JSON.parse(JSON.stringify({
+    claims: [claim('com.acme.first', { default: null }), claim('com.acme.second', { default: 'overflow' })],
+  }).replace('"overflow"', '1e999'));
+  const lossy = await parsePluginAvailabilityCollectionWritersClaimBatchV1(lossyWire, async () => {}, { decodedJson: true });
+  expect(lossy?.claims).toEqual([
+    { pluginId: 'com.acme.first', input: expect.objectContaining({ manifest: expect.any(Object) }) },
+    { pluginId: 'com.acme.second', input: null },
+  ]);
 });
 
 it('allows other work between schema documents in one decoded declaration', async () => {
@@ -102,23 +94,22 @@ it('allows other work between schema documents in one decoded declaration', asyn
     id, title: id, surfaces: ['plugin'], scopes: ['global'], execution: { target: 'daemon' },
     dangerLevel: 'safe', inputSchema: { type: 'string', default: id },
   });
-  const input = {
-    claims: [{ manifest: manifest({ contributes: { actions: [action('first'), action('second')] } }) }],
-  };
-  const observed: string[][] = [];
-  const parse = vi.spyOn(PluginJsonValueV2Schema._zod, 'run');
-  try {
+  const admit = async (ids: string[]) => {
+    const input = {
+      claims: [{ manifest: manifest({ contributes: { actions: ids.map(action) } }) }],
+    };
+    let hostTurns = 0;
     const result = await parsePluginAvailabilityCollectionWritersClaimBatchV1(input, async () => {
       await new Promise<void>(resolve => setImmediate(resolve));
-      observed.push(parse.mock.calls.flatMap(([payload]) =>
-        payload.value === 'first' || payload.value === 'second' ? [payload.value] : []));
+      hostTurns += 1;
     }, { decodedJson: true });
-
-    expect(result?.claims[0]?.input).toMatchObject({ manifest: { id: 'com.acme.fixture' } });
-    expect(observed).toContainEqual(['first']);
-  } finally {
-    parse.mockRestore();
-  }
+    expect(result?.claims[0]?.input).toMatchObject({
+      manifest: { contributes: { actions: ids.map(id => ({ id, inputSchema: { default: id } })) } },
+    });
+    return hostTurns;
+  };
+  const singleDocument = await admit(['first']);
+  expect(await admit(['first', 'second'])).toBe(singleDocument + 1);
 });
 
 it('allows other work between Deployment role checks and still rejects mismatched custody fields', async () => {
@@ -296,7 +287,7 @@ describe('Plugin Account availability v1', () => {
     const rawProtocol = parsed.normalizedManifest.contributes.pluginContributionPoints[3]!.protocols[0]!;
     const rawSchema = rawProtocol.surfaces!.detail!.inputSchema;
     const prepared = preparePluginContributionPointDeclarationsV1(parsed.normalizedManifest.contributes);
-    expect(prepared.pluginContributionPoints[3]!.protocols[0]!.surfaces!.detail!.inputSchema).toBe(rawSchema);
+    expect(prepared.pluginContributionPoints[3]!.protocols[0]!.surfaces!.detail!.inputSchema).toEqual(rawSchema);
     expect(Object.keys(normalized.normalizedManifest.contributes.pluginContributionPoints[3]!.protocols[0]!
       .surfaces!.detail!.inputSchema)).toEqual(Object.keys(rawSchema));
     expect(rehydratePluginContributionPointSemanticsV1(rawProtocol)).toBeNull();

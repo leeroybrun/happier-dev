@@ -623,7 +623,7 @@ const DESTINATION_REACHABILITY_SOURCE_PROOFS_V1 = [
     stage: 'decidingTest',
     ref: 'MachinePageScreenPluginUse',
     sourcePath: 'apps/ui/sources/components/machines/page/MachinePageScreen.pluginUse.composed.test.tsx',
-    codeIdentifier: "opens the addressed owner installed materialization Machine page",
+    codeIdentifier: "opens the page of a plugin installed on the viewer",
     supportedSlotKeys: ['appPage:machine'],
   },
   {
