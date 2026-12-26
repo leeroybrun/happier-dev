@@ -2,6 +2,12 @@ import { once } from 'node:events';
 import { createExecutionRunAccountSettingsSnapshotResolver } from '@/api/machine/resolveExecutionRunAccountSettingsSnapshot';
 import { getActiveAccountSettingsSnapshot, resetActiveAccountSettingsSnapshotForTests, setActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { resolveAccountSettingsScopeKey } from '@/settings/accountSettings/accountSettingsScopeKey';
+import { buildProviderAccountUsageSnapshotFromPluginConnectedAccountQuota } from '@happier-dev/protocol/connect/qualifiedConnectedAccountsV4';
+import { projectProviderAccountUsageSnapshotToAuthGroupRuntimeState } from '@/daemon/connectedServices/accountGroups/quotas/projection';
+import { reconcileMemberRuntimeStateWithFreshQuotaEvidence } from '@/daemon/connectedServices/accountGroups/state/memberRuntimeState';
+import { readProviderLimitFailure } from '@/providers/broker/providerLimitFailure';
+import { createPluginHttpFixture } from '@happier-dev/plugin-sdk/testing';
+import { connectedApiKey } from '../../../../../packages/plugins/openrouter/src/auth/connectedAccountRuntime';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -55,7 +61,13 @@ const homeToken = `fixture.${Buffer.from(JSON.stringify({ sub: 'owner' })).toStr
 const spentCredit = JSON.stringify({ error: { code: 402, message: 'Insufficient credits',
   metadata: { limit_source: 'openrouter_credits', remedy_hint: 'Add credits' } } });
 
-/** The Home's saved pool. Only this persistence is substituted. */
+function dailyRefusal(resetAtMs: number) {
+  return JSON.stringify({ error: { code: 403, message: 'Key limit exceeded (daily limit).',
+    metadata: { limit_source: 'openrouter_key_limit', scope: 'key_limit', reason: 'daily',
+      resets_at: new Date(resetAtMs).toISOString() } } });
+}
+
+/** The Home's saved pool. Only its persistence is substituted. */
 function createSavedPool(accountIds: readonly string[], firstMemberState: object = {}) {
   let active = 'first';
   let borrowed = false;
@@ -99,7 +111,7 @@ function createSavedPool(accountIds: readonly string[], firstMemberState: object
 const unused = async (): Promise<never> => { throw new Error('Unrelated Account operation'); };
 
 /** The pool owner's Machine: real purpose, request-auth and switch owners around one vendor. */
-async function openPoolHost(homeDir: string, alternateModel = false, promoteBeforeRecording = false, anthropic = false) {
+async function openPoolHost(homeDir: string, alternateModel = false, promoteBeforeRecording = false, anthropic = false, managedDailyResetAtMs?: number) {
   const vendorKeys: (string | undefined)[] = [];
   const spent = new Set([alternateModel ? 'Bearer key-second' : 'Bearer key-first']);
   const vendor = (authorization: string | undefined) => {
@@ -165,13 +177,19 @@ async function openPoolHost(homeDir: string, alternateModel = false, promoteBefo
       return;
     }
     const answer = vendor(material.headers.authorization);
-    if (answer.status === 402) {
-      const outcome = await requestAuth.reportQuotaFailure({ subject, request: { credentialContext: material.credentialContext, normalizedFailure: {
-        class: 'quota', evidence: { httpStatus: 402, limitCategory: 'usage_limit', quotaScope: 'unknown',
-          providerCode: 'openrouter_credits', evidenceSource: { kind: 'structured' } } } } }).catch(() => undefined);
-      if (outcome?.accountExhausted) response.setHeader(CONNECTED_ACCOUNT_EXHAUSTED_HEADER, material.credentialContext.account.accountId);
+    const accountId = material.credentialContext.account.accountId;
+    const refusalBody = answer.status === 402 && managedDailyResetAtMs !== undefined
+      ? dailyRefusal(managedDailyResetAtMs + (accountId === 'first' ? 0 : 3_600_000)) : null;
+    const normalizedFailure = await readProviderLimitFailure({
+      status: refusalBody ? 403 : answer.status, headers: {}, readBody: async () => refusalBody ?? answer.body,
+    });
+    if (normalizedFailure) {
+      const outcome = await requestAuth.reportQuotaFailure({
+        subject, request: { credentialContext: material.credentialContext, normalizedFailure },
+      }).catch(() => undefined);
+      if (outcome?.accountExhausted) response.setHeader(CONNECTED_ACCOUNT_EXHAUSTED_HEADER, accountId);
     }
-    response.writeHead(answer.status).end(answer.body);
+    response.writeHead(answer.status).end(refusalBody ?? answer.body);
   });
   managedGateway.listen(0, '127.0.0.1');
   await once(managedGateway, 'listening');
@@ -179,6 +197,7 @@ async function openPoolHost(homeDir: string, alternateModel = false, promoteBefo
   if (!address || typeof address === 'string') throw new Error('Expected a TCP gateway');
   const fixture = await createManagedRunLaunchFixture({ directory: join(homeDir, 'fixture'), happyHomeDir: homeDir,
     physicalGateway: true, sourceEnvelopeTransport: 'cpx-v1',
+    ...(managedDailyResetAtMs !== undefined ? { requireBoundUpstream: true } : {}),
     ...(anthropic ? { agentProviderProtocol: 'anthropic', acceptedCredentialFormats: ['raw'] } : {}),
     upstreamUrl: `http://127.0.0.1:${address.port}/responses`,
     ...(alternateModel ? { observedAccountCatalog: true as const }
@@ -202,6 +221,8 @@ it.each([
   { gateway: 'direct', kind: 'session', alternate: false },
   { gateway: 'direct', kind: 'session', alternate: false, dailyLimit: 'replay' },
   { gateway: 'direct', kind: 'session', alternate: false, dailyLimit: 'exhausted' },
+  { gateway: 'managed', kind: 'session', alternate: false, dailyLimit: 'exhausted' },
+  { gateway: 'managed', kind: 'session', alternate: false, dailyLimit: 'restored' },
   { gateway: 'direct', kind: 'execution_run', alternate: false },
   { gateway: 'managed', kind: 'session', alternate: true },
   { gateway: 'direct', kind: 'session', alternate: true },
@@ -212,12 +233,11 @@ it.each([
     const promoteBeforeRecording = 'promoteBeforeRecording' in scenario;
     const dailyLimit = 'dailyLimit' in scenario ? scenario.dailyLimit : null;
     const resetAtMs = Date.now() + 60 * 60 * 1000;
-    const dailyRefusal = (later: boolean) => JSON.stringify({ error: { code: 403, message: 'Key limit exceeded',
-      metadata: { limit_source: 'openrouter_key_limit', scope: 'key_limit',
-        resets_at: new Date(later ? resetAtMs + 3_600_000 : resetAtMs).toISOString() } } });
     const answerMessage = { type: 'message', role: 'assistant', content: [{ type: 'text', text: 'answered' }] };
-    const { vendorKeys, vendor, spent, pool, owner, requestAuth, fixture, accountAuthority, quotaGroups, close } = await openPoolHost(homeDir, alternate, promoteBeforeRecording, dailyLimit !== null);
-    if (dailyLimit === 'exhausted') spent.add('Bearer key-second');
+    const { vendorKeys, vendor, spent, pool, owner, requestAuth, fixture, accountAuthority, quotaGroups, close } = await openPoolHost(
+      homeDir, alternate, promoteBeforeRecording, route === 'direct' && dailyLimit !== null,
+      route === 'managed' && dailyLimit !== null ? resetAtMs : undefined);
+    if (dailyLimit === 'exhausted' || dailyLimit === 'restored') spent.add('Bearer key-second');
     let lease = fixture.lease;
     if (route === 'direct') {
       const contributes = lease.registry.contributes;
@@ -271,7 +291,7 @@ it.each([
             const answer = vendor(credential);
             const isDailyRefusal = dailyLimit !== null && answer.status === 402;
             const body = dailyLimit === null ? answer.body
-              : isDailyRefusal ? dailyRefusal(credential === 'Bearer key-second') : JSON.stringify(answerMessage);
+              : isDailyRefusal ? dailyRefusal(resetAtMs + (credential === 'Bearer key-second' ? 3_600_000 : 0)) : JSON.stringify(answerMessage);
             const chunks = [new TextEncoder().encode(body)];
             return { status: isDailyRefusal ? 403 : answer.status, headers: { 'content-type': 'application/json' }, contentLength: null,
               read: async () => chunks.shift() ?? null, cancel() {} };
@@ -282,14 +302,16 @@ it.each([
       const running = await launched.materialize(kind === 'session'
         ? { kind, sessionId: 'pool-session' } : { kind, executionRunId: 'pool-run' });
       if (!running.ok) throw new Error(JSON.stringify(running.error));
-      const environment = (name: string) => running.environmentOverlay.find(entry => entry.name === name)!.value!;
-      const send = () => dailyLimit === null
-        ? fetch(environment('RUN_PROVIDER_URL') + '/responses', { method: 'POST',
-          headers: { authorization: 'Bearer ' + environment('RUN_PROVIDER_TOKEN'), 'content-type': 'application/json' },
-          body: JSON.stringify({ model: 'example', input: 'hello' }) })
-        : fetch(new URL('/v1/messages', environment('RUN_PROVIDER_URL')), { method: 'POST',
-          headers: { 'x-api-key': environment('RUN_PROVIDER_TOKEN'), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-          body: JSON.stringify({ model: 'example', max_tokens: 32, messages: [{ role: 'user', content: 'hello' }] }) });
+      const send = (session = running) => {
+        const environment = (name: string) => session.environmentOverlay.find(entry => entry.name === name)!.value!;
+        return route === 'managed' || dailyLimit === null
+          ? fetch(environment('RUN_PROVIDER_URL') + '/responses', { method: 'POST',
+            headers: { authorization: 'Bearer ' + environment('RUN_PROVIDER_TOKEN'), 'content-type': 'application/json' },
+            body: JSON.stringify({ model: 'example', input: 'hello' }) })
+          : fetch(new URL('/v1/messages', environment('RUN_PROVIDER_URL')), { method: 'POST',
+            headers: { 'x-api-key': environment('RUN_PROVIDER_TOKEN'), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+            body: JSON.stringify({ model: 'example', max_tokens: 32, messages: [{ role: 'user', content: 'hello' }] }) });
+      };
       try {
         const refused = await send();
         if (dailyLimit === 'replay') {
@@ -297,14 +319,65 @@ it.each([
             .toEqual({ status: 200, body: answerMessage, vendorKeys: ['Bearer key-first', 'Bearer key-second'] });
           return;
         }
-        if (dailyLimit === 'exhausted') {
+        if (dailyLimit === 'exhausted' || dailyLimit === 'restored') {
           expect(refused.headers.get('x-should-retry')).toBe('false');
           expect({ status: refused.status, body: await refused.json(), vendorKeys }).toMatchObject({
-            status: 429, body: { error: { code: 'usage_limit', reset_at_ms: resetAtMs, message: expect.stringContaining(`| ${resetAtMs}.`) } },
+            status: 429, body: { error: { code: 'usage_limit', reset_at_ms: resetAtMs, ...(route === 'direct' ? { message: expect.stringContaining(`| ${resetAtMs}.`) } : {}) } },
             vendorKeys: ['Bearer key-first', 'Bearer key-second'],
           });
+          expect(await launch()).toMatchObject({ ok: false, error: { code: 'provider_endpoint_rate_limited' } });
+          if (route === 'managed') {
+            const pid = Number(await readFile(join(homeDir, 'fixture', 'gateway-started'), 'utf8'));
+            expect(pid).toBeGreaterThan(0);
+            process.kill(pid, 'SIGTERM');
+            await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+          }
+          if (dailyLimit === 'restored') {
+            const group = await pool.readGroup();
+            const first = group.members.find(member => 'connectedAccountId' in member && member.connectedAccountId === 'first')!;
+            const profile = (await pool.listAccounts()).accounts.find(account => account.ref.accountId === 'first')!;
+            const nowMs = first.state.lastObservedAtMs! + group.policy.cooldownMs + 1;
+            const account = profile.ref;
+            const http = createPluginHttpFixture({ async request(input) {
+              expect(input).toMatchObject({ url: 'https://openrouter.ai/api/v1/key', method: 'GET', headers: { authorization: 'Bearer key-first' } });
+              return { status: 200, headers: {},
+                body: new TextEncoder().encode(JSON.stringify({ data: { usage: 1, limit: 10, limit_remaining: 9 } })) };
+            } });
+            const quota = await connectedApiKey.runtime.quota({
+              plugin: { id: service.pluginId, version: '1.0.0' },
+              contribution: { id: service.localId, qualifiedId: `${service.pluginId}/${service.localId}` },
+              surface: 'background', invokedAtMs: nowMs, signal: new AbortController().signal, service, account, services: { http },
+              configuration: { target: { kind: 'account', account, modeId: 'token' }, revision: '1', values: {},
+                async getSecret() { return null; } },
+              credentials: { async get(key) { return key === 'token' ? 'key-first' : null; } },
+            });
+            const snapshot = buildProviderAccountUsageSnapshotFromPluginConnectedAccountQuota({ profile, staleAfterMs: 300_000, quota });
+            const state = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+              state: first.state, quotaSnapshot: projectProviderAccountUsageSnapshotToAuthGroupRuntimeState(snapshot)?.quotaSnapshot ?? null,
+              policy: group.policy, nowMs,
+            });
+            await pool.updateRuntimeState({ patch: { runtimeState: { memberStates: [{ connectedAccountId: 'first', state }] } } });
+            spent.delete('Bearer key-first');
+            const reopened = await send();
+            expect({ status: reopened.status, body: await reopened.text(), vendorKeys }).toEqual({
+              status: 200, body: 'answered', vendorKeys: ['Bearer key-first', 'Bearer key-second', 'Bearer key-first'],
+            });
+            const freshLaunch = await launch();
+            if (!freshLaunch.ok || freshLaunch.kind !== 'managedPurpose') throw new Error(`Launch refused: ${JSON.stringify(freshLaunch)}`);
+            const freshSession = await freshLaunch.materialize({ kind: 'session', sessionId: 'pool-new-session' });
+            if (!freshSession.ok) throw new Error(JSON.stringify(freshSession.error));
+            try {
+              const freshReply = await send(freshSession);
+              expect({ status: freshReply.status, body: await freshReply.text(), vendorKeys }).toEqual({
+                status: 200, body: 'answered', vendorKeys: ['Bearer key-first', 'Bearer key-second', 'Bearer key-first', 'Bearer key-first'],
+              });
+            } finally { await freshSession.cleanup(); }
+            return;
+          }
           const next = await send();
-          expect({ status: next.status, body: await next.json(), vendorKeys }).toMatchObject({
+          expect(next.headers.get('retry-after')).toBe(new Date(resetAtMs).toUTCString());
+          expect({ status: next.status, retry: next.headers.get('x-should-retry'), body: await next.json(), vendorKeys }).toMatchObject({
+            retry: 'false',
             status: 429, body: { error: { code: 'usage_limit', reset_at_ms: resetAtMs } },
             vendorKeys: ['Bearer key-first', 'Bearer key-second'],
           });

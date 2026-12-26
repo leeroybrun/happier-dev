@@ -169,6 +169,9 @@ function buildClassification(
     const { category: limitCategory, quotaScope } = named && named.quotaScope !== 'unknown'
         ? named
         : { category: evidence.limitCategory, quotaScope: evidence.quotaScope };
+    // The OpenRouter refusal can include the key limit's reset interval as a reason.
+    // The quota reader reports the key's configured allowance under one stable ID.
+    const providerLimitId = evidence.providerCode?.replace(/^openrouter_key_limit:.+$/iu, 'openrouter_key_limit') ?? null;
     return {
         kind: runtimeFailureKindForCategory(limitCategory),
         limitCategory,
@@ -180,7 +183,7 @@ function buildClassification(
         resetsAtMs: evidence.resetAtMs ?? null,
         retryAfterMs: evidence.retryAfterMs ?? null,
         planType: null,
-        providerLimitId: evidence.providerCode ?? null,
+        providerLimitId,
         quotaScope,
         rateLimits: null,
         source: evidence.evidenceSource.kind === 'structured'

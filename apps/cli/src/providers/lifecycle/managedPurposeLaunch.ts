@@ -22,7 +22,7 @@ import { readProviderBrokerGenerationRouteV1 } from '@/providers/broker/requestP
 import type { resolveProviderAddresses } from '@/providers/registry/dnsEvidence';
 import { readLeasedAgentProviderBindingAdapter, prepareLeasedAgentProviderBinding, materializeLeasedAgentProviderBinding, readLeasedAgentProviderNativeHome } from '@/plugins/runtime/providerBindings/adapter';
 import { resolveProviderContributionRegistryView } from '@/providers/registry/contributions';
-import { ConnectedServiceSpawnNoEligibleMemberError } from '@/daemon/connectedServices/resolveConnectedServiceAuthForSpawn';
+import { ConnectedServiceSpawnNoEligibleMemberError } from '@/daemon/connectedServices/accountGroups/selection/ConnectedServiceSpawnNoEligibleMemberError';
 import type { ConnectedServiceAuthGroupCandidateSelection } from '@/daemon/connectedServices/accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import { pickConnectedPoolAccount } from '@/daemon/connectedServices/accountGroups/selection/pickConnectedPoolAccount';
 import { MODEL_NOT_IN_PROVIDER_LIST_CAUSE } from '@happier-dev/protocol/providers/refusalTextV1';
@@ -223,7 +223,6 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
         ...(everySourceListed && !modelListed ? { failureCause: MODEL_NOT_IN_PROVIDER_LIST_CAUSE } : {}) }) };
   const { candidate, provider, group, row, selection, catalog, transport, compatibility } = chosen;
   const { binding } = selection;
-  const bindingSelections = binding.target.kind === 'group' ? [selection] : undefined;
   if (input.restartCredentialAdmission) {
     const { purposeBindings } = input;
     if (!purposeBindings) return refuse('provider_endpoint_unavailable');
@@ -268,6 +267,15 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
     const resources = createProviderLaunchResourceScope();
     try {
       const { purposeBindings: accountBindings, connectedAccountRequestAuth, accountAuthority } = input.readSessionAccountPorts?.() ?? input;
+      const { target } = binding;
+      const runtimeSelections = target.kind === 'group' ? [{ ...selection,
+        pickPoolAccount: pickConnectedPoolAccount({ modelId: row.descriptor.id,
+          onPoolExhausted: current => {
+            const refusal = readPoolUsageLimit(target.service, current);
+            if (refusal) throw refusal;
+          },
+        }),
+      }] : undefined;
       const managedRuntime = provider.definition.managedRuntime;
       let source: Source;
       const carrierEndpointTemplateId = group.application.endpointTemplateId;
@@ -281,7 +289,7 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
           resolveBindingIntent: async () => binding, signal });
         const acquired = await acquireBrokerSourceOperation({ custody, identity: provider.identity,
           contributionKey: buildQualifiedPluginContributionKey(provider.identity), endpointTemplateId: carrierEndpointTemplateId,
-          operationClaim: { kind: 'providerBroker', operation: scope }, purposeBindings, bindingSelections,
+          operationClaim: { kind: 'providerBroker', operation: scope }, purposeBindings, bindingSelections: runtimeSelections,
           modelCatalogs: projectManagedConnectedAccountModelCatalogs([
             { purpose, sourceRevision: group.sourceRevision, catalogObserved: group.catalogObserved, rows: group.rows },
           ]),
@@ -296,15 +304,6 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
         if (!connectedAccountRequestAuth || !accountBindings || !endpoint.baseUrl) return refuse('provider_endpoint_unavailable');
         const use = requestAuthUses.find(use => use.purpose === family.purpose);
         if (!use) return refuse('provider_authorization_changed');
-        const { target } = binding;
-        const runtimeSelections = target.kind === 'group' ? [{ ...selection,
-          pickPoolAccount: pickConnectedPoolAccount({ modelId: row.descriptor.id,
-            onPoolExhausted: current => {
-              const refusal = readPoolUsageLimit(target.service, current);
-              if (refusal) throw refusal;
-            },
-          }),
-        }] : undefined;
         const lease = accountBindings.activatePurposeBindings({
           subject: { kind: 'operation', operationId: scope.kind === 'session' ? scope.sessionId : scope.executionRunId,
             consumer: provider.identity, ...(scope.kind === 'session' ? { sessionId: scope.sessionId } : {}),

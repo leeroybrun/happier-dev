@@ -1,5 +1,6 @@
 import { isPluginError } from '@happier-dev/cli-common/plugins/errors';
 import { projectActionFailureCauseV1, readActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
+import { ConnectedServiceSpawnNoEligibleMemberError } from '@/daemon/connectedServices/accountGroups/selection/ConnectedServiceSpawnNoEligibleMemberError';
 import { ProviderErrorV1Schema, createProviderErrorV1, type ProviderErrorV1 } from '@happier-dev/protocol/providers/errors';
 import { parseProviderContributionIdentityV1 } from '@happier-dev/protocol/providers/contribution-identity';
 import type { ProviderBrokerAdmissionFailureCodeV1 } from '@happier-dev/protocol/providers/brokerRouteGrantV1';
@@ -312,6 +313,7 @@ function createManagedProviderExplicitStartOperation(input: Readonly<{
       }
     }
     if (failure !== null || result === null) {
+      if (failure instanceof ConnectedServiceSpawnNoEligibleMemberError) throw failure;
       const providerError = ProviderErrorV1Schema.safeParse(failure);
       if (providerError.success) throw providerError.data;
       throw signedOutSourceProviderError(failure, { machineId: input.machineId }) ?? createProviderErrorV1('provider_endpoint_unavailable', {
@@ -418,6 +420,7 @@ export function createManagedProviderExplicitStartCustody(input: Readonly<{
         request.signal.throwIfAborted();
         return await start({ ...request, ...(input.runtimeRegistryLease ? { runtimeRegistryLease: input.runtimeRegistryLease } : {}) });
       } catch (error) {
+        if (error instanceof ConnectedServiceSpawnNoEligibleMemberError) throw error;
         const providerError = ProviderErrorV1Schema.safeParse(error);
         try {
           logger.warnLocalFile('[ProviderBroker] Managed source acquisition refused', {

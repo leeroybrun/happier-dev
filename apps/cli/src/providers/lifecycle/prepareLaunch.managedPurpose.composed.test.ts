@@ -241,21 +241,19 @@ describe('Provider-managed Connected Account purpose launch', () => {
             exhausted = true;
             vendorStatus = 402;
             const refusal = await send('during exhaustion');
-            expect(refusal.status).toBe(429);
-            expect(await refusal.json()).toMatchObject({ error: {
-              code: 'usage_limit', reset_at_ms: resets[0],
-            } });
+            expect(refusal.status).toBe(402);
+            expect(await refusal.json()).toEqual({ error: { code: 'insufficient_quota' } });
             vendorStatus = 200;
-            const afterCredit = await send('after adding credit');
-            expect(afterCredit.status).toBe(200);
-            expect(await afterCredit.text()).toBe('ok');
+            const recovered = await send('after vendor recovery');
+            expect(recovered.status).toBe(200);
+            expect(await recovered.text()).toBe('ok');
 
             vendorStatus = 403;
             const permissionRefusal = await send('permission denied');
             expect(permissionRefusal.status).toBe(403);
             expect(await permissionRefusal.json()).toEqual({ error: { code: 'permission_denied' } });
             expect((await readFile(join(homeDir, 'fixture', 'gateway-inputs'), 'utf8')).trim().split('\n')).toEqual([
-              'before exhaustion', 'during exhaustion', 'after adding credit', 'permission denied',
+              'before exhaustion', 'during exhaustion', 'after vendor recovery', 'permission denied',
             ]);
           } finally { await materialized.cleanup(); }
         }

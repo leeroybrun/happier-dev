@@ -42,6 +42,7 @@ export function createSharedGatewayRegistryTestkit(input: Readonly<{
     connectedAccountService?: Readonly<{ pluginId: string; localId: string }>;
     connectedAccountCatalogAgent?: Readonly<{ pluginId: string; localId: string }>;
     sourceEnvelopeTransport?: 'cpx-v1';
+    requireBoundUpstream?: true;
     holdResponseForInput?: string;
     upstreamUrl?: string;
     useSavedAccountToken?: boolean;
@@ -159,6 +160,7 @@ export function createSharedGatewayRegistryTestkit(input: Readonly<{
                 }
             });
             api.providers.register('gateway', { async start(request, context) {
+                ${input.requireBoundUpstream ? "if (!(await context.connectedAccounts.getBinding('upstream', { signal: context.signal }))) throw new Error('Missing gateway upstream');" : ''}
                 const service = await context.managedServices.supervise({
                     id: 'shared-gateway', mode: { kind: 'spawn', launch: {
                         executable: { kind: 'packaged-runtime-binary', directorySegments: ['tools'], executableBaseName: 'gateway' },

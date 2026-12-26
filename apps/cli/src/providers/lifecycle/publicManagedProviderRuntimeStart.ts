@@ -3,6 +3,7 @@ import { isPluginError } from '@happier-dev/cli-common/plugins/errors';
 import { constants } from 'node:os';
 import { projectActionFailureCauseV1, readUnexpectedActionErrorDiagnosticV1, type ActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { isConnectedAccountSourceReconnectRequiredError } from '@/daemon/connectedServices/purposeBindings/sourceHealth';
+import { ConnectedServiceSpawnNoEligibleMemberError } from '@/daemon/connectedServices/accountGroups/selection/ConnectedServiceSpawnNoEligibleMemberError';
 import { readCarriedActionFailureCause } from '@happier-dev/protocol/actions/executor/normalizeActionExecutorThrownError';
 import { normalizeActionExecutorThrownError } from '@happier-dev/protocol/actions/executor/resultProjection';
 import type {
@@ -377,6 +378,15 @@ export async function startPublicManagedProviderRuntime<TAccess>(input: Readonly
     return Object.freeze({ ok: false, code, ...(startupFailure ? { startupFailure } : {}) });
   };
 
+  const failFrom = async (code: PublicManagedProviderRuntimeStartFailureCode, error: unknown) => {
+    const cause = error instanceof AggregateError ? error.errors[0] : error;
+    if (cause instanceof ConnectedServiceSpawnNoEligibleMemberError) {
+      await fail(code);
+      throw cause;
+    }
+    return await fail(code, readStartupFailure(error));
+  };
+
   let request: ManagedProviderStartRequest | null = null;
   try {
     if (
@@ -411,7 +421,7 @@ export async function startPublicManagedProviderRuntime<TAccess>(input: Readonly
       localId: input.identity.localId,
     }));
   } catch (error) {
-    return await fail(input.signal.aborted ? 'managed_provider_start_aborted' : 'managed_provider_runtime_unavailable', readStartupFailure(error));
+    return await failFrom(input.signal.aborted ? 'managed_provider_start_aborted' : 'managed_provider_runtime_unavailable', error);
   }
   if (input.signal.aborted) {
     return await fail('managed_provider_start_aborted');
@@ -427,7 +437,7 @@ export async function startPublicManagedProviderRuntime<TAccess>(input: Readonly
       return await fail(revalidationFailureCode(initialAuthorization));
     }
   } catch (error) {
-    return await fail(input.signal.aborted ? 'managed_provider_start_aborted' : 'managed_provider_authorization_changed', readStartupFailure(error));
+    return await failFrom(input.signal.aborted ? 'managed_provider_start_aborted' : 'managed_provider_authorization_changed', error);
   }
 
   let endpoint: Awaited<ReturnType<typeof acquired.runtime.start>>;
@@ -448,7 +458,7 @@ export async function startPublicManagedProviderRuntime<TAccess>(input: Readonly
       // Managed runtimes append their rollback failures after the primary cause.
       for (const cleanupError of error.errors.slice(1)) reportRollbackFailure(code, cleanupError);
     }
-    return await fail(code, readStartupFailure(error));
+    return await failFrom(code, error);
   }
   let service: ManagedServiceHandle;
   let endpoints: readonly PublicManagedProviderEndpointPath[] | null;
@@ -493,11 +503,9 @@ export async function startPublicManagedProviderRuntime<TAccess>(input: Readonly
       endpointTemplateIds: request.endpointTemplateIds,
     });
   } catch (error) {
-    return await fail(
-      input.signal.aborted
-        ? 'managed_provider_start_aborted'
-        : 'managed_provider_result_invalid',
-      readStartupFailure(error),
+    return await failFrom(
+      input.signal.aborted ? 'managed_provider_start_aborted' : 'managed_provider_result_invalid',
+      error,
     );
   }
   if (!endpoints) return await fail('managed_provider_result_invalid');
@@ -521,7 +529,7 @@ export async function startPublicManagedProviderRuntime<TAccess>(input: Readonly
       isCurrent: isRuntimeCurrent,
     });
   } catch (error) {
-    return await fail(input.signal.aborted ? 'managed_provider_start_aborted' : 'managed_provider_endpoint_access_unavailable', readStartupFailure(error));
+    return await failFrom(input.signal.aborted ? 'managed_provider_start_aborted' : 'managed_provider_endpoint_access_unavailable', error);
   }
   if (!projection) {
     return await fail(
@@ -573,7 +581,7 @@ export async function startPublicManagedProviderRuntime<TAccess>(input: Readonly
         custodyProvedUnadoptedCleanup =
           adoptionOutcomeReadCompleted
           && adoptedPublicOutcome === null;
-        return await fail('managed_provider_custody_adoption_failed', readStartupFailure(error));
+        return await failFrom('managed_provider_custody_adoption_failed', error);
       }
     }
   }

@@ -4355,11 +4355,7 @@ export function createManagedServicesOwner(input: ManagedServicesOwnerInput): Ma
                                         operation,
                                     ).length === 0
                                 ) {
-                                    if (operation.retirementGroup) {
-                                        void retireExplicitStartOperation(operation).catch(() => undefined);
-                                    } else {
-                                        removeSemanticEntry(operation);
-                                    }
+                                    void retireExplicitStartOperation(operation).catch(() => undefined);
                                 }
                             },
                         );

@@ -46,6 +46,7 @@ export async function createManagedRunLaunchFixture(input: Readonly<{ directory?
   requiredProbeCredential?: boolean;
   activateAgent?: boolean;
   sessionRunnerFactoryModule?: string;
+  requireBoundUpstream?: true;
   holdResponseForInput?: string;
   upstreamUrl?: string;
   useSavedAccountToken?: boolean;
@@ -74,6 +75,7 @@ export async function createManagedRunLaunchFixture(input: Readonly<{ directory?
     ...(input.gatewayAccountService ? { connectedAccountService: input.gatewayAccountService } : {}),
     ...(input.observedAccountCatalog ? { connectedAccountCatalogAgent: { pluginId, localId: 'agent' } } : {}),
     ...(input.sourceEnvelopeTransport ? { sourceEnvelopeTransport: input.sourceEnvelopeTransport } : {}),
+    ...(input.requireBoundUpstream ? { requireBoundUpstream: true } : {}),
     ...(input.holdResponseForInput ? { holdResponseForInput: input.holdResponseForInput } : {}),
     ...(input.upstreamUrl ? { upstreamUrl: input.upstreamUrl } : {}),
     ...(input.useSavedAccountToken ? { useSavedAccountToken: true } : {}),
