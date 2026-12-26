@@ -161,9 +161,9 @@ async function readSourceWorkerSpecs(uiPackageDir, includePublicBrowserWorkers) 
             return { outputPath, assetPaths: [], inputPaths: [...tool(modulePath), ...built.inputPaths] };
         };
         // A Node-only preparation and a browser preparation share the worklet's inputs.
-        specs.push({ generate: generate('worklet'), entryPaths: [core],
+        specs.push({ generate: generate('worklet'), entryPaths: [core], retainOnCompilerFailure: true,
             source: SOURCE_UI_ASSET_OUTPUT_PATHS.atmosphereWorklet, candidate: 'backdropWorkletCore.generated.js' });
-        if (workerEntry) specs.push({ generate: generate('worker'), entryPaths: [core, workerEntry],
+        if (workerEntry) specs.push({ generate: generate('worker'), entryPaths: [core, workerEntry], retainOnCompilerFailure: true,
             source: SOURCE_UI_ASSET_OUTPUT_PATHS.atmosphereWorker, candidate: 'happier-atmosphere-worker.js' });
         specs.push({ source: SOURCE_UI_ASSET_OUTPUT_PATHS.nativeGlyphTypeface, candidate: 'glyphTypeface.generated.js',
             generate: async ({ uiPackageDir, outputPath }) => {
@@ -173,11 +173,13 @@ async function readSourceWorkerSpecs(uiPackageDir, includePublicBrowserWorkers) 
     }
     if (web) {
         const { buildPasswordKdfWorker } = await import('../tools/password/buildPasswordKdfWorker.mjs');
-        specs.push({ generate: worker(buildPasswordKdfWorker, '../tools/password/buildPasswordKdfWorker.mjs'), source: SOURCE_UI_ASSET_OUTPUT_PATHS.passwordKdfWorker, candidate: 'happier-password-kdf-worker.js' });
+        specs.push({ generate: worker(buildPasswordKdfWorker, '../tools/password/buildPasswordKdfWorker.mjs'), retainOnCompilerFailure: true,
+            source: SOURCE_UI_ASSET_OUTPUT_PATHS.passwordKdfWorker, candidate: 'happier-password-kdf-worker.js' });
     }
     if (includePublicBrowserWorkers && tasks.includes('vendor-crypto-worker')) {
         const { buildCryptoWorker } = await import('../tools/crypto/buildCryptoWorker.mjs');
-        specs.push({ generate: worker(buildCryptoWorker, '../tools/crypto/buildCryptoWorker.mjs'), source: SOURCE_UI_ASSET_OUTPUT_PATHS.cryptoWorker, candidate: 'happier-crypto-worker.js' });
+        specs.push({ generate: worker(buildCryptoWorker, '../tools/crypto/buildCryptoWorker.mjs'), retainOnCompilerFailure: true,
+            source: SOURCE_UI_ASSET_OUTPUT_PATHS.cryptoWorker, candidate: 'happier-crypto-worker.js' });
     }
     if (includePublicBrowserWorkers && tasks.includes('vendor-shiki-worker')) {
         const { buildShikiWorker } = await import('../tools/shiki/buildShikiWorker.mjs');
@@ -187,7 +189,8 @@ async function readSourceWorkerSpecs(uiPackageDir, includePublicBrowserWorkers) 
 }
 
 async function prepareSourceUiAssetsWith({ uiPackageDir, outputDir, recordPath, retainedRecordPath = recordPath,
-    deferPublication = false, includePublicBrowserWorkers = true, includeLocaleBundles = true, includeBrowserModules = false, pairedPreparation, preparation }) {
+    deferPublication = false, retainLastGreenWorkers = false, includePublicBrowserWorkers = true,
+    includeLocaleBundles = true, includeBrowserModules = false, pairedPreparation, preparation }) {
     const { prepareLocaleAssets } = await import('./prepareLocaleAssets.mjs');
     const { generateShikiGrammarAssets } = await import('./generateShikiGrammarAssets.mjs');
     const localeSpecs = [
@@ -223,7 +226,7 @@ async function prepareSourceUiAssetsWith({ uiPackageDir, outputDir, recordPath, 
     const dependencyIdentity = dependencyMarker && Array.isArray(dependencyMarker.inputs)
         ? dependencyInputsIdentity(dependencyMarker.identity, dependencyMarker.inputs) : dependencyMarker;
     let compiled = 0;
-    for (const { generate, source, candidate, entryPaths, inputOptions = [], pairedOnly, requiresResolution } of specs) {
+    for (const { generate, source, candidate, entryPaths, inputOptions = [], pairedOnly, requiresResolution, retainOnCompilerFailure } of specs) {
         const identity = inputPaths => readBuildInputIdentity({ sourceDir: repoRoot,
             files: inputPaths.map(path => relative(repoRoot, path)), options: [process.version, dependencyIdentity, ...inputOptions] });
         const publicationPath = resolve(uiPackageDir, source);
@@ -269,7 +272,22 @@ async function prepareSourceUiAssetsWith({ uiPackageDir, outputDir, recordPath, 
             result = { ...previous, outputPath: candidatePath };
             reused = true;
         } else {
-            result = await generate({ uiPackageDir, outputPath: candidatePath, publicationPath, preparation });
+            const build = () => generate({ uiPackageDir, outputPath: candidatePath, publicationPath, preparation });
+            if (retainLastGreenWorkers && retainOnCompilerFailure && local) {
+                const { buildUiSourceAsset } = await import('../tools/sourceAsset.mjs');
+                result = await buildUiSourceAsset({ outputs: [publicationPath], retainLastGreen: true, build });
+                if (result.retained) {
+                    await writeChanged(candidatePath, await readFile(publicationPath, 'utf8'));
+                    // Keep the original fingerprint. The failed inputs must not
+                    // become eligible for unchanged reuse, including in strict mode.
+                    groups.push(local);
+                    assets.push(local);
+                    publications.push({ candidatePath, outputPath: publicationPath });
+                    continue;
+                }
+            } else {
+                result = await build();
+            }
             compiled += 1;
         }
         const resolvedInputs = result.inputPaths.map(checkoutPath);

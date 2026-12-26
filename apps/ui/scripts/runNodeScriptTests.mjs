@@ -16,8 +16,6 @@ const exclude = [
   'apps/ui/scripts/studioHostedMetro.test.mjs',
   'apps/ui/scripts/syncLazyMetroGraph.test.mjs',
   'apps/ui/scripts/webCliCommonBoundary.test.mjs',
-  // The build-input fixture disagrees with current source.
-  'apps/ui/scripts/ensureWorkspacePackagesBuilt.test.mjs',
 ];
 
 const files = globSync(patterns, { cwd: repoRoot, exclude }).sort();

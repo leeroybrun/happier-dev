@@ -171,8 +171,10 @@ async function prepareUiSourcePluginInventoryInStore({ repoRoot, outputPath, art
     // does not emit additions. Do not publish between Metro's crawl and watch.
     if (metroServer) await metroServer.getBundler().getBundler().getDependencyGraph();
     signal?.throwIfAborted();
+    const buildMode = resolveWorkspaceBuildMode({ env, buildMode: env[WORKSPACE_BUILD_MODE_ENV] ?? 'source-dev' });
     await prepareSourcePluginUiInventory({ repoDir: repoRoot, outputDir, inventoryPath: candidatePath,
-      retainedInventoryPath: outputPath, artifactStoreDir, deferSourceAssetsPublication: true, preparePlugins, env, signal, devStartup: true });
+      retainedInventoryPath: outputPath, artifactStoreDir, deferSourceAssetsPublication: true, preparePlugins, env, signal,
+      devStartup: true, retainLastGreenWorkers: buildMode !== 'strict' });
     if (metroServer) await waitForMetroPluginUiInventory({ metroServer, metroConfig,
       inventoryPath: candidatePath, artifactStoreDir, sourceAssetsRecordPath, signal });
     signal?.throwIfAborted();

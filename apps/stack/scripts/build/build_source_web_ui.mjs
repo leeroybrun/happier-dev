@@ -705,12 +705,12 @@ async function exportCapturedSourceWebUiInputs({ repoDir, baseDir, outputDir, in
  * Metro imports this launcher in plain Node. Load finite export and reload
  * tooling only from their entry points, and let the existing child load source. */
 export async function prepareSourcePluginUiInventory({ repoDir, inputRepoDir = repoDir, outputDir, inventoryPath, retainedInventoryPath, artifactStoreDir, deferSourceAssetsPublication = false, preparePlugins = true, env = process.env, signal,
-  stdoutStream = process.stdout, devStartup = false, treesRoot, prepareBrowserBundles = false }) {
+  stdoutStream = process.stdout, devStartup = false, treesRoot, prepareBrowserBundles = false, retainLastGreenWorkers = false }) {
   await runSourceBuildCommand({ repoDir, scriptPath: fileURLToPath(import.meta.url),
-    args: [JSON.stringify({ repoDir: inputRepoDir, outputDir, inventoryPath, retainedInventoryPath, artifactStoreDir, deferSourceAssetsPublication, preparePlugins, treesRoot, prepareBrowserBundles })], env, signal, captureStdout: false, captureStderr: true, stdoutStream, startsAtOnce: devStartup });
+    args: [JSON.stringify({ repoDir: inputRepoDir, outputDir, inventoryPath, retainedInventoryPath, artifactStoreDir, deferSourceAssetsPublication, preparePlugins, treesRoot, prepareBrowserBundles, retainLastGreenWorkers })], env, signal, captureStdout: false, captureStderr: true, stdoutStream, startsAtOnce: devStartup });
 }
 
-async function prepareSourceWebUiInputs({ repoDir, outputDir, inventoryPath, retainedInventoryPath, artifactStoreDir, deferSourceAssetsPublication, preparePlugins = true, treesRoot, prepareBrowserBundles }) {
+async function prepareSourceWebUiInputs({ repoDir, outputDir, inventoryPath, retainedInventoryPath, artifactStoreDir, deferSourceAssetsPublication, preparePlugins = true, treesRoot, prepareBrowserBundles, retainLastGreenWorkers }) {
   const uiProjectDir = join(repoDir, 'apps/ui');
   // Keep the captured bundle compiler in the finite preparation process.
   // Its esbuild service exits with this process before Metro starts.
@@ -750,7 +750,7 @@ async function prepareSourceWebUiInputs({ repoDir, outputDir, inventoryPath, ret
       `await mkdir(dirname(${JSON.stringify(inventoryPath)}), {recursive:true});`,
       `await copyFile(${JSON.stringify(retainedInventoryPath)}, ${JSON.stringify(inventoryPath)});`,
     ]),
-    `await prepareSourceUiAssets({uiPackageDir:${JSON.stringify(uiProjectDir)},outputDir:${JSON.stringify(inputsDir)},recordPath:resolveSourceUiAssetsRecordPath(${JSON.stringify(inventoryPath ?? join(inputsDir, 'inventory.js'))}),retainedRecordPath:resolveSourceUiAssetsRecordPath(${JSON.stringify(retainedInventoryPath ?? inventoryPath ?? join(inputsDir, 'inventory.js'))}),deferPublication:${Boolean(deferSourceAssetsPublication)}});`,
+    `await prepareSourceUiAssets({uiPackageDir:${JSON.stringify(uiProjectDir)},outputDir:${JSON.stringify(inputsDir)},recordPath:resolveSourceUiAssetsRecordPath(${JSON.stringify(inventoryPath ?? join(inputsDir, 'inventory.js'))}),retainedRecordPath:resolveSourceUiAssetsRecordPath(${JSON.stringify(retainedInventoryPath ?? inventoryPath ?? join(inputsDir, 'inventory.js'))}),deferPublication:${Boolean(deferSourceAssetsPublication)},retainLastGreenWorkers:${Boolean(retainLastGreenWorkers)}});`,
   ].join('\n');
   await writeFile(preparationPath, source);
   const preparationStartedAt = performance.now();

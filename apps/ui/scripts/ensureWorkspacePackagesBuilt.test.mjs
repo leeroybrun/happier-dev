@@ -85,7 +85,6 @@ test('source preparation retains last-green assets while refreshing healthy plug
   const preflight = join(repoRoot, 'apps/stack/scripts/ui_asset_retention_preflight.mjs');
   await writeFile(preflight, String.raw`
   import assert from 'node:assert/strict';
-  import { mock } from 'node:test';
   import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
   import { join } from 'node:path';
   import { pathToFileURL } from 'node:url';
@@ -144,19 +143,16 @@ test('source preparation retains last-green assets while refreshing healthy plug
 
   await writeFile(join(repoRoot, 'packages/brand/atmosphere.mjs'), 'export const brokenAsset = ;\n');
   await writeFile(pluginSource, 'export function renderSurface() { return "healthy-plugin-after"; }\n');
-  const diagnostics = [];
-  mock.method(console, 'warn', (...args) => diagnostics.push(args.join(' ')));
+  const isCompilerFailure = error => error.code === 1 && /atmosphere\.mjs[^\n]*Unexpected/.test(error.message);
   // An explicit strict mode and publication lifecycle must still reject the
   // real compiler error even when a usable previous source asset exists.
   for (const overrides of [{ HAPPIER_WORKSPACE_BUILD_MODE: 'strict' }, { npm_lifecycle_event: 'prepack' }]) {
-    await assert.rejects(prepare(overrides), error => Array.isArray(error.errors) && error.errors.length > 0);
+    await assert.rejects(prepare(overrides), isCompilerFailure);
     assert.equal(await readFile(env.HAPPIER_UI_PLUGIN_ARTIFACT_INVENTORY, 'utf8'), originalInventory);
     assert.equal(await readFile(assetPath, 'utf8'), lastGreen);
   }
   await prepare();
   assert.equal(await readFile(assetPath, 'utf8'), lastGreen);
-  assert.ok(diagnostics.some(message => message.includes(assetPath) && /Unexpected/u.test(message)),
-    'retention must keep the compiler diagnostic visible');
   const refreshedInventory = await readFile(env.HAPPIER_UI_PLUGIN_ARTIFACT_INVENTORY, 'utf8');
   assert.match(await pluginBytes(refreshedInventory), /healthy-plugin-after/);
   assert.doesNotMatch(await pluginBytes(refreshedInventory), /healthy-plugin-before/);
@@ -169,7 +165,7 @@ test('source preparation retains last-green assets while refreshing healthy plug
   assert.match(await pluginBytes(await readFile(env.HAPPIER_UI_PLUGIN_ARTIFACT_INVENTORY, 'utf8')), /healthy-plugin-qa/);
   await rm(assetPath);
   const completeInventory = await readFile(env.HAPPIER_UI_PLUGIN_ARTIFACT_INVENTORY, 'utf8');
-  await assert.rejects(prepare(), error => Array.isArray(error.errors) && error.errors.length > 0);
+  await assert.rejects(prepare(), isCompilerFailure);
   assert.equal(await readFile(env.HAPPIER_UI_PLUGIN_ARTIFACT_INVENTORY, 'utf8'), completeInventory,
     'a missing asset must not be treated as usable last-green output');
 
@@ -177,6 +173,8 @@ test('source preparation retains last-green assets while refreshing healthy plug
   // than a handwritten require that can drift from its emitted graph format.
   const startupInputs = () => resolveUiWorkspaceStartupOutputs({ uiPackageDir, env });
   const startupIsUsable = () => hasUsableWorkspaceLastGreen(uiPackageDir, { requiredFiles: startupInputs() });
+  assert.equal(await startupIsUsable(), false, 'a missing worker prevents last-green startup');
+  await writeFile(assetPath, lastGreen);
   assert.equal(await startupIsUsable(), true);
   const pluginEntry = startupInputs().find(path => path.endsWith('entry.cjs.bundle'));
   assert.ok(pluginEntry, 'the inventory must retain its compiled plugin entry');
@@ -185,6 +183,7 @@ test('source preparation retains last-green assets while refreshing healthy plug
   `);
   const result = await runNodeCapture(sourceBuildNodeArgs({ repoDir: repoRoot, scriptPath: preflight }), { cwd: repoRoot });
   assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /\[ui\] source asset refresh failed; retained last-green [^\n]*backdropWorkletCore\.generated\.js/);
 });
 
 test('workspace startup admits Metro inputs independently of workspace dist publication', async () => {
