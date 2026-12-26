@@ -46,7 +46,6 @@ function PlanRecommendedBackend({ backendId, sessionId }: Readonly<{ backendId: 
     const title = getResolvedBackendCatalogEntries({
         enabledAgentIds: bundled ? [normalizedId] : [],
         retainedAcpCatalogRecord: accountCatalog,
-        discoveredBackendIds: inputs?.discoveredBackendIds ?? undefined,
         mergedBackendProjectionById: inputs?.mergedBackendProjectionById,
         mergedProviderProjectionById: inputs?.mergedProviderProjectionById,
     }).find(entry => entry.backendId === normalizedId || entry.backendTargetKey === backendId)?.title

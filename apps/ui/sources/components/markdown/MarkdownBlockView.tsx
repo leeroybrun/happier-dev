@@ -326,11 +326,11 @@ function MarkdownOptionButton(props: {
 
     return (
         <Pressable
-            style={({ pressed, hovered }) => [
+            style={(state) => [
                 style.optionItem,
                 style.optionItemPressable,
-                hovered && style.optionItemHovered,
-                pressed && style.optionItemPressed,
+                'hovered' in state && state.hovered === true && style.optionItemHovered,
+                state.pressed && style.optionItemPressed,
             ]}
             onPress={handlePress}
             onLongPress={props.onOptionLongPress ? handleLongPress : undefined}
