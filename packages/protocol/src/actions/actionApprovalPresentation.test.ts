@@ -1415,14 +1415,19 @@ describe('approval field presentation', () => {
 
   it('shows exact gateway slot replacement and explicit placement/helper clears', () => {
     const purposeBindingDefaults = { upstream: { kind: 'group', service: { pluginId: 'example.auth', localId: 'subscription' }, groupId: 'pool-new' } };
-    const presentation = describeApprovalActionFields({ actionId: 'providers.connections.update', actionArgs: {
+    const actionId = 'providers.connections.update';
+    const actionArgs = {
       action: 'update', connectionId: 'pc_gateway', expectedRevision: 2, displayName: 'Shared gateway',
-      deployment: { kind: 'managedLocal', purposeBindingDefaults }, gatewayPlacement: null, roleModels: null,
-    } });
+      deployment: { kind: 'managedLocal', purposeBindingDefaults }, roleModels: null,
+    };
+    const presentation = describeApprovalActionFields({ actionId, actionArgs: { ...actionArgs, gatewayPlacement: null } });
+    expect(describeApprovalActionFields({ actionId, actionArgs }).rows.some(
+      (row) => row.path === 'gatewayPlacement.kind',
+    )).toBe(false);
     expect(presentation.rows).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: 'displayName', value: 'Shared gateway' }),
       expect.objectContaining({ path: 'deployment.purposeBindingDefaults', value: JSON.stringify(purposeBindingDefaults) }),
-      expect.objectContaining({ path: 'gatewayPlacement', value: 'null' }),
+      expect.objectContaining({ path: 'gatewayPlacement.kind', value: 'Each session’s machine' }),
       expect.objectContaining({ path: 'roleModels', value: 'null' }),
     ]));
     expect(presentation.unrepresentable).toBeNull();

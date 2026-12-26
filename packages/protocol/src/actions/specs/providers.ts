@@ -88,6 +88,7 @@ function projectProviderApprovalInput(id: ProviderActionIdV1, input: unknown): u
     ...(typeof value.savedSecretId === 'string' || value.savedSecretId === null
       ? { savedSecretId: value.savedSecretId } : {}),
   };
+  if (value.gatewayPlacement === null) projected.gatewayPlacement = { kind: 'sessionMachine' };
   if (isProviderBatchActionIdV1(id)) {
     const batch = readRecord(value.batch);
     projected.batch = batch.operation === 'submit'
