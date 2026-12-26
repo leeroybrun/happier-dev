@@ -239,7 +239,7 @@ describe('Provider broker target application integration', () => {
   });
 
   it.each<{
-    contribution: typeof OPENROUTER_PROVIDER_CONTRIBUTION | typeof VERCEL_AI_GATEWAY_PROVIDER_CONTRIBUTION;
+    contribution: typeof OPENROUTER_PROVIDER_CONTRIBUTION | typeof CLIPROXYAPI_PROVIDER_CONTRIBUTION | typeof VERCEL_AI_GATEWAY_PROVIDER_CONTRIBUTION;
     status: number;
     headers: Record<string, string>;
     visibleError: Record<string, unknown>;

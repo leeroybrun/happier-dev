@@ -2633,7 +2633,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
   it('reads the OpenRouter key once per scheduled cadence and clears exhaustion in both active pools', async () => {
     let now = Date.now();
     vi.useFakeTimers({ toFake: ['Date'] });
-    onTestFinished(() => vi.useRealTimers());
+    onTestFinished(() => { vi.useRealTimers(); });
     vi.setSystemTime(now);
     const cadenceMs = DEFAULT_CONNECTED_SERVICE_QUOTA_FRESHNESS_MS;
     const service = { pluginId: OPENROUTER_MANIFEST.id, localId: OPENROUTER_CONNECTED_ACCOUNT_ID };

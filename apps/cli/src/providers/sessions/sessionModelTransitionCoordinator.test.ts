@@ -419,7 +419,7 @@ it.each([
     expect(result).toMatchObject({ ok: false, status, reason: code,
       activeSelection: initialTarget.selection,
     });
-    expect(result.promptInputRejectedBeforeDispatch).toBe(rejected);
+    expect('promptInputRejectedBeforeDispatch' in result ? result.promptInputRejectedBeforeDispatch : undefined).toBe(rejected);
     expect(coordinator.readArmedSelection()).toEqual(status === 'restart_required' ? selection : null);
     expect(runWithActiveSelection).not.toHaveBeenCalled();
     expect(publishActive).not.toHaveBeenCalled();
