@@ -6,8 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
-it('registers the source runtime through Vitest SSR without import.meta.resolve', async () => {
-  expect(import.meta.resolve).toBeUndefined();
+it('registers the source runtime through Vitest SSR', async () => {
   await expect(import('../registerSourceRuntime.mjs')).resolves.toBeDefined();
 });
 

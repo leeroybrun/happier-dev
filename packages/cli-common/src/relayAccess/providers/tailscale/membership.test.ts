@@ -117,7 +117,7 @@ describe('reviewed builtin Tailscale membership through the native interpreter',
         const result = await applyMachineSetupEffectPlan({ plan: reviewed, backend: f.backend });
         expect(reviewed.steps.map(step => step.id)).toEqual(['tailscale-switch', 'tailscale-join']);
         expect(reviewed.nativeFacts.map(fact => fact.status)).toEqual(['drifted', 'satisfied']);
-        expect(reviewed.steps[0]?.review).toMatchObject({ title: 'Switch Tailscale network' });
+        expect(reviewed.steps[0]?.review).toMatchObject({ title: { key: 'bundledPlugins.shared.switchTailscaleNetwork' } });
         expect(result).toMatchObject({ status: 'applied', completedStepIds: ['tailscale-switch', 'tailscale-join'] });
         expect(f.nativeEffects).toEqual([
             ['down'], ['up', '--force-reauth', '--auth-key=file:/run/happier-machine-credentials/install.setup-key'],

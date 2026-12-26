@@ -15,7 +15,7 @@ describe('shared client runtime boundaries', () => {
     'components/settings/server/localControl/useLocalRelayRuntimeControl.ts',
     'components/systemTasks/remoteSshBootstrap/nativeTask.ts',
     'components/personalHome/bootstrap/runPersonalHomeBootstrapFromSystemTasks.ts',
-    'sync/domains/accessEndpoints/sources/relayAccessSource.ts',
+    'components/settings/server/relayAccess/useRelayAccessControl.ts',
     'components/plugins/surfaces/pluginSurfaceAccountActionServices.ts',
     'sync/api/machines/managedMachineEnrollment.ts',
     'sync/api/machines/managedMachineOrigination.ts',

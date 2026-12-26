@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { resolvePlatformFromNodePlatform } from './install.js';
 import { prepareAgentCliForRuntime } from './prepareForRuntime.js';
 import { getHappierTempRoot } from '../tempDirs/index.js';
+
+const managedAssetBytes = '#!/bin/sh\nexit 0\n';
+const managedAssetDigest = `sha256:${createHash('sha256').update(managedAssetBytes).digest('hex')}`;
 
 function expectedOhMyPiReleaseAssetName(): string | null {
   if (process.platform === 'darwin' && process.arch === 'arm64') return 'omp-darwin-arm64';
@@ -105,13 +109,13 @@ describe('prepareAgentCliForRuntime managed_only', () => {
               {
                 name: expectedAssetName,
                 browser_download_url: `https://example.test/${expectedAssetName}`,
-                digest: 'sha256:testdigest',
+                digest: managedAssetDigest,
               },
             ],
           }),
           downloadGitHubReleaseAsset: async (params) => {
             downloadCalls.push(params.url);
-            await writeFile(params.destinationPath, '#!/bin/sh\nexit 0\n', 'utf8');
+            await writeFile(params.destinationPath, managedAssetBytes, 'utf8');
           },
         },
       });
@@ -151,13 +155,13 @@ describe('prepareAgentCliForRuntime managed_only', () => {
             {
               name: expectedAssetName,
               browser_download_url: `https://example.test/${expectedAssetName}`,
-              digest: 'sha256:testdigest',
+              digest: managedAssetDigest,
             },
           ],
         }),
         downloadGitHubReleaseAsset: async (params: Readonly<{ url: string; destinationPath: string }>) => {
           downloadCalls.push(params.url);
-          await writeFile(params.destinationPath, '#!/bin/sh\nexit 0\n', 'utf8');
+          await writeFile(params.destinationPath, managedAssetBytes, 'utf8');
         },
       };
       const env = { ...process.env, HAPPIER_HOME_DIR: homeDir, PATH: '' };
@@ -221,7 +225,7 @@ describe('prepareAgentCliForRuntime managed_only', () => {
               {
                 name: expectedAssetName,
                 browser_download_url: `https://example.test/${expectedAssetName}`,
-                digest: 'sha256:testdigest',
+                digest: managedAssetDigest,
               },
             ],
           }),

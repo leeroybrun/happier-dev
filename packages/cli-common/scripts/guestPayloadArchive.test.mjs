@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { expect, it } from 'vitest';
@@ -34,7 +34,7 @@ it.skipIf(process.platform === 'win32')('delivers native addon and executable Se
         await mkdir(extracted, { recursive: true });
         await execFileAsync('tar', ['-xf', join(archive.archiveStageRoot, archive.archiveFileName), '-C', extracted]);
         for (const file of files) {
-          const delivered = join(extracted, archive.extractedPayloadDirName, nativeRelative, file);
+          const delivered = join(extracted, basename(payload), nativeRelative, file);
           expect(await readFile(delivered, 'utf8')).toBe(`delivered ${target.os}-${target.arch}: ${file}`);
           expect((await lstat(delivered)).mode & 0o111).toBe(0o111);
         }

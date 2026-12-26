@@ -91,9 +91,9 @@ it.each(['ubuntu', 'debian'] as const)('installs %s distro Docker, grants daemon
                 stdout: wanted.filter(name => installed.has(name)).map(name => `${name}\tinstall ok installed\t1\tamd64`).join('\n'), stderr: '' };
         }
         if (command.executable === 'apt-cache') {
-            const name = command.args.at(-1)!.split('=')[0]!;
-            return ok(command.args[0] === 'policy' ? `${name}:\n  Candidate: 1\n  Version table:\n     1 500\n`
-                : `Package: ${name}\nVersion: 1\nArchitecture: amd64\n\n`);
+            const names = command.args.slice(command.args.indexOf('--') + 1).map(operand => operand.split('=')[0]!);
+            return ok(names.map(name => command.args[0] === 'policy' ? `${name}:\n  Candidate: 1\n  Version table:\n     1 500\n`
+                : `Package: ${name}\nVersion: 1\nArchitecture: amd64\n\n`).join(''));
         }
         if (command.executable === 'apt-get' && command.args[0] === '--version') return ok('apt 2.6');
         if (command.executable === 'apt-get') {
