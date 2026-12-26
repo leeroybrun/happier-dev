@@ -8897,6 +8897,7 @@ export type BundledPluginTranslationKey =
     | 'plugins.seo.ui.historyLivesOnCurrentlyOffline'
     | 'plugins.seo.ui.historyMachine'
     | 'plugins.seo.ui.historyOn'
+    | 'plugins.seo.ui.historyOnHappierCloud'
     | 'plugins.seo.ui.historyOnOffline'
     | 'plugins.seo.ui.howAShareLooks'
     | 'plugins.seo.ui.impressions'
@@ -20606,6 +20607,7 @@ export const BUNDLED_PLUGIN_TRANSLATION_KEYS: readonly BundledPluginTranslationK
   "plugins.seo.ui.historyLivesOnCurrentlyOffline",
   "plugins.seo.ui.historyMachine",
   "plugins.seo.ui.historyOn",
+  "plugins.seo.ui.historyOnHappierCloud",
   "plugins.seo.ui.historyOnOffline",
   "plugins.seo.ui.howAShareLooks",
   "plugins.seo.ui.impressions",
