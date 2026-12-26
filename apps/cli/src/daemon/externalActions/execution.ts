@@ -3,7 +3,7 @@ import { recordFailureCause } from '@/diagnostics/recordFailureCause';
 import { logger } from '@/ui/logger';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 import { MACHINE_REACHABILITY_ACTION_IDS_V1 } from '@happier-dev/protocol/machines/reachability/actionIdsV1';
-import { isMachineAgentInventoryReadActionIdV1, REVIEW_START_ACTION_ID_V1, SESSION_SPAWN_NEW_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { ACTION_INVOKE_ACTION_ID_V1, isMachineAgentInventoryReadActionIdV1, REVIEW_START_ACTION_ID_V1, SESSION_SPAWN_NEW_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { readReviewedMachineRpcChildFamilyV1 } from '@happier-dev/protocol/machines/peer/mediation/rpc/reviewedChildFamilyV1';
 import { readSessionOperationGetRpcMethodV1, resolveMachineRpcExternalActionEffectV1 } from '@happier-dev/protocol/machines/peer/mediation/rpc/routePolicyV1';
 import { projectSessionSpawnNewActionAuthoringInputV2 } from "@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2";
@@ -340,14 +340,6 @@ resolveServerFeaturesSnapshot?: () =>
         if (!snapshot) throw new Error('requester_account_context_retired');
         return snapshot;
       };
-      const openRequesterSessionHere: RpcActionExecutorContext['openRequesterSessionHere'] = requesterRuntime
-        ? async (sessionId, signal) => {
-            const { attribution, homeServerIdentityId } = requesterRuntime.bootstrap;
-            if (!homeServerIdentityId) return undefined;
-            return (await import('../spawn/resolveRestrictedDaemonSessionAttach')).openOwnSessionHere({ sessionId, person: { attribution, homeServerIdentityId },
-              home: { token: params.credentials.token, serverId: params.serverId, serverHttpBaseUrl: params.serverBaseUrl }, signal });
-          }
-        : undefined;
       let executionContext = context;
       let executeAdmittedSessionCollectorRead: Parameters<NonNullable<typeof externalActionContributedInvoker>>[2];
       let admittedBackupSetup: Pick<Parameters<typeof invokeHostAdmittedSignedReviewedChildV1>[0], 'child' | 'receivingAdmission'> | undefined;
@@ -592,6 +584,14 @@ resolveServerFeaturesSnapshot?: () =>
               isCurrent: () => requesterAccountContext.isCurrent(),
             }
           : null;
+      const openRequesterSessionHere: RpcActionExecutorContext['openRequesterSessionHere'] = requesterSpawnCustody
+        ? async (sessionId, signal) => {
+            const { attribution, homeServerIdentityId } = requesterSpawnCustody;
+            if (!homeServerIdentityId) return undefined;
+            return (await import('../spawn/resolveRestrictedDaemonSessionAttach')).openOwnSessionHere({ sessionId, person: { attribution, homeServerIdentityId },
+              home: { token: params.credentials.token, serverId: params.serverId, serverHttpBaseUrl: params.serverBaseUrl }, signal });
+          }
+        : undefined;
       const prepareRequesterLaunch = (signal?: AbortSignal) => {
         if (!requesterSpawnCustody) return Promise.resolve(null);
         return readRequesterHomeWithinActionLifetime(() => prepareRequesterSessionBootstrap({
@@ -1955,8 +1955,17 @@ resolveServerFeaturesSnapshot?: () =>
               externalActionExecutionAuthorization: decorateRequesterAuthorization(authorization),
             };
           }
+          const signedPersonInvocation = requesterAccountContext?.invocation;
+          const signedSessionId = signedPersonInvocation?.caller.kind === 'host'
+            && signedPersonInvocation.authority === 'present_user'
+            ? signedPersonInvocation.defaultSessionId : undefined;
           if (acceptedContext && openRequesterSessionHere) {
-            acceptedContext = { ...acceptedContext, openRequesterSessionHere };
+            if (requesterRuntime) {
+              acceptedContext = { ...acceptedContext, openRequesterSessionHere };
+            } else if (signedSessionId && actionId === ACTION_INVOKE_ACTION_ID_V1) {
+              acceptedContext = { ...acceptedContext, openRequesterSessionHere: async (sessionId, signal) =>
+                sessionId === signedSessionId ? await openRequesterSessionHere(sessionId, signal) : undefined };
+            }
           }
           if (!confidential && !replay && !preparation && actionId === REVIEW_START_ACTION_ID_V1) {
             await pluginRuntimeController.recoverFailedAccountCensus(acceptedContext?.signal);

@@ -331,12 +331,17 @@ function openInstalledMachine({ home, cleanups }: Home,
 
 /** The daemon's own Action road for one Session on the owner's computer. */
 async function openSessionActions(fixture: Home, guest?: Awaited<ReturnType<typeof addGuest>>,
-  running?: Readonly<{ key: Uint8Array; serve: (calls: RpcHandlerManager) => void }>, retainWorkspace = false) {
+  running?: Readonly<{
+    key: Uint8Array;
+    serve: (calls: RpcHandlerManager) => void;
+    beforeBootstrap?: (sessionId: string) => Promise<unknown>;
+  }>, retainWorkspace = false) {
   const { home, serverId, features, cleanups } = fixture;
   const accountId = guest?.accountId ?? home.accountId;
   // An encrypted guest's device seals the Session it starts: this computer opens neither its key's envelope nor the guest's own record of it.
   const sessionId = await createSession(home, { accountId, machineId: home.machineId, active: true,
     ...(guest?.keys && guest.secret ? { recipientPublicKey: guest.keys.publicKey, ownerSecret: guest.secret, key: running?.key } : {}) });
+  await running?.beforeBootstrap?.(sessionId);
   let credentials = guest?.credentials ?? fixture.ownerCredentials;
   let bootstrap: NonNullable<Awaited<ReturnType<typeof prepareRequesterSessionBootstrap>>>['admitted'] | undefined;
   if (guest) {
@@ -1437,12 +1442,14 @@ it("reads the Full guest's accepted Project on its computer", async () => {
   const { home } = fixture;
   const guest = await addGuest(fixture, 'e2ee', 'admin');
   const key = randomBytes(32);
-  const { sessionId, createExecutor, run } = await openSessionActions(fixture, guest, {
-    key, serve: calls => calls.registerHandler('abort', async () => null),
-  });
   const workspace = { id: 'guest-checkout', serverId: home.serverId, machineId: home.machineId, rootPath: home.baseDir,
     projectKey: 'guest-project', createdAtMs: 1 };
-  await startSessionHere(fixture, guest, true, undefined, { sessionId, key, project: { rows: { workspaceRefs: [workspace] } } });
+  const { sessionId, createExecutor, run } = await openSessionActions(fixture, guest, {
+    key,
+    serve: calls => calls.registerHandler('abort', async () => null),
+    beforeBootstrap: sessionId => startSessionHere(fixture, guest, true, undefined,
+      { sessionId, key, project: { rows: { workspaceRefs: [workspace] } } }),
+  });
   await mkdir(join(home.baseDir, '.happier'), { recursive: true });
   await writeFile(join(home.baseDir, '.happier/project.json'), JSON.stringify({ version: 1,
     environmentVariables: [{ name: 'DATABASE_URL', kind: 'config', required: true }] }));
@@ -1473,10 +1480,35 @@ it("reads the Full guest's accepted Project on its computer", async () => {
     action: { pluginId: DATABASE_PLUGIN_ID_V1, localId: databaseActionLocalIdV1(DATABASE_TARGETS_LIST_ACTION_ID_V1) },
     input: { scope: { kind: 'session' } },
   };
-  const listed = await run(ACTION_INVOKE_ACTION_ID_V1, listAcceptedProject);
-  expect(listed, JSON.stringify(listed)).toMatchObject({ ok: true, result: { targets: [
+  const expectedTarget = { ok: true, result: { targets: [
     { target: { kind: 'worktree', projectKey: workspace.projectKey, source: { kind: 'env_file', variable: 'DATABASE_URL' } } },
-  ] } });
+  ] } };
+  const listed = await run(ACTION_INVOKE_ACTION_ID_V1, listAcceptedProject);
+  expect(listed, JSON.stringify(listed)).toMatchObject(expectedTarget);
+
+  const otherGuest = await startSessionHere(fixture, await addGuest(fixture, 'e2ee'), false, 12_373);
+  const listFromDevice = (defaultSessionId: string) => runWithServerHttpBaseUrl(home.baseUrl, () =>
+    createCliActionExecutorFromCredentials({ credentials: device.credentials, externalActionClient: true,
+      serverId: fixture.serverId, serverApiUrl: home.baseUrl, serverIdentityId: home.serverId,
+      readCredentials: async () => device.credentials, resolveServerFeaturesSnapshot: () => fixture.features })
+      .execute(ACTION_INVOKE_ACTION_ID_V1, listAcceptedProject, { surface: 'cli', authority: 'present_user',
+        serverId: fixture.serverId, serverIdentityId: home.serverId, runtimeAccountId: guest.accountId,
+        actionCaller: { kind: 'host' }, actionRequestId: randomUUID(), defaultSessionId,
+        externalActionTarget: { kind: 'machine', machineId: home.machineId } }));
+  const deviceResult = await listFromDevice(sessionId);
+  expect(deviceResult, JSON.stringify(deviceResult)).toMatchObject({ ok: true, result: { targets: [] } });
+  const otherResult = await listFromDevice(otherGuest.sessionId);
+  expect(otherResult, JSON.stringify(otherResult)).toMatchObject({ ok: false, errorCode: 'action_forbidden' });
+  // Discovery alone opens the kept Session for the signed person.
+  const [actionId, requestId, target] = ['session.status.get' as const, randomUUID(), { kind: 'machine' as const, machineId: home.machineId }];
+  const input = { sessionId };
+  const invocation = projectExternalActionRequesterInvocationV1({ actionId, account: { accountId: guest.accountId, serverId: home.serverId }, target,
+    context: { surface: 'ui', actionCaller: { kind: 'host' }, authority: 'present_user', defaultSessionId: sessionId },
+    requesterPolicy: { requestId, input, settings: { v: 1, actions: {} }, settingsVersion: 1, settingsWithheld: true } });
+  if (!invocation || 'ok' in invocation) throw new Error('The device sent no request');
+  const deviceStatus = await dispatchOriginalAccountAction({ actionId, input, requestId, target, credentials: device.credentials,
+    serverHttpBaseUrl: home.baseUrl, serverIdentityId: home.serverId, authority: 'present_user', invocation });
+  expect(deviceStatus, JSON.stringify(deviceStatus)).toMatchObject({ ok: false, errorCode: 'requester_account_material_unavailable' });
 }, 180_000);
 
 it("reads the encrypted guest's Session for database discovery on its computer", async () => {
