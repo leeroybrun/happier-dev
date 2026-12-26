@@ -1268,26 +1268,37 @@ describe('ApiSessionClient execution-run backend wiring', () => {
       const socket: ReturnType<typeof createApiSessionSocketStub> = sessionSocketStubState.sessionSocketStub;
       const frames = socket.emit.mock.calls.filter(([event]) => event === 'execution-run-updated');
       expect(frames).toHaveLength(completedRuns * 2 + 1);
-      const delivered = client['deliveredExecutionRunUpdates'];
+      const delivered = client['executionRunUpdates'];
       const retainedBytes = serialize(delivered).byteLength;
       console.info(`NA-13 runs=${completedRuns} frames=${frames.length} retained serialized bytes=${retainedBytes}`);
       expect(retainedBytes).toBeLessThanOrEqual(completedRuns * 80);
 
+      const laterFrames = () => socket.emit.mock.calls.filter(([event]) => event === 'execution-run-updated').slice(frames.length);
       socket.disconnect();
-      publish(run(0, 'succeeded', 3));
-      expect(socket.emit.mock.calls.filter(([event]) => event === 'execution-run-updated')).toHaveLength(frames.length);
+      publish(run(0, 'succeeded', 4));
+      publish(run(1, 'running'));
+      publish(run(0, 'succeeded', 5));
+      publish(run(1, 'succeeded', 6));
+      expect(laterFrames()).toEqual([]);
       socket.connect();
       const onConnected = sessionSocketStubState.onSessionSocketConnected;
       if (!onConnected) throw new Error('Expected the Session socket connection handler');
       await onConnected();
+      expect(laterFrames()).toEqual([
+        ['execution-run-updated', expect.objectContaining({ run: expect.objectContaining({ runId: 'run-0', status: 'succeeded', finishedAtMs: 5 }) })],
+        ['execution-run-updated', expect.objectContaining({ run: expect.objectContaining({ runId: 'run-1', status: 'succeeded', finishedAtMs: 6 }) })],
+      ]);
+      publish(run(0, 'succeeded', 5));
+      expect(laterFrames()).toHaveLength(2);
+      socket.disconnect();
+      socket.connect();
+      await onConnected();
       expect(delivered.size).toBe(0);
-      publish(run(0, 'succeeded', 3));
-      publish(run(0, 'succeeded', 3));
-      expect(socket.emit.mock.calls.filter(([event]) => event === 'execution-run-updated')).toHaveLength(frames.length + 1);
+      expect(laterFrames()).toHaveLength(2);
     } finally {
       await client.close();
     }
-    expect(client['deliveredExecutionRunUpdates'].size).toBe(0);
+    expect(client['executionRunUpdates'].size).toBe(0);
   });
 
   it('publishes a terminal zero after execution-run activity finishes', async () => {

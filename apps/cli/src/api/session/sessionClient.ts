@@ -87,7 +87,7 @@ import { createSessionTranscriptStoredContentUnavailableError } from './sessionT
 import { TranscriptOpenedAgentStateV1Schema, TranscriptOpenedSharedMetadataV1Schema } from '@happier-dev/protocol/actions/actionSpecs';
 import { projectSessionSharedMetadataV1 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataSchemasV1';
 import type { TranscriptOpenedSharedMetadataV1 } from '@happier-dev/protocol';
-import { isExecutionRunActive } from '@happier-dev/protocol/execution/runs/responseSchemas';
+import { isExecutionRunActive, type ExecutionRunSessionUpdateState } from '@happier-dev/protocol/execution/runs/responseSchemas';
 import {
     commitSessionMetadataTupleOnSocketWithAck,
     updateSessionRuntimeActivityProjectionWithAck,
@@ -796,8 +796,8 @@ export class ApiSessionClient extends EventEmitter {
     private hasConnectedOnce = false;
     /** Bumped on every session socket connect; lets the streamed transcript writer resync after reconnects. */
     private sessionConnectionEpoch = 0;
-    /** Last `execution-run-updated` frame sent per Run, keyed with the connection epoch it was sent on. */
-    private readonly deliveredExecutionRunUpdates = new Map<string, string>();
+    /** Latest missed update, or the current connection’s delivery witness, per Run. */
+    private readonly executionRunUpdates = new Map<string, string | ExecutionRunSessionUpdateState>();
     private sessionSyncPendingInputServerContractResult: SessionClientConnectionContractResult | null = null;
     private startupMessageCatchUpStarted = false;
     private readonly startupMessageCatchUpExplicitAfterSeq: number | null;
@@ -2172,21 +2172,7 @@ export class ApiSessionClient extends EventEmitter {
             persistVoiceAgentRunMetadataFromPublicRun: (run, welcomedEpoch) =>
                 this.persistVoiceAgentRunMetadataFromPublicRun(run, welcomedEpoch),
             observeExecutionRunPublicState: (run) => this.observeExecutionRunPublicState(run),
-            socketEmitExecutionRunUpdated: (run) => {
-                if (!this.socket?.connected) {
-                    return;
-                }
-                // A running sub-agent re-reports its public state on every transcript fact; the
-                // server relays each frame and the UI re-reads its Run roster. Keep a compact
-                // witness after a Run finishes so identical late reports stay suppressed.
-                const snapshot = JSON.stringify(run);
-                const delivered = run.status === 'running'
-                    ? snapshot
-                    : createHash('sha256').update(snapshot).digest('hex');
-                if (this.deliveredExecutionRunUpdates.get(run.runId) === delivered) return;
-                this.deliveredExecutionRunUpdates.set(run.runId, delivered);
-                this.socket.emit('execution-run-updated', { sid: this.sessionId, run } as never);
-            },
+            socketEmitExecutionRunUpdated: (run) => this.publishExecutionRunUpdate(run),
         });
         // Same-machine callers (the daemon) reach these handlers on the owner-only local channel.
         // Only the Session owner's own runtime serves Session RPC locally: a shared editor's runtime
@@ -2438,8 +2424,10 @@ export class ApiSessionClient extends EventEmitter {
             replayLatestSessionPresenceOnReconnect: () => this.transcriptApi.replayLatestPresence(),
             markConnected: () => {
                 this.sessionConnectionEpoch += 1;
-                // The next report on a new socket is a fresh delivery, including terminal Runs.
-                this.deliveredExecutionRunUpdates.clear();
+                for (const [runId, update] of this.executionRunUpdates) {
+                    if (typeof update === 'string') this.executionRunUpdates.delete(runId);
+                    else this.publishExecutionRunUpdate(update);
+                }
                 // Relation pushes may have been missed while this Session socket was down.
                 this.notificationFactsHold?.invalidate('session');
                 const reason = this.hasConnectedOnce ? 'reconnect' : 'connect';
@@ -5044,6 +5032,21 @@ export class ApiSessionClient extends EventEmitter {
         await this.updateRuntimeActivityProjectionExact(projection);
     }
 
+    private publishExecutionRunUpdate(run: ExecutionRunSessionUpdateState): void {
+        if (!this.socket?.connected) {
+            this.executionRunUpdates.set(run.runId, run);
+            return;
+        }
+        // Keep a compact witness for finished Runs to suppress identical late reports.
+        const snapshot = JSON.stringify(run);
+        const delivered = run.status === 'running'
+            ? snapshot
+            : createHash('sha256').update(snapshot).digest('hex');
+        if (this.executionRunUpdates.get(run.runId) === delivered) return;
+        this.executionRunUpdates.set(run.runId, delivered);
+        this.socket.emit('execution-run-updated', { sid: this.sessionId, run } as never);
+    }
+
     private observeExecutionRunPublicState(run: unknown): void {
         if (!run || typeof run !== 'object' || Array.isArray(run)) return;
         const record = run as Record<string, unknown>;
@@ -6308,7 +6311,7 @@ export class ApiSessionClient extends EventEmitter {
             // Last: the closing writes above still go out on the renewed sign-in.
             this.releaseSignIn?.();
             this.releaseSignIn = null;
-            this.deliveredExecutionRunUpdates.clear();
+            this.executionRunUpdates.clear();
             closingSocket?.off('disconnect', this.cancelDisconnectedCloseWrites);
         }
     }
