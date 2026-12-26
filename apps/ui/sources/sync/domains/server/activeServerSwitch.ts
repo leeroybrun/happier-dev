@@ -1,4 +1,4 @@
-import { switchConnectionToActiveServer } from '../../runtime/orchestration/connectionManager';
+import { retryActiveServerConnection, switchConnectionToActiveServer } from '../../runtime/orchestration/connectionManager';
 import { presentFirstKeyCredentialLifecycle } from '@/components/account/presentFirstKeyCredentialLifecycle';
 import { guardAccountEncryptionFirstKeyCredentialMutation } from '@/sync/ops/account/accountEncryptionFirstKeyExternalAuth';
 import { getActiveServerSnapshot, setActiveServer, upsertAndActivateServer } from './serverRuntime';
@@ -140,7 +140,7 @@ async function stageActiveServerAndSwitch(
 
     try {
         if (stagingFailure) throw stagingFailure;
-        await switchConnectionToActiveServer();
+        await retryActiveServerConnection();
         await refreshAuth?.();
     } catch (switchError) {
         try {

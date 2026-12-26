@@ -34,6 +34,70 @@ describe('active focus transaction with the production connection manager and Sy
         vi.restoreAllMocks();
     });
 
+    it.each(['terminal Retry', 'Home switcher'] as const)('opens a recovered Home on the next try from %s', async (entryPoint) => {
+        vi.resetModules();
+        browser = await installBrowserRuntimeForTests({ url: 'http://app.example.test' });
+        network = await installSessionOpsNetworkBoundary();
+        const active = await network.addHome('https://active.example.test', 'active-account');
+        const serverUrl = 'http://retry.example.test';
+        const serverIdentityId = 'srv_retry_home';
+        const { createAccountTokenForTests } = await import('@/dev/testkit/fixtures/accountToken');
+        const { encodeBase64 } = await import('@/encryption/base64');
+        const target = await network.addHome(serverUrl, 'retry-account', {
+            serverIdentityId,
+            credentials: { token: createAccountTokenForTests('retry-account'), secret: encodeBase64(new Uint8Array(32).fill(7)) },
+            encryptionMode: 'e2ee',
+        });
+        let outage = false;
+        const { createRootLayoutFeaturesResponse } = await import('@/dev/testkit/fixtures/featureFixtures');
+        network.setHttpResponder(async (input) => {
+            const url = new URL(String(input));
+            if (url.origin !== serverUrl) return null;
+            if (outage) throw new TypeError('Failed to fetch');
+            if (url.pathname === '/v1/features' || url.pathname === '/v1/features/authenticated') {
+                return Response.json(createRootLayoutFeaturesResponse({ capabilities: { serverIdentity: { serverIdentityId } } }));
+            }
+            return null;
+        });
+
+        const profiles = await import('./serverProfiles');
+        await profiles.setActiveServerId(active.id, { scope: 'device' });
+        await loadSyncSingletonForTests();
+        runtimeLoaded = true;
+        const connection = await import('@/sync/runtime/orchestration/connectionManager');
+        await connection.restoreConnectionToActiveServer({ token: active.token });
+        const { setActiveServerAndSwitch, selectClientHome } = await import('./activeServerSwitch');
+        const { acquireServerReachabilitySupervisor, peekServerReachabilityState } = await import('@/sync/runtime/connectivity/serverReachabilitySupervisorPool');
+        const { ServerScopedTransportUnavailableError } = await import('@/sync/runtime/homeCarrier');
+
+        const targetSelection = { serverId: target.id, scope: 'tab' } as const;
+        await expect(setActiveServerAndSwitch(targetSelection)).resolves.toBe('switched');
+        await expect(selectClientHome({ serverId: active.id, scope: 'tab' })).resolves.toBe('switched');
+        outage = true;
+        // A background consumer can retain B's reachability while the app is focused on A.
+        const background = await acquireServerReachabilitySupervisor({ serverUrl, token: target.token, runtimeOrigin: serverUrl });
+        try {
+            expect(peekServerReachabilityState(serverUrl, target.token)?.phase).toBe('offline');
+            await expect(setActiveServerAndSwitch(targetSelection)).rejects.toBeInstanceOf(ServerScopedTransportUnavailableError);
+            expect(connection.getAppliedActiveServerId()).toBe(active.id);
+            const requestsBeforeRetry = network.httpRequests.length;
+            outage = false;
+
+            const retry = entryPoint === 'terminal Retry' ? setActiveServerAndSwitch : selectClientHome;
+            const recovered = await retry(targetSelection).catch((error: unknown) => error);
+            const targetPaths = network.httpRequests.slice(requestsBeforeRetry)
+                .filter(({ url }) => new URL(url).origin === serverUrl)
+                .map(({ url }) => new URL(url).pathname);
+            expect(recovered, `Recovered Home requests: ${targetPaths.join(', ')}`).toBe('switched');
+            expect(targetPaths).toContain('/v1/auth/ping');
+            expect(targetPaths).toContain('/v1/account/encryption/currentness');
+            expect(connection.getAppliedActiveServerId()).toBe(serverIdentityId);
+            expect(connection.isAppliedActiveServerRuntimeAvailable()).toBe(true);
+        } finally {
+            await background.release();
+        }
+    });
+
     it('does not hand focused ownership to the next Home until full Sync applies the current Home', async () => {
         vi.resetModules();
         browser = await installBrowserRuntimeForTests({ url: 'https://app.happier.dev' });
