@@ -109,13 +109,9 @@ export type SelectionListBodyProps = Readonly<{
     onPushStep: (step: SelectionListStep) => void;
     showsVerticalScrollIndicator?: boolean;
     pagination?: SelectionListPagination;
-    /**
-     * The viewport of a virtualized body: the caller's declared `maxHeight`. A
-     * virtualized list has no natural height, so without this it falls back to
-     * four rows; with it, a long list fills the room it was given (the parent
-     * flex chain still shrinks it around the search header and footer).
-     */
+    /** The caller's declared `maxHeight`, or the virtualized body's fallback when omitted. */
     virtualizedViewportHeight?: number;
+    contentSized?: boolean;
     /**
      * FR3-1 / FR3-8 — when `'measure'`, the body is rendered as an
      * identity-free mirror used by `SelectionListAnimatedHeight` for height
@@ -443,6 +439,7 @@ function SelectionListBodyPlannedContent(props: SelectionListBodyProps & Readonl
                 bodyFooter={bodyFooterSlot}
                 emptyContent={plan.length === 0 ? emptyNode : null}
                 viewportHeight={props.virtualizedViewportHeight}
+                contentSized={props.contentSized}
                 contentColumnStyle={contentColumnStyle}
             />
         );
@@ -610,6 +607,7 @@ function SelectionListBodyDirectVirtualizedSource(props: SelectionListBodyProps 
             showsVerticalScrollIndicator={props.showsVerticalScrollIndicator === true}
             pagination={props.pagination}
             viewportHeight={props.virtualizedViewportHeight}
+            contentSized={props.contentSized}
         />
     );
 }

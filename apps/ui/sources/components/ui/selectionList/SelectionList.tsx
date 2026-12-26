@@ -1387,8 +1387,7 @@ export function SelectionList(props: SelectionListProps): React.ReactElement {
         : undefined;
     const fixedHeight = fixedMaxHeight ?? measuredPopoverHeight.height;
     const useContentSizedFrame = fixedHeight === undefined && props.fillAvailableSpace !== true;
-    // A declared cap is a virtualized body's viewport: past the virtualization threshold the
-    // content always exceeds it, so "content height capped by maxHeight" is the cap itself.
+    // The virtualized viewport uses the same cap as the list.
     const virtualizedViewportHeight = typeof props.maxHeight === 'number'
         && Number.isFinite(props.maxHeight)
         && props.maxHeight > 0
@@ -1724,6 +1723,7 @@ export function SelectionList(props: SelectionListProps): React.ReactElement {
             showsVerticalScrollIndicator={props.showsVerticalScrollIndicator === true}
             pagination={pagination}
             virtualizedViewportHeight={virtualizedViewportHeight}
+            contentSized={useContentSizedFrame && stabilizeHeight}
             columnCount={columnCount}
             columnGapPx={columns?.columnGapPx}
             declaresColumns={columns !== undefined}

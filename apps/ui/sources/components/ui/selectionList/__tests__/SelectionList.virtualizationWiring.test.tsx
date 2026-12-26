@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { Platform } from 'react-native';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { renderScreen } from '@/dev/testkit';
 import { createCapturingLegendListMock } from '@/dev/testkit/mocks/legendList';
@@ -148,6 +149,24 @@ describe('SelectionList virtualized viewport height', () => {
                 sections: [{ kind: 'static', id: 'recent', title: 'Recent', options: makeOptions(2, 'r') }, longSection],
             },
             { maxHeight: 480 },
+        )} />);
+        const body = screen.tree.root.find((node) => typeof node.type === 'string'
+            && node.props.testID === selectionListTestId('sl', 'body'));
+        expect(flattenTestStyle(body.props.style)).toMatchObject({ height: 'auto', maxHeight: 480 });
+    });
+
+    it('lets a stabilized virtualized body use its content height up to the cap on native', async () => {
+        const platform = Platform.OS;
+        Platform.OS = 'android';
+        onTestFinished(() => { Platform.OS = platform; });
+        const { SelectionList } = await import('../SelectionList');
+        const screen = await renderScreen(<SelectionList {...defaultProps(
+            {
+                id: 'root',
+                inputPlaceholder: 'Search',
+                sections: [{ kind: 'static', id: 'recent', title: 'Recent', options: makeOptions(2, 'r') }, longSection],
+            },
+            { maxHeight: 480, heightBehavior: 'stabilizedContentHeight' },
         )} />);
         const body = screen.tree.root.find((node) => typeof node.type === 'string'
             && node.props.testID === selectionListTestId('sl', 'body'));
