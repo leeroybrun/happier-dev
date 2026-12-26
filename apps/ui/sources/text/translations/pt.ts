@@ -12301,6 +12301,7 @@ encryptedUnavailable: "Detalhes encriptados indisponíveis",
         cancel: 'Cancelar a operação atual',
     },
     stopCodingTurn: "Parar turno de programação",
+    pressAgainToStop: "Prima novamente para parar",
       nonSteerableSend: {
         title: 'O agente está ocupado',
         modeChangeMessage: 'A mudança do modo de permissões não pode ser aplicada ao turno em andamento.',

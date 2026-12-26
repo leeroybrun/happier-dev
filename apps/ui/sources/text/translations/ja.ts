@@ -12499,6 +12499,7 @@ localTailscale: {
         cancel: '現在の操作をキャンセル',
     },
     stopCodingTurn: "コーディングターンを停止",
+    pressAgainToStop: "もう一度押すと停止します",
       nonSteerableSend: {
         title: 'エージェントは処理中です',
         modeChangeMessage: '権限モードの変更は実行中のターンには適用できません。',

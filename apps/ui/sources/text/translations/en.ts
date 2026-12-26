@@ -13092,6 +13092,7 @@ const enAgentInput = {
     cancel: 'Cancel the current operation',
   },
   stopCodingTurn: 'Stop coding turn',
+  pressAgainToStop: 'Press again to stop',
   nonSteerableSend: {
     title: 'Agent is busy',
     modeChangeMessage:

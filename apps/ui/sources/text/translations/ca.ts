@@ -11534,6 +11534,7 @@ encryptedUnavailable: "Detalls xifrats no disponibles",
             cancel: 'Cancel·la l’operació actual',
         },
         stopCodingTurn: 'Atura el torn de programació',
+        pressAgainToStop: 'Torna a prémer per aturar',
         nonSteerableSend: {
             title: 'L\'agent està ocupat',
             modeChangeMessage: 'El canvi de mode de permisos no es pot aplicar al torn en curs.',

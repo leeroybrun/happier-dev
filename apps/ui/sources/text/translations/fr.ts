@@ -12029,6 +12029,7 @@ encryptedUnavailable: "Détails chiffrés indisponibles",
         cancel: 'Annuler l’opération en cours',
     },
     stopCodingTurn: "Arrêter le tour de code",
+    pressAgainToStop: "Appuyez de nouveau pour arrêter",
       nonSteerableSend: {
         title: 'L’agent est occupé',
         modeChangeMessage: 'Le changement de mode de permission ne peut pas s’appliquer au tour en cours.',

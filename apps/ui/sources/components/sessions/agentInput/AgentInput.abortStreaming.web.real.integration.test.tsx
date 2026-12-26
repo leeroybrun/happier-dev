@@ -14,7 +14,8 @@ vi.mock('socket.io-client', async (importOriginal) =>
     (await import('@/dev/testkit/harness/serverAccountConnectionHarness')).createSocketIoClientBoundary(importOriginal));
 vi.mock('@/components/ui/forms/MultiTextInput', async () => import('@/components/ui/forms/MultiTextInput.web'));
 // Select the exact web surface Metro publishes, including Happier's shim exports.
-installAgentInputCommonModuleMocks({ reactNative: async () => import('@/platform/shims/reactNativeWebShim') });
+installAgentInputCommonModuleMocks({ reactNative: async () => import('@/platform/shims/reactNativeWebShim'),
+    text: async () => vi.importActual('@/text') });
 // The native animation boundary uses DOM hosts here; Shaker and the action bar stay real.
 vi.doMock('react-native-reanimated', async () => {
     const { createReanimatedModuleMock } = await import('@/dev/testkit/mocks/reanimated');
@@ -41,6 +42,44 @@ afterEach(async () => {
 });
 
 describe('composer Stop while the real Session transcript streams', () => {
+    it('announces the first Stop shortcut until it expires and stops on a second press', async () => {
+        Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect(25, 35, 0, 18) });
+        const { COMPOSER_ABORT_CONFIRMATION_WINDOW_MS } = await import('@/keyboard/composer');
+        const onAbort = vi.fn(async () => {});
+        container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+        await act(async () => root!.render(<runtime.Wrapper>
+            <AgentInput sessionId="s1" value="" placeholder="Message" onChangeText={() => {}}
+                autocompleteKinds={[]} autocompleteSuggestions={async () => []} onSend={() => {}}
+                onAbort={onAbort} showAbortButton />
+        </runtime.Wrapper>));
+        const editor = container.querySelector<HTMLElement>('[contenteditable="true"]')!;
+        expect(editor).not.toBeNull();
+        await act(async () => editor.focus());
+        const press = () => act(async () => {
+            editor.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'Escape', code: 'Escape', shiftKey: true, bubbles: true, cancelable: true,
+            }));
+        });
+        const announcement = () => Array.from(container!.querySelectorAll('[aria-live="polite"]'))
+            .find(region => region.textContent === 'Press again to stop');
+        vi.useFakeTimers();
+        try {
+            await press();
+            expect(announcement()).toBeDefined();
+            expect(onAbort).not.toHaveBeenCalled();
+            await act(async () => { await vi.advanceTimersByTimeAsync(COMPOSER_ABORT_CONFIRMATION_WINDOW_MS); });
+            expect(announcement()).toBeUndefined();
+            await press();
+            expect(onAbort).not.toHaveBeenCalled();
+            await press();
+            expect(onAbort).toHaveBeenCalledOnce();
+            expect(announcement()).toBeUndefined();
+            await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('can give failure feedback on web without requiring a native animation module', async () => {
         const shaker = React.createRef<ShakeInstance>();
         container = document.createElement('div'); document.body.append(container); root = createRoot(container);

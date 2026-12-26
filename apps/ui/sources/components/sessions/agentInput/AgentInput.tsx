@@ -2038,7 +2038,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
 
     // Abort button state
     const [isAborting, setIsAborting] = React.useState(false);
-    const abortConfirmationExpiresAtRef = React.useRef(0);
+    const [abortConfirmationExpiresAt, setAbortConfirmationExpiresAt] = React.useState(0);
     const shakerRef = React.useRef<ShakeInstance>(null);
     const [isInputFocused, setIsInputFocused] = React.useState(false);
     const composerKeyboardLayoutForFocus = useComposerKeyboardLayoutContext();
@@ -3869,6 +3869,15 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     const hasResume = Boolean(props.onResumeClick || props.resumePopover);
     const hasFiles = Boolean(props.sessionId && props.onFileViewerPress);
     const canStopFromComposer = Boolean(props.onAbort && props.showAbortButton);
+    React.useEffect(() => {
+        if (abortConfirmationExpiresAt === 0) return;
+        if (!canStopFromComposer) {
+            setAbortConfirmationExpiresAt(0);
+            return;
+        }
+        const timeout = setTimeout(() => setAbortConfirmationExpiresAt(0), abortConfirmationExpiresAt - Date.now());
+        return () => clearTimeout(timeout);
+    }, [abortConfirmationExpiresAt, canStopFromComposer]);
     const submitButtonDisabled = submitDictationActive
         ? dictationStatus === 'transcribing'
         : Boolean(props.disabled || props.isSendDisabled || props.isSending || composerInputSubmitLocked || redirectBlocked || (!submitEnabled && !dictationPressHandler));
@@ -4021,6 +4030,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     const handleAbortPress = React.useCallback(async () => {
         if (!props.onAbort) return;
 
+        setAbortConfirmationExpiresAt(0);
         hapticsError();
         setIsAborting(true);
         const startTime = Date.now();
@@ -4047,7 +4057,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
             void handleAbortPress();
             return;
         }
-        abortConfirmationExpiresAtRef.current = Date.now() + COMPOSER_ABORT_CONFIRMATION_WINDOW_MS;
+        setAbortConfirmationExpiresAt(Date.now() + COMPOSER_ABORT_CONFIRMATION_WINDOW_MS);
         hapticsError();
         shakerRef.current?.shake();
     }, [handleAbortPress]);
@@ -4093,13 +4103,13 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         const escapeAction = resolveComposerEscapeAction({ key: 'Escape', shiftKey: true }, {
             canAbort: canStopFromComposer,
             isAborting,
-            abortConfirmationExpiresAt: abortConfirmationExpiresAtRef.current,
+            abortConfirmationExpiresAt,
             nowMs: Date.now(),
         });
         if (escapeAction) {
             runAbortShortcutAction(escapeAction);
         }
-    }, [canStopFromComposer, isAborting, runAbortShortcutAction]);
+    }, [abortConfirmationExpiresAt, canStopFromComposer, isAborting, runAbortShortcutAction]);
 
     const keyboardShortcutHandlers = React.useMemo<KeyboardShortcutHandlers>(() => {
         const handlers: KeyboardShortcutHandlers = {
@@ -4412,7 +4422,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         const escapeAction = resolveComposerEscapeAction(event, {
             canAbort: canStopFromComposer,
             isAborting,
-            abortConfirmationExpiresAt: abortConfirmationExpiresAtRef.current,
+            abortConfirmationExpiresAt,
             nowMs: Date.now(),
         });
         if (escapeAction) {
@@ -4933,6 +4943,13 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                     updateLayoutHeight(setActionFooterHeightPx, event.nativeEvent.layout.height);
                 }}
             >
+                {canStopFromComposer ? (
+                    <Text accessibilityLiveRegion="polite" style={abortConfirmationExpiresAt === 0
+                        ? { height: 0 }
+                        : [styles.composerPresentationEffects, { color: theme.colors.text.secondary }]}>
+                        {abortConfirmationExpiresAt === 0 ? null : t('agentInput.pressAgainToStop')}
+                    </Text>
+                ) : null}
                 <View style={[styles.actionButtonsContainer, submitOwnsRow ? styles.actionButtonsContainerArmedRow : null]}>
                 <View
                     style={[

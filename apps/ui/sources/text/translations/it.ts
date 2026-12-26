@@ -12422,6 +12422,7 @@ encryptedUnavailable: "Dettagli crittografati non disponibili",
         cancel: 'Annulla l’operazione in corso',
     },
     stopCodingTurn: "Interrompi turno di programmazione",
+    pressAgainToStop: "Premi di nuovo per fermare",
       nonSteerableSend: {
         title: 'L\'agente è occupato',
         modeChangeMessage: 'La modifica della modalità permessi non può essere applicata al turno in corso.',

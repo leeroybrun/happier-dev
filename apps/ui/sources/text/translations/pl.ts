@@ -12025,6 +12025,7 @@ encryptedUnavailable: "Zaszyfrowane dane niedostępne",
         cancel: 'Anuluj bieżącą operację',
     },
     stopCodingTurn: "Zatrzymaj turę programowania",
+    pressAgainToStop: "Naciśnij ponownie, aby zatrzymać",
       nonSteerableSend: {
         title: 'Agent jest zajęty',
         modeChangeMessage: 'Zmiany trybu uprawnień nie można zastosować do trwającej tury.',

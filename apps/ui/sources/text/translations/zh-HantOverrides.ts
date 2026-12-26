@@ -10110,6 +10110,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             cancel: '取消目前操作',
         },
         stopCodingTurn: '停止編碼回合',
+        pressAgainToStop: '再按一次即可停止',
         nonSteerableSend: {
             title: '代理程式忙碌中',
             modeChangeMessage: '權限模式變更無法套用到進行中的回合。',

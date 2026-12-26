@@ -11853,6 +11853,7 @@ export const zhHans: TranslationStructure = {
         cancel: '取消当前操作',
     },
     stopCodingTurn: "停止编码轮次",
+    pressAgainToStop: "再次按下即可停止",
       nonSteerableSend: {
         title: '智能体正忙',
         modeChangeMessage: '权限模式更改无法应用到正在进行的回合。',

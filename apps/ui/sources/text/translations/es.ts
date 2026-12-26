@@ -12193,6 +12193,7 @@ encryptedUnavailable: "Detalles cifrados no disponibles",
         cancel: 'Cancelar la operación actual',
     },
     stopCodingTurn: "Detener turno de programación",
+    pressAgainToStop: "Vuelve a pulsar para detener",
       nonSteerableSend: {
         title: 'El agente está ocupado',
         modeChangeMessage: 'El cambio de modo de permisos no puede aplicarse al turno en curso.',

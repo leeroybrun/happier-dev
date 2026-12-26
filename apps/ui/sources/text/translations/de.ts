@@ -12211,6 +12211,7 @@ encryptedUnavailable: "Verschlüsselte Details nicht verfügbar",
             cancel: 'Aktuellen Vorgang abbrechen',
         },
         stopCodingTurn: 'Coding-Turn stoppen',
+        pressAgainToStop: "Zum Stoppen erneut drücken",
         nonSteerableSend: {
             title: 'Der Agent ist beschäftigt',
             modeChangeMessage: 'Ein Wechsel des Berechtigungsmodus lässt sich auf den laufenden Turn nicht anwenden.',
