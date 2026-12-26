@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { CURRENT_ACCOUNT_STORED_CONTENT_PROTOCOL_VERSION } from '@happier-dev/protocol/clientCompatibility/accountStoredContentCompatibilityV1';
 import { PendingRequestedActionV1Schema } from '@happier-dev/protocol/sessions/pending/pendingRequestedActionV1';
 import { SessionInputMachineTargetV1Schema } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
 import { SessionFollowInputV1Schema } from '@happier-dev/protocol/sessions/follow/sessionFollowInputV1';
@@ -40,14 +41,14 @@ it('projects real pending receipts and retains external enqueue custody until ac
         content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'queued input' }, meta: {} } },
         requestedAction: { v: 1, kind: 'enqueue' } });
     expect(await enqueueOriginal()).toMatchObject({
-            ok: true, pending: { recovery: { canSendAsNew: true } },
+            ok: true, pending: { recovery: { canSendAsNew: false } },
         });
     // Legacy role completion must retain the same recovery projection on rejoin.
     await db.sessionPendingMessage.update({
         where: { sessionId_localId: { sessionId: session.id, localId } }, data: { messageRole: null },
     });
     expect(await enqueueOriginal()).toMatchObject({
-        ok: true, pending: { messageRole: 'user', recovery: { canSendAsNew: true } },
+        ok: true, pending: { messageRole: 'user', recovery: { canSendAsNew: false } },
     });
     const app = createAuthenticatedTestApp();
     sessionPendingRoutes(app);
@@ -57,7 +58,7 @@ it('projects real pending receipts and retains external enqueue custody until ac
     const homes = await serveActionHomes({ homes: [{ key: 'home', serverUrl: `https://${owner.id}.r42-pending.test`,
         accountId: owner.id, currentAccount: true }], route: async request => {
         const response = await app.inject({ method: request.method, url: request.url.pathname + request.url.search,
-            headers: { 'x-test-user-id': request.accountId ?? '', 'x-happier-account-stored-content-protocol': '4' },
+            headers: { 'x-test-user-id': request.accountId ?? '', 'x-happier-account-stored-content-protocol': String(CURRENT_ACCOUNT_STORED_CONTENT_PROTOCOL_VERSION) },
             ...(request.body === undefined ? {} : { payload: request.body }) });
         return new Response(response.body, { status: response.statusCode, headers: { 'Content-Type': 'application/json' } });
     } });
@@ -77,16 +78,18 @@ it('projects real pending receipts and retains external enqueue custody until ac
         // Recovery eligibility crosses the real DB -> route -> client projection.
         // A reply-bearing original cannot be copied; clearing custody refreshes eligibility.
         const reply = SessionMessageReplyProgressV1Schema.parse({ v: 1, mode: 'wait', disposition: 'observing' });
+        const pendingRow = { sessionId_localId: { sessionId: session.id, localId } };
         for (const replyProgress of [null, reply, null]) {
-            const current = await db.sessionPendingMessage.findUniqueOrThrow({
-                where: { sessionId_localId: { sessionId: session.id, localId } },
-            });
-            await db.sessionPendingMessage.update({ where: { id: current.id }, data: { replyProgress } });
+            await db.sessionPendingMessage.update({ where: pendingRow, data: {
+                ...pendingDeliveryStatusV1ToPersistedFields({ status: 'blocked', reason: 'ambiguous_terminal_delivery' }),
+                replyProgress,
+            } });
             await refresh();
             expect(storage.getState().sessionPending[session.id]?.messages[0]).toMatchObject({
                 pendingRecovery: { canSendAsNew: replyProgress === null },
             });
         }
+        await db.sessionPendingMessage.update({ where: pendingRow, data: pendingDeliveryStatusV1ToPersistedFields({ status: 'queued' }) });
         const actionPath = `/v2/sessions/${session.id}/pending/${localId}/action`;
         const actionBody = JSON.stringify({ requestedAction: { v: 1, kind: 'send_now' } });
         const sent = await request(actionPath, { method: 'PATCH', body: actionBody });
@@ -121,8 +124,9 @@ it('projects real pending receipts and retains external enqueue custody until ac
             body: JSON.stringify({ localId: randomUUID(), messageRole: 'user',
                 content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'main input' }, meta: {} } },
                 requestedAction: { v: 1, kind: 'send_now' } }) });
-        expect(ordinary.status).toBe(404);
-        expect(await ordinary.json()).toMatchObject({ code: 'session_input_target_unavailable' });
+        const ordinaryResult = await ordinary.json();
+        expect(ordinary.status, String(ordinaryResult?.code)).toBe(403);
+        expect(ordinaryResult).toMatchObject({ code: 'session_input_machine_binding_unavailable' });
 
         const handoffLocalId = randomUUID();
         let handoffBody: unknown;
@@ -201,7 +205,7 @@ it('projects real pending receipts and retains external enqueue custody until ac
             .not.toHaveProperty('inputAdmissionReceipt');
         const stranger = await db.account.create({ data: { encryptionMode: 'plain' } });
         const forbidden = await app.inject({ method: 'POST', url: `/v2/sessions/${session.id}/pending`,
-            headers: { 'x-test-user-id': stranger.id, 'x-happier-account-stored-content-protocol': '4' },
+            headers: { 'x-test-user-id': stranger.id, 'x-happier-account-stored-content-protocol': String(CURRENT_ACCOUNT_STORED_CONTENT_PROTOCOL_VERSION) },
             payload: { ...legacyBody, localId: randomUUID() } });
         expect(forbidden.statusCode).toBe(404);
         await db.session.update({ where: { id: session.id }, data: { archivedAt: new Date() } });

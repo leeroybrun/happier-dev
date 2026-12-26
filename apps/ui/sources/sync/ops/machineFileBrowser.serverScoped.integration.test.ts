@@ -29,6 +29,7 @@ const { t } = await import('@/text');
 let home: Awaited<ReturnType<typeof boundary.addHome>>;
 let actionHomes: Awaited<ReturnType<typeof serveActionHomes>> | undefined;
 let terminalRead: ExternalActionAccountHttpBoundary | undefined;
+const filesystemActions = [...Object.values(FILESYSTEM_BROWSER_ACTION_IDS_V1), 'daemon.filesystem.listDirectory'] as const;
 
 beforeEach(async () => {
     boundary.resetRequests();
@@ -37,10 +38,10 @@ beforeEach(async () => {
     const serverIdentityId = 'srv_filesystem_home';
     home = await boundary.addHome(serverUrl, 'account-a', { serverIdentityId });
     const actionsSettingsV1 = ActionsSettingsV1Schema.parse({ v: 1, actions: {},
-        approvalWaivedSurfaces: Object.fromEntries(Object.values(FILESYSTEM_BROWSER_ACTION_IDS_V1)
+        approvalWaivedSurfaces: Object.fromEntries(filesystemActions
             .map(actionId => [actionId, ['ui', 'agent']])),
     });
-    const actions = await Promise.all(Object.values(FILESYSTEM_BROWSER_ACTION_IDS_V1).map(actionId =>
+    const actions = await Promise.all(filesystemActions.map(actionId =>
         createExternalActionAccountHttpBoundary({ serverUrl, serverIdentityId, accountId: 'account-a',
             machineId: 'machine-1', actionId, tokenEpoch: 0, requesterInvocation: 'required',
             failure: readActionFailureEnvelope,
@@ -118,7 +119,10 @@ describe('file-browser failures across the scoped network boundary', () => {
         const { useWorkspaceRepositoryTreeBrowser } = await import('@/hooks/workspaces/files/useWorkspaceRepositoryTreeBrowser');
         boundary.setRpcResponder(async request => {
             const decoded = await socketRpcCodec.decodeRequestParams({ mode: 'plain' }, request.payload, `${request.targetId}:${request.method}`);
-            return socketRpcCodec.encodeResponse({ mode: 'plain' }, failure, decoded.callId);
+            const reply = request.method === RPC_METHODS.LIST_DIRECTORY
+                ? { success: false, error: failure.error, errorCode: code }
+                : failure;
+            return socketRpcCodec.encodeResponse({ mode: 'plain' }, reply, decoded.callId);
         });
         for (const [, list] of listings) {
             expect(await list(home.id)).toMatchObject({ ok: false, error: code, errorCode: code });
@@ -128,8 +132,9 @@ describe('file-browser failures across the scoped network boundary', () => {
         const hook = await renderHook(() => useWorkspaceRepositoryTreeBrowser({ scope, enabled: true }));
         try {
             await vi.waitFor(() => expect(hook.getCurrent().rootLoading).toBe(false));
-            expect(hook.getCurrent().rootError).toBe(code);
-            expect(resolveFilesystemErrorReason(hook.getCurrent().rootError)).toBe(reasonKey ? t(reasonKey) : undefined);
+            expect(hook.getCurrent().rootError).toBe(code === 'ENOENT' ? 'root_not_found' : code);
+            const rootReasonKey = code === 'ENOENT' ? 'errors.workspaceFolderMissing' : reasonKey;
+            expect(resolveFilesystemErrorReason(hook.getCurrent().rootError)).toBe(rootReasonKey ? t(rootReasonKey) : undefined);
             expect(boundary.requests.length - requestsBeforeTree).toBe(1);
         } finally {
             await hook.unmount();
@@ -161,8 +166,8 @@ describe('file-browser failures across the scoped network boundary', () => {
         expect(hook.getCurrent().rootLoading).toBe(false);
         boundary.setRpcResponder(async request => {
             const decoded = await socketRpcCodec.decodeRequestParams({ mode: 'plain' }, request.payload, `${request.targetId}:${request.method}`);
-            return socketRpcCodec.encodeResponse({ mode: 'plain' }, { ok: true, path: scope.rootPath,
-                entries: [{ name: 'ready.ts', path: `${scope.rootPath}/ready.ts`, type: 'file' }], truncated: false }, decoded.callId);
+            return socketRpcCodec.encodeResponse({ mode: 'plain' }, { success: true,
+                entries: [{ name: 'ready.ts', type: 'file' }], truncated: false }, decoded.callId);
         });
         await hook.rerender({ enabled: true });
         await vi.waitFor(() => expect(hook.getCurrent().nodes.map(node => node.path)).toEqual(['ready.ts']));
