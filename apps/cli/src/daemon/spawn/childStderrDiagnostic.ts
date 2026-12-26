@@ -1,5 +1,5 @@
 import { trimBugReportTextHeadToMaxBytes, trimBugReportTextToMaxBytes } from '@happier-dev/protocol/bugs/reports/redaction';
-import { projectProviderSessionFailureCause, readSessionStartupFailurePreview, RESTRICTED_SESSION_TRANSPORT_SCOPE_MISMATCH } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
+import { projectProviderSessionFailureCause, readSessionPreparationFailureCode, readSessionStartupFailurePreview } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
 import { isSessionSpawnBrokerUnavailable, SESSION_SPAWN_CHILD_STDERR_MAX_BYTES, type SessionSpawnLaunchErrorV1 } from '@happier-dev/protocol/spawnSession';
 import { sanitizeConnectedServiceDiagnosticString } from '../connectedServices/runtimeAuth/sanitizeConnectedServiceDiagnosticString';
 import { omitSessionRunnerFailureCauseRecords, readSessionRunnerFailureCause, SPAWN_SESSION_ERROR_CODES } from '@/session/shared/spawnSessionContract';
@@ -91,8 +91,8 @@ export function buildChildExitBeforeWebhookFailure(
     }
   }
   const launchRefusal = failureCause?.failureReason === 'account_changed'
-    || failureCause?.code === RESTRICTED_SESSION_TRANSPORT_SCOPE_MISMATCH
-    ? readSessionStartupFailurePreview(failureCause.code)
+    || readSessionPreparationFailureCode(failureCause?.code)
+    ? readSessionStartupFailurePreview(failureCause?.code)
     : null;
   const message = launchRefusal ?? (formatChildExitBeforeWebhookMessage({ ...input, stderrTail: childExit.stderrHead })
     + (childExit.cause ? `; ${childExit.cause.kind}: ${childExit.cause.specifierBasename}` : ''));

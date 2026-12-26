@@ -23,7 +23,7 @@ import type {
     PersistedTakeoverAdmissionPhase,
 } from '@/daemon/spawn/persistedTakeoverAdmission';
 import type { SessionMetadataPublisherPreconditionV1 } from '@happier-dev/protocol';
-import type { SessionRuntimeIssueV1 } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
+import { readSessionPreparationFailureCode, readSessionRuntimeIssueCode, type SessionRuntimeIssueV1 } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
 
 type DaemonReportDeps = {
     notifyDaemonSessionStartedFn?: typeof notifyDaemonSessionStarted;
@@ -46,20 +46,22 @@ type InFlightDaemonSessionReport = {
 const inFlightDaemonSessionReports = new Map<string, InFlightDaemonSessionReport>();
 
 export class DaemonSessionReadinessError extends Error {
-    readonly code = 'native_agent_privileged_effect_outcome_unknown' as const;
+    readonly code: NonNullable<ReturnType<typeof readSessionPreparationFailureCode>>;
 
     readonly details: Readonly<{ failureCause: NonNullable<SessionRuntimeIssueV1['failureCause']> }>;
 
     constructor(message: string, diagnostic: Pick<Awaited<ReturnType<typeof notifyDaemonSessionStarted>>, 'httpStatus' | 'transportErrorCode' | 'errorCode'> = {}) {
         super(`Daemon session readiness was not acknowledged: ${message || 'unknown daemon report failure'}`);
         this.name = 'DaemonSessionReadinessError';
-        const code = diagnostic.errorCode === SPAWN_SESSION_ERROR_CODES.SESSION_WEBHOOK_TIMEOUT
-            ? diagnostic.errorCode : diagnostic.transportErrorCode;
+        const refused = diagnostic.httpStatus === 401 || diagnostic.httpStatus === 403;
+        const code = readSessionRuntimeIssueCode(diagnostic.transportErrorCode ?? diagnostic.errorCode);
+        this.code = refused ? 'permission_denied' : readSessionPreparationFailureCode(code) ?? 'controller_unavailable';
         this.details = { failureCause: {
             phase: 'client_start',
-            failureReason: diagnostic.httpStatus === 401 || diagnostic.httpStatus === 403 ? 'permission_denied' : 'unknown',
+            failureReason: refused ? 'permission_denied' : 'unknown',
             ...(diagnostic.httpStatus !== undefined ? { httpStatus: diagnostic.httpStatus } : {}),
-            ...(code ? { code } : {}),
+            code: this.code,
+            ...(code && code !== this.code ? { providerErrorCode: code } : {}),
         } };
     }
 }

@@ -249,7 +249,7 @@ describe('ApiSessionClient socket write readiness', () => {
       configureSessionClient: client => { acquired = client; clients.push(client); },
       startupMetadataOverrides: { permissionModeOverride: { mode: 'default', updatedAt: 1 } },
     }, { reportSessionToDaemonIfRunningFn: input => reportSessionToDaemonIfRunning(input, { retryTimeoutMs: 0 }) }))
-      .rejects.toMatchObject({ code: 'native_agent_privileged_effect_outcome_unknown' });
+      .rejects.toMatchObject({ code: 'controller_unavailable' });
     if (runner === 'replacement') {
       expect(turns).toEqual([]);
       expect(acquired?.getMetadataSnapshot()).toMatchObject({ hostPid: process.pid + 1,
@@ -257,8 +257,8 @@ describe('ApiSessionClient socket write readiness', () => {
       return;
     }
     expect(turns).toContainEqual(expect.objectContaining({ action: 'fail', issue: expect.objectContaining({
-      scope: 'primary_session', code: 'native_agent_privileged_effect_outcome_unknown', status: 'failed',
-      sanitizedPreview: SESSION_PREPARATION_FAILURE_PREVIEWS.native_agent_privileged_effect_outcome_unknown,
+      scope: 'primary_session', code: 'controller_unavailable', status: 'failed',
+      sanitizedPreview: SESSION_PREPARATION_FAILURE_PREVIEWS.controller_unavailable,
     }) }));
     expect(acquired?.getMetadataSnapshot()).not.toHaveProperty('hostPid');
     expect(acquired?.getMetadataSnapshot()).not.toHaveProperty('hostProcessStartTimeMs');

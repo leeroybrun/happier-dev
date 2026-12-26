@@ -7,11 +7,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { configuration, reloadConfiguration } from '@/configuration';
 import { reportSessionToDaemonIfRunning } from '@/agent/runtime/startupSideEffects';
-import { readSessionPreparationFailureDiagnostic } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
+import { classifyPrimarySessionRuntimeIssue, readSessionPreparationFailureDiagnostic } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
+import { readSessionStartupFailurePreview } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
+import { projectSessionSpawnFailure } from '@/session/creation/projectSessionSpawnFailure';
+import { projectSessionSpawnNewRefusalFailureV1 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
 import { AGENT_RUNTIME_DAEMON_SERVICES_PATH, AgentRuntimeDaemonServiceResponseV1Schema } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceProtocol';
 import { createAgentSessionRunnerFactoryBinding } from '@/plugins/runtime/runner/agentSessionRunnerFactoryBinding';
-import { SPAWN_SESSION_ERROR_CODES, type SpawnSessionResult } from '@/session/shared/spawnSessionContract';
+import { formatSessionRunnerFailureCause, SPAWN_SESSION_ERROR_CODES, type SpawnSessionResult } from '@/session/shared/spawnSessionContract';
 import { createDeferred } from '@/testkit/async/deferred';
 import { createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
@@ -30,6 +33,7 @@ import { createOnHappySessionWebhook } from '../sessions/onHappySessionWebhook';
 import { probeSessionRunnerServiceability } from '../sessions/isSessionRunnerActive';
 import type { TrackedSession } from '../types';
 import { persistAcceptedSpawnMarker } from '../spawn/persistAcceptedSpawnMarker';
+import { appendBoundedChildStderr, buildChildExitBeforeWebhookFailure } from '../spawn/childStderrDiagnostic';
 import { DEFAULT_SESSION_WEBHOOK_TIMEOUT_MS, waitForSessionWebhook } from '../spawn/waitForSessionWebhook';
 import { probeAlreadyRunningExistingSessionServiceability } from './pendingQueueNudge';
 import { publishReportedTerminalControlServiceability } from './publishReportedTerminalControlServiceability';
@@ -56,11 +60,22 @@ describe('session startup acknowledgement', () => {
                 target: { pid: process.pid, httpPort: address.port, controlToken: 'private-control-token' },
             }),
         }).catch((error: unknown) => error);
-        expect(refusal).toMatchObject({ code: 'native_agent_privileged_effect_outcome_unknown' });
         const diagnostic = readSessionPreparationFailureDiagnostic(refusal);
-        expect(diagnostic).toMatchObject({
-            failureCause: { phase: 'client_start', failureReason: 'unknown', code: 'ECONNREFUSED' },
+        const causeLine = diagnostic.failureCause ? formatSessionRunnerFailureCause(diagnostic.failureCause) : '';
+        const captured = appendBoundedChildStderr({ head: '', tail: '' }, causeLine);
+        const exited = buildChildExitBeforeWebhookFailure({
+            pid: process.pid, code: 1, signal: null, stderrHead: captured.head, stderrTail: captured.tail,
+            failureCause: captured.failureCause,
         });
+        const result = projectSessionSpawnNewRefusalFailureV1(projectSessionSpawnFailure(exited));
+        expect(result).toMatchObject({
+            error: readSessionStartupFailurePreview('controller_unavailable'),
+            details: { launchError: { code: 'controller_unavailable', failureCause: {
+                phase: 'client_start', failureReason: 'unknown', code: 'controller_unavailable', providerErrorCode: 'ECONNREFUSED',
+            } } },
+        });
+        expect(classifyPrimarySessionRuntimeIssue({ cause: 'session_error', error: refusal, startupPhase: 'client_start' }))
+            .toMatchObject({ code: 'controller_unavailable', sanitizedPreview: readSessionStartupFailurePreview('controller_unavailable') });
         expect(JSON.stringify(diagnostic)).not.toMatch(/private-control-token|127\.0\.0\.1|refused-readiness-control/);
     });
 
@@ -172,7 +187,7 @@ describe('session startup acknowledgement', () => {
                         ...options, target: { pid: process.pid, httpPort: address.port, controlToken: 'wrong-token' },
                     }),
                 }).catch((error: unknown) => error);
-                expect(refusal).toMatchObject({ code: 'native_agent_privileged_effect_outcome_unknown' });
+                expect(refusal).toMatchObject({ code: 'permission_denied' });
                 expect(readSessionPreparationFailureDiagnostic(refusal)).toMatchObject({
                     failureCause: { phase: 'client_start', failureReason: 'permission_denied', httpStatus: 401 },
                 });
