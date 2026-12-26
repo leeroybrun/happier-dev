@@ -650,7 +650,7 @@ describe('Voice Action reference catalog', () => {
         input: { sessionTitle: 'Demo', requestId: 'request', decision: 'allow' } },
       { serverId, effectId: 'model-permission-grant-title-only', turnOrigin: 'person', personTurnSeq: presentedTurn }));
       expect(missingSessionIdRefusal).toMatchObject({ ok: false, errorCode: 'present_user_required' });
-      // Interrupted read-out (before markObservedRequestsReadOut) fails closed even on a new turn.
+      // Interrupted read-out (before markReadoutBegun) fails closed even on a new turn.
       const interruptedTurn = decisionLedger.beginPersonTurn();
       const interruptedRefusal = JSON.parse(await handlers.action_execute!({ actionId: 'session.permission.respond',
         input: { sessionId: session.id, requestId: 'request', decision: 'allow' } },
@@ -662,7 +662,7 @@ describe('Voice Action reference catalog', () => {
       { serverId, effectId: 'plan-approve-same-turn', turnOrigin: 'person', personTurnSeq: interruptedTurn }));
       expect(planSameTurnRefusal).toMatchObject({ ok: false, errorCode: 'spoken_decision_required' });
       // After read-out completes, a subsequent person turn reaches host read-back.
-      decisionLedger.markObservedRequestsReadOut();
+      decisionLedger.markReadoutBegun();
       const replyTurn = decisionLedger.beginPersonTurn();
       const outcome = JSON.parse(await handlers.action_execute!({ actionId: 'session.permission.respond',
         input: { sessionId: session.id, requestId: 'request', decision: 'allow' } },
@@ -1242,7 +1242,7 @@ describe('Voice Action reference catalog', () => {
         expect(version).toBe(1);
       } finally { mountedAccount.dispose(); }
     }
-    if (decisionPath === 'voice') decisionLedger.markObservedRequestsReadOut();
+    if (decisionPath === 'voice') decisionLedger.markReadoutBegun();
     const replyTurn = decisionPath === 'voice' ? decisionLedger.beginPersonTurn() : undefined;
     const decided = decisionPath === 'voice'
       ? JSON.parse(await handlers.approval_request_decide!({ artifactId: ask.id, decision: 'approve' }, { turnOrigin: 'person', personTurnSeq: replyTurn }))
@@ -1539,7 +1539,7 @@ describe('Voice Action reference catalog', () => {
       expect(sameTurn.execution, JSON.stringify(sameTurn)).toMatchObject({ ok: false, errorCode: 'spoken_decision_required' });
 
       // Spoken read-out finishes on the shared local conversation ledger, then person says yes in turn 2.
-      localConv.ledger.markObservedRequestsReadOut(localConv.ledger.snapshotPendingReadout());
+      localConv.ledger.markReadoutBegun(localConv.ledger.snapshotPendingReadout());
       const turn2 = localConv.ledger.beginPersonTurn();
       handle.toolTurnContext!.current = { turnOrigin: 'person', personTurnSeq: turn2 };
       const approved = await receive({
