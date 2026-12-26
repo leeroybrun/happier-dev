@@ -21,6 +21,7 @@ const BUILTIN_PROMPT_KEYS = {
 const BUILTIN_LABEL_KEYS = {
   'Accounts in this pool': 'teams.credentials.share.accountsTitle',
   'Readable copies': 'teams.credentials.share.copiesTitle',
+  'Gateway runs on': 'settingsProvidersCollection.gateway.runsOnTitle',
   'Credential source': 'teams.credentials.detail.sourceLabel',
   'Delivery policy': 'teams.credentials.audience.title',
   'Session use policy': 'teams.credentials.usePolicy.label',
