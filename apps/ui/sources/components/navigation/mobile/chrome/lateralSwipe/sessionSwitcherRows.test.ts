@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
+import { t } from '@/text';
 import { readSessionSwitcherRows } from './sessionSwitcherRows';
 
 describe('switcher rows for open tabs that are not sessions', () => {
@@ -32,6 +33,21 @@ describe('Session switcher Agent presentation', () => {
             tabsById: new Map(), draftScope: null, nowMs: 0,
         });
         expect(rows[0]?.agentId).toBe(agentId);
+    });
+
+    it.each([
+        [null, 'message.provenanceSession'],
+        ['encrypted_content_unavailable', 'session.access.lockedTitleFallback'],
+    ] as const)('uses the Session title for content availability %s before it opens', (availability, titleKey) => {
+        const session = createSessionFixture({ id: 'switcher-session', serverId: 'home', encryptionMode: 'e2ee',
+            encryptedContentAvailability: availability, metadata: null });
+        const rows = readSessionSwitcherRows({
+            entries: [{ key: 'row', section: 'openTabs', sessionKey: 'session-key', tabId: null }],
+            state: { sessions: { [session.id]: session } },
+            addressByKey: new Map([['session-key', { sessionId: session.id, serverId: 'home' }]]),
+            tabsById: new Map(), draftScope: null, nowMs: 0,
+        });
+        expect(rows[0]?.title).toBe(t(titleKey));
     });
 
     it('excerpts a message as it was shown, not as the Agent received it', () => {

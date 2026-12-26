@@ -710,6 +710,10 @@ const PLUGIN_RUNTIME_CODES = [
     expected: () => t('pluginRuntime.missingRequirement'),
   },
   {
+    code: 'plugin_availability_authentication_required',
+    expected: () => t('connectionStatus.summary.signInAgain'),
+  },
+  {
     code: 'plugin_ui_artifact_hosting_unsupported',
     expected: () => t('pluginRuntime.missingRequirement'),
   },

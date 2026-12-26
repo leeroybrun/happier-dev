@@ -552,20 +552,26 @@ export function selectSessionDisplayNameSource(
     ?? (!normalizedServerId || areServerProfileIdentifiersEquivalent(directSession?.serverId, normalizedServerId, resolveScopeId)
       ? directSession : undefined);
   if (!session) return null;
+  return projectSessionDisplayNameSource(session, normalizedServerId || directSession?.serverId, session === directSession ? directSession : undefined);
+}
+
+export function projectSessionDisplayNameSource(
+  session: Session | SessionListRenderableSession,
+  serverId: string | undefined,
+  hydrated?: Session,
+): SessionDisplayNameSource {
   return {
     id: session.id,
     archivedAt: session.archivedAt,
-    serverId: normalizedServerId || directSession?.serverId,
+    serverId,
     encryptionMode: session.encryptionMode,
     encryptedContentAvailability: session.encryptedContentAvailability,
     lockedDisplayTitle: session.lockedDisplayTitle,
     access: session.access,
     accessLevel: session.accessLevel,
-    metadata: session === directSession ? session.metadata : readSessionListRenderableSharedMetadata(session),
+    metadata: hydrated ? hydrated.metadata : readSessionListRenderableSharedMetadata(session),
     metadataLayoutVersion: session.metadataLayoutVersion,
-    ownerMetadataView: session === directSession
-      ? directSession?.ownerMetadataView
-      : readSessionListRenderableOwnerMetadataView(session),
+    ownerMetadataView: hydrated ? hydrated.ownerMetadataView : readSessionListRenderableOwnerMetadataView(session),
   };
 }
 

@@ -4,7 +4,7 @@
  * The bar's gesture lives in chrome mounted on every route, so rows are never subscriptions:
  * one imperative read of the store per open, for exactly the rows the switcher will paint
  * (the same reasoning the old lateral readout recorded). Classification is delegated to the
- * canonical owners — `getSessionName`, `getSessionStatus`, the retained transcript reader and
+ * canonical owners — `sessionDisplayTitle`, `getSessionStatus`, the retained transcript reader and
  * the draft repository — so a row says exactly what the session list says.
  */
 
@@ -24,7 +24,11 @@ import type { SessionAddress } from '@/sync/domains/session/sessionAddress';
 import type { SessionRecordingVisibility } from '@/sync/domains/session/listing/recordingPrivacy';
 import { readSessionRecordingVisibility } from '@/sync/store/sessionRecordingVisibility';
 import { getExistingSessionDraftProjection } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
-import { getSessionName, getSessionStatus } from '@/utils/sessions/sessionUtils';
+import type { SessionListRenderableSession } from '@/sync/domains/session/listing/sessionListRenderable';
+import type { Session } from '@/sync/domains/state/storageTypes';
+import { projectSessionDisplayNameSource } from '@/sync/store/hooks';
+import { sessionDisplayTitle } from '@/utils/sessions/sessionDisplayTitle';
+import { getSessionStatus, readUnreadSessionName } from '@/utils/sessions/sessionUtils';
 import { formatShortRelativeTimeAt } from '@/utils/time/formatShortRelativeTime';
 
 export type SessionSwitcherRowTone = 'working' | 'attention' | 'failed' | 'offline' | 'quiet';
@@ -65,18 +69,9 @@ export type SessionSwitcherTabPresentation = Readonly<{
 }>;
 
 type RowsState = Readonly<{
-    sessions?: Readonly<Record<string, unknown>> | null;
+    sessions?: Readonly<Record<string, Session>> | null;
     sessionMessages?: Record<string, unknown>;
     sessionListRowsByServerId?: SessionListRowStateByServerId | null;
-}>;
-
-type SessionLike = Readonly<{
-    id?: string;
-    metadata?: unknown;
-    metadataLayoutVersion?: number;
-    createdAt: number;
-    meaningfulActivityAt?: number | null;
-    serverId?: unknown;
 }>;
 
 /**
@@ -221,12 +216,12 @@ export function buildSessionSwitcherAddressIndex(
     return new LayeredSessionSwitcherAddressIndex(layers);
 }
 
-function readSession(state: RowsState, address: SessionAddress): SessionLike | null {
+function readSession(state: RowsState, address: SessionAddress): Readonly<{ record: Session | SessionListRenderableSession; hydrated?: Session }> | null {
     const row = state.sessionListRowsByServerId?.[address.serverId]?.[address.sessionId];
-    if (row) return row as unknown as SessionLike;
-    const live = state.sessions?.[address.sessionId] as (SessionLike & { serverId?: unknown }) | undefined;
+    if (row) return { record: row };
+    const live = state.sessions?.[address.sessionId];
     // A bare-id record from another Home must not stand in for this one.
-    if (live && (live.serverId === undefined || live.serverId === address.serverId)) return live;
+    if (live && (live.serverId === undefined || live.serverId === address.serverId)) return { record: live, hydrated: live };
     return null;
 }
 
@@ -267,7 +262,8 @@ export function readSessionSwitcherRows(params: Readonly<{
         const address = entry.sessionKey ? params.addressByKey.get(entry.sessionKey) ?? tab?.session ?? null : tab?.session ?? null;
         if (address) {
             if (!isSessionVisible(address)) continue;
-            const session = readSession(params.state, address);
+            const source = readSession(params.state, address);
+            const session = source?.record;
             const status = session ? getSessionStatus(session as never, params.nowMs) : null;
             const activityAt = session ? resolveSessionListRenderableMeaningfulActivityAt(session) : 0;
             const draft = params.draftScope && params.draftScope.serverId === address.serverId
@@ -277,7 +273,9 @@ export function readSessionSwitcherRows(params: Readonly<{
                 key: entry.key,
                 section: entry.section,
                 target: { kind: 'session', sessionId: address.sessionId, serverId: address.serverId, tabId: entry.tabId },
-                title: tab && !session ? tab.title : getSessionName({ id: address.sessionId, metadata: session?.metadata ?? null } as never, address.serverId),
+                title: source
+                    ? sessionDisplayTitle(projectSessionDisplayNameSource(source.record, address.serverId, source.hydrated), address.serverId)
+                    : tab?.title ?? readUnreadSessionName(),
                 agentId: session ? readSessionRowPresentationAgentId(session) : null,
                 machineId: session ? resolveSessionMachineId(session.metadata as never) : null,
                 serverId: address.serverId,

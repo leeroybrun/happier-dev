@@ -9,6 +9,7 @@ import {
   createSessionFixture,
 } from '@/dev/testkit/fixtures/sessionFixtures';
 import { t } from '@/text';
+import { readUnreadSessionName } from '@/utils/sessions/sessionUtils';
 import { SideChatSwitcher } from './SideChatSwitcher';
 
 const router = vi.hoisted(() => ({
@@ -134,7 +135,10 @@ it('lists recent Sessions and Bots inline from the Session pages, searches them 
         <button ref={anchorRef}>Switcher</button>
         <SideChatSwitcher
           anchorRef={anchorRef}
-          active={[{ serverId: home, sessionId: 'active-chat' }]}
+          active={[
+            { serverId: home, sessionId: 'active-chat' },
+            { serverId: home, sessionId: 'unread-chat' },
+          ]}
           recents={[]}
           serverId={home}
           open={open}
@@ -153,6 +157,7 @@ it('lists recent Sessions and Bots inline from the Session pages, searches them 
     );
     expect(node('active-active-chat')).not.toBeNull();
     expect(node('recent-active-chat')).toBeNull();
+    expect(node('active-unread-chat')?.textContent).toContain(readUnreadSessionName());
     expect(document.body.textContent).toContain(t('sideChat.recent'));
     // A Bot shows its face; an ordinary Session its Agent mark.
     expect(node('recent-reviewer-face')).not.toBeNull();

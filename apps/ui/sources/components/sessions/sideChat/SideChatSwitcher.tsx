@@ -30,7 +30,7 @@ import { useSessionDisplayNameProjections } from '@/sync/domains/state/storage';
 import { readSessionRowPresentationAgentId } from '@/sync/domains/session/presentation/readSessionPresentationAgentId';
 import { sessionAddressKey } from '@/sync/domains/session/sessionAddress';
 import { t } from '@/text';
-import { getSessionName } from '@/utils/sessions/sessionUtils';
+import { getSessionName, readUnreadSessionName } from '@/utils/sessions/sessionUtils';
 import type { SideChatTarget } from './SideChatProvider';
 import { presentSideChatOpenResult } from './openSideChatFromUi';
 import type { SideChatOpenResult } from './sideChatPresentation';
@@ -74,7 +74,7 @@ const SwitcherRow = React.memo(function SwitcherRow({ address, here, action, ren
     const status = !row ? '' : speaks ? row.statusText : slot === 'age' ? '' : row.activityLabel;
     return render({
         ...action,
-        title: session ? getSessionName(session, address.serverId, { snapshotOnly: true }) : t('session.untitled'),
+        title: session ? getSessionName(session, address.serverId, { snapshotOnly: true }) : readUnreadSessionName(),
         subtitle: row ? [row.place, status].filter(Boolean).join(' · ') : undefined,
         left: botFace ? <SessionBotFace facts={botFace} size={20} testID={`${action.testID}-face`}
             mood={row?.working ? 'working' : row?.statusTone === 'attention' ? 'needsYou' : undefined} /> : session ? <SessionAgentCatalogIdentityIcon
@@ -157,7 +157,7 @@ function SideChatSwitcherContent({ active, anchorRef, onClose, onNew, open, rece
     }, [onClose]);
     const titleAddresses = React.useMemo(() => [...forRecord, ...activeChats, ...recentChats], [forRecord, activeChats, recentChats]);
     const titles = useSessionDisplayNameProjections(titleAddresses, React.useCallback((session: Parameters<typeof getSessionName>[0] | null) =>
-        session ? getSessionName(session, session.serverId, { snapshotOnly: true }) : t('session.untitled'), []));
+        session ? getSessionName(session, session.serverId, { snapshotOnly: true }) : readUnreadSessionName(), []));
     const committedEntries = React.useRef<ReturnType<typeof projectSwitcherMenuEntries> | undefined>(undefined);
     const recordCategory = t('sideChat.forThisRecord');
     const activeCategory = t('sideChat.active');
