@@ -26,6 +26,24 @@ function warnIfBotMetadataUnavailable(count: number | undefined): void {
   }
 }
 
+function printSessionListContinuation(page: Readonly<{
+  hasNext?: boolean;
+  nextCursor?: string | null;
+  attentionHasNext?: unknown;
+  attentionNextCursor?: unknown;
+}>, plain: boolean): void {
+  const cursor = page.hasNext ? page.nextCursor : null;
+  const attentionCursor = page.attentionHasNext === true && typeof page.attentionNextCursor === 'string'
+    ? page.attentionNextCursor
+    : null;
+  if (!cursor && !attentionCursor) return;
+
+  const continuation = cursor ? `--cursor ${cursor}` : `--attention-cursor ${attentionCursor}`;
+  const line = `More sessions are available. Run happier session list ${continuation} and keep your other options.`;
+  if (plain) process.stderr.write(`${line}\n`);
+  else console.log(line);
+}
+
 function isCliSessionRowModel(value: unknown): value is CliSessionRowModel {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const row = value as Partial<CliSessionRowModel>;
@@ -63,6 +81,7 @@ export const SESSION_LIST_PRESENTATION: ActionCliPresentation = {
             ...(session.nowLine ? [session.nowLine] : []), ...(count ? [count] : []),
           ].join('  '));
         }
+        printSessionListContinuation(awareness, plain);
       }
       return true;
     }
@@ -108,11 +127,13 @@ export const SESSION_LIST_PRESENTATION: ActionCliPresentation = {
       if (rows.length === 0) {
         for (const session of sessions) console.log(session.id);
       }
+      printSessionListContinuation(result, true);
       return true;
     }
 
     const { renderSessionListTable } = await import('@/ui/renderSessionListTable');
     for (const line of renderSessionListTable({ rows })) console.log(line);
+    printSessionListContinuation(result, false);
     return true;
   },
 };

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FeaturesResponseSchema } from '@happier-dev/protocol';
 
-import { captureConsoleJsonOutput, captureConsoleLogAndMuteStdout } from '@/testkit/logger/captureOutput';
+import { captureConsoleJsonOutput, captureConsoleLogAndMuteStdout, captureStderr } from '@/testkit/logger/captureOutput';
 import { findCompiledActionCliCommand } from '@/cli/actions/compiledCommands';
+import { resolveAdmittedActionCliCommand } from '@/cli/commandRegistry';
 import {
   runCompiledActionCliCommand,
   type ActionCliExecutionDeps,
@@ -72,6 +73,35 @@ describe('happier session list (action executor)', () => {
     } finally {
       warn.mockRestore();
       output.restore();
+    }
+  });
+
+  it.each([
+    { plain: false, view: 'summary', cursorOption: '--cursor' },
+    { plain: true, view: 'summary', cursorOption: '--cursor' },
+    { plain: true, view: 'awareness', cursorOption: '--attention-cursor' },
+  ])('shows the next $view page in the right stream (plain=$plain)', async ({ plain, view, cursorOption }) => {
+    const command = await resolveAdmittedActionCliCommand(['session', 'list']);
+    if (!command || !SESSION_LIST_PRESENTATION.presentSuccess) throw new Error('Session list presentation unavailable');
+    const cursor = 'cursor_v1_session-1';
+    const result = view === 'awareness'
+      ? { view, projectionVersion: 1, sessions: [], nextCursor: null, hasNext: false,
+        attentionNextCursor: cursor, attentionHasNext: true }
+      : { sessions: [{ id: 'session-1', createdAt: 1, updatedAt: 1, active: true, activeAt: 1, encryption: null }],
+        nextCursor: cursor, hasNext: true };
+
+    const stdout = captureConsoleLogAndMuteStdout();
+    const stderr = captureStderr();
+    try {
+      await SESSION_LIST_PRESENTATION.presentSuccess(result, { command, json: false, input: { view }, callerInput: { plain } });
+      const hintStream = plain ? stderr.text() : stdout.logs.join('\n');
+      expect(hintStream).toContain(`happier session list ${cursorOption} ${cursor}`);
+      expect(hintStream.match(/happier session list/g) ?? []).toHaveLength(1);
+      if (plain) expect(stdout.logs).toEqual(view === 'summary' ? ['session-1'] : []);
+      else expect(stderr.text()).toBe('');
+    } finally {
+      stderr.restore();
+      stdout.restore();
     }
   });
 

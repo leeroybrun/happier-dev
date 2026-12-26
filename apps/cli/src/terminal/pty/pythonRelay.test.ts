@@ -102,6 +102,25 @@ describe('buildPythonPtyRelaySpawnCommand', () => {
         }
       }, 5_000);
 
+      it('gives the shell the requested TERM instead of the inherited TERM', async () => {
+        const provider = createPythonPtyRelayProvider({ pythonExecutable, env: { TERM: 'dumb' } });
+        if (!provider) throw new Error('Python PTY relay unavailable');
+        const pty = provider.spawn({
+          file: '/bin/sh',
+          args: ['-c', 'printf "%s" "$TERM"'],
+          options: { name: 'xterm-256color' },
+        });
+        let output = '';
+        pty.onData((chunk) => { output += chunk; });
+        try {
+          const exit = await new Promise((resolve) => pty.onExit(resolve));
+          expect(exit).toEqual({ exitCode: 0 });
+          expect(output).toBe('xterm-256color');
+        } finally {
+          pty.kill();
+        }
+      });
+
       it('creates a controlling terminal for the child process', async () => {
         const childScript = [
           'import os, sys',
