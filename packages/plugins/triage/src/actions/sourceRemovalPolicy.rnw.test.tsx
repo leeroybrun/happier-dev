@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { CONNECTED_SERVICES_ACCOUNTS_LIST_ACTION_ID_V1, emptySavedAccounts } from '../../../../triage-sources/src/settings/connectedAccounts.test-support.js';
 import { act } from 'react';
 import type { JsonValue, PluginInvocationContext } from '@happier-dev/plugin-sdk';
 import type { PluginAccountCollectionDefinition } from '@happier-dev/plugin-sdk/collections';
@@ -112,6 +113,7 @@ describe('source Remove through the shared Action admission and durable writer',
         authorPlugin: { id: SOURCE.pluginId, version: '0.0.0' }, surface,
         surfaceContext: createSurfaceContextFixture(), adapter: createPluginUiRnwSemanticSurfaceAdapter({ overlays: true }),
         handlers: { executeAction: async ({ action: ref, input }): Promise<JsonValue> => {
+          if (ref === CONNECTED_SERVICES_ACCOUNTS_LIST_ACTION_ID_V1) return emptySavedAccounts;
           if ((ref as { pluginId?: string }).pluginId === SOURCE.pluginId) return { kind: 'complete', candidates: [], failures: [] };
           return await read(input as Parameters<typeof read>[0], hostContext);
         } },

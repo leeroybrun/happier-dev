@@ -5,10 +5,12 @@ import { createPluginUiTestkit, createSurfaceContextFixture } from '@happier-dev
 import type { PluginUiTestkit } from '@happier-dev/plugin-sdk/testing';
 import { createPluginUiRnwSemanticSurfaceAdapter } from '@happier-dev/plugin-ui/testing';
 import { TRIAGE_SOURCES_ADMINISTER_ACTION_REF_V1, TRIAGE_SOURCES_READ_CONFIGURED_ACTION_REF_V1, TriageSourceAdministrationActionInputV1Schema } from '@happier-dev/triage-protocol/v1';
+import { CONNECTED_SERVICES_ACCOUNTS_LIST_ACTION_ID_V1, emptySavedAccounts } from '../../../../../triage-sources/src/settings/connectedAccounts.test-support.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   SENTRY_ACTION_IDS,
+  SENTRY_CONNECTED_ACCOUNT_ID,
   SENTRY_CONNECTED_ACCOUNT_PURPOSE,
   SENTRY_CONTRIBUTION_ID,
   SENTRY_PLUGIN_ID,
@@ -41,6 +43,7 @@ async function executeAction(
   discovery?: JsonValue,
 ): Promise<JsonValue> {
   recorded.push({ action, input });
+  if (action === CONNECTED_SERVICES_ACCOUNTS_LIST_ACTION_ID_V1) return emptySavedAccounts;
   const ref = action as Readonly<{ pluginId?: string; localId?: string }>;
   if (ref.localId === SENTRY_ACTION_IDS.listInstances) {
     return discovery ?? { kind: 'complete', candidates: [], failures: [] };
@@ -141,10 +144,12 @@ describe('the mounted Sentry PRs & Issues settings page', () => {
     expect(recorded.map((entry) => entry.action)).toEqual([
       { pluginId: SENTRY_PLUGIN_ID, localId: SENTRY_ACTION_IDS.listInstances },
       { ...TRIAGE_SOURCES_READ_CONFIGURED_ACTION_REF_V1 },
+      CONNECTED_SERVICES_ACCOUNTS_LIST_ACTION_ID_V1,
     ]);
     expect(recorded.map((entry) => entry.input)).toEqual([
       { v: 1 },
       { v: 1, source: { pluginId: SENTRY_PLUGIN_ID, localId: SENTRY_CONTRIBUTION_ID } },
+      { service: { pluginId: SENTRY_PLUGIN_ID, localId: SENTRY_CONNECTED_ACCOUNT_ID } },
     ]);
   });
 

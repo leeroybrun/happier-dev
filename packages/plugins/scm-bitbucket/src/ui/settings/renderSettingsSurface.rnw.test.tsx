@@ -5,10 +5,11 @@ import { createPluginUiTestkit, createSurfaceContextFixture } from '@happier-dev
 import type { PluginUiTestkit } from '@happier-dev/plugin-sdk/testing';
 import { createPluginUiRnwSemanticSurfaceAdapter } from '@happier-dev/plugin-ui/testing';
 import { TRIAGE_SOURCES_READ_CONFIGURED_ACTION_REF_V1 } from '@happier-dev/triage-protocol/v1';
+import { CONNECTED_SERVICES_ACCOUNTS_LIST_ACTION_ID_V1, emptySavedAccounts } from '../../../../../triage-sources/src/settings/connectedAccounts.test-support.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { BITBUCKET_PLUGIN_ID, BITBUCKET_TRIAGE_CONTRIBUTION_ID } from '../../bitbucketContracts.js';
-import { BITBUCKET_TRIAGE_ACTION_IDS } from '../../triage/source/descriptor.js';
+import { BITBUCKET_CONNECTED_ACCOUNT_SERVICE_ID, BITBUCKET_TRIAGE_ACTION_IDS } from '../../triage/source/descriptor.js';
 import { BITBUCKET_TRIAGE_DESCRIPTOR } from '../../triage/source/descriptor.js';
 
 import { renderSurface } from './renderSettingsSurface.js';
@@ -34,6 +35,7 @@ async function executeAction(
   { action, input }: Readonly<{ action: unknown; input: unknown }>,
 ): Promise<JsonValue> {
   recorded.push({ action, input });
+  if (action === CONNECTED_SERVICES_ACCOUNTS_LIST_ACTION_ID_V1) return emptySavedAccounts;
   const ref = action as Readonly<{ pluginId?: string; localId?: string }>;
   if (ref.localId === BITBUCKET_TRIAGE_ACTION_IDS.listInstances) {
     return { kind: 'complete', candidates: [], failures: [] };
@@ -71,12 +73,13 @@ describe('the mounted Bitbucket Cloud PRs & Issues settings page', () => {
     expect(recorded.map((entry) => entry.action)).toEqual([
       { pluginId: BITBUCKET_PLUGIN_ID, localId: BITBUCKET_TRIAGE_ACTION_IDS.listInstances },
       { ...TRIAGE_SOURCES_READ_CONFIGURED_ACTION_REF_V1 },
+      CONNECTED_SERVICES_ACCOUNTS_LIST_ACTION_ID_V1,
     ]);
-    // Both mount reads are reads: opening a settings page must never configure
-    // anything.
+    // Opening the settings page reads state without configuring anything.
     expect(recorded.map((entry) => entry.input)).toEqual([
       { v: 1 },
       { v: 1, source: { pluginId: BITBUCKET_PLUGIN_ID, localId: BITBUCKET_TRIAGE_CONTRIBUTION_ID } },
+      { service: { pluginId: BITBUCKET_PLUGIN_ID, localId: BITBUCKET_CONNECTED_ACCOUNT_SERVICE_ID } },
     ]);
   });
 

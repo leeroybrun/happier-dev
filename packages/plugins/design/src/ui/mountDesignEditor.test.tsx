@@ -1727,9 +1727,19 @@ describe('hosted Design editor mounted observation', () => {
         };
         const reaction = { kind: 'unicode', emoji: '👍' } as const;
         const equalityToken = 'A'.repeat(43);
-        const pickExpression = vi.fn(async () => reaction);
-        const mutateDiscussionReaction = vi.fn<NonNullable<import('@happier-dev/plugin-sdk/ui').PluginUiHostApi['mutateDiscussionReaction']>>(
-            async ({ change }) => ({ ok: true, reactions: change.operation === 'add' ? [{ reaction, equalityToken, actorId: 'designer' }] : [] }));
+        const pickerReaction = { kind: 'unicode', emoji: '🔥' } as const;
+        const pickExpression = vi.fn(async () => pickerReaction);
+        type MutateReaction = NonNullable<import('@happier-dev/plugin-sdk/ui').PluginUiHostApi['mutateDiscussionReaction']>;
+        let selfReactions: Extract<Awaited<ReturnType<MutateReaction>>, { ok: true }>['reactions'] = [];
+        const mutateDiscussionReaction = vi.fn<MutateReaction>(async ({ change }) => {
+            if (change.operation === 'add') {
+                const token = selfReactions.length === 0 ? equalityToken : 'C'.repeat(43);
+                selfReactions = [...selfReactions, { reaction: change.reaction, equalityToken: token, actorId: 'designer' }];
+            } else {
+                selfReactions = selfReactions.filter(entry => entry.equalityToken !== change.equalityToken);
+            }
+            return { ok: true, reactions: selfReactions };
+        });
         const packReaction = { kind: 'pack_asset', packId: 'emoji', assetId: 'celebrate', version: 'rev-1', label: 'celebrate' } as const;
         const resolvePackAsset = vi.fn(async () => ({ mediaType: 'image/png', dataUrl: 'data:image/png;base64,AA==' }));
         let pushChange: ((sequences: readonly number[]) => void) | undefined;
@@ -1782,9 +1792,9 @@ describe('hosted Design editor mounted observation', () => {
         await act(async () => add!.click());
         const quick = () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Quick reactions"] button')];
         expect(quick().map(button => button.getAttribute('aria-label'))).toEqual(['👍', '❤️', '😂', '🎉', '👀', '🚀', 'More reactions']);
-        await act(async () => quick()[1]!.click());
+        await act(async () => quick()[0]!.click());
         expect(mutateDiscussionReaction).toHaveBeenLastCalledWith({
-            discussionId, messageId: 'comment', change: { operation: 'add', reaction: { kind: 'unicode', emoji: '❤️' } },
+            discussionId, messageId: 'comment', change: { operation: 'add', reaction },
         }, expect.anything());
         expect(pickExpression).not.toHaveBeenCalled();
         expect(quick()).toEqual([]);
@@ -1792,16 +1802,17 @@ describe('hosted Design editor mounted observation', () => {
         await act(async () => quick().at(-1)!.click());
         expect(pickExpression).toHaveBeenCalledWith(expect.any(AbortSignal), 'react');
         expect(mutateDiscussionReaction).toHaveBeenLastCalledWith({
-            discussionId, messageId: 'comment', change: { operation: 'add', reaction },
+            discussionId, messageId: 'comment', change: { operation: 'add', reaction: pickerReaction },
         }, expect.anything());
-        const remove = host.querySelector<HTMLButtonElement>('[aria-label^="Remove reaction"]');
+        const remove = host.querySelector<HTMLButtonElement>('[aria-label="Remove reaction 👍, 1"]');
         expect(remove?.textContent).toBe('👍');
         expect(remove?.title).toBe('You');
         await act(async () => remove!.click());
         expect(mutateDiscussionReaction).toHaveBeenLastCalledWith({
             discussionId, messageId: 'comment', change: { operation: 'remove', equalityToken },
         }, expect.anything());
-        expect(host.querySelector('[aria-label^="Remove reaction"]')).toBeNull();
+        expect(host.querySelector('[aria-label="Remove reaction 👍, 1"]')).toBeNull();
+        expect(host.querySelector('[aria-label="Remove reaction 🔥, 1"]')).not.toBeNull();
         expect(executeAction.mock.calls.filter(([id]) => id === 'discussion.read')).toHaveLength(1);
         await act(async () => pushChange?.([1]));
         expect(executeAction).toHaveBeenCalledWith('discussion.read', { discussionId, afterSeq: 0, throughSeq: 1 }, expect.anything());

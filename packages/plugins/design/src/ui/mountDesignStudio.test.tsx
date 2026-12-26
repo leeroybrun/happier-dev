@@ -10,7 +10,7 @@ import { act } from 'react';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { computeSha256HexDigest, PluginError, type JsonValue, type PluginServices } from '@happier-dev/plugin-sdk';
 import { ArtifactActionInputSchemasV1, DESIGN_PREVIEW_ARTIFACT_KIND_V1, DESIGN_SYSTEM_ARTIFACT_KIND_V1 } from '@happier-dev/plugin-sdk/resources';
-import { DiscussionReplyInputV1Schema, ProjectPagesListOutputV1Schema, type ActionExecutionOptions, type ActionsService, type DiscussionOpenedMessageV1, type ProjectsListOutputV1 } from '@happier-dev/plugin-sdk/actions';
+import { DiscussionReplyInputV1Schema, PROJECT_SOURCE_READ_ACTION_ID_V1, ProjectPagesListOutputV1Schema, REGISTRY_SOURCE_CREATE_ACTION_ID_V1, type ActionExecutionOptions, type ActionsService, type DiscussionOpenedMessageV1, type ProjectsListOutputV1 } from '@happier-dev/plugin-sdk/actions';
 import { decodeBase64, encodeBase64, type DiscussionMessagePartV1 } from '@happier-dev/plugin-sdk/protocol';
 import type { StorageService } from '@happier-dev/plugin-sdk/storage';
 import { createPluginTestkit, SURFACE_CONTEXT_THEME_FIXTURE } from '@happier-dev/plugin-sdk/testing';
@@ -70,6 +70,7 @@ type StudioScenario = Readonly<{
   suggestExpressions?: PluginUiHostApi['suggestExpressions'];
   resolveExpression?: NonNullable<PluginUiHostApi['resolveExpression']>;
   selectActionInput?: PluginUiHostApi['selectActionInput'];
+  actionControl?: PluginUiHostApi['actionControl'];
   fileViewer?: { owner: 'session' | 'project'; checkout?: { workspaceId: string; machineId: string; path: string } };
 }>;
 
@@ -292,6 +293,7 @@ async function mountStudio(scenario: StudioScenario = {}) {
         openSurface,
         openResource,
         publishCurrentUiContext,
+        ...(scenario.actionControl ? { actionControl: scenario.actionControl } : {}),
         ...(scenario.selectActionInput ? { selectActionInput: scenario.selectActionInput } : {}),
         ...(scenario.presentActionFailure ? {
           presentActionFailure: scenario.presentActionFailure,
@@ -2413,15 +2415,23 @@ it('keeps Home website extraction from starting without a source Session', async
   expect(executeAction.mock.calls.some(([id]) => id === DESIGN_ACTION_IDS.extract)).toBe(false);
 });
 
-it('opens a Project registry flow with the tab’s Project facts and reads its Project Source only to save', async () => {
+it('opens the registry flow for the tab’s Project without reading its Project Source', async () => {
+  const actionControl = vi.fn<PluginUiHostApi['actionControl']>(async () => ({
+    dispose() {},
+    async update() {},
+  }));
   const { root, executeAction } = await mountStudio({
     subPath: 'project/registry-add',
     launchInput: LANDING,
+    actionControl,
   });
   expect(root.textContent).toContain('Landing');
-  expect(
-    executeAction.mock.calls.filter(([id]) => id === 'projects.sources.read'),
-  ).toEqual([]);
+  expect(actionControl).toHaveBeenCalledWith(
+    expect.objectContaining({ action: REGISTRY_SOURCE_CREATE_ACTION_ID_V1 }),
+    expect.anything(),
+    expect.anything(),
+  );
+  expect(executeAction.mock.calls.filter(([id]) => id === PROJECT_SOURCE_READ_ACTION_ID_V1)).toEqual([]);
 });
 
 it('opens a Project-linked Work through its Project Source and renames it from the Studio title', async () => {
