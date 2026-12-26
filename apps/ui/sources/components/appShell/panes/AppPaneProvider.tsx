@@ -31,6 +31,8 @@ import { AppPaneContext, AppPaneFindSeedContext, AppPaneFocusReturnContext, AppP
 import { selectedPaneDestinationTabKey } from './model/selectedPaneDestination';
 import { Modal } from '@/modal';
 import { presentDetailsStartSheet } from './details/PhoneDetailsStartSheet';
+import { readDocumentFocusReturnTarget } from '@/keyboard/focusReturn';
+import { focusNamedPaneRegion } from './paneRegionFocus';
 
 export { useAppPaneContext, useOptionalAppPaneContext, useOptionalAppPaneFindSeedContext, useOptionalPaneFocusReturnOwner, useOptionalPaneDriverReader } from './AppPaneContext';
 
@@ -276,7 +278,14 @@ export const AppPaneProvider = React.memo((props: Readonly<{ children: React.Rea
             if (isClose && previousDetails?.isOpen && activeKey
                 && (!nextDetails?.isOpen || !nextDetails.tabsByKey[activeKey])) {
                 const restore = overlayFocusReturnOwner.takeDetailsTabReturn(action.scopeId, activeKey, 'pane');
-                if (restore) pendingFileFocusReturns.current.push(restore);
+                if (!nextDetails?.isOpen && typeof document !== 'undefined') {
+                    pendingFileFocusReturns.current.push(() => {
+                        restore?.();
+                        queueMicrotask(() => {
+                            if (!readDocumentFocusReturnTarget(document)) focusNamedPaneRegion('main');
+                        });
+                    });
+                } else if (restore) pendingFileFocusReturns.current.push(restore);
             }
             for (const key of Object.keys(previousDetails?.tabsByKey ?? {})) {
                 if (!nextDetails?.tabsByKey[key]) overlayFocusReturnOwner.forgetDetailsTabOrigin(action.scopeId, key);

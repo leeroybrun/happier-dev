@@ -4,9 +4,14 @@
 import * as React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useWebOverlayFocusContainment } from '@/keyboard/webOverlayFocusContainment';
+
+vi.mock('react-native', async () => {
+    const actual = await vi.importActual<Record<string, unknown>>('react-native-web');
+    return (await import('@/dev/testkit/mocks/reactNative')).createReactNativeWebMock(actual);
+});
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,6 +22,9 @@ beforeEach(() => storage.setState(initialStorageState, true));
 import { AppPaneProvider, useAppPaneContext } from './AppPaneProvider';
 import { useAppPaneScope, type AppPaneScopeApi } from './hooks/useAppPaneScope';
 import { applyOpenDetailsOverlay, createEmptyPaneDetailsState } from './details/workspace/detailsWorkspaceReducer';
+import { createWorkspaceFileDetailsTab } from './details/fileDetailsTab';
+import { DestinationContentRegion } from './DestinationContentRegion';
+import { isNamedPaneRegionVisible } from './paneRegionFocus';
 import type { PaneScopeState } from './model/appPaneReducer';
 
 type MountedHarness = Readonly<{
@@ -40,6 +48,29 @@ afterEach(async () => {
 });
 
 describe('AppPane overlay focus capture', () => {
+    it('returns to main content when Close details removes the focused control after Go to file', async () => {
+        function DockedDetails() {
+            const pane = useAppPaneScope('session:docked-file-focus');
+            return <>
+                <DestinationContentRegion><button data-testid="main-file-composer">Composer</button></DestinationContentRegion>
+                {pane.scopeState?.details.isOpen
+                    ? <button key="close" data-testid="close-file-details" onClick={pane.closeDetails}>Close details</button>
+                    : <button key="open" data-testid="go-to-file" onClick={() => pane.openDetailsTab(createWorkspaceFileDetailsTab('notes.md'))}>Go to file</button>}
+            </>;
+        }
+        await mountHarness(<DockedDetails />);
+        expect(isNamedPaneRegionVisible('main')).toBe(true);
+        const composer = requireElement('main-file-composer');
+        composer.focus();
+        const file = requireElement('go-to-file');
+        file.focus();
+        await act(async () => file.click());
+        const close = requireElement('close-file-details');
+        close.focus();
+        await act(async () => close.click());
+        expect(close.isConnected).toBe(false);
+        expect(document.activeElement).toBe(composer);
+    });
     it('captures before the Details open command can make its underlay inert', async () => {
         await mountHarness(<DetailsOverlayCommandHarness />);
         const trigger = requireElement<HTMLButtonElement>('details-command-trigger');
