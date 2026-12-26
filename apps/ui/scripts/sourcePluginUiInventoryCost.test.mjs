@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createTempFixture } from '../../stack/scripts/testkit/core/temp_fixture.mjs';
-import { metroFileChangeEvent } from './metroFileChanges.testkit.mjs';
+import { assertWaitingForMetroFiles, metroFileChangeEvent } from './metroFileChanges.testkit.mjs';
 
 test('source inventory discovers every watched input with one compiler graph in flight', async t => {
   const { mock } = await import('node:test');
@@ -156,19 +156,16 @@ test('artifact requests reuse publication admission and admit changed files befo
   }
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-  const settleAdmission = () => Promise.race([
-    owner.ready().then(() => 'served', error => error.code),
-    new Promise(resolve => {
-      const timer = setTimeout(() => resolve('stalled'), 1000);
-      t.after(() => clearTimeout(timer));
-    }),
-  ]);
+  const publishToMetro = async path => {
+    const { ready } = await assertWaitingForMetroFiles(watcher, () => owner.ready());
+    indexed.add(path);
+    watcher.emit('change', metroFileChangeEvent(fixture.root, { added: [path] }));
+    await ready;
+  };
   // A cold start can miss plugin artifacts even with no source-assets record.
   await rm(recordPath);
   indexed.delete(pluginAssets[0]);
-  assert.equal(await settleAdmission(), 'plugin_ui_inventory_unindexable',
-    'an existing plugin artifact absent from Metro must settle without watcher events');
-  indexed.add(pluginAssets[0]);
+  await publishToMetro(pluginAssets[0]);
   await publishRecord();
   counts.assetStat = counts.assetRealpath = counts.publicationStat = fileMapChecks = 0;
   await Promise.all(Array.from({ length: 6 }, () => owner.ready()));
@@ -185,20 +182,16 @@ test('artifact requests reuse publication admission and admit changed files befo
   assert.equal(counts.publicationStat - beforeWarm.publicationStat, 12, 'external publication detection costs two metadata reads per request');
 
   // A one-shot child can atomically publish without this process's callback.
-  // Missing Metro entries must fail visibly even when no watcher event arrives.
+  // A published file that exists on disk still needs Metro's file-map event.
   const added = fixture.path('consumer/new-source.bundle');
   assets.add(added);
   sourceAssets.push(added);
   await writeFile(added, 'new asset');
   await publishRecord();
   const incumbentInventory = await (await import('node:fs/promises')).readFile(inventoryPath, 'utf8');
-  const result = await settleAdmission();
-  assert.equal(result, 'plugin_ui_inventory_unindexable',
-    'an existing asset absent from Metro must settle without watcher events');
+  await publishToMetro(added);
   assert.equal(await (await import('node:fs/promises')).readFile(inventoryPath, 'utf8'), incumbentInventory,
-    'failed admission preserves the last-good inventory');
-  indexed.add(added);
-  await owner.ready(); // A later request retries failed admission after Metro catches up.
+    'admission leaves the existing inventory untouched');
 
   const missing = fixture.path('consumer/missing-source.bundle');
   assets.add(missing);

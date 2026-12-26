@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { createTempFixture } from '../../stack/scripts/testkit/core/temp_fixture.mjs';
 import { watchUiSourcePluginInventory } from './ensureWorkspacePackagesBuilt.mjs';
-import { metroFileChangeEvent } from './metroFileChanges.testkit.mjs';
+import { assertWaitingForMetroFiles, metroFileChangeEvent } from './metroFileChanges.testkit.mjs';
 
 async function inventoryFixture(t) {
   const fixture = await createTempFixture(t, { prefix: 'happier-ui-inventory-lifecycle-' });
@@ -128,17 +128,17 @@ test('retiring an unrelated watch folder does not block valid inventory assets',
 });
 
 test('a restarted Metro owner re-admits retained inventory against its new file map', async t => {
-  const { assetPath, open } = await inventoryFixture(t);
+  const { assetPath, fixture, open } = await inventoryFixture(t);
   const first = open(async () => ({ doesFileExist: () => true }));
   await first.ready();
   await first.close();
 
   const indexed = new Set();
   const restarted = open(async () => ({ doesFileExist: path => indexed.has(path) }));
-  await assert.rejects(restarted.ready(), { code: 'plugin_ui_inventory_unindexable' },
-    'a previous process admission cannot stand in for the restarted Metro crawl');
+  const { ready } = await assertWaitingForMetroFiles(restarted.watcher, () => restarted.ready());
   indexed.add(assetPath);
-  await restarted.ready();
+  restarted.watcher.emit('change', metroFileChangeEvent(fixture.root, { added: [assetPath] }));
+  await ready;
 });
 
 test('closing Metro cancels in-flight inventory admission before late graph readiness can serve it', async t => {
