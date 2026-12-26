@@ -68,6 +68,13 @@ describe('buildWorkspaceScmBranchPopoverItems (Git lab BR)', () => {
             subtitle: 'sessionGitBranches.keepAsideNothing',
         });
     });
+    it.each([true, false])('offers to remove a worktree only while its computer can be reached: %s', async (hasMachineTarget) => {
+        const { buildWorkspaceScmBranchPopoverItems } = await import('./buildWorkspaceScmBranchPopoverItems');
+        const { worktreeItems } = buildWorkspaceScmBranchPopoverItems({ ...base, canCreateWorktrees: true, canLaunchWorktreeSession: true,
+            hasMachineTarget, worktreeRows: [{ path: '/repo/.dev/worktree/dev', branch: 'dev' }] });
+        expect(worktreeItems.find(({ id }) => id === 'worktree:remove:/repo/.dev/worktree/dev')?.disabled).toBe(!hasMachineTarget);
+    });
+
     // The menu draws a checked row's check beside its designation; a row that drew its own showed two.
     it('leaves the check of the current branch and worktree to the menu, keeping the ahead mark', async () => {
         const React = await import('react');

@@ -7,7 +7,8 @@ import { repoScmBranchService } from '@/scm/repository/repoScmBranchService';
 import { resolveSessionPathWithinWorktree } from '@/scm/repository/resolveSessionPathWithinWorktree';
 import { useRepoScmBranchList } from '@/scm/repository/useRepoScmBranchList';
 import { repoScmWorktreeService } from '@/scm/repository/repoScmWorktreeService';
-import { runSessionScmMutation, type ScmMutationCall } from '@/scm/operations/runSessionScmMutation';
+import { SCM_OPERATION_ERROR_CODES } from '@happier-dev/protocol/scm/operationError';
+import { runSessionScmMutation, type RunSessionScmMutationResult, type ScmMutationCall, type ScmMutationResponse } from '@/scm/operations/runSessionScmMutation';
 import { selectScmChangedFileCount } from '@/scm/scmStatusFiles';
 import { mergeWorktreesEnrichmentIntoSnapshot, scmRepositoryService } from '@/scm/scmRepositoryService';
 import { scmStatusSync } from '@/scm/scmStatusSync';
@@ -222,12 +223,20 @@ export function GitBranchButton(props: GitBranchButtonProps): React.ReactElement
         await scmStatusSync.invalidateFromMutationAndAwait(props.sessionId, props.serverId);
     }, [props.sessionId, props.serverId]);
 
+    /** A write that never started has no entry in the operation log, so the pane's outcome line can't show it. */
+    const sayWhyNotStarted = React.useCallback((result: RunSessionScmMutationResult<ScmMutationResponse>) => {
+        if (result.started) return;
+        if (!tryShowDaemonUnavailableAlertForScmOperationFailure({ errorCode: machineTarget ? null : SCM_OPERATION_ERROR_CODES.BACKEND_UNAVAILABLE })) {
+            Modal.alert(t('common.error'), result.message);
+        }
+    }, [machineTarget]);
+
     const createBranch = React.useCallback(async (name: string) => {
         if (!canCreate) return;
         const trimmed = name.trim();
         if (!trimmed) return;
         closeMenu();
-        await runSessionScmMutation({
+        const result = await runSessionScmMutation({
             state: storage.getState(),
             sessionId: props.sessionId,
             ...(props.serverId === undefined ? {} : { serverId: props.serverId }),
@@ -238,7 +247,8 @@ export function GitBranchButton(props: GitBranchButtonProps): React.ReactElement
             successDetail: () => trimmed,
             refreshAfterMutation: afterBranchWrite,
         });
-    }, [afterBranchWrite, canCreate, closeMenu, props.sessionId, props.serverId, repoPath]);
+        sayWhyNotStarted(result);
+    }, [afterBranchWrite, canCreate, closeMenu, sayWhyNotStarted, props.sessionId, props.serverId, repoPath]);
 
     const switchBranch = React.useCallback(async (targetBranch: string) => {
         if (!canCheckout) return;
@@ -267,7 +277,7 @@ export function GitBranchButton(props: GitBranchButtonProps): React.ReactElement
             ...(overwriteCurrentBranchStash ? { overwriteCurrentBranchStash: true } : null),
         }, props.serverId, call);
 
-        await runSessionScmMutation({
+        const result = await runSessionScmMutation({
             state: storage.getState(),
             sessionId: props.sessionId,
             ...(props.serverId === undefined ? {} : { serverId: props.serverId }),
@@ -293,15 +303,16 @@ export function GitBranchButton(props: GitBranchButtonProps): React.ReactElement
             successDetail: () => target,
             refreshAfterMutation: afterBranchWrite,
         });
+        sayWhyNotStarted(result);
     }, [
         afterBranchWrite, askBeforeOverwrite, branchSwitchSetting, canCheckout, closeMenu, currentBranch,
-        props.sessionId, props.serverId, repoPath, snapshot,
+        props.sessionId, props.serverId, repoPath, sayWhyNotStarted, snapshot,
     ]);
 
     const keepChangesAside = React.useCallback(async () => {
         if (!canCreateStash || disabled || changedCount === 0) return;
         closeMenu();
-        await runSessionScmMutation({
+        const result = await runSessionScmMutation({
             state: storage.getState(),
             sessionId: props.sessionId,
             ...(props.serverId === undefined ? {} : { serverId: props.serverId }),
@@ -312,7 +323,8 @@ export function GitBranchButton(props: GitBranchButtonProps): React.ReactElement
             successDetail: (response) => 'stashRef' in response ? response.stashRef ?? undefined : undefined,
             refreshAfterMutation: () => scmStatusSync.invalidateFromMutationAndAwait(props.sessionId, props.serverId),
         });
-    }, [canCreateStash, changedCount, closeMenu, disabled, props.sessionId, props.serverId, repoPath]);
+        sayWhyNotStarted(result);
+    }, [canCreateStash, changedCount, closeMenu, disabled, props.sessionId, props.serverId, repoPath, sayWhyNotStarted]);
 
     const createWorktreeFromCurrentBranch = React.useCallback(async () => {
         if (!canCreateWorktrees || !machineTarget || !currentBranch) return;

@@ -106,6 +106,7 @@ export function buildWorkspaceScmBranchPopoverItems(input: Readonly<{
                     title: t('files.branchMenu.worktrees.removeTitle'),
                     subtitle: t('files.branchMenu.worktrees.removeSubtitle', { target: worktree.branch ?? worktree.path }),
                     category: t('sessionGitBranches.category.worktrees'),
+                    disabled: !input.hasMachineTarget,
                 });
             }
         }

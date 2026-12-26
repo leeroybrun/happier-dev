@@ -162,6 +162,22 @@ describe('GitBranchButton', () => {
         expect(Modal.alert).not.toHaveBeenCalled();
     });
 
+    it('says that the computer is unavailable when the Session has no place to switch a branch in', async () => {
+        const screen = await renderBranch();
+        await menu(screen);
+        await act(async () => storage.getState().applySessions([createSessionFixture({
+            id: 's1', serverId: runtime.serverId, active: false, metadata: { path: '', host: 'test-machine' },
+        })]));
+        const { Modal } = await import('@/modal');
+        vi.mocked(Modal.alert).mockClear();
+        await select(screen, 'branch:feature/test');
+        expect(rpc.mock.calls.some(([method]) => method === RPC_METHODS.SCM_BRANCH_CHECKOUT)).toBe(false);
+        expect(Modal.alert).toHaveBeenCalledTimes(1);
+        const [title, , buttons] = vi.mocked(Modal.alert).mock.calls[0]!;
+        expect(title).toBe('errors.daemonUnavailableTitle');
+        expect(buttons?.some(({ text }) => text === 'common.retry')).toBe(false);
+    });
+
     it('keeps changes aside through the operation owner only when capabilities allow it', async () => {
         snapshot = { ...snapshot, entries: [{
             path: 'a.ts', previousPath: null, kind: 'modified', includeStatus: ' ', pendingStatus: 'M',
