@@ -438,6 +438,7 @@
   "plugins.seo.ui.readingSitePlacement": "Speicherort der Website wird gelesen",
   "plugins.seo.ui.moveTo": "Nach {destinationName} verschieben",
   "plugins.seo.ui.historyOn": "Verlauf auf {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "Verlauf auf Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "Verlauf auf {machine} · offline",
   "plugins.seo.ui.searchConsoleThrough": "Search Console bis {date}",
   "plugins.seo.ui.crawlNow": "Jetzt crawlen",

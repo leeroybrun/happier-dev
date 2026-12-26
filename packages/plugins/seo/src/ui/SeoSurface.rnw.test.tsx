@@ -2817,12 +2817,18 @@ describe('the Growth v2 tabs on the mounted site page', () => {
   it('moves through the SEO placement Action and transfers history without opening a guided Session', async () => {
     const sessions: unknown[] = [];
     const boundary = handlers(false, sessions);
+    let placement: { kind: 'machine'; machineId: string } | { kind: 'cloud' } = {
+      kind: 'machine', machineId: SITES[0]!.homeMachineId,
+    };
     const executeAction = vi.fn(async (call: { action: unknown; input?: unknown }) => {
       const { localId } = call.action as { localId?: string };
       if (localId === SEO_ACTION_IDS.sitePlacement) return json({ placement: {
-        revision: 1, placement: { kind: 'machine', machineId: SITES[0]!.homeMachineId },
+        revision: placement.kind === 'machine' ? 1 : 3, placement,
       } });
-      if (localId === SEO_ACTION_IDS.siteMove) return json({ ok: true, revision: 3, placement: { kind: 'cloud' } });
+      if (localId === SEO_ACTION_IDS.siteMove) {
+        placement = { kind: 'cloud' };
+        return json({ revision: 3, placement });
+      }
       return boundary.executeAction(call);
     });
     mounted = await mountSeoSurface(renderSeoSurface, { ...boundary, executeAction }, { siteId: SITES[0]!.id });
@@ -2836,6 +2842,10 @@ describe('the Growth v2 tabs on the mounted site page', () => {
     })));
     expect(sessions).toHaveLength(0);
     await settle(mounted, 'Now on Happier Cloud');
+    await vi.waitFor(() => expect(mounted!.text()).toContain('History on Happier Cloud'));
+    await mounted.dispose();
+    mounted = await mountSeoSurface(renderSeoSurface, { ...boundary, executeAction }, { siteId: SITES[0]!.id });
+    await vi.waitFor(() => expect(mounted!.text()).toContain('History on Happier Cloud'));
   });
 
   it('reads Speed without running a lab audit, and inspects a URL read-only only when it is opened', async () => {

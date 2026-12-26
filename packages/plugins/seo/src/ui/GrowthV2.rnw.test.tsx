@@ -5,7 +5,7 @@ import { resolveAlwaysOnOffer } from '@happier-dev/plugin-ui';
 import { PluginError } from '@happier-dev/plugin-sdk';
 import { SeoLabStartBody, SeoSpeedTab, type SeoSpeedTabProps } from './Speed.js';
 import { SeoSearchSources, SeoUrlInspection } from './Crawl.js';
-import { SeoSiteMoveSurface } from './SiteMove.js';
+import { SeoSiteMoveSurface, useSeoSitePlacement } from './SiteMove.js';
 import type { Site } from '../sites.js';
 import { SEO_ACTION_IDS } from '../seoActionIds.js';
 import { SeoKeywordLibrary } from './Keywords.js';
@@ -18,6 +18,11 @@ import { measured, unknown } from './sources.js';
 import type { SeoKeywordList } from './keywordModel.js';
 import { CWV, DAY, LAB_RUN, NOW, RUM } from './growthV2Fixtures.testSupport.js';
 import { mountSeo, type MountedSeo } from './mount.test-support.js';
+
+function SiteMove(props: Omit<React.ComponentProps<typeof SeoSiteMoveSurface>, 'placement'>) {
+  const placement = useSeoSitePlacement(props.site.id);
+  return <SeoSiteMoveSurface {...props} placement={placement} />;
+}
 
 let mounted: MountedSeo | undefined;
 afterEach(async () => {
@@ -539,7 +544,7 @@ describe('Learning and Always-On', () => {
     const calls: string[] = [];
     const site = { id: 'site-1', displayName: 'fathom.dev', homeMachineId: 'machine-1' } as Site;
     mounted = await mountSeo(() => (
-      <SeoSiteMoveSurface
+      <SiteMove
         site={site}
         machineName="dev-box-2"
         onClose={() => undefined}
@@ -548,7 +553,7 @@ describe('Learning and Always-On', () => {
       calls.push(action.localId);
       return action.localId === 'sites/placement'
         ? { placement: { revision: 1, placement: { kind: 'machine', machineId: 'machine-1' } } }
-        : { placement: { kind: 'cloud' } };
+        : { revision: 3, placement: { kind: 'cloud' } };
     } });
     await act(async () => {});
     const pane = mounted.byTestId('seo-site-move')!.textContent ?? '';
@@ -562,13 +567,13 @@ describe('Learning and Always-On', () => {
     const site = { id: 'site-1', displayName: 'fathom.dev', homeMachineId: 'machine-1' } as Site;
     const cloud = { kind: 'cloud' };
     const inputs: unknown[] = [];
-    mounted = await mountSeo(() => <SeoSiteMoveSurface site={site} machineName="dev-box-2"
+    mounted = await mountSeo(() => <SiteMove site={site} machineName="dev-box-2"
       onClose={() => undefined} />, { executeAction: ({ action, input }) => {
       if (action.localId === SEO_ACTION_IDS.sitePlacement) return { placement: { revision: 3, placement: cloud },
         rebindPending: true };
       inputs.push(input);
       if (failsOnce && inputs.length === 1) throw new PluginError({ code: 'seo_history_machine_unavailable' });
-      return { placement: cloud };
+      return { revision: 3, placement: cloud };
     } });
     await act(async () => {});
     expect(mounted.text()).not.toContain('Move to dev-box-2');
@@ -584,7 +589,7 @@ describe('Learning and Always-On', () => {
 
   it('keeps the site in place when the person declines first-use Cloud Terms', async () => {
     const site = { id: 'site-1', displayName: 'fathom.dev', homeMachineId: 'machine-1' } as Site;
-    mounted = await mountSeo(() => <SeoSiteMoveSurface site={site} machineName="dev-box-2"
+    mounted = await mountSeo(() => <SiteMove site={site} machineName="dev-box-2"
       onClose={() => undefined} />, { executeAction: ({ action }) => {
       if (action.localId === 'sites/placement') return { placement: { revision: 1,
         placement: { kind: 'machine', machineId: 'machine-1' } } };
@@ -598,7 +603,7 @@ describe('Learning and Always-On', () => {
 
   it('explains how to unblock a Cloud-to-Machine move with pending Social posts', async () => {
     const site = { id: 'site-1', displayName: 'fathom.dev', homeMachineId: 'machine-1' } as Site;
-    mounted = await mountSeo(() => <SeoSiteMoveSurface site={site} machineName="dev-box-2"
+    mounted = await mountSeo(() => <SiteMove site={site} machineName="dev-box-2"
       onClose={() => undefined} />, { executeAction: ({ action }) => {
       if (action.localId === 'sites/placement') return { placement: { revision: 3,
         placement: { kind: 'cloud' } } };

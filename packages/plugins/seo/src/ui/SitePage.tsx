@@ -46,13 +46,17 @@ function headerFacts(header: SeoSiteHeader, text: PluginTranslate): PageHeaderMe
     ...(header.environment
       ? [{ key: 'environment', text: header.environment }]
       : []),
-    header.machineOnline
-      ? { key: 'machine', text: text('plugins.seo.ui.historyOn', 'History on {machine}', { machine: header.machine }) }
-      : {
-          key: 'machine',
-          text: text('plugins.seo.ui.historyOnOffline', 'History on {machine} · offline', { machine: header.machine }),
-          icon: 'unavailable' as const,
-        },
+    ...(header.historyPlacement === 'cloud'
+      ? [{ key: 'history', text: text('plugins.seo.ui.historyOnHappierCloud', 'History on Happier Cloud') }]
+      : header.historyPlacement === 'machine'
+        ? [header.machineOnline
+            ? { key: 'history', text: text('plugins.seo.ui.historyOn', 'History on {machine}', { machine: header.machine }) }
+            : {
+                key: 'history',
+                text: text('plugins.seo.ui.historyOnOffline', 'History on {machine} · offline', { machine: header.machine }),
+                icon: 'unavailable' as const,
+              }]
+        : []),
     ...(header.searchThrough
       ? [
           {

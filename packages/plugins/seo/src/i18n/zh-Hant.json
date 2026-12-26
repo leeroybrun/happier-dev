@@ -438,6 +438,7 @@
   "plugins.seo.ui.readingSitePlacement": "正在讀取網站位置",
   "plugins.seo.ui.moveTo": "移動至 {destinationName}",
   "plugins.seo.ui.historyOn": "歷程位於 {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "歷程位於 Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "歷程位於 {machine} · 離線",
   "plugins.seo.ui.searchConsoleThrough": "Search Console 截至 {date}",
   "plugins.seo.ui.crawlNow": "立即爬取",

@@ -438,6 +438,7 @@
   "plugins.seo.ui.readingSitePlacement": "Lendo o local do site",
   "plugins.seo.ui.moveTo": "Mover para {destinationName}",
   "plugins.seo.ui.historyOn": "Histórico em {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "Histórico no Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "Histórico em {machine} · offline",
   "plugins.seo.ui.searchConsoleThrough": "Search Console até {date}",
   "plugins.seo.ui.crawlNow": "Rastrear agora",

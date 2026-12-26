@@ -438,6 +438,7 @@
   "plugins.seo.ui.readingSitePlacement": "Чтение расположения сайта",
   "plugins.seo.ui.moveTo": "Переместить на {destinationName}",
   "plugins.seo.ui.historyOn": "История на {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "История в Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "История на {machine} · не в сети",
   "plugins.seo.ui.searchConsoleThrough": "Search Console по {date}",
   "plugins.seo.ui.crawlNow": "Запустить обход",

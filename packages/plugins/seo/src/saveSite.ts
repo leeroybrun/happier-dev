@@ -10,6 +10,7 @@ import { hasSiteTriggerWork, httpUrl, matchesSiteTriggerPlacement, mutateHistory
     removeTrigger, saveSiteInput, siteCollection, SITE_PAGE_LIMIT, triggerKinds, wantsTrigger,
     type Site, type SiteTriggers, type TriggerKind } from './sites.js';
 import { crawlAfterDeploy, dailySearchSync } from './workflow.js';
+import type { historyLocalInput } from './siteHistoryActions.js';
 
 type AddTrigger = Exclude<PluginActionInputById['workflow.trigger.add'], { observationOnly: unknown }>;
 
@@ -98,6 +99,14 @@ export function saveSite(input: ReturnType<typeof saveSiteInput.parse>, context:
         : mutateHistory(input.id, context, () => saveSiteRecord(input, context));
 }
 
+/** A Move can rebind saved schedules, using the settings already stored for the site. */
+export function rebindSiteTriggers(input: ReturnType<typeof historyLocalInput.parse>, context: PluginInvocationContext) {
+    return mutateHistory(input.siteId, context, async () => {
+        const previous = await readSite(input.siteId, context, input.expectedMachineId);
+        return reconcileSiteTriggers(previous.value, previous, context, Date.now());
+    });
+}
+
 async function saveSiteRecord(input: ReturnType<typeof saveSiteInput.parse>, context: PluginInvocationContext) {
     if (input.expectedMachineId && (context.chosenMachine?.machineId !== input.expectedMachineId
         || input.homeMachineId !== input.expectedMachineId)) {
@@ -142,12 +151,18 @@ async function saveSiteRecord(input: ReturnType<typeof saveSiteInput.parse>, con
         ...(conversionGoalEvent === undefined ? {} : { conversionGoalEvent }),
         createdAt: old?.createdAt ?? now, updatedAt: old?.updatedAt ?? now,
     };
-    const project = triggerProject(site);
-    if ((site.crawlAfterDeploy || site.syncGscDaily) && project.machineId !== site.homeMachineId) {
+    if ((site.crawlAfterDeploy || site.syncGscDaily) && triggerProject(site).machineId !== site.homeMachineId) {
         throw new PluginError({ code: 'seo_trigger_workspace_required' });
     }
     if (site.crawlAfterDeploy && !site.environmentId) throw new PluginError({ code: 'seo_trigger_environment_required' });
     if (site.syncGscDaily && (!site.gscConnectedAccountId || !site.gscProperty)) throw new PluginError({ code: 'seo_trigger_gsc_required' });
+    return reconcileSiteTriggers(site, previous, context, now);
+}
+
+async function reconcileSiteTriggers(site: Site, previous: Awaited<ReturnType<typeof readSite>> | null,
+    context: PluginInvocationContext, now: number) {
+    const old = previous?.value;
+    const project = triggerProject(site);
     const refs: SiteTriggers = { ...old?.workflowTriggers };
     const placement = hasSiteTriggerWork(site, refs)
         ? (await readHistoryPlacement(site.id, context)).placement : null;
@@ -189,7 +204,7 @@ async function saveSiteRecord(input: ReturnType<typeof saveSiteInput.parse>, con
                 delete refs[kind];
             }));
         }
-        // Preserve refs that still exist so an Edit can reconcile them.
+        // Preserve refs that still exist so a retry can reconcile them.
         if (!isDeepStrictEqual(refs, old?.workflowTriggers ?? {})) {
             try { await save(pending ?? site); } catch { /* The original child failure is the Action outcome. */ }
         }

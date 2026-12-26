@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Button, DetailsPane, DetailsPaneFooter, Action, LoadingState, Stack, Text,
   usePluginHostApi, usePluginTranslation } from '@happier-dev/plugin-ui';
-import type { GrowthPlacementDestination, GrowthPlacementRecord } from '@happier-dev/plugin-sdk/protocol';
+import { growthPlacementHasCloudHistory, type GrowthPlacementDestination, type GrowthPlacementRecord } from '@happier-dev/plugin-sdk/protocol';
 import type { Site } from '../sites.js';
 import type { readSitePlacement } from '../siteMove.js';
 import { SEO_ACTION_IDS, SEO_PLUGIN_ID } from '../seoActionIds.js';
@@ -9,28 +9,33 @@ import { errorCode, seoFailure, useSeoRead, type SeoFailure } from './useSeoRead
 
 const action = (localId: string) => ({ pluginId: SEO_PLUGIN_ID, localId });
 
-function currentDestination(record: GrowthPlacementRecord | null, homeMachineId: string): GrowthPlacementDestination {
-  if (!record) return { kind: 'machine', machineId: homeMachineId };
-  return record.placement.kind === 'moving' ? record.placement.from : record.placement;
+export function useSeoSitePlacement(siteId: string | undefined) {
+  const host = usePluginHostApi();
+  const [read, retry, receive] = useSeoRead(
+    siteId ? signal => host.executeAction(action(SEO_ACTION_IDS.sitePlacement), { siteId }, { signal }) as
+      ReturnType<typeof readSitePlacement> : null, [host, siteId], true,
+  );
+  return { read, retry, receive };
 }
 
-export function SeoSiteMoveSurface(props: Readonly<{ site: Site; machineName: string; onClose: () => void }>) {
+export function SeoSiteMoveSurface(props: Readonly<{
+  site: Site;
+  machineName: string;
+  placement: ReturnType<typeof useSeoSitePlacement>;
+  onClose: () => void;
+}>) {
   const text = usePluginTranslation();
   const host = usePluginHostApi();
-  const { site } = props;
-  const [placementRead, retry] = useSeoRead(
-    signal => host.executeAction(action(SEO_ACTION_IDS.sitePlacement), { siteId: site.id }, { signal }) as
-      ReturnType<typeof readSitePlacement>, [host, site.id],
-  );
-  const [moved, setMoved] = React.useState<GrowthPlacementDestination | null>(null);
+  const { site, placement: { read: placementRead, retry, receive } } = props;
+  const [moved, setMoved] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [failure, setFailure] = React.useState<SeoFailure | null>(null);
   const placement = placementRead.kind === 'ready' ? placementRead.value.placement : null;
-  const current = moved ?? currentDestination(placement, site.homeMachineId);
+  const cloud = growthPlacementHasCloudHistory(placement);
   const rebindPending = placementRead.kind === 'ready' && placementRead.value.rebindPending;
-  const destination: GrowthPlacementDestination = current.kind === 'cloud'
+  const destination: GrowthPlacementDestination = cloud
     ? { kind: 'machine', machineId: site.homeMachineId } : { kind: 'cloud' };
-  const currentName = current.kind === 'cloud' ? 'Happier Cloud' : props.machineName;
+  const currentName = cloud ? 'Happier Cloud' : props.machineName;
   const destinationName = destination.kind === 'cloud' ? 'Happier Cloud' : props.machineName;
 
   const move = React.useCallback(async (target: GrowthPlacementDestination | null) => {
@@ -38,14 +43,19 @@ export function SeoSiteMoveSurface(props: Readonly<{ site: Site; machineName: st
     setFailure(null);
     try {
       const result = await host.executeAction(action(SEO_ACTION_IDS.siteMove),
-        { siteId: site.id, destination: target }) as { placement: GrowthPlacementDestination };
-      setMoved(result.placement);
+        { siteId: site.id, destination: target }) as GrowthPlacementRecord;
+      receive({ placement: result, rebindPending: false });
+      setMoved(true);
     } catch (error) {
-      if (target === null || errorCode(error) !== 'terms_acceptance_declined') setFailure(seoFailure(error, text));
+      if (target === null || errorCode(error) !== 'terms_acceptance_declined') {
+        setFailure(seoFailure(error, text));
+        // A schedule can fail after placement has committed.
+        if (target !== null) retry();
+      }
     } finally {
       setBusy(false);
     }
-  }, [host, site.id, text]);
+  }, [host, site.id, text, retry, receive]);
 
   React.useEffect(() => {
     if (rebindPending && !busy && !moved && !failure) void move(null);

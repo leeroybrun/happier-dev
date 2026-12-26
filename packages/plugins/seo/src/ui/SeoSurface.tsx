@@ -78,7 +78,8 @@ import { SeoReadFailure } from './SeoReadFailure.js';
 import { errorCode, seoFailure, useSeoPagedRead, useSeoRead, type SeoFailure } from './useSeoRead.js';
 import { SeoLinkGraph, SeoAiBots, SeoUrlInspection, SeoSearchSources } from './Crawl.js';
 import { findingSummary, indexNowReceipts, inspectionView, type SeoIndexNowReceiptRow } from './crawlModel.js';
-import { SeoSiteMoveSurface } from './SiteMove.js';
+import { growthPlacementHasCloudHistory } from '@happier-dev/plugin-sdk/protocol';
+import { SeoSiteMoveSurface, useSeoSitePlacement } from './SiteMove.js';
 import { SeoKeywordLibrarySurface, SeoSiteKeywordsSurface } from './KeywordsSurface.js';
 import { SeoSiteReferrals } from './ReferralsSurface.js';
 import { SeoSiteSpeed } from './SpeedSurface.js';
@@ -202,6 +203,7 @@ export function SeoSiteSurface(
 
   const { value: inventory } = useSeoSites({ enabled: initialSite === undefined });
   const site = savedSite ?? initialSite ?? inventory.value?.find(candidate => candidate.id === siteId);
+  const placement = useSeoSitePlacement(site?.id);
   const connectedAccount = site?.gscConnectedAccountId
     ? { service: gscServiceRef, accountId: site.gscConnectedAccountId } : null;
   const searchAccountId = connectedAccount?.accountId;
@@ -420,6 +422,8 @@ export function SeoSiteSurface(
   const header = siteHeader(site, {
     machineName,
     machineOnline: !offline,
+    historyPlacement: placement.read.kind === 'ready' && growthPlacementHasCloudHistory(placement.read.value.placement)
+      ? 'cloud' : placement.read.kind === 'loading' ? null : 'machine',
     latestFinalDate: report?.latestFinalDate ?? null,
   }, words);
   const hasSelection = device !== 'all';
@@ -614,7 +618,7 @@ export function SeoSiteSurface(
           onAgent={openAgent}
         />
       ) : null}
-      learning={tab === 'learning' ? <SeoSiteLearning site={site} machineName={machineName} connectedAccount={connectedAccount} /> : null}
+      learning={tab === 'learning' ? <SeoSiteLearning site={site} machineName={machineName} connectedAccount={connectedAccount} placement={placement} /> : null}
       overview={
         <Stack gap="medium">
         {hasSelection && filteredReport.kind === 'failed' ? <Action.Failure layout="centered" execution={filteredReport.failure} title={text('plugins.seo.ui.searchFilterCouldNotBe', 'Search filter could not be applied')} onRetry={retryFilteredReport} /> : null}
@@ -819,7 +823,7 @@ export function SeoSiteSurface(
     />
     {inspection}
     {showMove ? (
-      <SeoSiteMoveSurface site={site} machineName={machineName} onClose={() => setShowMove(false)} />
+      <SeoSiteMoveSurface site={site} machineName={machineName} placement={placement} onClose={() => setShowMove(false)} />
     ) : null}
     {siteFormSheet}
     </Stack>

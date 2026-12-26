@@ -63,12 +63,6 @@ export type Site = ReturnType<typeof siteSchema.parse>;
 type SiteActionContext = PluginInvocationContext | PluginAccountActionContext;
 type GrowthPlacementService = NonNullable<SiteActionContext['services']['growthPlacement']>;
 
-export function saveInputForSite(site: Site, expectedMachineId: string) {
-    const allowed = new Set(['id', ...Object.keys(settings)]);
-    return saveSiteInput.parse({ ...Object.fromEntries(Object.entries(site).filter(([key]) => allowed.has(key))),
-        expectedMachineId });
-}
-
 function accountSites(account: PluginAccountStorageScope | undefined) {
     if (!account) throw new PluginError({ code: 'seo_account_storage_unavailable', message: 'Site settings are unavailable.' });
     return account.collection(sites);
@@ -112,11 +106,15 @@ export const sitesResource: PluginDynamicResourceRuntime = {
     },
 };
 
-export async function readSite(siteId: string, context: SiteActionContext, onHomeMachine = false) {
+export async function readSite(siteId: string, context: SiteActionContext, onHomeMachine: boolean | string = false) {
     const row = await siteCollection(context).get(siteId, { signal: context.signal });
     if (!row) throw new PluginError({ code: 'seo_site_not_found' });
-    if (onHomeMachine && (!('chosenMachine' in context) || context.chosenMachine?.machineId !== row.value.homeMachineId)) {
-        throw new PluginError({ code: 'seo_history_machine_unavailable', details: { homeMachineId: row.value.homeMachineId } });
+    if (onHomeMachine) {
+        const homeMachineId = typeof onHomeMachine === 'string' ? onHomeMachine : row.value.homeMachineId;
+        if (row.value.homeMachineId !== homeMachineId || !('chosenMachine' in context)
+            || context.chosenMachine?.machineId !== homeMachineId) {
+            throw new PluginError({ code: 'seo_history_machine_unavailable', details: { homeMachineId } });
+        }
     }
     return row;
 }

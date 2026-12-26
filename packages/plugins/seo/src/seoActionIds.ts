@@ -14,6 +14,7 @@ export const SEO_ACTION_IDS = {
     sitesList: seoSitesListRef.localId, siteSave: 'sites/save', siteMove: 'sites/move', sitePlacement: 'sites/placement', siteRemove: 'sites/remove',
     historyExport: 'sites/history-export', historyImportBegin: 'sites/history-import-begin',
     historyImport: 'sites/history-import', historyImportFinish: 'sites/history-import-finish',
+    siteTriggersRebind: 'sites/triggers-rebind',
     siteRemoveLocal: 'sites/remove-local',
     crawlRun: 'crawls/run', crawlsList: 'crawls/list', crawlDiff: 'crawls/diff',
     crawlsListLocal: 'crawls/local-list', crawlDiffLocal: 'crawls/local-diff', pagesListLocal: 'pages/local-list',

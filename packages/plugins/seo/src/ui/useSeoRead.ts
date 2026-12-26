@@ -32,7 +32,7 @@ export function useSeoRead<T>(
   read: ((signal: AbortSignal) => Promise<T>) | null,
   deps: readonly unknown[],
   resetOnRead = false,
-): [Read<T>, () => void] {
+): [Read<T>, () => void, (value: T) => void] {
   const text = usePluginTranslation();
   const [state, setState] = useState<Read<T>>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -52,7 +52,8 @@ export function useSeoRead<T>(
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the caller names the read's inputs.
   }, [...deps, attempt, read === null, resetOnRead]);
-  return [state, useCallback(() => setAttempt((value) => value + 1), [])];
+  return [state, useCallback(() => setAttempt((value) => value + 1), []),
+    useCallback((value: T) => setState({ kind: 'ready', value }), [])];
 }
 
 /** A continuation belongs to the first page that supplied it. Keep prior rows visible during retries. */

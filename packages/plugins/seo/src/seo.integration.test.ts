@@ -20,7 +20,7 @@ import { PLUGIN_DAEMON_DATABASE_DEFAULT_LIMITS_V1 as limits, type DaemonDatabase
 import { growthGscDimensionRowId, growthGscDimensionRowPrefix, growthGscSyncStateRowId } from '../../../protocol/src/growth/gscRowsV1.js';
 import { pluginActionRequiresPresentUserIntent } from '../../../protocol/src/plugins/actions/invocation.js';
 import { createCaptureSqliteFixture } from '../../telemetry/src/testing/sqlite.js';
-import { WorkflowTriggerAddRequestV1Schema } from '../../../protocol/src/workflows/triggers/workflowTriggerActionsV1.js';
+import { WorkflowTriggerAddRequestV1Schema, WorkflowTriggerRemoveRequestV1Schema } from '../../../protocol/src/workflows/triggers/workflowTriggerActionsV1.js';
 import { validateWorkflowDefinition } from '../../../protocol/src/workflows/workflowValidationV1.js';
 import { plugin } from './manifest.js';
 import { activateAccount } from './accountRuntime.js';
@@ -237,6 +237,7 @@ function storageAndHttpFixture(baseUrl: string, request?: HttpService['request']
                 }
                 if (ref === 'deployments.environments.get') return { ok: true, environment: { projectSourceId: 'source' } };
                 if (ref === 'workflow.trigger.add') {
+                    expect(getActionSpec(ref).surfaces.plugin).toBe(true);
                     const parsed = WorkflowTriggerAddRequestV1Schema.safeParse(input);
                     if (!parsed.success) throw new PluginError({ code: 'fixture_trigger_input_invalid', message: parsed.error.message });
                     const request = parsed.data;
@@ -252,7 +253,8 @@ function storageAndHttpFixture(baseUrl: string, request?: HttpService['request']
                     return { set: { automationId }, triggerId: 'trigger-' + nextTrigger };
                 }
                 if (ref === 'workflow.trigger.remove') {
-                    const { automationId } = input as { automationId: string };
+                    expect(getActionSpec(ref).surfaces.plugin).toBe(true);
+                    const { automationId } = WorkflowTriggerRemoveRequestV1Schema.parse(input);
                     expect(triggers.delete(automationId)).toBe(true);
                     return { automationId, deleted: true };
                 }
@@ -344,13 +346,14 @@ async function hostFixture(baseUrl: string, options: { request?: HttpService['re
                     || ref.localId === SEO_ACTION_IDS.crawlsListLocal || ref.localId === SEO_ACTION_IDS.crawlDiffLocal
                     || ref.localId === SEO_ACTION_IDS.pagesListLocal
                     || ref.localId === SEO_ACTION_IDS.cwvSyncLocal || ref.localId === SEO_ACTION_IDS.cwvLabRunLocal
-                    || ref.localId === 'sites/save' || ref.localId === SEO_ACTION_IDS.siteRemoveLocal
+                    || ref.localId === SEO_ACTION_IDS.siteSave || ref.localId === SEO_ACTION_IDS.siteTriggersRebind
+                    || ref.localId === SEO_ACTION_IDS.siteRemoveLocal
                     || ref.localId.startsWith('sites/history-'))) {
                 if (ref.localId === 'gsc/local-report' && options.ambientMachineId
                     && (actionOptions?.machineId ?? options.ambientMachineId) !== 'history') {
                     throw new PluginError({ code: 'machine_target_unavailable' });
                 }
-                if (options.mountedAccountMove && ref.localId === SEO_ACTION_IDS.siteSave) {
+                if (options.mountedAccountMove) {
                     // The Account-to-Machine handoff carries the UI origin, without consent to edit the site.
                     const declaration = plugin.manifest.contributes.actions.find(action => action.id === ref.localId)!;
                     if (pluginActionRequiresPresentUserIntent(declaration, 'ui', input, 'account_automation')) {
@@ -452,7 +455,7 @@ it('looks up only the selected Site and avoids recency paging for a publication'
     expect(readSitePageCount() - beforeExactReads).toBe(0);
 });
 
-it('roundtrips a mounted Move without re-approving site settings when no workflows need reconciliation', async () => {
+it.each([false, true])('roundtrips a mounted Move without re-approving site settings (scheduled: %s)', async scheduled => {
     const machine = { kind: 'machine' as const, machineId: 'history' };
     const cloud = { kind: 'cloud' as const };
     type PlacementRecord = NonNullable<Awaited<ReturnType<GrowthPlacementService['read']>>>;
@@ -479,15 +482,56 @@ it('roundtrips a mounted Move without re-approving site settings when no workflo
         async countSiteRows() { return 0; },
         async listSiteRows() { return []; },
     };
-    const { host, site, siteWrites } = await hostFixture('https://move.example', {
+    const { host, site, siteWrites, triggers, fail } = await hostFixture('https://move.example', {
         growthPlacementService, mountedAccountMove: true,
+        siteOptions: scheduled ? { crawlAfterDeploy: true, environmentId: 'production', syncGscDaily: true,
+            cloudGscSecret: { resourceId: 'consented-secret', revision: 1 } } : undefined,
     });
-    const move = (destination: typeof cloud | typeof machine) => host.invokeAction(SEO_ACTION_IDS.siteMove,
-        { siteId: site.id, destination }, { ...placement, surface: 'ui' });
+    const mounted = { ...placement, surface: 'ui' as const };
+    const move = (destination: typeof cloud | typeof machine | null) => host.invokeAction(SEO_ACTION_IDS.siteMove,
+        { siteId: site.id, destination }, mounted);
+    const readPlacement = () => host.invokeAction(SEO_ACTION_IDS.sitePlacement, { siteId: site.id }, mounted);
+
+    if (scheduled) {
+        const rebind = plugin.manifest.contributes.actions.find(action => action.id === SEO_ACTION_IDS.siteTriggersRebind);
+        expect(rebind?.surfaces).toEqual(['plugin']);
+        const input = { siteId: site.id, expectedMachineId: 'history' };
+        const local = { ...placement, surface: 'plugin' as const };
+        await expect(host.invokeAction(SEO_ACTION_IDS.siteTriggersRebind, { ...input, syncGscDaily: false }, local))
+            .rejects.toMatchObject({ code: 'plugin_action_input_schema_invalid' });
+        await expect(host.invokeAction(SEO_ACTION_IDS.siteTriggersRebind, { ...input, expectedMachineId: 'other' }, local))
+            .rejects.toMatchObject({ code: 'seo_history_machine_unavailable' });
+        expect(triggers.size).toBe(2);
+        fail.dailyTrigger = true;
+        await expect(move(cloud)).rejects.toMatchObject({ code: 'fixture_daily_enrolment_unavailable' });
+        await expect(readPlacement()).resolves.toMatchObject({
+            placement: { placement: cloud, revision: 3 }, rebindPending: true,
+        });
+        expect(triggers.size).toBe(1);
+        fail.dailyTrigger = false;
+        await expect(move(null)).resolves.toMatchObject({ placement: cloud, revision: 3 });
+        expect([...triggers.values()]).toEqual(expect.arrayContaining([
+            expect.objectContaining({ cloudGrowth: expect.objectContaining({ jobKind: 'seo_crawl', siteId: site.id }) }),
+            expect.objectContaining({ cloudGrowth: expect.objectContaining({ jobKind: 'gsc_sync', siteId: site.id }) }),
+        ]));
+        expect(triggers.size).toBe(2);
+    } else {
+        await expect(move(cloud)).resolves.toMatchObject({ placement: cloud, revision: 3 });
+    }
     await expect(move(cloud)).resolves.toMatchObject({ placement: cloud, revision: 3 });
-    await expect(move(cloud)).resolves.toMatchObject({ placement: cloud, revision: 3 });
+    await expect(readPlacement()).resolves.toMatchObject({ rebindPending: false });
     await expect(move(machine)).resolves.toMatchObject({ placement: machine, revision: 5 });
-    expect(siteWrites).toEqual([site.id]);
+    await expect(readPlacement()).resolves.toMatchObject({ rebindPending: false });
+    expect(triggers.size).toBe(scheduled ? 2 : 0);
+    for (const trigger of triggers.values()) expect(trigger).not.toHaveProperty('cloudGrowth');
+    if (scheduled) {
+        await expect(host.invokeAction(SEO_ACTION_IDS.sitesList, { siteId: site.id }, mounted)).resolves.toMatchObject({
+            items: [{ id: site.id, displayName: 'Site', crawlAfterDeploy: true, syncGscDaily: true,
+                environmentId: 'production', gscProperty: 'https://move.example' }],
+        });
+    } else {
+        expect(siteWrites).toEqual([site.id]);
+    }
 });
 
 function movableHistoryFixture() {
@@ -543,7 +587,7 @@ function movableHistoryFixture() {
     return { machine, cloud, rows, reads, placementService };
 }
 
-it('roundtrips retained SEO history through Cloud and reconciles the daily trigger through sites/save', async () => {
+it('roundtrips retained SEO history through Cloud and reconciles the daily trigger', async () => {
     vi.spyOn(resolver, 'lookup').mockResolvedValue([publicAddress]);
     let startRoot!: () => void;
     let finishRoot!: () => void;

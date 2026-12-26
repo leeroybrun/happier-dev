@@ -438,6 +438,7 @@
   "plugins.seo.ui.readingSitePlacement": "Reading site placement",
   "plugins.seo.ui.moveTo": "Move to {destinationName}",
   "plugins.seo.ui.historyOn": "History on {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "History on Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "History on {machine} · offline",
   "plugins.seo.ui.searchConsoleThrough": "Search Console through {date}",
   "plugins.seo.ui.crawlNow": "Crawl now",

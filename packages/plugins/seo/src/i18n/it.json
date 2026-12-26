@@ -438,6 +438,7 @@
   "plugins.seo.ui.readingSitePlacement": "Lettura della posizione del sito",
   "plugins.seo.ui.moveTo": "Sposta su {destinationName}",
   "plugins.seo.ui.historyOn": "Cronologia su {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "Cronologia su Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "Cronologia su {machine} · offline",
   "plugins.seo.ui.searchConsoleThrough": "Search Console fino al {date}",
   "plugins.seo.ui.crawlNow": "Scansiona ora",

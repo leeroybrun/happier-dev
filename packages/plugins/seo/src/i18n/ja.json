@@ -438,6 +438,7 @@
   "plugins.seo.ui.readingSitePlacement": "サイトの保存先を読み込み中",
   "plugins.seo.ui.moveTo": "{destinationName} に移動",
   "plugins.seo.ui.historyOn": "{machine} にある履歴",
+  "plugins.seo.ui.historyOnHappierCloud": "Happier Cloud にある履歴",
   "plugins.seo.ui.historyOnOffline": "{machine} にある履歴 · オフライン",
   "plugins.seo.ui.searchConsoleThrough": "Search Console：{date} まで",
   "plugins.seo.ui.crawlNow": "今すぐクロール",

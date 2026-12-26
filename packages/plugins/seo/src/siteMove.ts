@@ -7,7 +7,7 @@ import { defineProtocolArray, defineProtocolJsonValue, defineProtocolLiteral, de
     type GrowthPlacementDestination, type GrowthPlacementResult, type GrowthRow } from '@happier-dev/plugin-sdk/protocol';
 import { SEO_HISTORY_ORDER } from './database.js';
 import { SEO_ACTION_IDS, SEO_PLUGIN_ID } from './seoActionIds.js';
-import { hasSiteTriggerWork, readSite, readSiteAndPlacement, saveInputForSite, siteTriggersNeedRebinding } from './sites.js';
+import { hasSiteTriggerWork, readSite, readSiteAndPlacement, siteTriggersNeedRebinding } from './sites.js';
 
 const text = defineProtocolString({ minLength: 1 });
 export const moveSiteInput = defineProtocolObject({ siteId: text, destination: defineProtocolUnion([
@@ -44,8 +44,8 @@ export async function moveSite(input: ReturnType<typeof moveSiteInput.parse>, co
     }
     const reconcileTriggers = async () => {
         if (hasSiteTriggerWork(site)) {
-            await localAction(context, site.homeMachineId, SEO_ACTION_IDS.siteSave,
-                saveInputForSite(site, site.homeMachineId));
+            await localAction(context, site.homeMachineId, SEO_ACTION_IDS.siteTriggersRebind,
+                { siteId: site.id, expectedMachineId: site.homeMachineId });
         }
     };
     let current = await placement.read(site.id, { signal: context.signal });

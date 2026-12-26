@@ -20,7 +20,7 @@ import {
   type AlwaysOnOffer,
   usePluginTranslation,
 } from '@happier-dev/plugin-ui';
-import type { GrowthPlacementRecord } from '@happier-dev/plugin-sdk/protocol';
+import type { useSeoSitePlacement } from './SiteMove.js';
 import type { learnDeployImpact } from '../deployLearning.js';
 import { HOSTED_DEPLOY_LEARNING_WORKFLOW, readHostedDeployLearning, readHostedDeployLearningSchedules,
   type HostedDeployLearningResult } from '../hostedDeployLearningRead.js';
@@ -191,9 +191,10 @@ export function SeoLearning(props: SeoLearningProps) {
   );
 }
 
-export function SeoSiteLearning({ site, machineName, connectedAccount }: Readonly<{
+export function SeoSiteLearning({ site, machineName, connectedAccount, placement }: Readonly<{
   site: Site;
   machineName: string;
+  placement: Pick<ReturnType<typeof useSeoSitePlacement>, 'read' | 'retry'>;
   connectedAccount: NonNullable<Parameters<typeof learnDeployImpact>[0]['connectedAccount']> | null;
 }>) {
   const words = useSeoWords();
@@ -218,11 +219,7 @@ export function SeoSiteLearning({ site, machineName, connectedAccount }: Readonl
       new Map([[siteId, latestLearningArtifactId]]))).get(siteId) : null,
     [host, siteId, schedules, latestLearningArtifactId], true,
   );
-  const [placementRead, retryPlacement] = useSeoRead(
-    schedules && !savedSchedule ? signal => host.executeAction({ pluginId: SEO_PLUGIN_ID, localId: SEO_ACTION_IDS.sitePlacement },
-      { siteId }, { signal }) as Promise<{ placement: GrowthPlacementRecord | null }> : null,
-    [host, siteId], true,
-  );
+  const { read: placementRead, retry: retryPlacement } = placement;
   const [choosingCadence, setChoosingCadence] = useState(false);
   const [cadence, setCadence] = useState<'biweekly' | 'monthly' | null>(null);
   const addSchedule = useExecutePluginAction('workflow.trigger.add');

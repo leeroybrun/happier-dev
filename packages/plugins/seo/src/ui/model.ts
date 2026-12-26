@@ -144,6 +144,7 @@ export type SeoSiteHeader = Readonly<{
   environment: string | null;
   machine: string;
   machineOnline: boolean;
+  historyPlacement: 'cloud' | 'machine' | null;
   searchThrough: string | null;
 }>;
 
@@ -154,6 +155,7 @@ export function siteHeader(
     projectName?: string;
     machineName: string;
     machineOnline: boolean;
+    historyPlacement?: SeoSiteHeader['historyPlacement'];
     latestFinalDate?: string | null;
   }>,
   { locale }: SeoWords = ENGLISH_WORDS,
@@ -167,6 +169,7 @@ export function siteHeader(
     environment: environment || null,
     machine: facts.machineName,
     machineOnline: facts.machineOnline,
+    historyPlacement: facts.historyPlacement === undefined ? 'machine' : facts.historyPlacement,
     searchThrough: facts.latestFinalDate
       ? formatDay(facts.latestFinalDate, locale)
       : null,

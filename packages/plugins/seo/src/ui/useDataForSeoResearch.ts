@@ -11,13 +11,14 @@ type ResearchResult<Result> = { queryKey: string } & (
 
 /** Whether the DataForSEO plugin is here to ask for volume and difficulty. The question itself costs nothing. */
 export function useDataForSeoOffered(host: PluginUiHostApi, enabled = true): [Read<unknown>, () => void] {
-  return useSeoRead<unknown>(
+  const [read, retry] = useSeoRead<unknown>(
     enabled ? signal => host.executeAction('action.spec.get', {
       id: `${dataForSeoKeywordIdeasRef.pluginId}/actions/${dataForSeoKeywordIdeasRef.localId}`,
       includeOutputSchema: false,
     }, { signal }) : null,
     [host],
   );
+  return [read, retry];
 }
 
 export function useDataForSeoResearch<Result>(

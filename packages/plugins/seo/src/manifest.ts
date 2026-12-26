@@ -3,7 +3,7 @@ import { defineProtocolObject, growthPlacementHasCloudHistory } from '@happier-d
 import { seoDatabase, openSeoDatabase } from './database.js';
 import { BING_SERVICE, PRODUCT_CONTEXT_PATH, SEO_ACTION_IDS as ids, SEO_PLUGIN_ID } from './seoActionIds.js';
 import { readSite, readSiteAndPlacement, removeMachineSite, saveSiteInput, siteInput, text, trackAdmittedHistoryWork, trackMachineHistoryWork } from './sites.js';
-import { saveSite } from './saveSite.js';
+import { rebindSiteTriggers, saveSite } from './saveSite.js';
 import { accountDefinition, accountStorageAccess, global, gscBindings, gscConnectedAccountAccess, gscNetwork, gscNetworkAccess, readAuditExtensions, safe, type AuditResult } from './accountActions.js';
 import { listCloudCrawls, readAuditSnapshot } from './crawlRepository.js';
 import { auditCrawl, collectAuditSource, type AuditSourceError } from './audit.js';
@@ -95,6 +95,8 @@ const actions = {
     [ids.siteSave]: { ...global, title: { key: 'bundledPlugins.seo.text.saveAnSeoSite', fallback: 'Save an SEO site' }, dangerLevel: 'writesRemote' as const, changesAccount: true, confirmationWhen: { presentUserUi: false as const },
         confirmation: { title: { key: 'bundledPlugins.seo.text.saveSeoSite', fallback: 'Save SEO site' }, body: { key: 'bundledPlugins.seo.text.saveThisSiteConfigurationToYourHappier', fallback: 'Save this site configuration to your Happier Account.' } },
         inputSchema: saveSiteInput, run: (value: ReturnType<typeof saveSiteInput.parse>, context: PluginInvocationContext) => saveSite(value, context) },
+    [ids.siteTriggersRebind]: { ...writesLocal, surfaces: ['plugin'] as const, changesAccount: true,
+        title: 'Rebind saved SEO site schedules', inputSchema: historyLocalInput, run: rebindSiteTriggers },
     [ids.siteMove]: accountDefinition.actions[ids.siteMove],
     [ids.sitePlacement]: accountDefinition.actions[ids.sitePlacement],
     [ids.historyExport]: { ...safe, returnsContent: 'download' as const, surfaces: ['plugin'] as const, title: 'Export local SEO history page',

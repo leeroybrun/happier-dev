@@ -438,6 +438,7 @@
   "plugins.seo.ui.readingSitePlacement": "S’està llegint la ubicació del lloc",
   "plugins.seo.ui.moveTo": "Mou a {destinationName}",
   "plugins.seo.ui.historyOn": "Historial a {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "Historial a Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "Historial a {machine} · fora de línia",
   "plugins.seo.ui.searchConsoleThrough": "Search Console fins al {date}",
   "plugins.seo.ui.crawlNow": "Rastreja ara",

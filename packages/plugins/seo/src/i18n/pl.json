@@ -438,6 +438,7 @@
   "plugins.seo.ui.readingSitePlacement": "Odczytywanie położenia witryny",
   "plugins.seo.ui.moveTo": "Przenieś na {destinationName}",
   "plugins.seo.ui.historyOn": "Historia na {machine}",
+  "plugins.seo.ui.historyOnHappierCloud": "Historia w Happier Cloud",
   "plugins.seo.ui.historyOnOffline": "Historia na {machine} · offline",
   "plugins.seo.ui.searchConsoleThrough": "Search Console do {date}",
   "plugins.seo.ui.crawlNow": "Uruchom crawl teraz",
