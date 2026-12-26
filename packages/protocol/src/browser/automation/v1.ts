@@ -109,6 +109,13 @@ export function isBrowserAutomationMutatingActionKind(
   return MUTATING_ACTIONS.has(actionKind);
 }
 
+/** A successful response to this request gives the caller page content for its next edit. */
+export function isBrowserAutomationPageObservationV1(
+  { actionKind, payload }: Pick<BrowserAutomationActionRequestV1, 'actionKind' | 'payload'>,
+): boolean {
+  return actionKind === 'snapshot' || actionKind === 'semanticSnapshot' || actionKind === 'queryElements' && payload?.form === true;
+}
+
 const TimelineDetailsSchema = lazyZodSchema(() => z
   .record(z.string(), z.unknown()).check(z.superRefine((details, context) => rejectUnsafeBrowserEgressKeys(details, context, {
     message: 'Browser automation timeline data must not contain inline screenshots, diagnostics bundles, bodies, payloads, cookies, tokens, or storage values.',
@@ -351,7 +358,7 @@ export type BrowserAutomationJavaScriptDialogSummaryV1 = z.infer<
   typeof BrowserAutomationJavaScriptDialogSummaryV1Schema
 >;
 
-export { BrowserReviewedFormV1Schema, type BrowserReviewedFormV1 } from './reviewedForm.js';
+export { BrowserReviewedFormV1Schema, serializeBrowserReviewedFormV1, type BrowserReviewedFormV1 } from './reviewedForm.js';
 
 /** Explicitly approved content reads; never copied into timeline/diagnostic summaries. */
 export const BrowserInteractionResultV1Schema = lazyZodSchema(() => z.discriminatedUnion('kind', [

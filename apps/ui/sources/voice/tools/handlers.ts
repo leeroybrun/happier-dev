@@ -64,7 +64,7 @@ import { isVoiceActionAvailableInState } from './resolveDisabledVoiceActionIds';
 import { t } from '@/text';
 import { jsonError, jsonOk, serializeVoiceActionExecuteResult, voiceToolDiscoveryResultByteBudget, type VoiceSpawnObservedSession } from './voiceActionResult';
 import { announceVoiceApprovalTap, announceVoiceReplyAwaited, executeSpokenAction, includeBrowserReview, withSpokenActionAuthority, type SpokenActionTurnOrigin } from './executeSpokenAction';
-import { createVoiceSpokenDecisionLedger, isVoiceActionApprovalPending, readLocalVoiceSpokenDecisionLedger, resolveVoiceSpokenDecisionRequestKey, type VoiceSpokenDecisionLedger } from '@/sync/ops/actions/voiceActionApprovalAuthority';
+import { createVoiceSpokenDecisionLedger, isVoiceActionApprovalPending, readLocalVoiceSpokenDecisionLedger, recordVoiceSpokenDecisionRequestsFromResult, resolveVoiceSpokenDecisionRequestKey, type VoiceSpokenDecisionLedger } from '@/sync/ops/actions/voiceActionApprovalAuthority';
 import { placeMemoryHits } from './actionImpl/placeMemoryHits';
 import { bindVoiceSessionSpawnInput } from './actionImpl/bindSessionSpawnInput';
 import { readVoiceSpawnAlternative } from './actionImpl/sessionSpawnAlternative';
@@ -74,6 +74,7 @@ import { VOICE_AGENT_SELECTION_UNAVAILABLE_ERROR_CODE } from '@/voice/agent/proj
 import { classifyVoiceMachineError, type VoiceMachineError } from '@/voice/runtime/machine/voiceMachineError';
 import type { AttachImage } from './realtimeToolBarrier';
 import { captureVisualTools, readAdmittedVisualTurn } from '@/voice/visual/voiceVisualTurn';
+import { isVoiceBrowserReviewId } from '@/voice/visual/voiceBrowserWork';
 import type { AskVoiceApproval } from '@/voice/visual/voiceWaitingRequest';
 import { getRegisteredVoiceVisualFeature } from '@/voice/session/voiceSessionStore';
 import { readVoicePrivacySettings } from '@/sync/domains/settings/readVoicePrivacySettings';
@@ -484,6 +485,9 @@ export function createVoiceToolHandlers(
         requestId ?? (classifyVoiceEffect(getActionSpec(actionId).sideEffectClass) === 'read_only'
           ? randomUUID() : ''), ctx?.signal, ctx?.stopSignal)
         : { ok: false as const, errorCode: 'target_unavailable', error: 'target_unavailable' };
+      if (result.ok && result.voiceApprovalGuidance === 'spoken_decision' && !isVoiceBrowserReviewId(asPlainObject(result.result)?.artifactId)) {
+        recordVoiceSpokenDecisionRequestsFromResult(resolveDecisionLedger(), actionId, result);
+      }
       return serializeVoiceActionExecuteResult(actionId, result, { canonicalResult });
     }
     const computer = isComputerVoiceShareActionId(actionId);

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { BrowserReviewedFormV1 } from '@happier-dev/protocol/browser/automation/v1';
+import { serializeBrowserReviewedFormV1, type BrowserReviewedFormV1 } from '@happier-dev/protocol/browser/automation/v1';
 import { browserContextSensitiveElementPredicate } from '@happier-dev/protocol/browser/context/privacy';
 import { parseLocator, type ParsedLocator } from '@happier-dev/protocol/browser/automation/locators';
 
@@ -134,7 +134,7 @@ export function reviewedClickExpression(
     const action = submitAction(control, button);
     if (proposal?.action !== action.href) return 'policy_denied';
     ${reviewed.formReviewId === undefined ? '' : `if (proposal.id !== ${JSON.stringify(reviewed.formReviewId)}) return 'policy_denied';`}
-    if (JSON.stringify(readForm(control, button, action)) !== ${JSON.stringify(JSON.stringify(canonicalForm(reviewed.form)))}) return 'policy_denied';`
+    if (JSON.stringify(readForm(control, button, action)) !== ${JSON.stringify(serializeBrowserReviewedFormV1(reviewed.form))}) return 'policy_denied';`
     : `const fields = ${locate(parseLocator(reviewed.field.locator))};
     if (fields.length !== 1) return 'selector_not_found';
     const [input] = fields;
@@ -154,10 +154,6 @@ export function reviewedClickExpression(
     else HTMLFormElement.prototype.requestSubmit.call(control.form, sendButton(control.form));
     return 'activated';
   })()`;
-}
-
-function canonicalForm(form: BrowserReviewedFormV1): BrowserReviewedFormV1 {
-  return { destination: form.destination, control: form.control, fields: form.fields.map(({ label, value }) => ({ label, value })) };
 }
 
 /**

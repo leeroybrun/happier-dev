@@ -68,15 +68,15 @@ async function withCall(run: (call: Awaited<ReturnType<typeof openHostedVoiceCal
 
 describe('a Browser review in a Hosted call', () => {
     it.each([
-        { source: 'Browser toolbar', alreadyHeld: false, answerWhileHeld: true, tapOnly: false },
-        { source: 'Voice Continue button', alreadyHeld: false, answerWhileHeld: true, tapOnly: false },
-        { source: 'spoken Continue', alreadyHeld: true, answerWhileHeld: false, tapOnly: false },
-        { source: 'Browser toolbar before answering', alreadyHeld: false, answerWhileHeld: false, tapOnly: false },
-        { source: 'Browser toolbar with tap-only approval', alreadyHeld: false, answerWhileHeld: false, tapOnly: true },
-        { source: 'Browser toolbar without exact speech', alreadyHeld: true, answerWhileHeld: false, tapOnly: false },
-    ] as const)('announces the review after $source hands back control', async ({ source, alreadyHeld, answerWhileHeld, tapOnly }) => {
+        { source: 'Browser toolbar', alreadyHeld: false, answerWhileHeld: true, tapOnly: false, edited: true },
+        { source: 'Voice Continue button', alreadyHeld: false, answerWhileHeld: true, tapOnly: false, edited: true },
+        { source: 'spoken Continue', alreadyHeld: true, answerWhileHeld: false, tapOnly: false, edited: true },
+        { source: 'Browser toolbar before answering', alreadyHeld: false, answerWhileHeld: false, tapOnly: false, edited: true },
+        { source: 'Browser toolbar with tap-only approval', alreadyHeld: false, answerWhileHeld: false, tapOnly: true, edited: true },
+        { source: 'Browser toolbar without edits', alreadyHeld: false, answerWhileHeld: false, tapOnly: false, edited: false },
+        { source: 'Browser toolbar without exact speech', alreadyHeld: true, answerWhileHeld: false, tapOnly: false, edited: true },
+    ] as const)('announces the review after $source hands back control', async ({ source, alreadyHeld, answerWhileHeld, tapOnly, edited }) => {
         const exactSpeech = source !== 'Browser toolbar without exact speech';
-        const currentRecipient = 'after@example.test';
         const { getRegisteredVoiceVisualFeature } = await import('@/voice/session/voiceSessionStore');
         const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
         const { publishRegisteredBrowserViews, registerBrowserRuntimeControlAdapter } = await import('@/sync/domains/browser/actions/runtimeControlRegistry');
@@ -183,7 +183,9 @@ describe('a Browser review in a Hosted call', () => {
                         await call.playForcedWords();
                         await machine.service.recordHumanInput(person);
                     }
-                    recipient.value = 'after@example.test';
+                    const currentRecipient = edited ? 'after@example.test' : 'before@example.test';
+                    recipient.value = currentRecipient;
+                    const changed = edited && !alreadyHeld;
                     if (answerWhileHeld) {
                         expect(await call.askFor('Yes', 'approval_request_decide', { artifactId, decision: 'approve' }))
                             .toMatchObject({ ok: false, errorCode: 'human_interrupted' });
@@ -233,6 +235,7 @@ describe('a Browser review in a Hosted call', () => {
                     if (tapOnly) {
                         const tapInstruction = t('voiceSurface.approvalTapRequired');
                         await vi.waitFor(() => expect(call.forcedWords()).toEqual([...wordsBeforeHandBack, tapInstruction]));
+                        expect(feature.browserWork.read()?.review).toMatchObject({ id: artifactId, changed });
                         await call.playForcedWords();
                         setSpokenApproval(true);
                         await call.askFor('Yes', 'approval_request_decide', { artifactId, decision: 'approve' });
@@ -244,17 +247,19 @@ describe('a Browser review in a Hosted call', () => {
                         return;
                     }
                     await vi.waitFor(() => expect(call.forcedWords()).toEqual([
-                        ...wordsBeforeHandBack, expect.stringContaining('after@example.test'),
+                        ...wordsBeforeHandBack, expect.stringContaining(currentRecipient),
                     ]));
                     expect(call.forcedWords().at(-1)).toContain(t('voiceSurface.approvalAnswerRequired'));
-                    expect(feature.browserWork.read()?.review).toMatchObject({ id: artifactId, spoken: false });
+                    expect(feature.browserWork.read()?.review).toMatchObject({ id: artifactId, spoken: false, changed });
+                    const changedNotice = t('voicePresence.browserWork.changed');
+                    expect(call.forcedWords().at(-1)?.includes(changedNotice)).toBe(changed);
                     expect(submissions).toEqual([]);
                     await call.playForcedWords();
                     await vi.waitFor(() => expect(feature.browserWork.read()?.review?.spoken).toBe(true));
                     expect(await call.askFor('Yes', 'approval_request_decide', { artifactId, decision: 'approve' }))
                         .toMatchObject({ ok: true });
-                    expect(submissions).toEqual(['after@example.test']);
-                    expect(call.forcedWords().filter(words => words.includes('after@example.test'))).toHaveLength(1);
+                    expect(submissions).toEqual([currentRecipient]);
+                    expect(call.forcedWords().slice(wordsBeforeHandBack.length).filter(words => words.includes(currentRecipient))).toHaveLength(1);
                 } finally { unmount(); unpublish(); }
             }, exactSpeech);
         } finally {

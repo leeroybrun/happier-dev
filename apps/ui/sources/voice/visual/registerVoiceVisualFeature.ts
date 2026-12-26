@@ -54,7 +54,9 @@ import type {
 import { presentVoiceCard } from '@/components/voice/presence/voiceCompanionSectionReveal';
 import type { ComputerWatchStream } from '@/components/computer/ComputerScreenStreamScope';
 import { getStorage } from '@/sync/domains/state/storageStore';
+import { readVoicePrivacySettings } from '@/sync/domains/settings/readVoicePrivacySettings';
 import { selectVoiceCanApproveRequests } from '@/voice/context/voiceContextPrefs';
+import { readSpokenApprovalQuestion } from '@/voice/context/spokenApprovalQuestion';
 import type { SessionAddress } from '@/sync/domains/session/sessionAddress';
 import type { VoiceRunWatchState } from './resolveVoiceRunWatchMessage';
 import { createVoiceWaitingRequests, settleAskedAction, type VoiceWaitingRequests } from './voiceWaitingRequest';
@@ -399,8 +401,10 @@ export async function registerVoiceVisualFeature(
         return result;
     }
     const runAutomation = (actionId: string, actionRequestId: string, operands: Readonly<Record<string, unknown>>,
-        selection: VoiceVisualSelection | null, execute: VoiceVisualBrowserActionDispatch<ActionExecuteResult>, signal?: AbortSignal) =>
-        registered.executeBrowserAction({ actionId, actionRequestId, operands, selection, signal },
+        selection: VoiceVisualSelection | null, execute: VoiceVisualBrowserActionDispatch<ActionExecuteResult>, signal?: AbortSignal,
+        stayOnObservedPage?: boolean) =>
+        registered.executeBrowserAction({ actionId, actionRequestId, operands, selection, signal,
+            ...(stayOnObservedPage ? { stayOnObservedPage } : {}) },
             async (id, request, context) => settleBrowserResult(await execute(id, request, context)));
     const executeBrowserControl = createFrontDoorActionExecute();
     const controlBrowser: Parameters<typeof createVoiceBrowserWork>[0]['control'] =
@@ -451,19 +455,27 @@ export async function registerVoiceVisualFeature(
                 return bindBrowserActions(selection, execute)(actionId, operands, actionRequestId, signal);
             }
             const { timeoutMs } = operands;
-            const call = (id: string, payload: Readonly<Record<string, unknown>>) => runAutomation(id, randomUUID(),
-                { ...payload, ...(timeoutMs ? { timeoutMs } : {}) }, selection, readBrowserVoiceActionBindingV1(id)?.kind === 'click' ? send : execute);
+            const call = (id: string, payload: Readonly<Record<string, unknown>>, stayOnObservedPage?: boolean) => runAutomation(id, randomUUID(),
+                { ...payload, ...(timeoutMs ? { timeoutMs } : {}) }, selection, readBrowserVoiceActionBindingV1(id)?.kind === 'click' ? send : execute,
+                undefined, stayOnObservedPage);
             if (binding.kind !== 'click') {
                 return waitingRequests.follow({
                     actionId: binding.id, input: operands, signal, stopSignal, subject: selection.signal,
                     run: ({ signal: running, ask, isWanted }) => browserWork.step({ id: actionRequestId, actionId, input: operands, selection, call, signal: running, isWanted }, (onAsked, onAnswered) =>
-                        bindBrowserActions(selection, async (id, request, context) => settleAskedAction({
-                            result: await execute(id, request, context), actionId: id, requestId: actionRequestId, scope: selection.accountScope, onAnswered,
-                            ask(artifactId, scope) {
-                                ask(artifactId, scope);
-                                onAsked(artifactId);
-                            },
-                        }))(actionId, operands, actionRequestId, running)),
+                        bindBrowserActions(selection, async (id, request, context) => {
+                            const result = await execute(id, request, context);
+                            const settings = getStorage().getState().settings;
+                            return settleAskedAction({
+                                result, actionId: id, requestId: actionRequestId, scope: selection.accountScope, onAnswered,
+                                ask(artifactId, scope, question) {
+                                    ask(artifactId, scope, question);
+                                    onAsked(artifactId);
+                                },
+                                ...(selectVoiceCanApproveRequests(settings) ? { readSpokenQuestion: (artifactId, account) => readSpokenApprovalQuestion({
+                                    artifactId, account, input: operands, prefs: readVoicePrivacySettings(settings),
+                                }) } : {}),
+                            });
+                        })(actionId, operands, actionRequestId, running)),
                 });
             }
             const { reviewedClick } = BrowserReviewedClickPayloadV1Schema.parse(operands.payload);

@@ -11,7 +11,6 @@ import { ActionExecuteFailureSchema } from '@happier-dev/protocol/actions/action
 import { normalizeActionsSettingsV1 } from '@happier-dev/protocol/actions/actionSettings';
 import { AUTHORITY_CEILING_HEADER_V1 } from '@happier-dev/protocol/actions/invocationAuthority';
 import type { ActionId } from '@happier-dev/protocol/actions/actionIds';
-import { voiceRunActionClientRpcMethod } from '@happier-dev/protocol/actions/clientDispatchV1';
 import type { ActionExecutorContext } from '@happier-dev/protocol/actions/executor/types';
 import { approvalArtifactBodyMatchesHeaderV1 } from '@happier-dev/protocol/approvals/approvalArtifactHeaderV1';
 import { FeaturesResponseSchema } from '@happier-dev/protocol/features/payload/featuresResponseSchema';
@@ -21,6 +20,7 @@ import { t } from '@/text';
 import { renderScreen } from '@/dev/testkit';
 import { createActionExecutorBoundaryFixture } from '@/dev/testkit/fixtures/actionExecutorBoundary';
 import { loadBrowserAutomationMachineForTests, loadBrowserDaemonRuntimeForTests } from '@/dev/testkit/harness/browserDaemonRuntime';
+import { voiceRunActionClientRpcMethod } from '@happier-dev/protocol/actions/clientDispatchV1';
 import { createHomeGovernanceHarness, installHomeGovernanceBoundaries } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { loadSyncSingletonForTests } from '@/dev/testkit/harness/syncSingletonLoader';
 import { createDeferred } from '@/dev/testkit';
@@ -84,8 +84,10 @@ async function shareDraft(custodian?: Readonly<{ accountId: string; displayName:
     const { answerExternalActionAccountForHome } = await import('@/dev/testkit/harness/externalActionAccountHttpBoundary');
     const machineId = 'laptop';
     const machine = await loadBrowserAutomationMachineForTests(page.adapter);
-    machineEffect.mockImplementation((input, signal, context) => machine.routes.dispatch(
-        `browser.automation.${BrowserAutomationActionRequestV1Schema.parse(input).actionKind}`, input, { ...context, signal }));
+    machineEffect.mockImplementation((input, signal, context) => {
+        const { actionKind } = BrowserAutomationActionRequestV1Schema.parse(input);
+        return machine.routes.dispatch(`browser.automation.${actionKind === 'getStatus' ? 'status' : actionKind}`, input, { ...context, signal });
+    });
     /** What the Machine would ask the person before doing it. This Machine has nobody to ask, so its question comes back as a refusal. */
     const asks: string[] = [];
     // The Machine that runs a step also replays it once the person approved it, through the real Action executor.
@@ -109,7 +111,8 @@ async function shareDraft(custodian?: Readonly<{ accountId: string; displayName:
     }));
     for (const actionId of ['browser.automation.setValue', 'browser.automation.select', 'browser.automation.press', 'browser.automation.tap',
         'browser.automation.type', 'browser.automation.drag', 'browser.automation.scroll', 'browser.automation.navigate',
-        'browser.automation.queryElements', 'browser.automation.waitFor', 'browser.automation.click', 'browser.automation.semanticSnapshot', 'browser.view.open'] as const) {
+        'browser.automation.queryElements', 'browser.automation.waitFor', 'browser.automation.click', 'browser.automation.semanticSnapshot',
+        'browser.automation.status', 'browser.automation.getInteractionState', 'browser.view.open'] as const) {
         const onMachine = async (input: unknown, request: Readonly<{ requestId?: string; signal?: AbortSignal | null; requestHeaders: Headers }>) => {
             const settled = await daemon.execute(actionId, input, { serverId, serverIdentityId: 'srv_voice_mail', runtimeAccountId: accountId,
                 actionsSettings: normalizeActionsSettingsV1({ v: 1, actions: {} }), actionCaller: { kind: 'host' }, actionRequestId: request.requestId,
@@ -552,9 +555,11 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
 
         // The page changed under the review: the yes sends nothing and the new values are asked.
         document.querySelector<HTMLInputElement>('#to')!.value = 'other@example.test';
+        document.querySelector('form')!.action = 'https://mail.example.test/reviewed-send';
         await draft.personSpeaks();
         const again = await draft.answer(asked.artifactId);
-        expect(again).toMatchObject({ ok: true, browserForm: { fields: [{ label: 'To', value: 'other@example.test' }, expect.anything()] } });
+        expect(again).toMatchObject({ ok: true, browserForm: { destination: 'https://mail.example.test/reviewed-send',
+            fields: [{ label: 'To', value: 'other@example.test' }, expect.anything()] } });
         expect(again.artifactId).not.toBe(asked.artifactId);
         expect(work.read()).toMatchObject({ phase: 'review', review: { changed: true } });
         expect(sent).toEqual([]);
@@ -739,7 +744,7 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
     });
 
     it('takes the form from read to sent on nothing but what Voice is told, with each fill approved on the card', async () => {
-        allowSpokenApproval(true);
+        allowSpokenApproval(false);
         await home.setActionPolicy(draft.serverId, 'browser.automation.setValue', 'voice', 'ask');
         const { work, sent, site, tool, said, heard } = draft;
         const told = draft.feature.readSharedContext()!;
@@ -816,6 +821,7 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
         await answerCard('approve');
         expect((await heardLast(4)).continues).toBe(true);
 
+        allowSpokenApproval(true);
         const asked = await perform('browser.automation.click', await build('browser.automation.click', {
             reviewedClick: { locator: named('Send'), field: { locator: named('To'), value: 'nora@example.test' } },
         }));
@@ -1469,6 +1475,128 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
         expect(await draft.fill('#to', 'nora@example.test')).toMatchObject({ ok: true });
         expect(machine.getStatus(page)).toMatchObject({ controller: 'none', controlEpoch });
         expect(controls).toEqual([]);
+    });
+
+    it.each(['status', 'waitFor', 'getInteractionState'] as const)('requires a page observation after Hand back even if Voice calls %s', async (read) => {
+        const { page, tool, feature } = draft;
+        const perform = (actionId: string, payload: Readonly<Record<string, unknown>> = {}) => tool('action_execute', { actionId, input: { payload } });
+        expect(await draft.fill('#to', 'first@example.test')).toMatchObject({ ok: true });
+        const requestAtMachine = () => BrowserAutomationActionRequestV1Schema.parse(machineEffect.mock.calls.at(-1)?.[0]);
+        const observedGeneration = requestAtMachine().navigationGeneration;
+        const dispatch = machineEffect.getMockImplementation()!;
+        const awaitingDispatch = createDeferred<void>();
+        const dispatchEdit = createDeferred<void>();
+        machineEffect.mockImplementationOnce(async (...args) => {
+            awaitingDispatch.resolve();
+            await dispatchEdit.promise;
+            return dispatch(...args);
+        });
+        const earlier = draft.fill('#to', 'earlier@example.test');
+        try {
+            await awaitingDispatch.promise;
+            await feature.controlSharedWork('take_over');
+            await page.commitPage('https://mail.example.test/new',
+                '<form><label>New recipient <input id="to" value="second@example.test"></label></form>');
+            await feature.controlSharedWork('continue');
+        } finally {
+            dispatchEdit.resolve();
+        }
+
+        expect(await earlier).toMatchObject({ ok: false, errorCode: 'stale_navigation' });
+        expect(await draft.fill('#to', 'obsolete@example.test')).toMatchObject({ ok: false, errorCode: 'stale_navigation' });
+        expect(value('#to')).toBe('second@example.test');
+        expect(draft.work.read()?.messages).toEqual([t('voicePresence.browserWork.changed')]);
+        const readsBefore = machineEffect.mock.calls.length;
+        await perform(`browser.automation.${read}`, read === 'waitFor' ? { locator: '#to' } : {});
+        expect(machineEffect.mock.calls.slice(readsBefore).map(([input]) => BrowserAutomationActionRequestV1Schema.parse(input).actionKind))
+            .toContain(read === 'status' ? 'getStatus' : read);
+        expect(await draft.fill('#to', 'still-obsolete@example.test')).toMatchObject({ ok: false, errorCode: 'stale_navigation' });
+        expect(requestAtMachine()).toMatchObject({ navigationGeneration: observedGeneration });
+        expect(value('#to')).toBe('second@example.test');
+        const fresh = await perform('browser.automation.semanticSnapshot');
+        expect(fresh.output.result.resultSummary.elements).toContainEqual(expect.objectContaining({ name: 'New recipient' }));
+        expect(await draft.fill('#to', 'fresh@example.test')).toMatchObject({ ok: true });
+        expect(value('#to')).toBe('fresh@example.test');
+    });
+
+    it('does not renew the old Send review on a different document after Hand back', async () => {
+        expect(await draft.fill('#to', 'first@example.test')).toMatchObject({ ok: true });
+        const review = await draft.askToSend();
+        expect(review).toMatchObject({ ok: true, artifactId: expect.any(String) });
+        await draft.work.takeOver();
+        await draft.page.commitPage('https://mail.example.test/new', DRAFT);
+        document.querySelector<HTMLInputElement>('#to')!.value = 'second@example.test';
+        await draft.work.handBack();
+
+        expect(draft.work.read()).toMatchObject({ phase: 'refused', review: null, messages: [t('voicePresence.browserWork.changed')] });
+        expect(await draft.fill('#to', 'obsolete@example.test')).toMatchObject({ ok: false, errorCode: 'stale_navigation' });
+        expect(value('#to')).toBe('second@example.test');
+        expect(await draft.call('browser.automation.semanticSnapshot', {})).toMatchObject({ ok: true });
+        expect(await draft.askToSend()).toMatchObject({ ok: true,
+            browserForm: { fields: [expect.objectContaining({ value: 'second@example.test' }), expect.anything()] } });
+        expect(draft.work.read()?.review?.id).not.toBe(review.artifactId);
+    });
+
+    it('reads back an explicitly asked field edit and takes one later spoken yes', async () => {
+        allowSpokenApproval(true);
+        await home.setActionPolicy(draft.serverId, 'browser.automation.setValue', 'voice', 'ask');
+        const asked = await draft.tool('action_execute', { actionId: 'browser.automation.setValue',
+            input: { payload: { locator: 'role=textbox[name="To"]', value: 'approved@example.test' } } });
+        const { artifactId } = asked.output.result;
+        expect(draft.asksAloud()).toContain('Fill in To · approved@example.test');
+        const approve = () => draft.tool('approval_request_decide', { artifactId, decision: 'approve' });
+        expect(await approve()).toMatchObject({ status: 'success', output: { artifactId, kind: 'approval_request_created' } });
+        expect(value('#to')).not.toBe('approved@example.test');
+
+        draft.startsReading();
+        await draft.personSpeaks();
+        expect(await approve()).toMatchObject({ status: 'success' });
+        await vi.waitFor(() => expect(value('#to')).toBe('approved@example.test'));
+        await approve();
+        expect(home.artifacts(draft.serverId).list()).toHaveLength(1);
+        expect(machineEffect.mock.calls.filter(([input]) => BrowserAutomationActionRequestV1Schema.parse(input).actionKind === 'setValue')).toHaveLength(1);
+    });
+
+    it.each(['Voice', 'Browser toolbar'] as const)('cancels the queued Browser edit on Take control from %s and keeps the person’s text after Hand back', async (source) => {
+        const dispatch = machineEffect.getMockImplementation()!;
+        const atMachine = createDeferred<void>();
+        const release = createDeferred<void>();
+        machineEffect.mockImplementationOnce(async (...args) => {
+            atMachine.resolve();
+            await release.promise;
+            return dispatch(...args);
+        });
+        const firstReturned = vi.fn();
+        const first = draft.fill('#to', 'interrupted@example.test').then(firstReturned);
+        await atMachine.promise;
+        draft.work.pause();
+        const queuedReturned = vi.fn();
+        const queued = draft.fill('#subject', 'Voice draft').then(queuedReturned);
+        const writes = () => machineEffect.mock.calls.filter(([input]) => BrowserAutomationActionRequestV1Schema.parse(input).actionKind === 'setValue');
+        try {
+            // Let the mounted Action reach the paused step before the toolbar takes control.
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            expect(writes()).toHaveLength(1);
+            if (source === 'Voice') await draft.work.takeOver();
+            else await draft.machine.recordHumanInput({ ...draft.page, authority: 'present_user' });
+            document.querySelector<HTMLInputElement>('#subject')!.value = 'Written by the person';
+            await vi.waitFor(() => expect(queuedReturned).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: false, errorCode: 'tool_cancelled' })), { timeout: 500 });
+            expect(firstReturned).not.toHaveBeenCalled();
+            expect(writes()).toHaveLength(1);
+            release.resolve();
+            await vi.waitFor(() => expect(firstReturned).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: false, errorCode: 'human_interrupted' })), { timeout: 500 });
+        } finally {
+            release.resolve();
+            await draft.work.handBack();
+            await Promise.all([first, queued]);
+        }
+        expect(writes()).toHaveLength(1);
+        expect(draft.work.read()?.steps).toHaveLength(1);
+        expect(value('#subject')).toBe('Written by the person');
+        expect(await draft.fill('#to', 'before-read@example.test')).toMatchObject({ ok: false, errorCode: 'stale_navigation' });
+        expect(await draft.call('browser.automation.semanticSnapshot', {})).toMatchObject({ ok: true });
+        expect(await draft.fill('#to', 'after-read@example.test')).toMatchObject({ ok: true });
+        expect(value('#subject')).toBe('Written by the person');
     });
 
     const requestSend = () => draft.tool('action_execute', { actionId: 'browser.automation.click',

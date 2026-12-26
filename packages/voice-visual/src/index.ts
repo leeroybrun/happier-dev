@@ -11,7 +11,7 @@ import type {
 import { readBrowserVoiceActionBindingV1 } from '@happier-dev/protocol/actions/actionIdsBrowser';
 import { COMPUTER_CAPTURE_ACTION_ID, COMPUTER_INPUT_ACTION_ID, COMPUTER_QUERY_ACTION_ID, COMPUTER_RECORDING_ACTION_IDS_V1 } from '@happier-dev/protocol/actions/actionIds';
 import type { ActionExecuteResult } from '@happier-dev/protocol/actions/actionExecutionResult';
-import { BrowserAutomationActionResultV1Schema } from '@happier-dev/protocol/browser/automation/v1';
+import { BrowserAutomationActionResultV1Schema, isBrowserAutomationPageObservationV1 } from '@happier-dev/protocol/browser/automation/v1';
 import { ComputerActionResultV1Schema } from '@happier-dev/protocol/computer/v1';
 import { readRecord } from '@happier-dev/protocol/inputs/inputRecords';
 
@@ -302,15 +302,20 @@ export function createVoiceVisualFeature(host: VoiceVisualFeatureHost): VoiceVis
                 };
                 let result = await dispatch(request, actionRequestId);
                 const page = readPage(result);
-                if (access === 'see' && 'automationRequestId' in request && page?.errorCode === 'stale_navigation'
+                let observedNavigationGeneration: number | undefined;
+                if (!call.stayOnObservedPage && access === 'see' && 'automationRequestId' in request && page?.errorCode === 'stale_navigation'
                     && page.navigationGenerationBefore === page.navigationGenerationAfter && !merged.signal.aborted) {
                     const { navigationGenerationAfter: navigationGeneration } = page;
                     const requestId = `${actionRequestId}:${navigationGeneration}`;
                     result = await dispatch({ ...request, navigationGeneration, automationRequestId: requestId }, requestId);
-                    if (result.ok) Object.assign(selection.target, { navigationGeneration });
+                    if (result.ok && isBrowserAutomationPageObservationV1(request)) observedNavigationGeneration = navigationGeneration;
                 }
                 if (merged.signal.aborted && access === 'see' && result.ok) return refuse('tool_cancelled');
-                return readIsConcealed() ? refuse('access_denied') : result;
+                if (readIsConcealed()) return refuse('access_denied');
+                if (observedNavigationGeneration !== undefined) {
+                    Object.assign(selection.target, { navigationGeneration: observedNavigationGeneration });
+                }
+                return result;
             } finally {
                 merged.dispose();
             }
