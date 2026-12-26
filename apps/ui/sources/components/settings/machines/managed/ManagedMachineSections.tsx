@@ -75,10 +75,11 @@ import { formatAsOfTime } from '@/utils/time/formatAsOfTime';
 import { describeManagedLifecycleState, describeManagedNativePower, resolveManagedDestructiveAction, resolveManagedNativeEndState } from './managedLifecyclePresentation';
 import { answerManagedCreationEstablish } from './managedCreationPrompt';
 import { useMachineRecovery } from '@/hooks/machine/useMachineRecovery';
-import { canPresentManagedMachineControl, canStartManagedMachine, managedConfirmedAbsenceState, managedCreationState, currentManagedCreationOperation, isManagedMachineBeingDeleted, describeManagedComputerKeyUnavailable, describeManagedCreation, isManagedCreationCanceledBeforeMade, isManagedMachineNotFound, isManagedMachineResourceAbsent, managedReceiptPowerIntents, readManagedInstallationPrompt, isManagedGuestPayloadStale, type ManagedCreationContext } from './managedCreationPresentation';
+import { canPresentManagedMachineControl, canStartManagedMachine, managedConfirmedAbsenceState, managedCreationState, currentManagedCreationOperation, isManagedMachineBeingDeleted, describeManagedComputerKeyUnavailable, describeManagedCreation, isManagedCreationCanceledBeforeMade, isManagedMachineNotFound, isManagedMachineResourceAbsent, managedReceiptPowerIntents, readManagedInstallationPrompt, isManagedGuestPayloadStale, buildManagedInstallationRetryInput, type ManagedCreationContext } from './managedCreationPresentation';
 import { openInboxMachineSignInTarget, useInboxMachineSignInItems } from '@/hooks/inbox/useInboxMachineSignInItems';
 import type { InboxMachineSignInTarget } from '@/components/inbox/inboxItems';
-import { useMachineSignInConfirmation } from '@/components/inbox/cards/MachineSignInConfirm';
+import { describeMachineSignInRefusal, useMachineSignInConfirmation } from '@/components/inbox/cards/MachineSignInConfirm';
+import { ManagedMachineFullAccessSection } from './ManagedMachineFullAccessSection';
 import { useManagedMachineActionOperation } from '@/sync/domains/actionOperations/useActionOperations';
 import { useManagedMachineOperationRead } from './useManagedMachineOperationRead';
 import { readManagedMachinePolicyParent, readManagedMachineRebuildReview } from './managedMachinePolicyParent';
@@ -394,11 +395,12 @@ function ManagedMachineFullSections(props: FullSectionProps) {
     const enrolledActivity = useMachineActivity(operation?.snapshot.state === 'failed' ? enrolledMachine : null);
     const [operationReadRevision, refreshOperation] = React.useReducer(value => value + 1, 0);
     const operationRefreshThroughAction = React.useRef(false);
+    const fullAccessOperationId = React.useRef<string | null>(null);
     const currentControllerAvailable = requiredController !== null;
     useManagedMachineOperationRead({ machine, serverId: props.serverId, binding: props.binding, current: props.current,
         controllerAvailable: currentControllerAvailable, executeAction: props.executeAction,
         respond: async answer => { await run('machines.managed.bootstrap.respond', answer); },
-        revision: operationReadRevision, throughAction: operationRefreshThroughAction });
+        revision: operationReadRevision, throughAction: operationRefreshThroughAction, fullAccessOperationId });
 
     const withActionDispatch = (executeAction: Execute['confirmed']) => async (actionId: ManagedSectionActionId, input: unknown, onSucceeded?: (result: unknown) => void,
         onFailed?: () => void): Promise<boolean> => {
@@ -425,10 +427,10 @@ function ManagedMachineFullSections(props: FullSectionProps) {
                 : actionId === 'machines.managed.inspect' && !(input && typeof input === 'object' && 'includeGuestDiagnostics' in input && input.includeGuestDiagnostics)
                     ? 'check' : undefined;
             setError(describeManagedActionFailureDiagnostic(code, failure?.details, failure?.requestId, failure?.failureCause),
-                code === 'computer_key_unavailable' ? describeManagedComputerKeyUnavailable(machine, providerName) : resolveActionExecutionFailureMessage({ ok: false, errorCode: code, details: failure?.details, failureCause: failure?.failureCause },
+                (actionId === 'machines.managed.bootstrap.respond' ? describeMachineSignInRefusal(code) : null) ?? (code === 'computer_key_unavailable' ? describeManagedComputerKeyUnavailable(machine, providerName) : resolveActionExecutionFailureMessage({ ok: false, errorCode: code, details: failure?.details, failureCause: failure?.failureCause },
                     // Everything but Setup is carried by the managing computer: a refusal for one that's away names it.
                     t('common.requestFailed'), { closedCodesOnly: true, machine: { displayName: actionId === 'machines.setup.apply' ? machineName : controllerName }, ...(actionId === 'machines.setup.apply'
-                        ? { targetUnavailableMessage: t('errors.machineNotAnsweringNamed', { machine: machineName }) } : {}) }) ?? undefined,
+                        ? { targetUnavailableMessage: t('errors.machineNotAnsweringNamed', { machine: machineName }) } : {}) })) ?? undefined,
                 placement,
                 // Its managing computer is away, so nothing reached the provider and the computer may run on there.
                 canManage && machine.controller !== undefined && readMachineAvailabilityReason(failure?.details) === 'machine_offline'
@@ -872,9 +874,12 @@ function ManagedMachineFullSections(props: FullSectionProps) {
     // Someone who can't read the managing computer's task still has the sign-in the Home keeps waiting for them.
     const waitingSignIn = useInboxMachineSignInItems(props.binding ?? null).find(item => item.openTarget.managedId === machine.id)?.openTarget;
     const signIn = useMachineSignInConfirmation(waitingSignIn, confirmSignIn);
+    // A computer that already works is asked again only for full access: the question's one answer is that button.
+    const fullAccessQuestion = creatorScoped && machine.enrolledMachineId && installationPrompt?.kind === 'auth.approveRemoteProvisioning'
+        ? installationPrompt : null;
     // The creator observer answers enrollment on its own; while that answer is pending, `pending` hides this control,
     // and if it was refused, the question stays open here for the member to answer.
-    const answerPrompt = canRecoverCreation && (currentControllerAvailable || creatorScoped) && installationPrompt
+    const answerPrompt = canRecoverCreation && (currentControllerAvailable || creatorScoped) && installationPrompt && !fullAccessQuestion
         && installationOperation ? (approved: boolean) => {
         const { taskId, ...prompt } = installationPrompt;
         const correlation = { ...target, serverId: props.serverId, operationId: installationOperation.snapshot.operationId, taskId };
@@ -895,6 +900,26 @@ function ManagedMachineFullSections(props: FullSectionProps) {
         { tag: 'ManagedMachineSections.answerPrompt' });
     } : undefined;
     const resourceEnded = resourceConfirmedAbsent;
+    const signsInAgain = installationOperation?.snapshot.state === 'running' && installationOperation.snapshot.actionId === MANAGED_BOOTSTRAP_RETRY_ACTION_ID_V1;
+    const giveFullAccess = () => fireAndForget((async () => {
+        if (fullAccessQuestion && installationOperation) {
+            // Asked on an earlier visit, and still waiting for the person.
+            const { taskId, ...prompt } = fullAccessQuestion;
+            await run('machines.managed.bootstrap.respond', { ...target, serverId: props.serverId,
+                operationId: installationOperation.snapshot.operationId, taskId, purpose: 'approve', prompt, approved: true, fullAccess: true });
+            return;
+        }
+        await runConfirmed(MANAGED_BOOTSTRAP_RETRY_ACTION_ID_V1, buildManagedInstallationRetryInput(machine, { signInAgain: true }), result => {
+            fullAccessOperationId.current = ManagedMachineActionOutputSchemasV1[MANAGED_BOOTSTRAP_RETRY_ACTION_ID_V1].parse(result).operation?.operationId ?? null;
+        });
+    })(), { tag: 'ManagedMachineSections.giveFullAccess' });
+    // Only the member it was made for sees this, and only while it works without their key.
+    const worksWithoutKey = enrolledMachine?.accessClass === 'restricted' && machine.creationState === 'active' && !resourceEnded;
+    const fullAccess = !worksWithoutKey ? null : includedHours ? cloudComputerOffer.offer?.encrypted === true ? <ManagedMachineFullAccessSection /> : null
+        : creatorScoped && machine.controllerAccess ? <ManagedMachineFullAccessSection give={{ onPress: giveFullAccess,
+            loading: pending === MANAGED_BOOTSTRAP_RETRY_ACTION_ID_V1 || signsInAgain && !fullAccessQuestion,
+            disabled: !canRecoverCreation || signsInAgain && !fullAccessQuestion || wakeAvailability?.kind === 'unavailable',
+            ...(wakeAvailability?.kind === 'unavailable' ? { waitsFor: controllerRequired(controllerName) } : {}) }} /> : null;
     const offersDeleteNow = canDelete && (currentControllerAvailable || creatorScoped);
     const canCancelCreation = !attached && !machine.enrolledMachineId && machine.creationState === 'active' && machine.allocation !== 'confirmed-absent';
     const cancelCreation = () => fireAndForget(runConfirmed('machines.managed.cancel', { ...target, expectedIntentRevision: machine.intentRevision }),
@@ -984,7 +1009,7 @@ function ManagedMachineFullSections(props: FullSectionProps) {
             {...(!pendingDeleteApprovalId ? { reviewApproval: (artifactId: string) => router.push(
                 `/inbox/approvals/${encodeURIComponent(artifactId)}?serverId=${encodeURIComponent(props.serverId)}` as never) } : {})}
             answerPrompt={answerPrompt}
-            {...(waitingSignIn && !installationPrompt ? { signIn } : {})}
+            {...(waitingSignIn && !installationPrompt && !worksWithoutKey ? { signIn } : {})}
             checking={pending === 'machines.managed.inspect' && inspectPurpose === 'check'}
             starting={pending === 'machines.managed.power.set'}
             providerAvailable={creationContext.providerAvailable}
@@ -1055,6 +1080,7 @@ function ManagedMachineFullSections(props: FullSectionProps) {
                     <RoundButton title={t('managedController.moveShort')} display="secondary" size="small"
                         testID="managed-machine.controller-unavailable:move"
                         onPress={reviewMove} /> : undefined} /></ItemGroup>}
+        {fullAccess}
         {moveReview?.key === reviewKey && canMove ? <ManagedControllerMoveList testID="managed-machine.move-candidates"
             checkingId={moveCheckingId} onCheck={id => fireAndForget(checkMoveDestination(id), { tag: 'ManagedMachineSections.moveCheck' })}
             candidates={(controllerMachines ?? []).map(row => {

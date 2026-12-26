@@ -2013,6 +2013,7 @@ export function createManagedMachineAcquisitionDriver(input: ManagedMachineAcqui
                     options.context?.operationOwnerUpdate?.update({ domainRef: { kind: 'managedMachine', id: retained.machine.id } });
                     options.context?.operationAcceptance?.accept(accepted);
                     await reconcileOnce({ input, options: recoveryOptions, client: recoveryClient, machine: retained.machine, action, hydrator,
+                        ...(request?.signInAgain ? { signInAgain: true as const } : {}),
                         guestCli: readExternalActionManagedRetryGuestCliV1(options.context?.externalActionExecutionAuthorization?.binding) });
                     return accepted;
                 }

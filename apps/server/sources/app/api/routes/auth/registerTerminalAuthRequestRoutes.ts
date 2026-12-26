@@ -2,7 +2,7 @@ import { resolveManagedTerminalClaimInTx } from "@/app/auth/managedTerminalEnrol
 import { completeTerminalAuthRequestInTx, isTerminalAuthRequestDeclined, terminalAuthCompletionFailure, verifyApprovedInstallationBinding } from "./completeTerminalAuthRequest";
 import { admitPairingApproverInTx } from "./pairingApproverCurrentness";
 import { readManagedEnrollmentAccountId } from "@/app/machines/managed/managedRows";
-import { readManagedEnrollmentAccessInTx } from "@/app/machines/managed/restrictedControllerEnrollment";
+import { readManagedEnrollmentAccessInTx, retainRestrictedKeySelfBindingInTx } from "@/app/machines/managed/restrictedControllerEnrollment";
 import { z } from "zod/mini";
 import * as privacyKit from "privacy-kit";
 import { createHash } from "node:crypto";
@@ -29,6 +29,7 @@ import {
 import { type AuthTokenAuthenticationEvidenceV1 } from '@happier-dev/protocol/auth/authToken';
 import { readRequestHomeEnv } from "@/app/home/settings/requestHomeEnv";
 import {
+    MachineInstallationKeySelfBindingV1Schema,
     MachineInstallationPairingCandidateV1Schema,
 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
 
@@ -519,8 +520,10 @@ export function registerTerminalAuthRequestRoutes(
                 accessClass: z.optional(MachineAccessClassV1Schema),
                 authorizeUnattendedTeamAccess: z.optional(z.boolean()),
                 installationBinding: z.optional(z.unknown()),
-                /** The computer whose already admitted acquire this answers with nobody present. It only ever refuses more. */
-                admittedManagedMachine: z.optional(z.strictObject({ homeId: z.string(), managedId: z.string() })),
+                /** The computer whose sign-in this answers restricted, or with nobody present. It only ever refuses more. */
+                admittedManagedMachine: z.optional(z.strictObject({ homeId: z.string(), managedId: z.string(),
+                    /** The answering device's seal over a Restricted computer's own keys, kept for its registration. */
+                    installationKeySelfBindingV1: z.optional(MachineInstallationKeySelfBindingV1Schema) })),
             }),
             response: {
                 200: TerminalApprovalSuccessSchema,
@@ -573,18 +576,28 @@ export function registerTerminalAuthRequestRoutes(
             const approver = await admitPairingApproverInTx(tx, request);
             if (approver === "invalid_token") return { status: approver } as const;
             if (approver === "present_user_required") return { status: approver } as const;
+            const managed = admittedManagedMachine
+                ? await tx.managedMachine.findUnique({ where: { id: admittedManagedMachine.managedId } }) : null;
             if (admittedManagedMachine) {
-                const row = await tx.managedMachine.findUnique({ where: { id: admittedManagedMachine.managedId } });
-                if (row?.homeId !== admittedManagedMachine.homeId || readManagedEnrollmentAccountId(row) !== request.userId
-                    || !(await readManagedEnrollmentAccessInTx(tx, row)).unattendedSignInAllowed) {
+                if (managed?.homeId !== admittedManagedMachine.homeId || readManagedEnrollmentAccountId(managed) !== request.userId) {
+                    return { status: "present_user_required" } as const;
+                }
+                const { unattendedSignIn } = await readManagedEnrollmentAccessInTx(tx, managed);
+                if (unattendedSignIn !== "full" && !(restricted && unattendedSignIn === "restricted")) {
                     return { status: "present_user_required" } as const;
                 }
             }
-            return completeTerminalAuthRequestInTx(tx, {
+            const completed = await completeTerminalAuthRequestInTx(tx, {
                 accountId: request.userId, publicKeyHex, response: request.body.response, responseKind,
                 restricted, requestedUnattendedAccess, submittedInstallationBinding, bindingHomeId,
                 requestHomeEnv, authenticationEvidence: request.authTokenAuthenticationEvidence, isTerminalAuthExpired,
             });
+            const seal = admittedManagedMachine?.installationKeySelfBindingV1;
+            if (completed.status === "success" && completed.binding && restricted && managed && seal) {
+                const { machineId, installationId } = completed.binding;
+                await retainRestrictedKeySelfBindingInTx(tx, managed, { machineId, installationId, seal });
+            }
+            return completed;
         });
 
         if (outcome.status === "present_user_required") return reply.code(403).send({ error: outcome.status });

@@ -1,8 +1,12 @@
 import { deriveAccountMlDsa65PublicKey } from '@happier-dev/protocol/crypto/accountMlDsa65';
+import { computeAccountPqBindingDigest, type AccountPqCurrentBinding } from '@happier-dev/protocol/crypto/accountPqCurrentBinding';
+import { deriveAccountXWingDraft11PublicKey } from '@happier-dev/protocol/crypto/xWingDraft11';
+import { requireAccountSealCurrentnessProofV1, requireOwnAccountSealRecipientV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
 import { deriveAccountSigningSeedV2 } from '@happier-dev/protocol/crypto/keyDerivation';
 import {
     MachineInstallationPairingCandidateV1Schema,
     readVerifiedMachineInstallationPairingCandidateV1,
+    sealMachineInstallationKeySelfBindingV1,
     signMachineInstallationBindingV1,
     type MachineInstallationBindingV1,
 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
@@ -36,15 +40,18 @@ export async function resolveTerminalPairingCurrentness(params: Readonly<{
  * Only a device holding the active recovery key signs the terminal's installation
  * binding. Other approvers pair the Machine Full. The Home verifies the
  * signature against the Account's enrolled key before it stores it.
+ * A restricted answer also seals which keys the person's devices may trust for that computer.
  */
 function prepareInstallationApproval(params: Readonly<{
     credentials: AuthCredentials;
     homeId: string;
     pairingSecret: Uint8Array;
     terminalPublicKey: Uint8Array;
+    restricted?: Readonly<{ contentRoot: Uint8Array; accountMlDsa65Pk: string }>;
 }>): ((candidate: unknown) => Promise<Readonly<{
     installationBinding: MachineInstallationBindingV1;
     accountMlDsa65PublicKey?: Uint8Array;
+    installationKeySelfBindingV1?: string;
 }> | null>) | undefined {
     const { credentials } = params;
     if (!isLegacyAuthCredentials(credentials) || readAccountE2eeCustody(credentials) !== 'active') return undefined;
@@ -63,6 +70,17 @@ function prepareInstallationApproval(params: Readonly<{
                 accountMlDsa65Pk: encodeBase64(publicKey, 'base64url'),
             });
             if (!installationBinding) return null;
+            const { restricted } = params;
+            if (restricted) {
+                // The computer accepts the keys named in the sealed answer: they have to be this device's own.
+                if (restricted.accountMlDsa65Pk !== encodeBase64(publicKey, 'base64url')) return null;
+                return { installationBinding, installationKeySelfBindingV1: sealMachineInstallationKeySelfBindingV1({
+                    contentRoot: restricted.contentRoot, randomBytes: getRandomBytes, restricted: true,
+                    target: { homeId: payload.homeId, accountId: payload.accountId, machineId: payload.machineId,
+                        installationId: payload.installationId,
+                        installationPublicKey: decodeBase64(payload.installationEd25519Pk, 'base64url'),
+                        installationXWingPublicKey: decodeBase64(payload.installationXWingPk, 'base64url') } }) };
+            }
             const advertisesPin = MachineInstallationPairingCandidateV1Schema.parse(candidate).supportsAccountSigningKeyPin === true;
             return { installationBinding, ...(advertisesPin ? { accountMlDsa65PublicKey: publicKey } : {}) };
         } finally {
@@ -81,6 +99,8 @@ type ApproveTerminalPairingParams = Readonly<{
     /** Home relayed the terminal key and pairing secret, so Home could have chosen them. */
     relayedByHome?: true;
     admittedManagedMachine?: Readonly<{ homeId: string; managedId: string }>;
+    /** A computer somebody else manages: an encrypted Account signs it in restricted, without its key. A plain Account has no key. */
+    restrictedManagedMachine?: Readonly<{ homeId: string; managedId: string }>;
     signal?: AbortSignal;
 }>;
 
@@ -113,6 +133,7 @@ export async function approveTerminalPairing(params: ApproveTerminalPairingParam
             return 'plain_pairing_disabled';
         }
     }
+    const restrictedManagedMachine = material.type === 'tokenOnly' ? undefined : params.restrictedManagedMachine;
     const provisioningContext = {
         terminalEphemeralPublicKey: params.requesterPublicKey,
         pairingSecret: params.pairingContext.secret,
@@ -121,27 +142,40 @@ export async function approveTerminalPairing(params: ApproveTerminalPairingParam
     };
     try {
         params.signal?.throwIfAborted();
+        let restrictedAccount: AccountPqCurrentBinding | undefined;
+        if (restrictedManagedMachine && material.type !== 'tokenOnly') {
+            const signedXWingRecipient = requireAccountSealCurrentnessProofV1(currentness);
+            await requireOwnAccountSealRecipientV1({ homeId: params.target.homeServerIdentityId, signedXWingRecipient,
+                own: { accountId: parseToken(params.targetCredentials.token),
+                    xWingPublicKey: await deriveAccountXWingDraft11PublicKey(material.contentRoot) } });
+            restrictedAccount = signedXWingRecipient.binding;
+        }
         const result = await authApproveWithTransport({
             transport: params.target,
             token: params.targetCredentials.token,
             publicKeyBase64: encodeBase64(params.requesterPublicKey),
             responseBase64: accountMlDsa65PublicKey => {
                 try {
+                    if (restrictedAccount) return encodeBase64(buildTerminalProvisioningV3Response(provisioningContext,
+                        { type: 'restricted', accountPqBindingDigest: computeAccountPqBindingDigest(restrictedAccount) }));
                     return encodeBase64(buildTerminalProvisioningV3Response(provisioningContext, { ...material, accountMlDsa65PublicKey }));
                 } finally {
                     if (material.type === 'rotatedContent') material.contentRoot.fill(0);
                 }
             },
-            responseKind: material.type,
+            responseKind: restrictedAccount ? 'restricted' : material.type,
             prepareInstallationApproval: prepareInstallationApproval({
                 credentials: params.targetCredentials,
                 homeId: params.target.homeServerIdentityId,
                 pairingSecret: params.pairingContext.secret,
                 terminalPublicKey: params.requesterPublicKey,
+                ...(restrictedAccount && material.type !== 'tokenOnly'
+                    ? { restricted: { contentRoot: material.contentRoot, accountMlDsa65Pk: restrictedAccount.mlDsa65Pk } } : {}),
             }),
             signal: params.signal,
             ...(params.admittedRequest ? { admittedRequest: params.admittedRequest } : {}),
-            ...(params.admittedManagedMachine ? { admittedManagedMachine: params.admittedManagedMachine } : {}),
+            ...(restrictedManagedMachine || params.admittedManagedMachine
+                ? { admittedManagedMachine: restrictedManagedMachine ?? params.admittedManagedMachine } : {}),
         });
         return params.admittedRequest ? result : result.status;
     } finally {

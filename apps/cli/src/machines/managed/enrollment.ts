@@ -60,7 +60,7 @@ export type ManagedMachineEnrollmentInput = Readonly<{
   /** The task's current unanswered question, then `null` once it is answered, so the waiting surface can ask it. */
   onPrompt?: (prompt: ManagedMachineBootstrapPromptV1 | null) => void;
   onSignInOccurrence?: Parameters<typeof createManagedBootstrapTaskRunner>[0]['onSignInOccurrence'];
-}> & Pick<PortableManagedMachineEnrollmentInput, 'presetCredentialBroker' | 'supportsAgentNativeSandbox' | 'preparedCliPath' | 'bootstrapRegistration'>;
+}> & Pick<PortableManagedMachineEnrollmentInput, 'presetCredentialBroker' | 'supportsAgentNativeSandbox' | 'preparedCliPath' | 'bootstrapRegistration' | 'signInAgain'>;
 
 export type DeploymentAppMachineEnrollmentInput = Omit<PortableDeploymentAppEnrollmentInput, 'channel'>
   & Pick<ManagedMachineEnrollmentInput, 'channel' | 'invocationAuthority' | 'onEvent' | 'onTask' | 'onPrompt'>
@@ -146,7 +146,7 @@ export async function runManagedMachineEnrollment(input: ManagedMachineEnrollmen
     },
     approveLocalAuthRequest,
     approveAdmittedEnrollmentRequest: input.approveManagedPairing ? approveLocalAuthRequest : undefined,
-    ...(deps.materializeBootstrapCredential ? { runSshTask: async ({ configuration, reviewedChild, carrier, trustedHostKey, resumeMachineId, bootstrapRegistration, preparedCliPath, assertCurrent, prepareDedicatedBootstrap, deliverAuthApproval, approveAdmittedEnrollmentRequest, onEnrollmentDeadline }: Parameters<NonNullable<PortableEnrollmentDependencies['runSshTask']>>[0]) => {
+    ...(deps.materializeBootstrapCredential ? { runSshTask: async ({ configuration, reviewedChild, carrier, trustedHostKey, resumeMachineId, signInAgain, bootstrapRegistration, preparedCliPath, assertCurrent, prepareDedicatedBootstrap, deliverAuthApproval, approveAdmittedEnrollmentRequest, onEnrollmentDeadline }: Parameters<NonNullable<PortableEnrollmentDependencies['runSshTask']>>[0]) => {
       const [credentialResult, trustResult, bootstrapModuleResult] = await Promise.allSettled([
         deps.materializeBootstrapCredential!(carrier.credentialRef),
         resolveManagedEnrollmentSshTrust({ correlation, carrier, trustedHostKey }),
@@ -160,7 +160,7 @@ export async function runManagedMachineEnrollment(input: ManagedMachineEnrollmen
         if (bootstrapModuleResult.status === 'rejected') throw bootstrapModuleResult.reason;
         const trust = trustResult.value;
         const { createLiveRemoteSshBootstrapTaskKind } = bootstrapModuleResult.value;
-        const task = createLiveRemoteSshBootstrapTaskKind({ reviewedChild, prepareDedicatedBootstrap, resumeMachineId, bootstrapRegistration, preparedCliPath, onEnrollmentDeadline, deliverAuthApproval, approveLocalAuthRequest, approveAdmittedEnrollmentRequest,
+        const task = createLiveRemoteSshBootstrapTaskKind({ reviewedChild, prepareDedicatedBootstrap, resumeMachineId, signInAgain, bootstrapRegistration, preparedCliPath, onEnrollmentDeadline, deliverAuthApproval, approveLocalAuthRequest, approveAdmittedEnrollmentRequest,
           assertManagedEnrollmentCurrent: assertCurrent });
         return await runPreparedTask({ run: async ctx => task.run({ ...ctx, params: { ...configuration, ssh: {
           target: `${carrier.user}@${carrier.address}`, auth: 'keyfile', identityFile: credential!.path,

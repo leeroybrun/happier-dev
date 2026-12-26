@@ -47,6 +47,8 @@ export async function buildTerminalInstallationBindingCandidate(params: Readonly
     pairingSecret: Uint8Array;
     terminalPublicKey: Uint8Array;
     homeServerIdentityId: string;
+    /** This terminal can also start with a restricted sign-in, which carries no Account key. */
+    supportsRestrictedMachine?: true;
 }>): Promise<MachineInstallationPairingCandidateV1> {
     const installation = await readOrCreateInstallationIdentity();
     const registration = await readMachineRegistration();
@@ -61,6 +63,7 @@ export async function buildTerminalInstallationBindingCandidate(params: Readonly
             installationXWingPk: await readInstallationXWingPublicKey(installation),
             machineId,
             supportsAccountSigningKeyPin: true,
+            ...(params.supportsRestrictedMachine ? { supportsRestrictedMachine: true } : {}),
             ...(previousAccount && previousMachineId ? { previousAccount: {
                 accountDigest: computeMachineInstallationPairingAccountDigestV1(params.homeServerIdentityId, previousAccount),
                 machineId: previousMachineId,

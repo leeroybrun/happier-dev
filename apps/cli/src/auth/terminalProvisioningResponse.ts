@@ -78,9 +78,11 @@ export function openTerminalProvisioningResponse(params: Readonly<{
   pairing: TerminalPairingAuthentication | null;
   nowMs: number;
   supportsTokenOnly?: boolean;
+  /** Only for a caller that registers a restricted sign-in through its verified binding. */
+  supportsRestrictedMachine?: true;
 }>): OpenTerminalProvisioningResponseResult | (TerminalPairingFailure & { type: 'failure' }) {
   if (!params.pairing) return { type: 'failure', ...TERMINAL_PAIRING_FAILURES.unknown_pairing_envelope };
-  const claim = claimTerminalProvisioningV3Response({
+  const context = {
     payload: params.payload,
     recipientSecretKey: params.terminalSecretKey,
     terminalEphemeralPublicKey: params.terminalPublicKey,
@@ -88,7 +90,10 @@ export function openTerminalProvisioningResponse(params: Readonly<{
     createdAtMs: params.pairing.createdAtMs,
     expiresAtMs: params.pairing.expiresAtMs,
     nowMs: params.nowMs,
-  });
+  };
+  const claim = params.supportsRestrictedMachine
+    ? claimTerminalProvisioningV3Response({ ...context, supportsRestrictedMachine: true })
+    : claimTerminalProvisioningV3Response(context);
   if (!claim.ok) return { type: 'failure', ...TERMINAL_PAIRING_FAILURES[claim.reason] };
   return claim.material.type === 'tokenOnly' && params.supportsTokenOnly !== true
     ? { type: 'failure', ...TERMINAL_PAIRING_FAILURES.unknown_pairing_envelope }

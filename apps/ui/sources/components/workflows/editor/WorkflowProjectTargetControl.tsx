@@ -20,6 +20,7 @@ import { resolveNewSessionCheckoutChipModel } from '@/components/sessions/new/mo
 import { WORKSPACE_NEW_WORKTREE_OPTION_ID, type WorktreeSelectionStepScope } from '@/components/sessions/new/hooks/screenModel/buildWorktreeSelectionListSteps';
 import { SessionAuthoringFieldSelectTrigger } from '@/components/sessions/authoring/controls/SessionAuthoringFieldSelectTrigger';
 import { useMachinePreset } from '@/components/settings/machines/managed/useMachinePresets';
+import type { OpenedManagedMachinePresetV1 } from '@/sync/ops/machines/machinePresetCollectionClient';
 import { Icon } from '@/components/ui/icons/Icon';
 import { AgentInputRailChip } from '@/components/sessions/agentInput/definitions/agentInputChipRowReach';
 import { AGENT_INPUT_CHIP_ICON_SIZE_PX, AGENT_INPUT_CHIP_ICON_STYLE } from '@/components/sessions/agentInput/definitions/agentInputChipIconMetrics';
@@ -143,6 +144,8 @@ export function useWorkflowPlace(params: Readonly<{
     /** `null`: the work has no folder or repository. */
     code: Readonly<{ kind: 'repository' | 'directory'; value: string; label: string }> | null;
     summary: string | null;
+    /** The saved cloud computer chosen here, once it is read. */
+    preset: OpenedManagedMachinePresetV1 | null;
 }> {
     const { target, machineHomeDir } = params;
     const placement = target && 'sessionPlacement' in target ? target.sessionPlacement : undefined;
@@ -168,7 +171,7 @@ export function useWorkflowPlace(params: Readonly<{
         ...(code ? [code.label] : made || typeof target.directory !== 'string' ? [t('newSession.folder.noFolder')] : []),
         ...(sandbox ? [held?.name ?? sandbox.configuredSandbox!.presetId] : []),
     ].join(' · ');
-    return { machineName, code, summary };
+    return { machineName, code, summary, preset: preset ? held : null };
 }
 
 export type WorkflowWhereRowRenderer = (row: 'machine' | 'folder' | 'workspace', label: string, control: React.ReactNode) => React.ReactNode;

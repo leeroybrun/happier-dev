@@ -2047,14 +2047,17 @@ describe('mounted managed configurator', () => {
     { access: 'restricted', computer: 'shared', saysFull: true },
     { access: 'restricted', computer: 'own', saysFull: false },
     { access: 'full', computer: 'unseen', saysFull: false },
-  ] as const)('says beside Create that a computer somebody else manages signs in with Full access ($access, $computer)', async ({ access, computer, saysFull }) => {
-    const host = `delegated-access-${access}-${computer}`;
-    const homeId = `srv_delegated_${access}_${computer}`;
+    { access: 'restricted', computer: 'unseen', saysFull: false, encrypted: true },
+  ] as const)('says beside Create that a computer somebody else manages signs in with Full access ($access, $computer, $encrypted)', async ({ access, computer, saysFull, ...row }) => {
+    const encrypted = 'encrypted' in row;
+    const host = `delegated-access-${access}-${computer}${encrypted ? '-encrypted' : ''}`;
+    const homeId = `srv_delegated_${access}_${computer}${encrypted ? '_encrypted' : ''}`;
     const serverId = await addPresetHome({ name: 'Compute', serverUrl: `https://${host}.example.test`,
       serverIdentityId: homeId, accountId: 'owner', currentAccount: true, teamsEnabled: true });
     const { teamSummaryFixture, teamCapabilitiesFixture } = await import('@/dev/testkit/fixtures/teamFixtures');
     harness.answer(serverId, '/v1/teams/get', { body: teamSummaryFixture({ id: 'team-1', viewerRole: 'member', capabilities: teamCapabilitiesFixture({}) }) });
     harness.answer(serverId, ACCOUNT_CLOUD_MACHINE_DEFAULT_ACCESS_PATH_V1, { body: { cloudMachineDefaultAccess: access } });
+    harness.answer(serverId, 'GET /v1/account/encryption', { body: { mode: encrypted ? 'e2ee' : 'plain', updatedAt: 1 } });
     const launch = { provider: provisioner.contribution, schemaVersion: 1, name: 'Shared machine', choices: { cpu: 2 } };
     const saved = createPlainManagedMachinePresetFixture({ id: host, homeId, revision: 0,
       name: 'Shared machine', owner: { kind: 'team', teamId: 'team-1' }, controller: defaultController, launch, teamAcquireDelegated: true });
@@ -2073,7 +2076,9 @@ describe('mounted managed configurator', () => {
       await waitForHomeGovernance(() => expect(screen.getTextContent()).toContain(expected));
       if (computer !== 'own') await waitForHomeGovernance(() => expect(harness.requestsFor(ACCOUNT_CLOUD_MACHINE_DEFAULT_ACCESS_PATH_V1)).not.toHaveLength(0));
       await flushHookEffects();
-      expect(screen.getTextContent()).not.toContain(other);
+      // Where the page shows text keys, the key of the full sentence begins with the other's.
+      const text = screen.getTextContent();
+      expect(saysFull ? text.replaceAll(expected, '') : text).not.toContain(other);
     } finally { await screen.unmount(); }
   });
 

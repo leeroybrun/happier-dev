@@ -1,4 +1,4 @@
-import type { AccountPqCurrentBindingProof } from '@happier-dev/protocol/crypto/accountPqCurrentBinding';
+import { computeAccountPqBindingDigest, type AccountPqCurrentBindingProof } from '@happier-dev/protocol/crypto/accountPqCurrentBinding';
 import { sealRestrictedWorkflowRunDeliveryV1, type RestrictedWorkflowFirstStart } from '@happier-dev/protocol/automations/automationArmedWorkflowMaterialV1';
 import { readDueStartSignIns } from '@/daemon/connectedServices/sessionGrants/lendConnectedAccounts';
 import { useTeamArmedWorkflowFirstStart } from '@/daemon/workflows/restrictedWorkflowRunClaimPlaintext';
@@ -8,7 +8,7 @@ import type { AccountArmedWorkflowGrantV1, ArmedWorkflowRunFrozenInputsV1 } from
 import { deriveAccountXWingSeedV1 } from '@happier-dev/protocol/crypto/keyDerivation';
 import { createXWingDraft11Recipient } from '@happier-dev/protocol/crypto/xWingDraft11';
 import {
-  sealMachineInstallationKeySelfBindingV1, signMachineInstallationBindingV2, signMachineInstallationBindingV3,
+  readVerifiedMachineInstallationPairingCandidateV1, sealMachineInstallationKeySelfBindingV1, signMachineInstallationBindingV2, signMachineInstallationBindingV3,
   verifyMachineInstallationBindingV1, type MachineInstallationBindingPayloadV1,
   type MachineInstallationPublicFactsV1,
 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
@@ -16,6 +16,7 @@ import {
 import { resolveCliAccountScopedCryptoMaterial } from '@/auth/accountScopedCryptoMaterial';
 import { readInstallationXWingPublicKey } from '@/daemon/identity/readInstallationXWingPublicKey';
 import { readInstallationIdentityIfExistsSync } from '@/daemon/identity/store';
+import { readMachineRegistration } from '@/daemon/machineIdentity/machineRegistrationStore';
 import { readPairedInstallationBinding } from '@/daemon/machineIdentity/pairedInstallationBinding';
 import { readAccountE2eeCustody, type StoredCredentials } from '@/persistence';
 import { ManagedMachineControllerError } from './controllerErrors';
@@ -67,6 +68,26 @@ export async function signManagedEnrollmentInstallation(input: Readonly<{
     target: { homeId, accountId, machineId, installationId: installation.installationId,
       installationPublicKey: Buffer.from(installation.installationEd25519Pk, 'base64url'),
       installationXWingPublicKey: Buffer.from(installation.installationXWingPk, 'base64url') } }) };
+}
+
+/** A restricted answer to a waiting computer's sign-in question: this paired computer signs for it, and hands over no Account key. */
+export async function signRestrictedPairingAnswer(input: Readonly<{
+  homeId: string; accountId: string; credentials: StoredCredentials; accountBinding: AccountPqCurrentBindingProof;
+  candidate: unknown; pairingSecret: Uint8Array; terminalPublicKey: Uint8Array;
+}>) {
+  const { homeId, accountId, credentials, accountBinding: { binding } } = input;
+  const waiting = readVerifiedMachineInstallationPairingCandidateV1({ ...input, homeId, accountId });
+  const registration = await readMachineRegistration();
+  const machineId = registration.machineIdByAccountId?.[accountId] ?? registration.machineId;
+  const installationId = readInstallationIdentityIfExistsSync()?.installationId;
+  if (!waiting || binding.homeId !== homeId || binding.accountId !== accountId || !machineId || !installationId) {
+    throw new ManagedMachineControllerError('controller_pairing_required');
+  }
+  const signed = await signManagedEnrollmentInstallation({ homeId, accountId, machineId: waiting.machineId,
+    accountMlDsa65Pk: binding.mlDsa65Pk, accountXWingPk: binding.xWingDraft11Pk, credentials, controller: { machineId, installationId },
+    installation: { installationId: waiting.installationId, installationEd25519Pk: waiting.installationEd25519Pk,
+      installationXWingPk: waiting.installationXWingPk } });
+  return { ...signed, accountPqBindingDigest: computeAccountPqBindingDigest(binding) };
 }
 
 /** What the person chose for their Actions since they saved it holds for the start that is due now. */

@@ -250,6 +250,14 @@ describe('Account-owned managed control without a controller', () => {
         await expect(admitManagedInstallationPurpose({ actorAccountId: test.owner.id,
             purpose: { ...purpose, controller: test.controller ? undefined : { machineId: test.guest.id, installationId: test.guest.installationId! } } }))
             .rejects.toMatchObject({ code: 'permission_denied' });
+        // An enrolled computer is signed in once more only while its sign-in is restricted.
+        await db.managedMachine.update({ where: { id: test.row.id }, data: { enrolledMachineId: test.guest.id } });
+        await expect(admitManagedInstallationPurpose({ actorAccountId: test.owner.id, purpose }))
+            .rejects.toMatchObject({ code: 'permission_denied' });
+        await db.machine.update({ where: { id: test.guest.id }, data: { accessClass: 'restricted' } });
+        expect(await admitManagedInstallationPurpose({ actorAccountId: test.owner.id, purpose })).toMatchObject({ purpose });
+        await expect(admitManagedInstallationPurpose({ actorAccountId: test.other.id, purpose }))
+            .rejects.toMatchObject({ code: 'permission_denied' });
     });
 
     it('forwards installation responses using admitted socket authority and retains enrollment and installation refusals', async () => {

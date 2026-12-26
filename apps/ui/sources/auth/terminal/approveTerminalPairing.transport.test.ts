@@ -14,6 +14,8 @@ import {
     tagMachineInstallationPairingCandidateV1,
     verifyMachineInstallationBindingV1,
 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
+import { makeSignedAccountResourceRecipient } from '@/dev/testkit/harness/accountResourceRecipient';
+import { createLegacyAccountEncryptionCurrentnessFixture } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
 import { approveTerminalPairing, resolveTerminalPairingCurrentness } from './approveTerminalPairing';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -240,5 +242,64 @@ describe('approveTerminalPairing transport ownership', () => {
                 installationXWingPk: candidate.installationXWingPk,
             },
         })).not.toBeNull();
+    });
+
+    it.each([['recovery key', true], ['no recovery key', false]] as const)(
+        'signs a computer somebody else manages in without the Account key, on a device with %s', async (_name, holdsRecoveryKey) => {
+        const recoverySecret = new Uint8Array(32).fill(61);
+        const secret = encodeBase64(recoverySecret, 'base64url');
+        const contentKey = deriveRecoveryContentKey(secret);
+        const contentRoot = deriveAccountContentRootV2(recoverySecret);
+        const requester = tweetnacl.box.keyPair();
+        const pairingSecret = new Uint8Array(32).fill(7);
+        const homeId = 'srv_restricted_home';
+        const { publicKey: xwing } = await createXWingDraft11Recipient(new Uint8Array(32).fill(63));
+        const candidate = tagMachineInstallationPairingCandidateV1({
+            candidate: { v: 1, installationId: 'team-installation', machineId: 'team-guest',
+                installationEd25519Pk: encodeBase64(deriveEd25519KeyPair(new Uint8Array(32).fill(62)).publicKey, 'base64url'),
+                installationXWingPk: encodeBase64(xwing, 'base64url'), supportsAccountSigningKeyPin: true },
+            pairingSecret, terminalPublicKey: requester.publicKey,
+        });
+        const { projection } = await makeSignedAccountResourceRecipient({ homeId, accountId: 'member', recoverySecret,
+            pqSigningSeed: deriveAccountSigningSeedV2(recoverySecret) });
+        const currentness = { ...createLegacyAccountEncryptionCurrentnessFixture({ secret: recoverySecret }), ...projection };
+        const token = `${btoa(JSON.stringify({ alg: 'none' }))}.${btoa(JSON.stringify({ sub: 'member' }))}.sig`;
+        const request = vi.fn(async (path: string, _init?: RequestInit) => jsonResponse(
+            path === '/v1/account/encryption/currentness' ? currentness
+                : path.startsWith('/v1/auth/request/status') ? { status: 'pending', supportsV2: true, installationBindingCandidate: candidate }
+                    : { success: true, installationBinding: 'stored' }));
+        const url = 'https://restricted.example.test';
+        const transport = {
+            descriptor: { v: 1, homeServerIdentityId: homeId, canonicalServerUrl: url, revision: 1, endpoints: [{ kind: 'https', url }] },
+            canonicalServerUrl: url, homeServerIdentityId: homeId, endpointUrl: url, runtimeOrigin: url, carrier: 'https',
+            authenticatedCredentialDestination: { kind: 'https', applicationUrl: url }, createRequest: () => request, close: async () => {},
+        } satisfies HomeEnrollmentTransport;
+        const managed = { homeId, managedId: 'team-computer' };
+        const approval = approveTerminalPairing({
+            target: transport, requesterPublicKey: requester.publicKey, supportsTokenOnly: false,
+            pairingContext: { secret: pairingSecret, createdAtMs: 1_000, expiresAtMs: 61_000 },
+            targetCredentials: holdsRecoveryKey ? { token, secret }
+                : { token, encryption: { ...contentKey, contentRoot: encodeBase64(contentRoot) } },
+            restrictedManagedMachine: managed,
+        });
+        if (!holdsRecoveryKey) {
+            // Nothing is sent: no answer with the key takes the place of the one this device can't sign.
+            await expect(approval).rejects.toMatchObject({ code: 'controller_pairing_required' });
+            expect(request.mock.calls.some(([path]) => path === '/v1/auth/response')).toBe(false);
+            return;
+        }
+        await expect(approval).resolves.toBe('approved');
+        const body = JSON.parse(String(request.mock.calls.find(([path]) => path === '/v1/auth/response')?.[1]?.body));
+        expect(body).toMatchObject({ responseKind: 'restricted', accessClass: 'restricted',
+            admittedManagedMachine: { ...managed, installationKeySelfBindingV1: expect.any(String) } });
+        expect(body).not.toHaveProperty('authorizeUnattendedTeamAccess');
+        const answer = { payload: decodeBase64(body.response), terminalEphemeralPublicKey: requester.publicKey,
+            recipientSecretKey: requester.secretKey, pairingSecret, createdAtMs: 1_000, expiresAtMs: 61_000, nowMs: 2_000 };
+        const opened = openTerminalProvisioningV3Response({ ...answer, supportsRestrictedMachine: true });
+        expect(opened).toEqual({ type: 'restricted', accountPqBindingDigest: expect.any(Uint8Array) });
+        const accountMlDsa65Pk = encodeBase64(await deriveAccountMlDsa65PublicKey(deriveAccountSigningSeedV2(recoverySecret)), 'base64url');
+        expect(await verifyMachineInstallationBindingV1({ binding: body.installationBinding, accountMlDsa65Pk,
+            expected: { v: 1, homeId, accountId: 'member', machineId: 'team-guest', installationId: candidate.installationId,
+                installationEd25519Pk: candidate.installationEd25519Pk, installationXWingPk: candidate.installationXWingPk } })).not.toBeNull();
     });
 });

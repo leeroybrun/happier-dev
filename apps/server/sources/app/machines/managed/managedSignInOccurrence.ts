@@ -9,6 +9,7 @@ import {
     ManagedMachineSignInOccurrenceV1Schema, type ManagedMachineSignInOccurrenceReportV1,
     type ManagedMachineSignInOccurrenceV1,
 } from '@happier-dev/protocol/machines/managed/actionsV1';
+import { acceptsManagedMachineSignInTx } from './managedInstallation';
 import { hasBoundManagedLifecycle, ManagedMachineError, readManagedEnrollmentAccountId, readManagedMachineInTx,
     requireCurrentManagedMachineInTx, sameManagedInput, readManagedController, readManagedCurrentRequestId } from './managedRows';
 
@@ -39,7 +40,7 @@ export async function reportManagedMachineSignInOccurrence(input: ManagedMachine
             if (occurrence.state !== 'pending') return { observed: true };
             await requireCurrentManagedMachineInTx(tx, input, { requestAuthority:
                 input.requestId === row.admittedActionRequestId ? 'creation' : 'intent' });
-            if (!hasBoundManagedLifecycle(row) || row.enrolledMachineId) throw new ManagedMachineError('enrollment_retired');
+            if (!hasBoundManagedLifecycle(row) || !await acceptsManagedMachineSignInTx(tx, row)) throw new ManagedMachineError('enrollment_retired');
         }
         if (input.requestId !== row.admittedActionRequestId && input.requestId !== readManagedCurrentRequestId(row)) {
             throw new ManagedMachineError('request_conflict');

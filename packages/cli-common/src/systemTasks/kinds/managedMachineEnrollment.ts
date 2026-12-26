@@ -71,6 +71,8 @@ export type ManagedMachineEnrollmentInput = Readonly<{
   operationId?: string;
   /** Explicit Retry install replaces the payload; ordinary boot recovery reuses it. */
   replacePayload?: boolean;
+  /** The enrolled computer pairs once more and stays the same Machine; its present sign-in works until that succeeded. */
+  signInAgain?: true;
   /** Host-private path selected by the retained prepared-preset execution. */
   preparedCliPath?: string;
   /** Home-issued snapshot from this Retry root's admission; Create uses its retained row. */
@@ -128,6 +130,7 @@ export type ManagedMachineEnrollmentDependencies = Readonly<{
     carrier: Extract<import('@happier-dev/protocol/machines/managed/providerFactsV1').ManagedBootstrapCarrierV1, { kind: 'ssh' }>;
     trustedHostKey?: string;
     resumeMachineId?: string;
+    signInAgain?: true;
     bootstrapRegistration?: ManagedBootstrapRegistrationSource;
     preparedCliPath?: string;
     prepareDedicatedBootstrap: PrepareManagedDedicatedBootstrap;
@@ -187,7 +190,7 @@ export async function runManagedMachineEnrollment(input: ManagedMachineEnrollmen
   const deliverAuthApproval = input.bootstrapRegistration ? undefined : requesterEnrollment
     ? deps.createPairingDelivery?.(enrollmentAccountId) ?? deps.deliverAuthApproval
     : deps.deliverAuthApproval;
-  if (!input.bootstrapRegistration && requesterEnrollment && !row.enrolledMachineId && !deliverAuthApproval) {
+  if (!input.bootstrapRegistration && requesterEnrollment && (!row.enrolledMachineId || input.signInAgain) && !deliverAuthApproval) {
     throw new SystemTaskExecutionError('admission_unavailable', 'Requester enrollment requires its owning Account pairing delivery.');
   }
   const dedicatedIdentity = row.enrollmentIdentity?.kind === 'dedicatedDaemonUser' ? row.enrollmentIdentity : undefined;
@@ -226,6 +229,7 @@ export async function runManagedMachineEnrollment(input: ManagedMachineEnrollmen
     const trustedHostKey = readManagedSshTrustedHostKey(carrier, input.guestHostPublicKey);
     return await deps.runSshTask({ configuration, bootstrapRegistration: input.bootstrapRegistration, reviewedChild: input.reviewedChild, carrier, assertCurrent, deliverAuthApproval, approveAdmittedEnrollmentRequest: deps.approveAdmittedEnrollmentRequest, onEnrollmentDeadline,
       ...(row.enrolledMachineId && !input.replacePayload ? { resumeMachineId: row.enrolledMachineId } : {}),
+      ...(input.signInAgain ? { signInAgain: true as const } : {}),
       ...(trustedHostKey === undefined ? {} : { trustedHostKey }),
       preparedCliPath,
       prepareDedicatedBootstrap: async ({ exec, binaryPath, context, channel }) => {
@@ -282,6 +286,7 @@ export async function runManagedMachineEnrollment(input: ManagedMachineEnrollmen
     input.signal?.throwIfAborted();
   }
   let binaryPath = '';
+  const reportProgress = (stepId: string, message: string) => input.onEvent?.({ type: 'progress', stepId, message });
   const installRemoteCli = async (signal?: AbortSignal, context?: Pick<InteractiveSystemTaskContext, 'taskId' | 'emit' | 'prompt'>) => {
     const emit = context?.emit ?? input.onEvent;
     const installed = await installSharedRemoteCli({ channel: configuration.channel, signal,
@@ -322,36 +327,35 @@ export async function runManagedMachineEnrollment(input: ManagedMachineEnrollmen
         timeoutMs: options?.timeoutMs === undefined ? resolveLocalHappierCommandTimeoutMs(args) : options.timeoutMs,
       });
   });
-  if (row.enrolledMachineId) {
+  const runCommand = async (step: 'install' | 'restart', process: boolean) => {
+    if (step === 'install') reportProgress('daemon.service.install', 'Installing background service');
+    else reportProgress('daemon.service.restart', 'Restarting the guest daemon');
+    const args = process ? ['daemon', 'restart', '--json']
+      : ['daemon', 'service', step, ...(dedicatedIdentity ? ['--mode=user'] : []), '--json'];
+    const invocation = {
+      binaryPath, args, channel: configuration.channel,
+      ...(!dedicatedIdentity && !nativeGuestHome && !process ? { firstPartyInstallHome: '$HOME/.happier' } : {}),
+    };
+    const updated = await payloadExec({
+      command: process && nativeGuestHome ? buildManagedNativeGuestDaemonCommand(invocation) : buildRemoteHappierInvocationCommand(invocation),
+      signal: input.signal,
+      timeoutMs: resolveLocalHappierCommandTimeoutMs(args),
+    });
+    const cause = process ? null : GuestServiceFailureFactsV1Schema.safeParse(readGuestCliFailureOutput(updated.stdout, updated.stderr));
+    if (updated.status !== 0 || cause?.success) throw new SystemTaskExecutionError('background_service_failed', 'The updated guest background service could not be activated.', {
+      details: process
+        ? { kind: 'managedService', step, exitStatus: updated.status,
+          stderrTail: trimBugReportTextToMaxBytes(redactBugReportSensitiveText(updated.stderr), DEFAULT_COMMAND_CAPTURE_MAX_BYTES) }
+        : { kind: 'managedService', step, exitStatus: updated.status, cause: cause?.success ? cause.data : null },
+    });
+    input.signal?.throwIfAborted();
+  };
+  if (row.enrolledMachineId && !input.signInAgain) {
     // Enrolled guests can update the installed CLI without issuing a new
     // sign-in or changing the existing Machine. Native-process boot recovery is
     // handled above and continues to reuse its retained installation.
-    const reportProgress = (stepId: string, message: string) => input.onEvent?.({ type: 'progress', stepId, message });
     reportProgress('ssh.installCli', 'Preparing the guest update');
     await installRemoteCli(input.signal);
-    const runCommand = async (step: 'install' | 'restart', process: boolean) => {
-      if (step === 'install') reportProgress('daemon.service.install', 'Installing background service');
-      else reportProgress('daemon.service.restart', 'Restarting the guest daemon');
-      const args = process ? ['daemon', 'restart', '--json']
-        : ['daemon', 'service', step, ...(dedicatedIdentity ? ['--mode=user'] : []), '--json'];
-      const invocation = {
-        binaryPath, args, channel: configuration.channel,
-        ...(!dedicatedIdentity && !nativeGuestHome && !process ? { firstPartyInstallHome: '$HOME/.happier' } : {}),
-      };
-      const updated = await payloadExec({
-        command: process && nativeGuestHome ? buildManagedNativeGuestDaemonCommand(invocation) : buildRemoteHappierInvocationCommand(invocation),
-        signal: input.signal,
-        timeoutMs: resolveLocalHappierCommandTimeoutMs(args),
-      });
-      const cause = process ? null : GuestServiceFailureFactsV1Schema.safeParse(readGuestCliFailureOutput(updated.stdout, updated.stderr));
-      if (updated.status !== 0 || cause?.success) throw new SystemTaskExecutionError('background_service_failed', 'The updated guest background service could not be activated.', {
-        details: process
-          ? { kind: 'managedService', step, exitStatus: updated.status,
-            stderrTail: trimBugReportTextToMaxBytes(redactBugReportSensitiveText(updated.stderr), DEFAULT_COMMAND_CAPTURE_MAX_BYTES) }
-          : { kind: 'managedService', step, exitStatus: updated.status, cause: cause?.success ? cause.data : null },
-      });
-      input.signal?.throwIfAborted();
-    };
     nativeProcess = await installRemoteDaemonLifecycle({ preferProcess: nativeProcess,
       installService: () => runCommand('install', false) }) === 'process';
     // Adoption restarts the selected lifecycle even when the CLI version matches.
@@ -383,7 +387,12 @@ export async function runManagedMachineEnrollment(input: ManagedMachineEnrollmen
     deliverAuthApproval,
     configuration, executor, bootstrapRegistration: input.bootstrapRegistration, assertCurrent: async () => { await assertCurrent(); },
     installRemoteCli,
-    ...(nativeGuestHome ? { startDaemonProcess: (options: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>) => configureNativeBoot(binaryPath, options) } : {}),
+    ...(nativeGuestHome ? { startDaemonProcess: async (options: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>) => {
+      // The running daemon still holds the sign-in this one replaced.
+      if (input.signInAgain) await runCommand('restart', true);
+      await configureNativeBoot(binaryPath, options);
+    } } : {}),
+    signInAgain: input.signInAgain,
     approveLocalAuthRequest: deps.approveLocalAuthRequest,
     approveAdmittedEnrollmentRequest: deps.approveAdmittedEnrollmentRequest,
   });

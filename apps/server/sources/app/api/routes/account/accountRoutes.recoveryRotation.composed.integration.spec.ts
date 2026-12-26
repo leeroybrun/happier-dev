@@ -55,8 +55,13 @@ import {
     type MachineContentRootUpgradeDirectAckV1,
     type MachineContentRootUpgradeRequestV1,
 } from '@happier-dev/protocol/machines/identity/contentRootUpgradeV1';
-import { createAccountPqCurrentBindingSigningInput } from '@happier-dev/protocol/crypto/accountPqCurrentBinding';
-import { signMachineInstallationBindingV1, tagMachineInstallationPairingCandidateV1 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
+import { projectExternalActionMachineRuntimeDemandV1 } from '@happier-dev/protocol/actions/actionSpecs';
+import { sealExternalActionRequestV2 } from '@happier-dev/protocol/actions/externalActionEncryption';
+import { admitAccountWritePolicy } from '@happier-dev/protocol/crypto/accountScopedCipher';
+import { SESSION_SPAWN_NEW_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { bindExternalActionExecutionAuthorizationHttpPathV1 } from '@happier-dev/protocol/actions/externalActionApi';
+import { computeAccountPqBindingDigest, createAccountPqCurrentBindingSigningInput } from '@happier-dev/protocol/crypto/accountPqCurrentBinding';
+import { sealMachineInstallationKeySelfBindingV1, signMachineInstallationBindingV1, signMachineInstallationBindingV3, tagMachineInstallationPairingCandidateV1 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
 import { readCurrentAccountPqBindingInTx } from '@/app/encryption/accountContentKeyAdmission';
 import * as terminalProvisioning from '@happier-dev/protocol/crypto/terminalProvisioningV2';
 import { createXWingDraft11Recipient, deriveAccountXWingDraft11PublicKey, loadXWingDraft11 } from '@happier-dev/protocol/crypto/xWingDraft11';
@@ -72,6 +77,7 @@ import { transitionMachineContentKeyInTx } from '@/app/machines/transitionMachin
 import { readOwnSessionContentRootTargetInTx } from '@/app/session/create/readOwnSessionContentRootTargetInTx';
 import { createPluginInstallationManifestPublisherSigningInputV1, PLUGIN_INSTALLATION_MANIFEST_PUBLISHER_HEADER_V1, stringifyPluginInstallationManifestCanonicalJsonV1 } from '@happier-dev/protocol/plugins/installations/manifests';
 import { hashPasswordMaterial } from '@/app/auth/password/passwordMaterialVerifier';
+import { storeOpaquePresetLaunch } from '@/app/machines/managed/managedMachineProjection';
 import { createEnrolledE2eeFixtureAccount, registerLegacyFullMachine } from '@/testkit/accountEncryption';
 import { createRotatedE2eeAccount } from '@/testkit/rotatedAccount';
 import { db } from '@/storage/db';
@@ -85,6 +91,7 @@ import { resolveTerminalAuthRequestPolicyFromEnv } from '../auth/terminalAuthReq
 import { registerNativeEmailPasswordRoutes } from '../auth/registerNativeEmailPasswordRoutes';
 import { registerKeyChallengeAuthRoute } from '../auth/registerKeyChallengeAuthRoute';
 import { machinesRoutes } from '../machines/machinesRoutes';
+import { registerExternalActionRoutes } from '../actions/registerExternalActionRoutes';
 import { registerAccountEncryptionRoutes } from './registerAccountEncryptionRoutes';
 
 
@@ -410,6 +417,136 @@ describe('Account recovery key rotation', () => {
             expect(refusedList.json()).toEqual({ error: 'present_user_required' });
             xwing.secretKey.fill(0);
             machineKey.fill(0);
+        }, { authentication: 'real' });
+    });
+
+    // The member's app signs with the recovery key, the member's daemon with its own paired computer's key.
+    it.each(['app', 'daemon'] as const)('signs a computer somebody else manages in restricted for an encrypted member and keeps it the same computer with full access (answered by the %s)', async (answeredBy) => {
+        const f = await createRotationAccountFixture(false);
+        const headers = { authorization: `Bearer ${f.token}` };
+        const { accountId } = f;
+        await db.account.update({ where: { id: accountId }, data: { cloudMachineDefaultAccess: 'full' } });
+        const managingPerson = await db.account.create({ data: { encryptionMode: 'plain' } });
+        const requestId = randomUUID();
+        const computer = await db.managedMachine.create({ data: { homeId, custodianAccountId: managingPerson.id, admittedActionRequestId: requestId,
+            admittedInput: { enrollmentAccountId: accountId }, presetId: randomUUID(), presetRevision: 1, presetConfigurationRevision: 1, presetSetupRevision: 1, allocation: 'bound', wakeOnAcceptedMessage: false, retention: { kind: 'until-delete' },
+            launch: storeOpaquePresetLaunch({ contentEncryptionMode: 'plain', content: { t: 'plain', v: {} }, recipients: [] }) } });
+        await withAuthenticatedTestApp(app => {
+            machinesRoutes(app);
+            registerAccountEncryptionRoutes(app);
+            registerTerminalAuthRequestRoutes(app, { terminalAuthPolicy: resolveTerminalAuthRequestPolicyFromEnv(process.env), isTerminalAuthExpired: () => false });
+            registerExternalActionRoutes(app, { dispatch: async () => { throw new Error('The start is only admitted here'); } });
+        }, async app => {
+            const own = await registerLegacyFullMachine(app, f);
+            expect((await app.inject({ method: 'PATCH', url: '/v1/account/encryption', headers, payload: f.enrollment })).statusCode).toBe(200);
+            const pqBinding = await inTx(tx => readCurrentAccountPqBindingInTx(tx, accountId));
+            if (!pqBinding) throw new Error('Expected the enrolled Account binding');
+            const accountRecipient = decodeBase64(pqBinding.binding.xWingDraft11Pk, 'base64url');
+            const machineId = randomUUID();
+            const installationId = randomUUID();
+            const installation = tweetnacl.sign.keyPair();
+            const xwing = await createXWingDraft11Recipient(randomBytes(32));
+            const facts = { v: 1 as const, homeId, accountId, machineId, installationId,
+                installationEd25519Pk: toWire(installation.publicKey), installationXWingPk: toWire(xwing.publicKey) };
+            const signWithRecoveryKey = (payload: Parameters<typeof signMachineInstallationBindingV1>[0]['payload']) => signMachineInstallationBindingV1({ payload,
+                accountMlDsa65Pk: f.enrollment.mlDsa65Pk, recoverySecret: f.recoverySecret, randomBytes });
+            let installationBinding: unknown = await signWithRecoveryKey(facts);
+            if (answeredBy === 'daemon') {
+                const approverKeys = tweetnacl.sign.keyPair();
+                const approver = await signWithRecoveryKey({ ...facts, machineId: own.payload.id, installationId: own.payload.installationId,
+                    installationEd25519Pk: toWire(approverKeys.publicKey) });
+                if (!approver) throw new Error('Expected the paired computer binding');
+                installationBinding = signMachineInstallationBindingV3({ payload: facts, approver, approverEd25519SecretKey: approverKeys.secretKey });
+            }
+            const pair = async () => {
+                const terminal = tweetnacl.box.keyPair();
+                const claimSecret = randomBytes(32);
+                const publicKey = encodeBase64(terminal.publicKey);
+                const pairing = { terminalEphemeralPublicKey: terminal.publicKey, pairingSecret: new Uint8Array(randomBytes(32)),
+                    createdAtMs: 1, expiresAtMs: 100, randomBytes };
+                expect((await app.inject({ method: 'POST', url: '/v1/auth/request', payload: { publicKey, supportsV2: true,
+                    claimSecretHash: createHash('sha256').update(claimSecret).digest('base64url'),
+                    installationBindingCandidate: tagMachineInstallationPairingCandidateV1({ pairingSecret: pairing.pairingSecret, terminalPublicKey: terminal.publicKey,
+                        candidate: { v: 1, machineId, installationId, supportsRestrictedMachine: true,
+                            installationEd25519Pk: facts.installationEd25519Pk, installationXWingPk: facts.installationXWingPk } }) } })).statusCode).toBe(200);
+                return {
+                    answer: (payload: Record<string, unknown>) => app.inject({ method: 'POST', url: '/v1/auth/response', headers, payload: { publicKey, ...payload } }),
+                    seal: (material: Parameters<typeof terminalProvisioning.sealTerminalProvisioningV3Response>[1]) =>
+                        encodeBase64(terminalProvisioning.sealTerminalProvisioningV3Response(pairing, material)),
+                    claim: async () => {
+                        const claimed = await app.inject({ method: 'POST', url: '/v1/auth/request/claim', payload: { publicKey, claimSecret: toWire(claimSecret) } });
+                        expect(claimed.statusCode, claimed.body).toBe(200);
+                        return claimed.json<{ token: string; accessClass?: string }>();
+                    },
+                };
+            };
+            const admittedManagedMachine = { homeId, managedId: computer.id };
+            const contentPublicKeyFingerprint = computeContentPublicKeyFingerprint(accountRecipient);
+            const register = (token: string, extra: Record<string, unknown>, rePairSignInId?: string) => app.inject({ method: 'POST', url: '/v1/machines',
+                headers: { authorization: `Bearer ${token}` }, payload: { id: machineId, installationId, metadata: 'encrypted-metadata',
+                    installationPublicKey: facts.installationEd25519Pk, installationXWingPublicKey: facts.installationXWingPk, installationBinding, contentPublicKeyFingerprint,
+                    installationProof: signMachineInstallationProof({ payload: { version: 1, accountId, machineId, installationId,
+                        installationXWingPublicKey: facts.installationXWingPk, contentPublicKeyFingerprint,
+                        ...(rePairSignInId ? { rePairSignInId } : {}) }, privateKey: toWire(installation.secretKey) }), ...extra } });
+
+            const first = await pair();
+            const accountKey = { type: 'dataKey' as const, key: f.legacySecret, contentRoot: f.contentRoot };
+            const unattendedFull = await first.answer({ responseKind: 'dataKey', response: first.seal(accountKey), admittedManagedMachine });
+            expect(unattendedFull.statusCode, unattendedFull.body).toBe(403);
+            expect(unattendedFull.json()).toEqual({ error: 'present_user_required' });
+            const seal = sealMachineInstallationKeySelfBindingV1({ contentRoot: f.contentRoot, randomBytes, restricted: true,
+                target: { homeId, accountId, machineId, installationId, installationPublicKey: installation.publicKey, installationXWingPublicKey: xwing.publicKey } });
+            const restrictedAnswer = { responseKind: 'restricted', accessClass: 'restricted', installationBinding,
+                response: first.seal({ type: 'restricted', accountPqBindingDigest: computeAccountPqBindingDigest(pqBinding.binding) }),
+                admittedManagedMachine: { ...admittedManagedMachine, installationKeySelfBindingV1: seal } };
+            if (answeredBy === 'daemon') {
+                // Home admits only the pairing it holds for the answering computer.
+                const stranger = await first.answer(restrictedAnswer);
+                expect(stranger.statusCode, stranger.body).toBe(409);
+                const { approver } = installationBinding as { approver: object };
+                await db.machine.update({ where: { id: own.payload.id }, data: { installationBinding: approver } });
+            }
+            const restricted = await first.answer(restrictedAnswer);
+            expect(restricted.statusCode, restricted.body).toBe(200);
+            const restrictedSignIn = await first.claim();
+            expect(restrictedSignIn.accessClass).toBe('restricted');
+            const dataKey = new Uint8Array(randomBytes(32));
+            const machineEnvelope = await sealMachineInstallationDataKeyEnvelopeV1({ binding: installationBinding, expected: facts,
+                accountMlDsa65Pk: pqBinding.binding.mlDsa65Pk, dataKey, scope: { purpose: 'machine' }, randomBytes });
+            if (!machineEnvelope) throw new Error('Expected a Machine key sealed to its installation');
+            const dataEncryptionKey = encodeBase64(sealEncryptedDataKeyEnvelopeV1({ suite: 'other', purpose: 'machine', dataKey,
+                recipientPublicKey: accountRecipient, randomBytes, kem: await loadXWingDraft11() }));
+            const registered = await register(restrictedSignIn.token, { dataEncryptionKey, installationDataEncryptionKey: encodeBase64(machineEnvelope),
+                managedEnrollment: { homeId, managedId: computer.id, requestId, expectedIntentRevision: 0 } });
+            expect(registered.statusCode, registered.body).toBe(200);
+            const machine = await db.machine.findUniqueOrThrow({ where: { id: machineId } });
+            expect(machine).toMatchObject({ accountId, accessClass: 'restricted', installationId });
+            expect(encodeBase64(new Uint8Array(machine.installationKeySelfBindingV1!))).toBe(seal);
+            expect((await db.managedMachine.findUniqueOrThrow({ where: { id: computer.id } })).enrolledMachineId).toBe(machineId);
+
+            // The member's app may start an ordinary Session there, as one that holds no key of theirs.
+            await db.machine.update({ where: { id: machineId }, data: { active: true, lastActiveAt: new Date(), operationProtocolCapabilitiesRevision: 1,
+                operationProtocolCapabilities: { externalActionExecutionAuthorization: { protocolVersions: [1] }, requesterExecutionIsolation: { protocolVersions: [1] } } } });
+            const start = await app.inject({ method: 'POST', url: bindExternalActionExecutionAuthorizationHttpPathV1(SESSION_SPAWN_NEW_ACTION_ID_V1), headers,
+                payload: { v: 1, machineId, restrictedSpawnBeforeActionSelection: [], envelope: sealExternalActionRequestV2({ writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }),
+                    projectMachineRuntimeDemand: projectExternalActionMachineRuntimeDemandV1, randomBytes, material: { type: 'dataKey', machineKey: f.legacySecret },
+                    input: { directory: { kind: 'path', path: '/workspace' }, agentTarget: { kind: 'agent', identity: { pluginId: 'happier.agent.codex', localId: 'codex' } } },
+                    binding: { serverIdentityId: homeId, accountId, actionId: SESSION_SPAWN_NEW_ACTION_ID_V1, requestId: randomUUID(), target: { kind: 'machine', machineId },
+                        authentication: { kind: 'account', tokenEpoch: (await db.account.findUniqueOrThrow({ where: { id: accountId } })).tokenEpoch } } }) } });
+            expect(start.statusCode, start.body).toBe(200);
+            expect(start.json().binding).toMatchObject({ accountId, custodianAccountId: accountId, machineId, restrictedTarget: true });
+
+            // "Give full access" pairs the same computer once more. Until that succeeded, the restricted sign-in stays.
+            const second = await pair();
+            const pressed = await second.answer({ responseKind: 'dataKey', response: second.seal(accountKey), installationBinding });
+            expect(pressed.statusCode, pressed.body).toBe(200);
+            const full = await second.claim();
+            expect(await auth.verifyTokenForRoute(restrictedSignIn.token)).toMatchObject({ authTokenKind: 'restricted_machine' });
+            const rePaired = await register(full.token, { dataEncryptionKey, rePairSignIn: true }, (await auth.verifyToken(full.token))?.signIn?.id);
+            expect(rePaired.statusCode, rePaired.body).toBe(200);
+            expect(await db.machine.findUniqueOrThrow({ where: { id: machineId } })).toMatchObject({ accountId, accessClass: 'full', installationId });
+            expect((await db.managedMachine.findUniqueOrThrow({ where: { id: computer.id } })).enrolledMachineId).toBe(machineId);
+            expect(await auth.verifyTokenForRoute(restrictedSignIn.token)).toBeNull();
         }, { authentication: 'real' });
     });
 

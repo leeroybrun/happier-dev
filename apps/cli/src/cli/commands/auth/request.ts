@@ -95,6 +95,7 @@ export async function handleAuthRequest(args: string[], signal?: AbortSignal, in
 
     const publicKeyB64 = encodeBase64(keypair.publicKey);
     const installationBindingCandidate = await buildTerminalInstallationBindingCandidate({
+      ...(managed && 'managedId' in managed.managedEnrollment ? { supportsRestrictedMachine: true } : {}),
       pairingSecret: pairing.secret, terminalPublicKey: keypair.publicKey, homeServerIdentityId: serverIdentityId,
     });
     const response = await createTerminalAuthRequest({
@@ -124,7 +125,7 @@ export async function handleAuthRequest(args: string[], signal?: AbortSignal, in
           supportsTokenOnly: true,
           pairingRequirement: 'v3',
           ...(target.descriptor ? { homeConnectionDescriptor: target.descriptor } : {}),
-          ...(managed ? { managedEnrollment: managed.managedEnrollment, pairingMachineId: installationBindingCandidate.machineId,
+          ...(managed ? { managedEnrollment: managed.managedEnrollment, installationBindingCandidate,
             machineDisplayName: managed.machineDisplayName, initialMachineMetadata: managed.initialMachineMetadata,
             deploymentAppBinding: managed.deploymentAppBinding } : {}),
           ...(prepared ? { remoteProfileId: prepared.profileId } : {}),

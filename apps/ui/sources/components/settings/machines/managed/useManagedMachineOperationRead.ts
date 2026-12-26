@@ -46,6 +46,8 @@ export function useManagedMachineOperationRead(input: Readonly<{
     /** An Action on this computer settled: its work is read again, through the Action that says so. */
     revision?: number;
     throughAction?: React.MutableRefObject<boolean>;
+    /** The sign-in the person started here with "Give full access": that press answers its question once. */
+    fullAccessOperationId?: { current: string | null };
 }>): ManagedMachineOperationRead {
     const { machine, serverId, binding, executeAction, respond } = input;
     const creatorScoped = machine !== undefined && isManagedMachineEnrollmentRequester(machine, binding?.accountId);
@@ -107,7 +109,11 @@ export function useManagedMachineOperationRead(input: Readonly<{
                 const question = readManagedInstallationPrompt(currentManagedCreationOperation(machine, latest));
                 if (question?.kind === 'auth.approveRemoteProvisioning' && latest) {
                     const { taskId, ...prompt } = question;
-                    const result = await approveManagedMachineEnrollment({ prompt, unattended: true,
+                    const fullAccess = latest.snapshot.operationId === input.fullAccessOperationId?.current;
+                    // A computer that already works is asked again only for full access, which its person gives.
+                    if (machine.enrolledMachineId && !fullAccess) return settle({ kind: 'answered', signInOpen: {} });
+                    if (fullAccess && input.fullAccessOperationId) input.fullAccessOperationId.current = null;
+                    const result = await approveManagedMachineEnrollment({ prompt, ...(fullAccess ? { fullAccess } : { unattended: true }),
                         correlation: { ...managed, serverId, operationId: latest.snapshot.operationId, taskId }, respond });
                     if (result && classifyHomeActionOutcome(result).kind !== 'completed') {
                         // Left to the person is a question, not a failure.

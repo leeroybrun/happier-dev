@@ -40,10 +40,11 @@ export const ManagedMachinePresetAcquireOriginDraftSchema = z.strictObject({
     retention: z.optional(ReusableRetentionV1Schema),
     wakeOnAcceptedMessage: z.optional(z.boolean()),
     homeCreates: z.optional(z.literal(true)),
+    teamAcquireDelegated: z.optional(z.literal(true)),
 });
 export type ManagedMachinePresetAcquireOriginDraft = z.infer<typeof ManagedMachinePresetAcquireOriginDraftSchema>;
 
-type OriginPreset = ManagedMachinePresetAcquireOriginV1 & Pick<ManagedMachinePresetV1, 'owner' | 'contentEncryptionMode'>
+type OriginPreset = ManagedMachinePresetAcquireOriginV1 & Pick<ManagedMachinePresetV1, 'owner' | 'contentEncryptionMode' | 'teamAcquireDelegated'>
     & Pick<ManagedMachinePresetContentV1, 'launch' | 'hostedProviderSecretRef' | 'funding'>;
 
 /** What the start of a computer keeps from the Preset it was opened from. */
@@ -51,6 +52,7 @@ export function managedMachinePresetOrigin(preset: OriginPreset): ManagedMachine
     return { id: preset.id, homeId: preset.homeId, revision: preset.revision,
         controller: preset.controller, controllerPoolId: preset.controllerPoolId,
         retention: preset.retention, wakeOnAcceptedMessage: preset.wakeOnAcceptedMessage,
+        ...(preset.teamAcquireDelegated ? { teamAcquireDelegated: true as const } : {}),
         ...(isHomeManagedPreset(preset) && canHomeCreateFromPresetContentV1(preset) ? { homeCreates: true as const } : {}) };
 }
 

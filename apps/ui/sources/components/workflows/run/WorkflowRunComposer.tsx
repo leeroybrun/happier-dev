@@ -68,6 +68,8 @@ import { SegmentedTabBar } from '@/components/ui/navigation/SegmentedTabBar';
 import { Text } from '@/components/ui/text/Text';
 import { Typography } from '@/constants/Typography';
 import { useKeyboardShortcutHandlers } from '@/keyboard';
+import { useStartsWithoutAccountKey } from '@/components/settings/machines/managed/cloudMachineDefaultAccess';
+import { managedMachinePresetOrigin } from '@/sync/domains/state/newSessionManagedMachineDraft';
 import { useKeyboardShortcutLabel } from '@/keyboard/shortcutLabels';
 import { useDeviceType } from '@/utils/platform/responsive';
 import { t } from '@/text';
@@ -264,6 +266,8 @@ export type WorkflowRunComposerProps = Readonly<{
   startProblem?: (Pick<WorkflowProblemPresentation, 'message' | 'technicalDetails' | 'startRecovery' | 'machineLink'>
     & Partial<Pick<WorkflowProblemPresentation, 'accessibilitySemantics' | 'declinedByAccountId'>>) | null;
   startDisabled?: boolean;
+  /** Why this start can't work whatever else is filled in: said first, before any press. */
+  startRefusal?: string;
   /** No folder is chosen where this start needs one: said in the readiness line, beside a missing input or Team. */
   startNeedsFolder?: boolean;
   /**
@@ -431,6 +435,9 @@ export function WorkflowRunComposer(
   const onStartPlacementRecovered = props.onStartPlacementRecovered;
   const startPlace = useWorkflowPlace({ target: startPlacement?.pool ?? startPlacement?.target,
     machineName: startPlacement?.machineName ?? scopedMachineName, machineHomeDir: startPlacement?.machineHomeDir });
+  const madeWithoutKey = useStartsWithoutAccountKey(startPlacement?.accountLifetime?.scope.serverId ?? props.serverId ?? null,
+    retained === null && startPlace.preset ? managedMachinePresetOrigin(startPlace.preset) : undefined);
+  const startRefusal = props.startRefusal ?? (madeWithoutKey ? t('managedMachines.creation.fullAccessAfterCreation') : undefined);
   const placeMachineLabel = startPlace.machineName;
   const placeFolderLabel = startPlace.code?.label ?? null;
   const startPlacementChips = React.useMemo(() => {
@@ -599,6 +606,7 @@ export function WorkflowRunComposer(
     props.pending === true || props.pendingStop?.requested === true ||
     (retained === null &&
       (props.startDisabled === true ||
+        startRefusal !== undefined ||
         props.startNeedsFolder === true ||
         canChooseOwnMachine ||
         agentReadinessCause !== null ||
@@ -667,7 +675,7 @@ export function WorkflowRunComposer(
   const reason =
     retained !== null
       ? retainedLine
-      : placementRefusal?.message ?? (teamUnavailable
+      : placementRefusal?.message ?? startRefusal ?? (teamUnavailable
         ? t('teams.errors.notFound')
         : needed !== null
           ? t('workflows.start.addToStart', { name: needed })
@@ -680,15 +688,15 @@ export function WorkflowRunComposer(
   // 07 §3: an untouched missing value is readiness, not an error. It never interrupts as an alert.
   const readinessOnly =
     placementRefusal === null && (
-      retained !== null ||
+      retained !== null || startRefusal === undefined && (
       agentReadinessCause !== null ||
       needed !== null ||
-      (roleDraft.status === 'loading' && blocked === null)
+      (roleDraft.status === 'loading' && blocked === null))
     );
   // A refused Start is a sentence to read whole: it keeps its own line under the card. A hosted composer's status
   // line holds only what Start still needs, beside its other short facts.
-  const reasonInStatusLine = composerHosted && reason !== props.startProblem?.message;
-  const neededMarked = retained === null && placementRefusal === null && needed !== null;
+  const reasonInStatusLine = composerHosted && reason !== props.startProblem?.message && reason !== startRefusal;
+  const neededMarked = retained === null && placementRefusal === null && startRefusal === undefined && needed !== null;
   const hostStatusBadges = props.statusBadges;
   const statusBadges = React.useMemo(() => {
     if (!reasonInStatusLine || reason === null) return hostStatusBadges;

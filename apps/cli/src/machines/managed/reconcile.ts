@@ -85,6 +85,8 @@ export type ManagedMachineReconciliationInput = Readonly<{
     bootstrapRegistration?: ManagedBootstrapRegistration;
     /** Home-issued snapshot from this explicit Retry root's verified admission. */
     guestCli?: import('@happier-dev/protocol/features').GuestCliIdentityV1;
+    /** The member asked in person that this enrolled computer replaces its restricted sign-in. */
+    signInAgain?: true;
     rebuild?: DevcontainerRebuildIntentV1;
     hydrator?: ManagedPresetHydrator;
     credentialConfigurations?: ManagedMachinePresetPreparationBindingV1['credentialConfigurations'];
@@ -657,6 +659,7 @@ export async function reconcileManagedMachine(params: ManagedMachineReconciliati
     let native: ReturnType<typeof createManagedNativeInvocation>;
     const machine = await reconcileManagedMachineShared({ machine: params.machine, action: params.action,
         requestId: params.options.requestId, signal: params.options.signal, home: params.client,
+        ...(params.signInAgain ? { signInAgain: true as const } : {}),
         acquisitionMode: params.machine.acquisitionMode ?? params.options.acquisitionMode,
         bootstrapRegistration: params.bootstrapRegistration,
         observationOnly: params.action === 'machines.managed.inspect' && params.options.policyPurpose !== undefined,
@@ -982,7 +985,7 @@ async function runManagedEnrollment(params: ManagedMachineReconciliationInput, e
                 } } : {}),
             supportsAgentNativeSandbox: readMachineProvisionerAgentNativeSandboxSupportV1(contribution.definition, machine.launch.choices),
             ...(params.action === MANAGED_BOOTSTRAP_RETRY_ACTION_ID_V1 && !enrollmentInput.resumeSetup
-                ? { replacePayload: true, guestCli: params.guestCli } : {}),
+                ? { replacePayload: true, guestCli: params.guestCli, ...(params.signInAgain ? { signInAgain: true as const } : {}) } : {}),
             onInstalled: enrollmentInput.onInstalled,
             reviewedChild: params.options.context?.hostReviewedChild,
             accountCredentials: readRequesterAccountActionContext(params.options.context?.externalActionExecutionAuthorization)?.credentials,

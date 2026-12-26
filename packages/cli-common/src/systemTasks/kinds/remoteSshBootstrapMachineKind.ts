@@ -346,6 +346,8 @@ export type RemoteSshBootstrapMachineDeps = Readonly<{
   bootstrapRegistration?: ManagedBootstrapRegistrationSource;
   /** A managed Retry can resume service setup after Home registered this Machine. */
   resumeMachineId?: string;
+  /** The enrolled Machine signs in once more; what it has now stays in use until that succeeded. */
+  signInAgain?: true;
   /** Recheck once before pairing approval can register the guest. */
   assertManagedEnrollmentCurrent?: (correlation: MachineEnrollmentCorrelationV1) => Promise<void>;
   /** Current requesting client's approval replaces local sealing; context stays only in this closure. */
@@ -610,6 +612,7 @@ export function createRemoteSshBootstrapMachineTaskKind(
         initialAdminAccess,
         onEnrollmentDeadline: deps.onEnrollmentDeadline,
         resumeMachineId: deps.resumeMachineId,
+        signInAgain: deps.signInAgain,
         bootstrapRegistration: deps.bootstrapRegistration,
         remoteHappierExecutor, serviceFlowExecutor,
         createRemoteEnrollmentExecutor: () => deps.createRemoteEnrollmentExecutor?.({
@@ -963,11 +966,12 @@ type RemoteMachineBootstrapRecipeParams = Readonly<{
   onEnrollmentDeadline?: (deadlineMs: number) => void;
   /** Native persistent guests configure their existing process boot owner. */
   startDaemonProcess?: (options: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>) => Promise<void>;
+  signInAgain?: true;
 }>;
 
 async function runRemoteMachineBootstrapRecipe({
   ctx, parsedRemote, parsedLocalForApproval, relayRuntime, relayRuntimeLocalServerUrl, initialAdminAccess,
-  remoteHappierExecutor, serviceFlowExecutor, createRemoteEnrollmentExecutor, approveLocalAuthRequest, approveAdmittedEnrollmentRequest, initialAuthStatus, resumeMachineId, bootstrapRegistration, deliverAuthApproval, reviewedChild, assertCurrent, enrollmentProcessIO, onEnrollmentDeadline, startDaemonProcess,
+  remoteHappierExecutor, serviceFlowExecutor, createRemoteEnrollmentExecutor, approveLocalAuthRequest, approveAdmittedEnrollmentRequest, initialAuthStatus, resumeMachineId, bootstrapRegistration, deliverAuthApproval, reviewedChild, assertCurrent, enrollmentProcessIO, onEnrollmentDeadline, startDaemonProcess, signInAgain,
 }: RemoteMachineBootstrapRecipeParams) {
   // The host-issued Create or Retry admission covers its managed pairing.
   // A correlation, a projected parent or a public task option cannot grant it.
@@ -1257,7 +1261,10 @@ async function runRemoteMachineBootstrapRecipe({
         if (!processManaged) {
           // The dedicated user's install activates its new unit. A second lifecycle
           // command can restart the daemon while its first Home registration is in flight.
-          if (parsedRemote.enrollmentIdentity?.kind !== 'dedicatedDaemonUser') {
+          if (signInAgain) {
+            ctx.emit({ type: 'progress', stepId: 'daemon.service.restart', message: 'Restarting background service' });
+            await flowExecutor.restartDaemonService?.();
+          } else if (parsedRemote.enrollmentIdentity?.kind !== 'dedicatedDaemonUser') {
             ctx.emit({ type: 'progress', stepId: 'daemon.service.start', message: 'Starting background service' });
             await flowExecutor.startDaemonService?.();
           }
@@ -1276,7 +1283,7 @@ async function runRemoteMachineBootstrapRecipe({
         if (startDaemonProcess) await startDaemonProcess(options);
         else {
           try {
-            await executor.runHappierJson(['daemon', 'start', '--json'], options);
+            await executor.runHappierJson(['daemon', signInAgain ? 'restart' : 'start', '--json'], options);
           } catch (error) {
             if (!(error instanceof SystemTaskExecutionError) || error.code !== 'cli_command_failed') throw error;
             throw new SystemTaskExecutionError('daemon_process_start_failed',
@@ -1355,6 +1362,8 @@ export function createRemoteNativeBootstrapMachineTaskKind(input: Readonly<{
   readInitialAuthStatus?(): Promise<EnrollMachineAuthStatus>;
   reviewedChild?: HostReviewedChildPortV1;
   deliverAuthApproval?: RemoteSshBootstrapMachineDeps['deliverAuthApproval'];
+  /** The computer is enrolled and replaces its sign-in: its running daemon still holds the previous one. */
+  signInAgain?: true;
   /** Pairing authority boundary only; installation uses the task's abort signal. */
   assertCurrent(): Promise<void>;
 }>): InteractiveSystemTaskKind<Readonly<{ publicKey?: string; machineId: string | null }>> {
@@ -1393,6 +1402,7 @@ export function createRemoteNativeBootstrapMachineTaskKind(input: Readonly<{
         enrollmentProcessIO: 'buffered',
         onEnrollmentDeadline: input.onEnrollmentDeadline,
         startDaemonProcess: input.startDaemonProcess,
+        signInAgain: input.signInAgain,
       });
     },
   };

@@ -20,12 +20,12 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { expect, onTestFinished, vi } from 'vitest';
 import { machineSetup } from '@happier-dev/cli-common';
 import { resolveHomeTargetFromDescriptor } from '@happier-dev/cli-common/homeTarget';
-import type { ActionExecutorDeps, ActionExecuteResult, JsonValue } from '@happier-dev/protocol';
+import type { ActionExecutorDeps, ActionExecuteResult, ActionId, JsonValue } from '@happier-dev/protocol';
 import { ActionApprovalRequestCreatedResultSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { ApprovalRequestPublicSettlementSchema } from '@happier-dev/protocol/approvals/approvalRequestV1';
 import { getActionSpec } from '@happier-dev/protocol/actions/actionSpecs';
 import { computeActionInputApprovalDigestV1 } from '@happier-dev/protocol/actions/decisionAuthority';
-import { ManagedAcquireInputV1Schema } from '@happier-dev/protocol/machines/managed/actionsV1';
+import { ManagedAcquireInputV1Schema, type ManagedMachineActionInputV1 } from '@happier-dev/protocol/machines/managed/actionsV1';
 import type { ActionOperationSnapshotV1 } from '@happier-dev/protocol/actions/operations/v1';
 import * as installationStore from '@/daemon/identity/store';
 import { MachineInstallationIdentityV1Schema } from '@happier-dev/protocol/machines/identity/installationIdentity';
@@ -124,6 +124,8 @@ export async function acquireEnrollmentJourneyGuest<T extends Home>(controller: 
             next: () => Promise<void>): Promise<JsonValue | void>;
     }>;
     onSettled?(operation: ActionOperationSnapshotV1): void;
+    /** Runs with the enrolled restricted guest and answers what the person's press for full access names. */
+    giveFullAccess?(restricted: T): Promise<ManagedMachineActionInputV1<'machines.managed.bootstrap.retry'>>;
     /** Proves the person's single creation confirmation covers guest policy effects. */
     confirmWholeOperation?: boolean;
     startGuest(guest: T, native: EnrollmentJourneyNativeBoundary): Promise<void>;
@@ -446,13 +448,14 @@ lines.close(); process.stdin.destroy();\n`);
         const actionTarget = { kind: 'machine' as const, machineId: controller.machineId };
         // A UI confirmation originates at the Account host, not a terminal
         // executor relabeled as UI. Keep Home's signed root and sealed invocation.
+        const press = async (actionId: ActionId, input: unknown, requestId: string = randomUUID()) => await dispatchOriginalAccountAction({ actionId, input, requestId,
+            target: actionTarget, credentials, serverHttpBaseUrl: controller.baseUrl, serverIdentityId: controller.serverId,
+            invocation: { surface: 'ui', authority: 'present_user', caller: { kind: 'host' },
+                presentUserConfirmation: { actionId, requestId,
+                    inputDigest: computeActionInputApprovalDigestV1(actionId, input), accountId: requester.accountId,
+                    serverId: controller.serverId, target: actionTarget } }, signal: lifetime.signal });
         let result: ActionExecuteResult = ports.confirmWholeOperation
-            ? await dispatchOriginalAccountAction({ actionId, input: actionInput, requestId: actionRequestId,
-                target: actionTarget, credentials, serverHttpBaseUrl: controller.baseUrl, serverIdentityId: controller.serverId,
-                invocation: { surface: 'ui', authority: 'present_user', caller: { kind: 'host' },
-                    presentUserConfirmation: { actionId, requestId: actionRequestId,
-                        inputDigest: computeActionInputApprovalDigestV1(actionId, actionInput), accountId: requester.accountId,
-                        serverId: controller.serverId, target: actionTarget } }, signal: lifetime.signal })
+            ? await press(actionId, actionInput, actionRequestId)
             : await author.execute(actionId, actionInput, { surface: 'cli', authority: 'present_user',
                 serverId: controller.serverId, actionRequestId, presentUserConfirmation: { actionId }, signal: lifetime.signal });
         expect(result.ok, result.ok ? undefined : result.errorCode).toBe(true);
@@ -473,78 +476,87 @@ lines.close(); process.stdin.destroy();\n`);
             if (!settlement.execution.ok) throw new Error(`S0 approved acquisition failed: ${settlement.execution.errorCode}`);
             result = { ok: true, result: settlement.execution.result };
         }
-        if (!result.ok || !result.result || typeof result.result !== 'object' || !('operation' in result.result)
-            || !result.result.operation || typeof result.result.operation !== 'object' || !('operationId' in result.result.operation)
-            || typeof result.result.operation.operationId !== 'string') throw new Error('Public acquire did not accept an owned operation');
-        operationId = result.result.operation.operationId;
-        let requesterActionFailure: unknown;
-        let answeredTaskId: string | undefined;
-        try { await expect.poll(async () => {
-            const current = operations.store.get(operationScope, operationId!);
-            if (!current) { observed.operation = { state: 'not_found' }; return false; }
-            observed.operation = { state: current.state, phase: current.progress?.kind === 'phase' ? current.progress.phase : undefined,
-                prompt: current.domainRef?.kind === 'managedMachine' ? current.domainRef.bootstrapTask?.prompt?.kind : undefined };
-            if (current.state === 'failed' || current.state === 'succeeded') {
-                observed.terminal = current;
-                ports.onSettled?.(current);
-                return true;
-            }
-            if (pendingApproval) {
-                expect(ports.confirmWholeOperation, `Confirmed acquisition must not create an internal ${pendingApproval.expectedOrigin.actionId} approval Artifact`).not.toBe(true);
-                const pending = pendingApproval;
-                expect(pending.expectedOrigin.machineId).toBe(observed.guest?.machineId);
-                // The person answers the exact child's real public approval;
-                // controller ACK, retained intent and OS grant are not consent.
-                const approved = await author.execute('approval.request.decide', { artifactId: pending.artifactId, decision: 'approve' },
-                    { surface: 'cli', authority: 'present_user', actionCaller: { kind: 'host' },
-                        serverId: controller.serverId, actionRequestId: randomUUID() });
-                if (!approved.ok) throw new Error(`S0 ${pending.expectedOrigin.actionId} approval failed: ${approved.errorCode}`);
-            }
-            const ref = current.domainRef;
-            if (ref?.kind === 'managedMachine' && ref.bootstrapTask) taskId = ref.bootstrapTask.id;
-            if (ref?.kind === 'managedMachine' && ref.bootstrapTask?.prompt?.kind === 'auth.approveRemoteProvisioning') {
-                if (requester.accountId === controller.accountId) {
-                    await getLiveSystemTasksRunnerAdapter().respond({ taskId: ref.bootstrapTask.id, answer: { approved: true } });
-                } else if (answeredTaskId !== ref.bootstrapTask.id) {
-                    try {
-                        const address = { serverId: controller.serverId,
-                            machineId: controller.machineId, operationId,
-                            managed: { homeId: controller.serverId, managedId: ref.id }, waitForTerminal: true, includeManagedPrompt: true } as const;
-                        const inspection = ports.runRequesterAction ? await ports.runRequesterAction('action.operations.get', address)
-                            : await author.execute('action.operations.get', address, { surface: 'cli', authority: 'present_user',
-                                serverId: controller.serverId, actionRequestId: randomUUID(), signal: lifetime.signal });
-                        expect(inspection).toMatchObject({ ok: true, result: { kind: 'found', operation: {
-                            operationId, domainRef: { bootstrapTask: { id: ref.bootstrapTask.id, prompt: ref.bootstrapTask.prompt } },
-                        } } });
-                        const answer = {
-                            serverId: controller.serverId, homeId: controller.serverId, managedId: ref.id, operationId,
-                            taskId: ref.bootstrapTask.id, purpose: 'approve', approved: true, prompt: ref.bootstrapTask.prompt,
-                        } as const;
-                        const approval = ports.runRequesterAction ? await ports.runRequesterAction('machines.managed.bootstrap.respond', answer)
-                            : await author.execute('machines.managed.bootstrap.respond', answer, {
-                                surface: 'cli', authority: 'present_user', serverId: controller.serverId,
-                                actionRequestId: randomUUID(), presentUserConfirmation: { actionId: 'machines.managed.bootstrap.respond' },
-                                signal: lifetime.signal });
-                        expect(approval).toMatchObject({ ok: true, result: { taskId: ref.bootstrapTask.id } });
-                        answeredTaskId = ref.bootstrapTask.id;
-                    } catch (error) {
-                        requesterActionFailure = error;
-                        return true;
+        const settle = async (result: ActionExecuteResult, fullAccess = false) => {
+            if (!result.ok || !result.result || typeof result.result !== 'object' || !('operation' in result.result)
+                || !result.result.operation || typeof result.result.operation !== 'object' || !('operationId' in result.result.operation)
+                || typeof result.result.operation.operationId !== 'string') throw new Error('Public acquire did not accept an owned operation');
+            operationId = result.result.operation.operationId;
+            let requesterActionFailure: unknown;
+            let answeredTaskId: string | undefined;
+            try { await expect.poll(async () => {
+                const current = operations.store.get(operationScope, operationId!);
+                if (!current) { observed.operation = { state: 'not_found' }; return false; }
+                observed.operation = { state: current.state, phase: current.progress?.kind === 'phase' ? current.progress.phase : undefined,
+                    prompt: current.domainRef?.kind === 'managedMachine' ? current.domainRef.bootstrapTask?.prompt?.kind : undefined };
+                if (current.state === 'failed' || current.state === 'succeeded') {
+                    observed.terminal = current;
+                    ports.onSettled?.(current);
+                    return true;
+                }
+                if (pendingApproval) {
+                    expect(ports.confirmWholeOperation, `Confirmed acquisition must not create an internal ${pendingApproval.expectedOrigin.actionId} approval Artifact`).not.toBe(true);
+                    const pending = pendingApproval;
+                    expect(pending.expectedOrigin.machineId).toBe(observed.guest?.machineId);
+                    // The person answers the exact child's real public approval;
+                    // controller ACK, retained intent and OS grant are not consent.
+                    const approved = await author.execute('approval.request.decide', { artifactId: pending.artifactId, decision: 'approve' },
+                        { surface: 'cli', authority: 'present_user', actionCaller: { kind: 'host' },
+                            serverId: controller.serverId, actionRequestId: randomUUID() });
+                    if (!approved.ok) throw new Error(`S0 ${pending.expectedOrigin.actionId} approval failed: ${approved.errorCode}`);
+                }
+                const ref = current.domainRef;
+                if (ref?.kind === 'managedMachine' && ref.bootstrapTask) taskId = ref.bootstrapTask.id;
+                if (ref?.kind === 'managedMachine' && ref.bootstrapTask?.prompt?.kind === 'auth.approveRemoteProvisioning') {
+                    if (requester.accountId === controller.accountId) {
+                        await getLiveSystemTasksRunnerAdapter().respond({ taskId: ref.bootstrapTask.id, answer: { approved: true } });
+                    } else if (answeredTaskId !== ref.bootstrapTask.id) {
+                        try {
+                            const address = { serverId: controller.serverId,
+                                machineId: controller.machineId, operationId,
+                                managed: { homeId: controller.serverId, managedId: ref.id }, waitForTerminal: true, includeManagedPrompt: true } as const;
+                            const inspection = ports.runRequesterAction ? await ports.runRequesterAction('action.operations.get', address)
+                                : await author.execute('action.operations.get', address, { surface: 'cli', authority: 'present_user',
+                                    serverId: controller.serverId, actionRequestId: randomUUID(), signal: lifetime.signal });
+                            expect(inspection).toMatchObject({ ok: true, result: { kind: 'found', operation: {
+                                operationId, domainRef: { bootstrapTask: { id: ref.bootstrapTask.id, prompt: ref.bootstrapTask.prompt } },
+                            } } });
+                            const answer = {
+                                serverId: controller.serverId, homeId: controller.serverId, managedId: ref.id, operationId,
+                                taskId: ref.bootstrapTask.id, purpose: 'approve', approved: true, prompt: ref.bootstrapTask.prompt, ...(fullAccess ? { fullAccess: true } : {}),
+                            } as const;
+                            const approval = ports.runRequesterAction ? await ports.runRequesterAction('machines.managed.bootstrap.respond', answer)
+                                : await author.execute('machines.managed.bootstrap.respond', answer, {
+                                    surface: 'cli', authority: 'present_user', serverId: controller.serverId,
+                                    actionRequestId: randomUUID(), presentUserConfirmation: { actionId: 'machines.managed.bootstrap.respond' },
+                                    signal: lifetime.signal });
+                            expect(approval, JSON.stringify(approval)).toMatchObject({ ok: true, result: { taskId: ref.bootstrapTask.id } });
+                            answeredTaskId = ref.bootstrapTask.id;
+                        } catch (error) {
+                            requesterActionFailure = error;
+                            return true;
+                        }
                     }
                 }
+                return false;
+            // Share the ONE journey's existing budget; guest source loading is
+            // observed here rather than adding a shorter enrollment-phase cutoff.
+            }, { timeout: 300_000 }).toBe(true); } catch (error) {
+                throw new Error(`S0 enrollment observation: ${JSON.stringify({ nativePhase: observed.nativePhase, operation: observed.operation })}`, { cause: error });
             }
-            return false;
-        // Share the ONE journey's existing budget; guest source loading is
-        // observed here rather than adding a shorter enrollment-phase cutoff.
-        }, { timeout: 300_000 }).toBe(true); } catch (error) {
-            throw new Error(`S0 enrollment observation: ${JSON.stringify({ nativePhase: observed.nativePhase, operation: observed.operation })}`, { cause: error });
-        }
-        if (requesterActionFailure) throw requesterActionFailure;
-        if (observed.terminal?.state !== 'succeeded') throw new Error(`S0 acquisition failed: ${JSON.stringify({
-            error: observed.terminal?.error, nativePhase: observed.nativePhase, guestFailure: observed.guestFailure,
-        })}`);
+            if (requesterActionFailure) throw requesterActionFailure;
+            if (observed.terminal?.state !== 'succeeded') throw new Error(`S0 acquisition failed: ${JSON.stringify({
+                error: observed.terminal?.error, nativePhase: observed.nativePhase, guestFailure: observed.guestFailure,
+            })}`);
+        };
+        await settle(result);
         if (!observed.guest) throw new Error('Retained enrollment did not produce the target Machine');
         expect(observed.guest.machineId).not.toBe(controller.machineId);
+        if (ports.giveFullAccess) {
+            const { machineId } = observed.guest;
+            observed.terminal = undefined;
+            await settle(await press('machines.managed.bootstrap.retry', await ports.giveFullAccess(observed.guest)), true);
+            expect(observed.guest.machineId).toBe(machineId);
+        }
         if (ports.native?.publicAuthor) {
             expect(await readFile(join(guestHome, '.happier/cli/current/author-module.js'), 'utf8'))
                 .toBe('export const authorPayload = true;\n');

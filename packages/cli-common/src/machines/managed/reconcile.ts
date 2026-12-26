@@ -152,6 +152,8 @@ export type ManagedMachineReconciliation = Readonly<{
     action: ManagedMachineActionIdV1;
     requestId: string;
     signal?: AbortSignal;
+    /** This Retry replaces the enrolled computer's sign-in through the same setup. */
+    signInAgain?: true;
     /** Local Session placement needs native custody, without enrolling a guest daemon. */
     acquisitionMode?: 'enrolled' | 'resource-bound';
     /** Passive controller refresh observes power without settling an admitted native operation. */
@@ -301,7 +303,8 @@ function managedNativeReadFailure(error: unknown): ProviderObservationV1 & { rea
 function hasUnverifiedSshService(machine: ManagedMachineFullV1, provisioner?: MachineProvisionerContributionV1): boolean {
     const reason = machine.observation?.reason;
     return Boolean(machine.enrolledMachineId && provisioner && !provisioner.bootstrapTransport
-        && (reason === 'bootstrap.ssh_command_failed' || reason === 'bootstrap.daemon_service_not_ready'));
+        && (reason === 'bootstrap.ssh_command_failed' || reason === 'bootstrap.daemon_service_not_ready'
+            || reason === 'bootstrap.daemon_process_start_failed'));
 }
 
 function hasEnrollmentPolicyHomeFailure(machine: ManagedMachineFullV1): boolean {
@@ -420,11 +423,11 @@ export async function reconcileManagedMachine(input: ManagedMachineReconciliatio
         const nativeCause = machine.observation?.nativeCause;
         throw new ManagedMachineControllerError(retryRefusal, undefined, nativeCause ? { kind: 'managedNative', nativeCause } : undefined);
     }
-    const resumeSetup = retry && hasUnverifiedSshService(machine, provisioner);
-    const resumePolicies = retry && machine.resource && hasEnrollmentPolicyHomeFailure(machine)
+    const resumeSetup = retry && !input.signInAgain && hasUnverifiedSshService(machine, provisioner);
+    const resumePolicies = retry && !input.signInAgain && machine.resource && hasEnrollmentPolicyHomeFailure(machine)
         ? input.bootstrap.complete : undefined;
     const unverifiedServiceReason = resumeSetup ? machine.observation?.reason : undefined;
-    if (machine.enrolledMachineId && retry && !resumeSetup && !resumePolicies && !provisioner?.bootstrapTransport) {
+    if (machine.enrolledMachineId && retry && !input.signInAgain && !resumeSetup && !resumePolicies && !provisioner?.bootstrapTransport) {
         throw new ManagedMachineControllerError(provisioner ? 'guest_update_not_supported' : 'provider_unavailable');
     }
     if (machine.enrolledMachineId && input.action !== MANAGED_BOOTSTRAP_RETRY_ACTION_ID_V1) {
@@ -624,7 +627,7 @@ export async function reconcileManagedMachine(input: ManagedMachineReconciliatio
                         ...(credential?.guestHostPublicKey === undefined ? {} : { guestHostPublicKey: credential.guestHostPublicKey }) });
                     return machine;
                 }
-                if (!machine.enrolledMachineId || carrier?.kind === 'native' || resumeSetup) {
+                if (!machine.enrolledMachineId || carrier?.kind === 'native' || resumeSetup || input.signInAgain) {
                     const correlation = ManagedEnrollmentFullCorrelationV1Schema.parse({ ...input.home.correlation(machine), resource: machine.resource });
                     const registration = input.bootstrapRegistration;
                     if (registration && registration.managedId !== correlation.managedId) {

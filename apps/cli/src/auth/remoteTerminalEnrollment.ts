@@ -1,4 +1,4 @@
-import { buildTerminalInstallationBindingCandidate, recordPairedInstallationBinding } from '@/daemon/machineIdentity/pairedInstallationBinding';
+import { buildTerminalInstallationBindingCandidate } from '@/daemon/machineIdentity/pairedInstallationBinding';
 import type { DeploymentAppMachineBindingV1 } from '@happier-dev/protocol/machines/machinePublishedContentV1';
 import type { MachineAdminAccessV1 } from '@happier-dev/protocol/machines/adminAccessV1';
 import { createHash, randomBytes } from 'node:crypto';
@@ -23,7 +23,7 @@ import {
 } from '@/auth/terminalAuthEnrollmentClient';
 import { acquireTerminalAuthEnrollmentRuntime } from '@/auth/terminalAuthEnrollmentRuntime';
 import { acceptSignInHome } from '@/api/client/savedHttpHomeAnswer';
-import { registerAndPersistRestrictedBootstrapEnrollment, verifyHostedPlainBootstrapEnrollment, verifyRestrictedBootstrapEnrollment } from '@/auth/restrictedBootstrapEnrollment';
+import { completeFullPairing, completeRestrictedPairing, registerAndPersistRestrictedBootstrapEnrollment, verifyHostedPlainBootstrapEnrollment, verifyRestrictedBootstrapEnrollment } from '@/auth/restrictedBootstrapEnrollment';
 import {
   persistTerminalEnrollmentCredential,
   registerAndPersistTerminalEnrollmentCredential,
@@ -259,7 +259,9 @@ export async function runRemoteTerminalEnrollment(params: Readonly<{
     });
     const publicKey = encodeBase64(keypair.publicKey);
 
+    const managedMachineEnrollment = managedEnrollment && 'managedId' in managedEnrollment ? managedEnrollment : undefined;
     const installationBindingCandidate = await buildTerminalInstallationBindingCandidate({
+      ...(managedMachineEnrollment ? { supportsRestrictedMachine: true } : {}),
       pairingSecret: pairing.secret, terminalPublicKey: keypair.publicKey, homeServerIdentityId: verified.homeServerIdentityId,
     });
     const response = await createTerminalAuthRequest({
@@ -331,6 +333,29 @@ export async function runRemoteTerminalEnrollment(params: Readonly<{
       if (!token || !responseB64 || responseB64.length > MAX_PROVISIONING_RESPONSE_B64_CHARS) {
         throw enrollmentError('AUTH_ENROLL_REMOTE_INVALID_RESPONSE', 'Remote Home enrollment returned an invalid provisioning response.');
       }
+      const opened = openTerminalProvisioningResponse({
+        payload: decodeBase64(responseB64),
+        terminalSecretKey: keypair.secretKey,
+        terminalPublicKey: keypair.publicKey,
+        pairing,
+        nowMs: Date.now(),
+        supportsTokenOnly: true,
+        ...(managedMachineEnrollment ? { supportsRestrictedMachine: true } : {}),
+      });
+      // What this answer signed names its Home, and its sign-in reads nothing there before the computer is registered.
+      if (opened.type === 'restricted') {
+        if (!managedMachineEnrollment) throw enrollmentError('AUTH_ENROLL_REMOTE_INVALID_RESPONSE', 'Remote Home enrollment returned an unrequested sign-in.');
+        const remoteProfileId = configuration.activeServerId;
+        const completion = await completeRestrictedPairing({ token, enrollment: managedMachineEnrollment, claimed: claimData,
+          candidate: installationBindingCandidate, accountPqBindingDigest: opened.accountPqBindingDigest,
+          runtimeOrigin: acquired.runtime.runtimeOrigin, serverId: remoteProfileId,
+          machineDisplayName: params.machineDisplayName, initialMachineMetadata: params.initialMachineMetadata,
+          timeoutMs: () => {
+            throwIfStopped(params.signal, deadlineMs);
+            return remainingMs(deadlineMs);
+          }, signal: params.signal });
+        return { success: true, homeServerIdentityId: verified.homeServerIdentityId, ...completion, pairingAuthentication: 'v3', remoteProfileId };
+      }
       const authenticatedSnapshot = await retryHomeOperation(homeRetry, async () => {
         throwIfStopped(params.signal, deadlineMs);
         const authenticatedSnapshot = await observeServerFeaturesSnapshot({
@@ -350,56 +375,47 @@ export async function runRemoteTerminalEnrollment(params: Readonly<{
         }
         return authenticatedSnapshot;
       });
-      const opened = openTerminalProvisioningResponse({
-        payload: decodeBase64(responseB64),
-        terminalSecretKey: keypair.secretKey,
-        terminalPublicKey: keypair.publicKey,
-        pairing,
-        nowMs: Date.now(),
-        supportsTokenOnly: true,
-      });
       if (opened.type === 'failure') {
         const code = opened.code === 'AUTH_PAIRING_V3_REQUIRED' ? 'AUTH_ENROLL_REMOTE_PAIRING_REQUIRED'
           : opened.code === 'AUTH_REQUEST_EXPIRED' ? 'AUTH_ENROLL_REMOTE_REQUEST_EXPIRED' : 'AUTH_ENROLL_REMOTE_INVALID_RESPONSE';
         throw enrollmentError(code, opened.message);
       }
-      await recordPairedInstallationBinding({
-        binding: claimData.installationBinding, token, homeServerIdentityId: verified.homeServerIdentityId,
-        accountMlDsa65PublicKey: opened.accountMlDsa65PublicKey,
+      return await completeFullPairing({ managedMachine: managedMachineEnrollment !== undefined, token, claimed: claimData,
+        homeServerIdentityId: verified.homeServerIdentityId, accountMlDsa65PublicKey: opened.accountMlDsa65PublicKey }, async replacesRestricted => {
+        throwIfStopped(params.signal, deadlineMs);
+        const complete = async () => {
+          throwIfStopped(params.signal, deadlineMs);
+          const approvedRePair = managedEnrollment && !replacesRestricted ? null : await resolveApprovedMachineSignInRePair(token);
+          if (managedEnrollment || approvedRePair) {
+            return await registerAndPersistTerminalEnrollmentCredential({ token, opened,
+              runtimeOrigin: acquired.runtime.runtimeOrigin, httpHomeIdentityId, managedEnrollment: approvedRePair ? undefined : managedEnrollment,
+              approvedRePairInstallation: approvedRePair?.installation, initialAdminAccess: params.initialAdminAccess,
+              pairingMachineId: installationBindingCandidate.machineId,
+              machineDisplayName: params.machineDisplayName, initialMachineMetadata: params.initialMachineMetadata, deploymentAppBinding: params.deploymentAppBinding,
+              homeRetry,
+              assertCurrent: () => throwIfStopped(params.signal, deadlineMs) });
+          }
+          const persisted = await persistTerminalEnrollmentCredential({ token, opened,
+            runtimeOrigin: acquired.runtime.runtimeOrigin, httpHomeIdentityId, signal: params.signal, timeoutMs: remainingMs(deadlineMs) });
+          const machineId = await registerTerminalEnrollmentMachine(persisted.credentials, acquired.runtime.runtimeOrigin,
+            undefined, homeRetry, { initialAdminAccess: params.initialAdminAccess });
+          throwIfStopped(params.signal, deadlineMs);
+          return { machineId, encryptionType: persisted.encryptionType };
+        };
+        const selected: RemoteUrlEnrollmentProfile = params.target.descriptor ? { profileId: configuration.activeServerId }
+          : await selectRemoteUrlEnrollmentProfile(params.target, claimedIdentity, authenticatedSnapshot);
+        const remoteProfileId = selected.profileId;
+        const completion = params.target.descriptor ? await complete() : await runWithServerProfileSelection(remoteProfileId, complete);
+        const { publishRoutes } = selected;
+        if (publishRoutes) await runWithServerProfileSelection(remoteProfileId, () => publishWithoutRunningDaemon(publishRoutes, params.signal));
+        return {
+          success: true,
+          homeServerIdentityId: verified.homeServerIdentityId,
+          ...completion,
+          pairingAuthentication: 'v3',
+          remoteProfileId,
+        };
       });
-      throwIfStopped(params.signal, deadlineMs);
-      const complete = async () => {
-        throwIfStopped(params.signal, deadlineMs);
-        const approvedRePair = managedEnrollment ? null : await resolveApprovedMachineSignInRePair(token);
-        if (managedEnrollment || approvedRePair) {
-          return await registerAndPersistTerminalEnrollmentCredential({ token, opened,
-            runtimeOrigin: acquired.runtime.runtimeOrigin, httpHomeIdentityId, managedEnrollment,
-            approvedRePairInstallation: approvedRePair?.installation, initialAdminAccess: params.initialAdminAccess,
-            pairingMachineId: installationBindingCandidate.machineId,
-            machineDisplayName: params.machineDisplayName, initialMachineMetadata: params.initialMachineMetadata, deploymentAppBinding: params.deploymentAppBinding,
-            homeRetry,
-            assertCurrent: () => throwIfStopped(params.signal, deadlineMs) });
-        }
-        const persisted = await persistTerminalEnrollmentCredential({ token, opened,
-          runtimeOrigin: acquired.runtime.runtimeOrigin, httpHomeIdentityId, signal: params.signal, timeoutMs: remainingMs(deadlineMs) });
-        const machineId = await registerTerminalEnrollmentMachine(persisted.credentials, acquired.runtime.runtimeOrigin,
-          undefined, homeRetry, { initialAdminAccess: params.initialAdminAccess });
-        throwIfStopped(params.signal, deadlineMs);
-        return { machineId, encryptionType: persisted.encryptionType };
-      };
-      const selected: RemoteUrlEnrollmentProfile = params.target.descriptor ? { profileId: configuration.activeServerId }
-        : await selectRemoteUrlEnrollmentProfile(params.target, claimedIdentity, authenticatedSnapshot);
-      const remoteProfileId = selected.profileId;
-      const completion = params.target.descriptor ? await complete() : await runWithServerProfileSelection(remoteProfileId, complete);
-      const { publishRoutes } = selected;
-      if (publishRoutes) await runWithServerProfileSelection(remoteProfileId, () => publishWithoutRunningDaemon(publishRoutes, params.signal));
-      return {
-        success: true,
-        homeServerIdentityId: verified.homeServerIdentityId,
-        ...completion,
-        pairingAuthentication: 'v3',
-        remoteProfileId,
-      };
     }
   } finally {
     await acquired.close();

@@ -448,6 +448,18 @@ export async function exerciseManagedSignInOccurrence() {
             cancelledChange.entityId, cancelledChange.entityId];
         expect(peers.map(peer => peer.readWakes()))
             .toEqual([requesterWakes, requesterWakes, [], []]);
+        // An enrolled computer asks again only while its sign-in is restricted.
+        const enrolled = await db.machine.create({ data: { id: randomUUID(), accountId: creator.id, metadata: '{}',
+            installationId: randomUUID(), accessClass: 'restricted' } });
+        await db.managedMachine.update({ where: { id: row.id }, data: { enrolledMachineId: enrolled.id } });
+        const signInAgain = { operationId: randomUUID(), taskId: randomUUID() };
+        expect((await publish('pending', creator.id, signInAgain, true)).statusCode).toBe(200);
+        expect((await read(creator.id)).json()).toMatchObject({ occurrences: [{ ...signInAgain, managedId: row.id, state: 'pending' }] });
+        expect((await publish('answered', creator.id, signInAgain, true)).statusCode).toBe(200);
+        await db.machine.update({ where: { id: enrolled.id }, data: { accessClass: 'full' } });
+        const refused = await publish('pending', creator.id, { operationId: randomUUID(), taskId: randomUUID() }, true);
+        expect(refused.json()).toMatchObject({ code: 'enrollment_retired' });
+        expect((await read(creator.id)).json()).toEqual({ occurrences: [] });
     } finally {
         for (const { connection } of peers) eventRouter.removeConnection(connection.userId, connection);
         await app.close();

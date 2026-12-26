@@ -11,7 +11,9 @@ import { MachinePublishedRowV1Schema } from '@happier-dev/protocol/machines/mach
 import { MachinePublishedMetadataV1Schema } from '@happier-dev/protocol/machines/machinePublishedContentV1';
 import { encodePlainMachineStoredContent, MACHINE_PLAIN_DATA_KEY_MARKER } from '@happier-dev/protocol/machines/machineStoredContent';
 import { computeContentPublicKeyFingerprint } from '@happier-dev/protocol/machines/identity/contentPublicKeyFingerprint';
-import { verifyMachineInstallationBindingV1 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
+import { AccountPqCurrentBindingProofSchema, computeAccountPqBindingDigest } from '@happier-dev/protocol/crypto/accountPqCurrentBinding';
+import { MachineInstallationStoredBindingSchema, selectMachineInstallationBindingPayloadV1, verifyMachineInstallationBindingV1,
+  type MachineInstallationPairingCandidateV1 } from '@happier-dev/protocol/machines/identity/machineInstallationBindingV1';
 import { sealMachineInstallationDataKeyEnvelopeV1 } from '@happier-dev/protocol/machines/identity/machineInstallationDataKeyV1';
 import { decodeCanonicalBase64UrlFixedLength } from '@happier-dev/protocol/machines/peer/mediation/strictBase64Url';
 import type { ManagedHostedPlainEnrollmentRegistrationV1, ManagedRestrictedEnrollmentRegistrationV1, ManagedEnrollmentMachineMetadataV1 } from '@happier-dev/protocol/machines/enrollmentV1';
@@ -22,15 +24,17 @@ import { buildCurrentAccountStoredContentCompatibilityHttpHeaders } from '@/api/
 import { requestOriginHeaders } from '@/api/client/requestOrigin';
 import { encodeBase64, encrypt } from '@/api/encryption';
 import { recordInstalledMachineKey } from '@/api/machine/installedMachineKey';
+import { readRestrictedMachineCredentialScope } from '@/auth/restrictedMachineCredentialScope';
 import { decodeJwtPayload, readAccountIdFromToken, readAccountSignInIdFromToken } from '@/cloud/decodeJwtPayload';
 import { configuration } from '@/configuration';
 import { readOrCreateInstallationIdentity } from '@/daemon/identity/store';
 import { buildInstallationProofForMachine } from '@/daemon/identity/proof';
 import { readInstallationXWingPublicKey } from '@/daemon/identity/readInstallationXWingPublicKey';
 import { recordPairedInstallationBinding } from '@/daemon/machineIdentity/pairedInstallationBinding';
-import { updateMachineRegistration } from '@/daemon/machineIdentity/machineRegistrationStore';
+import { readMachineRegistration, updateMachineRegistration } from '@/daemon/machineIdentity/machineRegistrationStore';
 import { initialMachineMetadata } from '@/daemon/machine/metadata';
 import { readStoredCredentialCustodyForServerId, writeStoredCredentialsForServerId } from '@/persistence';
+import { logger } from '@/ui/logger';
 
 function mismatch(): never {
   throw Object.assign(new Error('Restricted enrollment does not match the admitted Home and installed guest.'), {
@@ -38,9 +42,9 @@ function mismatch(): never {
   });
 }
 
-/** Whether Home issued this sign-in for exactly this computer and enrollment, and for nothing else. */
+/** Whether Home issued this sign-in for exactly this computer and, when it names one, this enrollment. */
 function isRestrictedEnrollmentSignIn(token: string, expected: Readonly<{
-  homeId: string; machineId: string; installationId: string; enrollment: ManagedEnrollmentCorrelationV1;
+  homeId: string; machineId: string; installationId: string; enrollment: ManagedEnrollmentCorrelationV1 | null;
 }>): boolean {
   const payload = decodeJwtPayload(token);
   const extras = payload?.extras;
@@ -49,8 +53,8 @@ function isRestrictedEnrollmentSignIn(token: string, expected: Readonly<{
   return readAuthTokenProvenance(payload, { allowLegacyHome: false })?.provenance.kind === 'restricted_machine'
     && Boolean(readAccountSignInIdFromToken(token)) && scope.success && scope.data.homeId === expected.homeId
     && scope.data.machineId === expected.machineId && scope.data.installationId === expected.installationId
-    && scope.data.managedEnrollment?.managedId === expected.enrollment.managedId
-    && scope.data.managedEnrollment?.requestId === expected.enrollment.requestId;
+    && scope.data.managedEnrollment?.managedId === expected.enrollment?.managedId
+    && scope.data.managedEnrollment?.requestId === expected.enrollment?.requestId;
 }
 
 /** A plain Account's sign-in goes only to the installation and allocation Home admitted. */
@@ -126,8 +130,83 @@ export async function verifyRestrictedBootstrapEnrollment(input: Readonly<{
   return { kind: 'direct' as const, registration, enrollment, expected, identity, accountRecipient, restrictedRunGrant, delegated };
 }
 
+/**
+ * The person's own device answered this computer's sign-in question without an Account key. Its sealed answer
+ * names the Account keys, so the signature over this computer counts only against those, whatever Home relays.
+ */
+export async function verifyRestrictedPairingEnrollment(input: Readonly<{
+  token: string;
+  enrollment: ManagedEnrollmentCorrelationV1;
+  candidate: MachineInstallationPairingCandidateV1;
+  accountPqBindingDigest: Uint8Array;
+  claimed: Readonly<{ accountPqBinding?: unknown; installationBinding?: unknown }>;
+}>) {
+  const { token, enrollment } = input;
+  const { homeId } = enrollment;
+  const accountId = readAccountIdFromToken(token);
+  const expected = accountId ? selectMachineInstallationBindingPayloadV1({ candidate: input.candidate, homeId, accountId }) : null;
+  const account = AccountPqCurrentBindingProofSchema.safeParse(input.claimed.accountPqBinding);
+  const installationBinding = MachineInstallationStoredBindingSchema.safeParse(input.claimed.installationBinding);
+  if (!expected || !account.success || !installationBinding.success
+    || !Buffer.from(computeAccountPqBindingDigest(account.data.binding)).equals(input.accountPqBindingDigest)
+    || !isRestrictedEnrollmentSignIn(token, { homeId, machineId: expected.machineId, installationId: expected.installationId, enrollment: null })) mismatch();
+  const { mlDsa65Pk: accountMlDsa65Pk, xWingDraft11Pk } = account.data.binding;
+  const accountRecipient = decodeCanonicalBase64UrlFixedLength(xWingDraft11Pk, XWING_DRAFT11_PUBLIC_KEY_BYTES);
+  if (!accountRecipient || !await verifyMachineInstallationBindingV1({ binding: installationBinding.data, expected, accountMlDsa65Pk })) mismatch();
+  return { kind: 'direct' as const, enrollment, expected, identity: await readOrCreateInstallationIdentity(), accountRecipient,
+    registration: { token, installationBinding: installationBinding.data, accountMlDsa65Pk }, restrictedRunGrant: undefined, delegated: undefined };
+}
+
+type RestrictedRegistration = Omit<Parameters<typeof registerAndPersistRestrictedBootstrapEnrollment>[0], 'verified'>;
+
+/** Completes a pairing whose answer carried no Account key: what it signed is checked, then registered and saved. */
+export async function completeRestrictedPairing(input: Parameters<typeof verifyRestrictedPairingEnrollment>[0] & RestrictedRegistration) {
+  return await registerAndPersistRestrictedBootstrapEnrollment({ ...input, verified: await verifyRestrictedPairingEnrollment(input) });
+}
+
+/** The restricted sign-in this computer works with now, and the signed keys that belong to it. */
+async function readRestrictedSignInToReplace(serverId: string) {
+  const stored = await readStoredCredentialCustodyForServerId(serverId);
+  const scope = stored ? readRestrictedMachineCredentialScope(stored.token) : undefined;
+  if (!stored || !scope) return null;
+  const registration = await readMachineRegistration(serverId);
+  const binding = registration.installationBindingByMachineId?.[scope.machineId];
+  const pin = registration.accountMlDsa65PkByMachineId?.[scope.machineId];
+  return {
+    restore: async (homeServerIdentityId: string) => {
+      const current = await readStoredCredentialCustodyForServerId(serverId);
+      if (current?.token !== stored.token) return;
+      await recordPairedInstallationBinding({ binding, token: stored.token, homeServerIdentityId,
+        ...(pin ? { accountMlDsa65PublicKey: Buffer.from(pin, 'base64url') } : {}) });
+    },
+  };
+}
+
+/**
+ * Keeps what a full answer signed and completes the pairing with it. A computer that works with a restricted sign-in
+ * keeps that one, and its signed keys, until the full one is registered.
+ */
+export async function completeFullPairing<T>(input: Readonly<{
+  managedMachine: boolean;
+  token: string;
+  claimed: Readonly<{ installationBinding?: unknown }>;
+  homeServerIdentityId: string;
+  accountMlDsa65PublicKey?: Uint8Array;
+}>, complete: (replacesRestricted: boolean) => Promise<T>): Promise<T> {
+  const { token, homeServerIdentityId, accountMlDsa65PublicKey } = input;
+  const restrictedSignIn = input.managedMachine ? await readRestrictedSignInToReplace(configuration.activeServerId) : null;
+  try {
+    await recordPairedInstallationBinding({ binding: input.claimed.installationBinding, token, homeServerIdentityId, accountMlDsa65PublicKey });
+    return await complete(restrictedSignIn !== null);
+  } catch (error) {
+    await restrictedSignIn?.restore(homeServerIdentityId).catch((restoreError: unknown) =>
+      logger.warn('[AUTH] Could not put back the signed keys of the sign-in this computer keeps', restoreError));
+    throw error;
+  }
+}
+
 export async function registerAndPersistRestrictedBootstrapEnrollment(input: Readonly<{
-  verified: Awaited<ReturnType<typeof verifyRestrictedBootstrapEnrollment>>
+  verified: Awaited<ReturnType<typeof verifyRestrictedBootstrapEnrollment | typeof verifyRestrictedPairingEnrollment>>
     | Extract<Awaited<ReturnType<typeof verifyHostedPlainBootstrapEnrollment>>, { kind: 'restricted-plain' }>;
   runtimeOrigin: string;
   serverId: string;

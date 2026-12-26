@@ -1,11 +1,12 @@
 import { createAccountSignInInTx } from "@/app/auth/accountSignIns";
 import { type Tx } from "@/storage/inTx";
 import { evaluateProvisioningResponsePolicy, type ProvisioningResponseKind } from "./provisioningResponsePolicy";
+import { sameManagedInput } from "@/app/machines/managed/managedRows";
 import { deploymentAppTerminalEnrollmentIsActiveInTx } from "@/app/deployments/deploymentAppEnrollment";
 import { resolveCurrentAuthenticationEvidenceInTx } from "@/app/auth/authenticationEvidence";
 import { AuthTokenAuthenticationEvidenceSnapshotV1Schema, type AuthTokenAuthenticationEvidenceV1 } from "@happier-dev/protocol/auth/authToken";
 import { type TerminalApprovalSuccess } from "@happier-dev/protocol/auth/terminalApproval";
-import { MachineInstallationBindingV1Schema, MachineInstallationPairingCandidateV1Schema,
+import { MachineInstallationPairingCandidateV1Schema,
     MachineInstallationStoredBindingSchema, selectMachineInstallationBindingPayloadV1,
     verifyMachineInstallationBindingV1, type MachineInstallationStoredBinding,
 } from "@happier-dev/protocol/machines/identity/machineInstallationBindingV1";
@@ -64,7 +65,7 @@ export async function completeTerminalAuthRequestInTx(tx: Tx, input: Readonly<{
             ...(requestedUnattendedAccess && !hasEvidenceSnapshot ? { unattendedTeamAccess: "authentication_evidence_unavailable" as const } : {}),
             ...(storedBinding ? { installationBinding: "stored" as const, machineId: storedBinding.machineId } : {}),
         };
-        return { status: "success", receipt } as const;
+        return { status: "success", receipt, binding: storedBinding } as const;
     };
     const authRequest = await tx.terminalAuthRequest.findUnique({
         where: { publicKey: publicKeyHex },
@@ -96,8 +97,15 @@ export async function completeTerminalAuthRequestInTx(tx: Tx, input: Readonly<{
     if (restricted) {
         if (!authRequest.claimSecretHash || authRequest.deploymentAppEnrollment !== null
             || candidate.data?.supportsRestrictedMachine !== true) return { status: "update_required" } as const;
-        if (!MachineInstallationBindingV1Schema.safeParse(submittedInstallationBinding).success) {
-            return { status: "installation_binding_invalid" } as const;
+        const binding = MachineInstallationStoredBindingSchema.safeParse(submittedInstallationBinding);
+        if (!binding.success) return { status: "installation_binding_invalid" } as const;
+        // A paired computer answered with its own key; Home admits only the pairing it holds for that computer now.
+        if (binding.data.v === 3) {
+            const { approver } = binding.data;
+            const answering = await tx.machine.findUnique({ where: { accountId_id: { accountId: input.accountId, id: approver.machineId } },
+                select: { installationBinding: true, accessClass: true, revokedAt: true, replacedByMachineId: true } });
+            if (!answering || answering.accessClass !== "full" || answering.revokedAt || answering.replacedByMachineId
+                || !sameManagedInput(answering.installationBinding, approver)) return { status: "installation_binding_invalid" } as const;
         }
     }
     const policy = await evaluateProvisioningResponsePolicy({

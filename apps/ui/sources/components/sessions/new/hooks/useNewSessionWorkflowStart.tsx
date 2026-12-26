@@ -29,6 +29,7 @@ import { sameStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue'
 import { managedMachineCreationIntent, type ManagedMachineAcquisitionDraft, type ManagedMachineSelectionDraft } from '@/sync/domains/state/newSessionManagedMachineDraft';
 import { useActionApprovalContinuation } from '@/components/approvals/useActionApprovalContinuation';
 import { useMountedRef } from '@/hooks/ui/useMountedRef';
+import { useStartsWithoutAccountKey } from '@/components/settings/machines/managed/cloudMachineDefaultAccess';
 import { managedCreationThrownFailure, type ManagedMachineCreationProgress } from '@/components/settings/machines/managed/managedMachineCreation';
 import { runNewManagedWorkflowCreation, type AcceptedManagedWorkflowCreation } from '../modules/newManagedWorkflowCreation';
 import { confirmManagedMachineDeleteReview, presentDeletedManagedMachine } from '@/components/settings/machines/managed/managedMachineDeleteReview';
@@ -107,6 +108,9 @@ export function useNewSessionWorkflowStart(params: Readonly<{
         : selected.value.source.kind === 'catalog' && scope === null) ? selected.value : null;
     const selectionRef = React.useRef(selection);
     selectionRef.current = selection;
+    // The computer of somebody else's Preset would be made, and only then refuse the Workflow.
+    const madeWithoutKey = useStartsWithoutAccountKey(targetIsCurrent && scope && selection && !selection.repositoryProject ? scope.serverId : null,
+        selection && !selection.repositoryProject ? props.managedMachineDraft?.selection?.presetOrigin : undefined);
     const [values, setValues] = React.useState<WorkflowRunComposerProps['values']>({});
     const [rawTextValues, setRawTextValues] = React.useState<Readonly<Record<string, string>>>({});
     const pendingRunId = React.useRef<string | null>(null);
@@ -352,6 +356,7 @@ export function useNewSessionWorkflowStart(params: Readonly<{
         startDisabled={(!selection.repositoryProject && (props.managedMachineDraft?.selection
             ? !props.managedMachineDraft.onAcquisitionChange : !props.selectedMachineId)) || props.isCreating
             || !targetIsCurrent || workflowDecision?.state !== 'enabled'}
+        startRefusal={retained === null && madeWithoutKey ? t('managedMachines.creation.fullAccessAfterCreation') : undefined}
         startNeedsFolder={!selection.repositoryProject && !props.managedMachineDraft?.selection && Boolean(props.selectedMachineId) && !props.selectedPath}
         pending={managedBusy || runNow.isPending(pendingRunId.current ?? '')}
         pendingApproval={runNow.pendingApproval}

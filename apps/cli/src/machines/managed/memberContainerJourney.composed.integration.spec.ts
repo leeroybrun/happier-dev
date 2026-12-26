@@ -248,6 +248,7 @@ it.skipIf(process.platform !== 'linux').each(memberJourneys)('$name', async ({ u
         let terminal: ActionOperationSnapshotV1 | undefined;
         const nativeId = randomUUID();
         const commandLines: string[] = [];
+        let stopGuest: (() => Promise<void>) | undefined;
         const presetId = scenario === 'pool' ? pooledId : scenario in failurePresets
             ? failurePresets[scenario as keyof typeof failurePresets] : exactId;
         const sealed = sealedPresets.get(presetId)!;
@@ -321,9 +322,18 @@ it.skipIf(process.platform !== 'linux').each(memberJourneys)('$name', async ({ u
                 return ingress;
             },
             startGuest: async (guest, nativeBoundary) => {
+                // One daemon per computer: the one that signs in again replaces the earlier one.
+                await stopGuest?.();
                 const receiver = await createS0DeploymentDaemonIngress({ home: guest, nativeBoundary, operationProtocolCapabilities });
-                onTestFinished(() => receiver.close());
+                stopGuest = () => receiver.close();
+                onTestFinished(stopGuest);
             },
+            ...(scenario === 'exact' ? { giveFullAccess: async restricted => {
+                // Nobody signs an encrypted member's computer in fully for them: it starts restricted, until they ask for more.
+                expect(await db.machine.findUniqueOrThrow({ where: { id: restricted.machineId } })).toMatchObject({ accountId: owner.accountId, accessClass: 'restricted' });
+                const row = await db.managedMachine.findFirstOrThrow({ where: { enrolledMachineId: restricted.machineId } });
+                return { homeId: home.serverId, managedId: row.id, expectedIntentRevision: row.intentRevision, signInAgain: true as const };
+            } } : {}),
         });
         if (scenario in failurePresets) {
             await expect(journey).rejects.toThrow('S0 acquisition failed');
@@ -352,7 +362,7 @@ it.skipIf(process.platform !== 'linux').each(memberJourneys)('$name', async ({ u
             expect(guest.accountId).toBe(owner.accountId);
             expect(guest.token === owner.token).toBe(true);
             const registered = await db.machine.findUniqueOrThrow({ where: { id: guest.machineId } }).then(decodeMachineStoredContent);
-            expect(registered).toMatchObject({ accountId: owner.accountId });
+            expect(registered).toMatchObject({ accountId: owner.accountId, accessClass: scenario === 'pool' ? 'restricted' : 'full' });
             if (scenario === 'exact') {
                 if (!guest.machineEncryptionKey) throw new Error('Expected a key for the enrolled Machine');
                 const metadata = createMachineContentCodec({ encryptionMode: 'e2ee', encryptionKey: guest.machineEncryptionKey,

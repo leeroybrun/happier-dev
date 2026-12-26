@@ -21,18 +21,25 @@ export type MachinePoolPlaceUnavailable = Readonly<{
     reason: Exclude<Extract<MachinePoolResolveResultV1, { kind: 'unavailable' }>['reason'], 'managed_preset_unavailable'>;
     /** Why the Pool's first setup can't start a computer. */
     code?: string;
+    /** Some of its machines take work again once their page gave them full access. */
+    restrictedComputers?: boolean;
 }>;
 
 /** Why a Pool has no place now, wherever a person asked it for one. */
-export function describeMachinePoolUnavailable({ reason, code }: MachinePoolPlaceUnavailable): string {
+export function describeMachinePoolUnavailable({ reason, code, restrictedComputers }: MachinePoolPlaceUnavailable): string {
     switch (reason) {
         case 'empty': return t('machinePools.resolveEmpty');
         case 'no_available_machine': return (code ? describeManagedAcquisitionRefusal(code) : null) ?? t('machinePools.resolveNoAvailable');
-        case 'maximum_reached': return t('machinePools.resolveMaximumReached');
+        case 'maximum_reached': return t(restrictedComputers ? 'managedMachines.creation.poolComputersRestricted' : 'machinePools.resolveMaximumReached');
         // A worker whose status cannot be read leaves the pool's availability just as unknown as presence does.
         case 'presence_unavailable':
         case 'worker_status_unavailable': return t('machinePools.resolvePresenceUnavailable');
     }
+}
+
+/** The computers this Pool started from its saved setups. */
+export function listMachinePoolComputerIds(view: MachinePoolViewV1): readonly string[] {
+    return view.pool.members.flatMap(member => isMachinePoolPresetMemberV1(member) ? member.machines.map(({ machineId }) => machineId) : []);
 }
 
 /** The only Machine facts a Pool row needs: an identity plus whatever readable label exists. */

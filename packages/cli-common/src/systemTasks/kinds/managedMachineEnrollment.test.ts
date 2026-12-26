@@ -258,6 +258,56 @@ describe('portable managed enrollment', () => {
     }
   });
 
+  it.each(['service', 'process', 'guest-process'] as const)('signs an enrolled computer in again as the same Machine and restarts its %s', async lifecycle => {
+    const commands: string[] = [];
+    let approvals = 0;
+    let signInAnswered = false;
+    const pairing = { secretB64Url: 'FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc',
+      createdAtMs: Date.now(), expiresAtMs: Date.now() + 15 * 60_000 };
+    const request = { kind: 'remote_home_enrollment_pairing_request', protocolVersion: 1,
+      publicKey: 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=', homeServerIdentityId: target.homeServerIdentityId,
+      pairing, supportsTokenOnly: true, pairingRequirement: 'v3', remoteProfileId: 'guest-home' };
+    const completion = { kind: 'remote_home_enrollment_result', protocolVersion: 1, success: true,
+      homeServerIdentityId: target.homeServerIdentityId, machineId: 'same-machine', encryptionType: 'dataKey',
+      pairingAuthentication: 'v3', remoteProfileId: 'guest-home' };
+    const result = await runManagedMachineEnrollment({
+      correlation, homeCorrelation: correlation, target, channel: 'dev', replacePayload: true, signInAgain: true,
+      carrier: { kind: 'native', transport: { contributionRef: resource.contributionRef, schemaVersion: 1 },
+        ...(lifecycle === 'guest-process' ? { guestHome: { homeDir: '/persistent/home', happyHomeDir: '/persistent/home/.happier', daemonStartup: 'native-process' } } : {}) },
+    }, {
+      readCurrentManagedRow: async () => ({ ...machine, enrollmentIdentity: undefined }),
+      createPromptId: () => 'prompt',
+      approveLocalAuthRequest: async () => { approvals += 1; },
+      installNativePayload: async () => ({ binaryPath: '/home/guest/.happier/cli-dev/current/happier' }),
+      runTask: async kind => {
+        const paired = await kind.run({ params: {}, emit: () => {}, prompt: async () => ({ approved: true }) });
+        return { machineId: String((paired as { machineId?: string }).machineId ?? '') };
+      },
+      native: { putFile: async () => {}, exec: async ({ command }) => {
+        const plain = command.replaceAll(/["']/gu, '');
+        commands.push(plain);
+        if (plain.includes('linger_not_applicable')) return { status: 0, stdout: 'linger_not_applicable\n', stderr: '' };
+        if (command.includes('uname -s;')) return { status: 0, stdout: 'Linux\nx86_64\n/home/guest\n', stderr: '' };
+        if (plain.includes('auth request')) return { status: 0, stdout: JSON.stringify(request), stderr: '' };
+        if (plain.includes('auth wait')) { signInAnswered = true; return { status: 0, stdout: JSON.stringify(completion), stderr: '' }; }
+        if (plain.includes('service install') && lifecycle !== 'service') {
+          return { status: 1, stdout: JSON.stringify({ ok: false, error: 'service_manager_unavailable', serviceStep: 'preflight', serviceStepStatus: 'unavailable' }), stderr: '' };
+        }
+        // The earlier daemon keeps running with the earlier sign-in until it is restarted.
+        if (plain.includes(' restart')) expect(signInAnswered).toBe(true);
+        const status = { authenticated: true, credentialState: 'valid', machineRegistrationState: 'server-confirmed', machineId: 'same-machine',
+          services: [], service: { installed: lifecycle === 'service' }, daemon: { pid: 1, running: true, healthy: true }, auth: { needsAuth: false, machineId: 'same-machine' },
+          server: { activeServerId: 'guest-home' } };
+        return { status: 0, stdout: JSON.stringify({ ...status, v: 1, ok: true, kind: 'auth_status', data: status }), stderr: '' };
+      } },
+    });
+    expect(result).toEqual({ machineId: 'same-machine' });
+    expect(approvals).toBe(1);
+    expect(commands.filter(command => command.includes('auth request'))).toHaveLength(1);
+    expect(commands.filter(command => / (?:daemon|service) restart/u.test(command)).map(command => command.includes(' service restart')))
+      .toEqual([lifecycle === 'service']);
+  });
+
   it('preserves HAPPIER_FIRST_PARTY_INSTALL_HOME for a prepared native guest through enrollment and detached process fallback, and switches cleanly on in-place CLI update', async () => {
     const enrollCommands: string[] = [];
     const pairing = { secretB64Url: 'FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxc',

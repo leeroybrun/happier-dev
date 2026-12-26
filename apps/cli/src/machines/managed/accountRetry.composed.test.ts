@@ -233,6 +233,8 @@ it.skipIf(process.platform === 'win32').each([
     { label: 'present_user', surface: 'ui' as const, authority: 'present_user' as const, expectsSuccess: true },
     { label: 'account_automation', surface: 'agent' as const, authority: 'account_automation' as const, expectsSuccess: false },
     { label: 'omitted authority', surface: 'ui' as const, authority: undefined, expectsSuccess: false },
+    { label: 'an enrolled computer signing in again', surface: 'ui' as const, authority: 'present_user' as const, expectsSuccess: true, enrolled: 'signInAgain' as const },
+    { label: 'an enrolled computer updating only', surface: 'ui' as const, authority: 'present_user' as const, expectsSuccess: true, enrolled: 'update' as const },
 ])('threads host-stamped authority (%s) through executeCliManagedAccountRetry into same-Account guest pairing approval', async scenario => {
     const app = fastify();
     const serverHttpBaseUrl = 'https://retained-retry-authority.test';
@@ -248,7 +250,9 @@ it.skipIf(process.platform === 'win32').each([
         : undefined;
     const requestId = 'retry-authority-request';
     const retainedRequestId = 'original-creation';
-    const input = { homeId, managedId: 'managed-guest-unenrolled', expectedIntentRevision: 7 };
+    const enrolled = 'enrolled' in scenario ? scenario.enrolled : undefined;
+    const input = { homeId, managedId: 'managed-guest-unenrolled', expectedIntentRevision: 7,
+        ...(enrolled === 'signInAgain' ? { signInAgain: true as const } : {}) };
     const authorization = ExternalActionExecutionAuthorizationV1Schema.parse({
         v: 1,
         token: 'admitted-retry-authority',
@@ -291,7 +295,7 @@ it.skipIf(process.platform === 'win32').each([
     const launch = { provider, schemaVersion: 1, name: 'Unenrolled Retry Guest', choices: {} };
     const resource = { contributionRef: provider, schemaVersion: 1, value: { guest: 'retry-instance' } };
     const enrolledMachineId = 'enrolled-retry-guest';
-    let authenticated = false;
+    let authenticated = enrolled !== undefined;
     let running = false;
     let machine = ManagedMachineV1Schema.parse({
         id: input.managedId,
@@ -299,6 +303,7 @@ it.skipIf(process.platform === 'win32').each([
         custodianAccountId: accountId,
         launch,
         resource,
+        ...(enrolled ? { enrolledMachineId } : {}),
         enrollmentIdentity: { kind: 'existingUser', role: 'personal' },
         allocation: 'bound',
         creationState: 'active',
@@ -551,7 +556,7 @@ it.skipIf(process.platform === 'win32').each([
         const run = deps.managedMachineAction!({ actionId, input, context: { ...context, hostReviewedChild: port } });
         if (scenario.expectsSuccess) {
             await expect(run).resolves.toEqual({ managedId: machine.id });
-            expect(ceilingsSeen).toEqual([undefined]);
+            expect(ceilingsSeen).toEqual(enrolled === 'update' ? [] : [undefined]);
             expect(authenticated).toBe(true);
         } else {
             const error = await run.then(() => null, caught => caught);

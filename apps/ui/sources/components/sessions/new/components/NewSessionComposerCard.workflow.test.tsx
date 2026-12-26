@@ -10,9 +10,11 @@ import { createConnectedServicesAuthActionChip } from '@/components/sessions/age
 import { renderHook } from '@/dev/testkit/hooks/renderHook';
 import { useNewSessionWorkflowStart } from '../hooks/useNewSessionWorkflowStart';
 import { getStorage } from '@/sync/domains/state/storageStore';
+import { pushRuntimeFetchOverlay } from '@/utils/system/runtimeFetch';
 import { act } from 'react-test-renderer';
 import { View } from 'react-native';
 import { createMachineFixture, flattenTestStyle } from '@/dev/testkit';
+import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
 import Color from 'color';
 import { serveActionHomes } from '@/dev/testkit/harness/actionHomesHttpHarness';
 import { getActiveServerSnapshot } from '@/sync/domains/server/serverRuntime';
@@ -574,6 +576,58 @@ describe('New workflow entry', () => {
             restorePopoverGlobals();
             platformState.width = 1440;
             await act(async () => { getStorage().setState({ profileScope: previous }); });
+        }
+    });
+    it.each([
+        { preset: 'somebody else', account: 'e2ee', refused: true },
+        { preset: 'this person', account: 'e2ee', refused: false },
+        { preset: 'somebody else', account: 'plain', refused: false },
+        // Not known is no reason to refuse: the computer's page still offers the way on.
+        { preset: 'somebody else', account: 'unread', refused: false },
+    ] as const)('says before the press that a new computer of $preset runs no Workflow yet ($account Account)', async ({ preset, account, refused }) => {
+        const { createManagedMachineSelectionDraft } = await import('@/sync/domains/state/newSessionManagedMachineDraft');
+        await home!.dispose();
+        home = await serveActionHomes({
+            homes: [{ key: 'workflow', serverUrl: 'https://new-workflow.test', accountId: 'account-a', accountMode: account === 'plain' ? 'plain' : 'e2ee' }],
+            route: request => request.path === '/v1/kv/bulk' ? Response.json({ values: [] })
+                : request.path === '/v1/features' || request.path === '/v1/features/authenticated'
+                    ? Response.json(createRootLayoutFeaturesResponse({ features: { workflows: { enabled: true } } })) : undefined,
+        });
+        serverId = home.homes.workflow!.id;
+        publishAppliedActiveServerSnapshot(getActiveServerSnapshot());
+        CurrentContextWrapper = await createMountedCurrentUiContextWrapper();
+        const controller = { machineId: 'their-computer', installationId: 'their-installation' };
+        const props: NewSessionSimplePanelProps = { ...panelProps(), selectedMachineId: null, targetServerId: serverId, managedMachineDraft: {
+            selection: createManagedMachineSelectionDraft({
+                selection: { kind: 'preset', homeId: 'home', id: 'preset', revision: 1 },
+                presetOrigin: { id: 'preset', homeId: 'home', revision: 1, controller, ...(preset === 'somebody else' ? { teamAcquireDelegated: true as const } : {}) },
+                receipt: { launch: { provider: { pluginId: 'machine.vercel', localId: 'sandbox' }, schemaVersion: 1, name: 'vercel-1', choices: {} },
+                    controller, optionStatus: 'current', prerequisites: [], billing: { location: 'cloud', stoppedBilling: 'not-billed' },
+                    retentionCapabilities: { supportedIntents: ['stop', 'delete'] }, retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false },
+            }),
+            acquisition: null, onAcquisitionChange: () => {}, select: () => {}, retryInstallation: () => {}, progress: { kind: 'idle' },
+        } };
+        const restoreFetch = account === 'unread' ? pushRuntimeFetchOverlay(next => async (input, init) =>
+            new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith('/v1/account/encryption')
+                ? Response.json({ error: 'unavailable' }, { status: 400 }) : await next(input, init)) : () => {};
+        const restorePopoverGlobals = withPopoverWebGlobals();
+        const screen = await renderScreen(<NewSessionSimplePanel {...props} />, workflowPopoverOptions);
+        try {
+            await openWorkflowPicker(screen);
+            await screen.pressByTestIdAsync('workflow-choice:builtin:plan-with-a-panel');
+            const start = () => screen.findByTestId('workflow-run-inputs-run')?.props;
+            const sentence = 'managedMachines.creation.fullAccessAfterCreation';
+            if (refused) await vi.waitFor(() => expect(screen.getTextContent()).toContain(sentence));
+            else {
+                await vi.waitFor(() => expect(start()?.disabled, JSON.stringify(screen.getTextContent())).toBe(false));
+                expect(screen.getTextContent()).not.toContain(sentence);
+            }
+            if (refused) expect(start()?.disabled).toBe(true);
+            expect(home!.requests.filter(({ path }) => path.includes('/machines/managed/'))).toEqual([]);
+        } finally {
+            await screen.unmount();
+            restoreFetch();
+            restorePopoverGlobals();
         }
     });
     it('keeps the admitted read-only document on the same floating material plane', async () => {

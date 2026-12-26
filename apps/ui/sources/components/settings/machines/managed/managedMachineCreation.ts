@@ -28,6 +28,7 @@ import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope
 import { resolveServerScopedMachine } from '@/sync/domains/machines/resolveServerScopedMachine';
 import { readObservedMachineDaemonStateVersion } from '@/sync/domains/machines/resolveServerScopedMachines';
 import { storage } from '@/sync/domains/state/storage';
+import type { Machine } from '@/sync/domains/state/storageTypes';
 import { subscribeHomeAccountChange } from '@/sync/runtime/orchestration/homeAccountChange';
 import { createFrontDoorActionExecute, type FrontDoorActionExecute } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
 import { openManagedMachineReadSnapshots, readManagedMachinePresetProjectFiles } from '@/sync/ops/machines/machinePresetCollectionClient';
@@ -39,6 +40,7 @@ import type { ActionOperationObservation } from '@/sync/domains/actionOperations
 import { buildManagedInstallationRetryInput, canRetryManagedInstallation, managedCreationSetup } from '@/components/settings/machines/managed/managedCreationPresentation';
 import { buildManagedMachineDeleteInput, isManagedMachineGone, qualifyManagedMachineDeleteReview, readManagedMachineDeleteRefusal, readManagedMachineDeleteSubject, sendAnsweredManagedMachineDelete } from '@/components/settings/machines/managed/managedMachineDeleteReview';
 import { supportedMachineRetentionEffectsV1 } from '@happier-dev/protocol/machines/managed/resolveMachineRetentionPolicyV1';
+import { readStartsWithoutAccountKey } from './cloudMachineDefaultAccess';
 import { prepareMachineSetupPresetApplyInput } from './machineSetupApply';
 import type { UiActionSentRequest } from '@/sync/api/externalActionAccountTransport';
 import { managedMachineOperationMatchesResource, readManagedInstallationPromptSnapshot, readManagedMachineBootstrapObservation } from '@/sync/domains/actionOperations/managedMachineOperation';
@@ -70,6 +72,8 @@ export type ManagedMachineCreationProgress =
         stoppedByPerson?: true;
         /** Its Delete was accepted, but the computer is still there. */
         removalFailed?: true;
+        /** Refused because this Preset's computer starts without the Account's key, which its page can give it later. */
+        startsWithoutAccountKey?: true;
         operationObservation?: ActionOperationObservation; retryInstallationAvailable?: boolean;
         machineSetup?: NonNullable<ManagedMachineReadSnapshotV1['machineSetup']>; retrySetupAvailable?: boolean;
         /** Only an optional setup stage failed: the joined machine is usable without it. */
@@ -136,7 +140,7 @@ export type ManagedMachineCreationResult =
     | Readonly<{ kind: 'pending'; managedId: string }>
     /** Without an id, Home holds no computer for the request. */
     | Readonly<{ kind: 'delete_requested'; managedId?: string }>
-    | Readonly<{ kind: 'failed'; code: string; failureCause?: ActionExecuteFailure['failureCause']; agentStartFailure?: Extract<
+    | Readonly<{ kind: 'failed'; code: string; failureCause?: ActionExecuteFailure['failureCause']; startsWithoutAccountKey?: true; agentStartFailure?: Extract<
         NonNullable<NonNullable<ActionOperationSnapshotV1['error']>['details']>, { kind: 'managedAgentStart' }
     > }>;
 
@@ -175,6 +179,12 @@ export function isManagedMachineEnrollmentRequester(
     accountId: string | undefined,
 ): boolean {
     return accountId !== undefined && machine.enrollmentAccountId === accountId && machine.custodianAccountId !== accountId;
+}
+
+/** Whether this person's own restricted computer takes a Pool's work again once its page gave it full access. */
+export function takesPoolWorkAfterFullAccess(machine: Pick<Machine, 'accessClass'> | null | undefined,
+    managed: ManagedMachineReadSnapshotV1 | undefined, accountId: string): boolean {
+    return machine?.accessClass === 'restricted' && managed?.controller !== undefined && isManagedMachineEnrollmentRequester(managed, accountId);
 }
 
 export function isManagedMachineAsleep(machine: ManagedMachineReadSnapshotV1): boolean {
@@ -366,7 +376,7 @@ async function continueManagedMachineCreation(input: ManagedMachineCreationRun):
     let childSessionId: string | undefined;
     let setupMachine: ManagedMachineReadSnapshotV1 | undefined;
     const fail = (code: string, retryInstallationAvailable?: boolean, diagnosticDetail?: string, failure?: ActionExecuteFailure,
-        fact?: 'stateUnread' | 'stoppedByPerson' | 'removalFailed'): ManagedMachineCreationResult => {
+        fact?: 'stateUnread' | 'stoppedByPerson' | 'removalFailed' | 'startsWithoutAccountKey'): ManagedMachineCreationResult => {
         const error = failure ?? (observedOperation?.error?.errorCode === code ? observedOperation.error : undefined);
         diagnosticDetail ??= error ? describeManagedActionFailureDiagnostic(code, error.details, error.requestId, error.failureCause) : undefined;
         const setup = setupMachine ? managedCreationSetup(setupMachine) : null;
@@ -384,6 +394,7 @@ async function continueManagedMachineCreation(input: ManagedMachineCreationRun):
         const details = observedOperation?.error?.details;
         return { kind: 'failed', code,
             ...(error?.failureCause ? { failureCause: error.failureCause } : {}),
+            ...(fact === 'startsWithoutAccountKey' ? { startsWithoutAccountKey: true as const } : {}),
             ...(details && 'kind' in details && details.kind === 'managedAgentStart' ? { agentStartFailure: details } : {}),
         };
     };
@@ -541,7 +552,10 @@ async function continueManagedMachineCreation(input: ManagedMachineCreationRun):
         if (accepted.kind === 'failed') {
             // A failed installation leaves the computer there to try once more.
             const kept = input.retryInstallation ? await read() : null;
-            return fail(accepted.code, kept ? canRetryManagedInstallation(kept) : undefined, accepted.diagnosticDetail, accepted.failure);
+            const withoutKey = accepted.code === 'full_access_required' && input.draft.presetOrigin
+                && await readStartsWithoutAccountKey(input.scope, input.draft.presetOrigin, input.signal);
+            return fail(accepted.code, kept ? canRetryManagedInstallation(kept) : undefined, accepted.diagnosticDetail, accepted.failure,
+                withoutKey ? 'startsWithoutAccountKey' : undefined);
         }
         if (acquisition.managedId && acquisition.managedId !== accepted.value.managedId) return fail('resource_mismatch');
         acquisition = { ...acquisition, managedId: accepted.value.managedId, operation: accepted.value.operation };

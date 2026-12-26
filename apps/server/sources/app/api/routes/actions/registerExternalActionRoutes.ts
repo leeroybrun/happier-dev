@@ -153,6 +153,13 @@ function readVerifiedPresentAccountCredential(
         ? true : undefined;
 }
 
+/** Only the member whose Account a computer somebody else manages uses may ask for its second sign-in, and only in person. */
+async function admitsManagedSignInAgain(request: FastifyRequest, accountId: string, managedId: string): Promise<boolean> {
+    if (!isVerifiedPresentPersonRequest(request)) return false;
+    const row = await db.managedMachine.findUnique({ where: { id: managedId } });
+    return !!row?.controllerMachineId && row.custodianAccountId !== accountId && readManagedEnrollmentAccountId(row) === accountId;
+}
+
 function readExternalActionRouteRequestId(body: unknown): string | undefined {
     const envelope = ExternalActionRequestEnvelopeSchema.safeParse(body && typeof body === 'object'
         && 'envelope' in body ? body.envelope : body);
@@ -1097,6 +1104,11 @@ export function registerExternalActionRoutes(
                 return sendExternalActionHttpError(reply, 'invalid_envelope', body.data.envelope.requestId,
                     undefined, undefined, undefined, undefined,
                     projectActionFailureCauseV1(error, 'external_action.envelope_admission'));
+            }
+            if (managedAdmission?.actionId === 'machines.managed.bootstrap.retry' && managedAdmission.input.signInAgain
+                && (requestPrincipal !== principal || body.data.sessionActionOrigin || body.data.sessionActionSource || body.data.workflowActionOrigin
+                    || !await admitsManagedSignInAgain(request, principal.accountId, managedAdmission.input.managedId))) {
+                return sendExternalActionHttpError(reply, 'present_user_required', body.data.envelope.requestId);
             }
             let handoffAdmission: ExternalActionExecutionAuthorizationBindingV1['handoffAdmission'];
             if (body.data.envelope.handoffAdmission) {

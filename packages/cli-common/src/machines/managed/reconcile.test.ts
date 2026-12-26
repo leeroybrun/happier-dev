@@ -942,16 +942,16 @@ describe('portable managed reconciliation', () => {
         expect(run.roles).toEqual(['bootstrap', 'inspect']);
         expect(run.events).not.toContain('submit');
     });
-    it('resumes SSH setup on a registered guest whose acquisition failed during bootstrap', async () => {
+    it.each(['bootstrap.ssh_command_failed', 'bootstrap.daemon_process_start_failed'])('resumes SSH setup on a registered guest whose setup failed after its sign-in (%s)', async reason => {
         const credentialRef = { kind: 'shared_resource' as const, resourceId: '00000000-0000-4000-8000-000000000001' };
         const registered = ManagedMachineFullV1Schema.parse({ ...machine, allocation: 'bound', resource,
             enrolledMachineId: 'guest', bootstrapCredentialRef: credentialRef,
-            observation: { observedAt: 1, availability: 'unavailable', reason: 'bootstrap.ssh_command_failed' } });
+            observation: { observedAt: 1, availability: 'unavailable', reason } });
         const run = boundary(registered);
         const native = run.input.createNative(run.read, () => undefined);
         const sshProvisioner = { ...provisioner, bootstrapTransport: undefined, bootstrapCredential: { kind: 'ssh' as const } };
         const inspected = await reconcileManagedMachine({ ...run.input, action: 'machines.managed.inspect', provisioner: sshProvisioner });
-        expect(inspected.observation).toMatchObject({ power: 'running', reason: 'bootstrap.ssh_command_failed' });
+        expect(inspected.observation).toMatchObject({ power: 'running', reason });
         const result = await reconcileManagedMachine({ ...run.input, machine: inspected, action: 'machines.managed.bootstrap.retry',
             provisioner: sshProvisioner,
             createNative: () => ({ ...native, bootstrapCredentialKind: 'ssh', invoke: async (role, body, io) => {
@@ -964,7 +964,7 @@ describe('portable managed reconciliation', () => {
             bootstrap: { ...run.input.bootstrap, enroll: async enrollment => {
                 expect(enrollment.resumeSetup).toBe(true);
                 expect(enrollment.machine.enrolledMachineId).toBe('guest');
-                expect(run.read().observation?.reason).toBe('bootstrap.ssh_command_failed');
+                expect(run.read().observation?.reason).toBe(reason);
                 return await run.input.bootstrap.enroll(enrollment);
             }, complete: async (_row, resumeSetup) => { expect(resumeSetup).toBe(true); run.events.push('complete'); } },
         });
@@ -982,6 +982,31 @@ describe('portable managed reconciliation', () => {
         expect(run.roles).toEqual([]);
         expect(run.events).toEqual([]);
         expect(run.read()).toEqual(enrolled);
+    });
+    it('signs an enrolled SSH computer in again when asked, and keeps it enrolled when that fails', async () => {
+        const credentialRef = { kind: 'shared_resource' as const, resourceId: '00000000-0000-4000-8000-000000000001' };
+        const enrolled = ManagedMachineFullV1Schema.parse({ ...machine, allocation: 'bound', resource, enrolledMachineId: 'guest',
+            bootstrapCredentialRef: credentialRef });
+        for (const fails of [false, true]) {
+            const run = boundary(enrolled);
+            const native = run.input.createNative(() => run.read(), () => undefined);
+            const signIn = reconcileManagedMachine({ ...run.input, action: 'machines.managed.bootstrap.retry', signInAgain: true,
+                provisioner: { ...provisioner, bootstrapTransport: undefined, bootstrapCredential: { kind: 'ssh' } },
+                createNative: () => ({ ...native, bootstrapCredentialKind: 'ssh', invoke: async (role, body, io) => {
+                    if (role !== 'bootstrap') return await native.invoke(role, body, io);
+                    return { kind: 'ssh', address: 'guest.example.test', user: 'root', credentialRef };
+                } }),
+                bootstrap: { ...run.input.bootstrap, enroll: async enrollment => {
+                    if (fails) throw new SystemTaskExecutionError('ssh_command_failed', 'The computer could not be reached.');
+                    return await run.input.bootstrap.enroll(enrollment);
+                } },
+            });
+            if (fails) await expect(signIn).rejects.toMatchObject({ code: 'ssh_command_failed' });
+            else await signIn;
+            expect(run.events.filter(event => event === 'enroll')).toHaveLength(fails ? 0 : 1);
+            expect(run.read()).toMatchObject({ enrolledMachineId: 'guest', observation: fails
+                ? { reason: 'bootstrap.ssh_command_failed' } : { availability: 'present' } });
+        }
     });
     it('confirms the same enrolled SSH resource through Inspect after a transient final report failure', async () => {
         const run = boundary();

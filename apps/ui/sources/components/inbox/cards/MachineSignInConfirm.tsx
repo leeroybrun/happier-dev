@@ -23,13 +23,21 @@ export type MachineSignInFailure = Readonly<{
     technicalDetails: ReturnType<typeof presentActionExecutionFailure>['technicalDetails'];
 }>;
 
+/** A refusal this sign-in itself explains: which device signs a computer in, and where it gets full access. */
+export function describeMachineSignInRefusal(errorCode: string): string | null {
+    if (errorCode === 'controller_pairing_required') return t('machineSignIn.needsRecoveryKeyDevice');
+    // Only a computer that already works is left to its page: everything else is answered from here.
+    if (errorCode === 'present_user_required') return t('machineSignIn.fullAccessOnPage');
+    return null;
+}
+
 /** The opener's typed refusal, carried through: its own two causes, then the shared presenter's words. */
 export function presentMachineSignInFailure(failure: ActionExecuteFailure): MachineSignInFailure {
     const { technicalDetails } = presentActionExecutionFailure(failure);
     if (failure.errorCode === 'auth_request_expired') return { reason: t('machineSignIn.causeExpired'), next: 'retrySetup', technicalDetails };
     // `no_prompt`: the exact task it was bound to is no longer the one waiting; its row is withdrawn by the data.
     if (failure.errorCode === 'no_prompt') return { reason: t('machineSignIn.notWaiting'), next: null, technicalDetails };
-    return { reason: resolveActionExecutionFailureMessage(failure, '') || null, next: 'open', technicalDetails };
+    return { reason: describeMachineSignInRefusal(failure.errorCode) ?? (resolveActionExecutionFailureMessage(failure, '') || null), next: 'open', technicalDetails };
 }
 
 export type MachineSignInConfirmation = Readonly<{

@@ -23,11 +23,21 @@ export async function runEnrollmentGuestBoundary(command: 'request' | 'wait', ar
     const installation = readInstallationIdentityIfExistsSync();
     const machineId = await readActiveMachineId();
     if (!credentials || !installation || !machineId) throw new Error('Guest enrollment did not persist its identity');
+    const { readRestrictedMachineCredentialScope } = await import('@/auth/restrictedMachineCredentialScope');
+    const finish = async (machineEncryptionKey: Uint8Array) => await writeFile(resultPath, JSON.stringify({ machineId, installation, daemonToken: credentials.token,
+        installationXWingSeed: encodeBase64(await readOrCreateInstallationXWingSeed(installation)),
+        machineEncryptionKey: encodeBase64(machineEncryptionKey) }), { mode: 0o600 });
+    const scope = readRestrictedMachineCredentialScope(credentials.token);
+    if (scope) {
+        // A daemon with a restricted sign-in reads its own computer and never registers it again.
+        const { readRestrictedMachineStartup } = await import('@/api/machine/readRestrictedMachineStartup');
+        const { dataKey } = await runWithServerHttpBaseUrl(serverUrl, async () => readRestrictedMachineStartup({ credentials, scope, machineId }));
+        if (!dataKey) throw new Error('The restricted guest must have its own Machine key');
+        return await finish(dataKey);
+    }
     // The daemon starts next and registers again: that is what confirms this computer's own key under the Account.
     const { machine } = await runWithServerHttpBaseUrl(serverUrl, async () => ensureMachineRegistered({ api: await ApiClient.create(credentials),
         machineId, metadata: initialMachineMetadata, caller: 'startDaemon', publishInstallationKeySelfBinding: true }));
     if (machine.encryptionMode === 'plain') throw new Error('The S0 guest must retain its E2EE Machine content');
-    await writeFile(resultPath, JSON.stringify({ machineId, installation, daemonToken: credentials.token,
-        installationXWingSeed: encodeBase64(await readOrCreateInstallationXWingSeed(installation)),
-        machineEncryptionKey: encodeBase64(machine.encryptionKey) }), { mode: 0o600 });
+    await finish(machine.encryptionKey);
 }

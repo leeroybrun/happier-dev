@@ -242,6 +242,11 @@ A Machine that runs your Session can read what you send it for that work. If you
 device cannot independently verify a shared Machine's key, its identity comes from
 your Home. A compromised Home could substitute that key.
 
+In 0.3 development, a computer you get through somebody else's preset, such as one of
+your Team's, starts without your Account's encryption key when your Account is
+end-to-end encrypted. It gets that key only if you choose **Give full access** on its
+page. See [Cloud machines](/apps/control-panel#cloud-machines) for what that changes.
+
 Removing someone's access stops further authorized retrieval from Happier. It
 cannot erase keys or content they already received. A retained key can still open
 ciphertext encrypted with that same key if the person obtains it later.

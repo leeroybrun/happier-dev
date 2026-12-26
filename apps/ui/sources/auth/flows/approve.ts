@@ -46,9 +46,10 @@ type AuthApprovePayload = Readonly<{
     prepareInstallationApproval?: (candidate: unknown) => Promise<Readonly<{
         installationBinding: MachineInstallationBindingV1;
         accountMlDsa65PublicKey?: Uint8Array;
+        installationKeySelfBindingV1?: string;
     }> | null>;
     admittedRequest?: AdmittedTerminalAuthRequest;
-    /** The created computer this answers for with nobody asked: Home leaves it to a member who chose Restricted. */
+    /** The created computer this answers for restricted, or with nobody asked: Home leaves the rest to its member. */
     admittedManagedMachine?: Readonly<{ homeId: string; managedId: string }>;
     signal?: AbortSignal;
 }>;
@@ -83,6 +84,9 @@ async function authApproveWithRequest(
     const installationApproval = statusData.installationBindingCandidate !== undefined && params.prepareInstallationApproval
         ? await params.prepareInstallationApproval(statusData.installationBindingCandidate)
         : null;
+    const restricted = params.responseKind === 'restricted';
+    // Only the Account's own signature lets a computer start without its key.
+    if (restricted && !installationApproval) throw new TerminalApprovalRefusal('controller_pairing_required');
     params.signal?.throwIfAborted();
     const responseBase64 = typeof params.responseBase64 === 'string'
         ? params.responseBase64 : params.responseBase64(installationApproval?.accountMlDsa65PublicKey);
@@ -99,9 +103,11 @@ async function authApproveWithRequest(
             responseKind: params.responseKind,
             // Approving this terminal is the explicit unattended-use decision;
             // ordinary device pairing/recovery use their separate endpoints.
-            authorizeUnattendedTeamAccess: true,
+            ...(restricted ? { accessClass: 'restricted' } : { authorizeUnattendedTeamAccess: true }),
             ...(installationApproval ? { installationBinding: installationApproval.installationBinding } : {}),
-            ...(params.admittedManagedMachine ? { admittedManagedMachine: params.admittedManagedMachine } : {}),
+            ...(params.admittedManagedMachine ? { admittedManagedMachine: { ...params.admittedManagedMachine,
+                ...(installationApproval?.installationKeySelfBindingV1
+                    ? { installationKeySelfBindingV1: installationApproval.installationKeySelfBindingV1 } : {}) } } : {}),
         }),
     }, { includeAuth: false });
     if (!response.ok) {

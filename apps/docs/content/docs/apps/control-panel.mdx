@@ -158,12 +158,26 @@ for new cloud Machines**. A Restricted machine never holds your account key.
 Its runs use scoped grants. You can't retry a step of a Workflow there, so a failed step
 or an Agent's usage limit ends the Run. The steps in **Always at end** still run, unless the
 machine crashed or is gone.
-This choice covers the cloud Machines you make for yourself. With **Restricted**,
-a cloud Machine of your Team that somebody else manages asks you before it
-signs in as you. If you say yes, it still gets a **Full** sign-in to your Account.
-If you create one yourself from such a preset, you aren't asked: the page says beside
-**Create** that it signs in with **Full** access.
-To change access for a machine you already have, pair it again.
+This choice covers the cloud Machines you make for yourself.
+
+A Machine you get through somebody else's preset, such as one of your Team's, depends on
+your Account:
+
+- **End-to-end encrypted Account**: it always starts **Restricted**, without asking you.
+  Ordinary Sessions work there. Importing Agent sign-ins, Agents that start other Agents,
+  Workflows, reusing the Machine for scheduled Runs and Machine Pools need Full access. To
+  allow them, create the Machine first, open the Machine's page and choose **Give full access**. This computer then gets
+  your encryption key. It is sent through this Home, so choose this only if you trust the
+  people who run it. Sessions running there may be interrupted. The computer that set the
+  Machine up has to be online. If it fails, the Machine keeps working as before and you can
+  press again. A Machine your Home itself provides can't get Full access yet. Only a device
+  where you signed in with your recovery key, or a computer it paired, can sign such a
+  Machine in the first time.
+- **Plain Account**: with **Restricted** chosen, it asks you before it signs in as you. If
+  you say yes, it gets a **Full** sign-in to your Account. If you create it yourself, you
+  aren't asked: the page says beside **Create** that it signs in with **Full** access.
+
+To change access for any other machine you already have, pair it again.
 
 Hetzner, DigitalOcean Droplets, Fly Machines, and Cua BYOC require a selected cloud account. In the 0.3 development build, you can create a Hetzner server or DigitalOcean Droplet from the browser when your Happier account uses Plain storage and your Home supports hosted SSH setup. Use the native app for SSH setup with an encrypted account.
 

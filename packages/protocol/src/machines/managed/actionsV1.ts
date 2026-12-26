@@ -704,6 +704,8 @@ export const ManagedBootstrapRetryInputV1Schema = lazyZodSchema(() => z.strictOb
   ...ManagedMutationInputV1Schema.shape,
   /** Home-issued signed Update/Retry snapshot; excluded from requester operands. */
   guestCli: z.optional(GuestCliIdentityV1Schema),
+  /** The person whose Account the computer uses signs it in once more, with full access. Home takes this only from that person. */
+  signInAgain: z.optional(z.literal(true)),
 }));
 export const ManagedRebuildInputV1Schema = lazyZodSchema(() => z.strictObject({ homeId: id(), ...DevcontainerRebuildIntentV1Schema.def.shape }));
 /** A preset resize carries its private requested size in an existing sealed-content override. */

@@ -53,7 +53,7 @@ export function createManagedMachineInstallationRespond(captured?: LazyActionAcc
                             : result.requestDisposition === 'outcomeUnknown' ? 'outcome_uncertain' : 'managed_request_failed';
                         return { ok: false, error: { code, message: code } };
                     },
-                    approvePairing: async pairing => {
+                    approvePairing: async (pairing, access) => {
                         // The admitted explicit answer must never trigger a second confirmation.
                         account.assertCurrent();
                         signal?.throwIfAborted();
@@ -73,7 +73,9 @@ export function createManagedMachineInstallationRespond(captured?: LazyActionAcc
                                 pairingContext: { secret: decodeBase64(pairing.pairing.secretB64Url, 'base64url'),
                                     createdAtMs: pairing.pairing.createdAtMs, expiresAtMs: pairing.pairing.expiresAtMs }, signal,
                                 ...(input.purpose === 'approve' && input.unattended
-                                    ? { admittedManagedMachine: { homeId: input.homeId, managedId: input.managedId } } : {}) });
+                                    ? { admittedManagedMachine: { homeId: input.homeId, managedId: input.managedId } } : {}),
+                                ...(access === 'restricted'
+                                    ? { restrictedManagedMachine: { homeId: input.homeId, managedId: input.managedId } } : {}) });
                             if (result === 'plain_pairing_disabled') return result;
                             if (result === 'approved' || result === 'approved_without_team_access') return undefined;
                             return result === 'not_found' ? 'no_prompt' : 'auth_request_already_authorized';

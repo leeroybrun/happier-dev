@@ -53,6 +53,7 @@ function row(
 function memberDaemon(machine: ManagedMachineFullV1) {
   const delivered: unknown[] = [];
   const approvedPairings: unknown[] = [];
+  const accesses: string[] = [];
   const client: ManagedInstallationAnsweringClient = {
     accountId: 'member',
     homeId: 'home',
@@ -90,12 +91,13 @@ function memberDaemon(machine: ManagedMachineFullV1) {
           }
         : { ok: true, result: { ok: true } };
     },
-    approvePairing: async (pairing) => {
+    approvePairing: async (pairing, access) => {
       approvedPairings.push(pairing.enrollmentAccountId);
+      accesses.push(access);
       return undefined;
     },
   };
-  return { client, delivered, approvedPairings };
+  return { client, delivered, approvedPairings, accesses };
 }
 
 const answer = (
@@ -181,5 +183,31 @@ describe('a requester daemon answering the guest sign-in of the acquire it admit
     ).toMatchObject({ ok: false, errorCode: 'action_account_scope_changed' });
     expect(daemon.delivered).toEqual([]);
     expect(daemon.approvedPairings).toEqual([]);
+  });
+});
+
+describe('the access a requester answer gives', () => {
+  const person = { ...context, surface: 'ui', authority: 'present_user' } as const;
+  it.each([
+    ['its daemon answers', { admitted: true }, {}, context, 'restricted'],
+    ['its daemon answers and names full access', { admitted: true }, { fullAccess: true as const }, person, 'restricted'],
+    ['its app answers with nobody present', {}, { unattended: true as const, fullAccess: true as const }, person, 'restricted'],
+    ['the person answers the first sign-in', {}, {}, person, 'restricted'],
+    ['an automation names full access', {}, { fullAccess: true as const }, context, 'restricted'],
+    ['the person pressed Give full access', {}, { fullAccess: true as const }, person, 'full'],
+  ])('when %s', async (_case, { admitted: byDaemon }: { admitted?: boolean }, choice, invocation, access) => {
+    const device = memberDaemon(row());
+    const client = byDaemon ? device.client : { ...device.client, admittedAcquire: undefined, accountAuthority: true };
+    expect(await respondToManagedInstallation({ ...answer(), ...choice }, invocation, client)).toEqual({ taskId: 'enrollment-task' });
+    expect(device.accesses).toEqual([access]);
+  });
+
+  it('leaves the second sign-in of a working computer to the press', async () => {
+    const device = memberDaemon(row({ enrolledMachineId: 'guest' }));
+    const client = { ...device.client, admittedAcquire: undefined, accountAuthority: true };
+    expect(await respondToManagedInstallation(answer(), person, client)).toMatchObject({ errorCode: 'present_user_required' });
+    expect(device.delivered).toEqual([]);
+    expect(await respondToManagedInstallation({ ...answer(), fullAccess: true }, person, client)).toEqual({ taskId: 'enrollment-task' });
+    expect(device.accesses).toEqual(['full']);
   });
 });

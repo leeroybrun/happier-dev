@@ -737,6 +737,65 @@ describe('useWorkflowRunNowController', () => {
     expect(executeMock).not.toHaveBeenCalled();
     await hook.unmount();
   });
+  it.each([['somebody else', 'e2ee'], ['somebody else', 'plain'], ['this person', 'e2ee']] as const)(
+    'names the way on when a Pool\'s setup of %s makes a restricted computer (%s Account)', async (manager, mode) => {
+    const byOthers = manager === 'somebody else';
+    const { resolveServerProfileScopeIdForIdentifier } = await import('@/sync/domains/server/serverProfiles');
+    retireActiveServerAccountScopeLifetime();
+    storage.setState({ profileScope: { serverId: resolveServerProfileScopeIdForIdentifier(homeA), accountId: 'account-a' } });
+    const { createDelegatedManagedPresetFixture, createPlainManagedMachinePresetFixture } = await import('@/dev/testkit/fixtures/machineProvisionerFixtures');
+    const { answerExternalActionAccountForHome } = await import('@/dev/testkit/harness/externalActionAccountHttpBoundary');
+    const { MANAGED_PRESET_ACQUIRE_ROUTING_PATH_V1 } = await import('@happier-dev/protocol/machines/managed/managedMachinePresetV1');
+    const { defineProtocolObject } = await import('@happier-dev/protocol/plugins/actions/protocol-composable-schema');
+    const { press, made, poolA, hook } = await openHomeThatMakesComputers();
+    homes.answer(homeA, 'GET /v1/account/encryption', { body: { mode, updatedAt: 1 } });
+    (await import('@/sync/api/account/apiAccountEncryptionMode')).invalidateAccountEncryptionModeCache();
+    if (byOthers) {
+      const nothing = defineProtocolObject({}, { policy: 'closed' }).jsonSchema;
+      const descriptor = { id: 'e2b', title: 'Sandbox', icon: 'server', resourceKind: 'Sandbox', schemaVersion: 1 as const, launchSchema: nothing, resourceSchema: nothing,
+        platforms: ['linux' as const], prerequisites: [], billing: { location: 'cloud' as const, stoppedBilling: 'not-billed' as const },
+        retention: { supportedIntents: ['start' as const, 'stop' as const, 'delete' as const] },
+        actions: { check: 'check', options: 'options', acquire: 'acquire', bootstrap: 'bootstrap', inspect: 'inspect', power: 'power', destroy: 'destroy' } };
+      const launch = { provider: { pluginId: 'happier.machine.e2b', localId: 'e2b' }, schemaVersion: 1 as const, name: 'setup-a', choices: {} };
+      const { opened } = createPlainManagedMachinePresetFixture({ id: 'setup-a', homeId: 'srv_workflow_a', revision: 3, name: 'setup-a', launch,
+        owner: { kind: 'team', teamId: 'team-1' }, controller: { machineId: 'their-computer', installationId: 'their-installation' }, teamAcquireDelegated: true });
+      const { machine } = await answerExternalActionAccountForHome(homes, homeA, { actionId: 'machines.managed.acquire', tokenEpoch: 0, machineId: 'their-computer',
+        installationId: 'their-installation', custodian: { accountId: 'account-b', displayName: 'B' }, requesterInvocation: 'none', execute: () => null });
+      // That computer passes on what the Home answered it.
+      homes.answer(homeA, 'POST /v1/actions/machines.managed.acquire', { select: value => ({ body: { v: 1, actionId: 'machines.managed.acquire',
+        requestId: (value as { envelope: { requestId: string } }).envelope.requestId,
+        execution: { ok: false, errorCode: 'full_access_required', error: 'full_access_required' } } }) });
+      const installationPublicKey = Buffer.from(machine.installationPublicKey!, 'base64').toString('base64url');
+      homes.answer(homeA, '/v1/machines/presets/get', { body: { kind: 'found', preset: createDelegatedManagedPresetFixture({ preset: { ...opened, launch },
+        descriptor, custodianAccountId: 'account-b', installationPublicKey }) } });
+      homes.answer(homeA, MANAGED_PRESET_ACQUIRE_ROUTING_PATH_V1, { body: { kind: 'resolved', controller: opened.controller,
+        controllerAccess: { custodian: { accountId: 'account-b' }, installationPublicKey } } });
+    }
+    homes.answer(homeA, '/v1/machines/managed/controller/admit', { status: 409, body: { code: 'full_access_required' } });
+    expect(await press(poolA, 'starts')).toBeNull();
+    expect(hook.getCurrent().refusal?.message, JSON.stringify(hook.getCurrent().refusal))
+      .toBe(byOthers && mode === 'e2ee' ? 'managedMachines.creation.fullAccessAfterCreation' : 'managedMachines.creation.fullAccessRequired');
+    expect(made).toHaveLength(0);
+    await hook.unmount();
+  });
+  it.each([['restricted', 'managedMachines.creation.poolComputersRestricted'], ['full', 'machinePools.resolveMaximumReached']] as const)(
+    'says why a full Pool can\'t use its own computers again (%s access)', async (accessClass, message) => {
+    const { press, made, poolA, hook } = await openHomeThatMakesComputers();
+    expect(await press(poolA, 'starts')).toBe('machine-1');
+    const computer = createMachineFixture({ id: 'machine-1', accessClass });
+    storage.setState({ machines: { [computer.id]: computer }, machineListByServerId: { [homeA]: [computer] }, machinePoolListByServerId: { [homeA]: [{
+      pool: { id: poolA.poolId, name: 'Pool', description: null, revision: 1, createdAt: 1, updatedAt: 1, members: [
+        { presetId: 'setup-a', priorityTier: 0, enabled: true, sessionsPerMachine: 1, maximumMachines: 1, machines: [{ machineId: 'machine-1', state: 'connected' }] }] },
+      availability: { state: 'known', connectedCount: 1, enabledCount: 1 } }] } });
+    Object.assign(made[0]!.row, { homeCreation: undefined, custodianAccountId: 'account-b', enrollmentAccountId: 'account-a',
+      controller: { machineId: 'their-computer', installationId: 'their-installation' } });
+    homes.answer(homeA, '/v1/machines/managed/actions/list', { select: () => ({ body: { machines: [made[0]!.answer().body] } }) });
+    homes.answer(homeA, 'POST /v1/machines/pools/resolve', { body: { kind: 'unavailable', poolId: poolA.poolId, reason: 'maximum_reached' } });
+    expect(await press(poolA, 'starts', '00000000-0000-4000-8000-0000000000c1')).toBeNull();
+    expect(hook.getCurrent().refusal?.message, JSON.stringify(hook.getCurrent().refusal)).toBe(message);
+    expect(made).toHaveLength(1);
+    await hook.unmount();
+  });
   it('names the reason when the Pool itself is gone', async () => {
     const { press, made, poolA, hook } = await openHomeThatMakesComputers();
     homes.answer(homeA, 'POST /v1/machines/pools/resolve', { status: 404, body: { code: 'pool_not_found' } });

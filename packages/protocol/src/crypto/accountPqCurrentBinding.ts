@@ -1,3 +1,4 @@
+import { sha256 } from '@noble/hashes/sha2.js';
 import { lazyZodSchema } from '../lazyZodSchema.js';
 import { z } from '../zodRuntimePolicy.js';
 import {
@@ -28,6 +29,11 @@ export function createAccountPqCurrentBindingSigningInput(binding: AccountPqCurr
     return binding.v === 1
         ? createAccountPqEnrollmentSigningInput(binding)
         : createAccountRecoveryRotationPossessionSigningInputV1(binding);
+}
+
+/** What a restricted sign-in answer pins: the Account keys its computer accepts from Home. */
+export function computeAccountPqBindingDigest(binding: AccountPqCurrentBinding): Uint8Array {
+    return sha256(createAccountPqCurrentBindingSigningInput(binding));
 }
 
 /** Verify the current proof at the already admitted Home, Account and stable locator. */

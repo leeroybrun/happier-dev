@@ -7,11 +7,14 @@ import { placeWorkflowPoolRunV1, type WorkflowPoolPlacementV1, type WorkflowProj
 
 import { randomUUID } from '@/platform/randomUUID';
 import { MachinePoolActionError } from '@/sync/api/machines/machinePoolActions';
-import { isManagedMachineAsleep, ManagedMachineReadError, readManagedMachineCreation, runManagedMachineCreation, settleEarlierManagedCreation } from '@/components/settings/machines/managed/managedMachineCreation';
+import { listMachinePoolComputerIds } from '@/components/machines/pools/machinePoolRowPresentation';
+import { isManagedMachineAsleep, ManagedMachineReadError, readManagedMachineCreation, runManagedMachineCreation, settleEarlierManagedCreation, takesPoolWorkAfterFullAccess } from '@/components/settings/machines/managed/managedMachineCreation';
 import type { ActiveServerAccountScopeLifetime } from '@/sync/domains/scope/activeServerAccountScope';
+import { resolveServerScopedMachine } from '@/sync/domains/machines/resolveServerScopedMachine';
 import { getServerProfileById } from '@/sync/domains/server/serverProfiles';
+import { storage } from '@/sync/domains/state/storage';
 import { createManagedMachineSelectionDraft, managedMachinePresetOrigin, type ManagedMachineAcquisitionDraft } from '@/sync/domains/state/newSessionManagedMachineDraft';
-import type { WorkflowPresetBusyDetails } from '@/components/workflows/presentation/workflowProblemPresentation';
+import type { WorkflowComputerRefusalDetails, WorkflowFullPoolDetails, WorkflowPresetBusyDetails } from '@/components/workflows/presentation/workflowProblemPresentation';
 import { WorkflowActionError } from '@/sync/domains/workflows/workflowActionError';
 import { buildWorkflowRunListFilter, listWorkflowRuns } from '@/sync/domains/workflows/workflowRunListActions';
 import { createFrontDoorActionExecute } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
@@ -111,13 +114,28 @@ function sameRunExceptId(left: ManagedAcquireRunStartV1, right: ManagedAcquireRu
     return sameStrictJsonValue(left, { ...right, workflowRun: { ...right.workflowRun, runId: left.workflowRun.runId } });
 }
 
-/** The Preset has no free computer. Says which Run has the one it made, or that this one is still being made for the press before. */
-async function refuseFullPreset({ homeId, lifetime }: RunComputerPlace, presetId: string): Promise<never> {
-    const { scope } = lifetime;
+/** This person's computers on the Home, as its list has them now. */
+async function listComputers(homeId: string, { scope }: ActiveServerAccountScopeLifetime) {
     const listed = await createFrontDoorActionExecute()('machines.managed.list', { homeId },
         { surface: 'ui', authority: 'present_user', serverId: scope.serverId, expectedAccountId: scope.accountId });
     const read = listed.ok ? ManagedMachineActionOutputSchemasV1['machines.managed.list'].safeParse(listed.result) : null;
-    const machines = (read?.data?.machines ?? []).map(unwrapManagedMachineReadV1).filter(machine => machine.preset?.id === presetId && machine.archivedAt === undefined);
+    return (read?.data?.machines ?? []).map(unwrapManagedMachineReadV1);
+}
+
+/** Whether a Pool that may start no more has computers that would take its work again with full access. */
+async function hasRestrictedPoolComputers({ homeId, lifetime }: RunComputerPlace, poolId: string): Promise<boolean> {
+    const { serverId, accountId } = lifetime.scope;
+    const pool = storage.getState().machinePoolListByServerId[serverId]?.find(view => view.pool.id === poolId);
+    const ids = new Set(pool ? listMachinePoolComputerIds(pool) : []);
+    return ids.size > 0 && (await listComputers(homeId, lifetime)).some(machine => machine.enrolledMachineId !== undefined
+        && ids.has(machine.enrolledMachineId) && takesPoolWorkAfterFullAccess(
+            resolveServerScopedMachine(storage.getState(), serverId, machine.enrolledMachineId), machine, accountId));
+}
+
+/** The Preset has no free computer. Says which Run has the one it made, or that this one is still being made for the press before. */
+async function refuseFullPreset({ homeId, lifetime }: RunComputerPlace, presetId: string): Promise<never> {
+    const { scope } = lifetime;
+    const machines = (await listComputers(homeId, lifetime)).filter(machine => machine.preset?.id === presetId && machine.archivedAt === undefined);
     if (machines.some(machine => machine.homeCreation?.pending && !machine.enrolledMachineId)) refuse('computer_still_being_made');
     const busy = (run?: WorkflowPresetBusyDetails['run']): never => refuse('preset_limit_reached', { serverId: scope.serverId, ...(run ? { run } : {}) } satisfies WorkflowPresetBusyDetails);
     for (const { homeCreation, enrolledMachineId } of machines) {
@@ -157,7 +175,7 @@ async function makeRunComputer(preset: RunPreset, pool: Readonly<{ poolId: strin
     if (made.kind !== 'enrolled') {
         const code = made.kind === 'failed' ? made.code : 'computer_still_being_made';
         if (code === 'preset_limit_reached') await refuseFullPreset(place, preset.id);
-        refuse(code);
+        refuse(code, made.kind === 'failed' && made.startsWithoutAccountKey ? { startsWithoutAccountKey: true } satisfies WorkflowComputerRefusalDetails : undefined);
     }
     // The Home kept nothing of the Run, so a computer that is still off is woken from this page.
     if (handed && !made.machine.homeCreation && isManagedMachineAsleep(made.machine)) run.onRequest({ requestId, keepOpenFor: preset.name });
@@ -204,6 +222,8 @@ export async function resolveWorkflowRunPoolMachine(placement: WorkflowPoolPlace
             const resolved = await resolveMachinePool(scope.serverId, { poolId, requestKey: computer.requestId, purpose: 'session' },
                 { expectedAccountId: scope.accountId });
             if (resolved.kind === 'resolved') return { project: placeWorkflowPoolRunV1({ serverId: scope.serverId, machineId: resolved.machineId }, placement) };
+            if (resolved.kind === 'unavailable' && resolved.reason === 'maximum_reached' && await hasRestrictedPoolComputers(place, poolId))
+                refuse('maximum_reached', { restrictedComputers: true } satisfies WorkflowFullPoolDetails);
             if (resolved.kind === 'unavailable') refuse('target_unavailable', resolved);
             start = resolved.preset;
         }

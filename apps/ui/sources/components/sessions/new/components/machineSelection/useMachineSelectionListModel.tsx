@@ -39,6 +39,7 @@ import { useDeviceType } from '@/utils/platform/responsive';
 import { describeAsleepDestinationClause } from '@/components/settings/machines/managed/managedLifecyclePresentation';
 import { formatOSPlatform } from '@/utils/sessions/sessionUtils';
 import type { ManagedMachineV1 } from '@happier-dev/protocol/machines/managed/managedMachineV1';
+import { takesPoolWorkAfterFullAccess } from '@/components/settings/machines/managed/managedMachineCreation';
 import { useManagedMachineInventory } from '@/components/settings/machines/managed/useManagedMachineInventory';
 import { useMachinePresets } from '@/components/settings/machines/managed/useMachinePresets';
 import { MANAGED_PRESET_GLYPH } from '@/components/settings/machines/managed/useManagedProvisionerPresentation';
@@ -73,6 +74,7 @@ import {
     buildMachinePoolRowPresentations,
     describeMachinePoolAvailability,
     describeMachinePoolUnavailable,
+    listMachinePoolComputerIds,
     resolveMachinePoolEnabledMemberLabels,
 } from '@/components/machines/pools/machinePoolRowPresentation';
 import type { RunnerArtifactTarget } from '@happier-dev/protocol/ephemeralRunner/runnerArtifact';
@@ -436,6 +438,7 @@ function poolSelectionFeedback(
     serverId: string,
     accountId: string | null,
     poolId: string,
+    restrictedComputers: () => boolean,
 ): string | null {
     if (
         !status
@@ -446,7 +449,7 @@ function poolSelectionFeedback(
     ) return null;
     if (status.kind === 'resolving' || status.kind === 'start_preset') return t('machinePools.resolvingTarget');
     if (status.kind === 'error') return t('machinePools.resolveFailed');
-    return describeMachinePoolUnavailable(status);
+    return describeMachinePoolUnavailable({ ...status, restrictedComputers: status.reason === 'maximum_reached' && restrictedComputers() });
 }
 
 function bucketTitle(bucketId: MachineSelectionBucketId): string {
@@ -850,6 +853,8 @@ export function useMachineSelectionListModel<TMachine extends MachineDisplayRend
                     poolGroup.serverId,
                     poolGroup.accountId,
                     pool.pool.id,
+                    () => listMachinePoolComputerIds(pool).some(id => takesPoolWorkAfterFullAccess(memberMachines?.find(machine => machine.id === id),
+                        machinesByEnrolledMachineIdByServerId[poolGroup.serverId]?.[id], poolGroup.accountId!)),
                 );
                 return {
                     id: poolOptionId(poolGroup.serverId, pool.pool.id),

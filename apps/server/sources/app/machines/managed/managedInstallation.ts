@@ -4,11 +4,18 @@ import { inReadSnapshot, type Tx } from '@/storage/inTx';
 import { ManagedMachineError, readManagedController, readManagedEnrollmentAccountId, readManagedCurrentRequestId, readManagedMachineInTx,
     requireManagedControllerInTx, sameManagedInput, matchesManagedEnrollmentResource, type StoredManagedMachine } from './managedRows';
 
+/** A computer pairs for its first sign-in, and once enrolled only to replace a restricted one. */
+export async function acceptsManagedMachineSignInTx(tx: Tx, row: StoredManagedMachine): Promise<boolean> {
+    if (!row.enrolledMachineId) return true;
+    const enrolled = await tx.machine.findUnique({ where: { id: row.enrolledMachineId }, select: { accessClass: true } });
+    return enrolled?.accessClass === 'restricted';
+}
+
 /** Account enrollment custody authorizes this exact pending installer, never its controller Machine. */
 async function requireManagedInstallationPurposeInTx(tx: Tx, row: StoredManagedMachine, actorAccountId: string, purpose: ManagedInstallationPurposeV1) {
     if (readManagedEnrollmentAccountId(row) !== actorAccountId || row.creationState !== 'active'
         || row.archivedAt !== null || row.allocation !== 'bound' || row.cleanup !== null || row.desired === 'delete'
-        || purpose.phase === 'delivery' && row.enrolledMachineId !== null
+        || purpose.phase === 'delivery' && !await acceptsManagedMachineSignInTx(tx, row)
         || row.intentRevision !== purpose.expectedIntentRevision || readManagedCurrentRequestId(row) !== purpose.requestId
         || !sameManagedInput(readManagedController(row), purpose.controller)
         || !matchesManagedEnrollmentResource(row, purpose.resource)) throw new ManagedMachineError('permission_denied');

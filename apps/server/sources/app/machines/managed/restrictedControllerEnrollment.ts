@@ -19,22 +19,24 @@ import { readPrivateProvisionBrokerReceiptInTx } from './readPrivateProvisionBro
 type Issue = Extract<z.infer<typeof ManagedRestrictedEnrollmentActionV1Schema>['restrictedEnrollment'], { kind: 'issue' }>;
 type EnrolledInstallation = MachineInstallationPublicFactsV1 & Readonly<{ machineId: string }>;
 
-/** Resolve enrollment custody once for both controller preparation and pairing. */
+/** Resolve enrollment custody once for both controller preparation and pairing. `unattendedSignIn` is what may answer with nobody present. */
 export async function readManagedEnrollmentAccessInTx(tx: Tx, row: StoredManagedMachine) {
     // A computer somebody else manages signs in as the member who asked for it: that person's own choice counts, not the managing person's.
     const enrollmentAccountId = readManagedEnrollmentAccountId(row);
-    const memberChoseFull = enrollmentAccountId === row.custodianAccountId
-        || (await tx.account.findUniqueOrThrow({ where: { id: enrollmentAccountId }, select: { cloudMachineDefaultAccess: true } }))
-            .cloudMachineDefaultAccess === 'full';
+    const member = enrollmentAccountId === row.custodianAccountId ? null
+        : await tx.account.findUniqueOrThrow({ where: { id: enrollmentAccountId }, select: { cloudMachineDefaultAccess: true, encryptionMode: true } });
+    // An encrypted member's key goes there only when they press "Give full access" for that computer.
+    if (member?.encryptionMode === 'e2ee') return { accessClass: 'restricted' as const, controllerPairingAllowed: false, unattendedSignIn: 'restricted' as const };
+    const memberSignIn = !member || member.cloudMachineDefaultAccess === 'full' ? 'full' as const : null;
     const declaration = await resolveManagedRowDeclarationInTx(tx, row);
     const identity = readManagedAdmissionState(row.admittedInput).computeInput?.enrollmentIdentity;
-    if (declaration?.billing.location === 'local' && identity?.kind !== 'guestProcess') return { accessClass: 'full' as const, controllerPairingAllowed: true, unattendedSignInAllowed: memberChoseFull };
+    if (declaration?.billing.location === 'local' && identity?.kind !== 'guestProcess') return { accessClass: 'full' as const, controllerPairingAllowed: true, unattendedSignIn: memberSignIn };
     const account = await tx.account.findUniqueOrThrow({ where: { id: row.custodianAccountId }, select: { cloudMachineDefaultAccess: true } });
     const accessClass = account.cloudMachineDefaultAccess === 'full' ? 'full' as const : 'restricted' as const;
-    const unattendedSignInAllowed = enrollmentAccountId === row.custodianAccountId ? accessClass === 'full' : memberChoseFull;
+    const unattendedSignIn = !member && accessClass !== 'full' ? null : memberSignIn;
     // Full custody pairs through the admitted controller for known local provisioning and for an
     // opaque preset, whose declaration Home cannot read. Cloud and unknown billing keep the present user.
-    return { accessClass, unattendedSignInAllowed, controllerPairingAllowed: accessClass === 'full'
+    return { accessClass, unattendedSignIn, controllerPairingAllowed: accessClass === 'full'
         && (declaration?.billing.location === 'local' || isStoredOpaquePresetMachine(row)) };
 }
 
@@ -88,14 +90,18 @@ export async function issueRestrictedControllerMachineEnrollmentInTx(tx: Tx, inp
     const { token } = await mintRestrictedControllerEnrollmentInTx(tx, {
         homeId, accountId, managedId, requestId, installationBinding, armingGrantId: null,
     });
-    // Registration writes it once, for exactly this computer.
-    const restrictedKeySelfBinding = { machineId, installationId, seal: input.installationKeySelfBindingV1 };
+    await retainRestrictedKeySelfBindingInTx(tx, row, { machineId, installationId, seal: input.installationKeySelfBindingV1 });
+    return { token };
+}
+
+/** Registration writes it once, for exactly this computer. */
+export async function retainRestrictedKeySelfBindingInTx(tx: Tx, row: StoredManagedMachine,
+    restrictedKeySelfBinding: NonNullable<ReturnType<typeof readManagedAdmissionState>['restrictedKeySelfBinding']>) {
     const updated = await tx.managedMachine.updateMany({
-        where: { id: managedId, admittedInput: { equals: readManagedJsonEqualityOperand(row.admittedInput) } },
+        where: { id: row.id, admittedInput: { equals: readManagedJsonEqualityOperand(row.admittedInput) } },
         data: { admittedInput: { ...readManagedAdmissionState(row.admittedInput), restrictedKeySelfBinding } },
     });
     if (updated.count !== 1) throw new ManagedMachineError('request_conflict');
-    return { token };
 }
 
 /** A plain Account has no key to sign with; its Full computer names the installation and Home's own sign-in limits it. */

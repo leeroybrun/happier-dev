@@ -27,7 +27,7 @@ export async function executeCliManagedAccountRetry(input: Parameters<typeof ope
         resolveServerFeaturesSnapshot?: () => CliServerFeaturesSnapshot | undefined | Promise<CliServerFeaturesSnapshot | undefined>;
     }>) {
     const { credentials, context, serverUrl, signal } = input;
-    const { homeId, managedId, expectedIntentRevision } = input.body;
+    const { homeId, managedId, expectedIntentRevision, signInAgain } = input.body;
     const { retained, hydrator, home } = await openCliManagedAccountControllerContext(input, { homeId, managedId, expectedIntentRevision });
     const { machine, requestId, guestCli } = retained;
     const selected = await readCurrentAccountPluginExecutionSelection({ pluginId: machine.launch.provider.pluginId,
@@ -40,7 +40,7 @@ export async function executeCliManagedAccountRetry(input: Parameters<typeof ope
     const readCredential = (row: typeof machine, revision?: number) => credential ??= readBootstrapCredentialValue({
         input: { credentials, token: credentials.token, serverUrl }, options: { context, signal, requestId },
     }, row, revision);
-    const result = await reconcileManagedMachine({ machine, action: MANAGED_BOOTSTRAP_RETRY_ACTION_ID_V1, requestId, signal, provisioner,
+    const result = await reconcileManagedMachine({ machine, action: MANAGED_BOOTSTRAP_RETRY_ACTION_ID_V1, requestId, signal, provisioner, signInAgain,
         home: { ...home, preparePendingAcquireBoundReport: async row => {
             const current = await home.row('current', home.correlation(row));
             const captured = captureManagedPendingNativeIdentity({ machine: hydrator.structural(row), privateMachine: row,
@@ -97,7 +97,7 @@ export async function executeCliManagedAccountRetry(input: Parameters<typeof ope
                 const preset = hydrator.readPresetDefinition(current);
                 const readCurrentManagedRow = () => home.row('current', home.correlation(current));
                 const enrolled = await runManagedMachineEnrollment({ correlation, homeCorrelation, carrier, target, guestCli,
-                    replacePayload: !resumeSetup, accountCredentials: credentials, invocationAuthority: resolveHostStampedAuthority(context), reviewedChild: context.hostReviewedChild, onInstalled,
+                    replacePayload: !resumeSetup, signInAgain, accountCredentials: credentials, invocationAuthority: resolveHostStampedAuthority(context), reviewedChild: context.hostReviewedChild, onInstalled,
                     supportsAgentNativeSandbox: readMachineProvisionerAgentNativeSandboxSupportV1(provisioner, current.launch.choices),
                     presetCredentialBroker: preset?.credentialBroker, guestHostPublicKey, operationId, signal,
                 }, {

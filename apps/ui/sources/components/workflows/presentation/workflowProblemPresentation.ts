@@ -90,6 +90,10 @@ export type WorkflowProblemPresentation = Readonly<{
 
 /** What a preset without a free computer says: the Run its computer works for, which may still wait for that computer. */
 export type WorkflowPresetBusyDetails = Readonly<{ serverId?: string; run?: Readonly<{ id: string; title: string; exists: boolean }> }>;
+/** Why a refused computer wasn't made, where the App knows more than its code. */
+export type WorkflowComputerRefusalDetails = Readonly<{ startsWithoutAccountKey?: true }>;
+/** A Pool at its maximum: whether some of its computers take work again with full access. */
+export type WorkflowFullPoolDetails = Readonly<{ restrictedComputers?: boolean }>;
 
 type WorkflowProblemShape = Readonly<{
     titleKey?: TranslationKeyNoParams;
@@ -448,6 +452,9 @@ function resolveWorkflowProblemCopy(
             message: run ? t('workflows.destination.now.presetBusy', { run: run.title }) : t('workflows.destination.now.presetFull'),
             ...(run?.exists ? { machineLink: { label: t('workflows.destination.now.open'), target: { serverId, runId: run.id } } } : {}) };
     }
+    if (code === null && error instanceof WorkflowActionError && error.rawCode === 'full_access_required'
+        && (error.rawDetails as WorkflowComputerRefusalDetails | undefined)?.startsWithoutAccountKey)
+        return { ...present(null, { ...GENERIC_SHAPE, repair: 'none' }), message: t('managedMachines.creation.fullAccessAfterCreation') };
     if (code === null && error instanceof WorkflowActionError && error.rawCode === 'creation_canceled')
         return { ...present(null, { ...GENERIC_SHAPE, repair: 'none', accessibilitySemantics: 'status' }), message: t('workflows.runState.cancelled') };
     const failure = error instanceof WorkflowActionError ? error.failure : null;
@@ -519,7 +526,7 @@ function resolveWorkflowProblemCopy(
     if (code !== null) return describeWorkflowOperationProblem(code);
     // A cloud computer that couldn't be made for the Run keeps its own reason.
     const creation = error instanceof WorkflowActionError && error.rawCode !== null
-        ? describeMachinePoolRefusal(error.rawCode)
+        ? describeMachinePoolRefusal(error.rawCode, error.rawDetails as WorkflowFullPoolDetails | undefined)
             ?? presentSessionStartupFailureCause(error.rawCode) ?? describeComputerNotReady(error.rawCode) : undefined;
     return { ...present(null, GENERIC_SHAPE), ...(creation ? { message: creation } : {}) };
 }
@@ -531,9 +538,9 @@ function describeComputerNotReady(code: string): string | undefined {
 }
 
 /** The Pool's own answer, never the limit of a preset in it. */
-function describeMachinePoolRefusal(code: string): string | undefined {
+function describeMachinePoolRefusal(code: string, details?: WorkflowFullPoolDetails): string | undefined {
     return code === 'pool_not_found' ? t('machinePools.poolNotFound')
-        : code === 'maximum_reached' ? describeMachinePoolUnavailable({ reason: code }) : undefined;
+        : code === 'maximum_reached' ? describeMachinePoolUnavailable({ reason: code, restrictedComputers: details?.restrictedComputers }) : undefined;
 }
 
 /** A known private-read reason from the metadata owner uses the same presentation as an Action failure. */

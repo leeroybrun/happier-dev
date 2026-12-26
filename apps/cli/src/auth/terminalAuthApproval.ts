@@ -23,7 +23,9 @@ import { acquireTerminalAuthEnrollmentRuntime } from '@/auth/terminalAuthEnrollm
 import { readTerminalAuthHomeIdentity, readTerminalAuthRequestStatus, verifyTerminalAuthEnrollmentRuntime, type TerminalAuthEnrollmentRuntime } from '@/auth/terminalAuthEnrollmentClient';
 import { readHttpStatus, readServerRefusalCode } from '@/api/client/httpStatusError';
 import { retryHomeOperation, TERMINAL_AUTH_POLL_INTERVAL_MS } from '@/api/client/retryHomeOperation';
+import { readAccountIdFromToken } from '@/cloud/decodeJwtPayload';
 import { configuration } from '@/configuration';
+import { ManagedMachineControllerError } from '@/machines/managed/controllerErrors';
 import { readSavedCliHomeProfile } from '@/server/homeTarget';
 import {
   fetchServerFeaturesSnapshot,
@@ -198,6 +200,16 @@ function encodePublicKeyBase64(pk: Uint8Array): string {
  */
 export type SealedProvisioningResponseKind = TerminalProvisioningV2Response['type'];
 
+function terminalAnswerContext(recipientPublicKey: Uint8Array, pairing: TerminalPairingAuthentication) {
+  return {
+    terminalEphemeralPublicKey: recipientPublicKey,
+    pairingSecret: pairing.secret,
+    createdAtMs: pairing.createdAtMs,
+    expiresAtMs: pairing.expiresAtMs,
+    randomBytes: (length: number) => new Uint8Array(randomBytes(length)),
+  } as const;
+}
+
 async function sealProvisioningMaterial(params: Readonly<{
   recipientPublicKey: Uint8Array;
   creds: StoredCredentials;
@@ -205,13 +217,7 @@ async function sealProvisioningMaterial(params: Readonly<{
   pairing: TerminalPairingAuthentication;
   supportsTokenOnly: boolean;
 }>): Promise<Readonly<{ kind: SealedProvisioningResponseKind; response: string }>> {
-  const v3Context = {
-    terminalEphemeralPublicKey: params.recipientPublicKey,
-    pairingSecret: params.pairing.secret,
-    createdAtMs: params.pairing.createdAtMs,
-    expiresAtMs: params.pairing.expiresAtMs,
-    randomBytes: (length: number) => new Uint8Array(randomBytes(length)),
-  } as const;
+  const v3Context = terminalAnswerContext(params.recipientPublicKey, params.pairing);
 
   // The authenticated Account mode selects the material; requester support is admission only.
   let material: TerminalProvisioningV2Response;
@@ -275,6 +281,8 @@ export async function approveTerminalAuthRequest(params: Readonly<{
   authorizeUnattendedTeamAccess?: boolean;
   /** The computer whose already admitted acquire this answers with nobody present: Home leaves it to a person who chose Restricted. */
   admittedManagedMachine?: Readonly<{ homeId: string; managedId: string }>;
+  /** A computer somebody else manages: an encrypted Account signs it in restricted, without its key. A plain Account has no key. */
+  restrictedManagedMachine?: Readonly<{ homeId: string; managedId: string }>;
   presentPhoneApproval?: (link: string) => void;
   submitApproval?: (payload: Readonly<{ publicKey: string; response: string; responseKind: SealedProvisioningResponseKind }>) => Promise<void>;
   signal?: AbortSignal;
@@ -315,6 +323,8 @@ export async function approveTerminalAuthRequest(params: Readonly<{
   const runtimeOrigin = acquired?.ok
     ? acquired.runtime.runtimeOrigin
     : params.target?.applicationUrl ?? resolveServerHttpBaseUrl();
+  const runtime: TerminalAuthEnrollmentRuntime = acquired?.ok ? acquired.runtime
+    : { runtimeOrigin, carrier: 'https', authenticatedCredentialDestination: null };
   const observeApprovalHome = () => observeServerFeaturesSnapshot({
     serverUrl: runtimeOrigin, token: creds.token, signal: params.signal,
     readPresentUserApprovalRefusal: true, timeoutMs: pairing.expiresAtMs - Date.now(),
@@ -342,7 +352,24 @@ export async function approveTerminalAuthRequest(params: Readonly<{
       token: creds.token, serverBaseUrl: runtimeOrigin, allowCredentialRecovery: false,
       ...(params.signal ? { signal: params.signal } : {}),
     });
-    const material = await sealProvisioningMaterial({
+    const { restrictedManagedMachine } = params;
+    const restricted = restrictedManagedMachine && currentness.mode === 'e2ee' ? await (async () => {
+      const accountId = readAccountIdFromToken(creds.token);
+      const status = await readTerminalAuthRequestStatus({ runtime,
+        publicKey: encodePublicKeyBase64(recipientPk), headers: buildCurrentAccountStoredContentCompatibilityHttpHeaders(),
+        timeoutMs: pairing.expiresAtMs - Date.now(), signal: params.signal });
+      if (!accountId || !currentness.signedXWingRecipient) throw new ManagedMachineControllerError('controller_pairing_required');
+      const { signRestrictedPairingAnswer } = await import('@/machines/managed/enrollmentRestrictedGrant');
+      const { accountPqBindingDigest, installationBinding, installationKeySelfBindingV1 } = await signRestrictedPairingAnswer({
+        homeId: restrictedManagedMachine.homeId, accountId, credentials: creds, accountBinding: currentness.signedXWingRecipient,
+        candidate: status && typeof status === 'object' && 'installationBindingCandidate' in status ? status.installationBindingCandidate : undefined,
+        pairingSecret: pairing.secret, terminalPublicKey: recipientPk });
+      const response = Buffer.from(sealTerminalProvisioningV3Response(terminalAnswerContext(recipientPk, pairing),
+        { type: 'restricted', accountPqBindingDigest })).toString('base64');
+      return { kind: 'restricted' as const, response, accessClass: 'restricted' as const, installationBinding,
+        admittedManagedMachine: { ...restrictedManagedMachine, installationKeySelfBindingV1 } };
+    })() : null;
+    const material = restricted ?? await sealProvisioningMaterial({
       recipientPublicKey: recipientPk, creds, currentness,
       pairing, supportsTokenOnly: params.supportsTokenOnly === true,
     });
@@ -361,6 +388,8 @@ export async function approveTerminalAuthRequest(params: Readonly<{
             ? { authorizeUnattendedTeamAccess: true }
             : {}),
           ...(params.admittedManagedMachine ? { admittedManagedMachine: params.admittedManagedMachine } : {}),
+          ...(restricted ? { accessClass: restricted.accessClass, installationBinding: restricted.installationBinding,
+            admittedManagedMachine: restricted.admittedManagedMachine } : {}),
         },
         {
           headers: {
@@ -424,7 +453,7 @@ export async function approveTerminalAuthRequest(params: Readonly<{
     if (Date.now() >= pairing.expiresAtMs) throw new TerminalPairingContextExpiredError();
     params.presentPhoneApproval(link);
     await waitForTerminalPhoneApproval({
-      runtime: acquired?.ok ? acquired.runtime : { runtimeOrigin, carrier: 'https', authenticatedCredentialDestination: null },
+      runtime,
       publicKey: encodePublicKeyBase64(recipientPk),
       expiresAtMs: pairing.expiresAtMs,
       signal: params.signal,

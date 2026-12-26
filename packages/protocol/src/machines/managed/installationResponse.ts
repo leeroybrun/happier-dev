@@ -29,7 +29,8 @@ export type ManagedInstallationAnsweringClient = Readonly<{
     readOperation(machineId: string, operationId: string, signal?: AbortSignal): Promise<ActionOperationGetV1Response>;
     invokeInstallation(input: ManagedInstallationResponseV1, signal?: AbortSignal): Promise<CapabilitiesInvokeResponse>;
     invokeTask(machineId: string, input: TaskResponse, signal?: AbortSignal): Promise<CapabilitiesInvokeResponse>;
-    approvePairing(pairing: Pairing, signal?: AbortSignal): Promise<string | undefined>;
+    /** `restricted` never carries an Account key. A plain Account has none and keeps its ordinary sign-in. */
+    approvePairing(pairing: Pairing, access: 'full' | 'restricted', signal?: AbortSignal): Promise<string | undefined>;
 }>;
 
 type SignInPrompt = Extract<ManagedMachineBootstrapPromptV1, { kind: 'auth.approveRemoteProvisioning' }>;
@@ -40,11 +41,14 @@ export function approveManagedMachineEnrollment<T>(input: Readonly<{
     correlation: Readonly<{ homeId: string; managedId: string; serverId: string; operationId: string; taskId: string }>;
     /** The person pressed neither Create nor an answer just now. */
     unattended?: true;
+    /** The person pressed "Give full access" for this one sign-in. */
+    fullAccess?: true;
     respond: (input: Readonly<{ homeId: string; managedId: string; serverId: string; operationId: string; taskId: string;
-        purpose: 'approve'; prompt: SignInPrompt; approved: true; unattended?: true }>) => Promise<T>;
+        purpose: 'approve'; prompt: SignInPrompt; approved: true; unattended?: true; fullAccess?: true }>) => Promise<T>;
 }>): Promise<T> {
     return input.respond({ ...input.correlation, purpose: 'approve', prompt: input.prompt, approved: true,
-        ...(input.unattended ? { unattended: true as const } : {}) });
+        ...(input.unattended ? { unattended: true as const } : {}),
+        ...(input.fullAccess ? { fullAccess: true as const } : {}) });
 }
 
 /** Answer the current resource's exact question without transferring client custody to a daemon. */
@@ -82,6 +86,9 @@ export async function respondToManagedInstallation(input: InstallationInput, con
                 ...(input.purpose === 'establish' ? { expectedPromptId: input.promptId } : {}), ...response }, signal);
         const approved = input.purpose === 'approve' && input.approved;
         if (input.purpose === 'approve' && input.prompt.kind === 'auth.approveRemoteProvisioning' && input.approved) {
+            const fullAccess = input.fullAccess === true && !input.unattended && !admitted && context.authority === 'present_user';
+            // A computer that already works is asked again only to get full access, and only the person gives that.
+            if (machine.enrolledMachineId && !fullAccess) return fail('present_user_required');
             const delivered = await respond({ delivery: { kind: 'terminalPairing' } });
             if (!delivered.ok) return fail(delivered.error.code ?? 'managed_request_failed');
             const pairing = ManagedTerminalPairingContextV1Schema.safeParse(delivered.result);
@@ -90,7 +97,7 @@ export async function respondToManagedInstallation(input: InstallationInput, con
             if (pairing.data.homeServerIdentityId !== input.homeId) return fail('server_target_mismatch');
             if (Date.now() >= pairing.data.pairing.expiresAtMs
                 || pairing.data.pairing.expiresAtMs <= pairing.data.pairing.createdAtMs) return fail('auth_request_expired');
-            const pairingFailure = await client.approvePairing(pairing.data, signal);
+            const pairingFailure = await client.approvePairing(pairing.data, fullAccess ? 'full' : 'restricted', signal);
             if (pairingFailure) return fail(pairingFailure);
         }
         client.assertCurrent();

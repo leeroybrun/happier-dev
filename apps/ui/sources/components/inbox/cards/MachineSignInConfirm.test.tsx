@@ -72,6 +72,16 @@ describe('confirming a machine sign-in from the Inbox', () => {
     expect(Modal.alert).not.toHaveBeenCalled();
   });
 
+  it.each([['controller_pairing_required', 'needsRecoveryKeyDevice'], ['present_user_required', 'fullAccessOnPage']])(
+    'says where the sign-in can be given instead (%s)', async (errorCode, sentence) => {
+    const confirm = vi.fn(async (): Promise<ActionExecuteResult> => ({ ok: false, errorCode, error: errorCode }));
+    const screen = await renderScreen(<Row confirm={confirm} />);
+    await screen.pressByTestIdAsync(BUTTON);
+    await vi.waitFor(() => expect(screen.findByTestId('row.failure')).toBeTruthy());
+    expect(screen.getTextContent()).toContain(`machineSignIn.${sentence}`);
+    await screen.unmount();
+  });
+
   it('never says a generic "Request failed" for a cause the presenter cannot word: the code stays in the details', async () => {
     const confirm = vi.fn(async (): Promise<ActionExecuteResult> => ({ ok: false, errorCode: 'managed_response_invalid', error: 'managed_response_invalid' }));
     const screen = await renderScreen(<Row confirm={confirm} />);

@@ -24,6 +24,7 @@ import { createPersistentTokenGenerator, decodeBase64 } from 'privacy-kit';
 import { afterAll, beforeAll, describe, expect, it, vi, beforeEach } from 'vitest';
 import { symbols, type DestinationStream } from 'pino';
 import { logger } from '@/utils/logging/log';
+import { preparePlainAccountApiTokenLabel } from '@/testkit/privateLabelFixture';
 import {
     MACHINE_PLAIN_DATA_KEY_MARKER, PluginManifestV2Schema, encodePlainMachineStoredContent, ManagedAcquireInputV1Schema,
     AUTHORITY_CEILING_HEADER_V1,
@@ -2171,6 +2172,49 @@ describe('ordinary Account managed Action origination', () => {
             expect(forwarded[0]?.receivingMachineAdmission ?? forwarded[0]?.machineAdmission).toMatchObject({
                 actorAccountId: requester.account.id, custodianAccountId: controller.account.id });
             expect(await resolveMachineAccess({ actorAccountId: requester.account.id, machineId: controller.controller.machineId })).toBeNull();
+        } finally { await instance.close(); }
+    });
+
+    it('lets only the member in person ask for the second sign-in of a computer somebody else manages', async () => {
+        const managing = await fixture(true);
+        const member = await fixture(true, 'e2ee');
+        const colleague = await fixture(true);
+        for (const { account } of [member, colleague]) await inTx(tx => setEligibleMachineAccessGrantInTx(tx, { actorAccountId: managing.account.id,
+            machineId: managing.controller.machineId, principal: { kind: 'account', accountId: account.id }, level: 'admin' }));
+        const create = (requester: typeof member) => admitManagedAcquire({ custodianAccountId: managing.account.id, requesterAccountId: requester.account.id,
+            authentication: { authenticationAuthority: 'present_user' }, requestEnvelopeDigest: 'second-sign-in',
+            input: { input: managing.input, requestId: crypto.randomUUID(), continuationPresent: false } });
+        const [computer, own] = [await create(member), await create(managing)];
+        const apiToken = await auth.createApiToken({ accountId: colleague.account.id, tokenId: crypto.randomUUID(),
+            label: await preparePlainAccountApiTokenLabel(colleague.account.id, 'Second sign-in') });
+        const colleagueComputer = await create(colleague);
+        const instance = await app(async () => { throw new Error('Asking for a sign-in cannot perform a native effect'); });
+        const actionId = 'machines.managed.bootstrap.retry';
+        const ask = (requester: typeof member, managedId: string, headers: Record<string, string> = {}, signInAgain = true) => {
+            const requestId = crypto.randomUUID();
+            const target = { kind: 'machine' as const, machineId: managing.controller.machineId };
+            const input = { homeId, managedId, expectedIntentRevision: 0, ...(signInAgain ? { signInAgain: true } : {}) };
+            const envelope = requester === member ? sealExternalActionRequestV2({ writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }),
+                projectMachineRuntimeDemand: projectExternalActionMachineRuntimeDemandV1, binding: { serverIdentityId: homeId, accountId: member.account.id,
+                    authentication: { kind: 'account', tokenEpoch: member.account.tokenEpoch }, actionId, requestId, target }, input,
+                material: { type: 'dataKey', machineKey: new Uint8Array(32).fill(7) }, randomBytes: length => new Uint8Array(length).fill(3) })
+                : { v: 1, requestId, target, input };
+            return instance.inject({ method: 'POST', url: bindExternalActionExecutionAuthorizationHttpPathV1(actionId),
+                headers: { authorization: `Bearer ${requester.token}`, ...headers }, payload: { v: 1, machineId: managing.controller.machineId, envelope } });
+        };
+        try {
+            const pressed = await ask(member, computer.machine.id);
+            expect(pressed.statusCode, pressed.body).toBe(200);
+            expect(ExternalActionExecutionAuthorizationV1Schema.parse(pressed.json()).binding.managedAdmission)
+                .toMatchObject({ actionId, input: { managedId: computer.machine.id, signInAgain: true } });
+            // An Agent's call, the person who manages the computer, their own computer, and an API token.
+            for (const refused of [
+                await ask(member, computer.machine.id, { [AUTHORITY_CEILING_HEADER_V1]: 'account_automation' }),
+                await ask(managing, computer.machine.id), await ask(managing, own.machine.id),
+                await ask(colleague, colleagueComputer.machine.id, { authorization: `Bearer ${apiToken.token}` }),
+            ]) expect(refused.json(), refused.body).toMatchObject({ error: 'present_user_required' });
+            const ordinary = await ask(member, computer.machine.id, { [AUTHORITY_CEILING_HEADER_V1]: 'account_automation' }, false);
+            expect(ordinary.statusCode, ordinary.body).toBe(200);
         } finally { await instance.close(); }
     });
 

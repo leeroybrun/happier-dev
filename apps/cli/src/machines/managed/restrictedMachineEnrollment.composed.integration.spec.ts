@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
 import Fastify from 'fastify';
 import rawAxios, { AxiosError } from 'axios';
 import { randomBytes } from 'node:crypto';
@@ -17,11 +19,17 @@ import { readOwnMachineExecutorKeyPinV1, readOwnMachineRecipientV1, sealMachineI
 import { verifyMachineInstallationXWingKeyV1 } from '@happier-dev/protocol/machines/identity/installationXWingKeySignatureV1';
 import { decodePlainMachineStoredContent } from '@happier-dev/protocol/machines/machineStoredContent';
 import { MACHINE_ACCESS_CLASS_READ_HEADER_V1 } from '@happier-dev/protocol/machines/machineAccessV1';
+import { resolveHomeTargetFromDescriptor } from '@happier-dev/cli-common/homeTarget';
 import { MANAGED_ACQUIRE_ACTION_ID_V1 } from '@happier-dev/protocol/machines/managed/actionIdsV1';
 import { PluginAvailabilityActionHttpPathsV1 } from '@happier-dev/protocol/plugins/availability';
 import { PLUGIN_INSTALLATION_MANIFEST_PUBLISHER_HEADER_V1 } from '@happier-dev/protocol/plugins/installations/manifests';
 
 import axios from '@/api/client/credentialAxios';
+import { approveTerminalAuthRequest } from '@/auth/terminalAuthApproval';
+import { runRemoteTerminalEnrollment, type RemoteTerminalEnrollmentPairingRequest } from '@/auth/remoteTerminalEnrollment';
+import { handleAuthRequest } from '@/cli/commands/auth/request';
+import { handleAuthWait } from '@/cli/commands/auth/wait';
+import { CURRENT_HOME_CAPABILITIES } from '@/testkit/backends/currentHomeCapabilities';
 import { readRestrictedMachineStartup } from '@/api/machine/readRestrictedMachineStartup';
 import { buildCurrentAccountStoredContentCompatibilityHttpHeaders } from '@/api/clientCompatibility/cliClientCompatibility';
 import { registerAndPersistRestrictedBootstrapEnrollment, verifyHostedPlainBootstrapEnrollment, verifyRestrictedBootstrapEnrollment } from '@/auth/restrictedBootstrapEnrollment';
@@ -29,13 +37,16 @@ import { readRestrictedMachineCredentialScope } from '@/auth/restrictedMachineCr
 import { configuration } from '@/configuration';
 import * as installationXWing from '@/daemon/identity/readInstallationXWingPublicKey';
 import * as installationStore from '@/daemon/identity/store';
-import { updateMachineRegistration } from '@/daemon/machineIdentity/machineRegistrationStore';
+import { readMachineRegistration, updateMachineRegistration } from '@/daemon/machineIdentity/machineRegistrationStore';
 import { resolveMachineRegistrationIdentity } from '@/daemon/machineIdentity/resolveMachineRegistrationIdentity';
 import { readConfirmedRestrictedMachineInstallation, recordPairedInstallationBinding } from '@/daemon/machineIdentity/pairedInstallationBinding';
-import { removeStoredCredentialsForServerId, type StoredCredentials } from '@/persistence';
+import { readStoredCredentialsForServerId, removeStoredCredentialsForServerId, type StoredCredentials } from '@/persistence';
 import { readNamedAccountPluginIntentReads } from '@/plugins/availability/accountReads';
 import { createDefaultPluginInstallationPublisherHeader } from '@/plugins/installations/publisherProof';
 import { readMachineInstallationRecipientInTx } from '../../../../server/sources/app/encryption/accountContentKeyAdmission';
+import { registerAccountEncryptionRoutes } from '../../../../server/sources/app/api/routes/account/registerAccountEncryptionRoutes';
+import { authRoutes } from '../../../../server/sources/app/api/routes/auth/authRoutes';
+import { featuresRoutes } from '../../../../server/sources/app/api/routes/features/featuresRoutes';
 import { machinesRoutes } from '../../../../server/sources/app/api/routes/machines/machinesRoutes';
 import { enableAuthentication } from '../../../../server/sources/app/api/utils/enableAuthentication';
 import { auth } from '../../../../server/sources/app/auth/auth';
@@ -45,6 +56,7 @@ import { registerPluginAvailabilityRoutes } from '../../../../server/sources/app
 import { db } from '../../../../server/sources/storage/db';
 import { inTx } from '../../../../server/sources/storage/inTx';
 import { createLightSqliteHarness } from '../../../../server/sources/testkit/lightSqliteHarness';
+import { resolveMachineRegistrationPath } from '@happier-dev/cli-common/firstPartyRuntime/cliMachineRegistration';
 import { reconcileManagedMachine } from './reconcile';
 import { createReconcileAuthorityHarness } from './reconcileAuthority.testkit';
 
@@ -168,15 +180,18 @@ async function openHome() {
   app.setSerializerCompiler(serializerCompiler);
   enableAuthentication(app);
   machinesRoutes(app);
+  registerAccountEncryptionRoutes(app);
+  authRoutes(app);
   registerPluginAvailabilityRoutes(app);
+  featuresRoutes(app);
   await app.ready();
   onTestFinished(() => app.close());
-  vi.mocked(rawAxios.post).mockRestore();
-  vi.mocked(rawAxios.get).mockRestore();
+  for (const request of [rawAxios.post, rawAxios.get]) if (vi.isMockFunction(request)) request.mockRestore();
   const previousAdapter = axios.defaults.adapter;
   onTestFinished(() => { axios.defaults.adapter = previousAdapter; });
   axios.defaults.adapter = async config => {
-    const response = await app.inject({ method: config.method === 'post' ? 'POST' : 'GET', url: new URL(String(config.url)).pathname,
+    const { pathname, search } = new URL(axios.getUri(config));
+    const response = await app.inject({ method: config.method === 'post' ? 'POST' : 'GET', url: `${pathname}${search}`,
       headers: Object.fromEntries(Object.entries(config.headers).map(([name, value]) => [name, String(value)])),
       ...(config.data === undefined ? {} : { payload: String(config.data) }) });
     const result = { data: response.json(), status: response.statusCode, statusText: '', headers: {}, config };
@@ -413,5 +428,143 @@ describe('creating a Restricted computer on a plain Account', () => {
     expect(registration).toBeUndefined();
     expect(failure).toMatchObject({ code: 'account_mode_downgrade_unverified' });
     expect(await db.accountSignIn.count({ where: { accountId: world.accountId } })).toBe(0);
+  });
+});
+
+describe('a computer somebody else makes for a member with an encrypted Account', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it.each([
+    { road: 'one command that stays open', buffered: false },
+    { road: 'one command to ask and one to wait', buffered: true },
+  ])('starts with a restricted sign-in by itself, and stays the same computer once the member gives it full access ($road)', async ({ buffered }) => {
+    const world = await setup();
+    const { accountId, binding, contentRoot, controller: own, guest } = world;
+    const managingPerson = await db.account.create({ data: { publicKey: 'managing-person', encryptionMode: 'plain' } });
+    const teamController = { machineId: 'team-controller', installationId: 'team-installation' };
+    await db.account.update({ where: { id: accountId }, data: { cloudMachineDefaultAccess: 'full' } });
+    await db.managedMachine.update({ where: { id: managedId }, data: { custodianAccountId: managingPerson.id,
+      controllerMachineId: teamController.machineId, controllerInstallationId: teamController.installationId, admittedInput: { enrollmentAccountId: accountId } } });
+    const app = await openHome();
+    const descriptor = { v: 1 as const, homeServerIdentityId: homeId, canonicalServerUrl: 'https://home.example.test', revision: 1,
+      endpoints: [{ kind: 'https' as const, url: 'https://home.example.test' }] };
+    const target = resolveHomeTargetFromDescriptor({ descriptor, authority: 'trusted_enrollment' });
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, init) => {
+      // Whether a sign-in may read them is the Home's decision.
+      const authorization = new Headers(init?.headers).get('authorization');
+      if (authorization) {
+        const { pathname } = new URL(String(url));
+        const answer = await app.inject({ method: 'GET', url: pathname, headers: { authorization } });
+        if ([401, 403].includes(answer.statusCode)) return new Response(answer.body, { status: answer.statusCode });
+      }
+      return new Response(JSON.stringify({ features: {}, homeConnectionDescriptor: descriptor,
+        capabilities: { ...CURRENT_HOME_CAPABILITIES, serverIdentity: { serverIdentityId: homeId } } }), { status: 200 });
+    }));
+
+    // The member's own computer: paired, encrypted, and signed in as itself.
+    const ownToken = await auth.createToken(accountId, undefined, { kind: 'terminal', authority: 'account_automation', signIn: 'new' });
+    await db.machine.update({ where: { id: 'controller-1' }, data: { signInId: (await auth.verifyToken(ownToken))!.signIn!.id } });
+    const rotated = { type: 'rotatedContent' as const, contentRoot, recoveryLocator: Buffer.from(binding.ed25519Pk, 'base64url') };
+    const ownRegistration = await readMachineRegistration();
+    const managedMachine = { homeId, managedId };
+    let guestRegistration: Awaited<ReturnType<typeof readMachineRegistration>> = {};
+    vi.stubEnv('HAPPIER_AUTH_POLL_INTERVAL_MS', '1');
+    const readCommandAnswer = async (command: () => Promise<void>) => {
+      const lines: string[] = [];
+      const pipe = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array, ...rest: unknown[]) => {
+        lines.push(String(chunk));
+        for (const done of rest) if (typeof done === 'function') done();
+        return true;
+      });
+      try { await command(); } finally { pipe.mockRestore(); }
+      return JSON.parse(lines.find(line => line.startsWith('{"kind":"remote_home_enrollment'))!);
+    };
+    const enrollGuest = async (answer: Omit<Parameters<typeof approveTerminalAuthRequest>[0], 'publicKey' | 'pairing' | 'target'>, signal?: AbortSignal) => {
+      runOn(guest);
+      await updateMachineRegistration(() => guestRegistration);
+      const managedEnrollment = { homeId, managedId, requestId, expectedIntentRevision: 1, controller: teamController };
+      const approve = async (request: Pick<RemoteTerminalEnrollmentPairingRequest, 'publicKey' | 'pairing'>) => {
+        const waiting = await readMachineRegistration();
+        runOn(own);
+        await updateMachineRegistration(() => ownRegistration);
+        try {
+          await approveTerminalAuthRequest({ ...answer, publicKey: request.publicKey, pairing: request.pairing, target, supportsTokenOnly: true });
+        } finally {
+          runOn(guest);
+          await updateMachineRegistration(() => waiting);
+        }
+      };
+      try {
+        if (!buffered) {
+          return await runRemoteTerminalEnrollment({ target, timeoutMs: 10_000, pollIntervalMs: 1, machineDisplayName: 'Team computer', signal,
+            managedEnrollment, onPairingRequest: approve });
+        }
+        const input = JSON.stringify({ homeTarget: { kind: 'descriptor', descriptor, authority: 'trusted_enrollment' }, managedEnrollment, machineDisplayName: 'Team computer' });
+        const request = await readCommandAnswer(() => handleAuthRequest(['--json', '--remote-enrollment', '--home-target-stdin', '--managed-enrollment-stdin',
+          '--server-url', descriptor.canonicalServerUrl, '--no-persist'], undefined, Readable.from([input])));
+        await approve(request);
+        return await readCommandAnswer(() => handleAuthWait(['--json', '--remote-enrollment', '--server', request.remoteProfileId, '--no-persist',
+          '--public-key', request.publicKey], signal));
+      } finally {
+        guestRegistration = await readMachineRegistration();
+      }
+    };
+    const stored = async () => await readStoredCredentialsForServerId(configuration.activeServerId);
+
+    const unattended = { accountCredentials: { token: ownToken, encryption: rotated }, invocationAuthority: 'admitted_acquire' as const, admittedManagedMachine: managedMachine };
+    // An answer with the Account key needs the person, whatever they chose for new computers.
+    await expect(enrollGuest(unattended)).rejects.toMatchObject({ code: 'present_user_required' });
+    expect(await db.machine.count({ where: { accountId } })).toBe(1);
+
+    const first = await enrollGuest({ ...unattended, restrictedManagedMachine: managedMachine });
+    expect(first).toMatchObject({ success: true, encryptionType: 'tokenOnly' });
+    const { machineId } = first;
+    const restricted = (await stored())!;
+    expect(restricted.encryption).toBeNull();
+    const scope = readRestrictedMachineCredentialScope(restricted.token)!;
+    expect(scope).toMatchObject({ homeId, machineId, installationId: guest.facts.installationId });
+    expect(await readConfirmedRestrictedMachineInstallation({ scope, token: restricted.token })).toMatchObject({ accountId, installation: guest.identity });
+    expect((await readRestrictedMachineStartup({ credentials: restricted, scope, machineId })).dataKey).toHaveLength(32);
+    const read = async (token: string) => (await app.inject({ method: 'GET', url: `/v1/machines/${machineId}`, headers: { authorization: `Bearer ${token}`,
+      ...buildCurrentAccountStoredContentCompatibilityHttpHeaders(), [MACHINE_ACCESS_CLASS_READ_HEADER_V1]: '1' } })).json().machine;
+    const row = await read(ownToken);
+    // The member's devices recognize its keys, so they can start Sessions there.
+    expect(readOwnMachineRecipientV1({ homeId, accountId, contentRoot, machine: { ...row,
+      installationXWingPublicKey: row.installationXWingPublicKey ?? guest.facts.installationXWingPk } })).toMatchObject({ machineId });
+
+    // The full sign-in fails to register: the computer keeps working with the one it has.
+    const homeAdapter = axios.defaults.adapter;
+    if (typeof homeAdapter !== 'function') throw new Error('Expected the Home adapter');
+    const full = { accountCredentials: { token: ownToken, encryption: rotated } };
+    axios.defaults.adapter = async config => {
+      if (config.method === 'post' && String(config.url).endsWith('/v1/machines')) {
+        throw new AxiosError('Refused', undefined, config, undefined, { data: { error: 'refused' }, status: 409, statusText: '', headers: {}, config });
+      }
+      return await homeAdapter(config);
+    };
+    await expect(enrollGuest(full)).rejects.toThrow();
+    axios.defaults.adapter = homeAdapter;
+    expect((await stored())?.token).toBe(restricted.token);
+    expect((await readRestrictedMachineStartup({ credentials: restricted, scope, machineId })).dataKey).toHaveLength(32);
+
+    // Stopped right after the new answer changed the signed keys, before anything was registered.
+    const signedKeys = guestRegistration.installationBindingByMachineId?.[machineId];
+    const registrationFile = resolveMachineRegistrationPath(configuration.serversDir, configuration.activeServerId);
+    const stopping = new AbortController();
+    Object.defineProperty(stopping.signal, 'aborted', { get: () => {
+      const written = JSON.parse(readFileSync(registrationFile, 'utf8'));
+      return written.machineId === machineId
+        && JSON.stringify(written.installationBindingByMachineId?.[machineId]) !== JSON.stringify(signedKeys);
+    } });
+    stopping.signal.throwIfAborted = () => { if (stopping.signal.aborted) throw Object.assign(new Error('Stopped'), { code: 'AUTH_ENROLL_REMOTE_CANCELLED' }); };
+    await expect(enrollGuest(full, stopping.signal)).rejects.toMatchObject({ code: 'AUTH_ENROLL_REMOTE_CANCELLED' });
+    expect(guestRegistration.installationBindingByMachineId?.[machineId]).toEqual(signedKeys);
+    expect((await readRestrictedMachineStartup({ credentials: restricted, scope, machineId })).dataKey).toHaveLength(32);
+
+    expect(await enrollGuest(full)).toMatchObject({ success: true, machineId, encryptionType: 'dataKey' });
+    expect((await stored())?.encryption).toMatchObject({ type: 'rotatedContent' });
+    expect(await read((await stored())!.token)).toMatchObject({ id: machineId, accessClass: 'full' });
+    expect((await db.managedMachine.findUniqueOrThrow({ where: { id: managedId } })).enrolledMachineId).toBe(machineId);
+    expect(await db.machine.count({ where: { accountId } })).toBe(2);
   });
 });

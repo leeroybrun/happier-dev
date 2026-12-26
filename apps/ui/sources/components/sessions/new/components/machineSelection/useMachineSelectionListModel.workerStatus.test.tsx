@@ -540,6 +540,31 @@ describe('worker destination list demand', () => {
             } finally { clearMachineRequestReachabilityForTest(); await hook.unmount(); }
         });
     });
+    it.each([['restricted', 'managedMachines.creation.poolComputersRestricted'], ['full', 'machinePools.resolveMaximumReached']] as const)(
+        'says why a full Pool can\'t use the person\'s own computers of somebody else\'s setup again (%s access)', async (accessClass, message) => {
+        const poolId = '3a948f0c-bc30-491c-b764-37f0e6744d1f';
+        const machine = createMachineFixture({ id: 'made', active: true, activeAt: Date.now(), accessClass });
+        await seedAnsweredMachines([machine]);
+        homes.answer(homeProfileId, '/v1/machines/managed/actions/list', { body: { machines: [ManagedMachineV1Schema.parse({
+            id: 'managed', homeId: 'srv_worker_home', custodianAccountId: 'somebody-else', enrollmentAccountId: 'owner', enrolledMachineId: machine.id,
+            controller: { machineId: 'their-computer', installationId: 'their-installation' },
+            launch: { provider: { pluginId: 'machine.vercel', localId: 'sandbox' }, schemaVersion: 1, name: 'vercel-1', choices: {} },
+            allocation: 'bound', creationState: 'active', desired: 'start', desiredWhen: 'now', intentRevision: 1, retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false,
+            resource: { contributionRef: { pluginId: 'machine.vercel', localId: 'sandbox' }, schemaVersion: 1, value: { id: 'sbx_1' } } })] } });
+        const params: BuildMachineSelectionListModelParams = {
+            groups: [{ serverId, serverName: 'Worker picker', loading: false, signedOut: false, machines: [{ ...machine, serverId, serverName: 'Worker picker' }] }],
+            selectedMachine: null, selectedServerId: serverId, recentMachines: [], favoriteMachines: [], onSelectMachine: () => {}, onSelectScopedMachine: () => {},
+            showFavorites: false, showRecent: false, showSearch: false, showCliGlyphs: false, autoDetectCliGlyphs: false, onSelectPool: vi.fn(),
+            poolGroups: [{ serverId, accountId: 'owner', serverName: 'Worker picker', pools: [{
+                pool: { id: poolId, name: 'Development', description: null, revision: 1, createdAt: 1, updatedAt: 1, members: [
+                    { presetId: 'recipe', priorityTier: 0, enabled: true, sessionsPerMachine: 1, maximumMachines: 1, machines: [{ machineId: machine.id, state: 'connected' as const }] }] },
+                availability: { state: 'known' as const, connectedCount: 1, enabledCount: 1 } }] }],
+            poolSelectionStatus: { kind: 'unavailable', serverId, accountId: 'owner', poolId, reason: 'maximum_reached' } };
+        const hook = await renderHook(() => useMachineSelectionListModel(params));
+        await vi.waitFor(() => expect(hook.getCurrent().rootStep.sections.flatMap(section => section.kind === 'static' ? section.options : [])
+            .find(option => option.id.includes(poolId))?.subtitle).toBe(t(message)));
+        await hook.unmount();
+    });
     it.each(['finite', 'service-start'] as const)('demands exact %s status and keeps a full queue selectable', async (purpose) => {
         const machine = createMachineFixture({ id: 'worker', active: true, activeAt: Date.now() });
         const scopedMachine = await seedAnsweredScopedMachine(machine);

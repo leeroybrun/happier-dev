@@ -61,7 +61,7 @@ const renderScreen: typeof renderTestScreen = (element, options = {}) => {
 };
 import { t } from '@/text';
 import { createDefaultActionExecutor } from '@/sync/ops/actions/defaultActionExecutor';
-import { createFrontDoorActionExecute } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
+import { createFrontDoorActionExecute, type FrontDoorActionExecute } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
 import { createActionExecutor } from '@happier-dev/protocol/actions/actionExecutor';
 import { ActionIdSchema } from '@happier-dev/protocol/actions/actionIds';
 import { createActionExecutorBoundaryFixture } from '@/dev/testkit/fixtures/actionExecutorBoundary';
@@ -4381,6 +4381,163 @@ describe('managed Machine detail', () => {
             expect(operationRpcBoundary.requests.filter(request => request.method === ACTION_OPERATION_RPC_METHODS_V2.list
                 || request.method === ACTION_OPERATION_RPC_METHODS_V2.get)).toHaveLength(0);
         } finally { await screen.unmount(); installationBoundary.dispose(); }
+    });
+    describe('a computer that works for its member without their key', () => {
+        const controller = { machineId: 'company-controller', installationId: 'company-installation' };
+        const openPage = async (options: Readonly<{ setUpComputer?: 'away'; viewer?: 'custodian'; accessClass?: 'full';
+            waitingQuestion?: true; retryRefused?: true; notStarted?: true }> = {}) => {
+            const target = await upsertAndActivateServer({ serverUrl: 'https://full-access.test', scope: 'tab' });
+            const homeId = 'srv_full_access';
+            await setServerProfileIdentityForUrl(target.serverUrl, homeId);
+            const accountId = options.viewer === 'custodian' ? 'company' : 'member';
+            await TokenStorage.setCredentialsForServerUrl(target.serverUrl, { serverId: target.id }, { token: createAccountTokenForTests(accountId, { currentAccount: true }) });
+            const serverId = resolveServerProfileScopeIdForIdentifier(target.id) || target.id;
+            await publishMachineInventoryForTest({ serverId, accountId }, [{ ...createMachineFixture({ id: 'team-guest', installationId: 'guest-installation',
+                active: true, activeAt: Date.now(), updatedAt: Date.now() }), accessClass: options.accessClass ?? 'restricted' as const,
+                managedInputRuntime: { nativeReady: true, wakeState: null, state: null,
+                    newSessionWake: options.setUpComputer === 'away' ? { kind: 'unavailable' as const, reason: 'controller_unavailable' as const } : { kind: 'available' as const } } }]);
+            const machine = ManagedMachineFullV1Schema.parse({ id: 'team-computer', homeId, custodianAccountId: 'company', enrollmentAccountId: 'member',
+                launch: { provider: { pluginId: 'custom.provisioner', localId: 'native' }, schemaVersion: 1, name: 'Team sandbox', choices: {} },
+                controller, controllerAccess: { installationPublicKey: encodeBase64(controllerInstallationKeys.publicKey, 'base64url'), custodian: { accountId: 'company' } },
+                allocation: 'bound', creationState: 'active', enrolledMachineId: 'team-guest',
+                resource: { contributionRef: { pluginId: 'custom.provisioner', localId: 'native' }, schemaVersion: 1, value: {} },
+                observation: options.notStarted ? { availability: 'unavailable', reason: 'bootstrap.daemon_service_not_ready', observedAt: 1 }
+                    : { availability: 'present', power: 'running', observedAt: 1 },
+                desired: 'start', desiredWhen: 'now', intentRevision: 4, retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false });
+            const operation: ActionOperationSnapshotV1 = { version: 1, operationId: 'full-access-sign-in', revision: 1,
+                actionId: 'machines.managed.bootstrap.retry', state: 'running', scope: { accountId: 'member', machineId: controller.machineId },
+                title: 'Sign in again', createdAt: Date.now(), startedAt: Date.now(), cancellation: 'supported',
+                domainRef: { kind: 'managedMachine', id: machine.id, resource: machine.resource, controller,
+                    bootstrapTask: { id: 'sign-in-task', taskKind: 'remote.ssh.bootstrapMachine.v1',
+                        prompt: { kind: 'auth.approveRemoteProvisioning', message: 'Sign in' } } } };
+            let running = options.waitingQuestion === true;
+            const calls: { actionId: string; input: unknown }[] = [];
+            // The Home and the managing computer behind the App's Action transport.
+            const execute = async (actionId: string, input: unknown) => {
+                if (actionId === 'action.operations.list') return { ok: true as const, result: { items: running ? [operation] : [], nextCursor: null } };
+                if (actionId === 'action.operations.get') return { ok: true as const, result: { kind: 'found', operation } };
+                if (actionId.startsWith('machines.managed.bootstrap.')) calls.push({ actionId, input });
+                if (actionId === 'machines.managed.bootstrap.retry') {
+                    if (options.retryRefused) return { ok: false as const, errorCode: 'provider_unavailable', error: 'provider_unavailable' };
+                    running = true;
+                    return { ok: true as const, result: { managedId: machine.id, operation: { operationId: operation.operationId } } };
+                }
+                if (actionId === 'machines.managed.bootstrap.respond') return { ok: true as const, result: { taskId: 'sign-in-task' } };
+                return { ok: false as const, errorCode: 'provider_unavailable', error: 'provider_unavailable' };
+            };
+            const executeAction = Object.assign(execute, { confirmed: execute, prepare: async () => null }) as unknown as FrontDoorActionExecute;
+            function Page() {
+                return <ManagedMachineSections machine={machine} serverId={serverId} binding={useServerCredentialAccountScopeBinding(serverId).binding ?? undefined}
+                    current executeAction={executeAction} onChanged={() => {}} onDenied={() => {}} />;
+            }
+            const screen = await renderScreen(<Page />);
+            await flushHookEffects();
+            const button = () => screen.tree.findAllByType(RoundButton).find(node => node.props.testID === 'managed-machine.full-access.give');
+            return { screen, calls, machine, operation, button };
+        };
+
+        it('asks for the new sign-in and answers it with the press that says what it costs', async () => {
+            const { screen, calls, machine, operation, button } = await openPage();
+            try {
+                await waitForHomeGovernance(() => expect(button()?.props.disabled).toBe(false));
+                expect(screen.getTextContent()).toContain(t('machineSignIn.fullAccessConsequence'));
+                expect(screen.getTextContent()).toContain(t('machineSignIn.fullAccessInterrupts'));
+                expect(calls).toEqual([]);
+                await screen.pressByTestIdAsync('managed-machine.full-access.give');
+                await waitForHomeGovernance(() => expect(calls).toHaveLength(2));
+                expect(calls[0]).toEqual({ actionId: 'machines.managed.bootstrap.retry',
+                    input: { homeId: machine.homeId, managedId: machine.id, expectedIntentRevision: 4, signInAgain: true } });
+                expect(calls[1]).toMatchObject({ actionId: 'machines.managed.bootstrap.respond',
+                    input: { operationId: operation.operationId, taskId: 'sign-in-task', approved: true, fullAccess: true } });
+                expect(calls[1]!.input).not.toHaveProperty('unattended');
+            } finally { await screen.unmount(); }
+        });
+        it('answers a question left waiting only when the button is pressed', async () => {
+            const { screen, calls, button } = await openPage({ waitingQuestion: true });
+            try {
+                await waitForHomeGovernance(() => expect([...actionOperationStore.getSnapshot().operationsByKey.values()]).toHaveLength(1));
+                await flushHookEffects();
+                expect(calls).toEqual([]);
+                expect(screen.findByTestId('managed-machine.installation-prompt-approve')).toBeNull();
+                expect(button()?.props).toMatchObject({ disabled: false, loading: false });
+                await screen.pressByTestIdAsync('managed-machine.full-access.give');
+                await waitForHomeGovernance(() => expect(calls).toHaveLength(1));
+                expect(calls[0]).toMatchObject({ actionId: 'machines.managed.bootstrap.respond', input: { approved: true, fullAccess: true } });
+            } finally { await screen.unmount(); }
+        });
+        it('retries the setup, with no second sign-in, when Happier did not start after full access was given', async () => {
+            const { screen, calls, machine, button } = await openPage({ accessClass: 'full', notStarted: true });
+            try {
+                expect(button()).toBeUndefined();
+                await waitForHomeGovernance(() => expect(screen.findByTestId('managed-machine.installation-retry')).not.toBeNull());
+                await screen.pressByTestIdAsync('managed-machine.installation-retry');
+                await waitForHomeGovernance(() => expect(calls).toHaveLength(1));
+                expect(calls).toEqual([{ actionId: 'machines.managed.bootstrap.retry',
+                    input: { homeId: machine.homeId, managedId: machine.id, expectedIntentRevision: 4 } }]);
+            } finally { await screen.unmount(); }
+        });
+        it('says which computer has to come online while the one that set it up is away', async () => {
+            const { screen, button } = await openPage({ setUpComputer: 'away' });
+            try {
+                await waitForHomeGovernance(() => expect(button()?.props.disabled).toBe(true));
+                expect(screen.getTextContent()).toContain(t('managedMachines.controller.requiredUnnamed'));
+            } finally { await screen.unmount(); }
+        });
+        it('shows a refusal and leaves the button to press again', async () => {
+            const { screen, calls, button } = await openPage({ retryRefused: true });
+            try {
+                await waitForHomeGovernance(() => expect(button()?.props.disabled).toBe(false));
+                await screen.pressByTestIdAsync('managed-machine.full-access.give');
+                await waitForHomeGovernance(() => expect(screen.findByTestId('managed-machine.control-error')).not.toBeNull());
+                expect(button()?.props).toMatchObject({ disabled: false, loading: false });
+                expect(calls).toHaveLength(1);
+            } finally { await screen.unmount(); }
+        });
+        it.each(['e2ee', 'plain'] as const)('says on a computer the Home provides that full access is not there yet, to an encrypted Account only (%s)', async mode => {
+            const target = await upsertAndActivateServer({ serverUrl: `https://home-provided-${mode}.test`, scope: 'tab' });
+            const homeId = `srv_home_provided_${mode}`;
+            await setServerProfileIdentityForUrl(target.serverUrl, homeId);
+            await TokenStorage.setCredentialsForServerUrl(target.serverUrl, { serverId: target.id }, { token: createAccountTokenForTests('member', { currentAccount: true }) });
+            const serverId = resolveServerProfileScopeIdForIdentifier(target.id) || target.id;
+            await publishMachineInventoryForTest({ serverId, accountId: 'member' }, [{ ...createMachineFixture({ id: 'cloud-guest', active: true, activeAt: Date.now() }),
+                accessClass: 'restricted' as const }]);
+            setRuntimeFetch(async input => {
+                const path = new URL(String(input)).pathname;
+                if (path === '/v1/machines/managed/cloud-computers') return Response.json({ sizes: ['small'], sources: [{ includedMillicredits: 30_000, availableMillicredits: 24_500 }] });
+                if (path === '/v1/account/encryption') return Response.json({ mode, updatedAt: 1 });
+                return Response.json({ error: 'not_found' }, { status: 404 });
+            });
+            const provider = { pluginId: 'happier.machine.e2b', localId: 'e2b' };
+            const launch = { provider, schemaVersion: 1, name: 'Cloud computer', choices: {} };
+            const facts = { id: 'cloud-computer', homeId, custodianAccountId: 'member', allocation: 'bound', creationState: 'active', enrolledMachineId: 'cloud-guest',
+                observation: { availability: 'present', power: 'running', observedAt: 1 }, desired: 'start', desiredWhen: 'now', intentRevision: 1,
+                retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false, preset: { id: 'cloud-preset', revision: 1, contentEncryptionMode: 'plain' } };
+            const resource = { contributionRef: provider, schemaVersion: 1, value: {} };
+            const { ManagedOpaquePresetReadV1Schema } = await import('@happier-dev/protocol/machines/managed/actionsV1');
+            const { attachManagedMachineReadSnapshotBasis } = await import('@/sync/ops/machines/managedMachineReadBasis');
+            const machine = attachManagedMachineReadSnapshotBasis(ManagedMachineFullV1Schema.parse({ ...facts, launch, resource }), {
+                originalRead: ManagedOpaquePresetReadV1Schema.parse({ machine: facts, presetContent: { recipientEnvelope: null, content: { t: 'plain',
+                    v: { v: 1, name: 'Cloud computer', launch, funding: { kind: 'home', size: 'small' }, nativeResult: { kind: 'bound', resource } } } } }),
+                includedHours: { kind: 'home', size: 'small' } });
+            const executeAction = createFrontDoorActionExecute(createDefaultActionExecutor());
+            function Page() {
+                return <ManagedMachineSections machine={machine} serverId={serverId} binding={useServerCredentialAccountScopeBinding(serverId).binding ?? undefined}
+                    current executeAction={executeAction} onChanged={() => {}} onDenied={() => {}} />;
+            }
+            const screen = await renderScreen(<Page />);
+            try {
+                await waitForHomeGovernance(() => expect(screen.getTextContent()).toContain(t('cloudComputers.hoursLeftOf', { left: '24.5', total: '30' })));
+                expect(screen.getTextContent().includes(t('machineSignIn.fullAccessNotHere'))).toBe(mode === 'e2ee');
+                expect(screen.findByTestId('managed-machine.full-access.give')).toBeNull();
+            } finally { await screen.unmount(); }
+        });
+        it.each([{ viewer: 'custodian' }, { accessClass: 'full' }] as const)('offers nothing where it is not this person\'s to give or already given (%o)', async options => {
+            const { screen } = await openPage(options);
+            try {
+                expect(screen.getTextContent()).toContain('Team sandbox');
+                expect(screen.findByTestId('managed-machine.full-access')).toBeNull();
+            } finally { await screen.unmount(); }
+        });
     });
     it.each((['ssh.trustHost', 'ssh.replaceHostKey', 'daemon.replaceRemoteBackgroundServices', 'auth.approveRemoteProvisioning'] as const)
         .flatMap(kind => [true, false].map(approved => ({ kind, approved }))))(

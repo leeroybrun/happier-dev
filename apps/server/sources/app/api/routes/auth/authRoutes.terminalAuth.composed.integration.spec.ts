@@ -76,11 +76,14 @@ describe("authRoutes (terminal auth request for a computer somebody else manages
         // A local VM they order on somebody else's computer, without a preset.
         { own: "restricted", managing: "full", named: true, localVm: true, status: 403 },
         { own: "full", managing: "full", named: true, localVm: true, status: 200 },
-    ])("leaves the sign-in of a computer somebody else manages to a member who chose Restricted (own $own, managing $managing, named $named, local VM $localVm)", async ({ own, managing, named, localVm, status }) => {
+        // An encrypted member's key never goes there with nobody present, whatever they chose for new computers.
+        { own: "full", managing: "full", named: true, encrypted: true, status: 403 },
+        { own: "full", managing: "full", named: true, localVm: true, encrypted: true, status: 403 },
+    ])("leaves the sign-in of a computer somebody else manages to a member who chose Restricted (own $own, managing $managing, named $named, local VM $localVm, encrypted $encrypted)", async ({ own, managing, named, localVm, encrypted, status }) => {
         const app = createTestApp();
         authRoutes(app);
         await app.ready();
-        const member = await db.account.create({ data: { encryptionMode: "plain", cloudMachineDefaultAccess: own } });
+        const member = await db.account.create({ data: { encryptionMode: encrypted ? "e2ee" : "plain", cloudMachineDefaultAccess: own } });
         const managingPerson = await db.account.create({ data: { encryptionMode: "plain", cloudMachineDefaultAccess: managing } });
         const token = await auth.createToken(member.id, undefined, { signIn: "new", kind: "terminal", authority: "account_automation" });
         const signInId = (await auth.verifyToken(token))?.signIn?.id;

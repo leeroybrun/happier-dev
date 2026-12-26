@@ -62,7 +62,7 @@ import { AttentionBanner } from '@/components/ui/lists/AttentionBanner';
 import { getPreferredLanguage, t } from '@/text';
 import { useManagedConfigurationProvisioners } from './useManagedProvisioners';
 import { useManagedMachineAccountSettings } from './useManagedMachineAccountSettings';
-import { useChoseRestrictedCloudMachines } from './cloudMachineDefaultAccess';
+import { isPresetManagedBySomebodyElse, useGetsFullAccessDespiteRestricted } from './cloudMachineDefaultAccess';
 import { describeManagedProvisionerFailure, ManagedPresetMark, MANAGED_PROVISIONER_MARK_SIZE, ManagedProvisionerRepairFailureNotice, useManagedProvisionerPresentation, projectManagedPresetProvisioner, type ManagedProvisionerRepairFailure } from './useManagedProvisionerPresentation';
 import { createPluginSurfaceActionFailure } from '@/components/plugins/surfaces/actionFailure';
 import type { ServerCredentialAccountScopeBinding } from '@/sync/domains/scope/useServerCredentialAccountScopes';
@@ -328,14 +328,14 @@ function ManagedMachineConfigurationViewBody(props: ManagedMachineConfigurationV
         controllerCandidate, controllerIsNamed: scope.controllerIsNamed });
     const { accountAcquire, accountHost, hostAvailability, presetReads, requestedController, catalogController, catalogPlacementAvailable,
         provisioner: catalogProvisioner } = catalog;
-    // Home reads the managing person's choice for a computer's access, so a member who chose Restricted still gets Full there.
+    // A plain Account that chose Restricted still gets Full on a computer somebody else manages.
     const managingController = props.presetOnly ? undefined : creationPreset?.controller ?? catalogController;
     const managingComputerShared = useMachineListForServerSelection(managingController ? props.serverId : null,
         React.useCallback((machines: readonly Machine[]) => machines.find(row => row.id === managingController?.machineId
             && row.installationId === managingController?.installationId)?.isShared, [managingController?.machineId, managingController?.installationId]));
-    const managedBySomebodyElse = !props.presetOnly && (pooledDraft ? delegatedPreset && poolView?.access?.canManage !== true
-        : managingComputerShared ?? delegatedPreset);
-    const signInConsequence = useChoseRestrictedCloudMachines(managedBySomebodyElse ? catalog.binding : null)
+    const managedBySomebodyElse = !props.presetOnly && isPresetManagedBySomebodyElse({ delegated: delegatedPreset, pooled: pooledDraft },
+        { controllerShared: managingComputerShared, managesPool: poolView?.access?.canManage === true });
+    const signInConsequence = useGetsFullAccessDespiteRestricted(managedBySomebodyElse ? catalog.binding : null)
         ? t('machineSignIn.consequenceFull') : t('machineSignIn.consequence');
     // A page that names its controller (deep link, reload, handoff) before the Home's machine list has synced
     // has not been refused anything: it waits for the list that will either contain the controller or not.

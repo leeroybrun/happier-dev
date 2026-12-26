@@ -451,8 +451,9 @@ export function canRetryManagedInstallation(machine: ManagedMachineReadSnapshotV
 }
 
 /** The UI retry, Machine recovery and Updates surfaces share the retained revision operand. */
-export function buildManagedInstallationRetryInput(machine: Pick<ManagedMachineReadSnapshotV1, 'homeId' | 'id' | 'intentRevision'>) {
-    return { homeId: machine.homeId, managedId: machine.id, expectedIntentRevision: machine.intentRevision };
+export function buildManagedInstallationRetryInput(machine: Pick<ManagedMachineReadSnapshotV1, 'homeId' | 'id' | 'intentRevision'>,
+    options: Readonly<{ signInAgain?: true }> = {}) {
+    return { homeId: machine.homeId, managedId: machine.id, expectedIntentRevision: machine.intentRevision, ...options };
 }
 
 /** What the recovery's press asks for. The Home brings Happier back on a computer it runs with its own Start; it was never prepared by a device. */

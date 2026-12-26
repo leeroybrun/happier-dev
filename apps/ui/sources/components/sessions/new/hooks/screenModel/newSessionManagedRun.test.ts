@@ -109,13 +109,15 @@ describe('a one-off creation above the composer (owner ruling 2026-12-05)', () =
   );
 
   it.each([
-    ['preset_limit_reached', 'machinePresets.limitWaits'],
-    ['some_unknown_code', 'approvals.failureUnworded'],
+    ['preset_limit_reached', 'machinePresets.limitWaits', {}],
+    ['some_unknown_code', 'approvals.failureUnworded', {}],
+    ['full_access_required', 'managedMachines.creation.fullAccessRequired', {}],
+    ['full_access_required', 'managedMachines.creation.fullAccessAfterCreation', { startsWithoutAccountKey: true }],
   ] as const)(
     'says what stopped an acquire refused before any operation exists (%s)',
-    (code, expected) => {
+    (code, expected, facts) => {
       const run = presentNewSessionManagedRun(
-        draft({ progress: { kind: 'failed', code } }),
+        draft({ progress: { kind: 'failed', code, ...facts } }),
       );
       expect(run?.kind === 'run' && run.failure?.cause).toContain(t(expected));
       expect(stepStates(run)?.[0]).toEqual(['create', 'failed']);

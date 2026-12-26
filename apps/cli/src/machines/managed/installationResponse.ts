@@ -138,7 +138,7 @@ export function createCliManagedInstallationRespond(params: Readonly<{
                     params: { id: 'tool.systemTasks', method: 'respond', params: response },
                     content: { mode: 'plain' }, timeoutMs: null, signal: requestSignal }));
             }),
-            approvePairing: async (pairing, signal) => {
+            approvePairing: async (pairing, access, signal) => {
                 // The admitted Action connection can observe a new approval ingress
                 // even when the saved descriptor still names a retired one.
                 const { profile } = await observeServerProfileHomeConnection({ profileId: params.serverId,
@@ -153,9 +153,10 @@ export function createCliManagedInstallationRespond(params: Readonly<{
                         ...(presentUser && !configuration.isDaemonProcess ? { presentPhoneApproval: presentPhoneApprovalInTerminal } : {}),
                         ...(params.admittedAcquire ? { admittedManagedMachine: {
                             homeId: params.admittedAcquire.homeId, managedId: params.admittedAcquire.managedId } } : {}),
+                        ...(access === 'restricted' ? { restrictedManagedMachine: { homeId: input.homeId, managedId: input.managedId } } : {}),
                     });
                 } catch (error) {
-                    if (error instanceof PresentUserApprovalRequiredError) return error.code;
+                    if (error instanceof PresentUserApprovalRequiredError || error instanceof ManagedMachineControllerError) return error.code;
                     throw error;
                 }
                 return undefined;

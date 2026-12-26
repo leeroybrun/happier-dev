@@ -884,6 +884,26 @@ guest contents remain unavailable until a current key holder publishes the
 recipient's actual guest envelope. Exact native control can use its signed
 managed-resource scope without granting ordinary controller access.
 
+A guest signs in to its enrollment Account. When another Account is the custodian and the
+enrollment Account is encrypted, that sign-in is Restricted, whatever
+`cloudMachineDefaultAccess` says: `readManagedEnrollmentAccessInTx` decides it for the
+unattended answer and for the Inbox one. The member's own device answers the pairing with
+the `restricted` response: an installation binding signed by the Account and no Account key.
+It needs the active recovery key and an Account with post-quantum keys. Without them
+nothing is sent (`controller_pairing_required`) and the question stays open. An app from
+before this change offers a Full answer, which the Home refuses with
+`present_user_required`. Plain Accounts, own computers and Machines already registered
+keep the access they have.
+
+Such a Machine gets Full access only from its member, on the Machine's own page.
+`machines.managed.bootstrap.retry` with `signInAgain: true` pairs the same Machine once
+more, and the member's press answers that one pairing with `fullAccess: true`. The Home
+accepts the field only from the member as a present user, never from an Agent, a token or a
+Run. The Restricted sign-in stays in use until the new one has registered, so a failed
+attempt changes nothing. The key is sent through the Home, so the person has to trust
+whoever runs it. Pairing the computer over SSH
+remains possible. Machines the Home itself provides have no Full road yet.
+
 Session creation can carry `managedCreation` with the Home, managed-resource and
 controller ids. The Session birth transaction validates the admitted, enrolled
 resource and the creator's controller access, then records `Session.managedCreationId`.
@@ -1033,7 +1053,9 @@ page says so and the Agent runs unprotected, as on a server a device makes.
   Account digest, and the id it will use for any other Account.
 - **Signing.** The approving app (`approveTerminalPairing`) verifies the tag and signs
   with no prompt, but only when it holds the active recovery key. Any other approver (a
-  CLI, or a browser without the recovery key) pairs the Machine as Full.
+  CLI, or a browser without the recovery key) pairs the Machine as Full. For a managed
+  Machine that has to start Restricted it is refused instead; see
+  [Managed-resource birth relationship](#managed-resource-birth-relationship-03-development).
   `POST /v1/auth/response` accepts `installationBinding` only when it verifies under
   `Account.pqSigningPublicKey` for exactly the stored candidate and the approving Account
   (`installation_binding_invalid` otherwise). Before the Account has post-quantum keys

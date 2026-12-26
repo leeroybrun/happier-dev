@@ -380,9 +380,11 @@ export async function createMachineWithInstallationIdentityInTx(
         }
     }
 
-    // A Restricted computer can't seal its own keys: its controller did, when Home issued this sign-in.
-    const issuedSelfBinding = restricted?.managedEnrollment
-        ? readManagedAdmissionState((await tx.managedMachine.findUniqueOrThrow({ where: { id: restricted.managedEnrollment.managedId },
+    // A Restricted computer can't seal its own keys: whoever signed for it did, its controller or the member's own device.
+    const sealedForManagedId = restricted?.managedEnrollment?.managedId
+        ?? (params.managedEnrollment && 'managedId' in params.managedEnrollment ? params.managedEnrollment.managedId : undefined);
+    const issuedSelfBinding = restricted && sealedForManagedId
+        ? readManagedAdmissionState((await tx.managedMachine.findUniqueOrThrow({ where: { id: sealedForManagedId },
             select: { admittedInput: true } })).admittedInput).restrictedKeySelfBinding : undefined;
     const installationKeySelfBindingV1 = restricted
         ? issuedSelfBinding?.machineId === params.machineId && issuedSelfBinding.installationId === restricted.installationId

@@ -1998,6 +1998,40 @@ describe('editor workflow composer', () => {
         await vi.waitFor(() => expect(runStart.mock.calls.map(([, project]) => project)).toEqual([{ machineId: 'machine-1', directory: '~' }]));
     });
 
+    it('says before the press that a new computer of somebody else\'s Preset runs no Workflow yet', async () => {
+        appliedHome.serverUrl = 'https://workflow.example';
+        appliedHome.serverId = (await addComposerHome('Workflow Home', appliedHome.serverUrl)).id;
+        publishAppliedActiveServerSnapshot(getActiveServerSnapshot());
+        const { serverId } = appliedHome;
+        getStorage().setState({ profileScope: { serverId: getActiveServerSnapshot().serverId, accountId: 'account-a' } });
+        home.answer(serverId, '/v3/automations', { body: { automations: [], nextCursor: null } });
+        const homeId = 'srv_composer-workflow-example';
+        const { createPlainManagedMachinePresetFixture } = await import('@/dev/testkit/fixtures/machineProvisionerFixtures');
+        const preset = createPlainManagedMachinePresetFixture({ id: 'cloud', homeId, revision: 1, name: 'Cloud', launch: {
+            provider: { pluginId: 'happier.machine.e2b', localId: 'e2b' }, schemaVersion: 1, name: 'Cloud', choices: {} },
+            owner: { kind: 'team', teamId: 'team-a' }, teamAcquireDelegated: true,
+            controller: { machineId: 'their-computer', installationId: 'their-installation' } });
+        home.answer(serverId, '/v1/machines/presets/get', { body: { kind: 'found', preset } });
+        const definitionId = '8fab3a81-5e64-4000-8000-000000000005';
+        await seedSavedDefinition(definitionId, createWorkflowDefinitionFixture({ inputs: [], blocks: [{ kind: 'wait', id: 'review',
+            document: { text: 'Saved contents', references: [], attachments: [] } }] }), 'Their cloud draft');
+        home.answer(serverId, `/v1/artifacts/${definitionId}/access/grants`, { body: { artifactId: definitionId,
+            ownerAccountId: 'account-a', access: 'owner', grants: [] } });
+        const screen = await renderScreen(<AppPaneProvider><WorkflowEditorHostScreen source={{ kind: 'saved', definitionId }} /></AppPaneProvider>, {
+            createNodeMock: () => ({ measureInWindow: (receive: (x: number, y: number, width: number, height: number) => void) => receive(600, 100, 160, 40) }),
+        });
+        const { WorkflowEditorBody } = await import('./WorkflowEditorBody');
+        const { invalidateAccountEncryptionModeCache } = await import('@/sync/api/account/apiAccountEncryptionMode');
+        invalidateAccountEncryptionModeCache();
+        home.answer(serverId, '/v1/account/encryption', { body: { mode: 'e2ee', updatedAt: 0 } });
+        await act(async () => { screen.root.findByType(WorkflowEditorBody).props.onChangeProjectTarget?.(
+            { directory: '~', sessionPlacement: { kind: 'preset', homeId, presetId: preset.id } }); });
+        await screen.pressByTestIdAsync('workflow-editor-run-now');
+        await vi.waitFor(() => expect(screen.getTextContent()).toContain('managedMachines.creation.fullAccessAfterCreation'));
+        expect(screen.findByTestId('workflow-run-inputs-run')?.props.disabled).toBe(true);
+        expect(runStart).not.toHaveBeenCalled();
+    });
+
     async function seedBuildFarmPool() {
         appliedHome.serverUrl = 'https://workflow.example';
         appliedHome.serverId = (await addComposerHome('Workflow Home', appliedHome.serverUrl)).id;

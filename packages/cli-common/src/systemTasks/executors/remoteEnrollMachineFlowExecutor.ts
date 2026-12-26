@@ -109,6 +109,7 @@ export function createEnrollMachineFlowExecutorFromRemoteCommandRunner(params: R
 
     installDaemonService: canonicalExecutor.installDaemonService,
     startDaemonService: canonicalExecutor.startDaemonService,
+    restartDaemonService: canonicalExecutor.restartDaemonService,
     waitForReadyDaemon: canonicalExecutor.waitForReadyDaemon,
   };
 }
