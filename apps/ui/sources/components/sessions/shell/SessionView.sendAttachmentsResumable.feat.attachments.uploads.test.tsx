@@ -57,6 +57,7 @@ import { SessionAttachmentUploadInitRequestV1Schema } from '@happier-dev/protoco
 import { RawIngressStructuredInputV1Schema } from '@happier-dev/protocol/runtime/input/structuredInputV1';
 import { MachinePublishedDaemonStateV1Schema } from '@happier-dev/protocol/machines/machinePublishedContentV1';
 import { RPC_METHODS, SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
+import { RPC_ERROR_CODES } from '@happier-dev/protocol/rpcErrors';
 import { ScmDiffSummaryDiscussInputSchema, ScmDiffSummaryResultResponseSchema } from '@happier-dev/protocol/scm';
 import type { Socket } from 'socket.io-client';
 import { findTestInstanceByTypeWithProps, invokeTestInstanceHandler, renderScreen as renderTestkitScreen } from '@/dev/testkit/render/renderScreen';
@@ -1506,7 +1507,10 @@ describe('SessionView (attachments.uploads resumable send)', () => {
         }
     });
 
-    it('resumes and durably queues attachments for a modern inactive Session', async () => {
+    it.each([
+        { name: 'after a confirmed start', losesStartReply: false },
+        { name: 'when Home shows the started Session but the start reply is lost', losesStartReply: true },
+    ])('durably queues attachments for an inactive Session $name', async ({ losesStartReply }) => {
         expect(getInactiveSessionUiState({ isSessionActive: true, isResumable: true, isMachineOnline: true })).toMatchObject({ shouldShowInput: true });
 
         featureEnabledState.reviewComments = false;
@@ -1518,6 +1522,14 @@ describe('SessionView (attachments.uploads resumable send)', () => {
         resolveSessionComposerSendMock.mockClear();
         reviewCommentDraftsState.current = [];
         pendingFireAndForget.length = 0;
+        if (losesStartReply) {
+            resumeSessionSpy.mockImplementationOnce(async () => {
+                sessionState.session.active = true;
+                throw Object.assign(new Error('RPC target disconnected after request submission'), {
+                    code: RPC_ERROR_CODES.OUTCOME_UNKNOWN,
+                });
+            });
+        }
 
         let tree: renderer.ReactTestRenderer | undefined;
         try {
@@ -1550,8 +1562,9 @@ describe('SessionView (attachments.uploads resumable send)', () => {
 
             // Should not show the legacy "attachments require direct sending" error anymore.
             expect(modalAlertSpy.mock.calls.some((c) => String(c?.[1] ?? '').includes('Attachments require direct sending'))).toBe(false);
-            expect(resumeSessionSpy).toHaveBeenCalled();
+            expect(resumeSessionSpy).toHaveBeenCalledTimes(1);
             expect(uploadSpy).toHaveBeenCalledTimes(1);
+            expect(modalAlertSpy).not.toHaveBeenCalled();
             const [sentSessionId, sentText, sentDisplayText, sentMetaOverrides] = relayedWriterArgs(expectSingleRelayedSend());
             expect(sentSessionId).toBe('s1');
             expect(sentText).toBe('hello');
@@ -1567,14 +1580,23 @@ describe('SessionView (attachments.uploads resumable send)', () => {
         }
     });
 
-    it('says once why a stopped Session cannot start and keeps the text and file', async () => {
+    it.each([
+        { name: 'the Agent refuses to start', lostReply: false },
+        { name: 'the reply is lost and Home still shows the Session stopped', lostReply: true },
+    ])('reports one start problem and keeps the text and file when $name', async ({ lostReply }) => {
         sendMessageSpy.mockClear();
         enqueuePendingMessageSpy.mockClear();
         uploadSpy.mockClear();
         modalAlertSpy.mockClear();
         pendingFireAndForget.length = 0;
-        resumeSessionSpy.mockResolvedValue({ type: 'error', errorCode: 'agent_tool_list_unsupported',
-            errorMessage: 'This Agent can\u2019t keep to a tool list with these settings.' } as never);
+        if (lostReply) {
+            resumeSessionSpy.mockRejectedValueOnce(Object.assign(new Error('RPC target disconnected after request submission'), {
+                code: RPC_ERROR_CODES.OUTCOME_UNKNOWN,
+            }));
+        } else {
+            resumeSessionSpy.mockResolvedValue({ type: 'error', errorCode: 'agent_tool_list_unsupported',
+                errorMessage: 'This Agent can\u2019t keep to a tool list with these settings.' } as never);
+        }
         let tree: renderer.ReactTestRenderer | undefined;
         try {
             tree = (await renderScreen(<AppPaneProvider><SessionView id="s1" /></AppPaneProvider>)).tree;
@@ -1591,7 +1613,7 @@ describe('SessionView (attachments.uploads resumable send)', () => {
 
             expect(resumeSessionSpy).toHaveBeenCalledTimes(1);
             expect(modalAlertSpy.mock.calls).toHaveLength(1);
-            expect(JSON.stringify(modalAlertSpy.mock.calls)).toContain('keep to a tool list with these settings');
+            if (!lostReply) expect(JSON.stringify(modalAlertSpy.mock.calls)).toContain('keep to a tool list with these settings');
             expect(uploadSpy).not.toHaveBeenCalled();
             expect(readComposerText(input())).toBe('hello');
             expect(input().props.hasSendableAttachments).toBe(true);

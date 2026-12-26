@@ -1759,6 +1759,15 @@ function deferActionPort<T>(create: () => T): () => T {
     accountContext.assertCurrent();
     return catalog;
   };
+  const didResumeAfterUnknownReply = async (
+    account: LazyActionAccountContext, session: Awaited<ReturnType<typeof readAccountSessionControlTarget>>['session'],
+    machineId: string, errorCode: string | undefined, signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (session.active !== false || !isActionOutcomeUnknownErrorCodeV1(errorCode)) return false;
+    // The transport can lose the start's reply after the exact Session became active at Home.
+    const current = await readAccountSessionControlTarget(account, session.id, signal).catch(() => null);
+    return current?.session.active === true && projectSessionMessageTarget(current).machineId === machineId;
+  };
   const resumeAccountSession = async ({
     account, session, machineTarget, actionRequestId, approvedNewDirectoryCreation, resumeRequest, signal, context, heldOriginal, waitForReady,
   }: Pick<Parameters<NonNullable<ActionExecutorDeps['sessionOpen']>>[0],
@@ -1808,7 +1817,7 @@ function deferActionPort<T>(create: () => T): () => T {
       }), { tag: `session.open.installables.${target.defaultAgentId}` });
     }
     // Admitted Resume outlives its caller; Account retirement still fences it.
-    return await resumeSession({
+    const resumed = await resumeSession({
       ...base, ...(resumeRequest ? resumeRequest : {}), ...(waitForReady ? { waitForReady, spawnNonce: randomUUID() } : {}), serverId: account.serverId, accountLifetime: account.accountOnlyLifetime,
       actionContext: context,
       executionAuthority: heldOriginal ? 'present_user' : context?.authority ?? 'account_automation',
@@ -1819,6 +1828,11 @@ function deferActionPort<T>(create: () => T): () => T {
         agentId: target.defaultAgentId, settings, pluginSettings, session,
       }) : {}),
     });
+    if (resumed.type === 'error'
+      && await didResumeAfterUnknownReply(account, session, machineTarget.machineId, resumed.rpcErrorCode ?? resumed.errorCode, signal)) {
+      return { type: 'success' as const, sessionId };
+    }
+    return resumed;
   };
   /** Starts a Session for work only a running one takes. Nothing comes back once it answers; the computer keeps one that runs. */
   const startSession: Parameters<typeof createSessionMessageDelivery>[0]['startStoppedSession'] = async (account, { session, target }, context) => {
@@ -4012,6 +4026,10 @@ function deferActionPort<T>(create: () => T): () => T {
               ...(approvedNewDirectoryCreation === true ? { approvedNewDirectoryCreation: true } : {}) },
             ...(signal ? { signal } : {}) });
           if (execution && isActionRefusedWithoutRequesterSignInV1(execution)) return await openAtHome();
+          if (execution && !execution.ok
+            && await didResumeAfterUnknownReply(accountContext, session, machineId, execution.errorCode, signal)) {
+            return { ok: true, status: 'opened', sessionId, serverId, address: { serverId, sessionId } } as const;
+          }
           if (execution) return execution.ok ? execution.result : execution;
         }
         if (!machineTarget) return { ok: false, errorCode: 'target_unavailable', error: 'target_unavailable:session.open' };
