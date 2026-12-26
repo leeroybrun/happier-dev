@@ -3649,6 +3649,7 @@ describe('createOpenCodeServerRuntime', () => {
     beginTestHostTurn(runtime);
     await runtime.sendTurnPrompt('hello');
     return { client, runtime, runtimeEvents, openCards, emit,
+      withdrawForegroundRequests: () => handler.reset({ scope: 'foreground' }),
       async ask([type, data]: readonly [string, Record<string, unknown>]) {
         const work = emit(type, data);
         await vi.waitFor(() => expect(openCards()).toHaveLength(1));
@@ -3733,6 +3734,29 @@ describe('createOpenCodeServerRuntime', () => {
       await work;
       expect(readTurnEnds(f.runtimeEvents)).toEqual(['turn-cancelled']);
     } finally { await f.dispose(); }
+  });
+
+  it('settles Stop as cancelled when the host withdraws a question before native abort finishes', async () => {
+    const f = await startAnswerElsewhereFixture('v1');
+    let acknowledgeAbort = () => {};
+    const abort = new Promise<void>(resolve => { acknowledgeAbort = resolve; });
+    vi.mocked(f.client.sessionAbort).mockImplementationOnce(() => abort);
+    let stop: Promise<void> | undefined;
+    try {
+      const { work } = await f.ask(askedQuestion);
+      const withdrawal = f.withdrawForegroundRequests();
+      stop = f.runtime.cancelTurn();
+      await withdrawal;
+      await work;
+      expect(f.openCards()).toEqual([]);
+      acknowledgeAbort();
+      await stop;
+      expect(readTurnEnds(f.runtimeEvents)).toEqual(['turn-cancelled']);
+    } finally {
+      acknowledgeAbort();
+      await stop?.catch(() => undefined);
+      await f.dispose();
+    }
   });
 
   it('ends the turn as stopped when the approval was refused elsewhere and OpenCode stops', async () => {

@@ -16,6 +16,8 @@ export async function writeOpenCodeResponsesBoundary(directory: string, options?
   slowAnswer?: { words: string; ms: number };
   /** With `echo`: a message containing `words` makes the Agent ask this question and answer with the chosen option. */
   asks?: { words: string; question: string; options: readonly string[] };
+  /** Exposes gates for native request withdrawal, abort acknowledgement and the next reply. */
+  stopOpenRequest?: boolean;
   /** Keeps the conversations in a file across restarts, as `echo` does. */
   keepConversations?: boolean;
 }): Promise<void> {
@@ -67,7 +69,24 @@ const providerCredentialKeys = ${JSON.stringify(OPENCODE_PROVIDER_OWNED_ENV_KEYS
 const expandEnvironment = value => value?.replace(/\{env:([^}]+)\}/g, (_match, key) => process.env[key] ?? '');
 const slowAnswer = ${JSON.stringify(options?.slowAnswer ?? null)};
 const asks = ${JSON.stringify(options?.asks ?? null)};
+const stopOpenRequest = ${options?.stopOpenRequest === true};
 const questions = new Map();
+const permissions = new Map();
+const gates = new Map();
+const aborts = new Set();
+const audit = (event, details) => appendFileSync(new URL('./native-opencode-stop.log', import.meta.url),
+  JSON.stringify({ event, port, ...details }) + '\n');
+const hold = key => new Promise(resolve => gates.set(key, resolve));
+const withdraw = (sessionID, kind, pending) => {
+  for (const [requestID, entry] of pending) {
+    if (entry.request.sessionID !== sessionID) continue;
+    pending.delete(requestID);
+    audit(kind + ' withdrawn', { sessionId: sessionID });
+    publish(kind === 'question' ? 'question.rejected' : 'permission.replied',
+      { sessionID, requestID, ...(kind === 'permission' ? { reply: 'reject' } : {}) });
+    entry.resolve(null);
+  }
+};
 // As OpenCode does: its question tool runs in the conversation until somebody answers.
 const ask = async (sessionID, opened) => {
   const input = { questions: [{ question: asks.question, header: 'Choice', options: asks.options.map(label => ({ label, description: 'Use ' + label })) }] };
@@ -82,6 +101,7 @@ const ask = async (sessionID, opened) => {
     questions.set(request.id, { request, resolve });
     publish('question.asked', request);
   });
+  if (answers === null) return null;
   part.state = { status: 'completed', input, output: 'Answered', title: 'Asked 1 question', metadata: { answers }, time: { start, end: Date.now() } };
   tell();
   return { providerId: 'fixture', model: 'echo', text: 'Chosen ' + (answers[0]?.[0] ?? 'nothing') };
@@ -126,6 +146,21 @@ createServer(async (request, response) => {
     for await (const chunk of request) body += chunk;
     return JSON.parse(body);
   };
+  if (stopOpenRequest && request.method === 'POST' && path.startsWith('/fixture/')) {
+    const { sessionId } = await payload();
+    const gate = path.slice('/fixture/'.length);
+    if (gate === 'withdraw') {
+      withdraw(sessionId, 'question', questions);
+      withdraw(sessionId, 'permission', permissions);
+    } else {
+      const key = gate + ':' + sessionId;
+      const release = gates.get(key);
+      if (!release) return reply(false, 404);
+      gates.delete(key);
+      release();
+    }
+    return reply(true);
+  }
   if (path === '/global/health') return reply({ healthy: true, version: '1.2.27' });
   if (path === '/event' || path === '/global/event') {
     response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -160,9 +195,25 @@ createServer(async (request, response) => {
   }
   if (path === '/session') return reply([...sessions.values()].map(item => item.session));
   if (path === '/mcp' && request.method === 'POST') return reply({ [(await payload()).name]: { status: 'connected' } });
-  if (path.endsWith('/disconnect') || path.endsWith('/abort')) return reply(true);
+  if (path.endsWith('/disconnect')) return reply(true);
+  if (path.endsWith('/abort')) {
+    if (stopOpenRequest) {
+      const sessionId = path.split('/')[2];
+      audit('abort', { sessionId });
+      if (!aborts.has(sessionId)) {
+        aborts.add(sessionId);
+        await hold('abort:' + sessionId);
+      }
+      audit('abort acknowledged', { sessionId });
+    }
+    return reply(true);
+  }
   if (path === '/question') return reply([...questions.values()].map(open => open.request));
-  if (['/agent', '/command', '/skill', '/permission'].includes(path)) return reply([]);
+  if (stopOpenRequest && path === '/permission') return reply([...permissions.values()].map(open => open.request));
+  if (stopOpenRequest && ['/agent', '/command', '/skill'].includes(path)) return reply([]);
+  if (stopOpenRequest && /^\/(question|permission)\/[^/]+\/(reply|reject)$/.test(path)) {
+    audit('request response', { path });
+  }
   const [, questionId, decision] = /^\/question\/([^/]+)\/(reply|reject)$/.exec(path) ?? [];
   if (questionId) {
     const open = questions.get(questionId);
@@ -183,6 +234,7 @@ createServer(async (request, response) => {
   writing.set(sessionId, (writing.get(sessionId) ?? 0) + 1);
   const prompt = await payload();
   const text = prompt.parts.filter(part => part.type === 'text').map(part => part.text).join('\n');
+  if (stopOpenRequest) audit('prompt', { sessionId, text });
   // As OpenCode does: the question and the still empty answer are in the conversation from the start.
   const begin = (providerID, modelID) => {
     const now = Date.now();
@@ -208,10 +260,33 @@ createServer(async (request, response) => {
     const selectedModelId = prompt.model && prompt.model.providerID + '/' + prompt.model.modelID;
     const rateLimited = rateLimitedModelId !== null && selectedModelId === rateLimitedModelId
       && (rateLimitedPrompt === null || text.includes(rateLimitedPrompt));
+    // Permission and question occurrences have different V1 withdrawal events in OpenCode 1.19.6.
+    const askPermission = async () => {
+      const input = { command: 'printf native_probe' };
+      const id = 'per_' + randomUUID();
+      const callID = 'call_' + randomUUID();
+      const part = { id: 'prt_' + randomUUID(), sessionID: sessionId, messageID: opened.info.id, type: 'tool', tool: 'bash',
+        callID, state: { status: 'running', input, time: { start: Date.now() } } };
+      opened.parts.push(part);
+      save();
+      publish('message.part.updated', { part });
+      const request = { id, sessionID: sessionId, permission: 'bash', always: ['printf *'], patterns: [input.command],
+        metadata: input, tool: { messageID: opened.info.id, callID } };
+      return await new Promise(resolve => {
+        permissions.set(id, { request, resolve });
+        publish('permission.asked', request);
+      });
+    };
+    if (stopOpenRequest && text.includes('next reply')) await hold('answer:' + sessionId);
     const answer = rateLimited
       ? { providerId: nativeProviderId, model: nativeModelId, text: '' }
+      : opened && stopOpenRequest && text.includes('open permission') ? await askPermission()
       : opened && asks && text.includes(asks.words) ? await ask(sessionId, opened)
       : await vendorReply(text, prompt.model);
+    if (answer === null) {
+      // The aborted HTTP prompt no longer belongs to the new turn.
+      return reply(opened);
+    }
     const { info } = opened ?? begin(answer.providerId, answer.model);
     const { id: messageId, parentID: userId } = info;
     const now = Date.now();
@@ -224,6 +299,7 @@ createServer(async (request, response) => {
       parts: rateLimited ? [] : [...(opened?.parts ?? []), { id: 'prt_' + randomUUID(), sessionID: sessionId, messageID: messageId, type: 'text', text: answer.text }] };
     active.messages[active.messages.findIndex(message => message.info.id === messageId)] = assistant;
     save();
+    if (stopOpenRequest && !rateLimited) audit('answer', { sessionId, text: answer.text });
     if (echo) {
       appendFileSync(new URL('./native-opencode-prompts.log', import.meta.url), JSON.stringify({ sessionId, text }) + '\n');
       save();

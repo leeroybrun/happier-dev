@@ -1694,8 +1694,9 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       && !params.ctx.abort.signal.aborted
     );
     const failQuestionInteraction = async (reason: string): Promise<void> => {
+      // Stop withdraws the foreground request while cancelTurn still owns the outcome.
+      if (!questionIsStillCurrent() || (!childAttention && pendingCancellation?.turnId === questionTurnId)) return;
       params.ctx.logger.debug('[OpenCodeServer] native Question', { ...questionTrace, action: 'failed', reason });
-      if (!questionIsStillCurrent()) return;
       // Rejection is a person's answer. If the presenter cannot settle the request,
       // stop the owning native work instead and retain a distinct Happier failure.
       const turnId = !childAttention && ownsActiveHostTurn(questionTurnId)
