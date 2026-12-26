@@ -1,5 +1,5 @@
 import { z } from '../zodRuntimePolicy.js';
-import { lazyZodSchema } from '../lazyZodSchema.js';
+import { lazyDefinition, lazyZodSchema } from '../lazyZodSchema.js';
 import { AutomationV3RunMutationResponseSchema, AutomationV3RunReplyHandoffRedeliverRequestSchema } from './automationApiV3.js';
 import { AUTOMATION_OCCURRENCE_ACTION_IDS, type AutomationOccurrenceActionId } from './occurrenceActionIds.js';
 export { AUTOMATION_OCCURRENCE_ACTION_IDS, type AutomationOccurrenceActionId } from './occurrenceActionIds.js';
@@ -11,10 +11,10 @@ export const AutomationOccurrenceInputSchemas = {
   'automation.run.reply_handoff.retry': run,
   'automation.run.result.redeliver': redeliver,
 } as const;
-export const AutomationOccurrenceOutputSchemas = {
+export const AutomationOccurrenceOutputSchemas = lazyDefinition(() => ({
   'automation.run.reply_handoff.retry': AutomationV3RunMutationResponseSchema,
   'automation.run.result.redeliver': AutomationV3RunMutationResponseSchema,
-} as const;
+} as const));
 export type AutomationOccurrenceInput = z.infer<typeof run> | z.infer<typeof redeliver>;
 
 /** Existing V3 routes remain the only mutation writers. Home authority comes from the captured transport. */
