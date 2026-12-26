@@ -629,6 +629,7 @@ export async function resolveTauriMcpQaPlan({
   argv = [],
   env = process.env,
   runtimeStateOverride,
+  validateCargo = false,
 } = {}) {
   const runMode = resolveTauriMcpQaRunMode({ argv, env });
   const baseQaScenarioEnvOverrides = resolveTauriQaScenarioEnvOverrides({
@@ -694,6 +695,7 @@ export async function resolveTauriMcpQaPlan({
   const tauriDev = buildStackTauriDevProcessInvocation({
     rootDir: repoRoot,
     env: resolvedEnv,
+    validateCargo,
     resolveUserHomeDir: resolvePersonalHomeQaUserHomeResolver(resolvedEnv),
     stackEnv: stackTauriWebRuntimeServerUrl
       ? {
@@ -1011,7 +1013,7 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  let plan = await resolveTauriMcpQaPlan({ argv, env: process.env });
+  let plan = await resolveTauriMcpQaPlan({ argv, env: process.env, validateCargo: !json });
   const effectiveEnv = {
     ...process.env,
     ...(plan.qaScenario?.envOverrides ?? {}),

@@ -334,6 +334,7 @@ export function buildStackTauriDevProcessInvocation({
   configPath = 'tauri.publicdev.conf.json',
   configOverride,
   resolveUserHomeDir,
+  validateCargo = true,
 } = {}) {
   // Stack-owned Tauri launches must prefer the authoritative stack snapshot over any
   // stale shell process env so they inherit the correct stack-scoped server settings.
@@ -348,9 +349,10 @@ export function buildStackTauriDevProcessInvocation({
   if (stackEnv && typeof stackEnv === 'object' && Object.keys(stackEnv).length > 0) {
     applyStackScopedServerDefaults(runtimeEnv, { preferStackDefaults: true });
   }
-  const cargoBinDir = assertCargoAvailableForTauri({ env: runtimeEnv, resolveUserHomeDir });
+  const cargoBinDir = validateCargo
+    ? assertCargoAvailableForTauri({ env: runtimeEnv, resolveUserHomeDir })
+    : resolveCargoBinDir({ env: runtimeEnv, resolveUserHomeDir });
   const cargoBinaryName = process.platform === 'win32' ? 'cargo.exe' : 'cargo';
-  const cargoBinaryPath = join(cargoBinDir, cargoBinaryName);
   const repoRoot = String(repoRootDir ?? '').trim() || getRepoDir(rootDir, env);
   const resolvedUiDir = String(uiDir ?? '').trim() || getComponentDir(rootDir, 'happier-ui', env);
   const cwd = join(resolvedUiDir, 'src-tauri');
@@ -378,8 +380,7 @@ export function buildStackTauriDevProcessInvocation({
     args: [
       tauriEntrypoint,
       'dev',
-      '--runner',
-      cargoBinaryPath,
+      ...(cargoBinDir ? ['--runner', join(cargoBinDir, cargoBinaryName)] : []),
       '--no-dev-server-wait',
       '--config',
       resolvedConfigPath,

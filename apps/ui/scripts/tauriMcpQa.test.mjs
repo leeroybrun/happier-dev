@@ -15,13 +15,19 @@ async function isolatedStackEnv(t) {
     return { HAPPIER_STACK_ENV_FILE: join(root, 'stack.env') };
 }
 
-test('tauri MCP QA plan includes wizard QA as the default run mode', async () => {
+test('tauri MCP QA previews the default wizard plan without running Cargo', async (t) => {
     const scriptsDir = dirname(fileURLToPath(import.meta.url));
     const scriptPath = join(scriptsDir, 'tauriMcpQa.mjs');
+    const stackEnv = await isolatedStackEnv(t);
+    const cargoHome = join(dirname(stackEnv.HAPPIER_STACK_ENV_FILE), 'cargo');
+    const cargoBin = join(cargoHome, 'bin');
+    await mkdir(cargoBin, { recursive: true });
+    const cargoName = process.platform === 'win32' ? 'cargo.exe' : 'cargo';
+    await writeFile(join(cargoBin, cargoName), '#!/no/such/interpreter\n', { mode: 0o755 });
 
     const { stdout } = await execFileAsync(process.execPath, [scriptPath, '--json'], {
         cwd: dirname(scriptsDir),
-        env: { ...process.env },
+        env: { ...process.env, ...stackEnv, CARGO_HOME: cargoHome },
         encoding: 'utf8',
     });
 
