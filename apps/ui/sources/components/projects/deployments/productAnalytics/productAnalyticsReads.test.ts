@@ -141,6 +141,20 @@ describe('readProductAnalytics', () => {
     expect(data.trend.map(({ values, previous }) => [values.visits, previous.bounceRate])).toEqual([[2, 1], [1, null]]);
   });
 
+  it('counts no visitors for a filter without hits, rather than asking for visitor ids', async () => {
+    const { reads } = readsFor(() => {
+      const none = { totalEvents: 0, uniqueActors: null, buckets: [] };
+      const empty = { rows: [], hasMore: false };
+      return { trend: none, previous: none, pageviews: none, breakdowns: {
+        device: empty, service: empty, path: empty, referrer: empty, event: empty, browser: empty } };
+    });
+    const { data } = await readProductAnalytics(reads, {
+      now: NOW, windowMs: 3_600_000, filters: [], lastEventAt: null, collectorReadiness: null,
+    });
+    expect(data.kpis.find(({ id }) => id === 'visitors')?.value).toBe(0);
+    expect(data.actorsAvailable).toBe(true);
+  });
+
   it('counts anonymous purchases as occurrences without inventing actor conversion', async () => {
     const { reads } = readsFor(({ actionId }) => {
       expect(actionId).toBe(database.TELEMETRY_EVENTS_OVERVIEW_ACTION_ID_V1);

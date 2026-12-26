@@ -413,7 +413,8 @@ export async function readProductAnalytics(
   const query = productOverviewInput(input);
   const overview = await reads.productOverview(query, input.signal);
   const { trend, previous, pageviews, visitMetrics, breakdowns: { device, service } } = overview;
-  const visitors = trend.uniqueActors;
+  // The collector has no actor measurement where nothing matched; nobody is a known number.
+  const visitors = trend.totalEvents === 0 ? 0 : trend.uniqueActors;
   const kpis: ProductKpi[] = [
     {
       id: 'visitors',
