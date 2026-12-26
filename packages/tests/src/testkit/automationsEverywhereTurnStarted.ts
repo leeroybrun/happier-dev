@@ -65,7 +65,8 @@ export async function assertAcceptedTurnStartLifecycle(
   const cause = runs[0]!.cause;
   expect(cause).toMatchObject({ kind: 'trigger', triggerId: saved.triggerId, triggerKind: 'sessionLifecycle',
     evidence: { event: 'parentTurnStarted', sourceSessionId: source.sessionId, policy: { kind: 'everyMatch' } } });
-  if (cause?.kind !== 'trigger' || cause.triggerKind !== 'sessionLifecycle' || !('sourceTurnId' in cause.evidence)) {
+  if (cause?.kind !== 'trigger' || cause.triggerKind !== 'sessionLifecycle' || !('sourceTurnId' in cause.evidence)
+    || typeof cause.evidence.sourceTurnId !== 'string') {
     throw new Error('Turn-start Run did not retain its exact source turn');
   }
   const sourceTurnId = cause.evidence.sourceTurnId;

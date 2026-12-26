@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin } from '@happier-dev/plugin-sdk';
+import type { PluginActionDefinition } from '@happier-dev/plugin-sdk/actions';
 import { formatQualifiedPluginActionId } from '@happier-dev/protocol/plugins/actions/qualifiedActionId';
 import { WorkflowTriggerWriteResultV1Schema } from '@happier-dev/protocol/workflows/triggers/workflowTriggerActionsV1';
 import { AutomationV3RunListResponseSchema, buildAccountStoredContentCompatibilityHttpHeadersV1,
-  CURRENT_ACCOUNT_STORED_CONTENT_COMPATIBILITY_DECLARATION } from '@happier-dev/protocol';
+  CURRENT_ACCOUNT_STORED_CONTENT_COMPATIBILITY_DECLARATION, type JsonValue } from '@happier-dev/protocol';
 import { applyTrustedLocalPluginFixture } from '../../src/testkit/externalSessionLiveLifecycleFixture';
 import { startTeamSetupFFixture, type TeamSetupFFixture } from '../../src/testkit/teamSetupF';
 import { reviewRunHasChildSession } from '../../src/testkit/automationsEverywhereReviewRun';
@@ -99,7 +100,7 @@ describe('Automations everywhere: input-sensitive plugin effects', () => {
     const common = { title: 'Automation predicate fixture', dangerLevel: 'safe', scopes: ['global'],
       surfaces: ['cli', 'agent', 'mcp', 'plugin'], inputSchema: { type: 'object',
         properties: { mode: { type: 'string' } }, required: ['mode'], additionalProperties: false },
-      run: (input: unknown) => input } as const;
+      run: (input: JsonValue) => input } satisfies PluginActionDefinition;
     // Public authoring generates the manifest consumed by the installed loader.
     const authored = definePlugin({ id: pluginId, version: '1.0.0',
       entrypoints: { daemon: './daemon.mjs', development: './daemon.mjs' }, actions: {

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { chromium, type Response } from '@playwright/test';
+import { chromium, type CDPSession, type Response } from '@playwright/test';
 import { buildAccountStoredContentCompatibilityHttpHeadersV1, CURRENT_ACCOUNT_STORED_CONTENT_COMPATIBILITY_DECLARATION } from '@happier-dev/protocol';
 import {
     ACCOUNT_ERASURE_CONFIRMATION_V1,
@@ -49,6 +49,12 @@ import { readLoggedCommandProcessOutcome } from '../process/spawnProcess';
 import { runCliJson } from '../uiE2e/cliJson';
 import { fillSecretField } from '../uiE2e/fillSecretField';
 
+type BrowserCensus = {
+    start(flow: string): Promise<void>;
+    setPhase(phase: string): void;
+    stop(): Promise<unknown>;
+};
+
 function configuration() {
     const { values } = parseArgs({ options: {
         'bed-url': { type: 'string' }, 'home-url': { type: 'string' }, 'home-id': { type: 'string' },
@@ -90,8 +96,8 @@ async function replay(config: ReturnType<typeof configuration>) {
     let daemon: Awaited<ReturnType<typeof startTestDaemon>> | undefined;
     let step = 'verify the selected Home identity';
     const recoveryPath = join(testDir, 'recovery');
-    let browserCensus: { setPhase(phase: string): void; stop(): Promise<unknown> } | undefined;
-    let cdp: Awaited<ReturnType<import('@playwright/test').BrowserContext['newCDPSession']>> | undefined;
+    let browserCensus: BrowserCensus | undefined;
+    let cdp: CDPSession | undefined;
     let restoredInboxNotice = false;
     const cliOperations: Array<{ operation: string; ms: number }> = [];
     const cli = async (args: string[], stdin?: string) => {
@@ -112,7 +118,7 @@ async function replay(config: ReturnType<typeof configuration>) {
             ...(secret ? ['--name', secret.name, '--kind', 'apiKey'] : ['--input-json', JSON.stringify(input)]), '--json'], secret?.value);
         const data = record(result.data);
         const output = record(record(data.execution).result ?? data.result ?? result.data);
-        note({ action: id, ok: result.ok && output.ok !== false, kind: output.kind, code: result.error?.code ?? output.error });
+        note({ action: id, ok: result.ok && output.ok !== false, kind: output.kind, code: record(result.error).code ?? output.error });
         assert(result.ok && output.ok !== false, `Signed ${id} refused`);
         if (output.kind !== 'approval_request_created') return output;
         assert(flags.includes('--yes') && typeof output.artifactId === 'string');
@@ -202,7 +208,14 @@ async function replay(config: ReturnType<typeof configuration>) {
         const navigationTimeout = config.restoreNotice ? 180_000 : 90_000;
         page.setDefaultTimeout(config.restoreNotice ? 180_000 : 65_000);
         if (config.requestCensus) {
-            const { createJourneyCensus } = await import('../../../../../apps/stack/scripts/perf/journey-census.mjs');
+            const { createJourneyCensus }: {
+                createJourneyCensus(options: {
+                    cdp: CDPSession;
+                    serverOrigin: string;
+                    publicOrigins: Record<string, string>;
+                    routeTemplates: string[];
+                }): Promise<BrowserCensus>;
+            } = await import(new URL('../../../../../apps/stack/scripts/perf/journey-census.mjs', import.meta.url).href);
             cdp = await page.context().newCDPSession(page);
             const census = await createJourneyCensus({ cdp, serverOrigin: config.home, publicOrigins: { app: config.app }, routeTemplates: [
                 '/v1/features', '/v1/account/profile', '/v1/auth/ping', '/v1/auth/entry',
@@ -446,7 +459,7 @@ async function replay(config: ReturnType<typeof configuration>) {
                     JSON.stringify({ serverId: config.homeId, environmentId: row.id })]);
                 const data = record(denied.data);
                 const outcome = record(record(data.execution).result ?? data.result ?? denied.data);
-                const refusal = denied.error?.code ?? outcome.error;
+                const refusal = record(denied.error).code ?? outcome.error;
                 note({ result: 'signed-other-account-read', ok: denied.ok && outcome.ok !== false, refusal });
                 assert(!denied.ok || outcome.ok === false);
                 assert(refusal === 'deployment_unavailable' || refusal === 'deployment_access_denied');
@@ -624,7 +637,7 @@ async function replay(config: ReturnType<typeof configuration>) {
                         '--input-json', JSON.stringify(input), '--yes', '--json']);
                     const data = record(result.data);
                     const output = record(record(data.execution).result ?? data.result ?? result.data);
-                    const rawCode = result.error?.code ?? output.errorCode ?? output.error;
+                    const rawCode = record(result.error).code ?? output.errorCode ?? output.error;
                     const code = typeof rawCode === 'string' && /^[a-z][a-z_0-9]{0,80}$/.test(rawCode) ? rawCode : undefined;
                     note({ result: 'signed-restore-check', ok: result.ok && output.ok !== false,
                         kind: output.kind === 'prepared' || output.kind === 'approval_request_created' ? output.kind : undefined, code });

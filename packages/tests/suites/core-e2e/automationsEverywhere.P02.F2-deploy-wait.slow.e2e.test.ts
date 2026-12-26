@@ -58,7 +58,9 @@ describe('AE.P02.F2-deploy-wait', () => {
       return AutomationV3RunListResponseSchema.parse(response.data).runs;
     }
     async function readApproval(artifactId: string) {
-      return ApprovalRequestGetResultV1Schema.parse(await invoke('approval.request.get', { artifactId })).request;
+      const { request } = ApprovalRequestGetResultV1Schema.parse(await invoke('approval.request.get', { artifactId }));
+      if (request.v !== 2) throw new Error('Expected a deployment Action approval request');
+      return request;
     }
     async function begin() {
       const pending = mcp!.client.callTool({ name: 'action_execute', arguments: { actionId: DEPLOYMENT_DEPLOY_ACTION_ID_V1,
