@@ -48,6 +48,7 @@ export function MonacoFallbackSurface(
     value: string;
     onChangeText: (value: string) => void;
     editable: boolean;
+    accessibilityLabel?: string;
     theme: CodeEditorTheme;
     fontMetrics: CodeEditorFontMetrics;
     insetLeft: number;
@@ -138,6 +139,7 @@ export function MonacoFallbackSurface(
         value={props.value}
         onChangeText={props.onChangeText}
         editable={props.editable}
+        accessibilityLabel={props.accessibilityLabel}
         multiline
         disableUiFontScaling
         useDefaultTypography={false}

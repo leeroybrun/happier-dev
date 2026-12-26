@@ -289,7 +289,7 @@ export function ArtifactEditor(props: Readonly<{ artifact: DecryptedArtifact | n
                             resetKey={opening?.id ?? 'new'}
                             value={body}
                             placeholder={t('artifacts.bodyPlaceholder')}
-                            accessibilityLabel={t('artifacts.bodyLabel')}
+                            accessibilityLabel={contextLabel}
                             language={isArtifactHtmlHeaderV1(opening?.rawHeader ?? opening?.header) ? 'html' : 'markdown'}
                             onChange={setBody}
                             editorRef={editorRef}

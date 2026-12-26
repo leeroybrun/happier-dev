@@ -301,6 +301,7 @@ export function MarkdownCodeEditorField(props: MarkdownCodeEditorFieldProps) {
                         resetKey={resetKey}
                         value={seedText}
                         language={language}
+                        accessibilityLabel={props.accessibilityLabel}
                         onChange={onChange}
                         history={history}
                         readOnly={props.readOnly}
@@ -328,6 +329,7 @@ export function MarkdownCodeEditorField(props: MarkdownCodeEditorFieldProps) {
                             editorRef={editorHandleRef}
                             onEditorHandleChange={publishHandle}
                             value={seedText}
+                            accessibilityLabel={props.accessibilityLabel}
                             onChange={onChange}
                             history={history}
                             onUnavailable={onUnavailable}

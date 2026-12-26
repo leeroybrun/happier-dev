@@ -17,6 +17,7 @@ import { useMarkdownEditMode, type MarkdownEditModeState } from './useMarkdownEd
 import { storage } from '@/sync/domains/state/storageStore';
 import { createEditorDocumentHistory } from '@/components/ui/code/editor/editorDocumentHistory';
 import { CodeEditor } from '@/components/ui/code/editor/CodeEditor.web';
+import { MarkdownCodeEditorField } from './MarkdownCodeEditorField';
 import { buildMarkdownFormattingCommands } from '@/components/ui/markdown/editorChrome/markdownFormattingCommands';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,6 +26,7 @@ import { buildMarkdownFormattingCommands } from '@/components/ui/markdown/editor
 // parser, store or formatting logic is replaced.
 vi.mock('react-native', async () => import('react-native-web'));
 vi.mock('@/components/ui/markdown/editor/MarkdownEditor', async () => import('./MarkdownEditor.web'));
+vi.mock('@/components/ui/code/editor/CodeEditor', async () => import('@/components/ui/code/editor/CodeEditor.web'));
 vi.mock('react-native-unistyles', async () => {
     const { createUnistylesMock } = await import('@/dev/testkit/mocks/unistyles');
     return createUnistylesMock();
@@ -53,6 +55,31 @@ vi.mock('@tiptap/react', async (importOriginal) => {
 });
 
 describe('rich markdown ready-panel boundary (web)', () => {
+    it('names the actual Rich and Raw editing fields', async () => {
+        engine.ready = true;
+        const originalSettings = storage.getState().settings;
+        storage.setState({ settings: { ...originalSettings, experiments: true, markdownDefaultEditMode: 'rich',
+            featureToggles: { ...originalSettings.featureToggles, 'files.editor': true, 'files.markdownRichEditor': true } } });
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        try {
+            await act(async () => root.render(<KeyboardShortcutProvider handlers={{}}>
+                <MarkdownCodeEditorField value="Document content" onChange={() => {}} resetKey="doc" language="markdown"
+                    accessibilityLabel="Meeting notes" />
+            </KeyboardShortcutProvider>));
+            await act(async () => { await vi.dynamicImportSettled(); });
+            expect(container.querySelector('.ProseMirror[contenteditable]')?.getAttribute('aria-label')).toBe('Meeting notes');
+            const raw = container.querySelector<HTMLElement>('[data-testid="markdown-edit-mode:raw"]')!;
+            expect(raw).not.toBeNull();
+            await act(async () => raw.click());
+            expect(container.querySelector('textarea')?.getAttribute('aria-label')).toBe('Meeting notes');
+        } finally {
+            await act(async () => root.unmount());
+            container.remove();
+            storage.setState({ settings: originalSettings });
+        }
+    });
     it.each(['framed', 'canvas'] as const)('opens the slash menu in the %s rich editor after reseeding', async (presentation) => {
         engine.ready = true;
         const container = document.createElement('div');

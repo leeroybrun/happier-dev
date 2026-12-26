@@ -80,6 +80,7 @@ function RichMarkdownEditorPanelImpl(props: Readonly<{
     editorRef: Readonly<React.MutableRefObject<TextEditorHandle | null>>;
     onEditorHandleChange?: (handle: TextEditorHandle | null) => void;
     value: string;
+    accessibilityLabel?: string;
     onChange: (next: string, change?: CodeEditorDocumentChange) => void;
     history?: EditorDocumentHistory;
     onUnavailable?: (latestMarkdown: string) => void;
@@ -309,6 +310,7 @@ function RichMarkdownEditorPanelImpl(props: Readonly<{
                     ref={setSurfaceRef}
                     resetKey={props.resetKey}
                     value={body}
+                    accessibilityLabel={props.accessibilityLabel}
                     onChange={handleSurfaceChange}
                     history={bodyHistory}
                     onUnavailable={handleSurfaceUnavailable}

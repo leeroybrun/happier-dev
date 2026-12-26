@@ -81,6 +81,7 @@ export type MarkdownEditorProps = Readonly<{
     resetKey: string;
     /** Markdown to seed the editor with (frontmatter already stripped by the host). */
     value: string;
+    accessibilityLabel?: string;
     /** Emits the full markdown document on debounced edits (suppressed on initial seed — R-A7). */
     onChange: (value: string, change?: import('@/components/ui/code/editor/codeEditorTypes').CodeEditorDocumentChange) => void;
     history?: import('@/components/ui/code/editor/codeEditorTypes').EditorDocumentHistory;

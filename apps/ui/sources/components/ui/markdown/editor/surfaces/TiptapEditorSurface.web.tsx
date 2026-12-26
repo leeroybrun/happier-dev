@@ -400,6 +400,13 @@ export const TiptapEditorSurface = React.forwardRef<MarkdownEditorSurfaceRef, Ma
 
         const richFind = React.useMemo(() => editor ? createTiptapFind(editor) : null, [editor]);
         React.useEffect(() => () => richFind?.destroy(), [richFind]);
+        React.useLayoutEffect(() => {
+            if (!editor || editor.isDestroyed) return;
+            editor.setOptions({ editorProps: { ...editor.options.editorProps, attributes: {
+                class: proseClass,
+                ...(props.accessibilityLabel ? { 'aria-label': props.accessibilityLabel } : {}),
+            } } });
+        }, [editor, proseClass, props.accessibilityLabel]);
         // A hidden Activity (a navigation stack's background screen) disconnects these effects and unsubscribes from
         // the editor; Tiptap then destroys it. On reveal the effects reconnect with that destroyed instance before
         // the re-render that brings the new one, so every effect that touches the editor skips a destroyed instance.
@@ -757,6 +764,7 @@ export const TiptapEditorSurface = React.forwardRef<MarkdownEditorSurfaceRef, Ma
                             value={props.value}
                             onChangeText={props.onChange}
                             editable={!readOnly}
+                            accessibilityLabel={props.accessibilityLabel}
                             multiline
                             disableUiFontScaling
                             style={{

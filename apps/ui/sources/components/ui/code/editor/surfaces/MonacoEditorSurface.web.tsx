@@ -321,6 +321,8 @@ export const MonacoEditorSurface = React.forwardRef<CodeEditorHandle, CodeEditor
     const [fallbackValue, setFallbackValue] = React.useState(props.value);
     const latestLanguageRef = React.useRef(resolveMonacoLanguageId(props.language));
     const latestReadOnlyRef = React.useRef(props.readOnly ?? false);
+    const latestAccessibilityLabelRef = React.useRef(props.accessibilityLabel);
+    latestAccessibilityLabelRef.current = props.accessibilityLabel;
     const latestWrapLinesRef = React.useRef(props.wrapLines ?? true);
     const latestShowLineNumbersRef = React.useRef(props.showLineNumbers ?? true);
     // A document that is the page (canvas) with no numbers has no code gutter: its source starts on the page's
@@ -796,6 +798,7 @@ export const MonacoEditorSurface = React.forwardRef<CodeEditorHandle, CodeEditor
                     model,
                     theme: initialEditorTheme.monacoThemeName,
                     readOnly: initialReadOnly,
+                    ariaLabel: latestAccessibilityLabelRef.current,
                     hover: { enabled: false },
                     inlineSuggest: { enabled: true, suppressSuggestions: false, showToolbar: 'never' },
                     minimap: { enabled: false },
@@ -1005,6 +1008,7 @@ export const MonacoEditorSurface = React.forwardRef<CodeEditorHandle, CodeEditor
                 fontSize: fontMetrics.fontSize,
                 lineHeight: fontMetrics.lineHeight,
                 readOnly,
+                ariaLabel: props.accessibilityLabel,
                 wordWrap: wrapLines ? 'on' : 'off',
                 lineNumbers: showLineNumbers ? 'on' : 'off',
                 padding: { top: contentPaddingVertical, bottom: contentPaddingVertical },
@@ -1014,7 +1018,7 @@ export const MonacoEditorSurface = React.forwardRef<CodeEditorHandle, CodeEditor
             // ignore
         }
     }, [alignGutter, contentPaddingVertical, fontMetrics.fontSize, fontMetrics.lineHeight, readOnly, showLineNumbers, wrapLines,
-        props.lineNumberDigits, props.reviewLaneWidth, props.contentPaddingHorizontal]);
+        props.lineNumberDigits, props.reviewLaneWidth, props.contentPaddingHorizontal, props.accessibilityLabel]);
 
     React.useEffect(() => {
         const model = modelRef.current;
@@ -1073,6 +1077,7 @@ export const MonacoEditorSurface = React.forwardRef<CodeEditorHandle, CodeEditor
                     value={fallbackValue}
                     onChangeText={onFallbackChange}
                     editable={!readOnly}
+                    accessibilityLabel={props.accessibilityLabel}
                     theme={editorTheme}
                     fontMetrics={fontMetrics}
                     insetLeft={props.contentPaddingHorizontal ?? 0}
