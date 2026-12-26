@@ -58,7 +58,8 @@ export function createWorkspaceEffectConnectedAccounts(input: Readonly<{
       // SCM receives HTTP authentication only. Files/native homes and callbacks
       // remain owned by their existing host materialization paths.
       if (materialization.kind !== 'httpHeaders'
-        || request.existingFiles !== undefined || request.recordOperationCredentialUse !== undefined
+        || request.existingFiles !== undefined || request.sourceFiles !== undefined
+        || request.recordOperationCredentialUse !== undefined
         || request.credentialRevisionBasis !== undefined) throw refusal();
       // This daemon's own login is never lent to that user. No sign-in is an answer: a public repository needs none.
       if (request.nativeService !== undefined) return { kind: 'httpHeaders', headers: {} };

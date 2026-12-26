@@ -14,8 +14,8 @@ describe('Kimi selected launch representation', () => {
         return { status: 200, headers: {}, finalUrl: input.url, body: new TextEncoder().encode(JSON.stringify({ data: [{ id: 'b', limit: { context: 128000 } }] })) };
       } } },
     } as Parameters<ConnectedAccountRuntime['materialize']>[1];
-    const existing = new TextEncoder().encode('default_model="a"\n[providers.a]\napi_key="fake-a"\n[models.a]\nprovider="a"\nmodel="a"\n[tools]\ncustom=true\n[services.moonshot_search]\napi_key="fake-service-a"\n');
-    const material = await runtime.materialize({ kind: 'files', fileIds: ['config.toml'] }, context, { existingFiles: { 'config.toml': existing } });
+    const source = new TextEncoder().encode('default_model="a"\n[providers.a]\napi_key="fake-a"\n[models.a]\nprovider="a"\nmodel="a"\n[tools]\ncustom=true\n[services.moonshot_search]\napi_key="fake-service-a"\n');
+    const material = await runtime.materialize({ kind: 'files', fileIds: ['config.toml'] }, context, { sourceFiles: { 'config.toml': source } });
     if (material.kind !== 'files') throw new Error('Expected native files');
     const text = new TextDecoder().decode(material.files['config.toml']);
     const config = parse(text);
@@ -30,6 +30,6 @@ describe('Kimi selected launch representation', () => {
     expect(text).not.toContain('oauth');
     expect(await runtime.materialize({ kind: 'environment', keys: ['HAPPIER_KIMI_ACCESS_TOKEN'] }, context)).toEqual({ kind: 'environment', env: { HAPPIER_KIMI_ACCESS_TOKEN: 'fake-access-b' } });
     expect(requests).toEqual(['https://api.kimi.ai/coding/v1/models']);
-    expect(new TextDecoder().decode(existing)).toContain('fake-a');
+    expect(new TextDecoder().decode(source)).toContain('fake-a');
   });
 });

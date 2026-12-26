@@ -203,6 +203,10 @@ export function snapshotConnectedAccountEstablishedResult<
                 kind: 'files',
                 files: Object.freeze(Object.fromEntries(Object.entries(result.files)
                     .map(([id, bytes]) => [id, new Uint8Array(bytes)]))),
+                ...(result.isolatedLaunchFiles ? {
+                    isolatedLaunchFiles: Object.freeze(Object.fromEntries(Object.entries(result.isolatedLaunchFiles)
+                        .map(([id, bytes]) => [id, new Uint8Array(bytes)]))),
+                } : {}),
                 ...(modelContextWindows ? { modelContextWindows: Object.freeze(modelContextWindows) } : {}),
             }) as ConnectedAccountRuntimeEstablishedResult<TOperation, TQuota>;
         }

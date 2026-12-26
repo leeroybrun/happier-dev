@@ -107,13 +107,14 @@ const manualMode = { kind: 'manual', async complete(input, context, options) {
 } } satisfies ConnectedAccountPortableRuntime['authentication']['modes'][string];
 
 export async function materializeKimiCredentials(request: ConnectedAccountMaterializationRequest, context: MaterializationContext, apiBase: string,
-  options?: { signal?: AbortSignal; existingFiles?: Readonly<Record<string, Uint8Array>> }, selectedAccount = true): Promise<ConnectedAccountMaterialization> {
+  options?: Parameters<NonNullable<ConnectedAccountPortableRuntime['materialize']>>[2], selectedAccount = true): Promise<ConnectedAccountMaterialization> {
   const [token, kind, apiKind, deviceId, expiry, selectedConfig] = await Promise.all([
     context.credentials.get('accessToken', options),
     context.credentials.get('credentialKind', options),
     context.credentials.get('apiKind', options),
     request.kind === 'environment' ? Promise.resolve(null) : context.credentials.get('deviceId', options),
-    request.kind === 'httpHeaders' || (request.kind === 'environment' && request.keys.includes(KIMI_ACCESS_TOKEN_EXPIRY_ENV))
+    request.kind === 'httpHeaders' || (request.kind === 'files' && selectedAccount)
+      || (request.kind === 'environment' && request.keys.includes(KIMI_ACCESS_TOKEN_EXPIRY_ENV))
       ? context.credentials.get('expiresAtMs', options)
       : Promise.resolve(null),
     request.kind === 'files' && request.fileIds.includes('config.toml')
@@ -155,7 +156,8 @@ export async function materializeKimiCredentials(request: ConnectedAccountMateri
     const { materializeKimiConfig } = await import('./nativeConfig.js');
     return materializeKimiConfig({
       modelResponse: JSON.parse(new TextDecoder().decode(response.body)), apiBase, accessToken: token,
-      selectedConfig, existingConfig: options?.existingFiles?.['config.toml'],
+      selectedConfig, sourceConfig: options?.sourceFiles?.['config.toml'],
+      existingConfig: options?.existingFiles?.['config.toml'], renewable: renewable !== null,
     });
   }
   // The gateway declares the CN origin for both regions; selected facts retain the actual regional base.

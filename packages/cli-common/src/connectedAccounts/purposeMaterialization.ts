@@ -22,6 +22,7 @@ export type ConnectedAccountPurposeMaterializationInput = Readonly<{
   /** Host-private: the secret values this materialization could write, for Session transcript redaction. */
   observeMaterializationSecretValues?: (values: readonly string[]) => void;
   existingFiles?: Readonly<Record<string, Uint8Array>>;
+  sourceFiles?: Readonly<Record<string, Uint8Array>>;
   signal: AbortSignal;
 }>;
 
@@ -35,6 +36,7 @@ export type ConnectedAccountPurposeMaterializationOwner<TMaterial> = Readonly<{
     expectedCredentialRevision?: ConnectedServiceCredentialRevisionV1;
     operation: Readonly<{ kind: 'materialize'; request: ConnectedAccountMaterializationRequest;
       existingFiles?: Readonly<Record<string, Uint8Array>>;
+      sourceFiles?: Readonly<Record<string, Uint8Array>>;
       openGitHubChannelRepositoryCredential?: OpenGitHubChannelRepositoryCredential }>;
     signal: AbortSignal;
   }>): Promise<Readonly<{ result: TMaterial; basis: Readonly<{
@@ -55,7 +57,8 @@ export function createConnectedAccountPurposeMaterializer<TMaterial>(owner: Conn
       ...(input.expectedConfigurationRevision !== undefined ? { expectedConfigurationRevision: input.expectedConfigurationRevision } : {}),
       operation: Object.freeze({ kind: 'materialize', request: input.request,
         ...(input.openGitHubChannelRepositoryCredential ? { openGitHubChannelRepositoryCredential: input.openGitHubChannelRepositoryCredential } : {}),
-        ...(input.existingFiles ? { existingFiles: input.existingFiles } : {}) }),
+        ...(input.existingFiles ? { existingFiles: input.existingFiles } : {}),
+        ...(input.sourceFiles ? { sourceFiles: input.sourceFiles } : {}) }),
       ...(input.credentialRevisionBasis?.expectedCredentialRevision
         ? { expectedCredentialRevision: input.credentialRevisionBasis.expectedCredentialRevision } : {}),
       signal: input.signal,

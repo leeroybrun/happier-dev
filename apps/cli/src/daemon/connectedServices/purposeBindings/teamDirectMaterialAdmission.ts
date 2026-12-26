@@ -106,7 +106,8 @@ export async function materializeOpenedTeamDirectMaterial(params: Readonly<{
     sourceVersion: opened.payload.sourceVersion,
     material: opened.payload.material,
     operation: Object.freeze({ kind: 'materialize', request: input.request,
-      ...(input.existingFiles ? { existingFiles: input.existingFiles } : {}) }),
+      ...(input.existingFiles ? { existingFiles: input.existingFiles } : {}),
+      ...(input.sourceFiles ? { sourceFiles: input.sourceFiles } : {}) }),
     ...(input.observeMaterializationSecretValues
       ? { observeMaterializationSecretValues: input.observeMaterializationSecretValues } : {}),
     isCurrent: params.isCurrent,

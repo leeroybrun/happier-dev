@@ -48,17 +48,17 @@ async function createFixture() {
     const fixture = createForegroundPurposeOwnerFixture({
       consumer: scope.purpose.consumer, purpose: scope.purpose.purpose, service: scope.serviceRefs[0]!, accountId,
       // Account storage/materialization is the boundary; home preparation and file publication stay real.
-      materializeAccount: async ({ request, existingFiles }) => {
+      materializeAccount: async ({ request, sourceFiles }) => {
         if (request.kind === 'environment') return { kind: 'environment', env: { HAPPIER_KIMI_ACCESS_TOKEN: 'fake-selected' } };
         if (fail) throw new Error('Credential callback failed');
         if (mutateExisting) {
-          const contents = existingFiles?.['config.toml'];
+          const contents = sourceFiles?.['config.toml'];
           if (!contents?.byteLength) throw new Error('Prepared native configuration missing');
           contents[0] = 35;
           return { kind: 'files', files: { 'config.toml': contents } };
         }
         return { kind: 'files', files: { 'config.toml': Buffer.from(
-          Buffer.from(existingFiles?.['config.toml'] ?? []).toString('utf8') + '\n# selected-account\n',
+          Buffer.from(sourceFiles?.['config.toml'] ?? []).toString('utf8') + '\n# selected-account\n',
         ) } };
       },
     });
@@ -93,7 +93,7 @@ async function createFixture() {
   };
 }
 
-it('passes copied native configuration to the selected credential callback before publishing its bytes', async () => {
+it('passes native configuration to the selected credential callback before publishing its bytes', async () => {
   const fixture = await createFixture();
   try {
     const result = await fixture.launch('selected');
@@ -114,7 +114,7 @@ it('publishes credential callbacks that merge prepared bytes in place', async ()
   } finally { await fixture.dispose(); }
 });
 
-it.each([false, true])('cleans copied credentials after callback failure while preserving an existing home (%s)', async existing => {
+it.each([false, true])('recovers credential files after callback failure while preserving an existing home (%s)', async existing => {
   const fixture = await createFixture();
   try {
     if (existing) {

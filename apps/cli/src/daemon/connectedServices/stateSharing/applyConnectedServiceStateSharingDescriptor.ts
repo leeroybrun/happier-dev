@@ -60,6 +60,8 @@ export type ApplyConnectedServiceStateSharingDescriptorInput = Readonly<{
   /** Stable promoted home whose own preferences survive staged replacement. */
   previousMaterializedRoot?: string | null;
   configEntryNames?: readonly string[];
+  /** Read matching config entries as inputs for the producer that will publish those files. */
+  configInputFileIds?: readonly string[];
   stateEntryNames?: readonly string[];
   resolveStateSourceRoot?: (entryName: string) => string;
   allowHardLinkFallbackForStateEntry?: (entryName: string) => boolean;
@@ -76,6 +78,7 @@ export type ApplyConnectedServiceStateSharingDescriptorInput = Readonly<{
 
 export type ApplyConnectedServiceStateSharingDescriptorResult = Readonly<{
   envOverrides: Record<string, string>;
+  sourceConfigFiles: Readonly<Record<string, Uint8Array>>;
   diagnostics: readonly ConnectedServicesMaterializationDiagnostic[];
   manifest: ConnectedServiceStateSharingManifestV1;
   importedSessionFileMappings: readonly ConnectedServiceStateSharingSessionFileMappingV1[];
@@ -640,6 +643,7 @@ export async function applyConnectedServiceStateSharingDescriptor(
     ...input.descriptor.state.entries.map((entry) => entry.path),
     ...stateEntryNames,
   ]);
+  const sourceConfigFiles: Record<string, Uint8Array> = Object.create(null);
   const configEntries: string[] = selfSource ? [...(previousManifest?.configEntries ?? [])] : [];
   let stateEntries: string[] = [];
   let effectiveStateMode = input.effectiveStateMode;
@@ -655,7 +659,7 @@ export async function applyConnectedServiceStateSharingDescriptor(
     configRemovalCandidates.filter((entry) => !activeConfigEntries.some((active) => active === entry || active.startsWith(`${entry}/`))));
 
   if (!selfSource && input.configMode !== 'isolated') {
-    type ConfigEntryResult = Readonly<{ applied: boolean; envVar?: string; envValue?: string }>;
+    type ConfigEntryResult = Readonly<{ applied: boolean; envVar?: string; envValue?: string; sourceFile?: Uint8Array }>;
     const configResultByEntry = new Map<string, ConfigEntryResult>();
     const processConfigEntry = async (entryName: string): Promise<ConfigEntryResult> => {
       const descriptorEntry = resolveDescriptorEntryForPath(input.descriptor, 'config', entryName);
@@ -674,6 +678,18 @@ export async function applyConnectedServiceStateSharingDescriptor(
           : { applied: false };
       }
       const sourceStat = await tryStatConnectedServiceHomeEntry(sourcePath);
+      if (input.configInputFileIds?.includes(entryName)) {
+        const transform = !sourceStat ? descriptorCopyTransformByEntry[entryName]
+          : entryMode === 'copied' ? input.copyTransformByEntry?.[entryName] ?? descriptorCopyTransformByEntry[entryName]
+          : undefined;
+        if (sourceStat?.isFile()) {
+          const content = await readFile(sourcePath);
+          return { applied: false, sourceFile: transform ? Buffer.from(transform(content.toString('utf8'))) : content };
+        }
+        return !sourceStat && transform
+          ? { applied: false, sourceFile: Buffer.from(transform('')) }
+          : { applied: false };
+      }
       if (!sourceStat) {
         const transform = descriptorCopyTransformByEntry[entryName];
         if (!transform) {
@@ -730,6 +746,7 @@ export async function applyConnectedServiceStateSharingDescriptor(
       const res = configResultByEntry.get(entryName);
       if (!res) continue;
       if (res.envVar && res.envValue !== undefined) envOverrides[res.envVar] = res.envValue;
+      if (res.sourceFile) sourceConfigFiles[entryName] = res.sourceFile;
       if (res.applied) configEntries.push(entryName);
     }
   }
@@ -988,6 +1005,7 @@ export async function applyConnectedServiceStateSharingDescriptor(
 
   return {
     envOverrides,
+    sourceConfigFiles,
     diagnostics,
     manifest,
     importedSessionFileMappings,

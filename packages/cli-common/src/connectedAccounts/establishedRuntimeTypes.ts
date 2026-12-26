@@ -29,6 +29,8 @@ export type ConnectedAccountMaterialization = Readonly<{
     | Readonly<{
         kind: 'files';
         files: Readonly<Record<string, Uint8Array>>;
+        /** Alternate bytes for the same declared files when the Agent receives an isolated native home. */
+        isolatedLaunchFiles?: Readonly<Record<string, Uint8Array>>;
         /** Model limits established for this exact native configuration, keyed by its native model IDs. */
         modelContextWindows?: Readonly<Record<string, number>>;
     }>
@@ -63,6 +65,8 @@ type ConnectedAccountRuntimeMaterializationOptions = Readonly<{
     signal?: AbortSignal;
     /** Host snapshot of declared files in the selected native home. Missing files have no entry. */
     existingFiles?: Readonly<Record<string, Uint8Array>>;
+    /** Fresh source files prepared for the selected producer. */
+    sourceFiles?: Readonly<Record<string, Uint8Array>>;
     /** Admitted credential revision for native files, when the source has one. */
     credentialRevision?: ConnectedServiceCredentialRevisionV1;
 }>;
@@ -105,6 +109,7 @@ export type ConnectedAccountRuntimeEstablishedOperation =
     | Readonly<{
         kind: 'materialize'; request: ConnectedAccountMaterializationRequest;
         existingFiles?: Readonly<Record<string, Uint8Array>>;
+        sourceFiles?: Readonly<Record<string, Uint8Array>>;
         openGitHubChannelRepositoryCredential?: OpenGitHubChannelRepositoryCredential;
     }>;
 export type ConnectedAccountRuntimeEstablishedTarget = Readonly<{

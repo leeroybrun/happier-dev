@@ -318,6 +318,7 @@ async function invokeCurrentConnectedAccountCallback(
                             {
                                 ...options,
                                 ...(operation.existingFiles ? { existingFiles: operation.existingFiles } : {}),
+                                ...(operation.sourceFiles ? { sourceFiles: operation.sourceFiles } : {}),
                                 ...(credentialRevision?.success ? { credentialRevision: credentialRevision.data } : {}),
                             },
                         );

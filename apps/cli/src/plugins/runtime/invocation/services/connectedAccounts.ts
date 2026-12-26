@@ -118,6 +118,7 @@ export type StablePluginConnectedAccountsOwner = Readonly<{
             request: ConnectedAccountMaterializationRequest;
             /** Host-only native-home snapshot; never supplied by SDK service callers. */
             existingFiles?: Readonly<Record<string, Uint8Array>>;
+            sourceFiles?: Readonly<Record<string, Uint8Array>>;
             signal: AbortSignal;
         }>,
     ): Promise<PluginConnectedAccountMaterialization>;

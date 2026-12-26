@@ -509,7 +509,10 @@ async function materializeQualifiedConnectedAccountLaunchForSpawn(params: Readon
           declaredSecretEntries: stateSharingDescriptor.authIsolation.secretEntries.filter(entry => !Object.hasOwn(selected, entry)),
         }));
       };
-      const prepareNativeHome = async (existingManifest: Awaited<ReturnType<typeof readConnectedServiceStateSharingManifest>>) => {
+      const prepareNativeHome = async (
+        existingManifest: Awaited<ReturnType<typeof readConnectedServiceStateSharingManifest>>,
+        configInputFileIds?: readonly string[],
+      ) => {
         signalController.signal.throwIfAborted();
         const allowNativeState = params.allowNativeAccountState !== false;
         const sourceEnvironment = Object.freeze(Object.fromEntries(
@@ -683,6 +686,7 @@ async function materializeQualifiedConnectedAccountLaunchForSpawn(params: Readon
             },
             previousMaterializedRoot: durableNativeHome ? nativeRoot : params.previousMaterializedRoot ?? null,
             existingManifest,
+            configInputFileIds,
             configMode: allowNativeState ? policy.configMode : 'isolated',
             requestedStateMode: params.probePurpose === 'probe' || !allowNativeState ? 'isolated' : policy.stateMode,
             effectiveStateMode,
@@ -753,6 +757,7 @@ async function materializeQualifiedConnectedAccountLaunchForSpawn(params: Readon
           await observeConnectedServiceMaterializationPhase(params, 'native_home_manifest',
             () => writeConnectedServiceStateSharingManifest(nativeRoot, stateSharing.manifest, undefined, existingManifest));
           lastPreparedStateSharingManifest = stateSharing.manifest;
+          return stateSharing.sourceConfigFiles;
         });
       };
       let lastPreparedStateSharingManifest: Awaited<ReturnType<typeof readConnectedServiceStateSharingManifest>> | undefined;
@@ -813,16 +818,18 @@ async function materializeQualifiedConnectedAccountLaunchForSpawn(params: Readon
         const previousDiagnosticsLength = diagnostics.length;
         const previousObservationBinding = materializedStateObservationBinding;
         try {
-          // Credential producers merge against this invocation's copied configuration.
           lastPreparedStateSharingManifest = undefined;
-          const applyNativeHome = await prepareNativeHome(previousManifest);
-          await writeArtifacts(applyNativeHome);
+          const fileIds = stateSharingDescriptor.authIsolation.secretEntries;
+          const applyNativeHome = await prepareNativeHome(previousManifest,
+            nativePurposes.length > 0 ? fileIds : undefined);
+          const sourceConfigFiles = await writeArtifacts(applyNativeHome);
           const preparedCredentialFiles: Readonly<Record<string, Uint8Array>> = nativePurposes.length > 0
             ? await readConnectedServiceNativeHomeCredentialFiles({
                 targetRoot: nativeRoot, declaredSecretEntries: stateSharingDescriptor.authIsolation.secretEntries,
               })
             : Object.freeze({});
           const nativeHomeFiles: Record<string, Uint8Array> = Object.create(null);
+          const isolatedLaunchFiles: Record<string, Uint8Array> = Object.create(null);
           let nativeModelContextWindows: Record<string, number> | undefined;
           const teamCredentialDeliveries: TeamCredentialNativeHomeDelivery[] = [];
           const preparedScopes = nativePurposes.map(scope => {
@@ -842,10 +849,11 @@ async function materializeQualifiedConnectedAccountLaunchForSpawn(params: Readon
           });
           const fileRequest = Object.freeze({
             kind: 'files' as const,
-            fileIds: Object.freeze([
-              ...stateSharingDescriptor.authIsolation.secretEntries,
-            ]),
+            fileIds: Object.freeze([...fileIds]),
           });
+          const snapshotFiles = (files: Readonly<Record<string, Uint8Array>>) => Object.freeze(Object.fromEntries(
+            Object.entries(files).map(([fileId, contents]) => [fileId, Buffer.from(contents)]),
+          ));
           const materializations = await settleAllOrThrowFirst(preparedScopes.map(({ scope, expectedAccount }) =>
             observeConnectedServiceMaterializationPhase({
               agentId: params.agentId, materializationKey: params.materializationKey,
@@ -860,9 +868,8 @@ async function materializeQualifiedConnectedAccountLaunchForSpawn(params: Readon
                 ? { sessionId: params.purposeBindingSessionId }
                 : {}),
               expectedAccount,
-              existingFiles: Object.freeze(Object.fromEntries(
-                Object.entries(preparedCredentialFiles).map(([fileId, contents]) => [fileId, Buffer.from(contents)]),
-              )),
+              existingFiles: snapshotFiles(preparedCredentialFiles),
+              sourceFiles: snapshotFiles(sourceConfigFiles),
               request: fileRequest,
               signal: signalController.signal,
             })),
@@ -891,6 +898,7 @@ async function materializeQualifiedConnectedAccountLaunchForSpawn(params: Readon
                 );
               }
               nativeHomeFiles[fileId] = contents;
+              isolatedLaunchFiles[fileId] = materialization.isolatedLaunchFiles?.[fileId] ?? contents;
             }
             const origin = snapshot?.directMaterialOrigins?.find(origin =>
               qualifiedPurposeKey(origin.purpose) === qualifiedPurposeKey(scope.purpose));
@@ -945,7 +953,7 @@ async function materializeQualifiedConnectedAccountLaunchForSpawn(params: Readon
             // environment projection adds its separately owned home and state root.
             Object.assign(agentEnvironment, rewriteEnvRoot(env, nativeRoot, agentNativeHome.directory),
               launchEnvironment.agentLaunchMaterials?.environment, agentNativeHome.environment);
-            agentSelectedMaterials.push(...Object.entries(nativeHomeFiles).map(([fileId, contents]) => Object.freeze({
+            agentSelectedMaterials.push(...Object.entries(isolatedLaunchFiles).map(([fileId, contents]) => Object.freeze({
               relativePath: `${AGENT_LAUNCH_NATIVE_HOME_RELATIVE_PATH}/${fileId}`, contentBase64: Buffer.from(contents).toString('base64'),
             })));
           }

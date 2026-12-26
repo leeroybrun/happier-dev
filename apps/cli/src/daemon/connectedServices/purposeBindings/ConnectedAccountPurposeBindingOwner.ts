@@ -151,6 +151,7 @@ export type ConnectedAccountPurposeBindingOwnerDependencies = Readonly<{
     openGitHubChannelRepositoryCredential?: OpenGitHubChannelRepositoryCredential;
     request: ConnectedAccountMaterializationRequest;
     existingFiles?: Readonly<Record<string, Uint8Array>>;
+    sourceFiles?: Readonly<Record<string, Uint8Array>>;
     signal: AbortSignal;
   }>): Promise<PluginConnectedAccountMaterialization>;
   /** Machine-owned native credential boundary; material is never written to the binding store. */
@@ -167,6 +168,7 @@ export type ConnectedAccountPurposeBindingOwnerDependencies = Readonly<{
     observeMaterializationSecretValues?: (values: readonly string[]) => void;
     request: ConnectedAccountMaterializationRequest;
     existingFiles?: Readonly<Record<string, Uint8Array>>;
+    sourceFiles?: Readonly<Record<string, Uint8Array>>;
     signal: AbortSignal;
     captureAdmittedResource?(resource: Readonly<{ teamId: string; displayName: string | null; resourceRevision: number }>): void;
   }>): Promise<PluginConnectedAccountMaterialization>;
@@ -1642,6 +1644,7 @@ export function createConnectedAccountPurposeBindingOwner(
               ? { observeMaterializationSecretValues: input.observeMaterializationSecretValues } : {}),
             request: input.request,
             ...(input.existingFiles ? { existingFiles: input.existingFiles } : {}),
+            ...(input.sourceFiles ? { sourceFiles: input.sourceFiles } : {}),
             signal: input.signal,
             captureAdmittedResource(resource) { admittedTeamResource = resource; },
           });
@@ -1655,6 +1658,7 @@ export function createConnectedAccountPurposeBindingOwner(
           ...(credentialRevisionBasis ? { credentialRevisionBasis } : {}),
           request: input.request,
           ...(input.existingFiles ? { existingFiles: input.existingFiles } : {}),
+          ...(input.sourceFiles ? { sourceFiles: input.sourceFiles } : {}),
           signal: input.signal,
         }));
     input.signal.throwIfAborted();

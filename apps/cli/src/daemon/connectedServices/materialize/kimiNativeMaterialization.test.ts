@@ -1,5 +1,6 @@
 import type { AgentConversationOpener } from '@happier-dev/plugin-sdk/agents/runtime';
 import { openFiniteConversationFixture } from '../../../../../../packages/plugin-sdk/src/testing/finiteConversationFixture.js';
+import * as fs from 'node:fs/promises';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -85,7 +86,7 @@ afterAll(async () => {
 });
 
 async function completeThroughNativeFactory(result: Materialized, directory: string, route: 'session' | 'finite',
-  renewal: boolean | 'separate_identity' = false) {
+  renewal: boolean | 'separate_identity' = false, rematerialize?: () => Promise<Materialized>) {
   const isolated = renewal === 'separate_identity' ? result.agentLaunchMaterials : undefined;
   if (renewal === 'separate_identity' && !isolated) throw new Error('Missing isolated native launch material');
   const capture = join(directory, `${route}-launch.json`);
@@ -245,6 +246,65 @@ async function completeThroughNativeFactory(result: Materialized, directory: str
               expect(JSON.parse(await readFile(credentialFile, 'utf8'))).toEqual({ access_token: 'fake-renewed-access-B', expires_at: 1_800_000_900 });
               if (process.platform !== 'win32') expect((await lstat(credentialFile)).mode & 0o777).toBe(0o600);
 
+              await sibling.dispose();
+              const configPath = join(launchEnvironment.values.KIMI_CODE_HOME!, 'config.toml');
+              const publishedConfigs: string[] = [];
+              const publishedCredentials: unknown[] = [];
+              async function observePublication(destination: string | Buffer | URL) {
+                if (destination === configPath) publishedConfigs.push(await readFile(configPath, 'utf8'));
+                if (destination === credentialFile) publishedCredentials.push(JSON.parse(await readFile(credentialFile, 'utf8')));
+              }
+              const copy = fs.copyFile;
+              const move = fs.rename;
+              const copySpy = vi.spyOn(fs, 'copyFile').mockImplementation(async (source, destination, mode) => {
+                await copy(source, destination, mode);
+                await observePublication(destination);
+              });
+              const renameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (source, destination) => {
+                await move(source, destination);
+                await observePublication(destination);
+              });
+              try {
+                const second = await rematerialize!();
+                expect(second.env.KIMI_CODE_HOME).toBe(result.env.KIMI_CODE_HOME);
+                const secondStart = await factory.sessions.open({ kind: 'create', sessionId: siblingId, cwd: directory,
+                  launchEnvironment: { ...launchEnvironment, values: { ...launchEnvironment.values, ...second.env } },
+                  connectedAccounts: second.sessionConnectedAccounts }, siblingContext.context);
+                try {
+                  const secondCapture = await sendTurn(secondStart, 'Start with stale admitted token');
+                  expect(secondCapture.prompts.at(-1).tokens).toEqual(Array(3).fill('fake-renewed-access-B'));
+                  expect(parse(secondCapture.config)).toMatchObject({ mcp: { client: { fixture: { command: 'new-tool' } } } });
+                  const secondCredential = JSON.parse(await readFile(credentialFile, 'utf8'));
+                  expect(publishedConfigs).toHaveLength(1);
+                  for (const contents of publishedConfigs) {
+                    const config = parse(contents);
+                    expect(config).toMatchObject({
+                      providers: { 'happier:kimi-code': { oauth: { storage: 'file', key: 'oauth/kimi-code' } } },
+                      mcp: { client: { fixture: { command: 'new-tool' } } },
+                      models: { 'kimi-code/model-B': { max_context_size: 49152 } },
+                      services: {
+                        moonshot_search: { oauth: { storage: 'file', key: 'oauth/kimi-code' } },
+                        moonshot_fetch: { oauth: { storage: 'file', key: 'oauth/kimi-code' } },
+                      },
+                    });
+                    expect(config.providers).not.toHaveProperty(['happier:kimi-code', 'api_key_env']);
+                  }
+                  const projected = second.agentLaunchMaterials?.selectedMaterials.find(file => file.relativePath.endsWith('/config.toml'));
+                  if (!projected) throw new Error('Missing isolated Kimi config');
+                  const isolatedConfig = parse(Buffer.from(projected.contentBase64, 'base64').toString('utf8'));
+                  expect(isolatedConfig).toMatchObject({
+                    providers: { 'happier:kimi-code': { api_key_env: 'HAPPIER_KIMI_ACCESS_TOKEN' } },
+                    services: { moonshot_search: { api_key: 'fake-access-B' }, moonshot_fetch: { api_key: 'fake-access-B' } },
+                  });
+                  expect(isolatedConfig.providers).not.toHaveProperty(['happier:kimi-code', 'oauth']);
+                  expect([...publishedCredentials, secondCredential]).toEqual(
+                    Array(publishedCredentials.length + 1).fill({ access_token: 'fake-renewed-access-B', expires_at: 1_800_000_900 }));
+                } finally { await secondStart.dispose(); }
+              } finally {
+                copySpy.mockRestore();
+                renameSpy.mockRestore();
+              }
+
               const credentials = join(launchEnvironment.values.KIMI_CODE_HOME!, 'credentials');
               await rename(credentials, `${credentials}-saved`);
               await writeFile(credentials, '');
@@ -338,7 +398,13 @@ describe('selected Kimi native Account through the spawn materializer', () => {
       .toEqual(kinds.map(kind => ({ kind, selectable: true })));
   });
 
-  it('isolates selected credentials and models while retaining native tools and resumable state across launches', async () => {
+  it('isolates selected credentials and models while retaining native tools and resumable state across launches', () =>
+    exerciseSelectedKimiNativeHome(false));
+
+  it('next Kimi Session sees a changed Machine MCP command after OAuth establishment', () =>
+    exerciseSelectedKimiNativeHome(true));
+
+  async function exerciseSelectedKimiNativeHome(editSource: boolean) {
     const root = await mkdtemp(join(tmpdir(), 'happier-kimi-selected-native-'));
     const nativeHome = join(root, 'native-A');
     const results: Materialized[] = [];
@@ -372,16 +438,19 @@ describe('selected Kimi native Account through the spawn materializer', () => {
       if (!service) throw new Error('Kimi service missing');
       const runtime = createKimiNativeConnectedAccountRuntime();
       const launch = async (accountId: string, modelStatus = 200, selectedDefaultModel?: string,
-        stateMode: 'shared' | 'isolated' = 'shared', renewal: boolean | 'separate_identity' = false) => {
+        stateMode: 'shared' | 'isolated' = 'shared', renewal: boolean | 'separate_identity' = false, overlapping = false) => {
         const account = { service, accountId };
         const credentials: Record<string, string> = {
           accessToken: `fake-access-${accountId}`, refreshToken: `fake-root-${accountId}`,
           credentialKind: 'oauth', apiBase: 'https://api.kimi.ai/coding/v1', deviceId: `fake-device-${accountId}`,
           ...(renewal ? { expiresAtMs: '1800000000000',
-            nativeConfig: JSON.stringify({ services: {
-              moonshot_search: { base_url: 'https://local.invalid/search', custom_headers: { 'X-Fixture': 'Search' } },
-              moonshot_fetch: { base_url: 'https://local.invalid/fetch', custom_headers: { 'X-Fixture': 'Fetch' } },
-            } }),
+            nativeConfig: JSON.stringify({
+              ...(editSource ? { mcp: { client: { fixture: { command: 'old-tool' } } } } : {}),
+              services: {
+                moonshot_search: { base_url: 'https://local.invalid/search', custom_headers: { 'X-Fixture': 'Search' } },
+                moonshot_fetch: { base_url: 'https://local.invalid/fetch', custom_headers: { 'X-Fixture': 'Fetch' } },
+              },
+            }),
           } : {}),
           ...(selectedDefaultModel ? { nativeConfig: JSON.stringify({ default_model: 'selected',
             models: { selected: { model: selectedDefaultModel } },
@@ -392,7 +461,7 @@ describe('selected Kimi native Account through the spawn materializer', () => {
           consumer: scope.purpose.consumer, purpose: scope.purpose.purpose, service, accountId,
           // Substitute only stored credential reads and vendor HTTP. Both the
           // actual plugin materializer and generic purpose/home owners run.
-          materializeAccount: async ({ request, existingFiles, signal }) => {
+          materializeAccount: async ({ request, existingFiles, sourceFiles, signal }) => {
             const context: AccountContext = {
               account, plugin: { id: service.pluginId, version: '0.0.0' },
               contribution: { id: service.localId, qualifiedId: `${service.pluginId}/${service.localId}` },
@@ -405,15 +474,15 @@ describe('selected Kimi native Account through the spawn materializer', () => {
                 if (input.url !== `${credentials.apiBase}/models`) throw new Error('Launch must not log in or refresh');
                 return { status: modelStatus, headers: {}, finalUrl: input.url,
                   body: new TextEncoder().encode(JSON.stringify({ data: [
-                    { id: `model-${accountId}`, limit: { context: 32768 } },
+                    { id: `model-${accountId}`, limit: { context: overlapping ? 49152 : 32768 } },
                     { id: `model-${accountId}-next`, limit: { context: 65536 } },
                   ] })) };
               } } },
             };
-            return await runtime.materialize(request, context, { signal, existingFiles });
+            return await runtime.materialize(request, context, { signal, existingFiles, sourceFiles });
           },
         });
-        const sessionId = `kimi-${accountId}`;
+        const sessionId = overlapping ? `kimi-${accountId}-overlap` : `kimi-${accountId}`;
         leases.push(fixture.owner.activateSessionPurposeBindings({ sessionId, purposes: declaration.purposes, bindings: [fixture.binding] }));
         const result = await materializeConnectedServicesForSpawn({
           agentId: 'kimi', materializationKey: sessionId, purposeBindingSessionId: sessionId,
@@ -432,6 +501,30 @@ describe('selected Kimi native Account through the spawn materializer', () => {
         results.push(result);
         return result;
       };
+
+      if (editSource) {
+        const sourceConfigPath = join(nativeHome, 'config.toml');
+        const oldConfig = nativeConfig.replace('fixture-tool', 'old-tool');
+        const newConfig = nativeConfig.replace('fixture-tool', 'new-tool');
+        await writeFile(sourceConfigPath, oldConfig);
+        const first = await launch('B', 200, undefined, 'shared', true);
+        const managedConfigPath = join(first.env.KIMI_CODE_HOME!, 'config.toml');
+        expect(parse(await readFile(managedConfigPath, 'utf8')))
+          .toMatchObject({ mcp: { client: { fixture: { command: 'old-tool' } } } });
+        await completeThroughNativeFactory(first, root, 'session', true, async () => {
+          expect(parse(await readFile(managedConfigPath, 'utf8'))).toMatchObject({
+            providers: { 'happier:kimi-code': { oauth: { storage: 'file', key: 'oauth/kimi-code' } } },
+          });
+          await writeFile(sourceConfigPath, newConfig);
+          return await launch('B', 200, undefined, 'shared', 'separate_identity', true);
+        });
+        expect(await readFile(sourceConfigPath, 'utf8')).toBe(newConfig);
+        await writeFile(managedConfigPath, '[malformed');
+        await launch('B', 200, undefined, 'shared', 'separate_identity', true);
+        expect(parse(await readFile(managedConfigPath, 'utf8')))
+          .toMatchObject({ mcp: { client: { fixture: { command: 'new-tool' } } } });
+        return;
+      }
 
       const first = await launch('B');
       const second = await launch('C');
@@ -466,7 +559,6 @@ describe('selected Kimi native Account through the spawn materializer', () => {
       expect(credentialReads).not.toContain('refreshToken');
       await completeThroughNativeFactory(first, root, 'session');
       await completeThroughNativeFactory(second, root, 'finite');
-      await completeThroughNativeFactory(await launch('B', 200, undefined, 'shared', true), root, 'session', true);
 
       const beforeFailures = networkRequests.length + (process.getuid ? 1 : 0);
       if (process.getuid) {
@@ -516,5 +608,5 @@ describe('selected Kimi native Account through the spawn materializer', () => {
       for (const lease of leases) lease.dispose();
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }
 });
