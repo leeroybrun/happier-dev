@@ -26,7 +26,8 @@ import type { RpcHandlerMap } from '../../../../apps/cli/src/api/rpc/types';
 import { readAccountIdFromToken } from '../../../../apps/cli/src/cloud/decodeJwtPayload';
 import { readOrCreateDeviceLocalSecretStorage } from '../../../../apps/cli/src/daemon/deviceLocalSecretStorage';
 import { ExecutionBudgetRegistry } from '../../../../apps/cli/src/daemon/executionBudget/ExecutionBudgetRegistry';
-import { createNativeUsageCaptureStore } from '../../../../apps/cli/src/usage/collector/nativeUsageCaptureState';
+import { createExternalSessionsInvocationFixture } from '../../../../apps/cli/src/testkit/backends/externalSessionFixtures';
+import { createNativeUsageCaptureStoreFixture } from '../../../../apps/cli/src/usage/collector/nativeUsageCaptureStore.testkit';
 import { createNativeUsageCollector, type NativeUsageSourceDescriptor } from '../../../../apps/cli/src/usage/collector/nativeUsageCollector';
 import { createUsageObservationPublisher } from '../../../../apps/cli/src/usage/createUsageObservationPublisher';
 import { CODEX_NATIVE_ACCOUNTING_SOURCE, readCodexNativeAccounting } from '../../../plugins/codex/src/agent/usage/nativeAccounting';
@@ -73,12 +74,14 @@ it('keeps refused records waiting through a failed checkpoint and settles Home c
     await writeFile(nativePath, records.map(record => JSON.stringify(record) + '\n').join(''));
 
     const descriptor = { sourceKey: root, agent: { pluginId: 'happier.agent.codex', localId: 'codex' },
-      source: { kind: 'codexHome', home: 'user', homePath: root }, root, supported: true,
+      source: { kind: 'codexHome', home: 'user', homePath: root } as const, root, supported: true,
       accountingSources: [CODEX_NATIVE_ACCOUNTING_SOURCE] } satisfies NativeUsageSourceDescriptor;
     const storage = await readOrCreateDeviceLocalSecretStorage({ path: join(root, 'device.key') });
-    const store = createNativeUsageCaptureStore({ path: join(root, 'capture.sealed'), authority, storage });
+    const openStore = () => createNativeUsageCaptureStoreFixture({ path: join(root, 'capture.sealed'), authority, storage });
+    const store = openStore();
     const acceptedRows: Array<{ requestSize: number; accepted: number; reason?: number }> = [];
     const completionAttempts: number[] = [];
+    const reportedSequences: number[] = [];
     const singletonRows: string[] = [];
     let mixedBodyLimit: number | undefined;
     let mixedFallbackSequence: number | undefined;
@@ -89,6 +92,7 @@ it('keeps refused records waiting through a failed checkpoint and settles Home c
     let failedWrites = 0;
     let writes = 0;
     let requests = 0;
+    let crashBeforeSavingReadPosition = false;
     let wake: (() => void) | undefined;
     let readPageAfterWrite: (() => Promise<void>) | undefined;
     const publisher = createUsageObservationPublisher({ token, apiServerUrl: baseUrl, emitUsageEvent: () => null,
@@ -133,25 +137,33 @@ it('keeps refused records waiting through a failed checkpoint and settles Home c
         expect(response.status).toBe(200);
         const receipt = UsageNativeEventIngestBatchResponseSchema.parse(response.data);
         if (events.length) acceptedRows.push({ requestSize: events.length, accepted: receipt.acknowledgedCount, reason: receipt.failure?.status });
+        if (sourceCoverage && !receipt.failure) reportedSequences.push(sourceCoverage.sequence);
         await readPageAfterWrite?.();
         return { ok: true, data: receipt };
       },
     });
-    const capture = collector = createNativeUsageCollector({ authority, storage,
+    const startCapture = (stateStore: typeof store) => createNativeUsageCollector({ authority, storage,
       budgetRegistry: new ExecutionBudgetRegistry(),
-      store: { load: store.load, async save(state) {
-        writes++;
-        if (!admitSuffix && acceptedRows.length) {
-          failedWrites++;
-          throw Object.assign(new Error('Fixture disk is full'), { code: 'ENOSPC' });
-        }
-        await store.save(state);
-      } },
+      store: {
+        ...stateStore,
+        async save(state, changes) {
+          writes++;
+          if (!admitSuffix && acceptedRows.length) {
+            failedWrites++;
+            throw Object.assign(new Error('Fixture disk is full'), { code: 'ENOSPC' });
+          }
+          await stateStore.save(state, changes);
+        },
+        async saveReadPositions(atOnce) {
+          // A killed daemon cannot run the final read-position flush.
+          if (!atOnce || !crashBeforeSavingReadPosition) await stateStore.saveReadPositions(atOnce);
+        },
+      },
       discoverSources: async () => [descriptor],
       resolveRoot: async () => { throw new Error('Fixture has no root override'); },
       readAccounting: (source, signal) =>
-        readCodexNativeAccounting({ source: descriptor.source, cursor: source.cursor, signal, deadlineAtMs: Date.now() + 60_000 },
-          descriptor.source, { HOME: root, CODEX_HOME: root }),
+        readCodexNativeAccounting({ source: descriptor.source, ...createExternalSessionsInvocationFixture(signal), cursor: source.cursor, deadlineAtMs: Date.now() + 60_000 },
+          descriptor.source, { NODE_ENV: 'test', HOME: root, CODEX_HOME: root }),
       subscribeSource: async (_source, onChange) => { wake = onChange; return { dispose() {} }; },
       publishNativeBatch: publisher.publishNativeBatch,
       deleteHistory: async () => { throw new Error('Fixture Home owns Account teardown'); },
@@ -159,8 +171,11 @@ it('keeps refused records waiting through a failed checkpoint and settles Home c
 
     const handlers: RpcHandlerMap = new Map();
     const { installationId } = installation;
-    registerMachineUsageSourceRpcHandlers({ ...authority, custodianAccountId: accountId, installationId, service: capture,
+    const registerHandlers = (service: ReturnType<typeof startCapture>) => registerMachineUsageSourceRpcHandlers({
+      ...authority, custodianAccountId: accountId, installationId, service,
       rpcHandlerManager: { registerHandler(id, handler) { handlers.set(id, handler); } } });
+    let capture = collector = startCapture(store);
+    registerHandlers(capture);
     const target = { serverId: authority.serverId, machineId: authority.machineId };
     // This fixture enters at the admitted Machine transport; Action validation and Machine RPC both run.
     const action = createUsageSourceActionPort({ serverId: authority.serverId, assertCurrent() {},
@@ -199,7 +214,7 @@ it('keeps refused records waiting through a failed checkpoint and settles Home c
     await capture.flushPending();
     expect(await readSource()).toMatchObject({ pendingCount: 3, errorCode: 'native_ingest_checkpoint_failed' });
     expect(failedWrites).toBe(1);
-    const retained = (await store.load()).sources[0];
+    const retained = (await store.read()).sources[0];
     expect(retained.coverage).toMatchObject({ complete: true });
     expect(retained.pending).toHaveLength(5);
     expect(await home()).toEqual({ accepted: 2, tokens: 25, partial: true });
@@ -267,14 +282,34 @@ it('keeps refused records waiting through a failed checkpoint and settles Home c
     wake();
     await capture.flushPending();
     expect({ requests, writes }).toEqual({ requests: afterMixedRequests, writes: afterMixedWrites });
+    const lastHomeSequence = reportedSequences.at(-1)!;
+    const reportsBeforeReplay = reportedSequences.length;
     await capture.retryPendingPublication();
-    expect(completionAttempts.at(-1)).toBe((await store.load()).sources[0].coverageSequence);
+    expect(reportedSequences.slice(reportsBeforeReplay)).toEqual([lastHomeSequence]);
     expect(await home()).toEqual({ accepted: 9, tokens: 118, partial: false });
 
-    const beforeStopRequests = requests;
+    crashBeforeSavingReadPosition = true;
+    await capture.dispose();
+    crashBeforeSavingReadPosition = false;
+    mixedBodyLimit = undefined;
+    testMixed413 = false;
+    const reopenedStore = openStore();
+    const [checkpoint] = (await reopenedStore.load()).sources;
+    expect(checkpoint.coverageSequence).toBeLessThan(lastHomeSequence);
+    expect(checkpoint.pendingCount).toBe(0);
+    const reportsBeforeRestart = reportedSequences.length;
+    capture = collector = startCapture(reopenedStore);
+    registerHandlers(capture);
+    await capture.flushPending();
+    expect(reportedSequences[reportsBeforeRestart]).toBeGreaterThan(lastHomeSequence);
+    expect(await home()).toEqual({ accepted: 9, tokens: 118, partial: false });
+    await capture.retryPendingPublication();
+    expect(await home()).toEqual({ accepted: 9, tokens: 118, partial: false });
+
+    const beforeStopRows = [acceptedRows.length, singletonRows.length];
     expect(await action({ actionId: USAGE_SOURCE_STOP_ACTION_ID, input: selection }, ctx))
       .toMatchObject({ source: { consent: 'disabled', pendingCount: 0 } });
-    expect(requests).toBe(beforeStopRequests);
+    expect([acceptedRows.length, singletonRows.length]).toEqual(beforeStopRows);
     expect(await home()).toEqual({ accepted: 9, tokens: 118, partial: false });
   } finally {
     page?.close();
