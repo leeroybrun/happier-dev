@@ -273,7 +273,7 @@ for (const interruption of ['SIGINT', 'timeout']) {
     try {
       const configPath = join(tempRoot, 'vitest.config.mjs');
       await writeFile(configPath, `export default { root: ${JSON.stringify(tempRoot)}, test: { include: ['*.test.js'], pool: 'forks', isolate: true, testTimeout: 60000 } };\n`);
-      await writeFile(join(tempRoot, 'waiting.test.js'), "import { test } from 'vitest'; test('native Gate interruption', async () => { console.log('GATE_READY:' + process.pid); await new Promise(() => {}); });\n");
+      await writeFile(join(tempRoot, 'waiting.test.js'), "import { test } from 'vitest'; test('native Gate interruption', async () => { process.stdout.write('GATE_READY:' + process.pid + '\\n'); await new Promise(() => {}); });\n");
       child = spawn(process.execPath, [runnerPath, '--config', configPath], {
         cwd: packageRoot,
         env: { ...process.env, CI: 'true', HAPPIER_UI_VITEST_PART: '1', HAPPIER_UI_VITEST_PARTS: '1', HAPPIER_UI_VITEST_SHARD_TIMEOUT_MS: '5000' },
@@ -502,8 +502,8 @@ for (const concurrency of [1, 2]) {
       await writeFile(configPath, `export default { root: ${JSON.stringify(tempRoot)}, test: { include: ['*.test.js'], pool: 'forks', maxWorkers: 1, testTimeout: 60000 } };\n`);
       for (let index = 0; index < concurrency + 1; index += 1) {
         const body = index < concurrency
-          ? `console.log('TIMEOUT_READY:${index}:' + process.pid); await new Promise(() => {});`
-          : "console.log('LATER_SHARD_RAN'); expect(1).toBe(1);";
+          ? `process.stdout.write('TIMEOUT_READY:${index}:' + process.pid + '\\n'); await new Promise(() => {});`
+          : "process.stdout.write('LATER_SHARD_RAN\\n'); expect(1).toBe(1);";
         await writeFile(join(tempRoot, `${index}.test.js`), `import { expect, test } from 'vitest';\ntest('native timeout boundary', async () => { ${body} });\n`);
       }
       child = spawn(process.execPath, [runnerPath, '--config', configPath], {

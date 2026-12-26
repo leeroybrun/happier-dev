@@ -25,7 +25,6 @@ const exclude = [
   // Build-input, native package, QA and worker-shard fixtures disagree with current source or host tools.
   'apps/ui/scripts/ensureWorkspacePackagesBuilt.test.mjs',
   'apps/ui/scripts/nativeModulesPackageContract.test.mjs',
-  'apps/ui/scripts/runVitestShards.test.mjs',
   'apps/ui/scripts/tauri_mcp_bridge.test.mjs',
   'apps/ui/scripts/tauri_package_scripts.test.mjs',
 ];
