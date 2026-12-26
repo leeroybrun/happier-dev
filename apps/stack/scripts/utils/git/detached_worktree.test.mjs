@@ -60,7 +60,7 @@ test('pressure only removes worktrees expressly retired by their disposable prod
       return dir;
     });
     await git(['worktree', 'unlock', retired]);
-    const observe = () => ({ availableBytes: 44 * 1024 ** 3 });
+    const observe = () => ({ availableBytes: 0 });
     const options = { procRoot, observe, worktreeRepo: repo };
     await writeFile(join(retired, 'unsaved-evidence.txt'), 'keep');
     await reclaimRegisteredScratch(parent, options);

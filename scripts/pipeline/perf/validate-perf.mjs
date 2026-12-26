@@ -120,7 +120,7 @@ async function withBasis({ ref, directory, label, scratch, signal }, consume) {
       captured: join(scratch, `${label}-source`), signal }));
   }
   const sha = await command('git', ['rev-parse', '--verify', `${ref}^{commit}`], { capture: true, signal });
-  const { withDetachedWorktree } = await import('../../../apps/stack/scripts/utils/review/detached_worktree.mjs');
+  const { withDetachedWorktree } = await import('../../../apps/stack/scripts/utils/git/detached_worktree.mjs');
   return await withDetachedWorktree({ repoDir: repo, headCommit: sha, label,
     worktreesRoot: scratch, env: process.env }, directory => consume({ directory, owned: true, sha, dirty: false }));
 }

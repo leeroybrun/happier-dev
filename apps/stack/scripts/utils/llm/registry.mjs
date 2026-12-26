@@ -7,14 +7,6 @@ const LLM_TOOL_SPECS = [
     supportsPromptStdin: true,
     supportsAutoExec: true,
     launchMode: 'codex-exec',
-    prereq: {
-      name: 'codex',
-      why: 'required to run Codex review',
-      install: [
-        'Install Codex CLI and ensure `codex` is on PATH',
-        'If using a managed install, ensure your PATH includes the Codex binary',
-      ],
-    },
   },
   {
     id: 'claude',
@@ -24,11 +16,6 @@ const LLM_TOOL_SPECS = [
     supportsPromptStdin: false,
     supportsAutoExec: false,
     launchMode: 'prompt-arg',
-    prereq: {
-      name: 'claude',
-      why: 'required to run Claude Code review',
-      install: ['Install Claude Code CLI and ensure `claude` is on PATH', 'Then authenticate (if needed) with your Claude setup'],
-    },
   },
   {
     id: 'opencode',
@@ -38,7 +25,6 @@ const LLM_TOOL_SPECS = [
     supportsPromptStdin: false,
     supportsAutoExec: false,
     launchMode: 'prompt-flag',
-    prereq: null,
   },
   {
     id: 'aider',
@@ -48,7 +34,6 @@ const LLM_TOOL_SPECS = [
     supportsPromptStdin: false,
     supportsAutoExec: false,
     launchMode: 'manual',
-    prereq: null,
   },
 ];
 
@@ -69,8 +54,4 @@ export function resolveLlmToolInteractiveLaunchLine(toolSpec) {
   }
   if (toolSpec.launchMode === 'prompt-flag') return `exec command ${JSON.stringify(toolSpec.cmd)} --prompt "$HS_PROMPT"`;
   return `exec command ${JSON.stringify(toolSpec.cmd)}`;
-}
-
-export function resolveLlmToolPrereqSpec(toolId) {
-  return findKnownLlmToolSpecById(toolId)?.prereq ?? null;
 }

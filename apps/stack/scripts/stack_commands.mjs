@@ -102,7 +102,6 @@ const STACK_REPO_OVERRIDE_SCRIPT_BY_COMMAND = new Map([
   ['typecheck', resolveTopLevelNodeScriptFile('typecheck') || 'typecheck.mjs'],
   ['lint', resolveTopLevelNodeScriptFile('lint') || 'lint.mjs'],
   ['test', resolveTopLevelNodeScriptFile('test') || 'test_cmd.mjs'],
-  ['review', resolveTopLevelNodeScriptFile('review') || 'review.mjs'],
 ]);
 
 function stackAlreadyExistsError(stackName) {

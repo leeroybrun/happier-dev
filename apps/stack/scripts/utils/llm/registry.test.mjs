@@ -5,7 +5,6 @@ import {
   findKnownLlmToolSpecById,
   getKnownLlmToolSpecs,
   resolveLlmToolInteractiveLaunchLine,
-  resolveLlmToolPrereqSpec,
 } from './registry.mjs';
 
 test('llm registry exposes the canonical tool specs', () => {
@@ -13,7 +12,7 @@ test('llm registry exposes the canonical tool specs', () => {
   assert.deepEqual(ids, ['codex', 'claude', 'opencode', 'aider']);
 });
 
-test('llm registry resolves prompt-based launch lines and prereq hints', () => {
+test('llm registry resolves prompt-based launch lines', () => {
   const codex = findKnownLlmToolSpecById('codex');
   assert.ok(codex);
   assert.equal(codex.launchMode, 'codex-exec');
@@ -26,8 +25,4 @@ test('llm registry resolves prompt-based launch lines and prereq hints', () => {
   const opencode = findKnownLlmToolSpecById('opencode');
   assert.ok(opencode);
   assert.equal(resolveLlmToolInteractiveLaunchLine(opencode), 'exec command "opencode" --prompt "$HS_PROMPT"');
-
-  const prereq = resolveLlmToolPrereqSpec('codex');
-  assert.equal(prereq?.name, 'codex');
-  assert.ok(Array.isArray(prereq?.install) && prereq.install.length > 0);
 });

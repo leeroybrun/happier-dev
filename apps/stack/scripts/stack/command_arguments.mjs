@@ -21,7 +21,6 @@ const STACK_NAME_FIRST_SUPPORTED_COMMANDS = new Set([
   'dev',
   'start',
   'build',
-  'review',
   'typecheck',
   'lint',
   'test',

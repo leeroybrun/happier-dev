@@ -451,8 +451,6 @@ Details: `[docs/tauri.md](docs/tauri.md)`.
 - **Tools (maintainer / automation)**:
   - `hstack tools setup-pr --repo=<pr-url|number> [--dev|--start]`
   - `hstack tools review-pr --repo=<pr-url|number> [--dev|--start]`
-  - `hstack tools review` (local diff review)
-  - `hstack tools import` (split repos → monorepo porting helpers)
 - **Menu bar (SwiftBar)**:
   - `hstack menubar install`
 

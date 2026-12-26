@@ -56,7 +56,7 @@ export function gethstackRegistry() {
       kind: 'node',
       scriptRelPath: 'scripts/tools.mjs',
       rootUsage: 'hstack tools <tool> [-- ...]',
-      description: 'Maintainer tools (setup-pr, review-pr, import, review, edison)',
+      description: 'Maintainer tools (setup-pr, review-pr, edison)',
     },
     {
       name: 'overlay',
@@ -166,15 +166,6 @@ export function gethstackRegistry() {
       description: 'Capture named QA journeys and compare performance observations',
     },
     {
-      name: 'review',
-      kind: 'node',
-      scriptRelPath: 'scripts/review.mjs',
-      rootUsage:
-        'hstack tools review [ui|cli|server|all] [--reviewers=coderabbit,codex,augment] [--type=committed|uncommitted|all] [--base-remote=<remote>] [--base-branch=<branch>] [--base-ref=<ref>] [--json]',
-      description: 'Run LLM reviews (maintainer tool)',
-      hidden: true,
-    },
-    {
       name: 'lint',
       kind: 'node',
       scriptRelPath: 'scripts/lint.mjs',
@@ -231,14 +222,6 @@ export function gethstackRegistry() {
       scriptRelPath: 'scripts/monorepo.mjs',
       rootUsage: 'hstack monorepo port --target=/abs/path/to/monorepo [--branch=port/<name>] [--dry-run] [--3way] [--json]',
       description: 'Port split-repo commits into monorepo (experimental)',
-    },
-    {
-      name: 'import',
-      kind: 'node',
-      scriptRelPath: 'scripts/import.mjs',
-      rootUsage: 'hstack import [--json]',
-      description: 'Guided: import legacy split repos (and migrate to monorepo)',
-      hidden: true,
     },
     {
       name: 'mobile',

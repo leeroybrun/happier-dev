@@ -31,7 +31,7 @@ test('invalid input fails before environment mutation and dry run never starts t
 });
 
 test('comparison callers place detached bases outside the synced checkout', async () => {
-  const { computeDetachedWorktreeDir } = await import('../../../apps/stack/scripts/utils/review/detached_worktree.mjs');
+  const { computeDetachedWorktreeDir } = await import('../../../apps/stack/scripts/utils/git/detached_worktree.mjs');
   const dir = computeDetachedWorktreeDir({ repoRootDir: '/repo', worktreesRoot: '/tmp/happier-perf-bases',
     label: 'baseline', headCommit: 'abcdef0123456789', nonce: 'one' });
   assert.equal(dir, '/tmp/happier-perf-bases/baseline-abcdef012345-one');

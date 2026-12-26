@@ -15,8 +15,6 @@ const TOOL_SCRIPTS = {
   reviewpr: 'scripts/review_pr.mjs',
   reviewPR: 'scripts/review_pr.mjs',
 
-  import: 'scripts/import.mjs',
-  review: 'scripts/review.mjs',
   edison: 'scripts/edison.mjs',
   bench: 'scripts/bench.mjs',
   'managed-lima': 'scripts/managed_lima.mjs',
@@ -54,13 +52,11 @@ async function main() {
   if (wantsHelp(argv, { flags }) || !cmd || cmd === 'help') {
     printResult({
       json,
-      data: { commands: ['setup-pr', 'review-pr', 'import', 'review', 'edison', 'bench', 'managed-lima', 'iroh-relay', 'load-sentinel'] },
+      data: { commands: ['setup-pr', 'review-pr', 'edison', 'bench', 'managed-lima', 'iroh-relay', 'load-sentinel'] },
       text: [
         '[tools] usage:',
         '  hstack tools setup-pr --repo=<pr-url|number> [--dev|--start] [--json] [-- ...]',
         '  hstack tools review-pr --repo=<pr-url|number> [--dev|--start] [--json] [-- ...]',
-        '  hstack tools import [--json]',
-        '  hstack tools review [ui|cli|server|all] [--json]',
         '  hstack tools edison [--stack=<name>] -- <edison args...>',
         '  hstack tools bench catalog | run [--concurrency=1] [--workload=ID | -- COMMAND [ARG...]]',
         '  hstack tools managed-lima setup|status|doctor|start|stop|shell|ssh-config --instance=NAME [--profile=balanced] [--json]',
