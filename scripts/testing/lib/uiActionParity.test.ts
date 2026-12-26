@@ -904,18 +904,26 @@ test('rejects direct Project atmosphere writers from UI controls, including impo
   assert.equal(report.exclusions.length, 1);
 });
 
-test('explicit link handlers cannot bypass Action admission, including imported aliases and useCallback handlers', () => {
-  const report = collectUiActionParity([{ filePath: 'apps/ui/sources/components/settings/Links.tsx', content: `
+test('public page links are presentation while runtime URLs retain Action admission', () => {
+  const report = collectUiActionParity([{ filePath: 'apps/ui/sources/components/settings/publicPages.ts', content: `
+    export const publicHelpUrl = 'https://example.test/help';
+  ` }, { filePath: 'apps/ui/sources/components/settings/Links.tsx', content: `
     import { openExternalUrl as rawOpen } from '@/utils/url/openExternalUrl';
-    const open = React.useCallback(async () => { await rawOpen('https://example.test'); }, []);
-    <Button onPress={open} />;
-    <Button onPress={() => rawOpen('https://example.test/help')} />;
+    import { publicHelpUrl as help } from './publicPages';
+    function Links({ grantUrl }) {
+      const open = React.useCallback(async () => { await rawOpen(grantUrl); }, []);
+      return <><Button onPress={open} /><Button onPress={() => rawOpen(help)} /></>;
+    }
     async function authenticationContinuation() { await rawOpen(result.authorizationUrl); }
   ` }, { filePath: 'apps/ui/sources/components/settings/NativeLinks.tsx', content: `
     import { Linking as NativeLinks } from 'react-native';
     <Button onPress={async () => { if (await NativeLinks.canOpenURL('https://example.test')) await NativeLinks.openURL('https://example.test'); }} />;
+    <Button onPress={async () => { if (await NativeLinks.canOpenURL(authorizationUrl)) await NativeLinks.openURL(authorizationUrl); }} />;
   ` }], specs, []);
-  assert.deepEqual(report.findings.map(finding => finding.code), ['direct_external_link', 'direct_external_link', 'direct_external_link']);
+  assert.deepEqual(report.findings.map(({ filePath, code }) => [filePath, code]), [
+    ['apps/ui/sources/components/settings/Links.tsx', 'direct_external_link'],
+    ['apps/ui/sources/components/settings/NativeLinks.tsx', 'direct_external_link'],
+  ]);
 });
 
 test('a declared setting does not bless a direct UI write that bypasses Action admission', () => {
@@ -1586,6 +1594,6 @@ test('external links in action descriptors and returned row handlers retain Acti
     }
   ` }], specs, []);
   assert.deepEqual(report.findings.map(site => site.code), [
-    'direct_external_link', 'direct_external_link', 'direct_external_link',
+    'direct_external_link', 'direct_external_link',
   ]);
 });

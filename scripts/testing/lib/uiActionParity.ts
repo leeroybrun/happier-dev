@@ -1024,6 +1024,15 @@ export function collectUiActionParity(files: readonly UiParitySource[], specs: r
       && ts.isIdentifier(node.expression) && nativeLinkNames.has(node.expression.text) && node.name.text === method;
     const isExternalOpen = (node: ts.Expression) => ts.isIdentifier(node) && externalOpenNames.has(node.text)
       || nativeLinkMethod(node, 'openURL');
+    function isPublicPageLink(target: ts.Expression | undefined): boolean {
+      if (!target) return false;
+      const urls = finiteStrings(target, new Set(), false);
+      return Boolean(urls?.length && urls.every(value => {
+        if (!URL.canParse(value)) return false;
+        const url = new URL(value);
+        return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password;
+      }));
+    }
     const checkedExternalOpens = new Set<number>();
     const externalHandlerName = /^(onPress|onOpenUrl|onOpenLink|onDecorationPress)$/;
     function inspectExternalHandler(expression: ts.Expression, seen = new Set<ts.Node>()): void {
@@ -1055,7 +1064,7 @@ export function collectUiActionParity(files: readonly UiParitySource[], specs: r
         if (ts.isAwaitExpression(node) && ts.isCallExpression(node.expression)
           && !isExternalOpen(node.expression.expression) && !nativeLinkMethod(node.expression.expression, 'canOpenURL')) awaitedOwner = true;
         if (ts.isCallExpression(node) && isExternalOpen(node.expression)
-          && !awaitedOwner && !checkedExternalOpens.has(node.pos)) {
+          && !awaitedOwner && !isPublicPageLink(node.arguments[0]) && !checkedExternalOpens.has(node.pos)) {
           checkedExternalOpens.add(node.pos);
           findings.push({ ...location(node), code: 'direct_external_link', operation: 'openExternalUrl' });
         }
