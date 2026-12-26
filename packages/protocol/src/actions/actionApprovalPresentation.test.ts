@@ -26,6 +26,8 @@ import { SharedSavedSecretRefV1Schema } from '../machines/managed/providerFactsV
 import { computeWorkspaceSyncPolicyDigest } from '../sessions/control/handoff/workspaceSyncSchemas.js';
 import { readBuiltinWidgetDescriptorV1 } from '../widgets/builtinWidgetDescriptorV1.js';
 import { buildApprovalDecisionResult } from './executor/approvalResults.js';
+import { buildApprovalPreviewSummary } from './executor/approvalPreparation.js';
+import { computeActionReviewDigestV1 } from './decisionAuthority.js';
 
 describe('approval field presentation', () => {
   it('describes a transport-projected Workflow definition, whose block records carry no prototype', () => {
@@ -1857,8 +1859,7 @@ describe('workspace file approvals read as the effect, not the mechanism', () =>
   });
 });
 
-it('tells a reviewer that deleting a document folder keeps its documents', async () => {
-  const { buildApprovalPreviewSummary } = await import('./actionExecutor.js');
+it('tells a reviewer that deleting a document folder keeps its documents', () => {
   const spec = getActionSpec('artifact.folders.delete');
   const input = spec.inputSchema.parse({ folderId: 'folder', expectedRevision: 1 });
   expect(buildApprovalPreviewSummary(spec, input)).toMatch(/documents in it are kept/i);
@@ -1867,8 +1868,7 @@ it('tells a reviewer that deleting a document folder keeps its documents', async
 describe('plugin development confirmation summary', () => {
   // PLUGQA 2026-10-15: "Submit plugin development snapshot" asked "Submit plugin development snapshot."
   // — the confirmation repeated its title and never named the folder the daemon would build and run.
-  it('names the exact source each plugin development Action acts on instead of repeating its title', async () => {
-    const { buildApprovalPreviewSummary } = await import('./actionExecutor.js');
+  it('names the exact source each plugin development Action acts on instead of repeating its title', () => {
     const cases = [
       ['plugins.dev.submit', { projectRoot: '/home/ada/plugins/notes' }, '/home/ada/plugins/notes'],
       ['plugins.dev.unregister', { projectRoot: '/home/ada/plugins/notes' }, '/home/ada/plugins/notes'],
@@ -1885,9 +1885,7 @@ describe('plugin development confirmation summary', () => {
   });
 });
 
-it('keeps the Project Setup review digest compatible with the loaded Machine summary', async () => {
-  const { buildApprovalPreviewSummary } = await import('./actionExecutor.js');
-  const { computeActionReviewDigestV1 } = await import('./decisionAuthority.js');
+it('keeps the Project Setup review digest compatible with the loaded Machine summary', () => {
   const actionId = 'projects.prepare';
   const spec = getActionSpec(actionId);
   const actionArgs = spec.inputSchema.parse({ phase: 'setup', workspace: {
