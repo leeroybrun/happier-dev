@@ -375,15 +375,16 @@ export async function readVoiceAgentTurnStream(args: Readonly<{
     const projectedEvents = read.events.map((event) =>
       projectVoiceOutputEventToExternalStream(event, internalStreamId, externalStreamId));
 
-    // Best-effort: reflect activity for machine-wide run listing.
-    await args.writeActivityMarker(args.runId, args.getNowMs(), { force: true });
-
     if (read.done) {
+      await args.writeActivityMarker(args.runId, args.getNowMs(), { force: true });
       // Reading the terminal page consumes the manager's active stream, but
       // the caller still owns this external handle until its existing release
       // operation. Retain the canonical identity and terminal result so release
       // does not attempt to cancel an already-completed provider turn.
       ctrl.pendingTranscriptTurnByExternalStreamId.delete(externalStreamId);
+    } else {
+      // Best-effort run activity should not block speech delivery.
+      void args.writeActivityMarker(args.runId, args.getNowMs()).catch(() => {});
     }
 
     return {

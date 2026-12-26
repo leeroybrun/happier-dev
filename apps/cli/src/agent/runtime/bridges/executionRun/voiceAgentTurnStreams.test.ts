@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { createSocketTransportAdapter } from '@happier-dev/sync-client';
@@ -57,6 +58,8 @@ async function createTurnStreamFixture(options: Readonly<{
   persistenceMode?: 'persistent' | 'ephemeral';
   reply?: (prompt: string, index: number) => string;
   onSend?: (request: AgentSessionSendRequest, publish: (event: ProviderEvent) => void) => void;
+  beforeMarkerRename?: () => Promise<void>;
+  nowMs?: number;
 }> = {}) {
   const sessionId = `voice-turnstream-${randomUUID()}`;
   const machineId = 'voice-fixture-machine';
@@ -103,6 +106,7 @@ async function createTurnStreamFixture(options: Readonly<{
   // Observe committed journal bytes after the real atomic rename; no journal decisions are copied.
   const diskRename = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
     const mutations = String(to) === journalPath ? readJournalMutations(await fs.readFile(from, 'utf8')) : [];
+    if (/daemon-execution-runs[^/\\]*[/\\]run-[^/\\]+\.json$/.test(String(to))) await options.beforeMarkerRename?.();
     await rename(from, to);
     for (const queued of mutations) {
       if (queued.kind === 'voice_agent_transcript_turn') journalTurns.set(queued.payload.turnId, queued.payload);
@@ -241,7 +245,7 @@ async function createTurnStreamFixture(options: Readonly<{
       setStorage: (value: typeof storage) => { storage = value; },
       start: (params: Parameters<typeof startVoiceAgentTurnStream>[0]['params']) => startVoiceAgentTurnStream({ ...base, params }),
       read: (streamId: string, params: Omit<Parameters<typeof readVoiceAgentTurnStream>[0]['params'], 'streamId'> = { cursor: 0 }) =>
-        readVoiceAgentTurnStream({ ...base, params: { streamId, ...params }, writeActivityMarker, getNowMs: () => 123 }),
+        readVoiceAgentTurnStream({ ...base, params: { streamId, ...params }, writeActivityMarker, getNowMs: () => options.nowMs ?? 123 }),
       cancel: (streamId: string) => cancelVoiceAgentTurnStream({ ...base, params: { streamId } }),
       async dispose() {
         storage = 'normal'; releaseWrite();
@@ -460,6 +464,53 @@ describe('voiceAgentTurnStreams', () => {
       await expect(fixture.cancel(cancelled)).resolves.toEqual({ ok: true });
       expect(fixture.journalTurns.size).toBe(1);
     } finally { await fixture.dispose(); }
+  });
+
+  it('delivers speech during a held marker write and waits for the terminal checkpoint', async () => {
+    const firstMarkerHeld = Promise.withResolvers<void>();
+    const terminalMarkerHeld = Promise.withResolvers<void>();
+    const firstMarkerRelease = Promise.withResolvers<void>();
+    const terminalMarkerRelease = Promise.withResolvers<void>();
+    let markerWrites = 0;
+    const fixture = await createTurnStreamFixture({
+      reply: () => 'Ready to begin.',
+      nowMs: 2_000,
+      beforeMarkerRename() {
+        if (++markerWrites === 1) {
+          firstMarkerHeld.resolve();
+          return firstMarkerRelease.promise;
+        }
+        terminalMarkerHeld.resolve();
+        return terminalMarkerRelease.promise;
+      },
+    });
+    try {
+      const streamId = requireStream(await fixture.start({ message: 'start speaking' }));
+      await awaitFinished(fixture, streamId);
+      let firstPage: Awaited<ReturnType<typeof fixture.read>> | undefined;
+      const pendingSpeech = fixture.read(streamId, { cursor: 0, maxEvents: 1 }).then((page) => { firstPage = page; return page; });
+      await firstMarkerHeld.promise;
+      const heldAt = performance.now();
+      await delay(75);
+      const spokenBeforeRelease = firstPage;
+      firstMarkerRelease.resolve();
+      const page = await pendingSpeech;
+      if (!page.ok) throw new Error(page.error);
+      expect(page.done).toBe(false);
+      expect(page.events).toContainEqual(expect.objectContaining({ t: 'voice_output', output: expect.objectContaining({ kind: 'speech_segment', text: expect.stringContaining('Ready to begin.') }) }));
+      expect(spokenBeforeRelease, `speech read was still pending after ${Math.round(performance.now() - heldAt)} ms with the marker held`).toEqual(page);
+
+      let terminalReturned = false;
+      const pendingTerminal = fixture.read(streamId, { cursor: page.nextCursor }).then((result) => { terminalReturned = true; return result; });
+      await terminalMarkerHeld.promise;
+      expect(terminalReturned).toBe(false);
+      terminalMarkerRelease.resolve();
+      await expect(pendingTerminal).resolves.toMatchObject({ ok: true, done: true });
+    } finally {
+      firstMarkerRelease.resolve();
+      terminalMarkerRelease.resolve();
+      await fixture.dispose();
+    }
   });
 
   it('rejects completed-but-unread cancellation and preserves matching history and durable intent across adjacent same-text turns', async () => {
