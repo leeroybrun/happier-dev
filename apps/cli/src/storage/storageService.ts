@@ -165,8 +165,19 @@ export function createStorageService(deps: StorageServiceDeps) {
         } else invalidate();
         reconcileScans();
     });
-    // Policy edges change availability, protection and retention verdicts.
-    const unsubscribePolicy = subscribePolicy(() => { invalidate(); reconcileScans(); });
+    let lastReadyPolicy = readPolicy();
+    const unsubscribePolicy = subscribePolicy(() => {
+        const policy = readPolicy();
+        // Home reconnects briefly lock the policy. Only a change in its ready value dirties sizes.
+        if (policy && !isDeepStrictEqual(policy, lastReadyPolicy)) {
+            lastReadyPolicy = policy;
+            invalidate();
+        } else {
+            revision += 1;
+            notify();
+        }
+        reconcileScans();
+    });
     const unsubscribeWorktrees = scmWorktreeMutationActivity.subscribe(invalidate);
     const assertActive = (signal?: AbortSignal) => { if (disposed || signal?.aborted) throw abortError(); };
     async function scans() {

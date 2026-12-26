@@ -38,12 +38,13 @@ async function fixture(name: string, storageOptions?: Partial<Pick<StorageServic
     const home = join(scratch, name); const cache = join(home, 'cache');
     await mkdir(cache, { recursive: true });
     await writeFile(join(cache, 'bytes'), Buffer.alloc(8192, 1));
-    const service = createStorageService({ resourcesPolicy: await createStoragePolicyFixture(),
+    const policy = await createStoragePolicyFixture();
+    const service = createStorageService({ resourcesPolicy: policy,
         catalog: { happyHomeDir: home, activeServerDir: home, tempRoot: join(home, 'tmp'),
             readProjects: () => ({ status: 'ready', projects: [] }), readInUsePaths: () => ({ reliable: true, paths: [] }) },
         readVolumes: () => [{ id: 'main', label: 'Main', mount: home, totalBytes: 1_000_000, availableBytes: 500_000 }],
         ...storageOptions });
-    return { service, home, cache };
+    return { service, home, cache, policy };
 }
 async function holdDirectory(path: string, fail?: () => boolean) {
     const actual = await vi.importActual<typeof filesystem>('node:fs/promises');
@@ -131,17 +132,29 @@ it('walks a completed scan once while publishing measured catalog and outside su
     } finally { service.dispose(); }
 });
 
-it('returns prior figures while dirty sizing is held, shares one measurement and publishes fresh figures exactly once', async () => {
-    const { service, cache } = await fixture('dirty');
+it('keeps the measured figures across policy recovery and sizes once when the policy changes', async () => {
+    const { service, cache, policy } = await fixture('dirty');
     const before = await service.refresh();
-    await writeFile(join(cache, 'bytes'), Buffer.alloc(65536, 2));
-    service.invalidate();
+    try {
+        const start = measurements();
+        await policy.setAvailability('locked');
+        await expect(service.summary()).rejects.toMatchObject({ code: 'policy_unavailable' });
+        await policy.setAvailability('ready');
+        expect(await service.waitForWatchMeasurement(true, false)).toBe(false);
+        expect(await service.summary()).toMatchObject({ sizedAt: before.sizedAt, measurement: { status: 'ready' } });
+        expect(measurements()).toBe(start);
+        await writeFile(join(cache, 'bytes'), Buffer.alloc(65536, 2));
+        await policy.setStorage({ logRetentionDays: 31 });
+    } catch (error) {
+        service.dispose();
+        throw error;
+    }
     const hold = await holdDirectory(cache);
     let publications = 0;
     const published = deferred();
     const off = service.subscribe(() => { publications++; published.resolve(); });
     let reads: Promise<unknown>[] = [];
-    const sizing = service.waitForWatchMeasurement(true, true);
+    const sizing = service.waitForWatchMeasurement(true, false);
     try {
         const completed: unknown[] = [];
         const start = measurements();
