@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { ReadinessProbeResult } from '@happier-dev/connection-supervisor';
 import { buildMachineAutomationAssignmentResidencyChangeEntityIdV1 } from '@happier-dev/protocol/changes';
 import { buildConnectedServiceCredentialRecord, FeaturesResponseSchema, QualifiedConnectedAccountCredentialHealthPatchV4Schema } from '@happier-dev/protocol';
-import { QualifiedConnectedAccountCredentialSnapshotV4Schema } from '@happier-dev/protocol/connect/qualified-connected-account-projections';
+import { QualifiedConnectedAccountCredentialSnapshotV4Schema, QualifiedConnectedAccountListResponseV4Schema } from '@happier-dev/protocol/connect/qualified-connected-account-projections';
 import { QualifiedConnectedAccountGroupResponseV4Schema } from '@happier-dev/protocol/connect/qualifiedConnectedAccountsV4';
 import { BUNDLED_LEGACY_CONNECTED_ACCOUNT_COMPATIBILITY_BY_SERVICE_ID } from '@happier-dev/protocol/connect/generatedBuiltInLegacyConnectedAccountCompatibility';
 import { CLAUDE_CODE_RECOMMENDED_OAUTH_SCOPE } from '@happier-dev/plugins-claude/agent';
@@ -3013,6 +3013,24 @@ describe('ApiMachineClient /v2/changes reconnect', () => {
                     members: group.memberProfileIds.map(connectedAccountId => ({ v: 1, connectedAccountId,
                         state: {}, createdAt: 1, updatedAt: 1 })),
                 } }) };
+            }
+            if (url.includes('/v4/connect/qualified/accounts?')) {
+                const compatibility = BUNDLED_LEGACY_CONNECTED_ACCOUNT_COMPATIBILITY_BY_SERVICE_ID['claude-subscription'];
+                const requestedService = JSON.parse(new URL(url).searchParams.get('service') ?? 'null');
+                expect(requestedService).toEqual(compatibility.service);
+                return { status: 200, data: QualifiedConnectedAccountListResponseV4Schema.parse({
+                    service: compatibility.service,
+                    accounts: [{
+                        ref: { service: compatibility.service, accountId: 'team' },
+                        status: 'connected',
+                        authenticationModeId: compatibility.authenticationModeByCredentialKind.oauth,
+                        revisionSemantics: 'revisioned',
+                        credentialRevision,
+                        configurationRevision: null,
+                        configurationReady: true,
+                        kind: 'oauth',
+                    }],
+                }) };
             }
             if (url.includes('/v4/connect/qualified/credential?')) {
                 const compatibility = BUNDLED_LEGACY_CONNECTED_ACCOUNT_COMPATIBILITY_BY_SERVICE_ID['claude-subscription'];
