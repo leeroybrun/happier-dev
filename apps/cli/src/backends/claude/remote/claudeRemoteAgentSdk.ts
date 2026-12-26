@@ -15,7 +15,7 @@ import { PushableAsyncIterable } from '@/utils/PushableAsyncIterable';
 import { recordToolTraceEvent } from '@/agent/tools/trace/toolTrace';
 
 import type { EnhancedMode } from '@/backends/claude/loop';
-import { mapToClaudeMode, resolveClaudeSdkPermissionModeFromEnhancedMode, shouldAllowClaudePermissionBypass } from '@/backends/claude/utils/permissionMode';
+import { keepClaudeAutoMode, mapToClaudeMode, readClaudeSetModeUpdate, resolveClaudeSdkPermissionModeFromEnhancedMode, shouldAllowClaudePermissionBypass } from '@/backends/claude/utils/permissionMode';
 import { resolveClaudeSettingSources } from '@/backends/claude/utils/resolveClaudeSettingSources';
 import type { ClaudeRemotePermissionOptions } from '@/backends/claude/utils/permissionHandler';
 import { getDefaultClaudeCodePathForAgentSdk } from '@/backends/claude/sdk/utils';
@@ -617,7 +617,15 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             }
         }
 
-        return result;
+        if (result.behavior !== 'allow' || !readClaudeSetModeUpdate(result.updatedPermissions)) return result;
+        await runtimeSettingsUpdate;
+        const updatedPermissions = lastAppliedRuntimeSettings.permissionMode === 'auto'
+            ? keepClaudeAutoMode(result.updatedPermissions)
+            : result.updatedPermissions;
+        // Claude changes its own mode from this reply, so a later choice must be compared with that mode.
+        const permissionMode = readClaudeSetModeUpdate(updatedPermissions);
+        if (permissionMode) lastAppliedRuntimeSettings = { ...lastAppliedRuntimeSettings, permissionMode };
+        return { ...result, updatedPermissions };
     };
 
     const canUseTool = (

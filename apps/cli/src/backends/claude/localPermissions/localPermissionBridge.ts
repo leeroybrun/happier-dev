@@ -11,7 +11,7 @@ import type { Session } from '../session';
 import type { PermissionHookData, PermissionHookResponse, SessionHookData } from '../utils/startHookServer';
 import type { PermissionRpcConsumerOutcome } from '../utils/permissionRpcRouter';
 import { buildClaudePermissionHookResponse } from '../utils/buildClaudePermissionHookResponse';
-import { mapToClaudeMode } from '../utils/permissionMode';
+import { keepClaudeAutoMode, mapToClaudeMode } from '../utils/permissionMode';
 import { deepEqual } from '@/utils/deterministicJson';
 import type { PermissionRpcPayload } from '../utils/permissionRpc';
 import { isToolAllowedForSession } from '@/agent/permissions/permissionToolIdentifier';
@@ -800,7 +800,8 @@ export class ClaudeLocalPermissionBridge {
      *
      * For an approved ExitPlanMode answer with no caller-provided `updatedPermissions`, synthesize a
      * `setMode` update so Claude applies the follow-up permission mode through the hook channel instead of
-     * TUI keystrokes. A caller-provided `updatedPermissions` is always respected as-is.
+     * TUI keystrokes. A caller-provided `updatedPermissions` is respected, except that a tool approval
+     * never moves a session out of Auto.
      */
     private resolveResponseUpdatedPermissions(params: {
         payload: PermissionRpcPayload;
@@ -808,7 +809,9 @@ export class ClaudeLocalPermissionBridge {
         resolvedMode: PermissionMode | string | undefined;
     }): unknown {
         if (typeof params.payload.updatedPermissions !== 'undefined') {
-            return params.payload.updatedPermissions;
+            return this.permissionMode === 'safe-yolo' && !getToolDescriptor(params.toolName).exitPlan
+                ? keepClaudeAutoMode(params.payload.updatedPermissions)
+                : params.payload.updatedPermissions;
         }
         if (params.payload.approved && getToolDescriptor(params.toolName).exitPlan) {
             const followupMode = mapToClaudeMode(this.resolveFollowupPermissionMode(params.resolvedMode));

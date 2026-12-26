@@ -1051,6 +1051,34 @@ describe('ClaudeLocalPermissionBridge', () => {
     });
   });
 
+  it.each([
+    { permissionMode: 'safe-yolo', expected: [] },
+    { permissionMode: 'default', expected: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] },
+  ] as const)('answers Allow all edits without leaving Auto ($permissionMode)', async ({ permissionMode, expected }) => {
+    const { session, client } = createPermissionHandlerSessionStub(`session-allow-all-edits-${permissionMode}`);
+    client.updateMetadata((m) => ({ ...m, permissionMode, permissionModeUpdatedAt: 123 }));
+    const bridge = new ClaudeLocalPermissionBridge(session, { responseTimeoutMs: 5_000 });
+    bridge.activate();
+    const pending = bridge.handlePermissionHook({
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'Edit',
+      tool_input: { file_path: '/tmp/a.txt', old_string: 'a', new_string: 'b' },
+      tool_use_id: 'toolu_allow_all_edits_1',
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    await client.rpcHandlerManager.getHandler('permission')?.({
+      id: 'toolu_allow_all_edits_1',
+      approved: true,
+      mode: 'acceptEdits',
+      updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }],
+    });
+
+    await expect(pending).resolves.toMatchObject({
+      hookSpecificOutput: { decision: { behavior: 'allow', updatedPermissions: expected } },
+    });
+  });
+
   it('hard-denies a pending write-like request when metadata permissionMode flips to read-only', async () => {
     const { session, client } = createPermissionHandlerSessionStub('session-read-only-pending-deny');
     const bridge = new ClaudeLocalPermissionBridge(session, { responseTimeoutMs: 5_000 });

@@ -52,6 +52,27 @@ export function mapToClaudeMode(mode: PermissionMode): ClaudeSdkPermissionMode {
     return codexToClaudeMap[mode] ?? (mode as ClaudeSdkPermissionMode);
 }
 
+function isSetModeUpdate(update: unknown): update is { type: 'setMode'; mode: ClaudeSdkPermissionMode } {
+    return typeof update === 'object' && update !== null
+        && 'type' in update && update.type === 'setMode'
+        && 'mode' in update && typeof update.mode === 'string';
+}
+
+/** The mode Claude enters when it receives these permission updates with an approval. */
+export function readClaudeSetModeUpdate(updatedPermissions: unknown): ClaudeSdkPermissionMode | null {
+    if (!Array.isArray(updatedPermissions)) return null;
+    return updatedPermissions.filter(isSetModeUpdate).at(-1)?.mode ?? null;
+}
+
+/**
+ * "Allow all edits" asks for acceptEdits. Auto already covers edits, and clients show both as Auto,
+ * so entering acceptEdits from Auto would only make Claude ask for the other tools again.
+ */
+export function keepClaudeAutoMode(updatedPermissions: unknown): unknown {
+    if (!Array.isArray(updatedPermissions)) return updatedPermissions;
+    return updatedPermissions.filter((update) => !(isSetModeUpdate(update) && update.mode === 'acceptEdits'));
+}
+
 export function resolveClaudeSdkPermissionModeFromEnhancedMode(mode: {
     permissionMode: PermissionMode;
     agentModeId?: string | null | undefined;
