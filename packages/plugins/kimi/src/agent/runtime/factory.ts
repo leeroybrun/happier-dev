@@ -91,7 +91,7 @@ export const createKimiAgentRuntime: AgentRuntimeFactory = () => ({
       buildQualifiedPluginContributionKey(selection.account.service) === KIMI_RENEWAL_SERVICE_ID)?.account.accountId;
     const runtimeAuth = await openKimiRenewedSignIn(launchEnvironment?.values, profileId, context.signal);
     if (!runtimeAuth) return { options: kimiAcpOptions(request), request: { launchEnvironment } };
-    const { [KIMI_ACCESS_TOKEN_ENV]: _token, [KIMI_ACCESS_TOKEN_EXPIRY_ENV]: _expiry, ...values } = launchEnvironment?.values;
+    const { [KIMI_ACCESS_TOKEN_ENV]: _token, [KIMI_ACCESS_TOKEN_EXPIRY_ENV]: _expiry, ...values } = launchEnvironment?.values ?? {};
     return {
       options: kimiAcpOptions(request),
       request: { launchEnvironment: { values, unset: [...(launchEnvironment?.unset ?? []), KIMI_ACCESS_TOKEN_ENV, KIMI_ACCESS_TOKEN_EXPIRY_ENV] } },

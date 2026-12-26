@@ -1,5 +1,5 @@
 import { isRecord } from '@happier-dev/plugin-sdk';
-import { createManualTokenConnectedAccount, parseRetryAfterHeader, QuotaFetchError, type ConnectedAccountPortableRuntime } from '@happier-dev/plugin-sdk/connected-accounts';
+import { createManualTokenConnectedAccount, parseRetryAfterHeader, QuotaFetchError, type ConnectedAccountPortableRuntime, type ConnectedAccountRuntime } from '@happier-dev/plugin-sdk/connected-accounts';
 
 import { OPENROUTER_KEY_LIMIT_ID, parseOpenRouterKeyUsage } from '../provider/usage/parsers.js';
 import { OPENROUTER_KEY_USAGE_PATH, OPENROUTER_ORIGIN } from '../provider/contribution.js';
@@ -27,10 +27,10 @@ const manualAccount = createManualTokenConnectedAccount({
 
 const quota: NonNullable<ConnectedAccountPortableRuntime['quota']> = async (context, options) => {
   const signal = options?.signal ? AbortSignal.any([context.signal, options.signal]) : context.signal;
-  const credential = await manualAccount.runtime.materialize({
+  const credential = await manualAccount.portableRuntime.materialize?.({
     kind: 'httpHeaders', origin: OPENROUTER_ORIGIN, headerNames: ['authorization'],
   }, context, { signal });
-  if (credential.kind !== 'httpHeaders') throw new QuotaFetchError('OpenRouter inference key is unavailable', {
+  if (credential?.kind !== 'httpHeaders') throw new QuotaFetchError('OpenRouter inference key is unavailable', {
     quotaFetchErrorCode: 'missing_auth',
   });
   let response;
@@ -64,4 +64,7 @@ const quota: NonNullable<ConnectedAccountPortableRuntime['quota']> = async (cont
   }
 };
 
-export const connectedApiKey = { ...manualAccount, runtime: { ...manualAccount.runtime, quota } };
+export const connectedApiKey: Readonly<{
+  runtime: ConnectedAccountRuntime & Readonly<{ quota: typeof quota }>;
+  portableRuntime: ConnectedAccountPortableRuntime;
+}> = { ...manualAccount, runtime: { ...manualAccount.runtime, quota } };
