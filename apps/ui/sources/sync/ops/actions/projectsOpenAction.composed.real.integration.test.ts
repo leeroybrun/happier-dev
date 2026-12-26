@@ -6,6 +6,7 @@ import { io, type Socket } from 'socket.io-client';
 import { callSocketRpc } from '@happier-dev/sync-client';
 import { decodeBase64 } from '@happier-dev/protocol/crypto/base64';
 import { HomeConnectionDescriptorV1Schema } from '@happier-dev/protocol/auth/accountDirectory';
+import { ACCOUNT_SIGN_INS_OTHER_COMPUTER_HTTP_PATH_V1 } from '@happier-dev/protocol/auth/accountSignIns';
 import { bindExternalActionExecutionAuthorizationHttpPathV1, ExternalActionDaemonDispatchRequestSchema,
     EXTERNAL_ACTION_DAEMON_RPC_METHOD_V1 } from '@happier-dev/protocol/actions/externalActionApi';
 import { OpenProjectInputV1Schema, OpenProjectResultV1Schema } from '@happier-dev/protocol/projects/openProjectV1';
@@ -15,7 +16,8 @@ import { SOCKET_RPC_EVENTS, type SocketRpcRequestPayload } from '@happier-dev/pr
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { TEAM_SETUP_RUN_ACTION_ID_V1, TEAM_SETUP_RUN_CHILD_ACTION_IDS_V1 } from '@happier-dev/protocol/teams/actionIdsV1';
 import type { Fastify as AppFastify } from '../../../../../server/sources/app/api/types';
-import { createLightSqliteHarness, type LightSqliteHarness } from '../../../../../server/sources/testkit/lightSqliteHarness';
+import { createMachineTerminalTokenForTests } from '../../../../../server/sources/testkit/machineTerminal.testkit';
+import { createAccountTokenForTests, createLightSqliteHarness, type LightSqliteHarness } from '../../../../../server/sources/testkit/lightSqliteHarness';
 import { setEligibleMachineAccessGrantInTx } from '../../../../../server/sources/testkit/machineAccessGrant.testkit';
 import { inTx } from '../../../../../server/sources/storage/inTx';
 import { enableSchemaValidation } from '../../../../../server/sources/app/api/utils/enableSchemaValidation';
@@ -24,6 +26,8 @@ import { enableAuthentication } from '../../../../../server/sources/app/api/util
 import { enableMonitoring } from '../../../../../server/sources/app/api/utils/enableMonitoring';
 import { enableOptionalStatics } from '../../../../../server/sources/app/api/utils/enableOptionalStatics';
 import { currentAccountStoredContentCompatibilitySocketAuth } from '../../../../../server/sources/app/api/testkit/accountStoredContentCompatibility';
+import { registerRefreshCredentialRoute } from '../../../../../server/sources/app/api/routes/auth/registerRefreshCredentialRoute';
+import { registerAutomationActionIndexRoutes } from '../../../../../server/sources/app/api/routes/automations/registerAutomationActionIndexRoutes';
 import { registerAuthPingRoute } from '../../../../../server/sources/app/api/routes/auth/registerAuthPingRoute';
 import { registerAccountApiTokenManagementRoutes } from '../../../../../server/sources/app/api/routes/auth/registerAccountApiTokenManagementRoutes';
 import { registerAccountSecurityRoutes } from '../../../../../server/sources/app/api/routes/auth/registerAccountSecurityRoutes';
@@ -37,7 +41,6 @@ import { featuresRoutes } from '../../../../../server/sources/app/api/routes/fea
 import { registerExternalActionRoutes } from '../../../../../server/sources/app/api/routes/actions/registerExternalActionRoutes';
 import { ActionsSettingsV1Schema } from '@happier-dev/protocol/actions/actionSettings';
 import { startSocket } from '../../../../../server/sources/app/api/socket';
-import { auth } from '../../../../../server/sources/app/auth/auth';
 import { db } from '../../../../../server/sources/storage/db';
 import { getOrCreateServerIdentityId, initializeServerIdentityCache } from '../../../../../server/sources/app/serverIdentity/serverIdentity';
 import { removeMachineAccessGrantInTx, resolveMachineAdmission } from '../../../../../server/sources/app/machines/machineAccess';
@@ -48,6 +51,7 @@ import { bindPresentUserActionConfirmationV1 } from '@happier-dev/protocol/actio
 import type { ApiMachineClient } from '../../../../../cli/src/api/apiMachine';
 import { createCurrentMachineExecutionOriginContextResolver } from '../../../../../cli/src/api/machine/resolveCurrentMachineExecutionOriginContext';
 import { runWithServerHttpBaseUrl } from '../../../../../cli/src/api/client/serverHttpBaseUrl';
+import { resolveMachineRegistrationIdentity } from '../../../../../cli/src/daemon/machineIdentity/resolveMachineRegistrationIdentity';
 import { createRequesterSessionControlRuntimeFixture } from '../../../../../cli/src/daemon/testkit/requesterSessionControlRuntimeFixture';
 import { activateSessionsRoleForMachineClient } from '../../../../../cli/src/daemon/testkit/sessionsRole.testkit';
 import { observeServerFeaturesSnapshot } from '../../../../../cli/src/features/serverFeaturesClient';
@@ -67,16 +71,23 @@ import { createEnvKeyScope } from '../../../../../cli/src/testkit/env/envScope';
 import { withdrawActiveProjectAccountRowsSnapshot } from '../../../../../cli/src/workspaces/projectAccountRows';
 import { serveActionHomes } from '@/dev/testkit/harness/actionHomesHttpHarness';
 import { removeServerProfile } from '@/sync/domains/server/serverProfiles';
+import { setRuntimeFetch } from '@/utils/system/runtimeFetch';
 import { createDefaultActionExecutor } from './defaultActionExecutor';
 
 // Virtual native uid/home and process pipes; provisioning and the framed Workspace worker stay real.
 vi.mock('node:fs/promises', async original => {
-    const { workspaceCheckoutFilesystemBoundary } = await import('../../../../../cli/src/workspaces/activation/workspaceCheckoutNative.testkit');
-    return workspaceCheckoutFilesystemBoundary(await original<typeof import('node:fs/promises')>());
+    const { workspaceCheckoutFilesystemBoundary, workspaceCheckoutNativeBoundary } = await import('../../../../../cli/src/workspaces/activation/workspaceCheckoutNative.testkit');
+    const { readRequesterWorkspaceSyncAccountFile } = await import('../../../../../cli/src/daemon/startup/requesterWorkspaceSyncFilesystem.testkit');
+    const filesystem = workspaceCheckoutFilesystemBoundary(await original<typeof import('node:fs/promises')>());
+    return { ...filesystem, readFile: (path: unknown, ...args: unknown[]) =>
+        (path === '/etc/nsswitch.conf' && args[0] === 'utf8' && workspaceCheckoutNativeBoundary.accountLookups.size > 0
+            ? Promise.resolve('passwd: files\ngroup: files\n')
+            : readRequesterWorkspaceSyncAccountFile(workspaceCheckoutNativeBoundary.accountLookups, path, args[0]))
+        ?? filesystem.readFile(path, ...args) };
 });
 vi.mock('node:child_process', async original => {
     const actual = await original<typeof import('node:child_process')>();
-    const { workspaceCheckoutNativeBoundary: boundary, spawnWorkspaceCheckoutNativeBoundary } = await import('../../../../../cli/src/workspaces/activation/workspaceCheckoutNative.testkit');
+    const { runWorkspaceCheckoutCwdBoundary, workspaceCheckoutNativeBoundary: boundary, spawnWorkspaceCheckoutNativeBoundary } = await import('../../../../../cli/src/workspaces/activation/workspaceCheckoutNative.testkit');
     const execFile = (...args: unknown[]) => {
         if (args[0] === 'sudo' && Array.isArray(args[1]) && args[1].at(-1) === 'agent-launch' && boundary.launch) {
             const commandArgs = args[1], callback = args.at(-1), home = boundary.mounts[0];
@@ -85,8 +96,10 @@ vi.mock('node:child_process', async original => {
                 ...(typeof args[2] === 'object' && args[2] !== null ? args[2] : {}), encoding: 'buffer',
             }, (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => {
                 if (error) { callback(error, stdout, stderr); return; }
-                void runAgentIsolationMemberReadinessBoundary({ request: ['sudo', commandArgs, { inputBytes: Buffer.from(stdout) }],
-                    nativeHome: { path: home.path, uid: home.uid } }).then(result => {
+                const inputBytes = Buffer.from(stdout);
+                void runWorkspaceCheckoutCwdBoundary(inputBytes).then(cwd => cwd ?? runAgentIsolationMemberReadinessBoundary({
+                    request: ['sudo', commandArgs, { inputBytes }], nativeHome: { path: home.path, uid: home.uid },
+                })).then(result => {
                     if (!result) throw new Error('Missing native readiness result');
                     callback(null, result.stdout, result.stderr);
                 }).catch(failure => callback(failure, '', ''));
@@ -97,9 +110,14 @@ vi.mock('node:child_process', async original => {
     };
     Object.defineProperties(execFile, Object.getOwnPropertyDescriptors(actual.execFile));
     return { ...actual, execFile, spawn: (command: string, args: readonly string[], options: import('node:child_process').SpawnOptions) => {
-        if (command !== 'sudo' || !boundary.launch) return actual.spawn(command, args, options);
-        expect(args.slice(-2)).toEqual(['/opt/happier/cli/current/happier', 'agent-launch']);
-        boundary.runAsUsers.push(args[2]!);
+        // A host with a user systemd manager wraps the same virtual member launch in a scope.
+        const scopedSudo = (command === 'systemd-run' || command.endsWith('/systemd-run')) && args.includes('--scope')
+            ? args.findIndex(arg => arg === 'sudo' || arg === '/usr/bin/sudo')
+            : -1;
+        const sudoArgs = command === 'sudo' ? args : scopedSudo >= 0 ? args.slice(scopedSudo + 1) : undefined;
+        if (!boundary.launch || !sudoArgs || sudoArgs.at(-1) !== 'agent-launch') return actual.spawn(command, args, options);
+        expect(sudoArgs.slice(-2)).toEqual(['/opt/happier/cli/current/happier', 'agent-launch']);
+        boundary.runAsUsers.push(sudoArgs[2]!);
         return spawnWorkspaceCheckoutNativeBoundary(actual.spawn, options);
     } };
 });
@@ -116,10 +134,10 @@ describe('recipient Project Open through the real UI, Home, installed daemon and
         await initializeServerIdentityCache();
         app = Fastify({ logger: false }) as unknown as AppFastify;
         enableSchemaValidation(app); enableErrorHandlers(app); enableAuthentication(app); enableMonitoring(app); enableOptionalStatics(app);
-        registerAuthPingRoute(app); registerAccountApiTokenManagementRoutes(app); registerAccountSecurityRoutes(app);
+        registerAuthPingRoute(app); registerRefreshCredentialRoute(app); registerAccountApiTokenManagementRoutes(app); registerAccountSecurityRoutes(app);
         accountRoutes(app); registerAccountSignInRoutes(app); machinesRoutes(app); featuresRoutes(app);
         changesRoutes(app); sessionRoutes(app); registerPluginAvailabilityRoutes(app);
-        startSocket(app); registerExternalActionRoutes(app);
+        registerAutomationActionIndexRoutes(app); startSocket(app); registerExternalActionRoutes(app);
         app.addHook('preHandler', async request => {
             if (request.method === 'POST'
                 && request.url === bindExternalActionExecutionAuthorizationHttpPathV1(TEAM_SETUP_RUN_CHILD_ACTION_IDS_V1.repository)) {
@@ -139,9 +157,9 @@ describe('recipient Project Open through the real UI, Home, installed daemon and
         const owner = await db.account.create({ data: { encryptionMode: 'plain' } });
         const requester = await db.account.create({ data: { encryptionMode: 'plain' } });
         const outsider = await db.account.create({ data: { encryptionMode: 'plain' } });
-        const ownerToken = await auth.createToken(owner.id, undefined, { kind: 'account', authority: 'present_user' });
-        const requesterToken = await auth.createToken(requester.id, undefined, { kind: 'account', authority: 'present_user' });
-        const outsiderToken = await auth.createToken(outsider.id, undefined, { kind: 'account', authority: 'present_user' });
+        const ownerToken = await createAccountTokenForTests(owner.id, { kind: 'account', authority: 'present_user', signIn: 'new' });
+        const requesterToken = await createAccountTokenForTests(requester.id, { kind: 'account', authority: 'present_user', signIn: 'new' });
+        const outsiderToken = await createAccountTokenForTests(outsider.id, { kind: 'account', authority: 'present_user', signIn: 'new' });
         const installationId = crypto.randomUUID();
         const homeId = await getOrCreateServerIdentityId();
         const ownerRoot = join(database.baseDir, 'owner-control-project');
@@ -149,7 +167,8 @@ describe('recipient Project Open through the real UI, Home, installed daemon and
         const machine = await db.machine.create({ data: { id: crypto.randomUUID(), accountId: owner.id, active: true,
             installationId,
             metadata: encodePlainMachineStoredContent({ host: 'recipient-project', platform: 'linux', happyCliVersion: '0.3',
-                homeDir: database.baseDir, happyHomeDir: database.baseDir }),
+                homeDir: database.baseDir, happyHomeDir: database.baseDir,
+                agentIsolation: { enabled: true, memberProvisioning: 'linuxUsersV1' } }),
             dataEncryptionKey: Buffer.from(MACHINE_PLAIN_DATA_KEY_MARKER, 'base64') } });
         expect(await inTx(tx => setEligibleMachineAccessGrantInTx(tx, {
             actorAccountId: owner.id, machineId: machine.id,
@@ -172,10 +191,12 @@ describe('recipient Project Open through the real UI, Home, installed daemon and
                 createdAt: 1, updatedAt: 1, lastUsedAt: 1, homeConnectionDescriptorAuthority: 'exact',
                 homeConnectionDescriptor: HomeConnectionDescriptorV1Schema.parse({ v: 1, homeServerIdentityId: homeId,
                     canonicalServerUrl: endpoint, revision: 1, endpoints: [{ kind: 'https', url: endpoint }] }) } } }));
+        const terminalToken = await createMachineTerminalTokenForTests({ accountId: owner.id, machineId: machine.id });
+        const daemonCredentials = { token: terminalToken, encryption: null, credentialProvenance: 'stored_session' as const };
         const ownerCredentials = { token: ownerToken, encryption: null, credentialProvenance: 'stored_session' as const };
         daemon = await createRequesterSessionControlRuntimeFixture({ happyHomeDir: configuration.happyHomeDir,
             activeServerDir: configuration.activeServerDir, serverId: homeId, serverHttpBaseUrl: endpoint,
-            machineId: machine.id, custodianAccountId: owner.id, credentials: ownerCredentials,
+            machineId: machine.id, custodianAccountId: owner.id, credentials: daemonCredentials,
             connectedServicesMaterializationBaseDir: join(database.baseDir, 'connected-services'),
             registry: new ConnectedServiceRuntimeRegistry(), trackedSessions: new Map(), getRequester: () => null,
             getApiMachineForSessions: () => apiMachine,
@@ -198,6 +219,7 @@ describe('recipient Project Open through the real UI, Home, installed daemon and
             { path: member.workspaceRoot, backing: backingWorkspace, uid: 2401, gid: 1001, mode: 0o42770 }];
         nativeBoundary.accountLookups.set(JSON.stringify(['--service=files', 'passwd', member.username]),
             `${member.username}:x:2401:2401:${member.ownershipMarker}:${member.home}:/usr/sbin/nologin\n`);
+        nativeBoundary.accountLookups.set(JSON.stringify(['--service=files', 'group', member.primaryGroup]), `${member.primaryGroup}:x:2401:\n`);
         nativeBoundary.accountLookups.set(JSON.stringify(['--service=files', 'group', 'happier']), 'happier:x:1001:\n');
         await writeAgentIsolationMemberBinding(configuration.activeServerDir, { ...member, agentUid: 2401, agentGid: 2401 });
         const root = join(member.workspaceRoot, 'existing-project');
@@ -213,26 +235,35 @@ describe('recipient Project Open through the real UI, Home, installed daemon and
         const pluginRuntime = await createAdmittedPluginRuntimeFixture({ happyHomeDir: configuration.happyHomeDir,
             controller: pluginReloadController, runtimeOptions: { pluginIds: [], contributes: createResolvedContributionRegistry({}) } });
         onTestFinished(() => pluginRuntime.dispose());
-        await db.machine.update({ where: { id: machine.id }, data: { installationId: daemon.installation.installationId,
-            installationPublicKey: new Uint8Array(decodeBase64(daemon.installation.publicKey, 'base64url')) } });
-        await writeCredentialsTokenOnlyForServerId(homeId, { token: ownerToken });
-        const ownerApi = await runWithServerHttpBaseUrl(endpoint, () => ApiClient.create(ownerCredentials));
+        const registrationIdentity = await resolveMachineRegistrationIdentity({ machineId: machine.id, token: terminalToken });
+        if (!registrationIdentity.installationXWingPublicKey || !registrationIdentity.installationXWingKeySignature) {
+            throw new Error('Registered installation recipient is unavailable');
+        }
+        await db.machine.update({ where: { id: machine.id }, data: { installationId: registrationIdentity.installationId,
+            installationPublicKey: decodeBase64(registrationIdentity.installationPublicKey, 'base64url'),
+            installationXWingPublicKey: decodeBase64(registrationIdentity.installationXWingPublicKey, 'base64url'),
+            installationXWingKeySignature: decodeBase64(registrationIdentity.installationXWingKeySignature, 'base64url') } });
+        await writeCredentialsTokenOnlyForServerId(homeId, { token: terminalToken });
+        const ownerApi = await runWithServerHttpBaseUrl(endpoint, () => ApiClient.create(daemonCredentials));
         const publishedMachine = await runWithServerHttpBaseUrl(endpoint, () => ownerApi.getMachine(machine.id));
         if (!publishedMachine) throw new Error('Published Machine is unavailable');
         const snapshot = await observeServerFeaturesSnapshot({ serverUrl: endpoint });
         if (snapshot.status !== 'ready') throw new Error('Machine Home features did not settle');
         ownerApi.setServerFeaturesSnapshotProvider(() => snapshot);
-        apiMachine = await runWithServerHttpBaseUrl(endpoint, () => ownerApi.machineSyncClient(publishedMachine, undefined, { agentIsolation: {
-            managedHappierBinaryPath: '/opt/happier/cli/current/happier',
-            read: () => ({ enabled: true, memberProvisioning: 'linuxUsersV1',
-                status: { kind: 'effective', platform: 'linux', agentUser: 'happier-agent' }, workspaceRoots: [] }),
-            readMember: input => memberPreparation.members.read(input),
-            prepareMember: async input => {
-                const result = await memberPreparation.members.prepare(input);
-                if (result.kind !== 'ready') throw new Error('Member preparation refused');
-                return result;
+        apiMachine = await runWithServerHttpBaseUrl(endpoint, () => ownerApi.machineSyncClient(publishedMachine, { runtimeId: 'project-open-fixture' }, {
+            resolveCurrentServerIdentityId: () => homeId,
+            agentIsolation: {
+                managedHappierBinaryPath: '/opt/happier/cli/current/happier',
+                read: () => ({ enabled: true, memberProvisioning: 'linuxUsersV1',
+                    status: { kind: 'effective', platform: 'linux', agentUser: 'happier-agent' }, workspaceRoots: [] }),
+                readMember: input => memberPreparation.members.read(input),
+                prepareMember: async input => {
+                    const result = await memberPreparation.members.prepare(input);
+                    if (result.kind !== 'ready') throw new Error('Member preparation refused');
+                    return result;
+                },
             },
-        } }));
+        }));
         const installedApiMachine = apiMachine;
         const registration = await runWithServerHttpBaseUrl(endpoint, async () => installedApiMachine.setRPCHandlers({
             spawnSession: runtime.spawnSession, stopSession: runtime.stopSession,
@@ -249,6 +280,7 @@ describe('recipient Project Open through the real UI, Home, installed daemon and
             const ready = await runWithServerHttpBaseUrl(endpoint, () => ownerApi.getMachine(machine.id));
             expect(ready?.daemonState?.status).toBe('running');
         }, { timeout: 180_000 });
+        await installedApiMachine.publishAgentIsolationStatus({ kind: 'effective', platform: 'linux', agentUser: 'happier-agent' });
         // Observe the real connected Socket.IO boundary; its installed request
         // listener and registration owner dispatch unchanged.
         const daemonSocket = Reflect.get(installedApiMachine, 'socket') as Socket;
@@ -276,6 +308,9 @@ describe('recipient Project Open through the real UI, Home, installed daemon and
                 }
                 return new Response(response.body, { status: response.statusCode, headers });
             } });
+        // The installed daemon verifies the Home-issued bearer carried in the requester envelope.
+        const otherComputerSignInUrl = new URL(ACCOUNT_SIGN_INS_OTHER_COMPUTER_HTTP_PATH_V1, endpoint).href;
+        setRuntimeFetch((url, init) => String(url) === otherComputerSignInUrl ? fetch(url, init) : homes.fetch(url, init));
         const profile = homes.homes.home!;
         onTestFinished(async () => { await homes.dispose(); await removeServerProfile(profile.profileId); });
         const input = OpenProjectInputV1Schema.parse({ serverId: homeId, machineId: machine.id,

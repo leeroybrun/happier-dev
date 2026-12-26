@@ -36,6 +36,7 @@ import { artifactsRoutes } from '../../../../../server/sources/app/api/routes/ar
 import { registerAccountEncryptionRoutes } from '../../../../../server/sources/app/api/routes/account/registerAccountEncryptionRoutes';
 import { registerAccountSettingsRoutes } from '../../../../../server/sources/app/api/routes/account/registerAccountSettingsRoutes';
 import { registerProjectAccountRowRoutes } from '../../../../../server/sources/app/api/routes/projects/registerProjectAccountRowRoutes';
+import { kvRoutes } from '../../../../../server/sources/app/api/routes/kv/kvRoutes';
 import { changesRoutes } from '../../../../../server/sources/app/api/routes/changes/changesRoutes';
 import { registerSessionListingRoutes } from '../../../../../server/sources/app/api/routes/session/registerSessionListingRoutes';
 import { registerSessionReadBatchRoute } from '../../../../../server/sources/app/api/routes/session/registerSessionReadBatchRoute';
@@ -62,7 +63,7 @@ beforeAll(async () => { database = await createLightSqliteHarness({ tempDirPrefi
     initEncrypt: true, env: { HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY: 'optional', AUTH_REQUIRED_LOGIN_PROVIDERS: '', HAPPIER_SOCKET_ADAPTER: 'memory' } });
     app = createAuthenticatedTestApp({ authentication: 'real' });
     artifactsRoutes(app); registerReviewReadRoutes(app); registerReviewCommentRoutes(app); registerAccountEncryptionRoutes(app); registerAccountSettingsRoutes(app); registerProjectAccountRowRoutes(app);
-    changesRoutes(app); registerSessionListingRoutes(app); registerSessionReadBatchRoute(app); startSocket(app);
+    changesRoutes(app); kvRoutes(app); registerSessionListingRoutes(app); registerSessionReadBatchRoute(app); startSocket(app);
     origin = await app.listen({ host: '127.0.0.1', port: 0 });
     realSocket = allowRealServerSocketBoundary(origin);
 }, 120_000);
@@ -104,7 +105,7 @@ it('delivers another Account decision to mounted plain and encrypted Review view
                 const address = new URL(String(url));
                 const path = address.pathname;
                 if (path.startsWith('/v1/reviews/') || path.startsWith('/v1/artifacts') || path.startsWith('/v1/account/encryption') || path.startsWith('/v1/account/project-rows') || path === '/v2/account/settings'
-                    || path.startsWith('/v2/sessions') || path === '/v2/cursor' || path === '/v2/changes') {
+                    || path.startsWith('/v1/kv') || path.startsWith('/v2/sessions') || path === '/v2/cursor' || path === '/v2/changes') {
                     requests.push({ path, url: address, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? JSON.parse(init.body) : null });
                     return fetch(url, init);
                 }
@@ -133,9 +134,13 @@ it('delivers another Account decision to mounted plain and encrypted Review view
             const { reviewRound: round } = await records.start({ reviewId, title: 'Shared decision publication', subjectKind: 'repository',
                 sourceKind: 'direct', projectSourceId, workflowId, reviewerIds: [], startedAt: Date.now() });
             await records.settle({ ...round, outcome: 'completed', finishedAt: Date.now(), runs: [] });
-            // This owner also prepares the real recipient envelope after the grant.
-            expect(await context.artifactAccessGrants.set({ artifactId: reviewId,
-                principal: { kind: 'account', accountId: editor.id }, accessLevel: 'edit' })).toMatchObject({ changed: true });
+            const shared = await execute('artifact.access.grants.set', { artifactId: reviewId,
+                principal: { kind: 'account', accountId: editor.id }, accessLevel: 'edit' }, { surface: 'ui' });
+            expect(shared, shared.ok ? undefined : shared.errorCode).toMatchObject({ ok: true, result: { changed: true } });
+            if (mode === 'e2ee') {
+                expect(await db.artifactKeyEnvelope.count({ where: { artifactId: reviewId, recipientAccountId: editor.id } }),
+                    'Encrypted Review share prepares the editor envelope').toBe(1);
+            }
             const createFinding = async (title: string) => {
                 const path = `${title}.ts`;
                 const fingerprint = { normalizedMessageHash: createReviewFindingMessageHashV1(title) };
@@ -171,12 +176,13 @@ it('delivers another Account decision to mounted plain and encrypted Review view
             const { PluginSurfaceFocusEligibilityProvider } = await import('@/components/ui/presentation/PluginSurfaceFocusEligibility');
             const { View } = await import('react-native');
             const { t } = await import('@/text');
-            screen = await fixture.render(<PluginSurfaceFocusEligibilityProvider eligible>
+            screen = await fixture.render(<PluginSurfaceFocusEligibilityProvider active presentationActive>
                 <View testID="mounted-review-list"><ReviewsListHost surface="hub" /></View>
                 <View testID="mounted-review-detail"><ReviewDetailHost artifact={artifact} bodyState="ready" onRetry={() => {}} /></View>
             </PluginSurfaceFocusEligibilityProvider>);
             const textOf = (testID: string) => screen!.findByTestId(testID)!.findAll(child => typeof child.type === 'string')
                 .flatMap(child => child.children).filter((child): child is string => typeof child === 'string').join('');
+            await vi.waitFor(() => expect(screen!.findByTestId('reviews:home')).not.toBeNull());
             await reportCollectionLayout(screen, 'reviews:home');
             const projectList = { limit: 1, projectSourceId };
             const otherList = { limit: 1, projectSourceId: otherProjectSourceId };

@@ -150,9 +150,10 @@ describe('Team Source save from the mounted App into a real Home', () => {
                 await flushHookEffects();
                 const actual = requests.slice(before);
                 console.info('Real Home Source save HTTP', label, JSON.stringify(actual));
+                const currentness = { method: 'GET', path: '/v1/account/encryption/currentness' };
                 const admissionAndSave = [
                     ...(traffic === 'cold-audience' ? [{ method: 'GET', path: AUTOMATION_ACTION_INDEX_HTTP_PATH_V1 }] : []),
-                    ...(traffic ? [{ method: 'GET', path: detailPath }] : []),
+                    currentness,
                     { method: 'PATCH', path: detailPath },
                 ];
                 expect.soft(actual.slice(0, admissionAndSave.length), label).toEqual(admissionAndSave);
@@ -162,7 +163,7 @@ describe('Team Source save from the mounted App into a real Home', () => {
                     traffic ? [
                         { method: 'GET', path: '/v1/deployments/environments' },
                         { method: 'GET', path: `/v1/projects/${id}/deployment-defaults` },
-                    ] : [],
+                    ] : [currentness],
                 );
             };
             await save('first Team Source', grant(first.id), 2, 1, 0, 'Before editing', 'cold-audience');

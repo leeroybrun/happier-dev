@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { join } from 'node:path';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 
 import { io, type Socket } from 'socket.io-client';
 import { expect, vi } from 'vitest';
@@ -29,6 +30,7 @@ import { ConnectedAccountPeerOperationTransportSchema } from '@happier-dev/proto
 import { SOCKET_RPC_EVENTS, type SocketRpcRequestPayload } from '@happier-dev/protocol/socketRpc';
 import { socketRpcCodec, type SocketRpcContent } from '@happier-dev/sync-client';
 import { MCP_OAUTH_CALLBACK_URL_V1, MCP_SIGN_IN_CONNECTED_SERVICE_REF_V1 } from '@happier-dev/protocol/mcp/oauth/mcpOAuthClientIdentityV1';
+import { formatMcpToolWireNameV1 } from '@happier-dev/protocol/mcp/servers/tools/mcpToolIdentityV1';
 import { createMcpServerActionExecuteV1, MCP_SERVER_ACTION_OUTPUT_SCHEMAS_V1 } from '@happier-dev/protocol/mcp/servers/serverActionsV1';
 import { executeConnectedServiceConfigurationActionV1, type ConnectedServiceConfigurationActionHostV1 } from '@happier-dev/protocol/connect/execute-configuration-action';
 
@@ -70,11 +72,14 @@ import { ConnectedServiceRefreshCoordinator } from '@/daemon/connectedServices/r
 import { applyConnectedAccountRequestAuthRecovery, refreshExpiredConnectedAccountRequestAuthReplacement } from '@/daemon/connectedServices/requestAuth/ConnectedAccountRequestAuthRecovery';
 import { createDaemonControlApp } from '@/daemon/controlServer';
 import { createPluginReloadController } from '@/plugins/runtime/reload/controller';
+import { createMcpSignInConnectedAccountRegistration } from '@/mcp/oauth/mcpSignInRuntime';
 import { createAdmittedPluginRuntimeFixture } from '@/plugins/testkit/admittedRuntime';
 import { createResolvedContributionRegistry } from '@/plugins/projection/registry/createResolvedContributionRegistry';
 import { issueMcpRequestAuthCapability } from '@/mcp/runtime/issueMcpRequestAuthCapability';
 import { MCP_REQUEST_AUTH_PURPOSE } from '@/mcp/runtime/mcpRequestAuth';
 import * as mcpExecutableBoundary from '@/mcp/runtime/resolveNodeBackedMcpServerCommand';
+import { configuration } from '@/configuration';
+import { readMcpExecutionSource } from '@/mcp/runtime/mcpExecutionSource';
 import { resolveRunnerMcpServers } from '@/mcp/runtime/resolveRunnerMcpServers';
 import { resolveAccountSettingsScopeKey } from '@/settings/accountSettings/accountSettingsScopeKey';
 import { createConnectedAccountRequestAuthClient } from '@happier-dev/plugin-sdk/connected-accounts/request-auth';
@@ -121,7 +126,10 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
   preparedHome = null;
   const homeAccount = { id: harness.accountId };
   const token = harness.token;
-  const credentials = { token, encryption: harness.encryption };
+  const credentials = { token, encryption: harness.encryption, credentialProvenance: 'stored_session' as const };
+  const previousInstallationIdentityFile = configuration.installationIdentityFile;
+  configuration.installationIdentityFile = harness.installationIdentityFile;
+  cleanup.push(async () => { configuration.installationIdentityFile = previousInstallationIdentityFile; });
   if (options?.testPipeline) {
     vi.spyOn(persistenceBoundary, 'readStoredCredentials').mockResolvedValue(credentials);
   }
@@ -140,11 +148,15 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
   cleanup.push(async () => unpublish());
   const featuresSnapshot = await fetchServerFeaturesSnapshot({ serverUrl: homeUrl, token });
   expect(featuresSnapshot.status).toBe('ready');
-  expect(readServerIdentityIdFromFeaturesSnapshot(featuresSnapshot)).toEqual(expect.any(String));
+  const homeIdentity = readServerIdentityIdFromFeaturesSnapshot(featuresSnapshot);
+  if (!homeIdentity) throw new Error('Authenticated Home identity is unavailable');
   expect(resolveQualifiedConnectedAccountAtomicV4Negotiation(featuresSnapshot)).toBe('advertised');
 
   const tls = await createEphemeralTlsServerFixture();
   cleanup.push(() => tls.cleanup());
+  const trustedCAs = getCACertificates('default');
+  setDefaultCACertificates([...trustedCAs, await readFile(tls.caCertificatePath, 'utf8')]);
+  cleanup.push(() => setDefaultCACertificates(trustedCAs));
   let acceptedToken = 'access-1';
   let acceptedTokenExpiresAt = Number.POSITIVE_INFINITY;
   let nextTokenExpiresIn = 3600;
@@ -155,7 +167,11 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
   const upstreamRequests: Array<{ method: string | undefined; path: string | undefined; authenticated: boolean }> = [];
   const mcpHttp = createSecureServer({ key: await readFile(tls.privateKeyPath), cert: await readFile(tls.leafCertificatePath) });
   mcpHttp.on('request', async (request, response) => {
-    bearerRequests.push(request.headers.authorization ?? '');
+    if (!request.headers.authorization) {
+      response.writeHead(401, { 'www-authenticate': 'Bearer resource_metadata="https://authorization.fixture.test/prm", scope="read"' }).end('{}');
+      return;
+    }
+    bearerRequests.push(request.headers.authorization);
     upstreamRequests.push({ method: request.method, path: request.url,
       authenticated: request.headers.authorization === `Bearer ${acceptedToken}` });
     if (request.method === 'POST' && delayedAuthenticationFailures && delayedAuthenticationFailures.releases.length < 2) {
@@ -196,9 +212,7 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
     const body: Buffer[] = [];
     for await (const chunk of request) body.push(Buffer.from(chunk));
     response.setHeader('content-type', 'application/json');
-    if (request.url === '/mcp') {
-      response.writeHead(401, { 'www-authenticate': 'Bearer resource_metadata="https://authorization.fixture.test/prm", scope="read"' }).end('{}');
-    } else if (request.url === '/prm') {
+    if (request.url === '/prm') {
       response.end(JSON.stringify({ resource, authorization_servers: [issuer] }));
     } else if (request.url === '/.well-known/oauth-authorization-server/issuer') {
       response.end(JSON.stringify({ issuer, authorization_endpoint: 'https://authorization.fixture.test/authorize',
@@ -223,7 +237,7 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
   // local HTTP. The Home and bridge network transports remain unmodified.
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
-    if (url.hostname === 'authorization.fixture.test' || url.href === resource) {
+    if (url.hostname === 'authorization.fixture.test') {
       return networkFetch(`http://127.0.0.1:${asAddress.port}${url.pathname}${url.search}`, init);
     }
     return networkFetch(input, init);
@@ -233,6 +247,9 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
   const admitted = await createAdmittedPluginRuntimeFixture({ controller, happyHomeDir: join(harness.baseDir, 'daemon'),
     runtimeOptions: { contributes: createResolvedContributionRegistry({}), pluginIds: [] } });
   cleanup.push(() => admitted.dispose());
+  if (!admitted.registry.connectedAccountContributions?.describe(MCP_SIGN_IN_CONNECTED_SERVICE_REF_V1)) {
+    admitted.registry.connectedAccountContributions?.registerHostConnectedAccountRuntime(createMcpSignInConnectedAccountRegistration());
+  }
   const transactions = createQualifiedConnectedAccountAttemptTransactionAdapters({ credentials,
     getAccountEncryptionMode: async () => harness.encryptionMode, getMachineId: () => machine.id });
   const persistence = createQualifiedConnectedAccountDaemonPersistence({ credentials,
@@ -267,7 +284,7 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
   cleanup.push(async () => runtime.dispose());
 
   const machineSocket = io(homeUrl, { path: '/v1/updates', transports: ['websocket'], autoConnect: false, reconnection: false,
-    auth: { token, clientType: 'machine-scoped', machineId: machine.id, installationId,
+    auth: { token: harness.terminalToken, clientType: 'machine-scoped', machineId: machine.id, installationId,
       installationPublicKey: encodeBase64(keys.publicKey, 'base64url'),
       installationProof: signMachineInstallationProof({ payload: { version: 1, installationId, machineId: machine.id,
         accountId: homeAccount.id }, privateKey: keys.secretKey }),
@@ -286,7 +303,7 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
       resolveCustodianAccountId: async () => homeAccount.id, resolveInstallationId: () => installationId,
       resolveHomeServerIdentityId: async () => readServerIdentityIdFromFeaturesSnapshot(featuresSnapshot) ?? null,
       verifyMachineAdmission: input => verifyMachineRpcAdmissionCurrent({ ...input, privateKey: keys.secretKey,
-        daemonToken: token, serverHttpBaseUrl: homeUrl }) }) });
+        daemonToken: harness.terminalToken, serverHttpBaseUrl: homeUrl }) }) });
   // Exercise the real registered handler with its runtime temporarily unbound.
   // Restoring this dependency must be necessary for the same journey to succeed.
   let rpcRuntime: typeof runtime | null = null;
@@ -400,18 +417,15 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
   const unavailableSignIn = () => execute({ actionId: 'mcp.servers.signIn.start', input: { serverId: 'server-one' },
     context: { surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' },
       externalActionTarget: { kind: 'machine', machineId: machine.id } } });
-  if (cliExecute) {
-    expect(await unavailableSignIn()).toMatchObject({ ok: false, errorCode: 'mcp_sign_in_not_supported' });
-  } else {
-    await expect(unavailableSignIn()).rejects.toMatchObject({ code: 'mcp_sign_in_not_supported' });
-  }
+  expect(await unavailableSignIn()).toMatchObject({ ok: false, errorCode: 'mcp_sign_in_not_supported',
+    failureCause: { phase: 'mcp.sign_in.service_description' } });
   expect(authorizationBodies).toEqual([]);
   rpcRuntime = runtime;
   const begun = await execute({ actionId: 'mcp.servers.signIn.start', input: { serverId: 'server-one',
     ...(options?.ownClient ? { client: { clientId: 'fixture-own-app' } } : {}) },
     context: { surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' },
       externalActionTarget: { kind: 'machine', machineId: machine.id } } });
-  expect(begun).toMatchObject({ ok: true });
+  expect(begun, begun.ok ? undefined : JSON.stringify({ code: begun.errorCode, cause: begun.failureCause })).toMatchObject({ ok: true });
   if (!begun.ok) throw new Error('Sign-in start failed');
   let attempt = MCP_SERVER_ACTION_OUTPUT_SCHEMAS_V1['mcp.servers.signIn.start'].parse(begun.result);
   let state = new URL(attempt.authorizationUrl).searchParams.get('state')!;
@@ -464,7 +478,7 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
   await broker.listen({ host: '127.0.0.1', port: 0 });
   const brokerAddress = broker.server.address();
   if (!brokerAddress || typeof brokerAddress === 'string') throw new Error('Broker listener unavailable');
-  const issuance = { parentSessionId: 'fixture-session', materializationBaseDir: join(harness.baseDir, 'materials'),
+  const issuance = { parentSessionId: harness.sessionId, materializationBaseDir: join(harness.baseDir, 'materials'),
     readAccountSettingsSnapshot: () => ({ source: 'network' as const, settings: accountSettingsParse({}), rawSettings: {}, settingsVersion: 1,
       loadedAtMs: Date.now(), settingsSecretsReadKeys: [], mcpServerCatalog: catalog }),
     establishedOwner: established, activatePurposeBindings: purposes.activatePurposeBindings, registry: subjects,
@@ -556,7 +570,16 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
       }),
     },
     credentials, accountCredentials: credentials, accountSettings: runnerSnapshot.settings, accountSettingsSnapshot: runnerSnapshot,
+    readExecutionSource: signal => readMcpExecutionSource({ credentials, catalogCredentials: credentials,
+      sessionId: harness.sessionId, machineId: machine.id, serverHttpBaseUrl: homeUrl, signal,
+      accountSession: { serverId: homeIdentity, homeServerIdentityId: homeIdentity, isCurrent: () => active } }),
     machineId: machine.id, directory: harness.baseDir, tmpDir: harness.baseDir, includeHappierMcpServer: false,
+    isolationEnabled: false,
+    mcpPermissionHandler: {
+      handleToolCall: async (_requestId, toolName) => toolName === formatMcpToolWireNameV1('fixture', 'ping')
+        ? { decision: 'approved' }
+        : { decision: 'denied' },
+    },
     sessionMetadata: { mcpSelectionV1: { v: 1, managedServersEnabled: false, forceIncludeServerIds: ['server-one'], forceExcludeServerIds: [] } },
   });
   cleanup.push(async () => materialized.happierMcpServer.stop());
@@ -568,7 +591,8 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
   await client.connect(new StdioClientTransport({ command: bridge.command, args: bridge.args, env: { ...env, ...bridge.env,
     NODE_EXTRA_CA_CERTS: tls.caCertificatePath, NODE_OPTIONS: '--conditions=happier-source' } }));
-  expect(CallToolResultSchema.parse(await client.callTool({ name: 'ping', arguments: {} })).content).toEqual([{ type: 'text', text: 'pong' }]);
+  const firstPing = CallToolResultSchema.parse(await client.callTool({ name: 'ping', arguments: {} }));
+  expect(firstPing.content).toEqual([{ type: 'text', text: 'pong' }]);
   const beforeRefresh = await readQualifiedConnectedAccountCredentialV4({ token, ref: {
     service: HOST_CONNECTED_ACCOUNT_SERVICE_REF_V1, accountId: 'server-one',
   } });
@@ -645,7 +669,7 @@ export async function exerciseMcpOAuthSocketRequestAuth(options?: Readonly<{ tes
     const beforeRevokedTest = bearerRequests.length;
     expect(DaemonMcpServersTestResponseSchema.parse(await call(RPC_METHODS.DAEMON_MCP_SERVERS_TEST,
       { t: 'byId', machineId: machine.id, serverId: 'server-one', directory: harness.baseDir }, false)))
-      .toMatchObject({ ok: false, errorCode: 'materialization_failed' });
+      .toMatchObject({ ok: false, errorCode: 'mcp_sign_in_required' });
     expect(bearerRequests).toHaveLength(beforeRevokedTest);
   }
 }

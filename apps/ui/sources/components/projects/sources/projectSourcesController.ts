@@ -549,11 +549,12 @@ export function createProjectSourcesController(scope: ServerAccountScope, execut
                 const submittedDraft = current ? draft : createIntent!.draft;
                 const basis = current ? draftBases.get(current.id) ?? draftOf(current) : submittedDraft;
                 // Only a first Save repeats who has access. Later the list goes along only when the owner changes it.
-                const repeatsAudience = current !== null && await audienceUnrecorded(current);
+                const fields = editedFields(submittedDraft, basis);
+                const repeatsAudience = current !== null && fields.audience === undefined && await audienceUnrecorded(current);
                 let created: ReturnType<typeof ProjectSourcesCreateActionOutputV1Schema.parse> | null = null;
                 const result = current
                     ? ProjectSourcesUpdateOutputV1Schema.parse(await invoke('projects.sources.update', { serverId: scope.serverId, sourceId: current.id, expectedRevision: current.revision,
-                        patch: { ...(repeatsAudience ? { audience: current.audience } : {}), ...editedFields(draft, basis) } }))
+                        patch: { ...(repeatsAudience ? { audience: current.audience } : {}), ...fields } }))
                     : created = ProjectSourcesCreateActionOutputV1Schema.parse(await invoke('projects.sources.create', createIntent!.input, undefined, createIntent!.input.requestKey));
                 if (disposed) return;
                 if (result.ok) {

@@ -233,10 +233,17 @@ export async function executeItemShareActionV1<Result>(input: Readonly<{
   callHome(shares?: ItemSharesV1): Promise<Result>;
 }>): Promise<Result | ActionExecuteFailure> {
   const shares = readItemSharesOfAction(input.actionId, input.input);
-  const result = shares ? await pressItemShareV1(shares, { openRecord: input.openRecord, callHome: input.callHome,
+  let shareRecord: ItemShareRecordHost | undefined;
+  const result = shares ? await pressItemShareV1(shares, {
+    openRecord: async itemKind => {
+      shareRecord = await input.openRecord(itemKind);
+      return shareRecord;
+    },
+    callHome: input.callHome,
     readFailure: shares.readFailure ?? readActionFailureEnvelope,
     readAdded: added => ({ gained: readGainedAccessV1(added), createdId: readCreatedId(added) }) }) : await input.callHome();
   const project = readSavedProject(input.actionId, input.input, result);
-  if (project) await recordProjectOwner(project, () => input.openRecord('artifact'));
+  if (project) await recordProjectOwner(project, async () =>
+    (shares?.itemKind === 'artifact' ? shareRecord : undefined) ?? input.openRecord('artifact'));
   return result;
 }

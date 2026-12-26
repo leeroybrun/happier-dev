@@ -4,11 +4,14 @@ export type ConnectedAccountSocketHomeFixture = Readonly<{
     accountId: string;
     machineId: string;
     token: string;
+    terminalToken: string;
     installationId: string;
+    installationIdentityFile: string;
+    sessionId: string;
     keys: Readonly<{ publicKey: Uint8Array; secretKey: Uint8Array }>;
     encryptionMode: 'plain' | 'e2ee';
     machineEncryptionKey: Uint8Array | null;
-    encryption: Readonly<{ type: 'dataKey'; machineKey: Uint8Array; publicKey: Uint8Array }> | null;
+    encryption: Readonly<{ type: 'dataKey'; machineKey: Uint8Array; publicKey: Uint8Array; contentRoot: Uint8Array }> | null;
     close(): Promise<void>;
 }>;
 

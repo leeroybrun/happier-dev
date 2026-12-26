@@ -1,20 +1,25 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import nacl from 'tweetnacl';
 import { MACHINE_PLAIN_DATA_KEY_MARKER, decodeBase64 } from '@happier-dev/protocol';
 
-import { createLightSqliteHarness } from './lightSqliteHarness.ts';
+import { createAccountTokenForTests, createLightSqliteHarness } from './lightSqliteHarness.ts';
 import { createAuthenticatedTestApp } from '../app/api/testkit/sqliteFastify.ts';
 import { registerQualifiedConnectedAccountCredentialRoutesV4 } from '../app/api/routes/connect/qualifiedConnectedAccounts/registerQualifiedConnectedAccountCredentialRoutesV4.ts';
 import { registerConnectedAccountAttemptTransactionRoutes } from '../app/api/routes/connect/connectedAccountAttemptTransactions/registerConnectedAccountAttemptTransactionRoutes.ts';
-import { registerMachineAdmissionRoutes } from '../app/api/routes/machines/registerMachineAdmissionRoutes.ts';
+import { machinesRoutes } from '../app/api/routes/machines/machinesRoutes.ts';
+import { sessionRoutes } from '../app/api/routes/session/sessionRoutes.ts';
+import { registerPluginAvailabilityRoutes } from '../app/plugins/availability/routes.ts';
 import { featuresRoutes } from '../app/api/routes/features/featuresRoutes.ts';
 import { accountRoutes } from '../app/api/routes/account/accountRoutes.ts';
 import { startSocket } from '../app/api/socket.ts';
-import { auth } from '../app/auth/auth.ts';
 import { db } from '../storage/db.ts';
 import { initiateShutdown } from '../utils/process/shutdown.ts';
-import { createSignedAccountContentBinding } from './accountEncryption.ts';
-import { sealEncryptedDataKeyEnvelopeV1 } from '@happier-dev/protocol/crypto/encryptedDataKeyEnvelopeV1';
+import { createMachineTerminalTokenForTests } from './machineTerminal.testkit.ts';
+import { changesRoutes } from '../app/api/routes/changes/changesRoutes.ts';
+import { createEnrolledE2eeFixtureAccount } from './accountEncryption.ts';
+import { createMachineDataEncryptionKeyV1 } from '@happier-dev/protocol/machines/machineStoredContent';
+import { readOrCreateInstallationIdentity } from '../../../cli/src/daemon/identity/store.ts';
 import { createMachineContentCodec } from '../../../cli/src/api/machine/machineStoredContent.ts';
 
 // The executable fixture stays with the server so its @ alias resolves to
@@ -42,30 +47,32 @@ export async function createConnectedAccountSocketHome({ encryptionMode = 'plain
         } finally { await harness.close(); }
     };
     try {
-        const contentKeys = encryptionMode === 'e2ee' ? nacl.box.keyPair() : null;
-        const account = await db.account.create({ data: { encryptionMode,
-            ...(contentKeys ? createSignedAccountContentBinding(contentKeys.publicKey) : {}) } });
-        const token = await auth.createToken(account.id, undefined, { signIn: { none: "readiness" }, kind: 'account', authority: 'present_user' });
-        const keys = nacl.sign.keyPair();
-        const installationId = randomUUID();
-        const machineEncryptionKey = contentKeys ? nacl.randomBytes(32) : null;
-        const machineCodec = createMachineContentCodec(machineEncryptionKey
-            ? { encryptionMode: 'e2ee', encryptionKey: machineEncryptionKey, encryptionVariant: 'dataKey' }
-            : { encryptionMode: 'plain' });
+        const encrypted = encryptionMode === 'e2ee' ? await createEnrolledE2eeFixtureAccount() : null;
+        const account = encrypted ?? await db.account.create({ data: { encryptionMode } });
+        const token = await createAccountTokenForTests(account.id, { kind: 'account', authority: 'present_user', signIn: 'new' });
+        const installationIdentityFile = join(harness.baseDir, 'installation-identity.json');
+        const installation = await readOrCreateInstallationIdentity(installationIdentityFile);
+        const keys = { publicKey: decodeBase64(installation.publicKey, 'base64url'), secretKey: decodeBase64(installation.privateKey, 'base64url') };
+        const { installationId } = installation;
+        const machineKey = encrypted ? createMachineDataEncryptionKeyV1({ contentRoot: encrypted.cliEncryption.contentRoot,
+            randomBytes: nacl.randomBytes }) : null;
+        const machineCodec = createMachineContentCodec(machineKey ? { encryptionMode: 'e2ee', ...machineKey } : { encryptionMode: 'plain' });
         const machine = await db.machine.create({ data: {
             id: randomUUID(), accountId: account.id, active: true,
             installationId, installationPublicKey: new Uint8Array(keys.publicKey),
             metadata: machineCodec.encodeStored({ host: 'OAuth fixture', platform: 'linux', happyCliVersion: 'test',
                 homeDir: harness.baseDir, happyHomeDir: harness.baseDir }),
-            dataEncryptionKey: contentKeys && machineEncryptionKey
-                ? sealEncryptedDataKeyEnvelopeV1({ purpose: 'artifact', suite: 'legacy', dataKey: machineEncryptionKey, recipientPublicKey: contentKeys.publicKey,
-                    randomBytes: nacl.randomBytes })
-                : new Uint8Array(decodeBase64(MACHINE_PLAIN_DATA_KEY_MARKER, 'base64')),
+            dataEncryptionKey: new Uint8Array(machineKey?.dataEncryptionKey ?? decodeBase64(MACHINE_PLAIN_DATA_KEY_MARKER, 'base64')),
         } });
+        const terminalToken = await createMachineTerminalTokenForTests({ accountId: account.id, machineId: machine.id });
         registerQualifiedConnectedAccountCredentialRoutesV4(home);
         registerConnectedAccountAttemptTransactionRoutes(home);
-        registerMachineAdmissionRoutes(home);
+        const session = await db.session.create({ data: { accountId: account.id, tag: randomUUID(), metadata: '{}' } });
+        machinesRoutes(home);
+        sessionRoutes(home);
+        registerPluginAvailabilityRoutes(home);
         accountRoutes(home);
+        changesRoutes(home);
         featuresRoutes(home);
         startSocket(home);
         await home.listen({ host: '127.0.0.1', port: 0 });
@@ -76,10 +83,9 @@ export async function createConnectedAccountSocketHome({ encryptionMode = 'plain
             baseUrl: `http://127.0.0.1:${address.port}`,
             accountId: account.id,
             machineId: machine.id,
-            token, keys, installationId, encryptionMode,
-            machineEncryptionKey,
-            encryption: contentKeys ? { type: 'dataKey', machineKey: new Uint8Array(contentKeys.secretKey),
-                publicKey: new Uint8Array(contentKeys.publicKey) } : null,
+            token, terminalToken, keys, installationId, installationIdentityFile, encryptionMode, sessionId: session.id,
+            machineEncryptionKey: machineKey?.encryptionKey ?? null,
+            encryption: encrypted?.cliEncryption ?? null,
             close,
         };
     } catch (error) {
