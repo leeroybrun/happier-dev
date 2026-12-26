@@ -1927,29 +1927,6 @@ describe('createActionExecutor (durable plugin approval caller provenance)', () 
     }));
   });
 
-  it('refuses to create a durable Workflow approval without its accepted authorization', async () => {
-    const approvalsCreate = vi.fn();
-    const executor = createActionExecutor({
-      approvalsCreate,
-      readActionsSettings: context => ActionsSettingsV1Schema.parse({ v: 1, actions: Object.fromEntries(ActionIdSchema.options.map(actionId => [actionId, { approvalRequiredSurfaces: [context.surface ?? 'ui'] }])) }),
-    } as unknown as ActionExecutorDeps);
-
-    await expect(executor.execute('agents.backends.list', {}, {
-      surface: 'cli',
-      authority: 'account_automation',
-      serverId: 'server-1',
-      actionRequestId: 'request-workflow-2',
-      runtimeAccountId: 'account-1',
-      actionRequestAttributionV1: workflowRequesterAttribution,
-      actionCaller: {
-        kind: 'workflowRun',
-        runId: 'run-2',
-        authorization: { admittedPermissionCeiling: 'default' } as never,
-      },
-    })).resolves.toMatchObject({ ok: false, errorCode: 'approval_origin_unavailable' });
-    expect(approvalsCreate).not.toHaveBeenCalled();
-  });
-
   it('refuses a Workflow approval with accepted authorization but no identified requester', async () => {
     const approvalsCreate = vi.fn();
     const executor = createActionExecutor({ approvalsCreate, readActionsSettings: context => ActionsSettingsV1Schema.parse({ v: 1, actions: Object.fromEntries(ActionIdSchema.options.map(actionId => [actionId, { approvalRequiredSurfaces: [context.surface ?? 'ui'] }])) }) });

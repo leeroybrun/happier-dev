@@ -682,7 +682,9 @@ describe('createActionExecutor (review.start)', () => {
       reviewers: [{ kind: 'engine', engineId: 'codex' }, { kind: 'engine', engineId: 'claude' }] }, {
       surface: caller === 'plugin' ? 'plugin' : 'ui',
       defaultSessionId: 'reviewer-session',
-      ...(caller === 'workflow' || caller === 'detached workflow' ? { actionCaller: { kind: 'workflowRun' as const, runId: 'visible-run' } } : {}),
+      ...(caller === 'workflow' || caller === 'detached workflow' ? { actionCaller: {
+        kind: 'workflowRun' as const, runId: 'visible-run', authorization: { principal: { kind: 'host' as const }, admittedPermissionCeiling: 'default' as const },
+      } } : {}),
       ...(caller === 'plugin' ? { executionRunWorkflowRunId: 'visible-run',
         actionCaller: { kind: 'plugin' as const, pluginId: 'happier.triage', occurrenceId: 'triage-occurrence' } } : {}),
     });

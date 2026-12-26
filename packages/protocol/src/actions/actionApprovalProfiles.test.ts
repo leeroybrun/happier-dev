@@ -418,7 +418,7 @@ it('carries a saved Workflow approval for the exact contributed effect through t
   const reviewedInput = { environmentId: 'preview-child', deploymentId: 'preview-deployment' };
   const runId = 'preview-workflow-run';
   const context = { surface: 'agent' as const, authority: 'account_automation' as const,
-    actionCaller: { kind: 'workflowRun' as const, runId }, executionRunWorkflowRunId: runId,
+    actionCaller: { kind: 'workflowRun' as const, runId, authorization: { principal: { kind: 'host' as const }, admittedPermissionCeiling: 'default' as const } }, executionRunWorkflowRunId: runId,
     runtimeAccountId: 'reviewer', serverId: 'home', actionRequestId: 'status-step' };
   let settings = normalizeActionsSettingsV1(undefined);
   const executor = createActionExecutor({
@@ -465,7 +465,7 @@ it('W3B-02b: reads approvedOperation once per step across prepare and dispatch f
   const reviewedInput = { environmentId: 'preview-child', deploymentId: 'preview-deployment' };
   const runId = 'preview-workflow-run';
   const baseContext = { surface: 'agent' as const, authority: 'account_automation' as const,
-    actionCaller: { kind: 'workflowRun' as const, runId }, executionRunWorkflowRunId: runId,
+    actionCaller: { kind: 'workflowRun' as const, runId, authorization: { principal: { kind: 'host' as const }, admittedPermissionCeiling: 'default' as const } }, executionRunWorkflowRunId: runId,
     runtimeAccountId: 'reviewer', serverId: 'home', actionRequestId: `${runId}/leaf-1/0` };
   const reads: string[] = [];
   let consented = true;

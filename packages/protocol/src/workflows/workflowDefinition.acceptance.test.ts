@@ -36,6 +36,21 @@ describe('workflow definition acceptance contract', () => {
       approvedOperation: { ...approvedOperation, bypassApprovals: true } }).success).toBe(false);
     expect(WorkflowDefinitionArtifactBodyV1Schema.safeParse({ kind: 'workflow-definition.v1', definition, approvedOperation }).success).toBe(false);
   });
+  it('rejects a Workflow snapshot without an admitted principal', () => {
+    const definition = createDeepWorkflowDefinition();
+    const snapshot = {
+      startedBy: 'user', authoredDefinition: definition, materializedLeaves: [], frozenChildren: {}, workDepth: 0,
+      metadata: null, definition, inputs: {}, machineId: 'host', executionTarget: { kind: 'session' },
+      workspaceTarget: { project: { machineId: 'host', directory: '/repo', checkoutRootPath: '/repo' } },
+      source: { kind: 'inline' }, origin: { kind: 'direct' },
+    };
+    const accepted = WorkflowAcceptedSnapshotV1Schema.parse({
+      ...snapshot, authorization: { admittedPermissionCeiling: 'default', principal: { kind: 'host' } },
+    });
+    const { principal: _principal, ...incompleteAuthorization } = accepted.authorization;
+    expect(WorkflowAcceptedSnapshotV1Schema.safeParse({ ...accepted, authorization: incompleteAuthorization }).success).toBe(false);
+  });
+
   it('rejects revision actors in the public Workflow header', () => {
     const header = { kind: 'workflow-definition.v1', definitionId: 'workflow-1',
       revision: { headerVersion: 1, bodyVersion: 1 }, metadata: { title: 'Review' } };

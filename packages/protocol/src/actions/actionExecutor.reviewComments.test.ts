@@ -770,7 +770,9 @@ describe('createActionExecutor (review comments)', () => {
       return { items: [], cursor: requests.length === 1 ? 'second-page' : null };
     } }));
     await expect(executor.execute('reviews.comments.list', { sessionId: 'origin', allPages: true }, {
-      surface: 'rpc', serverId: 'server', signal, actionCaller: { kind: 'workflowRun', runId: 'run' },
+      surface: 'rpc', serverId: 'server', signal, actionCaller: {
+        kind: 'workflowRun', runId: 'run', authorization: { principal: { kind: 'host' }, admittedPermissionCeiling: 'default' },
+      },
     })).resolves.toEqual({ ok: true, result: { items: [], cursor: null } });
     expect(requests).toEqual([undefined, 'second-page'].map((cursor) => ({
       actionId: 'reviews.comments.list', serverId: 'server', signal,
