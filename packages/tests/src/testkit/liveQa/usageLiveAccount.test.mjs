@@ -12,6 +12,16 @@ import * as liveUsage from './usageLiveAccount.mjs';
 
 const { withLiveUsageAccount } = liveUsage;
 
+function fixtureHomeChallenge(home) {
+    return Response.json({
+        challengeId: 'fixture-challenge',
+        nonce: 'fixture-nonce',
+        issuedAt: '2026-12-22T00:00:00.000Z',
+        expiresAt: '2026-12-22T00:01:00.000Z',
+        audience: { origin: home.origin },
+    });
+}
+
 if (process.env.USAGE_FIXTURE_TEST_LEGACY_AUTH === '1') {
     test('a worker with the older testkit refuses before creating an Account', async t => {
         const scratch = await mkdtemp(join(tmpdir(), 'usage-account-legacy-test-'));
@@ -123,9 +133,7 @@ if (process.env.USAGE_FIXTURE_TEST_LEGACY_AUTH === '1') {
             const path = new URL(input).pathname;
             calls.push(path);
             if (path === '/v1/auth/challenge') {
-                return Response.json({ challengeId: 'fixture-challenge', nonce: 'fixture-nonce',
-                    issuedAt: '2026-12-22T00:00:00.000Z', expiresAt: '2026-12-22T00:01:00.000Z',
-                    audience: { origin: home.origin } });
+                return fixtureHomeChallenge(home);
             }
             if (path === '/v1/auth') {
                 const proof = JSON.parse(init.body);
@@ -181,6 +189,7 @@ if (process.env.USAGE_FIXTURE_TEST_LEGACY_AUTH === '1') {
             if (path === '/v1/features') {
                 return Response.json({ features: {}, capabilities: { serverIdentity: { serverIdentityId: 'srv_usageFixture' } } });
             }
+            if (path === '/v1/auth/challenge') return fixtureHomeChallenge(home);
             assert.equal(path, '/v1/auth');
             assert.ok(locator, 'the recovery locator must exist before provisioning');
             assert.ok(await stat(locator));
@@ -196,7 +205,7 @@ if (process.env.USAGE_FIXTURE_TEST_LEGACY_AUTH === '1') {
                 events.push(step);
             },
         }, () => assert.fail('an unconfirmed Account must not reach the caller')), error => error === replyLost);
-        assert.deepEqual(requests, ['/v1/features', '/v1/auth']);
+        assert.deepEqual(requests, ['/v1/features', '/v1/auth/challenge', '/v1/auth']);
         assert.deepEqual(events, ['fixture_recovery_locator']);
         assert.ok(await stat(locator), 'the Account may have been created even when its reply was lost');
     });
@@ -254,6 +263,7 @@ if (process.env.USAGE_FIXTURE_TEST_LEGACY_AUTH === '1') {
                 case '/v1/account/profile':
                     return erased ? Response.json({}, { status: formerProfileStatus }) : Response.json({ id: accountId });
                 case '/v1/auth/challenge': {
+                    if (!recoveryKey) return fixtureHomeChallenge(home);
                     const stored = JSON.parse(await readFile(locator(), 'utf8'));
                     assert.equal(stored.accountId, accountId, 'persist Account identity before the first enrollment request');
                     assert.ok(stored.recoveryKey === recoveryKey, 'preserve the creation recovery key');
