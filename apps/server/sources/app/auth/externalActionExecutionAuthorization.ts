@@ -7918,6 +7918,7 @@ async function verifyWorkspaceSyncProjectSourcePacket(
 
 export type ResolvedWorkspaceSyncSourceWriterCleanupDestination = Readonly<{
     writer: Exclude<Awaited<ReturnType<typeof resolveMachineAdmission>>, { kind: 'denied' }>;
+    receivingMachineAdmission: SocketRpcMachineAdmissionContextV1;
     destination: Readonly<{
         id: string;
         accountId: string;
@@ -7981,8 +7982,10 @@ export async function resolveWorkspaceSyncSourceWriterCleanupDestination(params:
     ) {
         return null;
     }
+    const { kind: _kind, ...receivingMachineAdmission } = targetAdmission;
     return {
         writer,
+        receivingMachineAdmission,
         destination: {
             id: destination.id,
             accountId: destination.accountId,

@@ -34,6 +34,7 @@ import { createPlainProjectAccountRefRow } from '@/workspaces/projectAccountRows
 import { readProjectAccountRows } from '@/workspaces/projectAccountRows';
 import { sealExternalActionRequesterAccountContextV1, sealSessionRequesterHandoffWorkspaceCaptureRpcRequestV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { computeExternalActionRequestEnvelopeDigestV1 } from '@happier-dev/protocol/actions/externalActionExecutionAuthorization';
+import { computeActionInputApprovalDigestV1 } from '@happier-dev/protocol/actions/decisionAuthority';
 import { readMachineActionRpcResult } from '@happier-dev/protocol/actions/executor/actionFailureEnvelope';
 import { readRpcErrorCode } from '@happier-dev/protocol/rpcErrors';
 import { readRequesterAccountActionContext, requesterActionContext } from '@/daemon/sessionEncryption/requesterAccountActionContext';
@@ -897,6 +898,42 @@ it.skipIf(process.platform !== 'linux').each([false, true])(
   const created = await link('owner-link');
   expect(created, JSON.stringify({ created, target: setup.targetRpcDiagnostics }))
     .toMatchObject({ ok: true, result: { created: true } });
+  expect(await readFile(join(setup.targetPath, 'payload.txt'), 'utf8')).toBe('before quiesce');
+});
+
+it.skipIf(process.platform !== 'linux')('stops an encrypted link to another Account and keeps its files', async () => {
+  executionBoundary.member = false;
+  const setup = await createRequesterWorkspaceSyncFixture({ role: 'manage', socketIo, remoteTarget: true,
+    sourceCustodianAccountId: 'member-a', targetCustodianAccountId: 'requester', accountMode: 'e2ee',
+    sourceResourceMode: 'e2ee', targetResourceMode: 'e2ee', workerCleanCopy: true, originalActionHomeHttp: true });
+  const { purpose: _purpose, ...replica } = setup.request.actionInput;
+  await rm(setup.targetPath, { recursive: true });
+  const created = await setup.executeNativeRelationshipAction(await setup.prepareInvocation({ ...setup.request, actionInput: replica }));
+  expect(created).toMatchObject({ ok: true, result: { created: true } });
+  if (!created.ok) throw new Error('Sync creation failed');
+  const { relationshipId } = WorkspaceSyncRelationshipCreateResultV1Schema.parse(created.result);
+  const target = setup.envelope.target;
+  if (!target) throw new Error('Native relationship envelope has no target');
+  const actionId = 'workspace.sync.relationship.terminate';
+  const requestId = 'stop-owner-link';
+  const input = { relationshipId, controllerMachineId: setup.installed.machineId };
+  const dispatch = (presentUserConfirmation?: NonNullable<Parameters<typeof dispatchOriginalAccountAction>[0]['invocation']>['presentUserConfirmation']) =>
+    dispatchOriginalAccountAction({ actionId, input, requestId,
+    target, credentials: setup.credentials, serverHttpBaseUrl: setup.installed.serverHttpBaseUrl,
+    serverIdentityId: setup.installed.homeServerIdentityId, authority: 'present_user',
+    invocation: { surface: 'ui', authority: 'present_user', caller: { kind: 'host' },
+      ...(presentUserConfirmation ? { presentUserConfirmation } : {}) } });
+  const review = await dispatch();
+  expect(review).toMatchObject({ ok: false, errorCode: 'action_interactive_review_required' });
+  if (review.ok || !review.details || typeof review.details !== 'object'
+    || !('reviewDigest' in review.details) || typeof review.details.reviewDigest !== 'string') {
+    throw new Error('Stop review unavailable');
+  }
+  const stopped = await dispatch({ actionId, requestId, accountId: setup.authorization.binding.accountId,
+    serverId: setup.installed.homeServerIdentityId, target, reviewDigest: review.details.reviewDigest,
+    inputDigest: computeActionInputApprovalDigestV1(actionId, input) });
+  expect(stopped, JSON.stringify({ stopped, source: setup.rpcDiagnostics.slice(-8), target: setup.targetRpcDiagnostics.slice(-8) }))
+    .toMatchObject({ ok: true, result: { relationshipId, terminated: true } });
   expect(await readFile(join(setup.targetPath, 'payload.txt'), 'utf8')).toBe('before quiesce');
 });
 

@@ -2428,6 +2428,7 @@ export function registerSocketRpcHandlers(params: Readonly<{
                             receiverInstallationId: cleanupAdmitted.destination.installationId,
                             accountId: cleanupAdmitted.destination.accountId,
                             receiverEncryptionMode: cleanupAdmitted.destination.encryptionMode,
+                            receivingMachineAdmission: cleanupAdmitted.receivingMachineAdmission,
                         };
                     }
                     if (!externalActionExecution?.success || !verifiedExternalAction) return null;
@@ -2453,6 +2454,7 @@ export function registerSocketRpcHandlers(params: Readonly<{
                 const admitted = await readCurrent();
                 if (!admitted) { callback?.(buildForbiddenRpcResponse()); return; }
                 machineAdmission = admitted.context;
+                receivingMachineAdmission = admitted.receivingMachineAdmission;
                 admittedMachineTarget = {
                     machineId: admitted.receiverId,
                     custodianAccountId: admitted.accountId,

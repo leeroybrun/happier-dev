@@ -372,10 +372,19 @@ describe('Machine receiver current admission on SQLite', () => {
                 v: 1, ok: true,
                 destinationInstallation: { machineId: victimMachine.id, installationId: victimMachine.installationId },
             });
-            expect((await verifyHttp(victimMachine, victimKey, victimReleaseMethod, legitimateRouting)).statusCode).toBe(200);
+            const receiverAdmission = { actorAccountId: attacker.id, custodianAccountId: victim.id,
+                machineId: victimMachine.id, installationId: victimMachine.installationId, role: 'use', encryptionMode: 'plain' };
+            const receivedDependency = buildRouting('dependencies', victimMachine.id);
+            const dependencyMethod = `${victimMachine.id}:${phaseMethod('dependencies')}`;
+            const verifiedDependency = await verifyHttp(victimMachine, victimKey, dependencyMethod, receivedDependency);
+            expect(verifiedDependency.statusCode).toBe(200);
             const okSocket = await callSocket(victimMachine, victimReleaseMethod, legitimateRouting);
             expect(okSocket.forwarded, JSON.stringify(okSocket.result)).toHaveLength(1);
             expect(okSocket.result).toMatchObject({ ok: true });
+            const dependencies = await callSocket(victimMachine, dependencyMethod, receivedDependency);
+            expect(dependencies.result).toMatchObject({ ok: true });
+            expect(dependencies.forwarded).toMatchObject([{ machineAdmission: writerContext, receivingMachineAdmission: receiverAdmission }]);
+            expect(verifiedDependency.json()).toMatchObject({ v: 1, ok: true, receivingMachineAdmission: receiverAdmission });
 
             // 4. Instant revocation: deleting the grant immediately revokes discovery, verify, and socket forwarding
             await db.machineGrant.delete({ where: { principalKind: 'account', machineId_accountId: { machineId: victimMachine.id, accountId: attacker.id } } });

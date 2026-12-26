@@ -345,7 +345,7 @@ export function registerMachineAdmissionRoutes(app: Fastify): void {
                     || receiver.installationId !== cleanupAdmitted.destination.installationId) {
                     return reply.code(403).send({ error: 'access_denied' });
                 }
-                return reply.send({ v: 1, ok: true });
+                return reply.send({ v: 1, ok: true, receivingMachineAdmission: cleanupAdmitted.receivingMachineAdmission });
             }
             const writer = await resolveMachineAdmissionFromFactsInTx(db, prefetchedMachines.get(writerRouting.sourceWriter.machineId) ?? null, {
                 actorAccountId: writerRouting.source.sourceContext.machineAdmission.custodianAccountId,

@@ -545,6 +545,10 @@ export async function createRequesterWorkspaceSyncFixture(options: Readonly<{
           machineId: options.remoteTarget ? 'target-parent' : installed.machineId,
           installationId: receiverInstallation.installationId, role: options.remoteTarget ? 'manage' : role,
           encryptionMode: options.remoteTarget ? targetResourceMode : sourceResourceMode },
+        // Home forwards both the installed writer and this writer's current physical target admission.
+        ...(installedWriterControl ? { receivingMachineAdmission: { actorAccountId: sourceCustodianAccountId,
+          custodianAccountId: targetCustodianAccountId, machineId: 'target-parent', installationId: receiverInstallation.installationId,
+          role: 'manage' as const, encryptionMode: targetResourceMode } } : {}),
         // Root-free control carries the installed SOURCE's authority.
         callerAuthority: installedWriterControl ? 'present_user' : sourceContext?.callerAuthority ?? 'present_user',
         ...(installedWriterControl ? {} : { sessionActionOrigin: sourceContext?.sessionActionOrigin,
