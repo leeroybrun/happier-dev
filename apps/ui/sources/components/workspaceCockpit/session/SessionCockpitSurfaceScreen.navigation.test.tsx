@@ -7,7 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginMachineExecutionOriginV1 } from '@happier-dev/protocol/machines/administration/pluginMachineExecutionOriginV1';
 import { normalizePluginUiDestinationBindingV1 } from '@happier-dev/protocol/plugins/ui';
 
-import { invokeTestInstanceHandler, renderScreen, standardCleanup } from '@/dev/testkit';
+import { InjectedAuthProvider } from '@/auth/context/AuthContext';
+import { invokeTestInstanceHandler, renderScreen as renderTestScreen, standardCleanup } from '@/dev/testkit';
 import { loadSyncSingletonForTests } from '@/dev/testkit/harness/syncSingletonLoader';
 import type { Message } from '@happier-dev/session-core/messages';
 import type { SessionMobileSurface } from './sessionCockpitState';
@@ -17,6 +18,13 @@ import { useDestinationRouter } from '@/components/appShell/workspace/Destinatio
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const CockpitNavigatorFocusContext = React.createContext(true);
+
+function renderScreen(element: React.ReactElement) {
+    // Retained scenes include the real Connections pane, which reads the shell's Auth context.
+    return renderTestScreen(element, {
+        wrapper: ({ children }) => <InjectedAuthProvider credentials={null}>{children}</InjectedAuthProvider>,
+    });
+}
 
 const persistedStorage = vi.hoisted(() => new Map<string, string>());
 const canonicalSessionPluginRuntime = vi.hoisted(() => ({ values: [] as object[] }));
