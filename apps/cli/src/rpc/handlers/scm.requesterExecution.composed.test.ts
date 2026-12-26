@@ -1625,6 +1625,7 @@ describe.skipIf(process.platform !== 'linux')('Session-less Project SCM placemen
     onTestFinished(() => subscription.dispose());
     const catalog = createStorageCategoryCatalog({ happyHomeDir: f.directory, activeServerDir,
       tempRoot: join(f.directory, 'absent-tmp'), managedSessionDirectories: owner,
+      scmRegistry: createTestGitScmBackendRegistry(),
       readTrackedSessions: () => [{ sessionId: 'storage-session', cwd: allocation.directory, running: false, stoppedAt: 1 }] });
     const item = (await catalog.discover()).find(item => item.path === allocation.directory);
     expect(item).toMatchObject({ categoryId: 'sessionFolders', sessionId: 'storage-session' });
