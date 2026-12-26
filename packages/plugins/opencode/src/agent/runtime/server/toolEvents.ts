@@ -19,13 +19,15 @@ function isHappierActionExecuteTool(toolName: string): boolean {
   return toolName === happierActionExecuteToolName || toolName === 'happier_action_execute';
 }
 
-function readNativeHappierActionError(part: OpenCodeToolPart): string | undefined {
-  if (part.state.status !== 'error') return undefined;
-  // V1 uses error text, V2 history a SessionError and V2 events wrap the SessionError in output.
-  const error = part.state.error ?? asRecord(part.state.output)?.error;
+function readNativeToolErrorText(error: unknown): string | undefined {
+  if (typeof error === 'string') return error;
   const v2Error = asRecord(error);
-  const text = typeof error === 'string' ? error : v2Error?.type === 'tool.execution' ? v2Error.message : undefined;
-  if (typeof text !== 'string') return undefined;
+  if (v2Error?.type === 'tool.execution' && typeof v2Error.message === 'string') return v2Error.message;
+  return undefined;
+}
+
+function readNativeHappierActionError(text: string | undefined): string | undefined {
+  if (!text) return undefined;
   try {
     // Only the Happier tool's structured failure text is part of the MCP result.
     const failure = asRecord(JSON.parse(text));
@@ -42,8 +44,12 @@ export function buildOpenCodeToolResultOutput(part: OpenCodeToolPart): unknown {
   }
   const title = normalizeString(part.state.title);
   const metadata = asRecord(part.state.metadata);
+  const rawOutput = part.state.output;
+  // V1 and V2 history carry state.error. V2 live frames carry it inside output.
+  const nativeError = part.state.status === 'error' ? part.state.error ?? asRecord(rawOutput)?.error : undefined;
+  const errorText = readNativeToolErrorText(nativeError);
   const actionText = isHappierActionExecuteTool(part.tool)
-    ? readNativeHappierActionError(part) ?? part.state.output
+    ? readNativeHappierActionError(errorText) ?? (nativeError === undefined ? rawOutput : undefined)
     : undefined;
   if (typeof actionText === 'string' && metadata?.truncated !== true) {
     return {
@@ -52,9 +58,11 @@ export function buildOpenCodeToolResultOutput(part: OpenCodeToolPart): unknown {
       ...(metadata ? { metadata } : {}),
     };
   }
-  const output = part.state.output ?? (part.nativeChildLaunch && part.state.error !== undefined
-    ? { error: part.state.error }
-    : undefined);
+  // Native child launch results carry the structured failure at this boundary.
+  const error = part.nativeChildLaunch ? nativeError : errorText;
+  const output = error === undefined
+    ? rawOutput
+    : { ...(asRecord(rawOutput) ?? (rawOutput == null ? {} : { output: rawOutput })), error };
   if (!title && !metadata) return output ?? {};
 
   const outputRecord = asRecord(output);

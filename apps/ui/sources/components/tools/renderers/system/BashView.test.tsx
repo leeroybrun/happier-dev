@@ -86,6 +86,24 @@ describe('BashView', () => {
         expect(stdout(makeToolCall({ name: 'Bash', state: 'completed', input, result: { stdout: 'built' } }))).toBe('built');
         expect(stdout(makeToolCall({ name: 'Bash', state: 'completed', input, result: { exitCode: 0 } }))).toBeUndefined();
     });
+    it.each([
+        { stderr: 'partial diagnostics', visibleStderr: 'partial diagnostics' },
+        { stderr: 'command interrupted', visibleStderr: null },
+    ])('shows saved partial output alongside the failure when opening a failed command ($stderr)', async ({ stderr, visibleStderr }) => {
+        const { BashView, projectBashDisplayText } = await import('./BashView');
+        const tool = makeToolCall({
+            name: 'Bash', state: 'error',
+            result: { stdout: 'partial output', stderr, errorMessage: 'command interrupted' },
+        });
+        await renderScreen(React.createElement(BashView, makeToolViewProps(tool, { detailLevel: 'summary' })));
+        expect.soft(commandViewSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+            stdout: 'partial output', stderr: visibleStderr, error: 'command interrupted',
+        });
+        const textByBlock = new Map(projectBashDisplayText(tool).map(({ id, text }) => [id, text]));
+        expect(textByBlock.get('tool-stdout')).toBe('partial output');
+        expect(textByBlock.get('tool-stderr') ?? null).toBe(visibleStderr);
+        expect(textByBlock.get('tool-error')).toBe('command interrupted');
+    });
     it('keeps the text a person was reading when the command ends while its row stays open', async () => {
         commandViewSpy.mockClear();
         const { BashView } = await import('./BashView');

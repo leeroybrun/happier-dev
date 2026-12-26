@@ -113,12 +113,56 @@ describe('OpenCode tool-event identity publication', () => {
     }));
   });
 
+  it.each([
+    { dialect: 'v1', tool: 'edit', error: 'Could not find oldString in the file.' },
+    { dialect: 'v1', tool: 'read', error: 'File not found: /fixture/missing.txt' },
+    { dialect: 'v1', tool: 'bash', error: 'Command failed', partial: 'Output before failure\n' },
+    { dialect: 'v2', tool: 'bash', error: 'Command failed', partial: 'Output before failure\n' },
+    { dialect: 'v2', tool: 'mcp__fixture__lookup', error: 'Lookup failed: upstream unavailable' },
+  ])('keeps the native $dialect $tool failure in live and external history', async ({ dialect, tool, error, partial }) => {
+    const f = await fixture();
+    const { sessionID, messageID, callID } = f.args.part;
+    const nativeError = { type: 'tool.execution', message: error };
+    const v1Part = { type: 'tool', sessionID, messageID, callID, tool,
+      state: { status: 'error', input: {}, output: partial, error, time: { start: 1, end: 2 } } };
+    const message = dialect === 'v1'
+      ? { info: { id: messageID, role: 'assistant', sessionID, parentID: 'native-user', time: { created: 1 } }, parts: [v1Part] }
+      : normalizeOpenCodeV2Message({ sessionId: sessionID, precedingUserMessageId: 'native-user',
+          raw: { id: messageID, type: 'assistant', time: { created: 1 }, content: [{ type: 'tool', id: callID, name: tool,
+            state: { status: 'error', input: {}, error: nativeError,
+              ...(partial === undefined ? {} : { content: [{ type: 'text', text: partial }] }) } }] },
+        });
+    const part = readOpenCodeToolPart(dialect === 'v1' ? v1Part : {
+      ...v1Part, state: { status: 'error', input: {}, output: { error: nativeError },
+        ...(partial === undefined ? {} : { metadata: { output: partial } }) },
+    });
+    if (!part || !message) throw new Error('Expected the native failure');
+    await publishOpenCodeToolPartRuntimeEvents({ ...f.args, part });
+
+    const partialOutput = partial === undefined ? {} : { output: partial };
+    const liveOutput = partial === undefined || dialect === 'v1' ? partialOutput : { metadata: partialOutput };
+    expect.soft(f.events).toContainEqual(expect.objectContaining({
+      kind: 'tool-result', isError: true, output: expect.objectContaining({ error, ...liveOutput }),
+    }));
+    const external = projectOpenCodeExternalSessionMessage(message, sessionID);
+    expect(external.items.map(item => item.raw)).toContainEqual(expect.objectContaining({
+      content: expect.objectContaining({ data: expect.objectContaining({
+        type: 'tool-result', isError: true, output: expect.objectContaining({ error, ...partialOutput }),
+      }) }),
+    }));
+  });
+
   it('does not republish untyped OpenCode error text or a foreign tool error as an Action result', () => {
     const part = { sessionID: 'native-session', callID: 'call-1' };
-    expect(buildOpenCodeToolResultOutput({ ...part, tool: 'happier_action_execute',
-      state: { status: 'error', error: 'Native transport failed' } })).toEqual({});
-    expect(buildOpenCodeToolResultOutput({ ...part, tool: 'another_action_execute',
-      state: { status: 'error', error: '{"errorCode":"foreign_error","error":"foreign_error"}' } })).toEqual({});
+    const nativeText = 'Native transport failed';
+    const foreign = { errorCode: 'foreign_error', error: 'foreign_error' };
+    const operand = { actionId: 'session.list' };
+    const untypedResult = buildOpenCodeToolResultOutput({ ...part, tool: 'happier_action_execute',
+      state: { status: 'error', error: nativeText } });
+    const foreignResult = buildOpenCodeToolResultOutput({ ...part, tool: 'another_action_execute',
+      state: { status: 'error', output: { error: { type: 'tool.execution', message: JSON.stringify(foreign) } } } });
+    expect(readHappierActionToolResultCandidates(untypedResult, operand)).not.toContain(nativeText);
+    expect(readHappierActionToolResultCandidates(foreignResult, operand)).not.toContainEqual(foreign);
   });
 
   it('publishes one canonical call then result when live and history observations overlap alias resolution', async () => {

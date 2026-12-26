@@ -27,6 +27,20 @@ it('preserves zero-file Diff correlation metadata through transcript dispatch', 
 });
 
 describe('normalizeToolResultV2 content envelopes', () => {
+  it('surfaces the failure reason and any partial matches from Glob', () => {
+    const error = 'Cannot scan /fixture/private';
+    const glob = (rawOutput: unknown) => normalizeToolResultV2({
+      source: toolNormalizationSource('native', 'opencode'),
+      rawToolName: 'glob',
+      canonicalToolName: 'Glob',
+      rawOutput,
+    });
+    expect.soft(glob({ error })).toMatchObject({ error, errorMessage: error });
+    expect(glob({ error, matches: ['/fixture/public.txt'] })).toMatchObject({
+      error, errorMessage: error, matches: ['/fixture/public.txt'],
+    });
+  });
+
   it.each([
     ['Read', { file: { content: 'direct\nnested' } }],
     ['Write', { message: 'direct\nnested' }],

@@ -26,7 +26,8 @@ function getBashDisplay(tool: ToolCall, full: boolean) {
     const cwd = input?.cwd;
 
     // A running command shows what it has printed so far; its result replaces that.
-    const parsedStreams = extractStdStreams(result) ?? (state === 'running' ? extractStdStreams(input?._acp) : null);
+    const parsedStreams = state === 'unavailable' ? null
+        : extractStdStreams(result) ?? (state === 'running' ? extractStdStreams(input?._acp) : null);
     let unparsedOutput: string | null = null;
     let error: string | null = null;
     
@@ -51,12 +52,13 @@ function getBashDisplay(tool: ToolCall, full: boolean) {
 
     const stdout = parsedStreams?.stdout || unparsedOutput;
     const stderr = parsedStreams?.stderr || null;
+    const trimmedStderr = stderr?.trim();
     return {
         command, rawCommandTrimmed, didStripPrelude,
         workingDirectory: typeof cwd === 'string' && cwd.trim() ? t('tools.bashView.cwd', { cwd }) : null,
         stdout: stdout?.trim() ? stdout : null,
         stdoutIsStream: Boolean(parsedStreams?.stdout),
-        stderr: stderr?.trim() ? stderr : null,
+        stderr: trimmedStderr && trimmedStderr !== error?.trim() ? stderr : null,
         error,
     };
 }
@@ -66,8 +68,8 @@ export const projectBashDisplayText: ToolDisplayTextProjector = (tool) => {
     return [
         ...toolTextBlock('tool-command', display.command),
         ...toolTextBlock('tool-command-cwd', display.workingDirectory),
-        ...toolTextBlock('tool-stdout', tool.state === 'running' || tool.state === 'completed' ? display.stdout : null),
-        ...toolTextBlock('tool-stderr', tool.state === 'running' || tool.state === 'completed' ? display.stderr : null),
+        ...toolTextBlock('tool-stdout', display.stdout),
+        ...toolTextBlock('tool-stderr', display.stderr),
         ...toolTextBlock('tool-error', display.error),
         ...toolTextBlock('tool-command-raw', display.didStripPrelude ? display.rawCommandTrimmed : null),
         ...toolTextBlock('tool-command-raw-title', display.didStripPrelude ? t('tools.bashView.commandDiffTitle') : null),
@@ -107,8 +109,8 @@ export const BashView = React.memo<ToolViewProps>((props) => {
             <ToolSectionView>
                 <CommandView 
                     command={command}
-                    stdout={state === 'running' || readStreams ? streamingStdout : (state === 'completed' ? completedStdout : null)}
-                    stderr={state === 'running' || readStreams ? streamingStderr : (state === 'completed' ? completedStderr : null)}
+                    stdout={state === 'running' || readStreams ? streamingStdout : completedStdout}
+                    stderr={state === 'running' || readStreams ? streamingStderr : completedStderr}
                     error={error}
                     commandFindRanges={find.ranges('tool-command')}
                     stdoutFindRanges={find.ranges('tool-stdout')}

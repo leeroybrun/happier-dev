@@ -143,6 +143,7 @@ export function normalizeGlobResult(rawOutput: unknown): UnknownRecord {
                 .filter((l) => l.length > 0);
             return { ...record, matches: lines.length > 0 ? lines : [contentText] };
         }
+        if (typeof record.error === 'string') return record;
     }
     if (record && Array.isArray((record as any).matches)) {
         return { matches: (record as any).matches };
