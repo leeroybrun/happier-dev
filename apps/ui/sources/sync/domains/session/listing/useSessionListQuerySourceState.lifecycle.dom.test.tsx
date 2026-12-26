@@ -418,7 +418,7 @@ describe('useSessionListQuerySourceState committed controller lifecycle', () => 
         const [homeA, homeB] = boundary.serverIds as [string, string, string];
         const screen = await mount(homes(homeA, homeB));
         const probeReply = createDeferred<void>();
-        let refresh: Promise<void> | undefined;
+        let refresh: Promise<unknown> | undefined;
         try {
             await screen.ready(homeA, homeB);
             boundary.setReachable(homeB, false);
