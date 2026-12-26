@@ -70,13 +70,21 @@ test('compiled web clipboard hook starts its platform write in the gesture and h
 
 test('default Action factory keeps capture runtimes outside startup and preserves the compiled annotation import', async () => {
     const { build } = require('esbuild');
+    const { sourcePluginUiBuildOptions } = await import('../../../scripts/workspaces/sourcePluginUiBuildOptions.mjs');
+    const sourceOptions = await sourcePluginUiBuildOptions({ repoRoot: path.resolve(uiRoot, '../..') });
     const result = await build({
         entryPoints: [path.join(uiRoot, 'sources/sync/ops/actions/defaultActionExecutor.ts')],
         outdir: path.join(tmpdir(), 'happier-action-startup-graph'),
         bundle: true, splitting: true, format: 'esm', platform: 'browser', packages: 'external',
         resolveExtensions: ['.web.tsx', '.web.ts', '.web.js', '.tsx', '.ts', '.js', '.json'],
         loader: { '.png': 'file', '.jpg': 'file', '.jpeg': 'file', '.gif': 'file', '.webp': 'file',
-            '.svg': 'file', '.ttf': 'file', '.otf': 'file', '.wav': 'file' },
+            '.svg': 'file', '.ttf': 'file', '.otf': 'file', '.wav': 'file', '.bundle': 'file' },
+        plugins: [{ name: 'authored-workspace-source', setup(builder) {
+            builder.onResolve({ filter: /^@happier-dev\/protocol\// }, args => {
+                const resolved = sourceOptions.resolveSourceImport(args.path);
+                return resolved ? { path: resolved } : undefined;
+            });
+        } }],
         metafile: true, write: false, logLevel: 'silent',
     });
     const outputs = result.metafile.outputs;
@@ -93,10 +101,13 @@ test('default Action factory keeps capture runtimes outside startup and preserve
         }
     };
     visit(entry);
+    // Lists use the lightweight privacy projection before loading the native recorder.
     const captureRuntimes = [...startupInputs].filter(file =>
-        /\/sources\/(?:components\/screenCapture\/|desktop\/capture\/)/.test(`/${file}`)
-        || /\/(?:mediaAnnotationActionRuntime|recordingActionRuntime|prepareRecordingDelivery|screenCaptureActions)\.ts$/.test(file));
-    console.log(JSON.stringify({ entry: 'default Action factory', startupCaptureModules: captureRuntimes.length, captureRuntimes }));
+        !file.endsWith('/desktop/capture/useNativeRecordingActive.ts')
+        && (/\/sources\/(?:components\/screenCapture\/|desktop\/capture\/)/.test(`/${file}`)
+            || /\/(?:mediaAnnotationActionRuntime|recordingActionRuntime|prepareRecordingDelivery|screenCaptureActions)\.ts$/.test(file)));
+    console.log(JSON.stringify({ entry: 'default Action factory', startupModules: startupInputs.size,
+        startupCaptureModules: captureRuntimes.length, captureRuntimes }));
     assert.deepEqual(captureRuntimes, [], 'before a capture or annotation Action, startup must evaluate zero capture runtimes');
     const annotation = Object.values(outputs).find(output => output.entryPoint?.endsWith('/mediaAnnotationActionRuntime.ts'));
     assert.ok(annotation?.exports.includes('executeMediaAnnotationAction'),

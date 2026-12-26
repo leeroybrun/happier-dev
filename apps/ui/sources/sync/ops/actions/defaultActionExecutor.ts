@@ -87,7 +87,6 @@ import { createWidgetRefreshActionDepsV1 } from './widgetRefreshActionDeps';
 import { createWidgetDefinitionActionDepsV1 } from './widgetDefinitionActionDeps';
 import { executeComposerIngressAction } from './composerIngressActionRuntime';
 import { composeSessionInputHandoff } from './sessionInputHandoffCompose';
-import { prepareSessionInputHandoffMedia, readSessionInputHandoffMedia } from './sessionInputHandoffMedia';
 import { createWidgetCompanionActionDepsV1 } from './widgetCompanionActionDeps';
 import { readWidgetEntityMovementAdmission } from './widgetEntityMovement';
 import { createWidgetAreaReadFailureV1, isSameWidgetDefinitionV1, widgetCandidateDefinitionV1, readWidgetActionSurfacePortV1, flattenWidgetLayoutWidgetsV1, type WidgetInstanceRefV1, type WidgetInstanceV1, type WidgetSurfaceRefV1 } from '@happier-dev/protocol/widgets';
@@ -346,7 +345,6 @@ import { createPluginAccountAdministrationActionDeps } from './pluginAccountAdmi
 import type { SystemTaskRunner } from '@/components/systemTasks/types';
 import { createWidgetCatalogActionDepsV1 } from './widgetCatalogActionDeps';
 import { publishHomeAccountChange, subscribeHomeAccountChange } from '@/sync/runtime/orchestration/homeAccountChange';
-import { captureMountedWorkspaceAction, invokeWorkspaceAction } from '@/components/appShell/workspace/workspaceActionRuntime';
 import { captureMountedDesktopOverlayPresentation } from '@/components/appShell/workspace/desktopOverlayPresentationRuntime';
 import { invokeWorkflowAuthoringAction } from './workflowAuthoringAction';
 import { openSessionAuthoringDraft } from './sessionAuthoringOpenAction';
@@ -3746,7 +3744,10 @@ function deferActionPort<T>(create: () => T): () => T {
       },
     } : {}),
 
-    workspaceAction: invokeWorkspaceAction,
+    workspaceAction: async request => {
+      const { invokeWorkspaceAction } = await import('@/components/appShell/workspace/workspaceActionRuntime');
+      return invokeWorkspaceAction(request);
+    },
     workflowAuthoringAction: request => invokeWorkflowAuthoringAction({ ...request,
       context: { ...request.context,
         // Keep the admitted binding, but enter each child's ordinary captured
@@ -3804,8 +3805,12 @@ function deferActionPort<T>(create: () => T): () => T {
     },
     composerIngress: executeComposerIngressAction,
     sessionInputHandoffCompose: composeSessionInputHandoff,
-    sessionInputHandoffPrepareMedia: prepareSessionInputHandoffMedia,
+    sessionInputHandoffPrepareMedia: async request => {
+      const { prepareSessionInputHandoffMedia } = await import('./sessionInputHandoffMedia');
+      return prepareSessionInputHandoffMedia(request);
+    },
     sessionInputHandoffAuthor: async ({ input, context, media }) => {
+      const { readSessionInputHandoffMedia } = await import('./sessionInputHandoffMedia');
       const admission = readSessionInputHandoffMedia(media);
       return admission
         ? openSessionAuthoringDraft({ input, context }, accountContext ?? undefined, opts?.sessionAuthoringPresentation, admission)
@@ -3933,7 +3938,9 @@ function deferActionPort<T>(create: () => T): () => T {
       const review = destination?.kind === 'scmReview' ? destination : undefined;
       const unavailableReason = review ? scmReviewViewUnavailableReason(review.view, review.comparison) : null;
       if (unavailableReason) return { ok: false, errorCode: unavailableReason, error: unavailableReason };
-      const workspace = tabId || review ? captureMountedWorkspaceAction() : null;
+      const workspace = tabId || review
+        ? (await import('@/components/appShell/workspace/workspaceActionRuntime')).captureMountedWorkspaceAction()
+        : null;
       if (tabId) {
         if (!workspace) return { ok: false, errorCode: 'unsupported_action', error: 'unsupported_action:session.open' };
         const target = await workspace({ actionId: 'workspace.tabs.list', input: {}, ...(signal ? { signal } : {}) });

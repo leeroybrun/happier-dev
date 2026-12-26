@@ -14,7 +14,6 @@ import {
 } from '@/components/sessions/presentation/sessionComposerPresentationTargets';
 import { createServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
 import { presentSideChatSessionComposer } from '@/components/sessions/sideChat/sideChatActionOwner';
-import { readSessionInputHandoffMedia } from './sessionInputHandoffMedia';
 
 /** Composes into the answering client's ordinary mounted Session draft. */
 export const composeSessionInputHandoff: NonNullable<ActionExecutorDeps['sessionInputHandoffCompose']> = async ({ session, input, context, media }) => {
@@ -36,6 +35,7 @@ export const composeSessionInputHandoff: NonNullable<ActionExecutorDeps['session
     }
     if (!snapshot || context.signal?.aborted) return 'composerUnavailable';
     if (media) {
+        const { readSessionInputHandoffMedia } = await import('./sessionInputHandoffMedia');
         const admission = readSessionInputHandoffMedia(media);
         if (!admission) return 'composerUnavailable';
         const result = await appendAdmittedToSessionDraft({ sessionTarget: { ...scope, sessionId: session.sessionId } }, {

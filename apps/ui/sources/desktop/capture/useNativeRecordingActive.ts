@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { desktopHostKind } from '@/utils/platform/desktopHost';
-import { readNativeCaptureState, subscribeNativeCapture, type NativeCaptureSnapshot } from './nativeCapture';
+import type { NativeCaptureSnapshot } from './nativeCapture';
 
 // This is a boolean projection of the native capture owner, never recorder detection.
 // Several mounted lists share one native watch; duration ticks publish no change.
@@ -35,11 +35,13 @@ function connect(): () => void {
     let closed = false;
     let pushed = false;
     let stop: (() => void) | undefined;
-    void subscribeNativeCapture(snapshot => {
+    void import('./nativeCapture').then(async ({ readNativeCaptureState, subscribeNativeCapture }) => {
         if (closed) return;
-        pushed = true;
-        publish(snapshot);
-    }).then(async unsubscribe => {
+        const unsubscribe = await subscribeNativeCapture(snapshot => {
+            if (closed) return;
+            pushed = true;
+            publish(snapshot);
+        });
         if (closed) { unsubscribe(); return; }
         stop = unsubscribe;
         const snapshot = await readNativeCaptureState();
