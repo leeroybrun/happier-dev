@@ -132,6 +132,7 @@ export type IntentStartActionInputById = {
     } | {
         runId: string;
         costConsent?: boolean | undefined;
+        continuedReviewId?: string | undefined;
         scope?: 'all_changes' | 'new_commits' | undefined;
         reviewerIds?: string[] | undefined;
         reviewers?: Record<string, ActionDtoShape_9ba912e9b9ad166c> | undefined;
