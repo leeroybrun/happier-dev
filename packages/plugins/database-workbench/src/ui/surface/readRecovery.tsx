@@ -6,12 +6,13 @@ import { Stack, SurfaceState, usePluginTranslation } from '@happier-dev/plugin-u
 import { useHostDatabaseWorkbench } from '@happier-dev/plugin-ui/hostApi';
 import { workbenchTargetKey } from '../../targetIdentity.js';
 import { useOptionalWorkbenchInstance } from '../hooks.js';
+import { SQLiteFileConnection } from './DatabaseConnection.js';
 import { ReadAccessSetup } from './ReadAccessSetup.js';
 import { DATABASE_ONE_TIME_ADDRESS_FORGOTTEN } from './oneTimeConnection.js';
 import type { WorkbenchTargetDisplay } from './subPath.js';
 import { renderWorkbenchWriteSetup } from './writeSetup.js';
 
-type ReadRefusal = Readonly<{ code?: string; details?: unknown }>;
+type ReadRefusal = Readonly<{ code?: string; details?: unknown; message?: string }>;
 
 export function workbenchReadRefusal(error: unknown): ReadRefusal | undefined {
   return isPluginError(error) ? error : undefined;
@@ -66,11 +67,13 @@ export function useWorkbenchReadRecovery(
     }
     if (code === 'database_target_unavailable' || code === 'saved_secret_unavailable') {
       const savedSecret = code === 'saved_secret_unavailable';
+      const checkoutFile = !savedSecret && target.kind === 'worktree' && target.source.kind === 'sqlite_file' ? target : null;
       return <SurfaceState kind="unavailable" icon="database" size={size}
         title={savedSecret ? t('plugins.database.savedSecretUnavailable.title', 'The Saved Secret for this database is unavailable')
           : t('plugins.database.targetUnavailable.title', 'The database isn’t answering')}
         description={savedSecret ? t('plugins.database.savedSecretUnavailable.body', 'Check the connection in Saved Secrets, then try again.')
-          : t('plugins.database.targetUnavailable.body', 'Check that it’s running and reachable, then try again.')}
+          : (checkoutFile && refusal?.message) || t('plugins.database.targetUnavailable.body', 'Check that it’s running and reachable, then try again.')}
+        body={checkoutFile ? <SQLiteFileConnection scope={checkoutFile} /> : undefined}
         note={railNamesIt ? undefined : display?.label}
         action={{ label: retryLabel ?? t('plugins.database.retry', 'Try again'), onPress: retry }} />;
     }

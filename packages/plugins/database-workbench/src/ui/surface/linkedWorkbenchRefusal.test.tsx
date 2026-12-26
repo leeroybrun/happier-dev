@@ -4,13 +4,14 @@ import { act, useSyncExternalStore } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { computeSha256HexDigest, PluginError } from '@happier-dev/plugin-sdk';
 import { createDatabaseDescriptorV1Fixture } from '@happier-dev/database-protocol/testing/v1';
-import { createPluginUiTestkit, createSurfaceContextFixture } from '@happier-dev/plugin-sdk/testing';
+import { projectNativeJsonValueForTransport } from '@happier-dev/plugin-sdk/protocol';
+import { createPluginUiActionControlTestHost, createPluginUiTestkit, createSurfaceContextFixture } from '@happier-dev/plugin-sdk/testing';
 import { createPluginUiRnwSemanticSurfaceAdapter } from '@happier-dev/plugin-ui/testing';
 import { PluginUiHostPresentationScope, PluginUiSurfaceNoticeContext } from '@happier-dev/plugin-ui/advanced';
 import { projectHappierUiEnvironment } from '@happier-dev/plugin-ui/environment';
 import { renderSurface as renderPage } from './WorkbenchPage.js';
 import { WORKBENCH_PAGE_VIEW_ID } from './views.js';
-import { encodeWorkbenchRootSubPath } from './subPath.js';
+import { decodeWorkbenchSubPath, encodeWorkbenchRootSubPath } from './subPath.js';
 import { mintOneTimeConnectionId } from '../../targetIdentity.js';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -167,6 +168,39 @@ it('opens a database by itself when its Machine returns after the page was opene
     offline = false;
     await page.updateSurface({ ...surface, machineConnectionPending: false, machineExecutionReady: true });
     expect(await settledText(READY_ONLY)).toBe(true);
+  } finally { await page.dispose(); }
+});
+
+it('shows the checkout file refusal and lets the person pick a SQLite file again', async () => {
+  const missing = { kind: 'worktree', accountId: 'owner-account', installationId: 'install', projectKey: 'billing',
+    workspace: { serverId: 'home', machineId: 'studio', workspaceId: 'billing-main', rootPath: '/code/billing' },
+    source: { kind: 'sqlite_file', path: 'old.sqlite' } } as const;
+  const message = 'Happier couldn’t find or open that SQLite file in this checkout. Check the path or choose an existing file.';
+  const refuse = async () => { throw new PluginError({ code: 'database_target_unavailable', message }); };
+  const replacement = { ...missing, source: { ...missing.source, path: 'replacement.sqlite' } };
+  const control = createPluginUiActionControlTestHost(async ({ input }) => {
+    expect(input).toMatchObject({ operation: 'describe', target: replacement });
+    return { ok: true, result: projectNativeJsonValueForTransport({ ok: true, operation: 'describe',
+      descriptor: { ...connected, target: replacement, label: 'replacement.sqlite',
+        placement: { ...connected.placement, serverId: 'home', machineId: 'studio', installationId: 'install' } } }) };
+  });
+  const opened = vi.fn();
+  const page = await openSavedConnection({ watchResource: refuse, readResource: refuse, executeAction: refuse,
+    actionControl: control.handler, openSurface: opened }, encodeWorkbenchRootSubPath(missing));
+  try {
+    expect(await page.findByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(document.body.textContent).toContain(message);
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="SQLite file path"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'replacement.sqlite');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => control.press('Open SQLite file'));
+    expect(opened).toHaveBeenCalledOnce();
+    const subPath = opened.mock.calls[0]![0].subPath;
+    const prefix = '~run-on/home/studio/install/';
+    expect(subPath.startsWith(prefix)).toBe(true);
+    expect(decodeWorkbenchSubPath(subPath.slice(prefix.length)).target).toEqual(replacement);
   } finally { await page.dispose(); }
 });
 

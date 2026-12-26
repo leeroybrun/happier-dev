@@ -29,7 +29,8 @@ function sqliteNativeErrorCode(error: unknown): string | undefined {
 
 function openNativeSqliteConnection(filePath: string, options: { readOnly: boolean }) {
     // User-selected files are not daemon storage. Do not chmod them or create a missing database.
-    if (!statSync(filePath).isFile()) throw new Error('The selected SQLite database is not a file');
+    const openedFile = statSync(filePath, { bigint: true });
+    if (!openedFile.isFile()) throw new Error('The selected SQLite database is not a file');
     const db = openSqliteDatabaseSync(filePath, { readOnly: options.readOnly });
     // Bun follows SQLite's disabled-by-default FK setting; Node enables it.
     // Workbench mutations honor the same declared constraints on both providers.
@@ -47,6 +48,13 @@ function openNativeSqliteConnection(filePath: string, options: { readOnly: boole
     catch (error) { db.close(); throw error; }
     const databaseIdentity = JSON.stringify({ filePath: setup.database });
     let closed = false;
+    const close = () => { if (!closed) { db.close(); closed = true; } };
+    const stillNamesOpenedFile = () => {
+        try {
+            const current = statSync(filePath, { bigint: true });
+            return current.isFile() && current.dev === openedFile.dev && current.ino === openedFile.ino;
+        } catch { return false; }
+    };
     return {
         execute(input: DatabaseOperationInputV1, cancellation: Int32Array): DatabaseOperationResultV1 {
             const controller = new AbortController(); const signal = controller.signal;
@@ -57,6 +65,11 @@ function openNativeSqliteConnection(filePath: string, options: { readOnly: boole
             observeCancellation();
             if (signal.aborted) return cancelled();
             if (closed) return connectionUnavailable();
+            // SQLite can keep answering from an unlinked file. Retire that handle before the demand reopens the path.
+            if (!stillNamesOpenedFile()) {
+                close();
+                return connectionUnavailable();
+            }
             const query: SqliteQuery = statement => {
                 checkCancellation();
                 const prepared = db.prepare(statement.text, statement); const columns = prepared.columns();
@@ -91,7 +104,7 @@ function openNativeSqliteConnection(filePath: string, options: { readOnly: boole
                 db.exec(!result.ok || (input.operation === 'statement.explain' && input.accessMode === 'write') ? 'ROLLBACK' : 'COMMIT'); transaction = false;
                 return result;
             } catch (error) {
-                if (transaction) { try { db.exec('ROLLBACK'); } catch { db.close(); closed = true; } }
+                if (transaction) { try { db.exec('ROLLBACK'); } catch { close(); } }
                 observeCancellation();
                 if (signal.aborted) return cancelled();
                 if (error instanceof SqliteOperationError) return error.failure;
@@ -105,7 +118,7 @@ function openNativeSqliteConnection(filePath: string, options: { readOnly: boole
                 return { ok: false, status: 'failed', code: 'database_engine_error', cause };
             } finally { if (!closed && !options.readOnly) db.exec('PRAGMA query_only=OFF'); }
         },
-        close() { if (!closed) { db.close(); closed = true; } },
+        close,
     };
 }
 

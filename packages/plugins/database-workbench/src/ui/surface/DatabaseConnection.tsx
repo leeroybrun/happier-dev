@@ -211,9 +211,11 @@ function OneTimeConnectionForm({ scope, onOpened, onCancel }: Readonly<{ scope: 
   </Stack>;
 }
 
-function SQLiteFileConnection({ scope, onOpened, onCancel }: Readonly<{ scope: WorktreeScope; onOpened(): void; onCancel(): void }>) {
+export function SQLiteFileConnection({ scope, onOpened, onCancel }: Readonly<{ scope: WorktreeScope; onOpened?(): void; onCancel?(): void }>) {
   const t = usePluginTranslation();
   const host = usePluginHostApi();
+  // App pages carry the file address, while the host picker needs a checkout bound to the surface.
+  const canPick = useSurfaceContext().target.kind !== 'app';
   const [path, setPath] = React.useState('');
   const [execution, setExecution] = React.useState<PluginActionExecution>({ status: 'idle' });
   const [picking, setPicking] = React.useState(false);
@@ -237,25 +239,7 @@ function SQLiteFileConnection({ scope, onOpened, onCancel }: Readonly<{ scope: W
     }
   };
 
-  return <Stack gap="medium">
-    <Row gap="small" align="flex-end">
-      <Stack grow>
-        <TextField
-          label={t('plugins.database.connect.filePath', 'SQLite file path')}
-          placeholder={t('plugins.database.connect.filePathPlaceholder', 'Path relative to the checkout')}
-          value={path}
-          onChange={setPath}
-        />
-      </Stack>
-      <Button variant="secondary" title={t('plugins.database.connect.chooseFile', 'Choose file…')} busy={picking}
-        disabled={picking} onPress={() => { void pick(); }} />
-    </Row>
-    {unavailable === null ? null : <ErrorState layout="line" title={unavailable === 'outside_checkout'
-      ? t('plugins.database.connect.fileOutsideCheckout', 'That file is outside this checkout')
-      : t('plugins.database.connect.checkoutUnavailable', 'This checkout isn’t available on its Machine right now')} />}
-    <Action.Failure execution={execution} />
-    <ConnectActions onCancel={onCancel}>
-    <Action.Control
+  const open = <Action.Control
       action={describeAction}
       variant="primary"
       title={t('plugins.database.connect.openFile', 'Open SQLite file')}
@@ -280,14 +264,34 @@ function SQLiteFileConnection({ scope, onOpened, onCancel }: Readonly<{ scope: W
           }
           if (result.operation === 'describe') {
             setExecution({ status: 'pending' });
-            void openWorkbenchPage(host, result.descriptor).then(onOpened, error => {
+            void openWorkbenchPage(host, result.descriptor).then(() => {
+              setExecution({ status: 'idle' });
+              onOpened?.();
+            }, error => {
               setExecution(projectPluginActionRejectionV1(error, t));
             });
           }
         },
       }}
-    />
-    </ConnectActions>
+  />;
+  return <Stack gap="medium">
+    <Row gap="small" align="flex-end">
+      <Stack grow>
+        <TextField
+          label={t('plugins.database.connect.filePath', 'SQLite file path')}
+          placeholder={t('plugins.database.connect.filePathPlaceholder', 'Path relative to the checkout')}
+          value={path}
+          onChange={setPath}
+        />
+      </Stack>
+      {canPick ? <Button variant="secondary" title={t('plugins.database.connect.chooseFile', 'Choose file…')} busy={picking}
+        disabled={picking} onPress={() => { void pick(); }} /> : null}
+    </Row>
+    {unavailable === null ? null : <ErrorState layout="line" title={unavailable === 'outside_checkout'
+      ? t('plugins.database.connect.fileOutsideCheckout', 'That file is outside this checkout')
+      : t('plugins.database.connect.checkoutUnavailable', 'This checkout isn’t available on its Machine right now')} />}
+    <Action.Failure execution={execution} />
+    {onCancel ? <ConnectActions onCancel={onCancel}>{open}</ConnectActions> : open}
   </Stack>;
 }
 

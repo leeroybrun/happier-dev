@@ -2853,7 +2853,7 @@ describe('Database workbench surfaces', () => {
       surface: context => <PluginUiHostPresentationScope environment={projectHappierUiEnvironment(context.surface)} presentationHost={{
         renderCodeBlock: () => null, renderIcon: () => null, renderMarkdown: () => null, renderPopover: () => null,
         renderActionControl: () => null,
-        databaseWorkbench: { activityResource: () => { throw new Error('unused'); }, lastLook: () => ({ read: () => null, record() {} }),
+        databaseWorkbench: { activityResource: () => { throw new Error('unused'); }, lastLook: () => { throw new Error('Unexpected Last Look demand'); },
           renderReadAccessSetup: ({ askManager }) => askManager } }}>{renderPage(context)}</PluginUiHostPresentationScope>,
       subPath: encodeWorkbenchRootSubPath(target),
       surfaceContext: createSurfaceContextFixture({ mount: { kind: 'destination', destination: {
