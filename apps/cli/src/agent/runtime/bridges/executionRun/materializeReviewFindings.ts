@@ -7,6 +7,7 @@ import type { ExecutionRunStructuredMeta } from '@/agent/executionRuns/profiles/
 import type { ReviewRunCommentService, ReviewRunMaterialization } from '@/agent/executionRuns/profiles/review/reviewComments';
 import { buildReviewFindingsV2Payload } from '@/agent/reviews/normalize/buildReviewFindingsV2Payload';
 import type { ExecutionRunState } from './executionRunTypes';
+import { isInstalledAccountExecutionRun } from './requesterScope';
 
 type ReviewToolResult = Readonly<{ output: unknown; isError?: boolean; meta?: Record<string, unknown> }>;
 type MaterializedReviewFindings = Readonly<{
@@ -50,11 +51,13 @@ function titleFindingByFirstSentence<T extends Readonly<{ title: string; summary
 
 /**
  * A Review that writes its own findings and round with this computer's Account, so whoever finds its finished answer
- * after a lost host can still write them. A Workflow and another requester bring their own way to write.
+ * after a lost host can still write them. A Workflow writes for its own steps; another requester's
+ * access, and a Discussion's key, end with the host.
  */
-export function writesOwnReviewResult(run: Pick<ExecutionRunState, 'intent' | 'intentInput' | 'installedReviewCustody' | 'requesterReviewPorts'>): boolean {
+export function writesOwnReviewResult(run: ExecutionRunState, installedAccountId: string | undefined): boolean {
   return run.intent === 'review' && record(run.intentInput)?.reviewRoundSettlement === 'execution'
-    && run.installedReviewCustody !== 'refused' && !run.requesterReviewPorts;
+    && run.installedReviewCustody !== 'refused' && !run.requesterReviewPorts?.holdsReviewKey
+    && isInstalledAccountExecutionRun({ run, installedAccountId });
 }
 
 /** The answer was kept when the reviewer finished, and the host was lost before the findings were stored as comments. */

@@ -53,6 +53,8 @@ export async function executeBoundedBackendRun(args: Readonly<{
   profileCatalog?: ExecutionRunProfileContributionCatalog;
   controllers: Map<string, ExecutionRunController>;
   runs?: Map<string, ExecutionRunState>;
+  /** The Account this computer is signed in with. */
+  installedAccountId?: string;
   sendAcp: ExecutionRunTranscriptPublisher;
   parentProvider: ACPProvider;
   getNowMs: () => number;
@@ -266,7 +268,7 @@ export async function executeBoundedBackendRun(args: Readonly<{
     /** Puts a finished answer into the Run's record before Home is asked for more, so no end of this host loses it. */
     function keepFinishedAnswer(): void {
       const run = args.runs?.get(runId);
-      if (params.intent === 'review' && (!run || !writesOwnReviewResult(run) || readExecutionRunWorkflowReviewContext(backendCtrl).workflowRunId)) return;
+      if (params.intent === 'review' && (!run || !writesOwnReviewResult(run, args.installedAccountId) || readExecutionRunWorkflowReviewContext(backendCtrl).workflowRunId)) return;
       if (backendCtrl.cancelled || backendCtrl.heldChildJobs?.hasUnfinished()) return;
       const finishedAtMs = args.getNowMs();
       const completion = completeAnswer(backendCtrl.buffer.trim(), finishedAtMs);

@@ -92,6 +92,7 @@ import { createReviewRecordPortV1, type ReviewArtifactTransportV1 } from '@happi
 import { createInMemoryReviewRecordPortV1 } from '../../../../../../../packages/protocol/src/reviews/reviewArtifactV1.testkit';
 import { runWithScmAccountScope } from '@/scm/accountScope';
 import { createReviewRunCommentService } from '@/agent/executionRuns/profiles/review/reviewComments';
+import { resolveExecutionRunRoleV1 } from '@/agent/executionRuns/profiles/review/reviewRole';
 import { SessionInputRequestV1Schema, SessionMessageProvenanceV1Schema } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
 import { renderSessionInputContextBlockV1, renderSessionInputContextPromptV1 } from '@happier-dev/protocol/sessions/messages/sessionInputPromptContextV1';
 import { TaskProfile } from '@/agent/executionRuns/profiles/task/TaskProfile';
@@ -2071,8 +2072,12 @@ describe('ExecutionRunManager (review intent)', () => {
   });
 
   it.each([{ stores: 'its own host', reviewRoundSettlement: 'execution', kept: true },
+    // The App signs each start, so the owner's own Review writes through ports as well.
+    { stores: 'its own host after a signed start', reviewRoundSettlement: 'execution', signedBy: managerFixtureAccountId, kept: true },
+    { stores: 'another person', reviewRoundSettlement: 'execution', signedBy: 'another-account', kept: false },
+    { stores: 'a guest with the key of the Discussion', reviewRoundSettlement: 'execution', signedBy: managerFixtureAccountId, holdsReviewKey: true, kept: false },
     { stores: 'a Workflow', reviewRoundSettlement: 'workflow', kept: false }] as const)(
-    'keeps a finished Review on this computer while its findings are being saved: $kept when $stores ends the round', async ({ reviewRoundSettlement, kept }) => {
+    'keeps a finished Review on this computer while its findings are being saved: $kept when $stores ends the round', async ({ reviewRoundSettlement, kept, ...start }) => {
     const finding = { id: 'finding-1', title: 'Validate input', severity: 'high', category: 'correctness', summary: 'Reject invalid input.' };
     const createRuntime = () => createPromptRuntime((promptRuntime) => {
       promptRuntime.emitMessage({ type: 'model-output', fullText: JSON.stringify({ reviewOutcome: 'complete', summary: 'One thing to change.',
@@ -2083,17 +2088,17 @@ describe('ExecutionRunManager (review intent)', () => {
     const reviewRecords = createInMemoryReviewRecordPortV1();
     const { reviewRound } = await reviewRecords.start({ reviewId: 'held-review', title: 'Review', subjectKind: 'repository',
       sourceKind: 'direct', reviewerIds: ['first'], startedAt: 1 });
+    // Home takes the findings and doesn't answer yet.
+    const execute = Object.assign(async () => { throw new Error('Only the batch is used'); }, { createBatch: async () => {
+      saving.resolve();
+      await homeAnswers.promise;
+      return [{ ok: false as const, errorCode: 'review_comment_request_failed' }];
+    } });
     const manager = createExecutionRunManager({
       ...createReviewManagerAccountFixture(),
       parentProvider: TEST_PRIMARY_BACKEND_ID, cwd: process.cwd(), createRuntime, sendAcp: async () => {},
       reviewComments: createReviewRunCommentService({ cwd: defaultExecutionRunManagerTestCwd,
-        scope: { workspace: { machineId: 'manager-fixture-machine', path: defaultExecutionRunManagerTestCwd } }, reviewRecords,
-        // Home takes the findings and doesn't answer yet.
-        execute: Object.assign(async () => { throw new Error('Only the batch is used'); }, { createBatch: async () => {
-          saving.resolve();
-          await homeAnswers.promise;
-          return [{ ok: false as const, errorCode: 'review_comment_request_failed' }];
-        } }) }),
+        scope: { workspace: { machineId: 'manager-fixture-machine', path: defaultExecutionRunManagerTestCwd } }, reviewRecords, execute }),
     });
     try {
       const { runId } = await manager.start({
@@ -2102,6 +2107,10 @@ describe('ExecutionRunManager (review intent)', () => {
         instructions: 'Review.', permissionMode: 'read_only',
         intentInput: { instructions: 'Review.', reviewers: [{ kind: 'engine', engineId: TEST_PRIMARY_BACKEND_ID }],
           reviewRound, reviewReviewerId: 'first', reviewRoundSettlement },
+        admittedAccountId: 'signedBy' in start ? start.signedBy : managerFixtureAccountId,
+        resolvedRole: resolveExecutionRunRoleV1({ roleId: 'reviewer', accountRoleOverrides: { status: 'ready', overrides: {} } }) ?? undefined,
+        ...('signedBy' in start ? { requesterReviewPorts: { execute, reviewRecords, ...('holdsReviewKey' in start ? { holdsReviewKey: true as const } : {}) },
+          requesterWorkAttributionV1: { serverId: 'home', accountId: start.signedBy, machineId: 'machine', installationId: 'installation' } } : {}),
         retentionPolicy: 'ephemeral', runClass: 'bounded', ioMode: 'streaming',
       });
       await saving.promise;

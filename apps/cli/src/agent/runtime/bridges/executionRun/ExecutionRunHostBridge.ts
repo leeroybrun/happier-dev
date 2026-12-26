@@ -2813,7 +2813,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
       || !isInstalledAccountExecutionRun({ run, installedAccountId: this.runtimeAccountId })) return;
     const { reviewComments } = this;
     if (!reviewComments) return;
-    void (hasUnstoredReviewFindings(run) && writesOwnReviewResult(run)
+    void (hasUnstoredReviewFindings(run) && writesOwnReviewResult(run, this.runtimeAccountId)
       ? this.storeLostReviewFindings(run, reviewComments) : reviewComments.settleRound(run)).catch(() => {
       logger.warn('[ExecutionRun] The Review record of a lost Run could not be stored', { runId: run.runId });
     });
@@ -4246,6 +4246,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
       profileCatalog,
       controllers: this.controllers,
       runs: this.runs,
+      installedAccountId: this.runtimeAccountId,
       sendAcp: this.sendAcp,
       parentProvider: this.parentProvider,
       getNowMs: this.getNowMs,
