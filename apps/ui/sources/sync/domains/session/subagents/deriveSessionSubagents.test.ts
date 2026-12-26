@@ -519,6 +519,7 @@ describe('deriveSessionSubagents', () => {
                 expect.objectContaining({
                     id: 'subagent_sidechain:call_subagent_1',
                     kind: 'subagent_sidechain',
+                    display: expect.objectContaining({ title: 'Run pwd' }),
                     transcript: expect.objectContaining({
                         sidechainId: 'call_subagent_1',
                         toolMessageRouteId: 'tool:per_subagent_1',

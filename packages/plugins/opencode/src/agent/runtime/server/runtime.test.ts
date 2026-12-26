@@ -2057,7 +2057,9 @@ describe('createOpenCodeServerRuntime', () => {
     let approve!: (value: Awaited<ReturnType<AgentRuntimeContext['services']['interactions']['requestApproval']>>) => void;
     let approvalLifetime: 'turn' | 'occurrence' | undefined;
     let approvalSignal: AbortSignal | undefined;
-    const requestApproval: AgentRuntimeContext['services']['interactions']['requestApproval'] = (_request, options) => {
+    let approvalOrigin: unknown;
+    const requestApproval: AgentRuntimeContext['services']['interactions']['requestApproval'] = (request, options) => {
+      approvalOrigin = request.nativeChoices?.origin;
       approvalLifetime = options?.lifetime;
       approvalSignal = options?.signal;
       return new Promise((resolve) => { approve = resolve; });
@@ -2073,7 +2075,7 @@ describe('createOpenCodeServerRuntime', () => {
       ...ctx.sessions, current: { ...ctx.sessions.current, permissions: providerContext.sessions.current.permissions },
     } }, client });
     runtime.beginTurnLifecycle('parent-turn');
-    await runtime.handleProviderEvent({ payload: { type: 'session.created', properties: { info: { id: 'waiting-child', parentID: 'ses-1' } } } });
+    await runtime.handleProviderEvent({ payload: { type: 'session.created', properties: { info: { id: 'waiting-child', parentID: 'ses-1', title: 'Fixture Helper' } } } });
     const questionWork = runtime.handleProviderEvent({ payload: { type: 'question.asked', properties: {
       id: 'waiting-question', sessionID: 'waiting-child', questions: [{ question: 'Continue?', options: [] }],
     } } });
@@ -2092,6 +2094,7 @@ describe('createOpenCodeServerRuntime', () => {
       answers: { 'waiting-question:0': { kind: 'text', value: 'Continue' } } });
     approve({ requestId: 'waiting-permission', kind: 'approval', status: 'approved', persistence: 'once' });
     await Promise.all([questionWork, permissionWork]);
+    expect(approvalOrigin).toEqual({ sessionId: 'waiting-child', subagentLabel: 'Fixture Helper' });
     expect(approvalLifetime).toBe('occurrence');
     expect(approvalSignal?.aborted).toBe(boundary === 'child-terminal');
     expect(questionLifetime).toBe('occurrence');

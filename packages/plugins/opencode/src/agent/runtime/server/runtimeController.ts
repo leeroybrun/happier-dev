@@ -1750,7 +1750,8 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
   const handlePermissionAsked = async (properties: Readonly<Record<string, unknown>>): Promise<void> => {
     const childRequestSessionId = readEventSessionId(properties);
     if (childRequestSessionId && !ownsNativeSession(childRequestSessionId)) return;
-    const childAttention = providerNativeChildSessions.get(childRequestSessionId)?.attentionAbortController;
+    const child = providerNativeChildSessions.get(childRequestSessionId);
+    const childAttention = child?.attentionAbortController;
     const isChildRequest = childAttention !== undefined;
     const parsedAsk = readOpenCodePermissionAsk(properties, isChildRequest ? childRequestSessionId : state.providerSessionId);
     const askSessionId = parsedAsk?.providerSessionId ?? state.providerSessionId;
@@ -1831,8 +1832,16 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
     });
     try {
       try {
-        const approvalRequest = buildOpenCodePermissionApprovalRequest(ask, params.directory, params.mcpProjection, params.mcpToolPolicy,
+        const request = buildOpenCodePermissionApprovalRequest(ask, params.directory, params.mcpProjection, params.mcpToolPolicy,
           await resolveOpenCodeProjectedMcpToolName(ask.permission, params.mcpProjection, params.mcpToolPolicy), dialect, params.toolPolicy);
+        const subagentLabel = normalizeString(child?.info.title);
+        const approvalRequest = child && request.nativeChoices ? {
+          ...request,
+          nativeChoices: {
+            ...request.nativeChoices,
+            origin: { sessionId: childRequestSessionId, ...(subagentLabel ? { subagentLabel } : {}) },
+          },
+        } : request;
         const decision = await params.ctx.sessions.current.permissions.requestDecision(
           approvalRequest,
           {
@@ -2038,7 +2047,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       : previous.attentionAbortController;
     if (status !== 'running') attentionAbortController.abort('OpenCode child ended');
     providerNativeChildSessions.set(childSessionId, { info, status, attentionAbortController });
-    const title = typeof info?.title === 'string' ? info.title : undefined;
+    const title = normalizeString(info.title);
     const agentKind = readNonBlankOpaqueIdentifier(info?.agent);
     await params.ctx.sessions.current.subagents?.observe({
       observationId: childSessionId,
@@ -2046,7 +2055,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       nativeChild: {
         vendorSessionId: childSessionId,
         ...(agentKind ? { agentKind } : {}),
-        ...(title === undefined ? {} : { label: title }),
+        ...(title ? { label: title } : {}),
         ...(params.scope.kind === 'session' ? { sidechainId: childSessionId } : {}),
       },
       detail: { parentProviderSessionId: parentSessionId },

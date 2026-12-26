@@ -13,9 +13,11 @@ function readNonEmptyString(value: unknown): string | null {
 }
 
 function readSubAgentDisplayTitle(toolMessage: ToolCallMessage): string {
-    const input = toolMessage.tool.input as Record<string, unknown>;
+    const input = readSubAgentToolResultRecord(toolMessage.tool.input);
     return readNonEmptyString(input?.name)
         ?? readNonEmptyString(input?.label)
+        ?? readNonEmptyString(input?.description)
+        ?? readNonEmptyString(input?.title)
         ?? readNonEmptyString(input?.prompt)
         ?? toolMessage.tool.name;
 }
