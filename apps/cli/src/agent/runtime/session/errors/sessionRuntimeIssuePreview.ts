@@ -4,8 +4,8 @@ import {
   TEAM_CREDENTIAL_FAILURE_PREVIEW,
   type SessionRuntimeIssueSourceV1,
   type SessionRuntimeIssueV1,
+  type SessionRuntimeTeamCredentialDenialDetailsV1,
 } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
-import type { ProviderBrokerAdmissionFailureCodeV1 } from '@happier-dev/protocol/providers/brokerRouteGrantV1';
 
 import { resolveAgentDisplayTitle } from '@/agent/catalog/agentDisplayTitle';
 
@@ -17,7 +17,10 @@ export function presentNativeSessionSignInPreview(issue: Pick<SessionRuntimeIssu
 }
 
 /** CLI and transcript readers without a model picker still need a recovery step. */
-export function presentSessionTeamCredentialRefusalPreview(reason: ProviderBrokerAdmissionFailureCodeV1): string {
+export function presentSessionTeamCredentialRefusalPreview(reason: SessionRuntimeTeamCredentialDenialDetailsV1['reasonCode']): string {
+  if (reason === 'request_constraint_unsupported') {
+    return 'This shared connection can’t apply its reasoning limits to the request’s reasoning settings.';
+  }
   const preview = readSessionStartupFailurePreview(reason);
   return preview && preview !== TEAM_CREDENTIAL_FAILURE_PREVIEW
     ? preview

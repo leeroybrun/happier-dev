@@ -21127,6 +21127,7 @@ const catalan: TeamsTranslationRoot = {
                 checkUnavailable: "No s’ha pogut comprovar si aquest dispositiu pot compartir credencials.",
                 notEnded: "Encara es comparteix. No s’ha pogut actualitzar la teva llista de comptes compartits, així que no ha canviat res. Torna-ho a provar.",
                 memberCheckFailed: "No s’ha pogut comprovar si encara es comparteix. Torna-ho a provar.",
+                requestConstraintUnsupported: "Aquesta connexió compartida no pot aplicar els seus límits de raonament a la configuració de la sol·licitud.",
                 againWhat: ({ account, team }: { account: string; team: string }) => `Comparteix ${account} amb ${team}.`,
                 againWhatPool: ({ count, name, team }: { count: number; name: string; team: string }) => count === 1
                     ? `Comparteix 1 compte de ${name} amb ${team}.`

@@ -4411,7 +4411,11 @@ application and model against its local catalog before opening the source and
 projecting the endpoint path. Each ordinary brokered Team Session request
 uses a fresh carrier stream, so a client that keeps connections alive still
 receives Home's current refusal after a revision change. Removing the
-selected model offers **Choose model** in the Session.
+selected model offers **Choose model** in the Session. Home still checks the
+route and model when the share has no reasoning limit and forwards native
+reasoning fields as supplied. Home enforces any configured reasoning effort
+limit. The provider handles Messages thinking budgets. If Home refuses a
+request under the share's policy, the Session receives the broker's reason.
 
 For a placed Session, the Team broker projects its controller endpoint through
 the Session's existing guest loopback and preserves the discovered application

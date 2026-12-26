@@ -21142,6 +21142,7 @@ const polish: TeamsTranslationRoot = {
                 checkUnavailable: "Nie udało się sprawdzić, czy to urządzenie może udostępniać poświadczenia.",
                 notEnded: "To nadal jest udostępnione. Nie udało się zaktualizować Twojej listy udostępnionych kont, więc nic się nie zmieniło. Spróbuj ponownie.",
                 memberCheckFailed: "Nie udało się sprawdzić, czy to nadal jest udostępnione. Spróbuj ponownie.",
+                requestConstraintUnsupported: "To udostępnione połączenie nie może zastosować swoich limitów rozumowania do ustawień żądania.",
                 againWhat: ({ account, team }: { account: string; team: string }) => `Udostępnia ${account} zespołowi ${team}.`,
                 againWhatPool: ({ count, name, team }: { count: number; name: string; team: string }) => count === 1
                     ? `Udostępnia 1 konto z puli ${name} zespołowi ${team}.`

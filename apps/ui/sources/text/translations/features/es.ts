@@ -21049,6 +21049,7 @@ const spanish: TeamsTranslationRoot = {
                 checkUnavailable: "No se pudo comprobar si este dispositivo puede compartir credenciales.",
                 notEnded: "Sigue compartida. No se pudo actualizar tu lista de cuentas compartidas, así que nada ha cambiado. Inténtalo de nuevo.",
                 memberCheckFailed: "No se pudo comprobar si sigue compartida. Inténtalo de nuevo.",
+                requestConstraintUnsupported: "Esta conexión compartida no puede aplicar sus límites de razonamiento a la configuración de la solicitud.",
                 againWhat: ({ account, team }: { account: string; team: string }) => `Comparte ${account} con ${team}.`,
                 againWhatPool: ({ count, name, team }: { count: number; name: string; team: string }) => count === 1
                     ? `Comparte 1 cuenta de ${name} con ${team}.`

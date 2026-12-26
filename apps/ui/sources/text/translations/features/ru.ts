@@ -21153,6 +21153,7 @@ const russian: TeamsTranslationRoot = {
                 checkUnavailable: "Не удалось проверить, можно ли делиться учётными данными с этого устройства.",
                 notEnded: "Доступ всё ещё открыт. Не удалось обновить ваш список аккаунтов, которыми вы делитесь, поэтому ничего не изменилось. Попробуйте ещё раз.",
                 memberCheckFailed: "Не удалось проверить, открыт ли ещё доступ. Попробуйте ещё раз.",
+                requestConstraintUnsupported: "Это общее подключение не может применить свои ограничения на рассуждения к настройкам запроса.",
                 againWhat: ({ account, team }: { account: string; team: string }) => `Открывает доступ к ${account} для ${team}.`,
                 againWhatPool: ({ count, name, team }: { count: number; name: string; team: string }) => count === 1
                     ? `Открывает доступ к 1 аккаунту из ${name} для ${team}.`

@@ -3,8 +3,38 @@ import { createSessionBrokerApplicationEvidence } from './sessionBrokerApplicati
 import { logger } from '@/ui/logger';
 import { providerBrokerApplicationFailureHeaders } from './providerBrokerApplicationFailure';
 import { createSessionBrokerHttpObserver } from './sessionBrokerHttpObservation';
+import { evaluateTeamCredentialRequestPolicyV1 } from './requestPolicyV1';
+import { classifyPrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
+import { projectRuntimeIssueForServer } from '@/api/session/client/transport/mutations/projectRuntimeIssueForServer';
 
 describe('Session broker application evidence', () => {
+  it.each([
+    ['/v1/responses', { model: 'model', reasoning: { max_tokens: 1024 } }, 'request_constraint_unsupported'],
+    ['/v1/messages', { model: 'model', max_tokens: 32_000, output_config: { effort: 'high' } },
+      'reasoning_effort_not_allowed'],
+  ])('publishes the request policy refusal for %s with the same reason', async (pathAndQuery, body, reasonCode) => {
+    const decision = evaluateTeamCredentialRequestPolicyV1({
+      policy: { allowedProtocolKinds: null, allowedModelIds: null,
+        reasoningEffort: { allowedValues: ['low'], defaultValue: 'low' } },
+      request: { method: 'POST', pathAndQuery, body: new TextEncoder().encode(JSON.stringify(body)) },
+    });
+    if (decision.ok) throw new Error('expected a policy refusal');
+    const evidence = createSessionBrokerApplicationEvidence({ sessionId: 'session-1', pid: 123, processStartTimeMs: 456,
+      readActiveTurnId: () => 'turn-1', isCurrent: () => true });
+    const observe = createSessionBrokerHttpObserver({ resourceId: 'shared', sessionId: 'session-1', beginRequest: evidence.beginRequest });
+    await observe({ kind: 'request', connectionId: 'connection', requestId: 'request' });
+    await observe({ kind: 'response', connectionId: 'connection', requestId: 'request', status: 403,
+      headers: providerBrokerApplicationFailureHeaders(decision) });
+    const { denial } = await evidence.readFailureEvidence('turn-1');
+    const issue = classifyPrimarySessionRuntimeIssue({
+      agentTurnId: 'turn-1', cause: 'session_error', error: new Error('Agent request failed'), teamCredentialDenial: denial,
+    });
+    expect(projectRuntimeIssueForServer(issue)).toMatchObject({
+      source: 'team_credential', code: 'team_credential',
+      teamCredential: { resourceId: 'shared', reasonCode },
+    });
+  });
+
   it('keeps for the running turn that the shared connection was turned off', async () => {
     const evidence = createSessionBrokerApplicationEvidence({ sessionId: 'session-1', pid: 123, processStartTimeMs: 456,
       readActiveTurnId: () => 'turn-1', isCurrent: () => true });

@@ -21010,6 +21010,7 @@ const traditionalChinese: TeamsTranslationRoot = {
                 checkUnavailable: "無法檢查此裝置是否可以共用憑證。",
                 notEnded: "它仍處於共用狀態。無法更新你的共用帳號清單，因此沒有任何變更。請重試。",
                 memberCheckFailed: "無法檢查它是否仍在共用。請重試。",
+                requestConstraintUnsupported: "此共用連線無法將推理限制套用至請求的推理設定。",
                 againWhat: ({ account, team }: { account: string; team: string }) => `與 ${team} 共用 ${account}。`,
                 againWhatPool: ({ count, name, team }: { count: number; name: string; team: string }) => count === 1
                     ? `與 ${team} 共用 ${name} 中的 1 個帳號。`

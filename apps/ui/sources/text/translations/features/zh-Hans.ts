@@ -20990,6 +20990,7 @@ const simplifiedChinese: TeamsTranslationRoot = {
                 checkUnavailable: "无法检查此设备是否可以共享凭据。",
                 notEnded: "它仍处于共享状态。无法更新你的共享账号列表，因此没有任何更改。请重试。",
                 memberCheckFailed: "无法检查它是否仍在共享。请重试。",
+                requestConstraintUnsupported: "此共享连接无法将其推理限制应用于请求的推理设置。",
                 againWhat: ({ account, team }: { account: string; team: string }) => `与 ${team} 共享 ${account}。`,
                 againWhatPool: ({ count, name, team }: { count: number; name: string; team: string }) => count === 1
                     ? `与 ${team} 共享 ${name} 中的 1 个账号。`

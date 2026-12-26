@@ -68,6 +68,41 @@ describe('projectTeamCredentialNativeRequestMatchesV1', () => {
 });
 
 describe('evaluateTeamCredentialRequestPolicyV1', () => {
+  // Generation fields captured from Qwen Code 0.29.4 against a local Messages endpoint.
+  // Prompt, system text and tools are omitted because the policy does not inspect them.
+  const recordedMessagesBody = {
+    model: 'standin-1',
+    max_tokens: 32_000,
+    temperature: 1,
+    thinking: { type: 'enabled', budget_tokens: 32_000 },
+    stream: true,
+  };
+
+  it('passes through the recorded Messages request when the Team has no reasoning limit', () => {
+    const incoming = request('/v1/messages', recordedMessagesBody);
+    const result = evaluateTeamCredentialRequestPolicyV1({
+      policy: { allowedProtocolKinds: null, allowedModelIds: null, reasoningEffort: null },
+      request: incoming,
+    });
+    expect(result).toMatchObject({ ok: true, request: { body: incoming.body } });
+  });
+
+  it('preserves the recorded Messages token fields when enforcing a reasoning effort limit', () => {
+    const result = evaluateTeamCredentialRequestPolicyV1({
+      policy: { ...policy, allowedModelIds: null },
+      request: request('/v1/messages', recordedMessagesBody),
+    });
+    expect(bodyOf(result)).toEqual({ ...recordedMessagesBody, output_config: { effort: 'low' } });
+  });
+
+  it('still refuses a disallowed Messages effort on the recorded request', () => {
+    const result = evaluateTeamCredentialRequestPolicyV1({
+      policy: { ...policy, allowedModelIds: null },
+      request: request('/v1/messages', { ...recordedMessagesBody, output_config: { effort: 'medium' } }),
+    });
+    expect(result).toEqual({ ok: false, reasonCode: 'reasoning_effort_not_allowed' });
+  });
+
   it.each([
     ['openrouter-v1', '{"provider":{"order":["anthropic"],"only":["anthropic"]},"models":["claude-sonnet","google/gemini-3-flash"]}'],
     ['vercel-v1', '{"providerOptions":{"gateway":{"order":["anthropic"],"only":["anthropic"],"models":["claude-sonnet","google/gemini-3-flash"]}}}'],
@@ -190,9 +225,6 @@ describe('evaluateTeamCredentialRequestPolicyV1', () => {
     expect(evaluateTeamCredentialRequestPolicyV1({ policy, request: request('/v1/messages', {
       model: 'claude', max_tokens: 10, thinking: { type: 'adaptive' },
     }) })).toMatchObject({ ok: true });
-    expect(evaluateTeamCredentialRequestPolicyV1({ policy, request: request('/v1/messages', {
-      model: 'claude', max_tokens: 4096, thinking: { type: 'enabled', budget_tokens: 8192 },
-    }) })).toMatchObject({ ok: false, reasonCode: 'request_constraint_unsupported' });
   });
 
   it('applies the allowlist to the catalog-resolved canonical model', () => {
@@ -293,7 +325,7 @@ describe('evaluateTeamCredentialRequestPolicyV1', () => {
     });
   });
 
-  it('rejects invalid route-specific shapes and Provider-invalid manual thinking before admission', () => {
+  it('rejects malformed route and effort fields before admission', () => {
     expect(evaluateTeamCredentialRequest('/v1/responses/extra', { model: 'gpt-5' }))
       .toMatchObject({ ok: false, reasonCode: 'route_not_allowed' });
     expect(evaluateTeamCredentialRequest('/v1/responses', { model: 'gpt-5', reasoning: [] }))
@@ -302,12 +334,6 @@ describe('evaluateTeamCredentialRequestPolicyV1', () => {
       .toMatchObject({ ok: false, reasonCode: 'request_malformed' });
     expect(evaluateTeamCredentialRequest('/v1/messages', { model: 'claude' }))
       .toMatchObject({ ok: false, reasonCode: 'request_malformed' });
-    expect(evaluateTeamCredentialRequest('/v1/messages', {
-      model: 'claude', max_tokens: 4096, thinking: { type: 'enabled', budget_tokens: 512 },
-    })).toMatchObject({ ok: false, reasonCode: 'request_malformed' });
-    expect(evaluateTeamCredentialRequest('/v1/messages', {
-      model: 'claude', max_tokens: 4096, thinking: { type: 'adaptive', budget_tokens: 2048 },
-    })).toMatchObject({ ok: false, reasonCode: 'request_malformed' });
   });
 
   it('authorizes Anthropic token-count helpers by model without injecting generation constraints', () => {

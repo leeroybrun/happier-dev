@@ -17,6 +17,7 @@ import { ConnectedServiceLimitCategoryV1Schema } from '../../connect/connectedSe
 import { AgentIdV1Schema } from '../../agents/agentIdV1.js';
 import { NonBlankOpaqueIdentifierSchema } from '../../strings/opaqueIdentifier.js';
 import { ProviderBrokerAdmissionFailureCodeV1Schema, type ProviderBrokerAdmissionFailureCodeV1 } from '../../providers/brokerAdmissionFailureCodeV1.js';
+import { TeamCredentialBrokerApplicationFailureCodeV1Schema } from '../../providers/brokerApplicationFailureCodeV1.js';
 import { TeamCredentialUsageLimitDenialV1Schema } from '../../teams/credentials/usageV1.js';
 import { ConnectedServicesDefaultUnavailableDetailsV1Schema } from '../../connect/connectedServiceUxDiagnostics.js';
 
@@ -380,14 +381,14 @@ export type SessionRuntimeUsageLimitDetailsV1 = z.infer<typeof SessionRuntimeUsa
 
 /**
  * Recipient-safe facts of a Team credential broker refusal: the closed
- * admission code, the resource the requester selected, and, for an exhausted
+ * application refusal code, the resource the requester selected, and, for an exhausted
  * ceiling, the metric and reset needed to recover. Limit identity, audience
  * and other members' use stay manager-private.
  */
 export const SessionRuntimeTeamCredentialDenialDetailsV1Schema = lazyZodSchema(() => z.strictObject({
     v: z.literal(1),
     resourceId: z.string().check(z.trim(), z.minLength(1), z.maxLength(256)),
-    reasonCode: ProviderBrokerAdmissionFailureCodeV1Schema,
+    reasonCode: TeamCredentialBrokerApplicationFailureCodeV1Schema,
     usageLimit: z.optional(TeamCredentialUsageLimitDenialV1Schema),
   }));
 

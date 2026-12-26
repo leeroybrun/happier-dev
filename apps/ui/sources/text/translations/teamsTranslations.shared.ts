@@ -1242,6 +1242,7 @@ export const english = {
                 checkUnavailable: "Couldn’t check whether this device can share credentials.",
                 notEnded: "This is still shared. Your list of shared accounts couldn’t be updated, so nothing changed. Try again.",
                 memberCheckFailed: "Couldn’t check whether this is still shared. Try again.",
+                requestConstraintUnsupported: "This shared connection can’t apply its reasoning limits to the request’s reasoning settings.",
                 againWhat: ({ account, team }: { account: string; team: string }) => `Shares ${account} with ${team}.`,
                 againWhatPool: ({ count, name, team }: { count: number; name: string; team: string }) => count === 1
                     ? `Shares 1 account from ${name} with ${team}.`

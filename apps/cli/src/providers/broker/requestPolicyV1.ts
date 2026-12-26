@@ -225,13 +225,12 @@ export function withProviderBrokerGenerationHeaderDefaultsV1(request: Pick<Manag
 }
 
 function configuredEffort(
-    policy: TeamCredentialRequestPolicyV1,
+    policy: NonNullable<TeamCredentialRequestPolicyV1['reasoningEffort']>,
     value: unknown,
-): Readonly<{ ok: true; value: string | null }> | Readonly<{ ok: false; reasonCode: TeamCredentialRequestPolicyFailureCodeV1 }> {
+): Readonly<{ ok: true; value: string }> | Readonly<{ ok: false; reasonCode: TeamCredentialRequestPolicyFailureCodeV1 }> {
     if (value !== undefined && typeof value !== 'string') return { ok: false, reasonCode: 'request_malformed' };
-    if (!policy.reasoningEffort) return { ok: true, value: value ?? null };
-    const effort = value ?? policy.reasoningEffort.defaultValue;
-    if (!policy.reasoningEffort.allowedValues.includes(effort)) {
+    const effort = value ?? policy.defaultValue;
+    if (!policy.allowedValues.includes(effort)) {
         return { ok: false, reasonCode: REASONING_EFFORT_NOT_ALLOWED };
     }
     return { ok: true, value: effort };
@@ -245,14 +244,6 @@ export function applyProviderBrokerGenerationEffortV1(body: JsonObject, route: T
     } else {
         body.output_config = { ...(isObject(body.output_config) ? body.output_config : {}), effort };
     }
-}
-
-/** The policy owns no token bound, so the caller's own output field passes
- * through unchanged; only its shape and protocol-required presence are checked. */
-function hasUsableOutputTokens(body: JsonObject, field: string, required: boolean): boolean {
-    const supplied = body[field];
-    if (supplied !== undefined && readPositiveInteger(supplied) === null) return false;
-    return !(required && supplied === undefined);
 }
 
 /**
@@ -298,14 +289,12 @@ export function evaluateTeamCredentialRequestPolicyV1(input: Readonly<{
             }
         }
     }
-    if (!route.generation) {
+    const reasoningPolicy = parsedPolicy.data.reasoningEffort;
+    if (!route.generation || !reasoningPolicy) {
         return {
             ok: true,
-            request: {
-                ...request,
-                body: new TextEncoder().encode(JSON.stringify(body)),
-            },
-            generation: false,
+            request: { ...request, body: new TextEncoder().encode(JSON.stringify(body)) },
+            generation: route.generation,
             routeKind: route.kind,
             modelId: canonicalModelId,
             reasoningEffort: null,
@@ -314,24 +303,21 @@ export function evaluateTeamCredentialRequestPolicyV1(input: Readonly<{
 
     const chatThinking = route.kind === 'openai_chat_completions' && selectedModel?.thinkingControl === 'thinking-type'
         ? readProviderChatThinkingSwitch(body) : undefined;
-    let effort: Readonly<{ ok: true; value: string | null }> | Readonly<{ ok: false; reasonCode: TeamCredentialRequestPolicyFailureCodeV1 }>;
+    let effort: ReturnType<typeof configuredEffort>;
     let preserveWireEffort = false;
     if (route.kind !== 'anthropic_messages') {
         const chat = route.kind === 'openai_chat_completions';
-        if (body.reasoning !== undefined && !isObject(body.reasoning)
-            && (!chat || parsedPolicy.data.reasoningEffort)) {
+        if (body.reasoning !== undefined && !isObject(body.reasoning)) {
             return { ok: false, reasonCode: 'request_malformed' };
         }
         const nested = readProviderOpenAiRequestReasoning(body);
         if (nested === null) return { ok: false, reasonCode: 'request_malformed' };
         const flatEffort = chat ? body.reasoning_effort : undefined;
-        if (parsedPolicy.data.reasoningEffort) {
-            const modes = [chatThinking, flatEffort, nested.effort].filter(value => value !== undefined);
-            if (modes.length > 1 || nested.conflicting) return { ok: false, reasonCode: 'request_malformed' };
-            if (nested.hasBudget) return { ok: false, reasonCode: 'request_constraint_unsupported' };
-        }
+        const modes = [chatThinking, flatEffort, nested.effort].filter(value => value !== undefined);
+        if (modes.length > 1 || nested.conflicting) return { ok: false, reasonCode: 'request_malformed' };
+        if (nested.hasBudget) return { ok: false, reasonCode: 'request_constraint_unsupported' };
         const requestedEffort = chatThinking ?? (nested.effort === undefined ? flatEffort : nested.effort);
-        effort = configuredEffort(parsedPolicy.data, requestedEffort);
+        effort = configuredEffort(reasoningPolicy, requestedEffort);
         if (!effort.ok) return effort;
         if (requestedEffort === undefined && isProviderThinkingSwitchValue(effort.value)) {
             return { ok: false, reasonCode: 'request_constraint_unsupported' };
@@ -343,42 +329,22 @@ export function evaluateTeamCredentialRequestPolicyV1(input: Readonly<{
         const outputField = chat
             ? body.max_tokens === undefined ? 'max_completion_tokens' : 'max_tokens'
             : 'max_output_tokens';
-        if (!hasUsableOutputTokens(body, outputField, false)) {
+        const output = body[outputField];
+        if (output !== undefined && readPositiveInteger(output) === null) {
             return { ok: false, reasonCode: 'request_malformed' };
         }
     } else {
         if (body.output_config !== undefined && !isObject(body.output_config)) return { ok: false, reasonCode: 'request_malformed' };
         const outputConfig = body.output_config as JsonObject | undefined;
-        effort = configuredEffort(parsedPolicy.data, outputConfig?.effort);
+        effort = configuredEffort(reasoningPolicy, outputConfig?.effort);
         if (!effort.ok) return effort;
-        if (!hasUsableOutputTokens(body, 'max_tokens', route.generation)) {
-            return { ok: false, reasonCode: 'request_malformed' };
-        }
-        if (body.thinking !== undefined && !isObject(body.thinking)) return { ok: false, reasonCode: 'request_malformed' };
-        const thinking = body.thinking as JsonObject | undefined;
-        if (thinking) {
-            if (thinking.type !== 'enabled' && thinking.type !== 'adaptive' && thinking.type !== 'disabled') {
-                return { ok: false, reasonCode: 'request_malformed' };
-            }
-            if (thinking.type !== 'enabled' && thinking.budget_tokens !== undefined) {
-                return { ok: false, reasonCode: 'request_malformed' };
-            }
-            if (thinking.type === 'enabled') {
-                const budget = readPositiveInteger(thinking.budget_tokens);
-                if (budget === null || budget < 1_024) return { ok: false, reasonCode: 'request_malformed' };
-                // Anthropic requires the budget to stay below the output bound.
-                const output = readPositiveInteger(body.max_tokens);
-                if (output === null || budget >= output) {
-                    return { ok: false, reasonCode: 'request_constraint_unsupported' };
-                }
-            }
-        }
+        if (readPositiveInteger(body.max_tokens) === null) return { ok: false, reasonCode: 'request_malformed' };
     }
 
     if (!preserveWireEffort && isProviderThinkingSwitchValue(effort.value)) {
         return { ok: false, reasonCode: 'request_constraint_unsupported' };
     }
-    if (effort.value !== null && !preserveWireEffort) applyProviderBrokerGenerationEffortV1(body, route.kind, effort.value);
+    if (!preserveWireEffort) applyProviderBrokerGenerationEffortV1(body, route.kind, effort.value);
     return {
         ok: true,
         request: {

@@ -14,8 +14,9 @@ export function isTeamCredentialShareAgainReason(reason: unknown): boolean {
     return reason === 'share_again_required';
 }
 
-/** What somebody using a shared credential reads when only its sharer can make it usable again, or that can't be checked. */
+/** Explain a shared credential refusal to the member who made the request. */
 export function teamCredentialShareRefusalForMember(code: unknown, sourceOwnerDisplayName?: string | null): string | null {
+    if (code === 'request_constraint_unsupported') return t('teams.credentials.share.requestConstraintUnsupported');
     if (code === 'share_record_unavailable') return t('teams.credentials.share.memberCheckFailed');
     if (code === 'shared_connection_changed') return teamCredentialConnectionChangedMessage(sourceOwnerDisplayName);
     if (code === 'shared_connection_off') return teamCredentialConnectionOffMessage(sourceOwnerDisplayName);

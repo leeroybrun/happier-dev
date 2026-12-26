@@ -21050,6 +21050,7 @@ const japanese: TeamsTranslationRoot = {
                 checkUnavailable: "このデバイスで資格情報を共有できるか確認できませんでした。",
                 notEnded: "まだ共有されています。共有アカウントの一覧を更新できなかったため、何も変わっていません。もう一度お試しください。",
                 memberCheckFailed: "まだ共有されているか確認できませんでした。もう一度お試しください。",
+                requestConstraintUnsupported: "この共有接続では、リクエストの推論設定に接続の推論制限を適用できません。",
                 againWhat: ({ account, team }: { account: string; team: string }) => `${account} を ${team} と共有します。`,
                 againWhatPool: ({ count, name, team }: { count: number; name: string; team: string }) => count === 1
                     ? `${name} のアカウント 1 件を ${team} と共有します。`
