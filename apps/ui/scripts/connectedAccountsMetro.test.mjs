@@ -29,7 +29,7 @@ test('Connected Account authoring bundles in browser and native without its host
                 accountId: 'fixture',
             }),
         };`);
-        const config = require(join(uiRoot, 'metro.config.js'));
+        const config = await require('metro').loadConfig({ cwd: uiRoot, config: join(uiRoot, 'metro.config.js') });
         config.watchFolders = [...config.watchFolders, fixture];
         config.maxWorkers = 2;
         config.cacheStores = [new (require('metro-cache').FileStore)({ root: join(fixture, 'transforms') })];

@@ -11,7 +11,6 @@ const exclude = [
   'apps/ui/modules/happier-crypto-worker/tests/contentCodec.swift.test.mjs',
   'apps/ui/tools/postinstall/notificationResponseCompletion.test.mjs',
   // Local bundle, Metro and plugin inventory builds failed or exhausted the shared runner.
-  'apps/ui/scripts/connectedAccountsMetro.test.mjs',
   'apps/ui/scripts/generateBundledPluginUiArtifacts.test.mjs',
   'apps/ui/scripts/icons/registryMetroGraph.test.mjs',
   'apps/ui/scripts/metroCacheRetention.test.mjs',
