@@ -13,7 +13,9 @@ import { DATABASE_DESCRIBE_ACTION_ID_V1, DATABASE_EDITS_APPLY_ACTION_ID_V1, DATA
 import { databaseActionLocalIdV1 } from '@happier-dev/database-protocol';
 import { AutomationEventActionHttpPathsV1 } from '@happier-dev/protocol/automations/event';
 import type { ActionId } from '@happier-dev/protocol/actions/actionIds';
-import { connectUiActionClient, pressUiEnvironmentDatabaseAction, readUiMachineProjection } from '@happier-tests/ui-action-client';
+import { MACHINE_DOCTOR_SNAPSHOT_ACTION_ID } from '@happier-dev/protocol/actions/specs/machineConnectionActionIdsV1';
+import { DATABASE_CONNECTION_RESOURCE_ID_V1 } from '@happier-dev/protocol/databases/databaseResourceIdentityV1';
+import { connectUiActionClient, pressUiEnvironmentDatabaseAction, readUiMachineProjection, readUiTargetedPluginProjection } from '@happier-tests/ui-action-client';
 import { EXTERNAL_ACTION_HTTP_BODY_HEADER_V1 } from '@happier-dev/protocol/actions/externalActionExecutionAuthorization';
 import { bindExternalActionExecutionAuthorizationHttpPathV1 } from '@happier-dev/protocol/actions/externalActionApi';
 import {
@@ -36,6 +38,8 @@ import { createCredentialedAccountArtifactStore } from '../../../../apps/cli/src
 import { readItemShareAdmissionsIfReadable } from '../../../../apps/cli/src/api/client/readShareRecord';
 import { runWithServerHttpBaseUrl } from '../../../../apps/cli/src/api/client/serverHttpBaseUrl';
 import { readAccountIdFromToken } from '../../../../apps/cli/src/cloud/decodeJwtPayload';
+import { bindEnvironmentDatabaseSurfaceResource } from '../../../../apps/ui/sources/components/plugins/surfaces/environmentDatabaseSurfaceCarrier';
+import { createPluginContextualResourceWatchClient } from '../../../../apps/ui/sources/components/plugins/surfaces/pluginSurfaceResourceWatch';
 import { DATABASE_FINDING_EVENT_REF, DATABASE_FINDING_SETUP_LOCAL_ID } from '../../../plugins/database-workbench/src/insights/events';
 import { projectAutomationDatabaseFindingSubjectV1 } from '@happier-dev/protocol/automations/automationSubjectV1';
 import { fetchJson } from '../../src/testkit/http';
@@ -366,14 +370,15 @@ it('P4 F9: an owner Workflow describes the selected native database', async () =
       try { return await use(ui); }
       finally { await ui.close(); }
     }
-    const consoleAsPerson = (account: typeof owner, input: unknown) => withConsoleClient(account, ui =>
+    const executeConsole = (ui: Awaited<ReturnType<typeof connectUiActionClient>>, input: unknown, selected: typeof target) =>
       pressUiEnvironmentDatabaseAction({ action: consoleAction, input,
         execute: (actionId, payload, context) => ui.executePresented(actionId, payload, {
           ...context, surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' },
           serverId: ui.serverId, serverIdentityId: fixture.serverId, actionRequestId: context?.actionRequestId ?? randomUUID(),
         }),
-        target: { kind: 'deploymentEnvironment', ...target.environment, controllerMachineId: machine.target.machineId },
-      }));
+        target: { kind: 'deploymentEnvironment', ...selected.environment, controllerMachineId: machine.target.machineId },
+      });
+    const consoleAsPerson = (account: typeof owner, input: unknown) => withConsoleClient(account, ui => executeConsole(ui, input, target));
     const readConsole = { operation: 'statement.run', target, mode: 'read',
       statement: { sql: 'SELECT note FROM public.dbw_f9 WHERE id = 1', parameters: [] } };
     const expectConsoleRead = async (account: typeof owner) => {
@@ -394,7 +399,7 @@ it('P4 F9: an owner Workflow describes the selected native database', async () =
     await reviewed('teams.members.add', {
       v: 1, teamId: team.id, accountId: guestId, role: 'member', historyAccess: 'all_existing',
     });
-    const share = { artifactId, principal: { kind: 'account' as const, accountId: guestId }, accessLevel: 'view' as const };
+    const share = { artifactId, principal: { kind: 'team' as const, teamId: team.id }, accessLevel: 'view' as const };
     const legacy = await fetchJson<unknown>(fixture.server.baseUrl + `/v1/artifacts/${artifactId}/access/grants`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${owner.credentials.token}`, 'Content-Type': 'application/json' },
@@ -402,9 +407,42 @@ it('P4 F9: an owner Workflow describes the selected native database', async () =
     });
     expect(legacy.status).toBe(200);
     expect(await consoleAsPerson(guest, readConsole)).toMatchObject({ ok: false, errorCode: 'deployment_content_unavailable' });
+    const { machineId } = machine.target;
+    const occurrenceId = await withConsoleClient(owner, async ui => {
+      const projection = await readUiTargetedPluginProjection(machineId, { pluginId: DATABASE_PLUGIN_ID_V1, serverId: ui.serverId });
+      if (!projection.supported) throw new Error(`F9 Workbench projection unavailable (${projection.reason})`);
+      return projection.targetedContributions.target.occurrenceId;
+    });
+    const openGuestConnection = (selected: typeof target, read?: true) => withConsoleClient(guest, async ui => {
+      const client = createPluginContextualResourceWatchClient({ pluginId: DATABASE_PLUGIN_ID_V1,
+        resource: { machineId, serverId: ui.serverId, accountId: guestId, expectedCallerOccurrenceId: occurrenceId,
+          usesHomeAdmission: true,
+          resolveContext: (resourceId, input) => bindEnvironmentDatabaseSurfaceResource(
+            { kind: 'deploymentEnvironment', ...selected.environment, controllerMachineId: machineId },
+            'f9-database-workbench', resourceId, input,
+          ),
+        },
+        subscriptionIdPrefix: 'f9-database',
+      });
+      const watch = await client.watchResource(DATABASE_CONNECTION_RESOURCE_ID_V1, () => undefined,
+        { input: { operation: 'describe', target: selected } });
+      try {
+        expect(watch.admittedDigest).toMatch(/^sha256:/);
+        if (read) {
+          const observed = await executeConsole(ui, { ...readConsole, subscriptionId: watch.subscriptionId }, selected);
+          if (!observed.ok) throw new Error(`Guest Console read with the mounted connection refused (${observed.errorCode})`);
+          expect(DatabaseOperationResultV1Schema.parse(observed.result)).toMatchObject({ ok: true, operation: 'statement.run',
+            results: [{ rows: [{ cells: [{ type: 'text', value: 'before' }] }] }] });
+        }
+      } finally { watch.dispose(); }
+    });
+    // Home knows this grant, but the owner's sealed record doesn't name the Guest yet.
+    await expect(openGuestConnection(target)).rejects.toThrow();
     await reviewed('artifact.access.grants.set', share);
-    // The Guest has a grant only to this Link, with no Project or Machine grant.
-    await expectConsoleRead(guest);
+    // Both Accounts are encrypted. The Guest inherits only this Link's View through the Team.
+    await openGuestConnection(target, true);
+    expect(await guest.executeAsPerson(MACHINE_DOCTOR_SNAPSHOT_ACTION_ID, machine.target, { machineId }))
+      .toMatchObject({ ok: false });
     const guestWrite = await consoleAsPerson(guest, DatabaseWriteStatementInputV1Schema.parse({
       operation: 'statement.run', target, mode: 'write', executionMode: 'transaction',
       statements: [{ sql: "UPDATE public.dbw_f9 SET note = 'must-not-write' WHERE id = 1", parameters: [] }],
@@ -412,7 +450,6 @@ it('P4 F9: an owner Workflow describes the selected native database', async () =
     expect(guestWrite).toMatchObject({ ok: false, errorCode: 'database_not_an_editor' });
     await expectConsoleRead(owner);
 
-    const { machineId } = machine.target;
     const description = await invoke(DATABASE_DESCRIBE_ACTION_ID_V1, { operation: 'describe', target });
     if (!description.ok) throw new Error(`F9 Environment description refused (${description.errorCode})`);
     const described = DatabaseOperationResultV1Schema.parse(description.result);
@@ -507,6 +544,17 @@ it('P4 F9: an owner Workflow describes the selected native database', async () =
     const other = await createEnvironment('F9 other Environment');
     if (!other.ok) throw new Error(`F9 control Environment creation failed (${other.error})`);
     const otherEnvironment = await environment(other.environmentId);
+    const otherTargetLinkId = otherEnvironment.runtimeTargetLinkId;
+    if (!otherTargetLinkId) throw new Error('F9 control Environment omitted its runtime target');
+    const otherPlacement = { environmentId: otherEnvironment.id, targetLinkId: otherTargetLinkId };
+    await deployments.recordInitialDeploy(owner, machine, otherPlacement);
+    const otherDeployment = DeploymentReceiptResultV1Schema.parse(await reviewed('deployments.deploy', {
+      serverId: fixture.serverId, ...otherPlacement,
+    }, true));
+    if (!otherDeployment.ok || !('deploymentId' in otherDeployment)) throw new Error('F9 control deployment did not settle');
+    await expect(openGuestConnection({ ...target, targetLinkId: otherTargetLinkId, deploymentId: otherDeployment.deploymentId,
+      environment: { ...target.environment, environmentId: otherEnvironment.id, projectSourceId: otherEnvironment.projectSourceId },
+    })).rejects.toMatchObject({ code: 'target_unavailable' });
     expect(await observeEventRun({ ...target, environment: { ...target.environment,
       environmentId: otherEnvironment.id, projectSourceId: otherEnvironment.projectSourceId } })).toMatchObject({
       code: 'credential_scope_denied', step: 'failed',

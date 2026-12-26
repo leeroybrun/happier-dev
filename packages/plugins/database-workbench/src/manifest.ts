@@ -292,13 +292,15 @@ export const plugin = definePlugin({
             hostAccess: [DATABASE_ACCOUNT_STORAGE_ACCESS_ID],
             runtime: createDatabaseConnectionResourceRuntime({
                 resolve(context) {
-                    if (context.input.target.kind === 'managed_deployment' || context.input.target.kind === 'deployment_service') {
+                    if (isDeploymentTarget(context.input.target)) {
                         return deploymentTargets(context).resolve(context.input, 'read');
                     }
                     if (context.input.target.kind === 'worktree') return worktreeTargets.resolve({ input: context.input, access: 'read',
                         identity: context, storage: context.daemonStorage, requester: resolveDatabaseRequesterKindV1(context),
                         databaseEngines: context.databaseEngines, worktreeEnvironment: context.worktreeEnvironment, signal: context.signal });
-                    return resolveConnection(context.input.target, context.access, context, context.input.oneTimeConnection, context.verify);
+                    if (!context.secrets) throw new PluginError({ code: 'plugin_resource_demand_unavailable' });
+                    return resolveConnection(context.input.target, context.access, { ...context, secrets: context.secrets },
+                        context.input.oneTimeConnection, context.verify);
                 },
             }),
         },

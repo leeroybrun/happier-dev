@@ -247,9 +247,10 @@ import { type SavedSecretOperationContextV1 } from '@/settings/secrets/savedSecr
 import { createActionSettingsProvider } from '@/settings/actionsSettingsProvider';
 import { resolveAccountSettingsScopeKey } from '@/settings/accountSettings/accountSettingsScopeKey';
 import { formatQualifiedPluginActionId, parseQualifiedPluginActionId } from '@happier-dev/protocol/plugins/actions/qualifiedActionId';
-import { isEnvironmentIssuesReadAdmissionV1, projectDeploymentReadAdmissionV1 } from '@happier-dev/protocol/deployments/deploymentReadAdmissionV1';
-import { DATABASE_ACCESS_READ_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIdsDatabaseV1';
-import { DATABASE_CAPTURE_RESOURCE_REF_V1 } from '@happier-dev/protocol/databases/databaseResourceIdentityV1';
+import { isEnvironmentIssuesReadAdmissionV1, isSelectedDeploymentDatabaseReadV1, projectDeploymentReadAdmissionV1 } from '@happier-dev/protocol/deployments/deploymentReadAdmissionV1';
+import { DATABASE_ACCESS_READ_ACTION_ID_V1, DATABASE_PLUGIN_ID_V1 } from '@happier-dev/protocol/actions/actionIdsDatabaseV1';
+import { DATABASE_CAPTURE_RESOURCE_REF_V1, DATABASE_CONNECTION_RESOURCE_ID_V1 } from '@happier-dev/protocol/databases/databaseResourceIdentityV1';
+import { isRestrictedDeploymentCarrierCodecV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { DatabaseAccessReadResultV1Schema } from '@happier-dev/plugin-sdk/database';
 import { createPluginSessionsInventory } from '@/session/services/pluginSessionsInventory';
 import { executePluginSessionMessageAction } from '@/session/services/executePluginSessionMessageAction';
@@ -1568,6 +1569,16 @@ export async function resolveExecutablePluginRuntimeRegistry(
                     return Object.freeze({ daemonStorage: services.storage.daemon, deploymentDatabases: services.deploymentDatabases });
                 }
                 const requester = readRequesterAccountActionContext(authorization);
+                if (!requester && approvalContext && authorization && isRestrictedDeploymentCarrierCodecV1(authorization.binding)
+                    && isSelectedDeploymentDatabaseReadV1(authorization.binding.deploymentReadAdmission)
+                    && binding.pluginId === DATABASE_PLUGIN_ID_V1 && binding.resourceId === DATABASE_CONNECTION_RESOURCE_ID_V1
+                    && readRetainedVerifiedExternalActionRequester(authorization)) {
+                    const services = createProjectionPluginServices({ pluginId: binding.pluginId, signal: binding.signal,
+                        approvalContext: { ...approvalContext, signal: binding.signal } });
+                    if (services?.availability('deploymentDatabases').status !== 'available') return undefined;
+                    return Object.freeze({ requesterAccount: { accountId: binding.requesterAccountId },
+                        deploymentDatabases: services.deploymentDatabases });
+                }
                 if (authorization && !requester?.retainForOperation) return undefined;
                 // Keep the installed occurrence while replacing the finite
                 // ingress lifetime with its already-admitted requester custody.
@@ -7414,6 +7425,7 @@ export async function resolveExecutablePluginRuntimeRegistry(
                 ?.diagnostics.at(-1) ?? activatedRegistry.pluginDiagnosticsByPluginId[pluginId]?.at(-1)
                 ?? { code: 'plugin_activation_failed', message: `Plugin '${pluginId}' did not activate` }
             : undefined,
+        unavailablePlugins: authoritativeContributes.unavailablePlugins,
         descriptors: authoritativeContributes.connectedAccountDescriptors ?? Object.freeze([]),
         onDescriptorUnavailable(ref, error) {
             const rejected = committed?.rejectedGenerations.get(ref.pluginId);

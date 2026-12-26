@@ -1,4 +1,6 @@
 import { BACKUP_RECEIVER_SETUP_CHILDREN_V1, MACHINE_SETUP_APPLY_ACTION_ID_V1 } from '@happier-dev/protocol/machines/managed/actionIdsV1';
+import { DATABASE_DESCRIBE_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIdsDatabaseV1';
+import { formatQualifiedPluginActionId } from '@happier-dev/protocol/plugins/actions/qualifiedActionId';
 import { MACHINE_REACHABILITY_CONFIGURE_ACTION_ID_V1 } from '@happier-dev/protocol/machines/reachability/actionIdsV1';
 import { readFiniteCommandFailureDetailsV1 } from '@happier-dev/protocol/actions/operations/finiteCommandFailureV1';
 import { isPluginError, type PluginErrorContractData } from '@happier-dev/protocol/plugins/errors';
@@ -76,7 +78,7 @@ import { isRestrictedDeploymentCarrierCodecV1, openRetainedCheckoutTeardownV1 } 
 import { deploymentOperationForRootActionV1 } from '@happier-dev/protocol/deployments/deploymentActionIdsV1';
 import { readDeploymentReferenceServiceListEnvironmentIdV1 } from '@happier-dev/protocol/actions/specs/deploymentPreparationScope';
 import { readDeploymentChildRpcV1, doesDeploymentChildInputMatchRootV1 } from '@happier-dev/protocol/deployments/deploymentChildRpcV1';
-import { DeploymentReadAdmissionV1Schema, isSessionDeploymentTelemetryReadAdmissionV1 } from '@happier-dev/protocol/deployments/deploymentReadAdmissionV1';
+import { DeploymentReadAdmissionV1Schema, isSelectedDeploymentDatabaseReadV1, isSessionDeploymentTelemetryReadAdmissionV1 } from '@happier-dev/protocol/deployments/deploymentReadAdmissionV1';
 import { readRecord } from '@happier-dev/protocol/inputs/inputRecords';
 import { projectDeploymentChildRoutingV1 } from '@happier-dev/protocol/deployments/deploymentChildRoutingV1';
 import { readDeploymentArchiveRpcEffectV1 } from '@happier-dev/protocol/deployments/deploymentArchiveRpcV1';
@@ -2345,8 +2347,9 @@ export class RpcHandlerManager {
      * read its signed root names.
      */
     private isEnvironmentMemberRead(request: RpcRequest): boolean {
+        const followsResource = request.method === this.getPrefixedMethod(RPC_METHODS.DAEMON_PLUGIN_UI_HOST_RESOURCE_FOLLOW);
         if (request.method !== this.getPrefixedMethod(EXTERNAL_ACTION_DAEMON_RPC_METHOD_V1)
-            && request.method !== this.getPrefixedMethod(RPC_METHODS.DAEMON_PLUGIN_UI_HOST_RESOURCE_FOLLOW)
+            && !followsResource
             || !isSocketRpcActionApiServerOriginAuthorizationContext(request.authorization)) return false;
         const params = readRecord(request.params);
         const binding = readRecord(readRecord(params.executionAuthorization).binding);
@@ -2354,7 +2357,9 @@ export class RpcHandlerManager {
         const read = DeploymentReadAdmissionV1Schema.safeParse(binding.deploymentReadAdmission);
         if (!read.success) return false;
         if (isSessionDeploymentTelemetryReadAdmissionV1(read.data) || 'savedHealthWatcher' in read.data) return true;
-        if (request.method !== this.getPrefixedMethod(EXTERNAL_ACTION_DAEMON_RPC_METHOD_V1) || readRecord(params.envelope).v !== 2) return false;
+        // Only the connection follow, which carries the same installation-sealed describe as the finite Action.
+        if (readRecord(params.envelope).v !== 2 || (followsResource && !(isSelectedDeploymentDatabaseReadV1(read.data)
+            && formatQualifiedPluginActionId(read.data.action) === DATABASE_DESCRIBE_ACTION_ID_V1))) return false;
         const authorization = ExternalActionExecutionAuthorizationV1Schema.safeParse(params.executionAuthorization);
         return authorization.success && isRestrictedDeploymentCarrierCodecV1(authorization.data.binding);
     }

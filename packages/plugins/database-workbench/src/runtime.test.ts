@@ -850,7 +850,7 @@ describe('semantic database Action runtime', () => {
         const secrets = { async readSavedSecret() { acquisitions++; return secretValue; },
             saveShared: unavailable, status: unavailable, get: unavailable, set: unavailable, delete: unavailable };
         const demand = createDatabaseConnectionResourceRuntime({ async resolve(input) {
-            const connection = await openDatabaseConnection({ databaseEngines: computerOwnerEngines, connectionString: await input.secrets.readSavedSecret('selected'), access: 'read' });
+            const connection = await openDatabaseConnection({ databaseEngines: computerOwnerEngines, connectionString: await input.secrets!.readSavedSecret('selected'), access: 'read' });
             openings++;
             return { descriptor, connection: { ...connection, async close() { closures++; await connection.close(); } } };
         } });

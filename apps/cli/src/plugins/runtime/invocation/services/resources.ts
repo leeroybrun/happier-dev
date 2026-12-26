@@ -283,7 +283,7 @@ type ContextDynamicResourceProducer = Awaited<ReturnType<NonNullable<PluginDynam
 type DynamicResourceRuntimeBinding = Readonly<{
     runtime: Pick<PluginDynamicResourceRuntime, 'read' | 'observe'>;
     /** A captured requester scope may be unavailable. Never replace it with a callback's installed-Account scope. */
-    requesterStorage?: Readonly<{ scope?: PluginAccountStorageScope }>;
+    requesterCustody?: Readonly<{ captured?: DynamicResourceCustody }>;
 }>;
 
 export type StableDynamicPluginResourceProducer = Readonly<{
@@ -296,6 +296,22 @@ export type StableDynamicPluginResourceProducer = Readonly<{
 }>;
 
 type BindDynamicResourceAccountStorage = ResolvePluginResourceAccountStorage;
+
+function resolveDynamicResourceAccountStorage(
+    resource: AdmittedDynamicResource,
+    binding: DynamicResourceRuntimeBinding,
+    bindStorage: () => PluginAccountStorageScope | undefined,
+): PluginAccountStorageScope | undefined {
+    const custody = binding.requesterCustody?.captured;
+    const accountStorage = binding.requesterCustody ? custody?.accountStorage : bindStorage();
+    // The host can bind an admitted requester directly to a selected deployment database.
+    // That producer has its own scoped service and no access to the requester's personal storage.
+    if (!accountStorage && !(custody?.requesterAccount && custody.deploymentDatabases)
+        && resource.hostAccessRequests.some((request) => request.required)) {
+        return fail('plugin_account_storage_unavailable', 'Plugin Account storage is unavailable');
+    }
+    return accountStorage;
+}
 
 export type BindDynamicResourceActions = (input: Readonly<{
     pluginId: string;
@@ -375,7 +391,7 @@ export type PluginResourceDemandInvocation = Readonly<{
 }>;
 
 type DynamicResourceCustody = Pick<PluginDynamicResourceInvocationOptionsV1,
-    'accountStorage' | 'secrets' | 'chosenMachine' | 'daemonStorage' | 'deploymentDatabases' | 'databaseEngines' | 'worktreeEnvironment'>;
+    'requesterAccount' | 'accountStorage' | 'secrets' | 'chosenMachine' | 'daemonStorage' | 'deploymentDatabases' | 'databaseEngines' | 'worktreeEnvironment'>;
 
 type ResourceDemandHost = Readonly<{
     readDemandAccountId?(): string | null;
@@ -897,9 +913,7 @@ async function readDynamicBytes(
         return fail('plugin_generation_stale', 'Plugin occurrenceId is stale');
     }
     const limit = Math.min(maxBytes, resource.maxBytes);
-    const accountStorage = binding.requesterStorage
-        ? binding.requesterStorage.scope
-        : bindAccountStorage?.({
+    const accountStorage = resolveDynamicResourceAccountStorage(resource, binding, () => bindAccountStorage?.({
             pluginId: resource.pluginId,
             resourceId: resource.id,
             occurrenceId: resource.occurrenceId,
@@ -907,13 +921,7 @@ async function readDynamicBytes(
             requester: { ...requesterContext, accountId: requesterAccountId },
             signal,
             isOccurrenceCurrent,
-        });
-    if (
-        accountStorage === undefined
-        && resource.hostAccessRequests.some((request) => request.required)
-    ) {
-        return fail('plugin_account_storage_unavailable', 'Plugin Account storage is unavailable');
-    }
+    }));
     const runtimeOptions = Object.freeze({
         signal,
         context: context.context,
@@ -1672,7 +1680,7 @@ async function createStablePluginResourcesOwnerFromNormalized(
                     })
                     : undefined;
                 if (controller.signal.aborted) return fail('plugin_resource_context_unavailable', 'Resource context is unavailable');
-                held.requesterAccountId = custody?.secrets || custody?.accountStorage ? accountId : null;
+                held.requesterAccountId = custody?.requesterAccount || custody?.secrets || custody?.accountStorage ? accountId : null;
                 const producer = await createProducer.call(resource.runtime, {
                     signal: controller.signal, context: context.context,
                     ...(params.bindDynamicResourceActions?.(binding) ?? unavailableResourceActions),
@@ -1688,7 +1696,7 @@ async function createStablePluginResourcesOwnerFromNormalized(
                 }
                 return {
                     runtime: producer,
-                    ...(accountId ? { requesterStorage: { scope: custody?.accountStorage } } : {}),
+                    ...(accountId ? { requesterCustody: { captured: custody } } : {}),
                 };
             });
             const held = { controller, runtime, unsubscribe: null as (() => void) | null, accountLifetimeToken,
@@ -2518,9 +2526,8 @@ async function createStablePluginResourcesOwnerFromNormalized(
         let produced: unknown;
         try {
             const binding = await contextRuntime(resource, context);
-            const accountStorage = binding.requesterStorage
-                ? binding.requesterStorage.scope
-                : params.bindDynamicResourceAccountStorage?.({
+            const accountStorage = resolveDynamicResourceAccountStorage(resource, binding, () =>
+                params.bindDynamicResourceAccountStorage?.({
                     pluginId: resource.pluginId,
                     resourceId: resource.id,
                     occurrenceId: resource.occurrenceId,
@@ -2531,13 +2538,7 @@ async function createStablePluginResourcesOwnerFromNormalized(
                         resource,
                         () => isDynamicWatchCurrent(watch, callbackController),
                     ),
-                });
-            if (
-                accountStorage === undefined
-                && resource.hostAccessRequests.some((request) => request.required)
-            ) {
-                return fail('plugin_account_storage_unavailable', 'Plugin Account storage is unavailable');
-            }
+                }));
             produced = await binding.runtime.observe(
                 notify,
                 Object.freeze({

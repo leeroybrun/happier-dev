@@ -459,7 +459,7 @@ it.each(['snapshot', 'digest', 'legacy'] as const)('reuses watch bytes when supp
   const runtime = createDatabaseConnectionResourceRuntime({ resolve: async input => {
     connections++;
     return { descriptor, connection: await openDatabaseConnection({ databaseEngines: computerOwnerEngines,
-      connectionString: await input.secrets.readSavedSecret('selected-secret'), access: 'read', signal: input.signal }) };
+      connectionString: await input.secrets!.readSavedSecret('selected-secret'), access: 'read', signal: input.signal }) };
   } });
   const unavailable = () => { throw new Error('No nested Action or resource call'); };
   const producers = await Promise.all(controllers.map(async controller => {

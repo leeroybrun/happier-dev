@@ -38,7 +38,8 @@ describe('database connection Resource', () => {
         db.exec("CREATE TABLE selected(label TEXT); INSERT INTO selected VALUES ('native');"); db.close();
         const target = { kind: 'connection', ownerAccountId: 'alice', connectionId: mintOneTimeConnectionId() } as const;
         const runtime = createDatabaseConnectionResourceRuntime({ resolve(request) {
-            return resolveConnection(request.input.target, 'read', request, request.input.oneTimeConnection);
+            if (!request.secrets) throw new Error('Expected the connection secret service');
+            return resolveConnection(request.input.target, 'read', { ...request, secrets: request.secrets }, request.input.oneTimeConnection);
         } });
         const controller = new AbortController();
         const options: PluginDynamicResourceInvocationOptionsV1 = { signal: controller.signal,
@@ -127,7 +128,7 @@ describe('database connection Resource', () => {
         const secretValue = pathToFileURL(path).toString();
         const runtime = createDatabaseConnectionResourceRuntime({ async resolve(input) {
             return { descriptor: unavailableSubject, connection: await openDatabaseConnection({ databaseEngines: computerOwnerEngines,
-                connectionString: await input.secrets.readSavedSecret(savedSecretRef), access: 'read', signal: input.signal }) };
+                connectionString: await input.secrets!.readSavedSecret(savedSecretRef), access: 'read', signal: input.signal }) };
         } });
         const controller = new AbortController();
         const options: PluginDynamicResourceInvocationOptionsV1 = { signal: controller.signal,
@@ -169,7 +170,7 @@ describe('database connection Resource', () => {
         const runtime = createDatabaseConnectionResourceRuntime({
             async resolve(input) {
                 const connection = await openDatabaseConnection({ databaseEngines: computerOwnerEngines, access: 'read', signal: input.signal,
-                    connectionString: await input.secrets.readSavedSecret(savedSecretRef, { signal: input.signal }) });
+                    connectionString: await input.secrets!.readSavedSecret(savedSecretRef, { signal: input.signal }) });
                 sessions.push(connection);
                 return { descriptor, connection };
             },
@@ -229,7 +230,8 @@ describe('database connection Resource', () => {
         const runtime = createDatabaseConnectionResourceRuntime({
             async resolve(context) {
                 reopenIdentities.push({ requesterAccount: context.requesterAccount, secrets: context.secrets });
-                const resolved = await resolveConnection(context.input.target, 'read', context);
+                if (!context.secrets) throw new Error('Expected the connection secret service');
+                const resolved = await resolveConnection(context.input.target, 'read', { ...context, secrets: context.secrets });
                 sessions.push(resolved.connection);
                 return resolved;
             },
@@ -344,7 +346,7 @@ describe('database connection Resource', () => {
             async resolve(input) {
                 resolutions++;
                 expect(input.requesterAccount.accountId).toBe('alice');
-                const secretValue = await input.secrets.readSavedSecret(savedSecretRef, { signal: input.signal });
+                const secretValue = await input.secrets!.readSavedSecret(savedSecretRef, { signal: input.signal });
                 return { descriptor, connection: await openDatabaseConnection({ databaseEngines: computerOwnerEngines, connectionString: secretValue, access: 'read', signal: input.signal }) };
             },
         });

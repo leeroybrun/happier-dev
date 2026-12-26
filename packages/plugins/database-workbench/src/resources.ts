@@ -31,7 +31,7 @@ export type DatabaseDemandResolver = (input: Readonly<{
     access: DatabaseOperationClassV1;
     verify?: true;
     requesterAccount: Readonly<{ accountId: string }>;
-    secrets: Pick<SecretsService, 'readSavedSecret'>;
+    secrets?: Pick<SecretsService, 'readSavedSecret'>;
     signal: AbortSignal;
 }> & Pick<PluginDynamicResourceInvocationOptionsV1, 'chosenMachine' | 'daemonStorage' | 'accountStorage' | 'agentCaller' | 'authority' | 'deploymentDatabases' | 'databaseEngines' | 'worktreeEnvironment'>)
     => Promise<Readonly<{ descriptor: DatabaseDescriptorV1; connection: Pick<DatabaseWorkbenchConnection, 'execute' | 'close' | 'normalizeStatementShape'> }>>;
@@ -61,7 +61,7 @@ export function createDatabaseConnectionResourceRuntime(options: Readonly<{
         observe: unavailable,
         async createProducer(context) {
             const { requesterAccount, secrets } = context;
-            if (context.context.kind !== 'surface' || !requesterAccount || !secrets) {
+            if (context.context.kind !== 'surface' || !requesterAccount || (!secrets && !context.deploymentDatabases)) {
                 throw new PluginError({ code: 'plugin_resource_demand_unavailable' });
             }
             const input = DatabaseDescribeInputV1Schema.parse(context.context.launchInput);
@@ -73,7 +73,8 @@ export function createDatabaseConnectionResourceRuntime(options: Readonly<{
             const open = (access: DatabaseOperationClassV1 = 'read', credential = oneTimeConnection,
                 signal = context.signal, verify?: true) => options.resolve({
                 input: credential === undefined ? input : { ...input, oneTimeConnection: credential },
-                access, requesterAccount, secrets, signal,
+                access, requesterAccount, signal,
+                ...(secrets ? { secrets } : {}),
                 ...(verify ? { verify } : {}),
                 ...(context.accountStorage ? { accountStorage: context.accountStorage } : {}),
                 ...(context.chosenMachine ? { chosenMachine: context.chosenMachine } : {}),
