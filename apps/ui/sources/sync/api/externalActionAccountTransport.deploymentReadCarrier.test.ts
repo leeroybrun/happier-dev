@@ -133,7 +133,7 @@ describe('UI executeOriginalAccountMachineAction Link-only Guest deployment read
         ['Full console statement absent from Machine inventory', DATABASE_STATEMENT_RUN_ACTION_ID_V1, false],
         ['Restricted own Console statement', DATABASE_STATEMENT_RUN_ACTION_ID_V1, true, true],
         ['Full own Console statement', DATABASE_STATEMENT_RUN_ACTION_ID_V1, false, true],
-    ] as const)('%s uses a one-use request and response and carries a sign-in only for Full', async (_label, actionId, restricted, own = false) => {
+    ] as const)('%s uses a one-use request and response and carries a sign-in only for Full', async (_label, actionId, restricted, own?: boolean) => {
         const daemonSignKey = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9));
         const statement = makeDatabaseStatementInput();
         const mounted = actionId === DATABASE_TARGETS_LIST_ACTION_ID_V1;
