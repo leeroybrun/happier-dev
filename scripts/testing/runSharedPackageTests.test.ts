@@ -72,6 +72,16 @@ test('each CI part runs one distinct Protocol shard and collectively covers ever
       },
     });
     assert.equal(executed.filter((id) => id === 'protocol').length, 1);
+    if (executed.includes('transfers')) {
+      assert.ok(executed.includes('peer-mediation'), 'transfers uses the peer-mediation build');
+      assert.ok(executed.indexOf('peer-mediation') < executed.indexOf('transfers'));
+    }
+    const sdkDependents = [
+      'bootstrap', 'channels-protocol:build', 'email-transports-protocol:build', 'triage-protocol', 'plugin-ui:browser',
+    ];
+    for (const id of sdkDependents) {
+      assert.equal(executed.includes(id), part === 1, `${id} needs the public SDK build in part 1`);
+    }
     for (const id of executed.filter((id) => id.endsWith(':build'))) {
       assert.ok(executed.indexOf(id) < executed.indexOf(id.replace(/:build$/u, ':test')), id);
     }
