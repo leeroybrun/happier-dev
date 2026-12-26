@@ -1,3 +1,5 @@
+import type { RequestPermissionRequest } from '@agentclientprotocol/sdk/unstable';
+
 import { canonicalizeToolNameV2 } from '@/agent/tools/normalization';
 import { normalizeEditInput } from '@/agent/tools/normalization/families/edit';
 import { normalizeBashInput } from '@/agent/tools/normalization/families/execute';
@@ -238,6 +240,20 @@ export function describeUnstatedPermissionInput(
     ...(Array.isArray(content) && content.length > 0 ? { content } : {}),
   };
   return Object.keys(described).length === 0 ? input : { ...input, _acp: { ...asRecord(input._acp), ...described } };
+}
+
+export function projectStandardPlanReview(toolCall: RequestPermissionRequest['toolCall']): { plan: string } | null {
+  if (toolCall?.kind !== 'switch_mode') return null;
+  const rawPlan = asRecord(toolCall.rawInput)?.plan;
+  if (typeof rawPlan === 'string' && rawPlan.trim()) return { plan: rawPlan };
+
+  if (!Array.isArray(toolCall.content)) return null;
+  const plan = toolCall.content.flatMap(block => {
+    const item = asRecord(block);
+    const content = item?.type === 'content' ? asRecord(item.content) : null;
+    return content?.type === 'text' && typeof content.text === 'string' && content.text.trim() ? [content.text] : [];
+  }).join('\n\n');
+  return plan ? { plan } : null;
 }
 
 export function extractPermissionToolNameHint(params: PermissionRequestLike): string {

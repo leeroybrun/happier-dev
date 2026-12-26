@@ -30,6 +30,7 @@ import {
   describeUnstatedPermissionInput,
   extractPermissionInputWithFallback,
   extractPermissionToolNameHint,
+  projectStandardPlanReview,
   refinePermissionToolNameWithInput,
   resolvePermissionToolName,
   type PermissionRequestLike,
@@ -64,6 +65,7 @@ export function createAcpClientHandlers(params: Readonly<{
   transport: TransportHandler;
   emit: (message: AgentMessage) => void;
   permissionHandler?: AcpPermissionHandler;
+  executionRun?: boolean;
   resolveToolNameAwaitable?: (
     request: Parameters<AgentAcpToolNameResolver>[0],
   ) => Promise<ReturnType<AgentAcpToolNameResolver>>;
@@ -176,8 +178,10 @@ export function createAcpClientHandlers(params: Readonly<{
         return { outcome: { outcome: 'cancelled' } };
       };
       if (!permissionRequest.isCurrent()) return withdraw();
-      const planReview = toolCall ? params.transport.projectPlanReview?.(request) : null;
-      if (planReview && !params.permissionHandler) return withdraw();
+      const providerPlanReview = toolCall ? params.transport.projectPlanReview?.(request) : null;
+      if (providerPlanReview && !params.permissionHandler) return withdraw();
+      const planReview = providerPlanReview ?? (params.permissionHandler && !params.executionRun
+        ? projectStandardPlanReview(request.toolCall) : null);
       const onceOnly = requireExplicitApproval || planReview != null;
       const knownCall = tracksForeground ? params.toolCalls.readCall(toolCallId) : undefined;
       const cancelOwnedPrompt = async (failure?: Error): Promise<void> => {
@@ -237,7 +241,8 @@ export function createAcpClientHandlers(params: Readonly<{
       const nativeOptionIdByChoiceId = new Map<string, string>();
       const choices: Array<typeof upstreamChoices.choices[number]> = [];
       for (const [index, choice] of upstreamChoices.choices.entries()) {
-        if (onceOnly ? choice.scope !== 'once' : choice.decision === 'approved' && sessionOptionId === null) continue;
+        if (requireExplicitApproval && choice.scope !== 'once') continue;
+        if (!onceOnly && choice.decision === 'approved' && sessionOptionId === null) continue;
         const hostSessionGrant = request.options[index]?.kind === 'allow_always'
           && sessionOption && sessionOption.optionId !== choice.id;
         choices.push(hostSessionGrant ? {

@@ -1,3 +1,4 @@
+import type { PermissionOption } from '@agentclientprotocol/sdk/unstable';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DefaultTransport } from '@/agent/transport';
@@ -13,6 +14,88 @@ function createHandlerContext(): HandlerContext {
 }
 
 describe('createAcpClientHandlers permission pre-prompt decisions', () => {
+  // Qwen Code v0.19.10, acp-integration/session/permissionUtils.ts and Session.ts.
+  const options = [
+    { optionId: 'restore_previous', kind: 'allow_once', name: 'Restore previous mode' },
+    { optionId: 'proceed_always', kind: 'allow_always', name: 'Approve and accept edits' },
+    { optionId: 'proceed_once', kind: 'allow_once', name: 'Approve and ask about edits' },
+    { optionId: 'cancel', kind: 'reject_once', name: 'Keep planning' },
+  ] satisfies PermissionOption[];
+  const plan = '# Implementation\n\n1. Update the example.';
+
+  it.each(options)('reviews the plan and returns the exact $optionId answer', async ({ optionId, kind }) => {
+    const handlerContext = createLegacyHandlerContextFixture();
+    const cancel = vi.fn(async () => undefined);
+    const preferRawPlan = optionId !== 'restore_previous';
+    const handleToolCall = vi.fn<AcpPermissionHandler['handleToolCall']>(async (_id, _toolName, _input, context) => {
+      return { decision: kind === 'reject_once' ? 'denied' : 'approved',
+        nativeChoice: { requirementId: context!.nativeChoices!.requirementId, choiceId: optionId } };
+    });
+    const createClient = (permissionHandler?: AcpPermissionHandler) => createAcpClientHandlers({
+      onSessionUpdate: () => undefined, transport: new DefaultTransport('test'), emit: () => undefined,
+      permissionHandler, createHandlerContext: () => handlerContext,
+      getToolNameContext: () => ({ recentPromptHadChangeTitle: false, toolCallCountSincePrompt: 0 }),
+      getActiveSessionId: () => 'session-1',
+      capturePermissionRequest: () => ({ scope: 'turn', isCurrent: () => true, cancel }),
+      emitPermissionResponse: async () => undefined, clearTrackedToolCall: () => undefined,
+      incrementToolCallCountSincePrompt: () => undefined, toolCalls: handlerContext.toolCalls,
+      lastSelectedPermissionOptionIdByToolCallId: new Map(),
+    });
+    const request = {
+      sessionId: 'session-1', options,
+      toolCall: {
+        toolCallId: 'qwen-plan', kind: 'switch_mode' as const, title: 'Mode approval',
+        ...(preferRawPlan ? { rawInput: { plan } } : {}),
+        content: [{ type: 'content' as const, content: { type: 'text' as const, text: preferRawPlan ? 'Preview' : plan } }],
+      },
+    };
+    const result = await createClient({ handleToolCall }).requestPermission(request);
+    expect(handleToolCall).toHaveBeenCalledOnce();
+    const [, toolName, input, context] = handleToolCall.mock.calls[0]!;
+    expect(toolName).toBe('ExitPlanMode');
+    expect(input).toEqual({ plan });
+    expect(context?.nativePlanReview).toBe(true);
+    expect(context?.nativeChoices?.choices.map(choice => [choice.id, choice.label])).toEqual(
+      options.map(option => [option.optionId, option.name]),
+    );
+    expect(context?.nativeChoices?.choices.find(choice => choice.id === optionId)?.scope)
+      .toBe(kind === 'allow_always' ? 'localPersistent' : 'once');
+    expect(result).toEqual({ outcome: { outcome: 'selected', optionId } });
+    expect(cancel).not.toHaveBeenCalled();
+    if (kind === 'reject_once') {
+      await expect(createClient().requestPermission(request)).resolves.toEqual({
+        outcome: { outcome: 'selected', optionId: 'cancel' },
+      });
+    }
+  });
+
+  it.each([
+    { kind: 'switch_mode', rawInput: {}, executionRun: false },
+    { kind: 'other', rawInput: { plan }, executionRun: false },
+    { kind: 'switch_mode', rawInput: { plan }, executionRun: true },
+  ] as const)('keeps the ordinary path for $kind (Run=$executionRun, input=$rawInput)', async ({ kind, rawInput, executionRun }) => {
+    const handlerContext = createLegacyHandlerContextFixture();
+    const handleToolCall = vi.fn<AcpPermissionHandler['handleToolCall']>(async (_id, toolName, _input, context) => {
+      expect(toolName).not.toBe('ExitPlanMode');
+      expect(context?.nativePlanReview).toBeUndefined();
+      return { decision: 'denied' };
+    });
+    const client = createAcpClientHandlers({
+      onSessionUpdate: () => undefined, transport: new DefaultTransport('test'), emit: () => undefined,
+      permissionHandler: { handleToolCall }, executionRun, createHandlerContext: () => handlerContext,
+      getToolNameContext: () => ({ recentPromptHadChangeTitle: false, toolCallCountSincePrompt: 0 }),
+      getActiveSessionId: () => 'session-1',
+      capturePermissionRequest: () => ({ scope: 'turn', isCurrent: () => true, cancel: async () => undefined }),
+      emitPermissionResponse: async () => undefined, clearTrackedToolCall: () => undefined,
+      incrementToolCallCountSincePrompt: () => undefined, toolCalls: handlerContext.toolCalls,
+      lastSelectedPermissionOptionIdByToolCallId: new Map(),
+    });
+    await expect(client.requestPermission({ sessionId: 'session-1', options,
+      toolCall: { toolCallId: 'mode', kind, title: 'Exit plan mode', rawInput },
+    })).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'cancel' } });
+    expect(handleToolCall).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])('passes the plugin-resolved invocation to policy and transcript (awaitable=%s)', async (awaitable) => {
     const callbacks = {
       toolNameResolver: () => ({ toolName: 'Bash', input: { command: 'echo projected' } }),

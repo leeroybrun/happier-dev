@@ -1702,7 +1702,8 @@ async function createPublicAcpConversationFromAwaitableAdapter(
         } else if (lengthStop && !executionRunRequest) {
           publish({ kind: 'turn-failed', turnId: turn.turnId, diagnostic: lengthStop });
         } else {
-          if (stopReason === 'end_turn' && !current.hasVisibleOutput) {
+          // A Run hands its last text on as the result, so a sentence of ours must not stand there.
+          if (!executionRunRequest && stopReason === 'end_turn' && !current.hasVisibleOutput) {
             publish({ kind: 'transcript-message-committed', role: 'assistant', turnId: turn.turnId,
               messageId: `${turn.turnId}:acp-empty-answer`, text: 'The agent finished without returning an answer.' });
           }
@@ -2006,6 +2007,7 @@ async function createPublicAcpConversationFromAwaitableAdapter(
     preparedProviderJournal ??= prepareProviderJournal(params);
   const childObservationCodec = executionRunRequest ? undefined : options.definition?.sessionUpdates?.projectToolChildObservations;
   const backendOptions: CreateAcpBackendOptions = {
+    executionRun: executionRunRequest !== null,
     ...(options.definition?.history?.projectAssistantMessageProviderCheckpoint ? { observeAssistantHistory: true } : {}),
     ...(childObservationCodec ? {
       projectToolChildObservations: (update, tool) => projectAcpToolChildObservations(childObservationCodec, update, tool),

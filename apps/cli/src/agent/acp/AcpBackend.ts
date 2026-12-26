@@ -383,6 +383,7 @@ export interface AcpBackendOptions {
 
   /** Optional permission handler for tool approval */
   permissionHandler?: AcpPermissionHandler;
+  executionRun?: boolean;
   providerTurnSource?: AgentAcpProviderTurnSourceFactory;
   providerTurnLifecycle?: AcpProviderTurnLifecycle;
   providerJournalFollower?: AcpProviderJournalFollower;
@@ -1405,6 +1406,7 @@ export class AcpBackend implements CatalogAcpBackend {
       transport: this.transport,
       emit: (message) => this.emit(message),
       permissionHandler: this.options.permissionHandler,
+      executionRun: this.options.executionRun,
       resolveToolNameAwaitable: this.options.resolveToolNameAwaitable,
       createHandlerContext: () => this.createHandlerContext(),
       getToolNameContext: () => ({

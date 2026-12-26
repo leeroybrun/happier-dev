@@ -1,5 +1,5 @@
 import { createAcpConversationOpener } from '@happier-dev/plugin-sdk/agents/runtime';
-import type { AgentAcpRuntimeOptions, AgentAcpToolNameResolver, AgentExecutionRunConversationRuntimeV1, AgentRuntimeContext, AgentRuntimeFactory, AgentSessionOpenRequest, AgentSessionRuntime } from '@happier-dev/plugin-sdk/agents/runtime';
+import type { AgentAcpRuntimeOptions, AgentAcpToolNameResolver, AgentExecutionRunConversationRuntimeV1, AgentExecutionRunOpenRequest, AgentRuntimeContext, AgentRuntimeFactory, AgentSessionOpenRequest, AgentSessionRuntime } from '@happier-dev/plugin-sdk/agents/runtime';
 import { CODEBUDDY_ACP_RUNTIME_DECLARATION } from '../acp/runtimeDeclaration.js';
 import { projectCodeBuddyTerminalEvidence } from '../acp/failures.js';
 import { canonicalizePathSync, resolveHomeDirFromEnvironment } from '@happier-dev/plugin-sdk/fs';
@@ -24,7 +24,7 @@ export const resolveCodeBuddyAcpToolName: AgentAcpToolNameResolver = ({ toolName
     ? params as Readonly<Record<string, unknown>> : {} };
 };
 
-async function prepare(request: Pick<AgentSessionOpenRequest, 'cwd' | 'launchEnvironment' | 'configuration' | 'providerBinding'>, context: AgentRuntimeContext) {
+async function prepare(request: AgentSessionOpenRequest | AgentExecutionRunOpenRequest, context: AgentRuntimeContext) {
   // In the home folder itself, CodeBuddy takes the settings of this computer's user, sign-in included, for the
   // project's. A Session with a home of its own (another person's) then reads only its own settings.
   const launched = request.launchEnvironment?.values ?? {};
@@ -52,6 +52,15 @@ async function prepare(request: Pick<AgentSessionOpenRequest, 'cwd' | 'launchEnv
   const options: AgentAcpRuntimeOptions = { transport: { ...transport, args: [...transport.args, ...ownSettingsArgs, ...(account?.args ?? nativeSettingsArgs)], ...(env ? { env } : {}) },
     prepareExternalTranscriptSource: ({ cwd, environment }) => prepareOpenedCodeBuddyTranscriptSource(cwd, environment),
     definition: { ...definition, toolNameResolver: resolveCodeBuddyAcpToolName, usage: createCodeBuddyPromptUsage(),
+      ...(!('runId' in request) ? { permissions: {
+        projectPlanReview({ toolCall }) {
+          // CodeBuddy Code 2.192 carries the plan in ACP permission metadata.
+          const meta = '_meta' in toolCall ? toolCall._meta : null;
+          if (!meta || typeof meta !== 'object' || !('codebuddy.ai/plan' in meta)) return null;
+          const plan = meta['codebuddy.ai/plan'];
+          return typeof plan === 'string' && plan.trim() ? { plan } : null;
+        },
+      } } : {}),
       sessionUpdates: { project: () => null,
         projectTerminalEvidence: (evidence) => projectCodeBuddyTerminalEvidence(evidence, { connectedAccount: Boolean(account) }) },
       ...(account ? { models: account.models } : {}) } };
