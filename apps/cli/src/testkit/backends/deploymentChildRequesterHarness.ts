@@ -47,6 +47,8 @@ export async function createDeploymentChildRequesterHarness(options: Readonly<{
     rootInput?: unknown;
     switchedRoot?: true;
     requesterOwnsReceiver?: true;
+    /** The Home chooses the sign-in in the box. Without the owner's keys nobody can add their proof. */
+    homeMadeSignIn?: Readonly<{ token: string; ownerProof: boolean }>;
     /** The requester's own computer steers the work; the receiver still belongs to somebody else. */
     requesterOwnsController?: true;
     /** An own root of an Account that already writes the current frame; `switchedRoot` is the sealed foreign one. */
@@ -132,8 +134,8 @@ export async function createDeploymentChildRequesterHarness(options: Readonly<{
         ...(reviewedChildProof ? { reviewedChild: reviewedChildProof } : {}),
         recipient: { machineId, installationId: installed.installationId } } as const;
     const sealed = sealExternalActionRequesterAccountContextV1({ authorization: root, purpose,
-        credentials: await encodeRequesterCredentials(bob),
-        ...(options.requesterOwnsReceiver ? { accountProofKeys: resolveAccountProofKeys(bob) } : {}),
+        credentials: await encodeRequesterCredentials(options.homeMadeSignIn ? { token: options.homeMadeSignIn.token, encryption: null } : bob),
+        ...(options.requesterOwnsReceiver && options.homeMadeSignIn?.ownerProof !== false ? { accountProofKeys: resolveAccountProofKeys(bob) } : {}),
         ...installationRecipientFixture(receiver), randomBytes: nacl.randomBytes });
     const receiverEncryption = encryptionMode === 'plain' ? { encryptionMode: 'plain' as const }
         : { encryptionKey: new Uint8Array(32).fill(76), encryptionVariant: 'dataKey' as const };

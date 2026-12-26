@@ -1,4 +1,4 @@
-import { installationXWingPublicKeyFixture } from '../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
+import { installationRecipientFixture, installationXWingPublicKeyFixture } from '../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { acquireWorkflowRequesterCredentials, createWorkflowRequesterCustody } from '../../../../cli/src/daemon/workflows/requesterCustody';
 import { createRequesterBoundDeploymentActionDeps } from '../../../../cli/src/daemon/externalActions/deploymentActionDeps';
 import { startAutomationWorker } from '../../../../cli/src/daemon/automation/automationWorker';
@@ -57,6 +57,7 @@ import { authorizeMachineRpcRequest, verifyMachineRpcAdmissionCurrent } from '..
 import { createRpcHandlerManager } from '../../../../cli/src/api/rpc/RpcHandlerManager';
 import { admitDeploymentArchiveChildForHost } from '../../../../cli/src/api/deploymentChildExecutionAuthorization';
 import { callExactMachineRpc } from '../../../../cli/src/session/transport/rpc/machineRpc';
+import { createWorkspaceSyncTargetContent } from '../../../../cli/src/api/rpc/workspaceSyncTargetContent';
 import { updateMachineOwnerShareStatementV1 } from '@happier-dev/protocol/machines/machineOwnerShareStatementV1';
 import { createMachineServicesRuntime } from '../../../../cli/src/daemon/local/services/launch/machineServices';
 import { registerDaemonLocalServicesMachineRpcHandlers } from '../../../../cli/src/rpc/handlers/daemonLocalServices';
@@ -64,7 +65,7 @@ import { createCliActionExecutorFromCredentials } from '../../../../cli/src/sess
 import { decrypt, encrypt } from '../../../../cli/src/api/encryption';
 import { socketRpcCodec, type SocketRpcContent } from '@happier-dev/sync-client';
 import { createAccountArtifactStore, createCredentialedAccountArtifactStore } from '../../../../cli/src/api/artifacts/accountArtifactStore';
-import { requesterAccountEncryptionMode } from '../../../../cli/src/daemon/sessionEncryption/requesterAccountActionContext';
+import { readRequesterAccountActionTransportContext, requesterAccountEncryptionMode } from '../../../../cli/src/daemon/sessionEncryption/requesterAccountActionContext';
 import { createOwnServerDomainContentWriter } from '../../../../cli/src/deployments/targets/ownServer/ownServerDomainActions';
 import { createDaemonDeploymentActionDeps } from '../../../../cli/src/deployments/createDaemonDeploymentActionDeps';
 import { createDeploymentTargetRoleAdmissionHost } from '../../../../cli/src/deployments/targets/createDeploymentTargetRoleAdmissionHost';
@@ -87,6 +88,7 @@ import { createActionSettingsProvider } from '../../../../cli/src/settings/actio
 import { clearActiveAccountSettingsSnapshot } from '../../../../cli/src/settings/accountSettings/activeAccountSettingsSnapshot';
 import { warmActiveAccountSettingsSnapshotBestEffort } from '../../../../cli/src/settings/accountSettings/warmActiveAccountSettingsSnapshot';
 import { writeStoredCredentialsForServerId } from '../../../../cli/src/persistence';
+import { resolveAccountProofKeys } from '../../../../cli/src/auth/accountProofKeys';
 import { withConfiguredDaemonTestHome } from '../../../../cli/src/daemon/testkit/fakeDaemonLifecycle.testkit';
 import { addServerProfile, adoptServerProfileHomeConnectionDescriptor } from '../../../../cli/src/server/serverProfiles';
 import { createActionExecutor } from '@happier-dev/protocol/actions/actionExecutor';
@@ -174,7 +176,7 @@ import { ExternalActionExecutionAuthorizationRequestV1Schema, ExternalActionExec
     projectRegistryAppUpdateAdmissionV1, createDeploymentDomainContentArtifactIdV1,
     createDeploymentEnvironmentContentArtifactIdV1, createDeploymentLinkContentArtifactIdV1, isDeploymentEnvironmentUpdateNativeAdmissionV1, isDeploymentDomainNativeAdmissionV1,
     type ReviewedActionChildHttpProofV1 } from '@happier-dev/protocol/actions/externalActionApi';
-import { sealExternalActionRequestV2 } from '@happier-dev/protocol/actions/externalActionEncryption';
+import { prepareRecipientSealedExternalActionTransportV2, sealExternalActionRequestV2 } from '@happier-dev/protocol/actions/externalActionEncryption';
 import * as machineHttpProof from '@happier-dev/protocol/actions/externalActionExecutionAuthorization';
 import { createExternalActionDaemonDispatchResponse, prepareExternalActionResponseEnvelopeV1,
     prepareExternalActionResponseV2 } from '@happier-dev/protocol/actions';
@@ -189,6 +191,8 @@ import { DEPLOYMENT_ACTION_IDS_V1, DEPLOYMENT_BACKUP_ACTION_IDS_V1, DEPLOYMENT_B
 import { buildDeploymentBackupActionInputV1 } from '@happier-dev/protocol/deployments/deploymentBackupActionsV1';
 import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
+import { RPC_ERROR_CODES } from '@happier-dev/protocol/rpcErrors';
+import { sealExternalActionOwnInstallationInvocationV1, sealExternalActionRequesterAccountContextV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { MachinePublishedMetadataV1Schema } from '@happier-dev/protocol/machines/machinePublishedContentV1';
 import { DirectRouteGrantRequestV2Schema } from '@happier-dev/protocol/machines/peer/mediation/directRouteGrantV2';
 import { getActionSpec } from '@happier-dev/protocol/actions/actionSpecs';
@@ -283,6 +287,7 @@ import { DEPLOYMENT_ENVIRONMENT_MOVE_TO_REPOSITORY_ACTION_ID_V1 } from '@happier
 import { DEPLOYMENT_MACHINE_REINSTALL_ACTION_IDS_V1 } from '@happier-dev/protocol/deployments/deploymentActionIdsV1';
 import { readProjectDeploymentDefaultsInTx } from '@/app/projects/projectDeploymentDefaultsService';
 import { machineSecretGrantTestKeys, readMachineSecretGrantTestSeedForIdentity, xWingPublicKeyFromSeed } from '@/testkit/machineSecretGrantKeys.testkit';
+import { makeOtherComputerSignIn } from '@/testkit/otherComputerSignIn.testkit';
 import { createMachineTerminalTokenForTests } from '@/testkit/machineTerminal.testkit';
 
 beforeEach(() => { vi.spyOn(installationStore, 'readOrCreateInstallationXWingSeed').mockImplementation(readMachineSecretGrantTestSeedForIdentity); });
@@ -15193,6 +15198,323 @@ describe('deployment children retain their controller Action authority', () => {
                 expect(wire).toHaveLength(4);
                 for (const message of wire) for (const secret of ['image.tar', 'taken']) expect(message).not.toContain(secret);
             } finally { installation.mockRestore(); await requester?.dispose(); await channel.close(); }
+        }, { authentication: 'real' });
+    });
+
+    // Neither the steering computer nor the requester's sign-in holds an Account key: the live case of a chosen Team member.
+    it('runs every deployment step of an encrypted Team member who brought no Account keys on the computers of somebody else', async () => {
+        const f = await fixture('team', 'account', { contentMode: 'e2ee', separateMemberCustodian: true, separateBuilderCustodian: true, separateControllerCustodian: true });
+        const { signMachineInstallationXWingKeyV1 } = await import('@happier-dev/protocol/machines/identity/installationXWingKeySignatureV1');
+        for (const machine of [f.member, f.builder]) {
+            expect(machine.accountId).not.toBe(f.account.id);
+            const installationXWingPublicKey = Buffer.from((await machineSecretGrantTestKeys(machine.keys.secretKey)).xWingPublicKey).toString('base64url');
+            await db.machine.update({ where: { id: machine.id }, data: { installationXWingKeySignature: Buffer.from(
+                signMachineInstallationXWingKeyV1({ installationId: machine.installationId, installationXWingPublicKey }, machine.keys.secretKey), 'base64url') } });
+        }
+        const serving = await db.deployment.create({ data: { ...f.receipt, id: crypto.randomUUID(),
+            requestKey: crypto.randomUUID(), actionOperationId: crypto.randomUUID(), state: 'succeeded' } });
+        await db.deploymentTargetLink.update({ where: { id: f.link.id }, data: { activeDeploymentId: serving.id } });
+        const step = { v: 1, actionId: f.job.actionId, input: f.input, deploymentId: f.receipt.id, actionOperationId: f.receipt.actionOperationId };
+        const onMember = { ...step, machineId: f.member.id, installationId: f.member.installationId };
+        const observe = DeploymentChildRpcV1Schema.parse({ ...onMember, kind: 'member', phase: 'observe', selectedDeploymentId: serving.id });
+        const build = DeploymentChildRpcV1Schema.parse({ ...step, kind: 'build', machineId: f.builder.id, installationId: f.builder.installationId });
+        const retention = DeploymentChildRpcV1Schema.parse({ ...onMember, kind: 'retention', settledTargetLinkRevision: f.link.revision + 1,
+            settledDeploymentRevision: f.receipt.revision + 1, activeDeploymentId: f.receipt.id });
+        const signIn = (accountId: string) => auth.createToken(accountId, undefined,
+            { signIn: { none: 'readiness' }, kind: 'account', authority: 'present_user' });
+        const ownerCredentials = { token: await signIn(f.member.accountId), encryption: { type: 'dataKey' as const,
+            publicKey: f.memberContentKeys.publicKey, machineKey: f.memberContentKeys.secretKey } };
+        const machineReads: unknown[] = [];
+
+        await withAuthenticatedTestApp(app => {
+            app.addHook('onSend', async (request, reply, payload) => {
+                if (request.method === 'GET' && request.url.split('?')[0] === `/v1/machines/${f.member.id}` && typeof payload === 'string')
+                    machineReads.push(JSON.parse(payload).machine?.access?.accessState);
+                return payload;
+            });
+            registerDeploymentRoutes(app); artifactsRoutes(app); machinesRoutes(app);
+            registerAccountEncryptionRoutes(app); registerAccountProfileRoute(app); registerAccountSettingsRoutes(app);
+            changesRoutes(app); featuresRoutes(app); registerAccountSignInRoutes(app);
+        }, async app => {
+            const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+            // Somebody else's computer works with the sign-in the Home made for it, and passes that one on.
+            const credentials = { token: await makeOtherComputerSignIn(app, await signIn(f.account.id), f.controller.id), encryption: null };
+            const channel = await createRequesterCurrentnessSocketHarness();
+            let installed = f.member;
+            const installation = vi.spyOn(installationStore, 'readInstallationIdentityIfExistsSync').mockImplementation(() => ({ version: 1,
+                createdAt: 1, installationId: installed.installationId, publicKey: Buffer.from(installed.keys.publicKey).toString('base64url'),
+                privateKey: Buffer.from(installed.keys.secretKey).toString('base64url') }));
+            const installationSeed = vi.spyOn(installationStore, 'readOrCreateInstallationXWingSeed').mockImplementation(readMachineSecretGrantTestSeedForIdentity);
+            const requesters: Awaited<ReturnType<typeof admitRequesterAccountActionContext>>[] = [];
+            try {
+                const method = RPC_METHODS.DAEMON_DEPLOYMENT_CHILD;
+                const ran: DeploymentChildRpcV1[] = [];
+                type Packet = Parameters<ReturnType<typeof createRpcHandlerManager>['handleRequest']>[0];
+                const wire: Array<{ packet: Packet; response: unknown }> = [];
+                const contentRoot = nacl.randomBytes(32);
+                const shares = new Map<string, Record<string, unknown>>();
+                const computers = new Map(await Promise.all([f.member, f.builder].map(async machine => {
+                    expect(await updateMachineOwnerShareStatementV1({ contentRoot, randomBytes: nacl.randomBytes,
+                        identity: { homeId: serverId, accountId: machine.accountId, machineId: machine.id, installationId: machine.installationId },
+                        change: { principal: { kind: 'account', accountId: f.account.id }, role: 'manage' },
+                        port: { read: async () => ({ status: 'ready', metadata: {}, metadataVersion: 1 }), compareAndSwap: async next => {
+                            shares.set(machine.id, next.metadata);
+                            return { status: 'applied', metadata: next.metadata, metadataVersion: 2 };
+                        } } })).toBe('applied');
+                    const manager = createRpcHandlerManager({ scopePrefix: machine.id, localMachineId: machine.id,
+                        encryptionMode: 'e2ee', encryptionVariant: 'dataKey', encryptionKey: machine.contentKey, logger: () => {},
+                        authorizeRequest: (request, source) => authorizeMachineRpcRequest(request, { machineId: machine.id,
+                            resolveCustodianAccountId: async () => machine.accountId, resolveInstallationId: () => machine.installationId,
+                            resolveHomeServerIdentityId: async () => serverId,
+                            readOwnerShareCustody: () => ({ installed: { token: ownerCredentials.token }, read: async () => ({
+                                accountId: machine.accountId, contentRoot, statement: shares.get(machine.id)?.ownerShareStatement }) }),
+                            verifyMachineAdmission: admission => verifyMachineRpcAdmissionCurrent({ ...admission,
+                                privateKey: machine.keys.secretKey, daemonToken: ownerCredentials.token, serverHttpBaseUrl: origin }) }, source),
+                        prepareRequesterAccountContext: request => prepareInstalledRequesterAccountActionContext({ ...request,
+                            purpose: request.purpose ?? { kind: 'external_action' },
+                            machineId: machine.id, serverId, serverHttpBaseUrl: origin, ownCredentials: ownerCredentials,
+                            resolveCurrentMachineExecutionOriginContext: async () => ({ serverIdentityId: serverId, machineId: machine.id }),
+                            createExecutor: () => createActionExecutor(createUnavailableActionTransportDeps()) }) });
+                    manager.registerHandler(method, async (params, context) => {
+                        const child = DeploymentChildRpcV1Schema.parse(params);
+                        ran.push(child);
+                        if (child.kind !== 'retention') return { taken: child.kind };
+                        // Retention retires archives only from a receipt list that names what is still referenced.
+                        const list = getActionSpec('deployments.receipts.list');
+                        if (!list.serverTransport) throw new Error('Receipt history transport required');
+                        const { path } = bindHomeDomainHttpRequestV1({ transport: list.serverTransport, inputSchema: list.inputSchema,
+                            input: { serverId, environmentId: f.environment.id } });
+                        const headers = await context?.callerInputAuthorization?.requesterHttpProjection?.createRequestHeaders({
+                            effectActionId: child.actionId, method: 'GET', path });
+                        const page = await app.inject({ method: 'GET', url: path,
+                            headers: { ...currentAccountStoredContentCompatibilityHeaders, ...headers } });
+                        return { taken: child.kind, status: page.statusCode, liveReferences: page.json().liveReferencedDeploymentIds };
+                    });
+                    const handle = async (packet: Packet) => {
+                        const sender = installed;
+                        installed = machine;
+                        try { return await manager.handleRequest(packet, undefined, 'authenticated_home_socket'); } finally { installed = sender; }
+                    };
+                    const target = { id: `computer-${machine.id}`, data: { clientType: 'machine-scoped', machineId: machine.id,
+                        verifiedMachineInstallationId: machine.installationId }, timeout: () => ({
+                        emitWithAck: async (_event: string, packet: Packet) => {
+                            const response = await handle(packet);
+                            wire.push({ packet, response });
+                            return response;
+                        } }) };
+                    qualifyCurrentAccountStoredContentSocket(target);
+                    return [machine.id, { target, handle }] as const;
+                })));
+                const sender = Object.assign(createAuthenticatedFakeSocket({ id: 'keyless-child-sender', data: {
+                    userId: f.account.id, clientType: 'user-scoped', clientPurpose: 'scoped-rpc', authTokenKind: 'terminal',
+                } }), { handshake: { auth: { token: credentials.token } } });
+                qualifyCurrentAccountStoredContentSocket(sender);
+                registerSocketRpcHandlers({ userId: f.account.id, socket: sender as unknown as Socket,
+                    io: createSocketRoomDiscoveryHarness(async room => [...computers].filter(([machineId, { target }]) => room === target.id
+                        || room === `rpc:${f.member.accountId}:${machineId}:${method}`).map(([, { target }]) => target)) });
+                channel.server.on('connection', socket => socket.on(SOCKET_RPC_EVENTS.CALL,
+                    (packet: unknown, ack: (result: unknown) => void) => triggerSocketHandler(sender, SOCKET_RPC_EVENTS.CALL, packet, ack)));
+                // One admitted request, sealed for the other person's computer that steers it and signs each of its steps.
+                const steer = async (from: typeof f.member) => {
+                    const target = { kind: 'machine' as const, machineId: from.id };
+                    const root = { serverIdentityId: serverId, accountId: f.account.id, requestId: crypto.randomUUID(), target,
+                        authentication: { kind: 'account' as const, tokenEpoch: f.account.tokenEpoch }, actionId: 'deployments.deploy' as const };
+                    const transport = prepareRecipientSealedExternalActionTransportV2({ foreignCustodian: true, accountEncryptionMode: 'e2ee' }, nacl.randomBytes);
+                    if (!transport) throw new Error('Expected a request sealed for another person');
+                    const originalActionEnvelope = sealExternalActionRequestV2({ ...transport, binding: root, input: f.input, randomBytes: nacl.randomBytes,
+                        projectMachineRuntimeDemand: projectExternalActionMachineRuntimeDemandV1 });
+                    await db.deploymentEnvironment.update({ where: { id: f.environment.id }, data: { controllerMachineId: from.id } });
+                    const minted = await auth.mintExternalActionExecutionAuthorization({ ...root, machineId: from.id,
+                        requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1(originalActionEnvelope) }, { input: f.input });
+                    await db.deployment.update({ where: { id: f.receipt.id }, data: { acceptedRequestEnvelopeDigest: minted.binding.requestEnvelopeDigest,
+                        acceptedControllerMachineId: from.id, acceptedControllerInstallationId: from.installationId } });
+                    const requester = await admitRequesterAccountActionContext({ authorization: sealExternalActionOwnInstallationInvocationV1({
+                        authorization: minted, invocationSecret: transport.material.machineKey, randomBytes: nacl.randomBytes,
+                        ...installationRecipientFixture(from.keys, from.installationId) }), credentials,
+                        serverId, serverIdentityId: serverId, serverHttpBaseUrl: origin, isCurrent: async () => true });
+                    if (!requester) throw new Error('Expected the admitted Team requester');
+                    requesters.push(requester);
+                    const context = { externalActionExecutionAuthorization: requester.authorization, externalActionTarget: target, originalActionEnvelope };
+                    return (request: DeploymentChildRpcV1) => {
+                        installed = from;
+                        return callExactMachineRpc({ credentials, machineId: request.machineId, serverUrl: origin, method, request,
+                            externalAction: { context, effectActionId: request.actionId, installationId: from.installationId, privateKey: from.keys.secretKey } });
+                    };
+                };
+                const send = await steer(f.controller);
+
+                const observed = await Promise.allSettled([send(observe)]);
+                // The Home hands out this computer; only the key for its content is missing.
+                expect(machineReads[0]).toBe('ready');
+                if (observed[0].status === 'rejected') throw observed[0].reason;
+                expect(observed[0].value).toEqual({ taken: 'member' });
+
+                const { packet } = wire[0]!;
+                const { handle } = computers.get(f.member.id)!;
+                const signed = packet.workspaceSyncSourceExecution as ReturnType<typeof f.rpc>;
+                const machineAdmission = packet.machineAdmission as Record<string, unknown>;
+                // Anybody can seal to a computer's public key. Seal and sign another box beside the same signed step.
+                const deliver = async (child: DeploymentChildRpcV1, change: Partial<Packet> = {}) => {
+                    const execution = signed.externalActionExecution;
+                    const content = createWorkspaceSyncTargetContent({ method: packet.method, routing: execution.deploymentChildRouting,
+                        destination: { machineId: f.member.id, installationId: f.member.installationId,
+                            installationPublicKey: Buffer.from(f.member.keys.publicKey).toString('base64url') } });
+                    const callId = '72'.repeat(16);
+                    const params = await socketRpcCodec.encodeParams(content, child, { method: packet.method, callId });
+                    const { machineSignature: _replaced, v: _version, authorization, ...facts } = execution;
+                    const machineSignature = signExternalActionMachineRpcRequestV1({ ...facts, authorizationToken: authorization.token,
+                        requesterAccountContext: authorization.requesterAccountContext, event: SOCKET_RPC_EVENTS.CALL,
+                        method: signed.method, requestId: signed.requestId, params, privateKey: f.controller.keys.secretKey });
+                    const response = await handle({ ...packet, params, workspaceSyncSourceExecution: { ...signed, params,
+                        externalActionExecution: { ...execution, machineSignature } }, ...change });
+                    return typeof response === 'string' ? socketRpcCodec.decodeResult(content, { ok: true, result: response }, callId) : response;
+                };
+                expect(await deliver(observe)).toEqual({ taken: 'member' });
+                expect(ran.splice(0)).toEqual([observe, observe]);
+                expect(await deliver(f.job), 'another step')
+                    .toMatchObject({ errorCode: RPC_ERROR_CODES.FORBIDDEN, failureCause: { phase: 'rpc.admission.deployment_child_routing' } });
+                expect(await deliver({ ...observe, machineId: f.builder.id, installationId: f.builder.installationId }), 'another destination')
+                    .toMatchObject({ errorCode: RPC_ERROR_CODES.FORBIDDEN });
+                expect(await computers.get(f.builder.id)!.handle({ ...packet, method: `${f.builder.id}:${method}` }), 'another computer')
+                    .toMatchObject({ errorCode: RPC_ERROR_CODES.UPDATE_REQUIRED });
+                expect(await deliver(observe, { machineAdmission: { ...machineAdmission, actorAccountId: f.controller.accountId } }), 'another person')
+                    .toMatchObject({ errorCode: RPC_ERROR_CODES.FORBIDDEN });
+                const share = shares.get(f.member.id)!;
+                shares.delete(f.member.id);
+                expect(await deliver(observe), 'somebody the owner did not let in').toMatchObject({ errorCode: 'machine_owner_share_required' });
+                shares.set(f.member.id, share);
+                expect(ran).toEqual([]);
+
+                expect(await send(build)).toEqual({ taken: 'build' });
+                expect(await send(f.job)).toEqual({ taken: 'member' });
+                expect(ran.splice(0)).toEqual([build, f.job]);
+
+                // The live case: a computer steers the step it runs itself, and opens the request again to compare it.
+                const ownStep = await steer(f.member);
+                expect(await ownStep(f.job), 'its own step').toEqual({ taken: 'member' });
+                expect(await ownStep(build), 'a step on the next computer').toEqual({ taken: 'build' });
+                expect(ran.splice(0)).toEqual([f.job, build]);
+
+                await db.deployment.update({ where: { id: f.receipt.id }, data: { state: 'succeeded', revision: { increment: 1 } } });
+                await db.deploymentTargetLink.update({ where: { id: f.link.id }, data: { activeDeploymentId: f.receipt.id, revision: { increment: 1 } } });
+                expect(await ownStep(retention)).toEqual({ taken: 'retention', status: 200, liveReferences: expect.any(Array) });
+                expect(ran).toEqual([retention]);
+                for (const { packet: { params }, response } of wire) for (const secret of [f.receipt.actionOperationId, 'taken'])
+                    expect(JSON.stringify([params, response])).not.toContain(secret);
+            } finally { installation.mockRestore(); installationSeed.mockRestore(); for (const requester of requesters) await requester?.dispose(); await channel.close(); }
+        }, { authentication: 'real' });
+    });
+
+    // The sending computer makes the owner's proof itself, from the sign-in it admitted.
+    it.each(['App', 'CLI'] as const)('runs every deployment step of an encrypted owner on their own computers, started from the %s', async startedFrom => {
+        const f = await fixture('account', 'account', { contentMode: 'e2ee' });
+        const { signMachineInstallationXWingKeyV1 } = await import('@happier-dev/protocol/machines/identity/installationXWingKeySignatureV1');
+        const { sealMachineInstallationKeySelfBindingV1 } = await import('@happier-dev/protocol/machines/identity/machineInstallationBindingV1');
+        if (!f.accountEncryption) throw new Error('Expected the owner\'s Account keys');
+        for (const machine of [f.controller, f.member, f.builder]) {
+            expect(machine.accountId).toBe(f.account.id);
+            const installationXWingPublicKey = (await machineSecretGrantTestKeys(machine.keys.secretKey)).xWingPublicKey;
+            // The person's App confirmed this computer's keys.
+            await db.machine.update({ where: { id: machine.id }, data: { installationXWingKeySignature: Buffer.from(
+                signMachineInstallationXWingKeyV1({ installationId: machine.installationId,
+                    installationXWingPublicKey: Buffer.from(installationXWingPublicKey).toString('base64url') }, machine.keys.secretKey), 'base64url'),
+                installationKeySelfBindingV1: Buffer.from(sealMachineInstallationKeySelfBindingV1({ contentRoot: f.accountEncryption.contentRoot, randomBytes: nacl.randomBytes,
+                    target: { homeId: serverId, accountId: f.account.id, machineId: machine.id, installationId: machine.installationId,
+                        installationPublicKey: machine.keys.publicKey, installationXWingPublicKey } }), 'base64') } });
+        }
+        const signIn = async (kind: 'account' | 'terminal') => ({ token: await auth.createToken(f.account.id, undefined, { signIn: { none: 'readiness' }, kind,
+            authority: kind === 'account' ? 'present_user' : 'account_automation' }), encryption: f.accountEncryption });
+        const installedSignIn = await signIn('terminal'), appSignIn = await signIn('account');
+        const kind = startedFrom === 'App' ? 'account' as const : 'terminal' as const;
+        const step = { v: 1, actionId: f.job.actionId, input: f.input, deploymentId: f.receipt.id, actionOperationId: f.receipt.actionOperationId };
+        const build = DeploymentChildRpcV1Schema.parse({ ...step, kind: 'build', machineId: f.builder.id, installationId: f.builder.installationId });
+
+        await withAuthenticatedTestApp(app => {
+            registerDeploymentRoutes(app); artifactsRoutes(app); machinesRoutes(app);
+            registerAccountEncryptionRoutes(app); registerAccountProfileRoute(app); registerAccountSettingsRoutes(app);
+            changesRoutes(app); featuresRoutes(app); registerAccountSignInRoutes(app); registerExternalActionRoutes(app);
+        }, async app => {
+            const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+            const channel = await createRequesterCurrentnessSocketHarness();
+            let installed = f.controller;
+            const installation = vi.spyOn(installationStore, 'readInstallationIdentityIfExistsSync').mockImplementation(() => ({ version: 1,
+                createdAt: 1, installationId: installed.installationId, publicKey: Buffer.from(installed.keys.publicKey).toString('base64url'),
+                privateKey: Buffer.from(installed.keys.secretKey).toString('base64url') }));
+            const installationSeed = vi.spyOn(installationStore, 'readOrCreateInstallationXWingSeed').mockImplementation(readMachineSecretGrantTestSeedForIdentity);
+            const requesters: NonNullable<Awaited<ReturnType<typeof prepareInstalledRequesterAccountActionContext>>>[] = [];
+            const prepare = (machine: typeof f.member, request: Pick<Parameters<typeof prepareInstalledRequesterAccountActionContext>[0], 'authorization' | 'purpose'>) =>
+                prepareInstalledRequesterAccountActionContext({ ...request, machineId: machine.id, serverId, serverHttpBaseUrl: origin, ownCredentials: installedSignIn,
+                    resolveCurrentMachineExecutionOriginContext: async () => ({ serverIdentityId: serverId, machineId: machine.id }),
+                    createExecutor: () => createActionExecutor(createUnavailableActionTransportDeps()) });
+            try {
+                const method = RPC_METHODS.DAEMON_DEPLOYMENT_CHILD;
+                const ran: DeploymentChildRpcV1[] = [];
+                type Packet = Parameters<ReturnType<typeof createRpcHandlerManager>['handleRequest']>[0];
+                const computers = new Map([f.member, f.builder].map(machine => {
+                    const manager = createRpcHandlerManager({ scopePrefix: machine.id, localMachineId: machine.id,
+                        encryptionMode: 'e2ee', encryptionVariant: 'dataKey', encryptionKey: machine.contentKey, logger: () => {},
+                        authorizeRequest: (request, source) => authorizeMachineRpcRequest(request, { machineId: machine.id,
+                            resolveCustodianAccountId: async () => machine.accountId, resolveInstallationId: () => machine.installationId,
+                            resolveHomeServerIdentityId: async () => serverId,
+                            verifyMachineAdmission: admission => verifyMachineRpcAdmissionCurrent({ ...admission,
+                                privateKey: machine.keys.secretKey, daemonToken: installedSignIn.token, serverHttpBaseUrl: origin }) }, source),
+                        prepareRequesterAccountContext: request => prepare(machine, { ...request, purpose: request.purpose ?? { kind: 'external_action' } }) });
+                    manager.registerHandler(method, params => {
+                        const child = DeploymentChildRpcV1Schema.parse(params);
+                        ran.push(child);
+                        return { taken: child.kind };
+                    });
+                    const target = { id: `computer-${machine.id}`, data: { clientType: 'machine-scoped', machineId: machine.id,
+                        verifiedMachineInstallationId: machine.installationId }, timeout: () => ({
+                        emitWithAck: async (_event: string, packet: Packet) => {
+                            const sender = installed;
+                            installed = machine;
+                            try { return await manager.handleRequest(packet, undefined, 'authenticated_home_socket'); } finally { installed = sender; }
+                        } }) };
+                    qualifyCurrentAccountStoredContentSocket(target);
+                    return [machine.id, target] as const;
+                }));
+                const sender = Object.assign(createAuthenticatedFakeSocket({ id: 'owner-child-sender', data: {
+                    userId: f.account.id, clientType: 'user-scoped', clientPurpose: 'scoped-rpc', authTokenKind: kind,
+                } }), { handshake: { auth: { token: (startedFrom === 'App' ? appSignIn : installedSignIn).token } } });
+                qualifyCurrentAccountStoredContentSocket(sender);
+                registerSocketRpcHandlers({ userId: f.account.id, socket: sender as unknown as Socket,
+                    io: createSocketRoomDiscoveryHarness(async room => [...computers].filter(([machineId, target]) => room === target.id
+                        || room === `rpc:${f.account.id}:${machineId}:${method}`).map(([, target]) => target)) });
+                channel.server.on('connection', socket => socket.on(SOCKET_RPC_EVENTS.CALL,
+                    (packet: unknown, ack: (result: unknown) => void) => triggerSocketHandler(sender, SOCKET_RPC_EVENTS.CALL, packet, ack)));
+                for (const from of [f.controller, f.member]) {
+                    installed = from;
+                    const target = { kind: 'machine' as const, machineId: from.id };
+                    const root = { serverIdentityId: serverId, accountId: f.account.id, requestId: crypto.randomUUID(), target,
+                        authentication: { kind, tokenEpoch: f.account.tokenEpoch }, actionId: 'deployments.deploy' as const };
+                    const originalActionEnvelope = sealExternalActionRequestV2({ binding: root, input: f.input, randomBytes: nacl.randomBytes, material: f.accountEncryption!,
+                        writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: f.account.accountScopedWriteV2At?.getTime() ?? null }),
+                        projectMachineRuntimeDemand: projectExternalActionMachineRuntimeDemandV1 });
+                    await db.deploymentEnvironment.update({ where: { id: f.environment.id }, data: { controllerMachineId: from.id } });
+                    const minted = await auth.mintExternalActionExecutionAuthorization({ ...root, machineId: from.id,
+                        requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1(originalActionEnvelope) }, { input: f.input });
+                    await db.deployment.update({ where: { id: f.receipt.id }, data: { acceptedRequestEnvelopeDigest: minted.binding.requestEnvelopeDigest,
+                        acceptedControllerMachineId: from.id, acceptedControllerInstallationId: from.installationId } });
+                    // The App sends its sign-in without keys and proves the request. The CLI runs on the computer's own sign-in.
+                    const purpose = { kind: 'external_action' as const };
+                    const requester = await prepare(from, { purpose, authorization: startedFrom === 'CLI' ? minted
+                        : sealExternalActionRequesterAccountContextV1({ authorization: minted, purpose, credentials: { token: appSignIn.token },
+                            accountProofKeys: resolveAccountProofKeys(appSignIn), randomBytes: nacl.randomBytes,
+                            ...installationRecipientFixture(from.keys, from.installationId) }) });
+                    if (!requester) throw new Error('Expected the admitted owner');
+                    requesters.push(requester);
+                    const context = { externalActionExecutionAuthorization: requester.authorization, externalActionTarget: target, originalActionEnvelope };
+                    const steering = readRequesterAccountActionTransportContext(requester.authorization);
+                    if (!steering) throw new Error('Expected the sign-in that sends the steps');
+                    for (const request of [build, f.job]) {
+                        expect(await callExactMachineRpc({ credentials: steering.credentials, machineId: request.machineId, serverUrl: origin, method, request,
+                            externalAction: { context, effectActionId: request.actionId, installationId: from.installationId, privateKey: from.keys.secretKey } }))
+                            .toEqual({ taken: request.kind });
+                    }
+                    expect(ran.splice(0)).toEqual([build, f.job]);
+                }
+            } finally { installation.mockRestore(); installationSeed.mockRestore(); for (const requester of requesters) await requester.dispose?.(); await channel.close(); }
         }, { authentication: 'real' });
     });
 

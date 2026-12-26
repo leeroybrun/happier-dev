@@ -7,15 +7,16 @@ import { WorkspaceSyncSourceWriterTargetRoutingV1Schema, WorkspaceSyncSourceRout
   WorkspaceSyncSeedRoutingV1Schema, type WorkspaceSyncSeedRoutingV1,
   type WorkspaceSyncSourceWriterTargetRoutingV1, type WorkspaceSyncSourceRoutingV1 } from '@happier-dev/protocol/socketRpc';
 import { DeploymentChildExecutionProofV1Schema, type DeploymentChildExecutionProofV1 } from '@happier-dev/protocol/deployments/deploymentChildExecutionProofV1';
+import { DeploymentChildRoutingV1Schema, type DeploymentChildRoutingV1 } from '@happier-dev/protocol/deployments/deploymentChildRoutingV1';
 import type { MachineInstallationIdentityV1, MachineInstallationPublicIdentityV1 } from '@happier-dev/protocol/machines/identity/installationIdentity';
 import { assertExecutorKeyPinnedV1, type InstallationKeyPinV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { decodeBase64, encodeBase64 } from '@happier-dev/protocol/crypto/base64';
 import { deriveBoxPublicKeyFromEd25519PublicKey, deriveBoxPublicKeyFromSeed, deriveBoxSecretKeyFromSeed,
   openBoxBundleWithSecretKey, sealBoxBundle, isValidBoxBundlePublicKey } from '@happier-dev/protocol/crypto/boxBundle';
 
-/** A deployment's image copy names its signed step here; its computers can belong to different people too. */
+/** A deployment step names its signed step here, and an image copy its step and image; their computers can belong to different people too. */
 type InstalledWorkspaceRouting = WorkspaceSyncSourceWriterTargetRoutingV1 | WorkspaceSyncSourceRoutingV1 | WorkspaceSyncSeedRoutingV1 | WorkspaceSyncTargetRoutingV1
-  | DeploymentChildExecutionProofV1;
+  | DeploymentChildExecutionProofV1 | DeploymentChildRoutingV1;
 
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder();
@@ -26,7 +27,7 @@ let cachedSchemas: ReturnType<typeof buildSchemas> | undefined;
 function buildSchemas() {
   const recipient = { v: z.literal(1), machineId: z.string().check(z.minLength(1)), installationId: z.string().check(z.minLength(1)) };
   const installedRouting = z.union([WorkspaceSyncSourceWriterTargetRoutingV1Schema, WorkspaceSyncSourceRoutingV1Schema,
-    WorkspaceSyncSeedRoutingV1Schema, WorkspaceSyncTargetRoutingV1Schema, DeploymentChildExecutionProofV1Schema]);
+    WorkspaceSyncSeedRoutingV1Schema, WorkspaceSyncTargetRoutingV1Schema, DeploymentChildExecutionProofV1Schema, DeploymentChildRoutingV1Schema]);
   return {
     requestEnvelope: z.strictObject({ ...recipient, kind: z.literal('workspace_sync_target_request_v1'), ciphertext: z.string().check(z.minLength(1)) }),
     responseEnvelope: z.strictObject({ ...recipient, kind: z.literal('workspace_sync_target_response_v1'), ciphertext: z.string().check(z.minLength(1)) }),

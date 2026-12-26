@@ -54,7 +54,7 @@ import { admitCliReportedAccountMode, readOwnSignInForEncryptedRequest } from '@
 import { resolveAccountProofKeys } from '@/auth/accountProofKeys';
 import { isAccountModeDowngradeUnverifiedError } from '@happier-dev/sync-client/account/accountModeAdmission';
 import type { ProvenRequesterRequestV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
-import { admitOwnMachineAccount, admitRotatedAccountContent, attachOwnMachineAccountKeys, holdsCurrentAccountKeys, installedSignInCarriesAccount, readOlderSourceCredentials, type ProvenOwnLimitedToken } from './ownMachineAccountKeys';
+import { admitOwnMachineAccount, admitRotatedAccountContent, attachOwnMachineAccountKeys, holdsCurrentAccountKeys, installedSignInCarriesAccount, readOlderSourceCredentials, requireOwnMachineAccountKeyProof, type ProvenOwnLimitedToken } from './ownMachineAccountKeys';
 import { createOwnMachineAccountKeysFailure } from '@happier-dev/protocol/sessions/creation/sessionMachineEncryptionAdmission';
 import { bindHeldWorkflowRun, bindRequesterSessionCredentialScope, decodeStoredCredentials,
   withoutHistoricalAccountKeys, type Credentials, type StoredCredentials, type TokenOnlyCredentials } from '@/persistence';
@@ -1209,9 +1209,16 @@ async function admitRequesterAccountActionContextForAccount(
       const reportedMode = parsed.data.binding.accountEncryptionMode;
       if (reportedMode === undefined) return refused('mode');
       const mode = await admitCliReportedAccountMode(reportedMode, ownCustody.ownCredentials ?? { encryption: null });
-      if (mode === 'e2ee') credentials = await attachOwnMachineAccountKeys({ requester: credentials, requesterAccountId: accountId,
-        installed: ownCustody.ownCredentials && await readOwnSignInForEncryptedRequest(ownCustody.ownCredentials, input.serverHttpBaseUrl),
-        evidence: { kind: 'request', proven: ownCustody.provenRequest } });
+      if (mode === 'e2ee') {
+        const installed = ownCustody.ownCredentials && await readOwnSignInForEncryptedRequest(ownCustody.ownCredentials, input.serverHttpBaseUrl);
+        // Anybody can seal a deployment step to this computer, so its owner proves the step with every kind of sign-in.
+        if (input.purpose?.kind === 'machine_rpc' && input.purpose.method === RPC_METHODS.DAEMON_DEPLOYMENT_CHILD) {
+          if (!installed) throw createActionExecuteFailureError(createOwnMachineAccountKeysFailure());
+          requireOwnMachineAccountKeyProof(installed, ownCustody.provenRequest);
+        }
+        credentials = await attachOwnMachineAccountKeys({ requester: credentials, requesterAccountId: accountId, installed,
+          evidence: { kind: 'request', proven: ownCustody.provenRequest } });
+      }
     }
     if (input.signal?.aborted) return refused('cancelled');
     if (parsed.data.binding.accountEncryptionMode === 'plain') credentials = withoutHistoricalAccountKeys(credentials);

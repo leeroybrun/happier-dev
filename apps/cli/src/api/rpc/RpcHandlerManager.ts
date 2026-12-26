@@ -659,7 +659,9 @@ export class RpcHandlerManager {
                 : workspaceSyncSourceWriterTargetRouting?.success ? workspaceSyncSourceWriterTargetRouting.data
                 : isWorkspaceSourcePhase && workspaceSyncSourceRouting?.success ? workspaceSyncSourceRouting.data
                 : isWorkspaceTargetPhase && workspaceSyncTargetRouting?.success ? workspaceSyncTargetRouting.data
-                : archiveProof?.archiveOrigin && readDeploymentArchiveRpcEffectV1(targetMethod) ? archiveProof : undefined;
+                : archiveProof?.archiveOrigin && readDeploymentArchiveRpcEffectV1(targetMethod) ? archiveProof
+                : targetMethod === RPC_METHODS.DAEMON_DEPLOYMENT_CHILD && workspaceSyncSourceExecution?.success
+                    ? workspaceSyncSourceExecution.data.externalActionExecution.deploymentChildRouting : undefined;
             const content = installation && installedRouting && typeof request.params === 'string'
                 ? openWorkspaceSyncTargetContent({ ciphertext: request.params, installation, machineId: this.scopePrefix,
                     method: request.method, routing: installedRouting }) : null;

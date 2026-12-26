@@ -87,6 +87,37 @@ it.each([
     } finally { await channel.close(); vi.restoreAllMocks(); }
   });
 
+// Anybody can seal a step to this computer, and the Home alone names who asks: only the owner's key proves it.
+it.each([{ ownerProof: false }, { ownerProof: true }])(
+  'runs a step for the owner of an encrypted computer only with their key proof, whatever sign-in the Home sends (proof=$ownerProof)', async ({ ownerProof }) => {
+    const channel = await createRequesterCurrentnessSocketHarness();
+    try {
+      const h = await createDeploymentChildRequesterHarness({ requesterOwnsReceiver: true, switchedRoot: true,
+        homeMadeSignIn: { token: 'hap_v1_11111111-1111-4111-8111-111111111111_fixture', ownerProof } });
+      // Profile and currentness are genuine Home boundaries.
+      vi.spyOn(axios, 'get').mockImplementation(async url => {
+        if (String(url).endsWith('/v1/account/profile')) return { status: 200, data: { id: 'bob' } };
+        if (String(url).endsWith('/v1/account/encryption/currentness')) return { status: 200, data: h.currentness };
+        throw new Error('Unexpected requester HTTP read');
+      });
+      const rpc = new RpcHandlerManager({ scopePrefix: 'receiver', localMachineId: 'receiver', ...h.receiverEncryption, logger: () => {},
+        // This Home says that the source signed the step.
+        authorizeRequest: async () => ({ ok: true }),
+        prepareRequesterAccountContext: input => h.prepare(input.signal, input.receivingAdmission) });
+      const ran: unknown[] = [];
+      rpc.registerHandler(RPC_METHODS.DAEMON_DEPLOYMENT_CHILD, input => { ran.push(input); return { ran: true }; });
+      const answer = await rpc.handleRequest({ method: h.packet.method, requestId: 'rpc_independent_home_relay_id', params: h.packet.params,
+        originalActionEnvelope: h.envelope, workspaceSyncSourceExecution: h.packet, callerInputAuthorization: h.sealed, callerAuthority: 'present_user',
+        machineAdmission: { actorAccountId: 'bob', custodianAccountId: 'bob', machineId: 'receiver',
+          installationId: 'receiver-installation', role: 'manage', encryptionMode: 'e2ee' } }, undefined, 'authenticated_home_socket');
+      const response = typeof answer === 'string' ? await socketRpcCodec.decodeResult(h.receiverContent,
+        { ok: true, result: answer }, '71'.repeat(16)) : answer;
+      expect(ran).toEqual(ownerProof ? [h.job] : []);
+      if (ownerProof) expect(response).toEqual({ ran: true });
+      else expect(response).toMatchObject({ effectAttempted: false, failureCause: { errorCode: 'account_key_proof_required' } });
+    } finally { await channel.close(); vi.restoreAllMocks(); }
+  });
+
 it.each([{ mode: 'plain' }, { mode: 'e2ee' }, { mode: 'e2ee', switched: true }] as const)(
   'runs a $mode deploy step steered from the own computer on somebody else’s computer (switched=$switched)', async ({ mode, ...rest }) => {
     const channel = await createRequesterCurrentnessSocketHarness();

@@ -504,9 +504,10 @@ async function resolveMachineRpcContentCodec(params: Readonly<{
     ) });
     if (mode.kind === 'resolved') expectedAccountMode = mode.mode;
   }
-  // An image copy is sealed to the installation itself: its two computers can belong to different people,
-  // so neither has the other's content key, and the request brings no Account keys.
-  const sealsToInstallation = params.deploymentArchiveExecution !== undefined && expectedAccountMode === 'e2ee';
+  // A deployment step and an image copy are sealed to the installation itself: the computers can belong to
+  // different people, so neither has the other's content key, and the request brings no Account keys.
+  const sealsToInstallation = expectedAccountMode === 'e2ee'
+    && (params.deploymentArchiveExecution !== undefined || params.deploymentSetupExecution !== undefined);
   if (expectedAccountMode !== 'plain' && !sealsToInstallation) assertAccountContentKeysAvailable(params.credentials);
   const codec = sealsToInstallation ? null : await resolvePublishedMachineContentCodec({
     credentials: params.credentials,
@@ -805,10 +806,12 @@ export async function callExactMachineRpc(call: Readonly<{
         ...(params.reattachOnReconnect ? { reattachOnReconnect: true } : {}),
       }, (socket, connect, attemptSignal) => runner(socket, connect, attemptSignal));
     };
-    // The box of a Sync link between two people's computers, bound to this deployment step and image.
-    const createImageCopyContent = async (target: Awaited<ReturnType<typeof resolveMachineRpcContentCodec>>, attemptSignal?: AbortSignal) => {
+    // The box of a Sync link between two people's computers, bound to this deployment step, and for a copy its image.
+    const createInstalledDeploymentContent = async (target: Awaited<ReturnType<typeof resolveMachineRpcContentCodec>>, attemptSignal?: AbortSignal) => {
+      const routing = deploymentArchive ? createDeploymentChildExecutionProofV1(deploymentArchive.receiver.execution, deploymentArchive.origin)
+        : deploymentSetupExecution?.externalActionExecution.deploymentChildRouting;
       const { installationId, installationPublicKey } = target;
-      if (!deploymentArchive || !installationId || typeof installationPublicKey !== 'string')
+      if (!routing || !installationId || typeof installationPublicKey !== 'string')
         throw new MachineRpcTargetNotCurrentError(machineId, 'installation_key_unavailable');
       const serverHttpBaseUrl = params.serverUrl ?? resolveServerHttpBaseUrl();
       const readOptions = attemptSignal ? { signal: attemptSignal } : {};
@@ -817,7 +820,7 @@ export async function callExactMachineRpc(call: Readonly<{
         readHomeId: () => externalAction?.context.externalActionExecutionAuthorization?.binding.serverIdentityId, ...readOptions });
       return createWorkspaceSyncTargetContent({ method: `${machineId}:${params.method}`, executorKeyPin,
         destination: { machineId, installationId, installationPublicKey: encodeBase64(decodeBase64(installationPublicKey, 'base64'), 'base64url') },
-        routing: createDeploymentChildExecutionProofV1(deploymentArchive.receiver.execution, deploymentArchive.origin) });
+        routing });
     };
     const operation = runWithSocket(async (socket, connect, attemptSignal, reusedTarget) => {
       const machineTarget = reusedTarget ? await reusedTarget : await resolveMachineRpcContentCodec({
@@ -953,7 +956,7 @@ export async function callExactMachineRpc(call: Readonly<{
         }
       }
       await connect();
-      const content: SocketRpcContent = !machineCodec ? await createImageCopyContent(machineTarget, attemptSignal)
+      const content: SocketRpcContent = !machineCodec ? await createInstalledDeploymentContent(machineTarget, attemptSignal)
         : machineCodec.mode === 'plain' ? { mode: 'plain' } : {
         mode: 'e2ee',
         responseContentVersion: 1,

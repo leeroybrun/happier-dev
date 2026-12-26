@@ -447,7 +447,7 @@ envelope can then read the substituted installation key.
   binding. For a destination the Home reports as another person's, the pin comes
   from its content, or from the Home when that content cannot be opened.
 - **Built image of an encrypted deployment.** The computer that receives the
-  image seals its calls in the same box (`createImageCopyContent` in
+  image seals its calls in the same box (`createInstalledDeploymentContent` in
   `machineRpc.ts`), bound to the signed deployment step and the image's origin.
   The two computers can belong to different people, and the request carries no
   Account keys. The box doesn't prove who sent it. So the holder opens it only
@@ -457,6 +457,14 @@ envelope can then read the substituted installation key.
   computer belongs to a plain Account, its own calls aren't sealed, so there the
   Home learns the hash and with it could fetch that one image. A computer with an
   older Happier asks to be updated.
+- **Steps of an encrypted deployment.** The computer that steers a deployment
+  seals each step (`DAEMON_DEPLOYMENT_CHILD`) in the same box, bound to that signed
+  step, also when it runs the step itself. The Home checks the step's signature.
+  The computer that runs the step opens the box and compares the step with the
+  facts that were signed. The box doesn't prove who sent it. For its own owner the
+  computer therefore requires the owner's key proof, with every kind of sign-in
+  (`requireOwnMachineAccountKeyProof`). For another person it checks the owner's
+  share record.
 - **Forwarded work on another person's computer.** A deployment step or a moved
   service runs with the role that computer's owner gave the requester, also when
   the requester's own computer steers it (`receivingAdmission`). The computer
