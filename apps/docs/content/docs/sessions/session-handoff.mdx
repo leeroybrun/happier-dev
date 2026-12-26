@@ -100,10 +100,10 @@ OpenCode would delete those with it; the move is then refused and nothing change
 
 ### Moving a session on somebody else's machine
 
-When you use a machine that belongs to somebody else, **Transfer session data** must stay on
-for a move from or to it. The conversation goes into your own place on that machine, never
-into the owner's agent folders. An OpenCode conversation on a separate OpenCode server can
-only be moved from and to your own machine.
+For a native handoff from or to a machine that belongs to somebody else, **Transfer session
+data** must stay on. The conversation goes into your own place on that machine, never into
+the owner's agent folders. An OpenCode conversation on a separate OpenCode server can only
+be moved from and to your own machine.
 
 Some machines run each person's sessions as a separate user. If you can manage such a machine,
 you can move a session to any folder on it, not only to your own; if you can only use it, the
@@ -112,12 +112,17 @@ machine yet. On a machine that runs everybody's sessions as one separate user, y
 session if you can manage the machine; it then gets a folder of its own there. A move that
 isn't possible is refused before anything stops.
 
-When your account is encrypted, you move the session from the Happier app, and the
-agent goes on from a recap. The app says so before you confirm. The agent's own conversation
-stays on the first machine, and all your messages stay in the session. The recap is the one
-[Continue with another Agent](/sessions/continue-with-another-agent) uses, with the same size
-setting. Your waiting messages, the model, the permission mode and the AI account you chose go
-along. The agent starts with your next message, or right away if one is waiting.
+In 0.3 development builds, the Happier app moves a hosted session from or to somebody
+else's machine using a recap when your account is encrypted, or when your account is plain
+and your access to that machine is **Can use**. For a plain account with **Can manage**,
+the native handoff can transfer the Agent's own conversation.
+
+The app shows when it will use a recap before you confirm. The Agent's own conversation
+stays on the first machine, and all your messages stay in the session. The recap comes
+from the same transcript as [Continue with another Agent](/sessions/continue-with-another-agent).
+Encrypted starts use the same size setting. Your waiting messages, the model, the permission
+mode and the AI account you chose go along. The Agent starts with your next message, or right
+away if one is waiting.
 
 - Files aren't copied. The project must already be on the other machine.
 - If the session began as a fork, the messages from before the fork aren't in the recap.

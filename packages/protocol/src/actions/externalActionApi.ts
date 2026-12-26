@@ -2000,8 +2000,17 @@ export const ExternalActionExecutionAuthorizationBindingV1Schema = lazyZodSchema
   if (value.restrictedSpawnBeforeActionSelection !== undefined && !value.restrictedSessionSpawnCodec) {
     context.addIssue({ code: 'custom', path: ['restrictedSpawnBeforeActionSelection'], message: 'Before-Action selection requires a Restricted E2EE spawn' });
   }
-  if (value.movesSession && (!value.restrictedSessionSpawnCodec || value.movesSession.fromMachineId === value.machineId)) {
-    context.addIssue({ code: 'custom', path: ['movesSession'], message: 'Only a sealed foreign Session start moves a Session' });
+  if (value.movesSession) {
+    const plainScopedMove = value.accountEncryptionMode === 'plain' && 'authentication' in value
+      && value.authentication.kind === 'account' && value.restrictedTarget === true
+      && value.accountId !== value.custodianAccountId
+      && value.actionId === SESSION_SPAWN_NEW_ACTION_ID_V1 && value.target.kind === 'machine' && value.target.machineId === value.machineId
+      && !value.sessionActionOrigin && !value.sessionActionSource && !value.workflowActionOrigin
+      && !value.managedAdmission && !value.managedContinuation && !value.sessionPresetAcquisition
+      && !value.nativeCredentialSpawnChild && !value.handoffAdmission && !value.handoffContinuation && !value.handoffPreflight;
+    if ((!value.restrictedSessionSpawnCodec && !plainScopedMove) || value.movesSession.fromMachineId === value.machineId) {
+      context.addIssue({ code: 'custom', path: ['movesSession'], message: 'Only a scoped Session start moves a Session' });
+    }
   }
   // A Session is started sealed; every other Action of the Run is a plain request of this computer to itself.
   if (value.enrolledWorkflowRunStep && ((value.actionId === SESSION_SPAWN_NEW_ACTION_ID_V1) !== (value.restrictedSessionSpawnCodec === true)

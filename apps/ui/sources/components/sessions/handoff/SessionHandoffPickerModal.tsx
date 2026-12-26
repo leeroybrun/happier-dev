@@ -82,6 +82,7 @@ import { HAPPIER_PAGE_METRICS } from '@happier-dev/plugin-ui/presentation/pageMe
 import { useActionApprovalContinuation } from '@/components/approvals/useActionApprovalContinuation';
 import { readServerAccountScopeOwnerLifetime } from '@/sync/domains/scope/serverAccountScope';
 import { readManagedMachineSelectionName, type ManagedMachineSelectionDraft } from '@/sync/domains/state/newSessionManagedMachineDraft';
+import { readForeignMachineRole } from '@/sync/domains/machines/canManageMachine';
 import { movesSessionByRecap } from '@/sync/domains/sessionHandoff/moveSessionByRecap';
 import { SESSION_HANDOFF_AGENT_VERSION_UNSUPPORTED, SESSION_HANDOFF_SANDBOX_PRESET_REQUIRED } from '@/sync/domains/sessionHandoff/executeSessionHandoffAction';
 import { NoticeLine } from '@/components/ui/lists/NoticeLine';
@@ -298,11 +299,11 @@ export function SessionHandoffPickerModal({ onClose, setChrome, onResolve, sessi
         () => machines.find((machine: any) => normalizeId(machine?.id) === normalizeId(selectedMachineId)) ?? null,
         [machines, selectedMachineId],
     );
-    // Another person's computer can't exchange the Agent's own conversation, so the Agent goes on from a recap, without files.
-    const isForeignMachine = (machine: typeof sourceMachine) => Boolean(scope && machine?.access && machine.access.custodian.accountId !== scope.accountId);
-    const foreignSource = isForeignMachine(sourceMachine);
+    const sourceRole = readForeignMachineRole(sourceMachine, scope?.accountId);
+    const foreignSource = sourceRole !== undefined;
     const movedSession = sessionRecord ?? sessionRenderable;
-    const movesByRecap = Boolean(movedSession && movesSessionByRecap({ session: movedSession, foreignSource, foreignTarget: isForeignMachine(selectedMachine) }));
+    const movesByRecap = Boolean(movedSession && movesSessionByRecap({ session: movedSession, sourceRole,
+        targetRole: readForeignMachineRole(selectedMachine, scope?.accountId) }));
     const canAttemptSelectedMachine = managedTarget !== null || canAttemptMachineSpawn({ machine: selectedMachine, selectedMachineId, scope });
     const recentTargetPaths = useStableRecentPathsForMachine({
         machineId: selectedMachineId,

@@ -165,8 +165,9 @@ function readEndedWorkMachineId(actionId: string, target: ReturnType<typeof read
 }
 
 /** The person's own Session a start moves, and the Machine it stands on now. */
-async function readMovedSession(accountId: string, sessionId: string, toMachineId: string): Promise<ExternalActionExecutionAuthorizationBindingV1['movesSession'] | null> {
-    const session = await db.session.findFirst({ where: { id: sessionId, accountId, encryptionMode: 'e2ee', archivedAt: null },
+async function readMovedSession(accountId: string, sessionId: string, toMachineId: string, encryptionMode: 'plain' | 'e2ee'): Promise<ExternalActionExecutionAuthorizationBindingV1['movesSession'] | null> {
+    const session = await db.session.findFirst({ where: { id: sessionId, accountId, encryptionMode, archivedAt: null,
+        currentStorageState: { not: 'machine_only' } },
         select: { id: true, accountId: true, seq: true, runtimeMachineTarget: true } });
     const placement = session && readRetainedSessionMachineBinding(session);
     return placement && placement.machineId !== toMachineId
@@ -1352,8 +1353,11 @@ export function registerExternalActionRoutes(
                     }
                     return sendExternalActionHttpError(reply, 'requester_account_material_unavailable', body.data.envelope.requestId);
                 }
-                const movesSession = body.data.movesSessionId === undefined ? undefined : restrictedSessionSpawnCodec
-                    ? await readMovedSession(principal.accountId, body.data.movesSessionId, receivingMachineId) : null;
+                const plainScopedMove = requesterMode?.mode === 'plain' && actionId.data === SESSION_SPAWN_NEW_ACTION_ID_V1
+                    && freshPersonStart && signIn === 'account' && principal.authority === 'present_user'
+                    && principal.accountId !== admission.custodianAccountId && admission.requesterStart?.placement === 'scoped';
+                const movesSession = body.data.movesSessionId === undefined ? undefined : restrictedSessionSpawnCodec || plainScopedMove
+                    ? await readMovedSession(principal.accountId, body.data.movesSessionId, receivingMachineId, plainScopedMove ? 'plain' : 'e2ee') : null;
                 if (movesSession === null) return sendExternalActionHttpError(reply, 'target_unavailable', body.data.envelope.requestId);
                 const { authority: _authority, ...provenance } = principal;
                 const machineRuntimeDemand = readExternalActionMachineRuntimeDemandV1(actionId.data, body.data.envelope);
@@ -1397,8 +1401,8 @@ export function registerExternalActionRoutes(
                         restrictedSessionSpawnCodec: true as const,
                         ...(body.data.restrictedSpawnBeforeActionSelection === undefined ? {}
                             : { restrictedSpawnBeforeActionSelection: body.data.restrictedSpawnBeforeActionSelection }),
-                        ...(movesSession ? { movesSession } : {}),
                     } : {}),
+                    ...(movesSession ? { movesSession } : {}),
                     ...(enrolledWorkflowRunStep ? { enrolledWorkflowRunStep } : {}),
                     ...(restrictedReviewStartCodec ? { restrictedReviewStartCodec: true as const } : {}),
                     ...(usageCollectorParent ? { usageCollectorParent: {

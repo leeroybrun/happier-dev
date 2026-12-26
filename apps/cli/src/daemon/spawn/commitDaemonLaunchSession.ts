@@ -176,11 +176,11 @@ export async function commitDaemonLaunchSession(input: Readonly<{
     const launchMetadata = buildCommittedLaunchMetadata({ options, directory: input.directory,
       agentModeId: input.agentModeId, agentModeUpdatedAt: input.agentModeUpdatedAt,
       ...(mintedIdentity ? { materializationIdentity: mintedIdentity } : {}) });
-    // A reopening attaches to the Session its first start created, and to nothing else. A start that moves a Session
-    // brings that Session's key and no other; the Home puts the Session here once the person's device has sent its grants.
+    // A reopening attaches to the Session its first start created. A move uses the Home's signed Session ID
+    // and brings its key when encrypted. The Home puts the Session here when the person's device publishes its grants.
     const { movesSession } = authorization.binding;
     const existingSessionId = scopedSessionReopen?.sessionId ?? movesSession?.sessionId;
-    if (!scopedSessionReopen && movesSession
+    if (!scopedSessionReopen && movesSession && authorization.binding.accountEncryptionMode === 'e2ee'
       && readRestrictedSessionBirthCarrier(authorization)?.birth.sessionId !== movesSession.sessionId) return refuse();
     const requester = readScopedSessionRequester({ token, options });
     const unreadRecap = (error: unknown) => {

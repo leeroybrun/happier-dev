@@ -6,6 +6,7 @@ import { readSessionDirectoryKind } from '@happier-dev/protocol/sessions/metadat
 import { FIRST_PROMPT_FORK_STRATEGY, readSessionInheritedTranscriptEdge } from '@happier-dev/protocol/sessions/metadata/sessionForkV1';
 import type { SessionSentSecretsV1 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataSchemasV1';
 import type { SessionSpawnNewInputV2 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2';
+import type { MachineAccessRoleV1 } from '@happier-dev/protocol/machines/machineAccessV1';
 import type { ActionExecuteFailure } from '@happier-dev/protocol/actions/actionExecutionResult';
 
 import type { CopiedSessionStart, MovedSessionStart } from '@/sync/api/externalActionAccountTransport';
@@ -25,16 +26,17 @@ type MovedStart = Readonly<{
 /** Up to where the copy goes, and the person's message they edit there. It starts empty when that was their first one. */
 export type CopiedConversation = Readonly<{ upToSeqInclusive: number; firstPrompt: boolean; draft?: Readonly<{ text: string; sourceMessageId: string }> }>;
 
-/**
- * Another person's computer gets an encrypted Session's key, never its person's Account key. So the Agent's own
- * conversation can't be exchanged with that computer, and the Agent goes on from a recap of the messages instead.
- */
+/** Recap uses the hosted transcript when the move cannot exchange the Agent's own conversation. */
 export function movesSessionByRecap(input: Readonly<{
-    session: NonNullable<Parameters<typeof getSessionStorageKind>[0]> & Pick<Session, 'encryptionMode'>; foreignSource: boolean; foreignTarget: boolean;
+    session: NonNullable<Parameters<typeof getSessionStorageKind>[0]> & Pick<Session, 'encryptionMode'>;
+    sourceRole?: MachineAccessRoleV1;
+    targetRole?: MachineAccessRoleV1;
+    copy?: boolean;
 }>): boolean {
-    return (input.foreignSource || input.foreignTarget) && input.session.encryptionMode !== 'plain'
-        // The messages of a direct Session are only on the computer it runs on, so no other one can read them.
-        && getSessionStorageKind(input.session) !== 'direct';
+    if (getSessionStorageKind(input.session) === 'direct') return false;
+    return input.session.encryptionMode === 'plain'
+        ? !input.copy && (input.sourceRole === 'use' || input.targetRole === 'use')
+        : Boolean(input.copy || input.sourceRole || input.targetRole);
 }
 
 /** The Session as it runs now, for a start on another computer or a copy on the same one: its Agent, model, permissions, accounts and limits. */
@@ -61,7 +63,7 @@ async function projectMovedSessionStart(input: Readonly<{
 }
 
 /**
- * Moves an encrypted Session to or from another person's computer. The Session stops once nothing on this device refuses
+ * Moves a Session by recap to or from another person's computer. The Session stops once nothing on this device refuses
  * the start. What a start refused later leaves is a stopped Session whose next message starts it again where it ran before.
  * With `copy` nothing stops: a new Session starts beside this one, where it runs, and goes on from its messages.
  */
@@ -73,7 +75,7 @@ export async function moveSessionByRecap(input: Readonly<{
     requestId: string;
     workspaceAction?: HandoffWorkspaceActionV1;
     settings: Pick<Settings, 'sessionReplayMaxSeedChars'>;
-    isForeignMachine(machineId: string): boolean;
+    readForeignMachineRole(machineId: string): MachineAccessRoleV1 | undefined;
     opened: Readonly<{ session: MovableSession; machineId: string | null }>;
     readSession(): Promise<Readonly<{ session: MovableSession }>>;
     readDataKey(): Promise<Uint8Array | null>;
@@ -90,10 +92,9 @@ export async function moveSessionByRecap(input: Readonly<{
     let { session } = input.opened;
     const sourceMachineId = input.opened.machineId ?? readSessionOwnerMetadataView(session)?.machineId;
     if (!sourceMachineId) return null;
-    // The person's own computer needs no copy this way, unless it is one that runs without their sign-in.
-    const foreignSource = copy !== undefined || input.isForeignMachine(sourceMachineId);
-    const foreignTarget = input.isForeignMachine(targetMachineId);
-    if (!movesSessionByRecap({ session, foreignSource, foreignTarget })) return null;
+    const sourceRole = input.readForeignMachineRole(sourceMachineId);
+    const targetRole = input.readForeignMachineRole(targetMachineId);
+    if (!movesSessionByRecap({ session, sourceRole, targetRole, copy: copy !== undefined })) return null;
     if (!copy && sourceMachineId === targetMachineId) return failure('invalid_parameters', 'The Session already runs on this computer.');
     if (input.workspaceAction && input.workspaceAction.kind !== 'none') {
         return failure('unsupported_action', 'Files are not copied to or from another person\u2019s computer. Choose to move the Session without files.');
@@ -140,16 +141,17 @@ export async function moveSessionByRecap(input: Readonly<{
         return started.sessionId ? { ...done, copySessionId: started.sessionId } : failure('outcome_unknown');
     }
 
-    if (foreignTarget) {
-        const dataKey = await input.readDataKey();
-        if (!dataKey) return failure('content_unavailable');
+    if (targetRole) {
+        const plain = session.encryptionMode === 'plain';
+        const dataKey = plain ? null : await input.readDataKey();
+        if (!plain && !dataKey) return failure('content_unavailable');
         const moved = await projectMovedSessionStart({ session, target: { serverId, machineId: targetMachineId }, directory, requestId });
         let sentSecrets: SessionSentSecretsV1 | undefined;
         const started = await input.startThere(moved, { movesSession: { sessionId: session.id, dataKey, recap, onSecretsSent: secrets => { sentSecrets = secrets; }, leave: async () => {
             const refused = await stop();
             if (refused) return refused;
             // Its own computer still has the Agent's conversation up to here, and goes on from it when the Session comes back.
-            if (!foreignSource) await input.updateMetadata(current => ({ ...current,
+            if (!sourceRole) await input.updateMetadata(current => ({ ...current,
                 moveRecapV1: { v: 1, machineId: sourceMachineId, path: current.path, seenSeq: session.seq } }));
             return null;
         } } });

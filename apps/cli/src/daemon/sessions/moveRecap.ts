@@ -1,4 +1,5 @@
 import { clearSessionStateFieldFromMetadata } from '@happier-dev/agents/session/state/metadataWriters';
+import { readSessionInheritedTranscriptEdge } from '@happier-dev/protocol/sessions/metadata/sessionForkV1';
 import type { RestrictedSessionStartValuesV1 } from '@happier-dev/protocol/sessions/creation/restrictedSessionStartValuesV1';
 import type { SessionOwnerMetadataV1 } from '@happier-dev/protocol/sessions/metadata/sessionMetadataSchemasV1';
 
@@ -33,9 +34,13 @@ export async function buildScopedMoveRecap(input: Readonly<{
 }>): Promise<ReplaySeedV1 | null> {
   const { sessionId, directory, token, headers, session, recap } = input;
   const head = session.rawSession.seq ?? 0;
+  // Plain Session metadata is readable with the same scoped proof as its transcript.
+  const opened = session.crypto.mode === 'plain'
+    ? { ...session, beganAsFork: Boolean(readSessionInheritedTranscriptEdge(session.metadata.forkV1)) }
+    : { ...session, metadata: { ...session.metadata, sessionRollbackRangesV1: recap?.sessionRollbackRangesV1 }, beganAsFork: recap?.beganAsFork === true };
   const brief = await buildBoundedActivationBrief({
     credentials: { token, encryption: null }, sessionId, resolveAuthorizationHeaders: () => headers,
-    opened: { ...session, metadata: { ...session.metadata, sessionRollbackRangesV1: recap?.sessionRollbackRangesV1 }, beganAsFork: recap?.beganAsFork === true },
+    opened,
     accountSettings: { sessionReplayMaxSeedChars: recap?.maxSeedChars },
     transcriptHeadSeqInclusive: recap?.copies ? Math.min(head, recap.copies.upToSeqInclusive) : head, sourceMetadata: { path: directory }, departingAgentCurrentView: null,
   });

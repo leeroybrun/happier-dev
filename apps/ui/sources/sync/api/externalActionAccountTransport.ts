@@ -667,10 +667,10 @@ export function readCurrentOwnActionMachine(account: LazyActionAccountContext, m
 
 type ApprovedAskForForeignMachine = CarriedAskV1['approvedAsk'];
 
-/** An encrypted start that moves this person's own Session to that Machine. It keeps its id and its key. */
+/** A scoped start that moves this person's own Session and keeps its id and, when encrypted, its key. */
 export type MovedSessionStart = Readonly<{
     sessionId: string;
-    dataKey: Uint8Array;
+    dataKey: Uint8Array | null;
     recap: NonNullable<RestrictedSessionStartValuesV1['recap']>;
     /** Stops the Session where it runs now. The Home signs the start against its last message, so this comes just before. */
     leave(): Promise<ActionExecuteFailure | null>;
@@ -983,10 +983,13 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
         || params.managedContinuation !== undefined;
     const foreignGuest = custody !== undefined && custody.custodian.accountId !== account.accountId;
     if (params.executorKeyPin && (!foreignGuest || custody.accountMode !== 'e2ee')) return failure('present_user_required');
-    // Another person's computer holds none of this person's sign-ins, and neither does their own Restricted one.
-    const foreignSessionSpawn = custody?.sessionStart === 'scoped' && binding.actionId === SESSION_SPAWN_NEW_ACTION_ID_V1;
+    // A plain move uses a Session-scoped start on the destination. Home signs its existing Session ID.
+    const plainRecapMove = foreignGuest && custody.accountMode === 'plain' && params.movesSession?.dataKey === null;
+    const foreignSessionSpawn = custody !== undefined && (custody.sessionStart === 'scoped' || plainRecapMove)
+        && binding.actionId === SESSION_SPAWN_NEW_ACTION_ID_V1;
     const encryptedRestrictedSpawn = foreignSessionSpawn && custody.accountMode === 'e2ee';
-    if ((params.movesSession || params.copiesSession) && !encryptedRestrictedSpawn) return failure('target_unavailable');
+    if (params.movesSession && (!foreignSessionSpawn || (params.movesSession.dataKey !== null) !== encryptedRestrictedSpawn)
+        || params.copiesSession && !encryptedRestrictedSpawn) return failure('target_unavailable');
     const encryptedForeignReview = foreignGuest && custody.accountMode === 'e2ee' && binding.actionId === 'review.start';
     const telemetryRead = params.telemetryCollector?.scope;
     const deploymentReadCarrier = params.deploymentReadCarrier?.scope;
@@ -1304,6 +1307,7 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
             ...(params.deploymentReview ? { deploymentReview: params.deploymentReview } : {}),
             ...(encryptedRestrictedSpawn ? { restrictedSpawnBeforeActionSelection: params.restrictedSpawnBeforeActionSelection } : {}),
             ...(params.movesSession ? { movesSessionId: params.movesSession.sessionId } : {}),
+            ...(plainRecapMove ? { startsWithoutSignIn: true as const } : {}),
             ...(params.managedContinuation ? { managedContinuation: params.managedContinuation } : {}) });
         const notLeft = await params.movesSession?.leave();
         if (notLeft) return notLeft;
@@ -1356,6 +1360,7 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
         const { installationRecipient, ...signedAuthorization } = authorization.data;
         if (Boolean(root.restrictedSessionSpawnCodec) !== encryptedRestrictedSpawn
             || root.movesSession?.sessionId !== params.movesSession?.sessionId
+            || plainRecapMove && root.restrictedTarget !== true
             || Boolean(root.restrictedReviewStartCodec) !== encryptedForeignReview
             || (reviewRun !== null || resumeReceipt || foreignGuest && custody.accountMode === 'e2ee' && startsSessionRunOnPersonsAccountV1(binding.actionId, input))
                 && !startsEncryptedForeignRunV1(root)
@@ -1572,7 +1577,8 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                     const sealOwnKey = async (dataKey: Uint8Array) =>
                         sealOwnResourceDataKeyEnvelopeV1({ purpose: 'session', contentRoot, dataKey, randomBytes: getRandomBytes });
                     const moved = params.movesSession;
-                    const key = moved ? { mode: 'e2ee' as const, dataKey: moved.dataKey, dataEncryptionKey: encodeBase64(await sealOwnKey(moved.dataKey)) }
+                    const movedDataKey = moved?.dataKey;
+                    const key = moved ? movedDataKey && { mode: 'e2ee' as const, dataKey: movedDataKey, dataEncryptionKey: encodeBase64(await sealOwnKey(movedDataKey)) }
                         : await createResourceDataKey({ mode: 'e2ee', encryptDataEncryptionKey: sealOwnKey });
                     if (key?.mode !== 'e2ee') return failure('requester_account_material_unavailable');
                     restrictedSessionDataKey = key.dataKey;

@@ -45,6 +45,7 @@ import { accessKeysRoutes } from '../accessKeys/accessKeysRoutes';
 import { registerSessionArchiveRoutes } from '../session/registerSessionArchiveRoutes';
 import { registerSessionCreateOrLoadRoute } from '../session/registerSessionCreateOrLoadRoute';
 import { registerSessionListingRoutes } from '../session/registerSessionListingRoutes';
+import { registerSessionMessageRoutes } from '../session/registerSessionMessageRoutes';
 import { registerSessionSecretGrantRoutes } from '../session/registerSessionSecretGrantRoutes';
 import { registerExternalActionRoutes } from './registerExternalActionRoutes';
 import * as installationStore from '../../../../../../cli/src/daemon/identity/store';
@@ -409,6 +410,64 @@ it.each(['account', 'terminal'] as const)("starts an Agent's Session on a Full c
         const born = await j.bear(signed);
         expect(born.statusCode, born.body).toBe(200);
         expect(await db.session.findUniqueOrThrow({ where: { id: born.json().session.id }, select: { accountId: true } })).toEqual({ accountId: j.guest.id });
+    } finally { await j.app.close(); }
+});
+
+it('moves the guest’s plain Session to a Full computer using its signed placement and no data key', async () => {
+    const j = await createGuestJourney('full');
+    registerSessionMessageRoutes(j.app);
+    try {
+        const bearer = await auth.createToken(j.guest.id, undefined, { kind: 'account', authority: 'present_user', signIn: 'new' });
+        const homeId = await getOrCreateServerIdentityId();
+        const from = { machineId: randomUUID(), installationId: randomUUID() };
+        await db.machine.create({ data: { id: from.machineId, installationId: from.installationId, accountId: j.guest.id,
+            metadata: encodePlainMachineStoredContent({ host: 'own', platform: 'linux', happyCliVersion: 'test',
+                homeDir: '/home/own', happyHomeDir: '/home/own/.happier' }),
+            dataEncryptionKey: decodeBase64(MACHINE_PLAIN_DATA_KEY_MARKER, 'base64') } });
+        const createSession = (accountId: string, currentStorageState?: 'machine_only') => {
+            const id = randomUUID();
+            return db.session.create({ data: { id, accountId, tag: randomUUID(), encryptionMode: 'plain', metadata: '{}', seq: 1,
+                ...(currentStorageState ? { currentStorageState } : {}),
+                runtimeMachineTarget: { homeId, accountId, sessionId: id, ...from } } });
+        };
+        const session = await createSession(j.guest.id);
+        const content = { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'words-before-move' } } };
+        await db.sessionMessage.create({ data: { sessionId: session.id, seq: 1, messageRole: 'user', content } });
+        const other = await createSession(j.owner.id);
+        const direct = await createSession(j.guest.id, 'machine_only');
+        const mint = (id: string) => j.app.inject({ method: 'POST', url: `/v1/actions/${actionId}/execution-authorization`,
+            headers: { authorization: `Bearer ${bearer}` },
+            payload: { v: 1, machineId: j.machineId, startsWithoutSignIn: true, movesSessionId: id,
+                envelope: { v: 1, requestId: randomUUID(), target: { kind: 'machine', machineId: j.machineId }, input: {
+                    directory: { kind: 'path', path: '/workspace' },
+                    agentTarget: { kind: 'agent', identity: { pluginId: 'happier.agent.codex', localId: 'codex' } } } } } });
+        const response = await mint(session.id);
+        expect(response.statusCode, response.body).toBe(200);
+        const signed = ExternalActionExecutionAuthorizationV1Schema.parse(response.json());
+        expect(signed.binding).toMatchObject({ accountEncryptionMode: 'plain', restrictedTarget: true,
+            movesSession: { sessionId: session.id, fromMachineId: from.machineId, fromInstallationId: from.installationId } });
+        expect(matchesInstalledRestrictedSpawnScope(undefined, signed)).toBe(true);
+        expect((await mint(other.id)).json()).toMatchObject({ code: 'target_unavailable' });
+        expect((await mint(direct.id)).json()).toMatchObject({ code: 'target_unavailable' });
+        await publishRestrictedSpawnSessionV1({ authorization: signed, installation: signed.installationRecipient!,
+            sessionId: session.id, dataKey: undefined, selected: [], randomBytes, checkCurrent: () => {},
+            createSessionCipher: () => { throw new Error('A plain Session has no data key'); },
+            request: async (method, path, body, headers) => {
+                const answer = await j.app.inject({ method, url: path, payload: body, headers: { ...headers, authorization: `Bearer ${bearer}` } });
+                return { ok: answer.statusCode < 300, status: answer.statusCode, body: answer.json() };
+            } });
+        expect(await db.accessKey.findFirst({ where: { sessionId: session.id, machineId: j.machineId },
+            select: { machineEnvelope: true } })).toEqual({ machineEnvelope: null });
+        const moved = await db.session.findUniqueOrThrow({ where: { id: session.id } });
+        expect(moved.runtimeMachineTarget).toMatchObject({ machineId: j.machineId, installationId: signed.binding.installationId });
+        const machineBearer = await j.machineBearer();
+        const headers = { ...currentAccountStoredContentCompatibilityHeaders, authorization: `Bearer ${machineBearer}`,
+            ...j.sign(signed, 'GET', bindRestrictedSessionSocketSigningPathV1(session.id)) };
+        const read = (id: string) => j.app.inject({ method: 'GET', url: `/v1/sessions/${id}/messages?scope=main&limit=10`, headers });
+        const transcript = await read(session.id);
+        expect(transcript.statusCode, transcript.body).toBe(200);
+        expect(transcript.json()).toMatchObject({ messages: [{ seq: 1, content }] });
+        expect((await read(direct.id)).statusCode).toBe(403);
     } finally { await j.app.close(); }
 });
 

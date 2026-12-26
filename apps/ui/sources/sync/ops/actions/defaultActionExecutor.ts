@@ -266,7 +266,7 @@ import { DaemonWorkspaceFileReplacePreviewResponseSchema } from '@happier-dev/pr
 import { classifyWorkspaceFileRpcError } from '@/sync/ops/machineWorkspaceFileRpcError';
 import { randomUUID } from '@/platform/randomUUID';
 import { executeCurrentUiContextAction, executeCurrentUiContextContributedAction, listCurrentUiContextContributedActionDefinitions, readCurrentUiContextContributedActionSchemas } from '@/components/appShell/currentUiContext/currentUiContextActionRuntime';
-import { createUiAccountAction, isUiAccountActionForeignMachine, resolveUiAccountActionFallbackMachineId } from './accountActionDeps';
+import { createUiAccountAction, isUiAccountActionForeignMachine, readUiAccountActionForeignMachineRole, resolveUiAccountActionFallbackMachineId } from './accountActionDeps';
 import { executeAdmittedClientActionChildAtMachine, type AdmittedClientActionParent } from './admittedClientActionChild';
 import { isManagedUpdatesParentActionIdV1 } from '@happier-dev/protocol/actions/updatesActionIdsV1';
 import { clientActionUnavailable, buildUiActionDispatchRequestV1, parseClientActionDispatchResult, isWorkflowHostAdmittedChildActionIdV1, isWorkflowObservationSetupChildActionV1, isMountedTeamCredentialUsageChildActionV1, isPinnedCurrentUiContributedChildActionV1 } from '@happier-dev/protocol/actions/clientDispatchV1';
@@ -1832,12 +1832,12 @@ function deferActionPort<T>(create: () => T): () => T {
   }>, context: ActionExecutorContext) => {
     const { sessionId, targetMachineId, signal, opened: { session: openedSession, target: openedTarget } } = input;
     const { serverId, accountLifetime } = account;
-    const isForeignMachine = (machineId: string) => isUiAccountActionForeignMachine(account, machineId);
     const readSession = () => readAccountSessionControlTarget(account, sessionId, signal);
     if (!isSessionAccessOwner(openedSession.access, openedSession.accessLevel)) return null;
     const { moveSessionByRecap } = await import('@/sync/domains/sessionHandoff/moveSessionByRecap');
     const { maxSeedChars, ...move } = input;
-    return await moveSessionByRecap({ ...move, serverId, opened: { session: openedSession, machineId: openedTarget?.machineId ?? null }, readSession, isForeignMachine,
+    return await moveSessionByRecap({ ...move, serverId, opened: { session: openedSession, machineId: openedTarget?.machineId ?? null }, readSession,
+      readForeignMachineRole: machineId => readUiAccountActionForeignMachineRole(account, machineId),
       settings: maxSeedChars === undefined ? readAccountSettingsSnapshot() : { sessionReplayMaxSeedChars: maxSeedChars },
       readDataKey: async () => {
         const { readSessionDataKeyForMove } = await import('@/sync/api/session/sessionDataKeyEnvelopesApi');

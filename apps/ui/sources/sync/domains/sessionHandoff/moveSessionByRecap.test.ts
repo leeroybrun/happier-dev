@@ -29,7 +29,7 @@ function sessionWorld(metadata: Record<string, unknown> = {}, facts: Partial<Ses
     };
     const move = async (targetMachineId: string, overrides: Partial<MoveInput> = {}) => await moveSessionByRecap({
         targetMachineId, serverId: 'home', requestId: 'request-1', settings: { sessionReplayMaxSeedChars: 9000 },
-        isForeignMachine: id => id === BENS,
+        readForeignMachineRole: id => id === BENS ? 'manage' : undefined,
         opened: { session: read(), machineId: stored.machineId ?? null },
         readSession: async () => ({ session: read() }),
         readDataKey: async () => createSessionDataKeyFixture(),
@@ -119,7 +119,7 @@ describe('moveSessionByRecap', () => {
         const refused = { ok: false as const, errorCode: 'cancelled', error: 'cancelled' };
         expect(await world.move(BENS, { startThere: async () => refused })).toEqual(refused);
         for (const target of [BENS, 'machine-other']) {
-            expect(await world.move(target, { isForeignMachine: () => true, checkFolder: async () => refused })).toEqual(refused);
+            expect(await world.move(target, { readForeignMachineRole: () => 'manage', checkFolder: async () => refused })).toEqual(refused);
         }
         expect(world.steps).toEqual([]);
     });
@@ -134,10 +134,36 @@ describe('moveSessionByRecap', () => {
 
     it.each([
         ['between two own computers', 'machine-other', {}, {}],
-        ['that is not encrypted', BENS, {}, { encryptionMode: 'plain' }],
         ['whose messages are only on its computer', BENS, {}, { currentStorageState: 'machine_only' }],
     ] as const)('is not the way for a Session %s', async (_name, target, metadata, facts) => {
         const world = sessionWorld(metadata, facts);
+        expect(await world.move(target)).toBeNull();
+        expect(world.steps).toEqual([]);
+    });
+
+    it('moves a plain Session to a shared Can use computer and back without a data key', async () => {
+        const world = sessionWorld({}, { encryptionMode: 'plain' });
+        const readForeignMachineRole = (id: string) => id === BENS ? 'use' as const : undefined;
+        const readDataKey = async () => { throw new Error('A plain Session has no data key'); };
+        const access = { readForeignMachineRole, readDataKey };
+
+        expect(await world.move(BENS, { ...access, targetPath: '/home/ben/app' })).toMatchObject({ ok: true });
+        expect(world.started[0]?.[1]).toMatchObject({ movesSession: { sessionId: 'session-1', dataKey: null } });
+        expect(world.metadata().machineId).toBe(BENS);
+
+        expect(await world.move(OWN, { ...access, targetPath: '/home/ada/app' })).toMatchObject({ ok: true });
+        expect(world.resumed[0]?.[1]).toEqual({ machineId: OWN, basePath: '/home/ada/app' });
+        expect(world.metadata().machineId).toBe(OWN);
+    });
+
+    it('keeps a plain Direct Session on the native path even with only Can use', async () => {
+        const world = sessionWorld({}, { encryptionMode: 'plain', currentStorageState: 'machine_only' });
+        expect(await world.move(BENS, { readForeignMachineRole: () => 'use' })).toBeNull();
+        expect(world.steps).toEqual([]);
+    });
+
+    it.each([[OWN, BENS], [BENS, OWN]])('keeps the native move for a plain Session with Can manage %s → %s', async (source, target) => {
+        const world = sessionWorld({ machineId: source }, { encryptionMode: 'plain' });
         expect(await world.move(target)).toBeNull();
         expect(world.steps).toEqual([]);
     });

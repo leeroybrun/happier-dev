@@ -769,7 +769,7 @@ async function answerOwnAgents(sealing: Omit<Parameters<typeof sealAcpCatalogCon
 }
 
 describe('captured Account Action response decoding', () => {
-    it('records requester disclosure on the first Full spawn after a Restricted spawn on the same Machine', async () => {
+    it('records requester disclosure on the first Full spawn after scoped plain starts on the same Machine', async () => {
         if (!account) throw new Error('Expected captured Account');
         const machineId = 'machine-1';
         const installationId = 'installation-1';
@@ -795,11 +795,13 @@ describe('captured Account Action response decoding', () => {
             } : null).json(),
         }) });
         homes.answer(serverId, `${actionPath}/execution-authorization`, { select: body => {
-            const { envelope } = ExternalActionExecutionAuthorizationRequestV1Schema.parse(body);
+            const { envelope, movesSessionId, startsWithoutSignIn } = ExternalActionExecutionAuthorizationRequestV1Schema.parse(body);
+            if (movesSessionId) expect(startsWithoutSignIn).toBe(true);
             return { body: { v: 1, token: 'home-spawn-proof', binding: { ...binding, actionId,
                 requestId: envelope.requestId, target: envelope.target, machineId, installationId,
                 custodianAccountId: custodian.accountId, accountEncryptionMode: 'plain', machineRuntimeDemand: 'required',
-                ...(accessClass === 'restricted' ? { restrictedTarget: true } : {}),
+                ...(accessClass === 'restricted' || startsWithoutSignIn ? { restrictedTarget: true } : {}),
+                ...(movesSessionId ? { movesSession: { sessionId: movesSessionId, fromMachineId: 'old', fromInstallationId: 'old-installation', atSeq: 1 } } : {}),
                 requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1(envelope) },
                 installationRecipient: { installationId, installationPublicKey,
                     installationXWingPublicKey: encodeBase64(xWing.publicKey, 'base64url') } } };
@@ -809,16 +811,23 @@ describe('captured Account Action response decoding', () => {
             const opened = openExternalActionRequesterAccountContextV1({ authorization: executionAuthorization,
                 purpose: { kind: 'external_action' }, machineId, installationId, serverIdentityId: binding.serverIdentityId,
                 installationXWing: installationXWingFixture(installation.secretKey) });
-            if (accessClass === 'restricted') expect(opened).toBeNull();
+            const moved = executionAuthorization?.binding.movesSession;
+            if (moved) expect(envelope).not.toHaveProperty('startValues.recap');
+            if (executionAuthorization?.binding.restrictedTarget) expect(opened).toBeNull();
             else expect(opened).toMatchObject({ token: createOtherComputerSignInTokenForTests(account!.accountId, machineId) });
-            return { body: { v: 1, actionId, requestId: envelope.requestId, execution: { ok: true, result: accessClass === 'restricted'
-                ? { type: 'pending', outcome: 'accepted', retryWithSameCreationKey: true, sessionId: 'restricted-session' }
+            return { body: { v: 1, actionId, requestId: envelope.requestId, execution: { ok: true, result: executionAuthorization?.binding.restrictedTarget
+                ? { type: 'pending', outcome: 'accepted', retryWithSameCreationKey: true, sessionId: moved?.sessionId ?? 'restricted-session' }
                 : { type: 'success', sessionId: 'full-session' } } } };
         } });
         homes.answer(serverId, `POST /v1/access-keys/restricted-session/${machineId}`, { body: { success: true } });
         homes.answer(serverId, 'POST /v1/sessions/restricted-session/machine-secret-grants', { body: { ok: true, grants: [] } });
-        const run = (requestId: string) => executeOriginalAccountMachineAction({
+        const recapId = 'moved-session';
+        homes.answer(serverId, `POST /v1/access-keys/${recapId}/${machineId}`, { body: { success: true } });
+        homes.answer(serverId, `POST /v1/sessions/${recapId}/machine-secret-grants`, { body: { ok: true, grants: [] } });
+        const leave = vi.fn(async () => null);
+        const run = (requestId: string, movesSessionId?: string) => executeOriginalAccountMachineAction({
             account: account!, actionId, requestId, authority: 'present_user', machineId,
+            ...(movesSessionId ? { movesSession: { sessionId: movesSessionId, dataKey: null, recap: { maxSeedChars: 9000 }, leave } } : {}),
             input: projectSessionSpawnNewActionInputV2(SessionSpawnNewInputV2Schema.parse({
                 creationKey: requestId, executionTarget: { serverId, machineId },
                 directory: { kind: 'path', path: '/tmp' }, permissionMode: 'default',
@@ -831,6 +840,10 @@ describe('captured Account Action response decoding', () => {
         expect(readPresentationNotice()).toBeNull();
 
         accessClass = 'full';
+        await expect(run('recap-move', recapId)).resolves.toMatchObject({ ok: true, result: { sessionId: recapId } });
+        expect(leave).toHaveBeenCalledOnce();
+        expect(noticeWrites).toEqual([]);
+        expect(readPresentationNotice()).toBeNull();
         const full = await run('full-spawn');
         expect(full, JSON.stringify(full)).toMatchObject({ ok: true, result: { sessionId: 'full-session' } });
         await vi.waitFor(() => expect(readPresentationNotice()?.key)
