@@ -9,6 +9,9 @@ import { act } from 'react-test-renderer';
 import { renderScreen, standardCleanup } from '@/dev/testkit';
 import { getStorage } from '@/sync/domains/state/storageStore';
 import { readMcpOAuthOpenerMessage } from '@/sync/ops/connectedAccounts/mcpOAuthCallback';
+import { publishHomeAdmission } from '@/sync/runtime/connectivity/homeAdmissionReadiness';
+import { SERVER_UNREACHABLE_ERROR_CODE } from '@/sync/runtime/connectivity/transientConnectivityErrors';
+import { getAppliedActiveServerSnapshot } from '@/sync/runtime/orchestration/appliedActiveServerRuntime';
 import { isPublicRouteForUnauthenticated } from '@/auth/routing/authRouting';
 
 (
@@ -291,6 +294,30 @@ describe('/oauth/connected-account/callback', () => {
     await renderScreen(<ConnectedAccountOAuthCallbackRoute />);
     expect(replaced).toEqual(['/oauth/connected-account/callback']);
     expect(boundary.execute).not.toHaveBeenCalled();
+  });
+
+  it('completes the sign-in itself when the signed-in Account arrives after the page', async () => {
+    install();
+    boundary.signedIn = true;
+    boundary.execute.mockResolvedValue({ ok: true, result: {
+      status: 'connected', attemptId: 'attempt-1',
+      account: { service: { pluginId: 'example.accounts', localId: 'api' }, accountId: 'remote' },
+    } });
+    const screen = await renderScreen(<ConnectedAccountOAuthCallbackRoute />);
+    await settle(screen, 'connected-account-oauth-callback:working');
+    await act(async () => { signIn(); });
+    await settle(screen, 'connected-account-oauth-callback:connected');
+  });
+
+  it('offers the code when the signed-in Home does not answer', async () => {
+    install();
+    boundary.signedIn = true;
+    const screen = await renderScreen(<ConnectedAccountOAuthCallbackRoute />);
+    await settle(screen, 'connected-account-oauth-callback:working');
+    await act(async () => {
+      publishHomeAdmission(getAppliedActiveServerSnapshot(), { kind: 'offline', code: SERVER_UNREACHABLE_ERROR_CODE, retryable: true });
+    });
+    await settle(screen, 'connected-account-oauth-callback:paste');
   });
 
   it('shows Railway’s reason and begins a fresh OAuth attempt from Try again', async () => {

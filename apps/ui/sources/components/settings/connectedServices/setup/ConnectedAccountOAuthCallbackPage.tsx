@@ -6,6 +6,7 @@ import type { NavigationProp } from 'expo-router/build/react-navigation/native/i
 
 import { useAuth } from '@/auth/context/AuthContext';
 import { useMountedActionExecution } from '@/components/approvals/useMountedActionExecution';
+import { useActiveHomeUnavailable } from '@/components/navigation/connectionStatus/HomeReachabilityGate';
 import { CodeBlockView } from '@/components/ui/code/blocks/CodeBlockView';
 import { ActivitySpinner } from '@/components/ui/feedback/ActivitySpinner';
 import { SurfaceStateCard, type SurfaceStateAction } from '@/components/ui/surfaces/SurfaceStateCard';
@@ -165,6 +166,7 @@ export function ConnectedAccountOAuthCallbackPage({
   const settingsScope = useAccountSettingsScope();
   const scope = auth.isAuthenticated && settingsScope ? settingsScope : null;
   const execution = useMountedActionExecution(scope);
+  const homeUnavailable = useActiveHomeUnavailable();
   const [view, setView] = React.useState<ConnectedAccountOAuthCallbackView>({ kind: 'working' });
   const writeClipboard = useClipboardWrite(scope, { enabled: view.kind === 'paste' || view.kind === 'unfinished' });
   const [copied, setCopied] = React.useState(false);
@@ -194,8 +196,9 @@ export function ConnectedAccountOAuthCallbackPage({
   React.useEffect(() => {
     const captured = controller.current;
     if (started.current || !captured) return;
-    // Signed in: wait for the Account binding so the completion runs under its custody.
-    if (scope && !execution.ready) return;
+    // Signed in: wait for the Account and its binding, so the completion runs under its custody.
+    // A Home that doesn't answer brings neither, so the person gets the answer to paste.
+    if (auth.isAuthenticated && !execution.ready && !homeUnavailable) return;
     started.current = true;
     const account: ConnectedAccountOAuthCallbackInput['account'] = scope
       ? {
@@ -218,7 +221,7 @@ export function ConnectedAccountOAuthCallbackPage({
       })
       // Anything that stops the completion here leaves the answer with the person, to paste.
       .catch(() => setView({ kind: 'paste', answer: callbackUrl }));
-  }, [callbackUrl, execution, router, scope, protocol]);
+  }, [auth.isAuthenticated, homeUnavailable, callbackUrl, execution, router, scope, protocol]);
 
   const openConnections = React.useCallback(
     () => router.replace(openConnectionsPath as never),
