@@ -130,8 +130,12 @@ it('takes a cold SQL/HTTP proposal through the real codec and repository into Ne
             expect.objectContaining({ type: 'mention', view: 'mentions', read: false })]));
         expect(paths).toEqual(['/v1/discussions/attention']);
         expect(repository.getSnapshot().threads).toEqual({});
-        const expectedItems = items().map(({ key, producer, type, view, title, context, createdAt, read, focus, pageRoute, source, discussion }) =>
-            ({ key, producer, type, view, title, context, createdAt, read, focus, pageRoute, source, discussion }));
+        const expectedItems = items().map(({ key, producer, type, view, title, context, createdAt, read, focus, pageRoute, source, discussion }) => {
+            if (!discussion) throw new Error('Expected only Discussion rows');
+            const { newMessageCount, ...readDiscussion } = discussion;
+            expect(newMessageCount).toBeGreaterThan(0);
+            return { key, producer, type, view, title, context, createdAt, read, focus, pageRoute, source, discussion: readDiscussion };
+        });
         for (const surface of ['ui', 'voice', 'cli'] as const) {
             expect(await readAction(surface)).toMatchObject({ status: 'ready', groups: [], items: expectedItems,
                 coverage: { discussions: 'complete' } });

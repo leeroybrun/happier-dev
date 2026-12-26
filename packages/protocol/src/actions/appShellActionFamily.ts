@@ -137,7 +137,13 @@ export function projectInboxReadItemV1(item: z.infer<typeof InboxCanonicalItemSc
     ...(item.expectedDuring ? { expectedDuring: item.expectedDuring } : {}),
     source: { kind: item.source.kind, id: item.source.id, serverId: item.source.serverId,
       ...(item.source.displayName === undefined ? {} : { displayName: item.source.displayName }) },
-    ...(item.question ? { question: item.question } : {}), ...(item.discussion ? { discussion: item.discussion } : {}),
+    ...(item.question ? { question: item.question } : {}),
+    ...(item.discussion ? { discussion: {
+      accountId: item.discussion.accountId, messageRef: item.discussion.messageRef,
+      seq: item.discussion.seq, anchor: item.discussion.anchor,
+      ...(item.discussion.replyTarget === undefined ? {} : { replyTarget: item.discussion.replyTarget }),
+      ...(item.discussion.proposalDisposition === undefined ? {} : { proposalDisposition: item.discussion.proposalDisposition }),
+    } } : {}),
   });
 }
 export const NewSessionDraftModelIntentSchema = lazyZodSchema(() => z.discriminatedUnion('kind', [
