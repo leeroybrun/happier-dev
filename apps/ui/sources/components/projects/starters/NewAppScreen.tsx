@@ -917,7 +917,9 @@ export const NewAppScreen = React.memo(function NewAppScreen(
               },
               testID: 'newApp.startBuilding',
             }
-        : create?.kind === 'failed' || (create?.kind === 'outcomeUnknown' && create.resume)
+        : create?.kind === 'failed' || (create?.kind === 'outcomeUnknown' && create.resume
+          // Reopened from Activity it has nothing to send again; the repository link is the way on.
+          && (submittedInput.current || input))
           ? {
               title: t('newApp.retry'),
               disabled: !submittedInput.current && !input,
