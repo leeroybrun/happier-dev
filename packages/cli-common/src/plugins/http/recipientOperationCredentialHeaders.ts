@@ -1,4 +1,4 @@
-import type { ConnectedAccountMaterialization } from '@happier-dev/plugin-sdk/connected-accounts';
+import type { ConnectedAccountMaterialization } from '../../connectedAccounts/establishedRuntimeTypes.js';
 
 /** Validate provider-produced headers before admitting them to the recipient request. */
 export function projectRecipientOperationCredentialHeaders(
