@@ -60,8 +60,9 @@ export class DaemonSessionReadinessError extends Error {
             phase: 'client_start',
             failureReason: refused ? 'permission_denied' : 'unknown',
             ...(diagnostic.httpStatus !== undefined ? { httpStatus: diagnostic.httpStatus } : {}),
-            code: this.code,
-            ...(code && code !== this.code ? { providerErrorCode: code } : {}),
+            // The daemon's own answer that this report came too late stays what it is.
+            ...(diagnostic.errorCode === SPAWN_SESSION_ERROR_CODES.SESSION_WEBHOOK_TIMEOUT ? { code: diagnostic.errorCode }
+                : { code: this.code, ...(code && code !== this.code ? { providerErrorCode: code } : {}) }),
         } };
     }
 }
