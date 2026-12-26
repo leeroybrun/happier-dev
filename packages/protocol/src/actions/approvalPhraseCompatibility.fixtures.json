@@ -7,6 +7,7 @@
   {"actionId": "scm.branch.merge", "input": {"sourceRef": "feature/{source}"}, "expected": "Merge feature/{source} into your current branch."},
   {"actionId": "scm.branch.rebase", "input": {"sourceRef": "origin/main"}, "expected": "Rebase your current branch onto origin/main.\nThis rewrites the commits on this branch."},
   {"actionId": "scm.worktree.remove", "input": {"worktreePath": "/work/topic"}, "expected": "Remove the worktree at /work/topic.\nIts folder is deleted and this can’t be undone."},
+  {"actionId": "scm.worktree.remove", "input": {"worktreePath": "/work/topic", "discardUncommittedChanges": 2}, "expected": "Remove the worktree at /work/topic.\nUncommitted changes that are lost: 2.\nIts folder is deleted and this can’t be undone."},
   {"actionId": "scm.remote.pull", "input": {"remote": "origin", "branch": "main"}, "expected": "Pull origin/main into your current branch."},
   {"actionId": "scm.remote.push", "input": {"remote": "origin", "branch": "main"}, "context": {"scmRepository": {"name": "repo", "branch": "main"}}, "expected": "Push your commits in repo to origin/main."},
   {"actionId": "scm.remote.push", "input": {"remote": "origin", "branch": "main", "pushMode": "force_with_lease", "expectedRemoteOid": "0123456789abcdef"}, "expected": "Replace origin/main with your local history only if it still points to 0123456.\nOther people’s commits may be removed from that branch. If it has changed, Git refuses the push."},

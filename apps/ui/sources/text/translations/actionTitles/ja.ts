@@ -2119,6 +2119,8 @@ export const jaApprovalSummaries = {
     "This rewrites the commits on this branch.": "このブランチのコミットが書き換えられます。",
     "Remove the worktree at {path}.": "{path} の作業ツリーを削除します。",
     "Its folder is deleted and this can’t be undone.": "フォルダーが削除され、この操作は元に戻せません。",
+    "All its uncommitted changes are lost.": "コミットされていない変更はすべて失われます。",
+    "Uncommitted changes that are lost: {count}.": "失われる未コミットの変更: {count} 件。",
     "Delete {ref}.": "{ref} を削除します。",
     "The changes saved in it are lost and this can’t be undone.": "保存されていた変更は失われ、この操作は元に戻せません。",
     "Pull {target} into your current branch.": "{target} の変更を現在のブランチに取り込みます。",

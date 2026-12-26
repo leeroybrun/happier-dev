@@ -82,10 +82,14 @@ export const ScmWorktreeRemoveRequestSchema = lazyZodSchema(() => z.extend(ScmRe
   authorizationToken: z.literal(SCM_WORKTREE_REMOVE_AUTHORIZATION_TOKEN),
   /** Explicit consequential removal choice; never inferred from failed cleanup. */
   skipCleanup: z.optional(z.boolean()),
+  /** How many uncommitted changes may be lost with the folder. A refusal's `uncommittedChangeCount` names the present number. */
+  discardUncommittedChanges: z.optional(z.union([z.literal('all'), z.number().check(z.int(), z.positive())])),
 }));
 export type ScmWorktreeRemoveRequest = z.infer<typeof ScmWorktreeRemoveRequestSchema>;
 
-export const ScmWorktreeRemoveResponseSchema: typeof ScmWorktreeCommandResponseSchema = ScmWorktreeCommandResponseSchema;
+export const ScmWorktreeRemoveResponseSchema = lazyZodSchema(() => z.extend(ScmWorktreeCommandResponseSchema, {
+  uncommittedChangeCount: z.optional(z.number().check(z.int(), z.positive())),
+}));
 export type ScmWorktreeRemoveResponse = z.infer<typeof ScmWorktreeRemoveResponseSchema>;
 
 /** Separate advertised operations: an older backend must never ignore a retention request. */

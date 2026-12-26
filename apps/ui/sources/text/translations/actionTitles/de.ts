@@ -2119,6 +2119,8 @@ export const deApprovalSummaries = {
     "This rewrites the commits on this branch.": "Dabei werden die Commits dieses Branches neu geschrieben.",
     "Remove the worktree at {path}.": "Den Worktree unter {path} entfernen.",
     "Its folder is deleted and this can’t be undone.": "Der Ordner wird endgültig gelöscht.",
+    "All its uncommitted changes are lost.": "Alle nicht committeten Änderungen gehen verloren.",
+    "Uncommitted changes that are lost: {count}.": "Nicht committete Änderungen, die verloren gehen: {count}.",
     "Delete {ref}.": "{ref} löschen.",
     "The changes saved in it are lost and this can’t be undone.": "Die darin gespeicherten Änderungen gehen unwiderruflich verloren.",
     "Pull {target} into your current branch.": "Änderungen von {target} in deinen aktuellen Branch holen.",

@@ -525,6 +525,12 @@ Workbench cleanup can show **Merged (squash/rebase match)** when Git detects
 equivalent patches on the target branch. Local changes still prevent ordinary
 worktree removal.
 
+When you remove a worktree from the branch menu and it has uncommitted changes,
+nothing is deleted at first. Happier asks again and says how many changes would
+be lost with the folder. Files that Git ignores aren't counted. Agents and the
+command line get the same refusal with that number, and must accept it in
+`discardUncommittedChanges` to go on. The branch and its commits stay.
+
 ## Worktree service ports (0.3 development)
 
 Worktree port allocation is opt-in in the Project definition. This development

@@ -2119,6 +2119,8 @@ export const ruApprovalSummaries = {
     "This rewrites the commits on this branch.": "Коммиты этой ветки будут переписаны.",
     "Remove the worktree at {path}.": "Удалить рабочее дерево по пути {path}.",
     "Its folder is deleted and this can’t be undone.": "Его папка будет удалена без возможности восстановления.",
+    "All its uncommitted changes are lost.": "Все незакоммиченные изменения будут потеряны.",
+    "Uncommitted changes that are lost: {count}.": "Незакоммиченные изменения, которые будут потеряны: {count}.",
     "Delete {ref}.": "Удалить {ref}.",
     "The changes saved in it are lost and this can’t be undone.": "Сохранённые в нём изменения будут потеряны без возможности восстановления.",
     "Pull {target} into your current branch.": "Получить изменения из {target} в текущую ветку.",

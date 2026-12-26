@@ -95,7 +95,7 @@ it('removes worktrees from the App for the custodian and an encrypted Full guest
                             const project = OpenProjectResultV1Schema.parse(result.result);
                             if (project.kind !== 'opened') throw new Error(`${label} Project: ${project.kind}`);
                         };
-                        const pressRemove = async (path: string, branch: string, expectReview: boolean) => {
+                        const pressRemove = async (path: string, branch: string, expectReview: boolean, uncommitted?: string) => {
                             const snapshot: ScmWorkingSnapshot = {
                                 repo: { isRepo: true, rootPath: repository, backendId: 'git', mode: '.git', remotes: [],
                                     worktrees: [{ path: repository, branch: 'main', isCurrent: true, isMain: true }, { path, branch, isCurrent: false }] },
@@ -125,6 +125,15 @@ it('removes worktrees from the App for the custodian and an encrypted Full guest
                                 }, { timeoutMs: 30_000, failFast: true, context: `${label} ${branch} removal confirmation` });
                                 expect(show).toHaveBeenCalledTimes(1);
                                 await screen.pressByTestIdAsync(approveRemoval);
+                                if (uncommitted) {
+                                    await waitFor(() => {
+                                        checkFailure();
+                                        return show.mock.calls.length === 2 && Boolean(screen.findHostByTestId(approveRemoval));
+                                    }, { timeoutMs: 30_000, failFast: true, context: `${label} ${branch} question about uncommitted changes` });
+                                    expect(JSON.stringify(screen.tree.toJSON())).toContain('Uncommitted changes that are lost: 1.');
+                                    expect(await readFile(uncommitted, 'utf8')).toBe('not committed');
+                                    await screen.pressByTestIdAsync(approveRemoval);
+                                }
                                 if (expectReview) {
                                     let reviewTestId: string | undefined;
                                     await waitFor(async () => {
@@ -146,7 +155,7 @@ it('removes worktrees from the App for the custodian and an encrypted Full guest
                                     checkFailure();
                                     return await access(path).then(() => false, () => true);
                                 }, { timeoutMs: 30_000, failFast: true, context: `${label} ${branch} worktree removed` });
-                                expect(show).toHaveBeenCalledTimes(expectReview ? 2 : 1);
+                                expect(show).toHaveBeenCalledTimes(expectReview || uncommitted ? 2 : 1);
                             } finally {
                                 await act(async () => { screen.tree.unmount(); });
                             }
@@ -158,7 +167,9 @@ it('removes worktrees from the App for the custodian and an encrypted Full guest
                             actionId: 'projects.prepare', audience: 'ui', mode: 'ask_first',
                         })).toMatchObject({ ok: true, result: { mode: 'ask_first' } });
                         await open(noCommand);
-                        await pressRemove(noCommand, 'without-command', false);
+                        const uncommitted = join(noCommand, 'draft.txt');
+                        await writeFile(uncommitted, 'not committed');
+                        await pressRemove(noCommand, 'without-command', false, uncommitted);
                         await expect(access(marker)).rejects.toMatchObject({ code: 'ENOENT' });
                         await pressRemove(checkout, 'tracked', true);
                         expect(await readFile(marker, 'utf8')).toBe('done');

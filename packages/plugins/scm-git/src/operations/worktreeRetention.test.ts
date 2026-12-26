@@ -264,6 +264,28 @@ describe('worktree retention through the Git backend', () => {
             expect(git(f.targetPath, 'branch', '--show-current')).toBe('feature');
         });
     });
+    it('keeps a worktree with uncommitted files until their loss is accepted, also when more appear meanwhile', async () => {
+        const f = await fixture();
+        await writeFile(join(f.path, 'file'), 'changed'); await writeFile(join(f.path, 'new file'), 'untracked');
+        let prepared = 0;
+        const remove = (accepted?: number | 'all', beforeFilesystemMutation = async () => { prepared += 1; }) => f.backend.worktreeRemove({
+            context: { ...f.context, beforeFilesystemMutation }, request: { worktreePath: f.path, confirmed: true,
+                authorizationToken: 'remove-worktree', ...(accepted ? { discardUncommittedChanges: accepted } : {}) } });
+        await runWithRealGitScmRuntime(async () => {
+            for (const accepted of [undefined, 1]) {
+                expect(await remove(accepted)).toMatchObject({ success: false, errorCode: 'CONFLICTING_WORKTREE', uncommittedChangeCount: 2 });
+            }
+            expect(prepared).toBe(0);
+            expect(await remove(2, async () => { await writeFile(join(f.path, 'late'), 'saved during cleanup'); }))
+                .toMatchObject({ success: false, errorCode: 'CONFLICTING_WORKTREE', uncommittedChangeCount: 3 });
+            expect(await readFile(join(f.path, 'file'), 'utf8')).toBe('changed');
+            expect(await readFile(join(f.path, 'new file'), 'utf8')).toBe('untracked');
+            expect(await readFile(join(f.path, 'late'), 'utf8')).toBe('saved during cleanup');
+            expect(await remove(3)).toMatchObject({ success: true });
+            await expect(lstat(f.path)).rejects.toMatchObject({ code: 'ENOENT' });
+            expect(git(f.root, 'show-ref', '--verify', 'refs/heads/feature')).toContain('refs/heads/feature');
+        });
+    });
     it('removes an empty locked worktree registration and preserves the branch', async () => {
         const f = await fixture();
         git(f.path, 'rm', '.gitignore', 'file'); git(f.path, 'commit', '-m', 'empty');
@@ -280,6 +302,7 @@ describe('worktree retention through the Git backend', () => {
         const f = await fixture();
         git(f.path, 'update-index', '--add', '--cacheinfo', `160000,${git(f.root, 'rev-parse', 'HEAD')},submodule`);
         git(f.path, 'commit', '-m', 'submodule');
+        await mkdir(join(f.path, 'submodule')); // Git's own checkout leaves this folder for a submodule it hasn't fetched.
         await runWithRealGitScmRuntime(async () => {
             expect(await f.backend.worktreeRetire?.({ context: f.context, request: { worktreePath: f.path, targetPath: f.targetPath, entryId: 'entry' } }))
                 .toMatchObject({ success: false, errorCode: 'FEATURE_UNSUPPORTED' });

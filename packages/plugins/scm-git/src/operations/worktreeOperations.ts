@@ -232,7 +232,27 @@ export async function gitWorktreeRemove(input: {
             } catch { /* Ordinary worktrees are unlocked. */ }
         }
 
+        // Git only checks this without --force, which clean worktrees with submodules or a lock need.
+        const accepted = input.request.discardUncommittedChanges;
+        const checksChanges = identity !== null && retainedEntry === null && accepted !== 'all';
+        const refuseUnacceptedChanges = async (): Promise<ScmWorktreeRemoveResponse | null> => {
+            if (!checksChanges) return null;
+            const status = await runScmCommand({ bin: 'git', cwd: path, env: buildScmNonInteractiveEnv(),
+                args: ['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=normal', '--ignore-submodules=none'] });
+            if (!status.success) return { success: false, stderr: status.stderr, errorCode: mapGitErrorCode(status.stderr),
+                error: status.stderr || 'Failed to read the uncommitted changes of the worktree' };
+            const uncommittedChangeCount = status.stdout.split('\0').length - 1;
+            if (uncommittedChangeCount <= (accepted ?? 0)) return null;
+            return { success: false, errorCode: SCM_OPERATION_ERROR_CODES.CONFLICTING_WORKTREE, uncommittedChangeCount,
+                error: `Nothing was removed: uncommitted changes in this worktree: ${uncommittedChangeCount}. Commit or move them, or accept their loss with discardUncommittedChanges.` };
+        };
+        const refused = await refuseUnacceptedChanges();
+        if (refused) return refused;
+
         await input.context.beforeFilesystemMutation?.(missingWorktree);
+        // Project cleanup can wait for a person, and work can go on meanwhile.
+        const refusedAfterCleanup = await refuseUnacceptedChanges();
+        if (refusedAfterCleanup) return refusedAfterCleanup;
         const result = await runScmCommand({
             bin: 'git',
             cwd: input.context.cwd,

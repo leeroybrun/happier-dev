@@ -2119,6 +2119,8 @@ export const caApprovalSummaries = {
     "This rewrites the commits on this branch.": "Es reescriuran els commits d’aquesta branca.",
     "Remove the worktree at {path}.": "Elimina l’arbre de treball a {path}.",
     "Its folder is deleted and this can’t be undone.": "La carpeta se suprimirà definitivament.",
+    "All its uncommitted changes are lost.": "Es perdran tots els canvis sense confirmar.",
+    "Uncommitted changes that are lost: {count}.": "Canvis sense confirmar que es perdran: {count}.",
     "Delete {ref}.": "Suprimeix {ref}.",
     "The changes saved in it are lost and this can’t be undone.": "Els canvis que hi ha desats es perdran definitivament.",
     "Pull {target} into your current branch.": "Incorpora els canvis de {target} a la branca actual.",

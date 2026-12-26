@@ -164,7 +164,12 @@ export function describeScmWorktreePruneApprovalSummary(): string {
 /** "Remove the worktree at <folder>." then, on its own line, that its folder is deleted for good. */
 export function describeScmWorktreeRemoveApprovalSummary(input: unknown, context?: ApprovalPresentationContext): string | null {
   const path = readNonEmptyString(input, 'worktreePath');
-  return path ? `${phrase(context, 'Remove the worktree at {path}.', { path })}\n${phrase(context, 'Its folder is deleted and this can’t be undone.')}` : null;
+  if (!path) return null;
+  const accepted = input && typeof input === 'object' && 'discardUncommittedChanges' in input ? input.discardUncommittedChanges : undefined;
+  const loss = accepted === 'all' ? phrase(context, 'All its uncommitted changes are lost.')
+    : typeof accepted === 'number' ? phrase(context, 'Uncommitted changes that are lost: {count}.', { count: String(accepted) }) : null;
+  return [phrase(context, 'Remove the worktree at {path}.', { path }), ...(loss ? [loss] : []),
+    phrase(context, 'Its folder is deleted and this can’t be undone.')].join('\n');
 }
 
 /** "Abort the merge in progress." then, on its own line, that the resolution so far is thrown away. */

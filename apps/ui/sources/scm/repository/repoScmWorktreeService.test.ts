@@ -266,6 +266,18 @@ describe('repoScmWorktreeService', () => {
         );
     });
 
+    it('asks again with the number of uncommitted changes before removing them', async () => {
+        machineScmWorktreeRemoveMock
+            .mockResolvedValueOnce({ success: false, errorCode: 'CONFLICTING_WORKTREE', uncommittedChangeCount: 2 })
+            .mockResolvedValueOnce({ success: false, errorCode: 'CONFLICTING_WORKTREE', uncommittedChangeCount: 3 })
+            .mockResolvedValueOnce({ success: true });
+        const { repoScmWorktreeService } = await import('./repoScmWorktreeService');
+        const result = await repoScmWorktreeService.removeWorktreeForMachinePath({
+            machineId: 'machine-1', path: '/repo', worktreePath: '/repo/.worktrees/feature-auth' });
+        expect(machineScmWorktreeRemoveMock.mock.calls.map(([, request]) => request.discardUncommittedChanges)).toEqual([undefined, 2, 3]);
+        expect(result.success).toBe(true);
+    });
+
     it('removes and prunes worktrees through canonical machine SCM requests', async () => {
         machineScmWorktreeRemoveMock.mockResolvedValue({ success: true, stdout: '', stderr: '' });
         machineScmWorktreePruneMock.mockResolvedValue({ success: true, stdout: '', stderr: '' });

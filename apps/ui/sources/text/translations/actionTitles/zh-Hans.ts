@@ -2119,6 +2119,8 @@ export const zhHansApprovalSummaries = {
     "This rewrites the commits on this branch.": "这会重写此分支上的提交。",
     "Remove the worktree at {path}.": "移除位于 {path} 的工作树。",
     "Its folder is deleted and this can’t be undone.": "其文件夹将被永久删除。",
+    "All its uncommitted changes are lost.": "其所有未提交的更改都将丢失。",
+    "Uncommitted changes that are lost: {count}.": "将丢失的未提交更改：{count}。",
     "Delete {ref}.": "删除 {ref}。",
     "The changes saved in it are lost and this can’t be undone.": "其中保存的更改将永久丢失。",
     "Pull {target} into your current branch.": "将 {target} 的更改拉取到当前分支。",

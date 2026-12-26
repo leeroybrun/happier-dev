@@ -2119,6 +2119,8 @@ export const ptApprovalSummaries = {
     "This rewrites the commits on this branch.": "Os commits deste ramo serão reescritos.",
     "Remove the worktree at {path}.": "Remover a árvore de trabalho em {path}.",
     "Its folder is deleted and this can’t be undone.": "A pasta será eliminada permanentemente.",
+    "All its uncommitted changes are lost.": "Todas as alterações não submetidas serão perdidas.",
+    "Uncommitted changes that are lost: {count}.": "Alterações não submetidas que serão perdidas: {count}.",
     "Delete {ref}.": "Eliminar {ref}.",
     "The changes saved in it are lost and this can’t be undone.": "As alterações aí guardadas serão perdidas de forma permanente.",
     "Pull {target} into your current branch.": "Trazer as alterações de {target} para o teu ramo atual.",

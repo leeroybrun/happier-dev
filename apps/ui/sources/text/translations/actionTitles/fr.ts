@@ -2119,6 +2119,8 @@ export const frApprovalSummaries = {
     "This rewrites the commits on this branch.": "Les commits de cette branche seront réécrits.",
     "Remove the worktree at {path}.": "Supprimer l’arbre de travail à l’emplacement {path}.",
     "Its folder is deleted and this can’t be undone.": "Son dossier sera supprimé définitivement.",
+    "All its uncommitted changes are lost.": "Toutes ses modifications non validées seront perdues.",
+    "Uncommitted changes that are lost: {count}.": "Modifications non validées qui seront perdues : {count}.",
     "Delete {ref}.": "Supprimer {ref}.",
     "The changes saved in it are lost and this can’t be undone.": "Les modifications qui y sont enregistrées seront définitivement perdues.",
     "Pull {target} into your current branch.": "Intégrer les modifications de {target} à ta branche actuelle.",

@@ -2119,6 +2119,8 @@ export const esApprovalSummaries = {
     "This rewrites the commits on this branch.": "Los commits de esta rama se reescribirán.",
     "Remove the worktree at {path}.": "Eliminar el árbol de trabajo en {path}.",
     "Its folder is deleted and this can’t be undone.": "Su carpeta se eliminará de forma permanente.",
+    "All its uncommitted changes are lost.": "Se perderán todos sus cambios sin confirmar.",
+    "Uncommitted changes that are lost: {count}.": "Cambios sin confirmar que se perderán: {count}.",
     "Delete {ref}.": "Eliminar {ref}.",
     "The changes saved in it are lost and this can’t be undone.": "Los cambios guardados ahí se perderán de forma permanente.",
     "Pull {target} into your current branch.": "Traer los cambios de {target} a tu rama actual.",

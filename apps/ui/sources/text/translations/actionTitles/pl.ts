@@ -2119,6 +2119,8 @@ export const plApprovalSummaries = {
     "This rewrites the commits on this branch.": "Commity na tej gałęzi zostaną przepisane.",
     "Remove the worktree at {path}.": "Usuń drzewo robocze w {path}.",
     "Its folder is deleted and this can’t be undone.": "Jego folder zostanie trwale usunięty.",
+    "All its uncommitted changes are lost.": "Wszystkie niezatwierdzone zmiany zostaną utracone.",
+    "Uncommitted changes that are lost: {count}.": "Niezatwierdzone zmiany, które zostaną utracone: {count}.",
     "Delete {ref}.": "Usuń {ref}.",
     "The changes saved in it are lost and this can’t be undone.": "Zapisane w nim zmiany zostaną bezpowrotnie utracone.",
     "Pull {target} into your current branch.": "Pobierz zmiany z {target} do bieżącej gałęzi.",

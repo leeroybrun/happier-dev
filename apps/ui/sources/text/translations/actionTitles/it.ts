@@ -2119,6 +2119,8 @@ export const itApprovalSummaries = {
     "This rewrites the commits on this branch.": "I commit di questo branch verranno riscritti.",
     "Remove the worktree at {path}.": "Rimuovi l’albero di lavoro in {path}.",
     "Its folder is deleted and this can’t be undone.": "La sua cartella verrà eliminata definitivamente.",
+    "All its uncommitted changes are lost.": "Tutte le modifiche non confermate andranno perse.",
+    "Uncommitted changes that are lost: {count}.": "Modifiche non confermate che andranno perse: {count}.",
     "Delete {ref}.": "Elimina {ref}.",
     "The changes saved in it are lost and this can’t be undone.": "Le modifiche salvate al suo interno andranno perse definitivamente.",
     "Pull {target} into your current branch.": "Integra le modifiche da {target} nel ramo attuale.",

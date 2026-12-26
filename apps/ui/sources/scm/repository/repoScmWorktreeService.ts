@@ -161,9 +161,18 @@ export class RepoScmWorktreeService {
             confirmed: true as const,
             authorizationToken: SCM_WORKTREE_REMOVE_AUTHORIZATION_TOKEN,
         };
-        return input.serverId
-            ? await machineScmWorktreeRemove(request.machineId, worktreeRemoveRequest, { serverId: input.serverId })
-            : await machineScmWorktreeRemove(request.machineId, worktreeRemoveRequest);
+        const remove = (discardUncommittedChanges?: number) => {
+            const removal = discardUncommittedChanges ? { ...worktreeRemoveRequest, discardUncommittedChanges } : worktreeRemoveRequest;
+            return input.serverId
+                ? machineScmWorktreeRemove(request.machineId, removal, { serverId: input.serverId })
+                : machineScmWorktreeRemove(request.machineId, removal);
+        };
+        // Each request asks the person first, so a refusal for uncommitted changes asks again with their number.
+        let response = await remove();
+        while (!response.success && 'uncommittedChangeCount' in response && response.uncommittedChangeCount) {
+            response = await remove(response.uncommittedChangeCount);
+        }
+        return response;
     }
 
     async pruneWorktreesForMachinePath(input: Readonly<{

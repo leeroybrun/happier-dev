@@ -898,6 +898,8 @@ export type ScmWorktreeRemoveRequest = Pick<ScmStatusSnapshotRequest, 'cwd' | 'b
     worktreePath: string;
     confirmed: true;
     authorizationToken: 'remove-worktree';
+    /** How many uncommitted changes may be lost with the folder; without it a changed worktree is kept. */
+    discardUncommittedChanges?: 'all' | number;
 };
 /** Host-only archive effect; the backend must prove a clean exact linked checkout before removal. */
 export type ScmArchivedCleanWorktreeRequest = Readonly<{
@@ -917,6 +919,7 @@ export type ScmWorktreeReinstateRequest = ScmWorktreeRetireRequest;
 
 export type ScmWorktreeRemoveResponse = {
     success: boolean;
+    uncommittedChangeCount?: number;
     outcome?: ScmOperationOutcome;
     stdout?: string;
     stderr?: string;

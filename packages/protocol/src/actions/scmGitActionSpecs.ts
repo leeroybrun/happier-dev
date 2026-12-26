@@ -910,7 +910,7 @@ const SCM_GIT_ACTION_SPECS_PREFIX: readonly [
     inputSchema: worktrees.ScmWorktreeRemoveRequestSchema,
     outputSchema: worktrees.ScmWorktreeRemoveResponseSchema,
     inputHints: {
-      description: 'Remove the selected linked worktree after reviewing its local changes.',
+      description: 'Remove the selected linked worktree. One with uncommitted changes is kept unless discardUncommittedChanges accepts their number.',
       title: 'Remove worktree',
       fields: [
         { path: 'cwd', title: 'cwd', widget: 'text' },
@@ -918,6 +918,7 @@ const SCM_GIT_ACTION_SPECS_PREFIX: readonly [
         { path: 'confirmed', title: 'confirmed', widget: 'boolean' },
         { path: 'authorizationToken', title: 'authorization Token', widget: 'text' },
         { path: 'skipCleanup', title: 'Remove without cleanup', widget: 'boolean' },
+        { path: 'discardUncommittedChanges', title: 'Uncommitted changes that may be lost', widget: 'text' },
       ],
     },
   }),

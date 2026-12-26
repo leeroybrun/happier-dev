@@ -2119,6 +2119,8 @@ export const zhHantApprovalSummaries = {
     "This rewrites the commits on this branch.": "這會重寫此分支上的提交。",
     "Remove the worktree at {path}.": "移除位於 {path} 的工作樹。",
     "Its folder is deleted and this can’t be undone.": "其資料夾將遭永久刪除。",
+    "All its uncommitted changes are lost.": "其所有未提交的變更都將遺失。",
+    "Uncommitted changes that are lost: {count}.": "將遺失的未提交變更：{count}。",
     "Delete {ref}.": "刪除 {ref}。",
     "The changes saved in it are lost and this can’t be undone.": "其中儲存的變更將永久遺失。",
     "Pull {target} into your current branch.": "將 {target} 的變更拉取到目前的分支。",

@@ -76,7 +76,9 @@ export function createStorageWorktreeOperations(deps: Readonly<{ happyHomeDir: s
                     if (!selection.backend.worktreeRemove) return { success: false, errorCode: 'FEATURE_UNSUPPORTED' };
                     return selection.backend.worktreeRemove({ context: { ...context, beforeFilesystemMutation,
                         ...(target.retainedSourcePath ? { retainedSourcePath: target.retainedSourcePath } : {}) }, request: { cwd: target.repositoryRoot,
-                        worktreePath: target.worktreePath, confirmed: true, authorizationToken: SCM_WORKTREE_REMOVE_AUTHORIZATION_TOKEN } });
+                        worktreePath: target.worktreePath, confirmed: true, authorizationToken: SCM_WORKTREE_REMOVE_AUTHORIZATION_TOKEN,
+                        // Storage has already shown its own list of what is lost.
+                        discardUncommittedChanges: 'all' } });
                 }
                 const handler = operation === 'retire' ? selection.backend.worktreeRetire : selection.backend.worktreeReinstate;
                 if (!handler || !move) return { success: false, errorCode: 'FEATURE_UNSUPPORTED' };
