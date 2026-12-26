@@ -1287,7 +1287,7 @@ export function createNativeAgentExecutionRunHostRuntime(params: Readonly<{
     let admittedInputMeta: (NonNullable<Parameters<AgentExecutionRunRuntime['send']>[1]> & Readonly<{
         effectiveCallerPermissionMode?: string;
         actionRequestAttributionV1?: ActionRequestAttributionV1;
-        turnId?: string;
+        turnId?: string | null;
     }>) | undefined;
     const turnInteraction = createNativeAgentTurnInteraction(runId);
     let autonomousTurnId: string | undefined;

@@ -2075,7 +2075,7 @@ export async function sendSessionMessage(
       && params.incomingResumeOptions?.permissionMode !== undefined
       ? resolveSessionRuntimePermission({ persistedMetadata: decryptedMetadata, incomingOptions: params.incomingResumeOptions })
       : null;
-    const permissionCeiling = launchPermission?.value ?? resolvePermissionIntent({ decryptedMetadata });
+    const permissionCeiling = resolvePermissionIntent({ permissionModeOverride: launchPermission?.value, decryptedMetadata });
     if (readWorkflowSessionInputPermissionRefusalV2(protectedAdmission.request, permissionCeiling)) {
       return { ok: false, code: 'admission_rejected',
         admissionResult: { status: 'rejected', code: SESSION_INPUT_PERMISSION_CEILING_REJECTED_CODE } };
