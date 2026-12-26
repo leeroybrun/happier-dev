@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 
 import { resolveServerReleaseAssets, resolveUiWebReleaseAssets } from '../src/releaseAssets.mjs';
 import { resolveRunnerCacheRoot, resolveServerRunnerTarget } from '../src/target.mjs';
-import { parseRunnerInvocation } from '../src/runnerConfig.mjs';
+import { getRunnerTagRetirement, parseRunnerInvocation } from '../src/runnerConfig.mjs';
 import { extractReleaseArchiveIntoCache } from '../src/archiveCache.mjs';
 import { downloadVerifiedReleaseAssetBundle } from '@happier-dev/release-runtime/verifiedDownload';
 import { fetchGitHubReleaseByTag } from '@happier-dev/release-runtime/github';
@@ -42,7 +42,11 @@ async function pathExists(p) {
 
 async function main() {
   const parsed = parseRunnerInvocation(process.argv.slice(2));
-  const { serverTag: tag, uiWebTag, withUiWeb, positionals } = parsed;
+  const { serverTag: tag, withUiWeb, positionals } = parsed;
+  const needsUiBundle = withUiWeb && !String(process.env.HAPPIER_SERVER_UI_DIR ?? '').trim();
+  const uiWebTag = needsUiBundle ? parsed.uiWebTag : null;
+  const retirement = getRunnerTagRetirement(tag, 'server') ?? getRunnerTagRetirement(uiWebTag, 'ui-web');
+  if (retirement) process.stderr.write(`${retirement.message}\n`);
 
   const target = resolveTarget();
   const githubRepo = `${OWNER}/${REPO}`;
@@ -93,7 +97,7 @@ async function main() {
 
     // This runner never puts an older server back, so the server may upgrade its database.
     const childEnv = { ...process.env, HAPPIER_UPDATER_FORWARD_RECOVERY_CAPABILITY: 'personal-home-update-record-v1' };
-    if (withUiWeb && !String(process.env.HAPPIER_SERVER_UI_DIR ?? '').trim() && uiWebTag) {
+    if (uiWebTag) {
       const uiRelease = await fetchGitHubReleaseByTag({
         githubRepo,
         tag: uiWebTag,
@@ -132,7 +136,7 @@ async function main() {
       }
 
       childEnv.HAPPIER_SERVER_UI_DIR = uiDir;
-    } else if (withUiWeb && !String(process.env.HAPPIER_SERVER_UI_DIR ?? '').trim()) {
+    } else if (needsUiBundle) {
       const embeddedUiDir = join(serverDir, 'ui-web', 'current');
       const embeddedUiIndex = join(embeddedUiDir, 'index.html');
       if (!(await pathExists(embeddedUiIndex))) {

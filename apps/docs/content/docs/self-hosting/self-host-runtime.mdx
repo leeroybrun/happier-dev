@@ -101,9 +101,9 @@ See [Docker](/self-hosting/docker) for Compose and Kubernetes setups.
 
 The `@happier-dev/relay-server` npm package is a **server runner**:
 
-- fetches the server runtime by rolling tag (`server-stable`, `server-preview`, or `server-dev`),
+- fetches the server runtime by rolling tag (`server-stable` or `server-dev`),
 - verifies and extracts it into a local cache,
-- optionally fetches the web UI bundle (`ui-web-stable`, `ui-web-preview`, or `ui-web-dev`) and sets `HAPPIER_SERVER_UI_DIR`,
+- optionally fetches the web UI bundle (`ui-web-stable` or `ui-web-dev`) and sets `HAPPIER_SERVER_UI_DIR`,
 - starts the extracted `happier-server` binary.
 
 Use the runner when you already have a process supervisor, want updates on restart, and do not want services or schedulers installed on the host:

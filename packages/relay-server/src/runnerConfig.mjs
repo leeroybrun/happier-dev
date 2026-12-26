@@ -1,5 +1,7 @@
 import {
   getReleaseRingCatalogEntry,
+  getReleaseRingRetirement,
+  listPublicReleaseRingCatalogEntries,
   normalizePublicReleaseRingId,
 } from '@happier-dev/release-runtime/releaseRings';
 
@@ -44,6 +46,13 @@ function parseBooleanFlag(raw, fallback) {
   if (value === '1' || value === 'true' || value === 'yes' || value === 'y' || value === 'on') return true;
   if (value === '0' || value === 'false' || value === 'no' || value === 'n' || value === 'off') return false;
   return fallback;
+}
+
+export function getRunnerTagRetirement(tag, product) {
+  if (!tag) return null;
+  const ring = listPublicReleaseRingCatalogEntries().find((entry) =>
+    entry.rollingReleaseSuffix && tag === `${product}-${entry.rollingReleaseSuffix}`);
+  return ring ? getReleaseRingRetirement(ring.id) : null;
 }
 
 export function parseRunnerInvocation(argv = []) {
