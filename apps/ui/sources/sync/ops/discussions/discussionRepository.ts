@@ -741,7 +741,7 @@ export function createDiscussionRepository(options: Readonly<{
             const previous = index < 0 ? undefined : items[index];
             if (index >= 0) items.splice(index, 1);
             if (admitted && withinLoadedWindow) {
-                const projected = docScoped && existing?.firstMessage && row.firstMessage !== existing.firstMessage
+                const projected = docScoped && row.firstMessage === undefined && existing?.firstMessage !== undefined
                     ? { ...row, firstMessage: existing.firstMessage } : row;
                 const reordered = !previous || previous.latestMessage.createdAt !== row.latestMessage.createdAt;
                 const position = reordered ? items.findIndex(item => row.latestMessage.createdAt > item.latestMessage.createdAt
@@ -750,16 +750,14 @@ export function createDiscussionRepository(options: Readonly<{
             }
             if (pages[state].length === 0 && items.length > 0) pages[state] = [{
                 requestCursor: null, rows: items, nextCursor: null,
-                incomplete: docScoped ? row.title === null : hasUnreadableSummaryContent(items) }];
+                incomplete: !docScoped && hasUnreadableSummaryContent(items) }];
             else {
                 let offset = 0;
                 pages[state] = pages[state].map((page, pageIndex) => {
                     const end = pageIndex === pages[state].length - 1 ? items.length : offset + page.rows.length;
                     const rows = items.slice(offset, end);
                     offset = end;
-                    return { ...page, rows, incomplete: docScoped
-                        ? page.incomplete || admitted && withinLoadedWindow && row.title === null
-                        : hasUnreadableSummaryContent(rows) };
+                    return { ...page, rows, incomplete: docScoped ? page.incomplete : hasUnreadableSummaryContent(rows) };
                 });
             }
             // Exact reads repair the readability of admitted rows without proving
@@ -844,13 +842,9 @@ export function createDiscussionRepository(options: Readonly<{
             hasArchived: outcome.value.hasArchived,
             rows,
             nextCursor: outcome.value.nextCursor,
-            // Scoped roots, not an unreadable title/latest preview, establish
-            // Doc discovery. Explicit null is a known inaccessible root to
-            // exclude; an unopened non-null root leaves admission unknown.
-            incomplete: docScoped
-                ? outcome.value.discussions.some(row => row.firstMessage === undefined
-                    || (row.firstMessage !== null && row.firstMessage.content === null))
-                : outcome.value.incomplete,
+            // The scoped read already settled root admission. Opening the
+            // content of each admitted root is independent of page completeness.
+            incomplete: !docScoped && outcome.value.incomplete,
         } satisfies ListPage };
     };
 

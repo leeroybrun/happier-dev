@@ -15,6 +15,7 @@ import { useDiscussionDocSnapshot } from '@/sync/ops/discussions/useDiscussionRe
 export type DocPassageThreadsRead = Readonly<{
   status: 'loading' | 'ready' | 'unavailable';
   membership: readonly DiscussionOpenedSummaryV1[] | null;
+  unreadableThreadIds: readonly string[];
   mountThread: (discussionId: string) => () => void;
   threads: readonly Readonly<{
     discussionId: string;
@@ -31,6 +32,7 @@ const UNAVAILABLE: OwnThreadsRead = Object.freeze({
   membership: null,
   mountThread: () => () => {},
   threads: Object.freeze([]),
+  unreadableThreadIds: Object.freeze([]),
 });
 
 export function resolveDocPassageThreadsAdmission(input: Readonly<{
@@ -112,24 +114,28 @@ export function useDocPassageThreads(
   }, [repository]);
 
   const own = React.useMemo<OwnThreadsRead>(() => {
-    if (admission === 'loading') return { status: 'loading', threads: [], membership: null, mountThread };
+    const loading: OwnThreadsRead = { ...UNAVAILABLE, status: 'loading', mountThread };
+    if (admission === 'loading') return loading;
     if (!usable) return UNAVAILABLE;
     const query = snapshot?.query;
     if (!query || query.status === 'idle' || query.status === 'loading')
-      return { status: 'loading', threads: [], membership: null, mountThread };
+      return loading;
     if (query.status !== 'ready' || query.incomplete || query.nextCursor !== null) return UNAVAILABLE;
     const previous = previousThreadsRef.current;
     const nextById = new Map<string, DocPassageThreadsRead['threads'][number]>();
     const threads: DocPassageThreadsRead['threads'][number][] = [];
+    const unreadableThreadIds: string[] = [];
     for (const summary of query.items) {
       const discussionId = summary.id;
       const thread = snapshot?.threads[discussionId];
       if (thread?.revoked) return UNAVAILABLE;
-      if (summary.firstMessage === null) continue;
-      if (!summary.firstMessage?.content) return UNAVAILABLE;
-      const hasThreadRoot = Boolean(thread?.messages.find(message => message.seq === 1)?.content);
       const currentSummary = thread?.summary ?? summary;
       if (currentSummary.archivedAt !== null) continue;
+      if (!summary.firstMessage?.content) {
+        unreadableThreadIds.push(discussionId);
+        continue;
+      }
+      const hasThreadRoot = Boolean(thread?.messages.find(message => message.seq === 1)?.content);
       const prior = previous.get(discussionId);
       const messages = hasThreadRoot
         ? thread!.messages
@@ -147,6 +153,7 @@ export function useDocPassageThreads(
       status: 'ready',
       threads,
       membership: query.items,
+      unreadableThreadIds,
       mountThread,
     };
   }, [admission, mountThread, snapshot, usable]);

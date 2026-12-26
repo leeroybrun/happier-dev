@@ -202,12 +202,12 @@ function ArtifactDocumentView(props: React.ComponentProps<typeof ArtifactView> &
     }, [focusPlaced, focusThreadId, onFocusThread]);
     // Without thread cards the comments column says where its threads are: coming, none yet, or unavailable.
     const columnStatus = collaboration && collaboration.margin.passages.length === 0 ? collaboration.commentCountStatus : null;
-    const hasLockedComments = collaboration?.hasLockedComments ?? false;
+    const hasLockedGuestComments = collaboration?.hasLockedGuestComments ?? false;
     const margin = React.useMemo(() => collaboration ? {
         ...collaboration.margin,
         onOpenThreadList: openThreadList,
-        idle: columnStatus === null ? null : <DocCommentsColumnState status={columnStatus} locked={hasLockedComments} />,
-    } : undefined, [collaboration?.margin, columnStatus, hasLockedComments, openThreadList]);
+        idle: columnStatus === null ? null : <DocCommentsColumnState status={columnStatus} locked={hasLockedGuestComments} />,
+    } : undefined, [collaboration?.margin, columnStatus, hasLockedGuestComments, openThreadList]);
     const styles = stylesheet;
     // Back from a passage's thread lands where the reader was (lab K1-Ap/Rp).
     const scroller = React.useRef<ScrollView>(null);
@@ -484,10 +484,12 @@ function ArtifactThreadsMenu(props: Readonly<{ collaboration: DocCollaboration; 
                 </View>
             ) } : {}),
         };
-    }), ...(collaboration.threads.length > 0 && collaboration.hasLockedComments ? [{
+    }), ...collaboration.unreadableThreadIds.map(id => ({
+        id, testID: `artifact:comments.thread:${id}`, title: t('session.collaboration.discussion.contentUnavailable'), disabled: true,
+    })), ...((collaboration.threads.length > 0 || collaboration.unreadableThreadIds.length > 0) && collaboration.hasLockedGuestComments ? [{
         id: 'locked', testID: 'artifact:comments.locked', title: t('artifacts.browser.passage.threadsTitle'),
         subtitle: t('artifacts.browser.passage.commentsLocked'), subtitleLines: 3, disabled: true,
-    }] : [])], [collaboration.hasLockedComments, collaboration.threads, theme.colors.state.warning.textForeground]);
+    }] : [])], [collaboration.hasLockedGuestComments, collaboration.threads, collaboration.unreadableThreadIds, theme.colors.state.warning.textForeground]);
     const count = collaboration.openCommentCount;
     const countStatus = collaboration.commentCountStatus;
     const anchorRef = React.useRef<View>(null);
@@ -503,7 +505,7 @@ function ArtifactThreadsMenu(props: Readonly<{ collaboration: DocCollaboration; 
             allowEmptySelection
             // Beside the body the comments column already says there are none; the list only says it where no column shows.
             emptyLabel={countStatus === 'ready' && count === 0 && !collaboration.marginShown
-                ? <DocCommentsColumnState status="ready" locked={collaboration.hasLockedComments} /> : null}
+                ? <DocCommentsColumnState status="ready" locked={collaboration.hasLockedGuestComments} /> : null}
             onSelect={(id) => {
                 setOpen(false);
                 collaboration.selectThread(id);

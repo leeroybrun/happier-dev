@@ -6,6 +6,7 @@ import {
   type Href,
 } from '@/components/appShell/workspace/destinationRoute';
 import { buildDiscussionRouteHref } from '@/components/discussions/discussionRoutes';
+import { Text } from '@/components/ui/text/Text';
 import { readDiscussionMessagePreview, resolveDiscussionMessageAuthorLabel, resolveDiscussionMessageSpeakerLabel } from '@/components/discussions/discussionTimelineProjection';
 import type { ArtifactAudience } from '@/sync/domains/artifacts/artifactAudience';
 import { projectArtifactOwnerFacts } from '@/sync/domains/artifacts/artifactOwnerAccess';
@@ -57,8 +58,8 @@ export type DocCollaboration = Readonly<{
   openCommentCount: number | null;
   /** Whether that count is still loading, authoritatively ready (including zero), or unavailable. */
   commentCountStatus: 'loading' | 'ready' | 'unavailable';
-  /** Some of the Doc's comments can't be read here yet: their key hasn't reached this reader. */
-  hasLockedComments: boolean;
+  unreadableThreadIds: readonly string[];
+  hasLockedGuestComments: boolean;
   /** The version whose thread membership is ready; `null` until that list settles. */
   version: number | null;
   /** Who the Doc reaches; `null` while unknown (the header then says nothing about it). */
@@ -327,6 +328,7 @@ export function useDocCollaboration(
   const pendingPassage = pendingComment?.passage ?? null;
   const passages = React.useMemo(() => {
     const placed = (threads ?? []).map((thread) => ({ id: thread.id, location: thread.location }));
+    for (const id of read.unreadableThreadIds) placed.push({ id, location: { state: 'detached' } });
     if (!pendingId || !pendingPassage) return placed;
     // The new thread stands beside its selection while the Doc is still at the revision it was captured on.
     const current = prose !== null && prose.headerVersion === pendingPassage.revision.headerVersion
@@ -334,7 +336,7 @@ export function useDocCollaboration(
     const location = current ? { state: 'exact' as const, range: pendingPassage.range } : { state: 'detached' as const };
     const position = (entry: (typeof placed)[number]) => entry.location.state === 'detached' ? Number.POSITIVE_INFINITY : entry.location.range.start;
     return [...placed, { id: pendingId, location }].sort((left, right) => position(left) - position(right));
-  }, [pendingId, pendingPassage, prose, threads]);
+  }, [pendingId, pendingPassage, prose, read.unreadableThreadIds, threads]);
   const renderCard = React.useCallback(
     (id: string) => {
       if (id === pendingId && pendingComment && scope) {
@@ -356,6 +358,9 @@ export function useDocCollaboration(
             onClose={() => setNewComment(null)}
           />
         );
+      }
+      if (read.unreadableThreadIds.includes(id)) {
+        return <Text variant="meta">{t('session.collaboration.discussion.contentUnavailable')}</Text>;
       }
       const thread = threads?.find(
         (candidate) => candidate.id === id,
@@ -380,7 +385,7 @@ export function useDocCollaboration(
         />
       );
     },
-    [artifactId, attachingId, client, docRead, focusedId, open, openHistory, paint, pendingComment, pendingId, read.mountThread, router, scope, threads, waitingApprovals],
+    [artifactId, attachingId, client, docRead, focusedId, open, openHistory, paint, pendingComment, pendingId, read.mountThread, read.unreadableThreadIds, router, scope, threads, waitingApprovals],
   );
 
   const acceptedVersions = React.useMemo(() => new Set(speakerMessages.flatMap((message) => {
@@ -453,8 +458,8 @@ export function useDocCollaboration(
   return {
     openCommentCount: comments.count,
     commentCountStatus: candidate ? comments.status : 'loading',
-    hasLockedComments: [...(read.membership ?? []), ...read.guests.reviews.map(review => review.summary)]
-      .some(summary => !summary.keyReadiness && summary.archivedAt === null),
+    unreadableThreadIds: read.unreadableThreadIds,
+    hasLockedGuestComments: read.guests.reviews.some(({ summary }) => !summary.keyReadiness && summary.archivedAt === null),
     version: membership.status === 'ready' ? candidate?.bodyVersion ?? null : null,
     audience,
     threads: list,
