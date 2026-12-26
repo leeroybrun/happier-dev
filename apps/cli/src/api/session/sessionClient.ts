@@ -1475,6 +1475,10 @@ export class ApiSessionClient extends EventEmitter {
                 token: this.token,
                 sessionId: this.sessionId,
                 getStoredContentCryptoContext: () => this.storedContentCrypto,
+                // This host already owns the Session's Run observation.
+                invokeWait: (request, signal) => this.rpcHandlerManager.invokeLocal(
+                    SESSION_RPC_METHODS.EXECUTION_RUN_WAIT, request, signal ? { signal } : undefined,
+                ),
             });
             this.turnAssistantTextSnapshotStore = createTurnAssistantTextSnapshotStore({
                 maxTextChars: configuration.readyNotificationAssistantTextMaxChars,

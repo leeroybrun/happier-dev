@@ -21,9 +21,11 @@ import { MachineReadBatchRequestV1Schema, MachineReadBatchResponseV1Schema } fro
 import { readAuthTokenProvenance } from '@happier-dev/protocol/auth/authToken';
 import { decodeJwtPayload } from '@/cloud/decodeJwtPayload';
 import { computeExternalActionRequestEnvelopeDigestV1 } from '@happier-dev/protocol/actions/externalActionExecutionAuthorization';
-import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
+import { RPC_METHODS, SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
+import { RPC_ERROR_CODES } from '@happier-dev/protocol/rpcErrors';
 import { SOCKET_RPC_EVENTS, type SocketRpcRequestPayload } from '@happier-dev/protocol/socketRpc';
 import { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager';
+import { createSessionClientExecutionRunService } from '@/api/session/client/executionRuns/createSessionClientExecutionRunService';
 import { ReviewEngineInventorySchema } from '@happier-dev/protocol/reviews/reviewEngines';
 import { projectAgentRuntimeDaemonServiceTurnWitnessV1 } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceTurnWitness';
 import { createRunnerExecutionRunSnapshotResolver } from '@/agent/runtime/session/process/runnerExecutionRunSnapshot';
@@ -274,10 +276,27 @@ it.each(['account_depth', 'account_agent', 'account_ceiling', 'policy_read_unava
     readAppliedChildSelection,
   });
   const causalAuthority = () => ({ kind: 'admittedSessionInputV1' as const, admittedPermissionCeiling: permission });
+  if (scenario === 'ordinary_run_authority') {
+    // The guest's hosted Session owns its Run. Home refuses the raw user-scoped
+    // relay for this guest, as it does when the daemon owns the connection.
+    h.f.channel.server.on('connection', peer => peer.on(SOCKET_RPC_EVENTS.CALL,
+      (packet: SocketRpcRequestPayload, acknowledge: (response: unknown) => void) => {
+        expect(packet.method).toBe(`${h.sessionId}:${SESSION_RPC_METHODS.EXECUTION_RUN_WAIT}`);
+        acknowledge({ ok: false, errorCode: RPC_ERROR_CODES.FORBIDDEN, error: 'Forbidden' });
+      }));
+  }
+  const rpcHandlerManager = new RpcHandlerManager({ scopePrefix: h.sessionId, encryptionMode: 'plain' });
   const host: HappyMcpSessionClient = {
     sessionId: h.sessionId, updateMetadata() {}, getMetadataSnapshot: () => metadata,
     getServerBinding: () => ({ serverId: 'session-home', serverUrl: 'https://session-home.test' }),
-    rpcHandlerManager: new RpcHandlerManager({ scopePrefix: h.sessionId, encryptionMode: 'plain' }),
+    rpcHandlerManager,
+    ...(scenario === 'ordinary_run_authority' ? { executionRuns: createSessionClientExecutionRunService({
+      token: h.f.bootstrap.credentials.token, sessionId: h.sessionId, serverUrl: 'https://session-home.test',
+      getStoredContentCryptoContext: () => ({ mode: 'plain' }),
+      invokeWait: (request, signal) => rpcHandlerManager.invokeLocal(
+        SESSION_RPC_METHODS.EXECUTION_RUN_WAIT, request, signal ? { signal } : undefined,
+      ),
+    }) } : {}),
     getBackendTarget: () => ({ kind: 'backend', backendId: h.retainedAgent.agentId }),
     getCurrentSessionLocation: () => ({ machineId: 'machine', path: h.cwd }),
     hasOwnerMetadataAuthority: () => scenario !== 'guest_policy_unavailable',

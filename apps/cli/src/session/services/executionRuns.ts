@@ -913,12 +913,13 @@ type ExecutionRunWaitRequest = Readonly<{
     onSnapshot?: (snapshot: ExecutionRunGetResponse) => void | Promise<void>;
 }>;
 
-type ExecutionRunWaitContext = ExecutionRunRpcContext | Readonly<{
+type ExecutionRunWaitContext = (ExecutionRunRpcContext | Readonly<{
     credentials: StoredCredentials;
     machineId: string;
     serverUrl?: string;
     authorityCeiling?: 'account_automation';
-    /** Existing private same-Machine transport; no target selection happens here. */
+}>) & Readonly<{
+    /** Existing local Session or same-Machine transport for the exact Run scope. */
     invokeWait?: (request: unknown, signal?: AbortSignal) => Promise<unknown>;
 }>;
 
@@ -1009,7 +1010,7 @@ export async function waitForExecutionRun(
                 } : {}) };
             // Both transports consume the same observer and reconnect/output
             // budget. Detached reads stay on the admitted exact Machine.
-            waitedPayload = 'machineId' in observedParams && observedParams.invokeWait
+            waitedPayload = observedParams.invokeWait
                 ? await readRpcObservation({ request, signal, observation: reattachOnReconnect,
                     read: request => observedParams.invokeWait!(request, signal) })
                 : 'machineId' in observedParams
@@ -1023,7 +1024,7 @@ export async function waitForExecutionRun(
             const fallbackCode = classifyExecutionRunRpcFallback(error);
             if (!fallbackCode) throw error;
             if (params.condition || params.onSnapshot) return { ok: false, code: fallbackCode };
-            if ('machineId' in observedParams) return { ok: false, code: fallbackCode };
+            if ('machineId' in observedParams || observedParams.invokeWait) return { ok: false, code: fallbackCode };
             const fallback = await readExecutionRunWaitCompatibilitySnapshot(observedParams);
             return fallback ?? {
                 ok: false,
@@ -1055,7 +1056,8 @@ export async function waitForExecutionRun(
             // other execution-run reads do; only successes use the strict wait schema.
             const fallbackCode = classifyExecutionRunServiceFallback(normalized);
             const failure = fallbackCode ? { ...normalized, code: fallbackCode } : normalized;
-            if (!('machineId' in observedParams) && !params.condition && !params.onSnapshot && isFallbackSafeExecutionRunServiceError(normalized)) {
+            if (!('machineId' in observedParams) && !observedParams.invokeWait
+                && !params.condition && !params.onSnapshot && isFallbackSafeExecutionRunServiceError(normalized)) {
                 return await readExecutionRunWaitCompatibilitySnapshot(observedParams) ?? failure;
             }
             return failure;

@@ -25,6 +25,7 @@ export function createSessionClientExecutionRunService(
         serverUrl?: string;
         sessionId: string;
         getStoredContentCryptoContext: () => SessionStoredContentCryptoContext;
+        invokeWait?: (request: unknown, signal?: AbortSignal) => Promise<unknown>;
     }>,
 ): HappyMcpExecutionRunService {
     const serverUrl = params.serverUrl ?? resolveServerHttpBaseUrl();
@@ -83,6 +84,7 @@ export function createSessionClientExecutionRunService(
 
             return await runWithServerHttpBaseUrl(serverUrl, async () => waitForExecutionRun({
                 ...readExecutionRunServiceContext(),
+                invokeWait: params.invokeWait,
                 runId: String(readUnknownRecordProperty(request, 'runId') ?? ''),
                 timeoutMs: normalizeExecutionRunWaitTimeoutMs(rawTimeoutSeconds),
                 ...(condition === undefined ? {} : { condition: ExecutionRunWaitConditionSchema.parse(condition) }),
