@@ -296,9 +296,12 @@ export function readConfirmedOwnExecutorKeyPin(account: LazyActionAccountContext
  * have the binding yet, so the key its content names still counts there. A computer without one that is offline has to
  * come back first, so the person reads that.
  */
-async function readOwnSignInExecutorKeyPin(account: LazyActionAccountContext, machineId: string, signal?: AbortSignal) {
+async function readOwnSignInExecutorKeyPin(
+    account: LazyActionAccountContext, machineId: string, signal?: AbortSignal, admittedMachine?: MachinePublishedRowV1,
+) {
     if (readActiveContentRoot(account)) {
-        const machine = (await readPublishedMachineAtHome(account, machineId, signal)) ?? null;
+        const machine = admittedMachine?.id === machineId
+            ? admittedMachine : (await readPublishedMachineAtHome(account, machineId, signal)) ?? null;
         const confirmed = readConfirmedOwnExecutorKeyPin(account, machine);
         const pin = confirmed || holdsReplacedAccountKeys(account.credentials)
             || (await account.resolveAccountEncryption(signal)).identity?.pqEnrollmentAvailable ? confirmed : readOpenedExecutorKeyPin(account, machineId);
@@ -630,7 +633,7 @@ async function readPublishedMachineAtHome(account: LazyActionAccountContext, mac
 /** Home's exact read; `notFound` is its answer that this Account sees no such Machine. */
 export async function readActionMachineAtHome(account: LazyActionAccountContext, machineId: string, signal?: AbortSignal) {
     const machine = await readPublishedMachineAtHome(account, machineId, signal);
-    return { row: projectActionMachine(machine), notFound: machine === null };
+    return { row: projectActionMachine(machine), notFound: machine === null, machine };
 }
 
 const machineMissingAtHome = Symbol('machineMissingAtHome');
@@ -941,7 +944,8 @@ export async function executeAccountHomeCloudAction(params: Readonly<{
 }
 
 async function executeOriginalAccountActionTransportWithAdmission(params: OriginalAccountActionTransportParams,
-    admitted?: Readonly<{ spawnInput?: SessionSpawnNewActionAuthoringInputV2 }>, pluginData?: RequestPluginDataExchange): Promise<ActionExecuteResult> {
+    admitted?: Readonly<{ spawnInput?: SessionSpawnNewActionAuthoringInputV2; machine?: MachinePublishedRowV1 }>,
+    pluginData?: RequestPluginDataExchange): Promise<ActionExecuteResult> {
     const { account, binding } = params;
     if (params.onHostResourceFrame && binding.target.kind === 'machine') {
         const local = dispatchDemoRpc<ActionExecuteResult>({ target: { kind: 'machine', id: binding.target.machineId },
@@ -1305,7 +1309,7 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
         if (notLeft) return notLeft;
         // Runs beside the Home's admission, so an own computer waits for no extra round trip.
         const ownSignInPin = custody && !foreignGuest && params.invocation && custody.accountMode === 'e2ee' && !codecMaterial && !deploymentReadCarrier
-            ? settleRead(readOwnSignInExecutorKeyPin(account, receivingMachineId, params.signal)) : undefined;
+            ? settleRead(readOwnSignInExecutorKeyPin(account, receivingMachineId, params.signal, admitted?.machine)) : undefined;
         const mint = await account.request(bindExternalActionExecutionAuthorizationHttpPathV1(binding.actionId), {
             method: 'POST', headers, body: JSON.stringify(mintRequest),
             ...(params.signal ? { signal: params.signal } : {}),
@@ -2381,7 +2385,7 @@ export async function executeOriginalAccountMachineAction(params: OriginalAccoun
     };
     // Managed placement can change the invocation's target and request identity.
     return await executeAndSaveOnDevice(transport, workflowPlacement ? undefined
-        : { spawnInput: params.invocation?.surface === 'ui' ? preparedSpawnInput : undefined });
+        : { spawnInput: params.invocation?.surface === 'ui' ? preparedSpawnInput : undefined, machine: homeRead?.machine ?? undefined });
 }
 
 async function readForeignRunLaunchProfile(account: LazyActionAccountContext, profileId: string, signal?: AbortSignal) {

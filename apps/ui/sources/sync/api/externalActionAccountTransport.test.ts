@@ -4164,6 +4164,34 @@ describe('captured Account Action response decoding', () => {
         expect(homes.requestsFor(actionPath)).toHaveLength(1);
     });
 
+    it('reads the encrypted Send Machine once and observes its removal before the next admission', async () => {
+        const captured = await captureEncryptedActionHome(new Uint8Array(32).fill(81));
+        const machineId = 'send-machine';
+        const sessionId = 'send-session';
+        const actionId = SESSION_MESSAGE_SEND_ACTION_ID_V1;
+        await answerExternalActionAccountForHome(homes, serverId, {
+            actionId, machineId, sessionId, installationId: 'send-installation', tokenEpoch: 0,
+            execute(_input, { requestId }) {
+                return { status: 'accepted', localId: requestId };
+            },
+        });
+        const send = (localId: string) => executeOriginalAccountMachineAction({
+            account: captured, actionId, requestId: localId, machineId, sessionTarget: { kind: 'session', sessionId },
+            input: { sessionId, message: 'Hello', localId, reply: 'none' }, authority: 'present_user',
+            invocation: { caller: { kind: 'host' }, authority: 'present_user', surface: 'ui' },
+        });
+
+        await expect(send('first-send')).resolves.toEqual({ ok: true, result: { status: 'accepted', localId: 'first-send' } });
+        expect(homes.requestsFor('/v1/machines/read-batch')).toHaveLength(1);
+
+        homes.answer(serverId, 'POST /v1/machines/read-batch', { select: async body => ({
+            body: await createMachineReadBatchResponseFixture(body, () => null).json(),
+        }) });
+        await expect(send('second-send')).resolves.toMatchObject({ ok: false, errorCode: 'access_denied' });
+        expect(homes.requestsFor('/v1/machines/read-batch')).toHaveLength(2);
+        expect(homes.requestsFor(bindExternalActionExecutionAuthorizationHttpPathV1(actionId))).toHaveLength(1);
+    });
+
     it('batches exact Action admission without requesting Machine bodies', async () => {
         const machines = Array.from({ length: 100 }, (_, index) => createPlainMachineRowFixture({ id: `machine-${index}`, accountId: 'owner' }));
         const actionProjection = 'application/json;happier-machine-projection=action-bootstrap';

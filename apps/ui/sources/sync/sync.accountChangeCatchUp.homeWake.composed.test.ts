@@ -345,6 +345,7 @@ describe('sync AccountChange catch-up projection · Home wake and reconnect', ()
         const sessionId = 'outbound-session';
         let sessionReads = 0;
         let sessionAvailable = false;
+        let governanceRevision = 1;
         await restoreTestAccount({ connectedSocket: true, physicalRequest: url => {
             if (new URL(url).pathname !== '/v2/sessions/read-batch' || sessionAvailable) return undefined;
             sessionReads++;
@@ -380,7 +381,7 @@ describe('sync AccountChange catch-up projection · Home wake and reconnect', ()
                 return jsonResponse(homeGovernanceProjectionFixture({
                     viewer: { accountId: ACCOUNT_ID, homeRole: 'owner', status: 'active' },
                     capabilities: { ...NO_HOME_CAPABILITIES_V1, viewAdministration: true },
-                    policy: homeGovernancePolicyProjectionFixture({ revision: 1 }),
+                    policy: homeGovernancePolicyProjectionFixture({ revision: governanceRevision }),
                     activeOwnerCount: 1,
                 }));
             }
@@ -424,9 +425,28 @@ describe('sync AccountChange catch-up projection · Home wake and reconnect', ()
             await new Promise<void>(resolve => setImmediate(resolve));
             expect(reads).toEqual([]);
 
+            governanceRevision = 2;
+            changesResponse.mockResolvedValue({
+                changes: [
+                    { cursor: feedCursor, changedAt: 1, kind: 'session', entityId: sessionId,
+                        hint: { lastMessageSeq: 1, lastMessageId: 'outbound-message' } },
+                    { cursor: feedCursor + 1, changedAt: 2, kind: 'account', entityId: HOME_GOVERNANCE_ACCOUNT_CHANGE_ENTITY_ID_V1 },
+                ],
+                nextCursor: feedCursor + 1,
+            });
+            await runtime.resumeViaChanges({ accountId: ACCOUNT_ID });
+            await waitForHomeGovernance(() => {
+                expect(getHomeGovernanceSnapshot(scope)).toMatchObject({
+                    status: 'ready',
+                    data: { policy: { revision: 2 } },
+                });
+            });
+            expect(reads).toEqual(['/v1/home/governance/get']);
+            expect(runtime.changesCursor).toBe(beforeCursor);
+
             sessionAvailable = true;
             await runtime.resumeViaChanges({ accountId: ACCOUNT_ID });
-            expect(runtime.changesCursor).toBe(String(feedCursor));
+            expect(runtime.changesCursor).toBe(String(feedCursor + 1));
         } finally {
             sync.resetMessageTransport();
             stopTeams();

@@ -15547,13 +15547,14 @@ class Sync {
                 onCursorBlocked: ({ blockedCursor, blockedReason, safeAdvanceCursor, changes }) => {
                     const blockedIndex = changes.findIndex(change => String(change.cursor) === blockedCursor);
                     const blockedChange = changes[blockedIndex];
-                    // Later pages still deliver their own wakes. Keep coarse recovery for
-                    // Account data in this page's uncheckpointed range, where some wakes
-                    // depend on successful materialization.
+                    // Account rows behind a held Session cursor can already have
+                    // delivered their scoped wakes even though the page cannot checkpoint.
                     if (!embedScope && shouldContinue() && isAppliedTransportCurrent() && transportTarget.serverId
                         && this.blockedCursorWakePublished !== blockedCursor
                         && (blockedIndex < 0 || !changes.slice(blockedIndex).every(change =>
-                            change.kind === 'session' && isRowLevelSessionChangeHint(change.hint)))) {
+                            (change.kind === 'session' && isRowLevelSessionChangeHint(change.hint))
+                            || (change !== blockedChange && change.kind === 'account'
+                                && publishedAccountChangeCursors.get(`account:${change.entityId}`) === change.cursor)))) {
                         this.blockedCursorWakePublished = blockedCursor;
                         publishHomeAccountChange(transportTarget.serverId, undefined, { source: 'catch-up-pending' });
                     }
