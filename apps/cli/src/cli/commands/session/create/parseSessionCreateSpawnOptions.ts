@@ -7,7 +7,7 @@ import { SessionSpawnNewInputV2BaseSchema, type SessionSpawnNewInputV2 } from '@
 import type { AcpConfigOptionOverridesV1, ConnectedServiceBindingsV2, SpawnConfigOptionValue } from '@happier-dev/protocol';
 
 import { invalidCommandArguments, readCommandPositionals, readFlagValue, readRawFlagValue, hasFlag } from '@/cli/commands/shared/argvFlags';
-import { resolveRequestedSessionDirectory } from '@/agent/runtime/resolveRequestedSessionDirectory';
+import { resolveRequestedSessionDirectoryIntent } from '@/agent/runtime/resolveRequestedSessionDirectory';
 import {
   parseConnectedServicesLaunchAuth,
   type ConnectedServicesLaunchAuthIntent,
@@ -236,7 +236,7 @@ export function parseSessionCreateSpawnOptions(argv: readonly string[]): ParsedS
     ],
   });
   const { backendRaw, backendTargetKey, machineId, requestedDirectory } = readSessionTargetFlags(argv);
-  const path = resolveRequestedSessionDirectory({ requestedDirectory });
+  const path = resolveRequestedSessionDirectoryIntent({ requestedDirectory });
   const title = (readFlagValue(argv, '--title') ?? '').trim();
   const flagInitialPrompt = (readFlagValue(argv, '--message') ?? readFlagValue(argv, '--prompt') ?? '').trim();
   if (flagInitialPrompt && positionalInitialPrompt) {

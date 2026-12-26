@@ -730,9 +730,19 @@ describe('happier session create (action executor)', () => {
   });
 
   it.each([
-    { args: [], label: 'omitted' },
-    { args: ['--path', '.'], label: 'the current directory' },
-  ])('uses the stack-invoked cwd when --path is $label', async ({ args }) => {
+    { args: [], label: 'omitted', expectedPath: '/tmp/hstack-invoked-cwd' },
+    { args: ['--path', '.'], label: 'the current directory', expectedPath: '/tmp/hstack-invoked-cwd' },
+    { args: ['--path', 'sub'], label: 'a subdirectory', expectedPath: '/tmp/hstack-invoked-cwd/sub' },
+    { args: ['--path', './sub'], label: 'a dot-prefixed subdirectory', expectedPath: '/tmp/hstack-invoked-cwd/sub' },
+    { args: ['--path', '..'], label: 'the parent directory', expectedPath: '/tmp' },
+    { args: ['--path', 'sub', '--machine-id', 'machine-1'], label: 'relative on the local machine', expectedPath: '/tmp/hstack-invoked-cwd/sub' },
+    { args: ['--path', '.', '--machine-id', 'machine-remote'], label: 'the current directory on another machine', expectedPath: '.' },
+    { args: ['--path', './sub', '--machine-id', 'machine-remote'], label: 'a subdirectory on another machine', expectedPath: './sub' },
+    { args: ['--path', '/tmp/project'], label: 'an absolute POSIX path', expectedPath: '/tmp/project' },
+    { args: ['--path', 'C:\\qa\\project'], label: 'an absolute Windows path', expectedPath: 'C:\\qa\\project' },
+    { args: ['--path', '~'], label: 'the home directory', expectedPath: '~' },
+    { args: ['--path', '~/project'], label: 'a home subdirectory', expectedPath: '~/project' },
+  ])('keeps the intended directory when --path is $label', async ({ args, expectedPath }) => {
     execute.mockResolvedValueOnce(sessionSpawnSuccess('sess-2'));
 
     const previous = process.env.HAPPIER_STACK_INVOKED_CWD;
@@ -754,7 +764,7 @@ describe('happier session create (action executor)', () => {
       expect(execute).toHaveBeenLastCalledWith(
         'session.spawn_new',
         expect.objectContaining({
-          directory: { kind: 'path', path: '/tmp/hstack-invoked-cwd' },
+          directory: { kind: 'path', path: expectedPath },
         }),
         { surface: 'cli', defaultSessionId: null, actionRequestId: expect.any(String) },
       );

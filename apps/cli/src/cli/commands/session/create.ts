@@ -14,6 +14,7 @@ import { formatCliActionFailureText, normalizeActionExecuteResult, normalizeCliA
 import { resolveActionFailureMessage } from '@/cli/commands/session/shared/projectCliActionFailure';
 import { tryHandleApprovalRequestCreated } from '@/cli/commands/session/shared/tryHandleApprovalRequestCreated';
 import type { NormalizedCliActionExecuteResult } from './shared/normalizeActionExecuteResult';
+import { resolveSessionCliPath } from './shared/readSessionTargetFlags';
 import { SESSION_HELP_LINES } from '@/cli/commands/session/shared/sessionCommandUsage';
 import { parseSessionCreateSpawnOptions } from './create/parseSessionCreateSpawnOptions';
 import { normalizeSessionCreateSpawnRequest } from './create/normalizeSessionCreateSpawnRequest';
@@ -159,7 +160,8 @@ export async function cmdSessionCreate(
   }
   let actionRes;
   try {
-    const normalizedSpawn = await normalizeSessionCreateSpawnRequest(spawnRequest);
+    const directory = await resolveSessionCliPath(spawnRequest.directory, parsedOptions.spawnRequest.machineId);
+    const normalizedSpawn = await normalizeSessionCreateSpawnRequest({ ...spawnRequest, directory });
     recordStartupPhase('normalization');
     const start = () => executor.execute(
       'session.spawn_new',

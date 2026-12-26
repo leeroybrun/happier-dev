@@ -29,7 +29,7 @@ import { readDaemonPresenceForServerId } from '@/daemon/multiDaemon';
 import type { StoredCredentials } from '@/persistence';
 import { callExactMachineRpc, withSharedMachineRpcTransport } from '@/session/transport/rpc/machineRpc';
 import { assertSessionCommandArguments } from './shared/assertSessionCommandArguments';
-import { readSessionTargetFlags } from './shared/readSessionTargetFlags';
+import { readSessionTargetFlags, resolveSessionCliPath } from './shared/readSessionTargetFlags';
 import { SESSION_HELP_LINES } from './shared/sessionCommandUsage';
 
 type CheckCode = NonNullable<ActiveServerAuthReadiness['credentialReason']>
@@ -75,11 +75,12 @@ async function readWorkspace(input: Readonly<{
   signal?: AbortSignal;
 }>): Promise<Readonly<{ machine: Check; workspace: Check }>> {
   try {
+    const path = await resolveSessionCliPath(input.path, input.machineId);
     const raw = await callExactMachineRpc({
       credentials: input.credentials,
       machineId: input.machineId,
       method: RPC_METHODS.DAEMON_SESSION_CREATION_DIRECTORY_PREFLIGHT,
-      request: { directory: { kind: 'path', path: input.path } },
+      request: { directory: { kind: 'path', path } },
       requireCurrentMachine: true,
       signal: input.signal,
     });
