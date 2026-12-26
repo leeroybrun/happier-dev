@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "保存済みの読み取り専用ログインを使えなかったため、内容を確認するか別の読み取り専用ログインを選んでください。",
   "plugins.database.failure.target_mismatch": "リクエストが選択した対象と一致しないため、対象を開き直して選択を確認してください。",
   "plugins.database.file.backToTables": "テーブル一覧に戻る",
+  "plugins.database.fileUnavailable.body": "移動、名前の変更、または削除された可能性があります。パスを確認するか、別のファイルを開いてください。",
+  "plugins.database.fileUnavailable.title": "この SQLite ファイルを開けません",
   "plugins.database.filter.add": "フィルター",
   "plugins.database.filter.after": "より後",
   "plugins.database.filter.apply": "フィルターを追加",

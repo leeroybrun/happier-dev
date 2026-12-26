@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "無法使用已儲存的唯讀登入，請檢查該登入或選擇另一個唯讀登入。",
   "plugins.database.failure.target_mismatch": "要求與選取的目標不符，請重新開啟目標並核對選擇後再試。",
   "plugins.database.file.backToTables": "返回資料表",
+  "plugins.database.fileUnavailable.body": "它可能已被移動、重新命名或刪除。請檢查路徑或開啟其他檔案。",
+  "plugins.database.fileUnavailable.title": "無法開啟此 SQLite 檔案",
   "plugins.database.filter.add": "篩選",
   "plugins.database.filter.after": "晚於",
   "plugins.database.filter.apply": "新增篩選條件",

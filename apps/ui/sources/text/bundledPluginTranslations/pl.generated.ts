@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "Nie udało się użyć zapisanego konta tylko do odczytu, więc sprawdź je lub wybierz inne.",
   "plugins.database.failure.target_mismatch": "Żądanie nie odpowiada wybranemu celowi, więc otwórz go ponownie i sprawdź wybór.",
   "plugins.database.file.backToTables": "Wróć do tabel",
+  "plugins.database.fileUnavailable.body": "Mógł zostać przeniesiony, przemianowany lub usunięty. Sprawdź ścieżkę lub otwórz inny plik.",
+  "plugins.database.fileUnavailable.title": "Nie można otworzyć tego pliku SQLite",
   "plugins.database.filter.add": "Filtruj",
   "plugins.database.filter.after": "jest później niż",
   "plugins.database.filter.apply": "Dodaj filtr",

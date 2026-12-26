@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "The saved read-only login could not be used, so check it or choose another read-only login.",
   "plugins.database.failure.target_mismatch": "The request did not match the selected target, so reopen the target and check your selection before trying again.",
   "plugins.database.file.backToTables": "Back to tables",
+  "plugins.database.fileUnavailable.body": "It may have been moved, renamed or deleted. Check the path or open another file.",
+  "plugins.database.fileUnavailable.title": "This SQLite file can’t be opened",
   "plugins.database.filter.add": "Filter",
   "plugins.database.filter.after": "is after",
   "plugins.database.filter.apply": "Add filter",

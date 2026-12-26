@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "Non è stato possibile usare l’accesso di sola lettura salvato, quindi controllalo o scegline un altro.",
   "plugins.database.failure.target_mismatch": "La richiesta non corrisponde alla destinazione selezionata, quindi riaprila e controlla la selezione.",
   "plugins.database.file.backToTables": "Torna alle tabelle",
+  "plugins.database.fileUnavailable.body": "Potrebbe essere stato spostato, rinominato o eliminato. Controlla il percorso o apri un altro file.",
+  "plugins.database.fileUnavailable.title": "Impossibile aprire questo file SQLite",
   "plugins.database.filter.add": "Filtra",
   "plugins.database.filter.after": "è dopo",
   "plugins.database.filter.apply": "Aggiungi filtro",

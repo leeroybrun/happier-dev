@@ -1064,6 +1064,9 @@ export const BUNDLED_CANONICAL_AGENT_UI_BEHAVIOR_DESCRIPTORS: Readonly<
       }
     }
   ],
+  "attachedSessionTerminal": {
+    "supported": true
+  },
   "components": {
     "slots": []
   },
