@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "无法使用已保存的只读登录，请检查该登录或选择另一个只读登录。",
   "plugins.database.failure.target_mismatch": "请求与选定目标不符，请重新打开目标并核对选择后再试。",
   "plugins.database.file.backToTables": "返回表列表",
+  "plugins.database.fileUnavailable.body": "它可能已被移动、重命名或删除。请检查路径或打开其他文件。",
+  "plugins.database.fileUnavailable.title": "无法打开此 SQLite 文件",
   "plugins.database.filter.add": "筛选",
   "plugins.database.filter.after": "晚于",
   "plugins.database.filter.apply": "添加筛选条件",

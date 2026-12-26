@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "L’identifiant en lecture seule enregistré est inutilisable : vérifiez-le ou choisissez-en un autre.",
   "plugins.database.failure.target_mismatch": "La demande ne correspond pas à la cible choisie : rouvrez-la et vérifiez votre sélection.",
   "plugins.database.file.backToTables": "Retour aux tables",
+  "plugins.database.fileUnavailable.body": "Il a peut-être été déplacé, renommé ou supprimé. Vérifie le chemin ou ouvre un autre fichier.",
+  "plugins.database.fileUnavailable.title": "Impossible d’ouvrir ce fichier SQLite",
   "plugins.database.filter.add": "Filtrer",
   "plugins.database.filter.after": "est après",
   "plugins.database.filter.apply": "Ajouter un filtre",

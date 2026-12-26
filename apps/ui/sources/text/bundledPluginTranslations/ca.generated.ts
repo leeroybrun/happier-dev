@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "No s’ha pogut utilitzar l’accés de només lectura desat, així que revisa’l o tria’n un altre.",
   "plugins.database.failure.target_mismatch": "La sol·licitud no coincideix amb la destinació seleccionada, així que torna-la a obrir i comprova la selecció.",
   "plugins.database.file.backToTables": "Torna a les taules",
+  "plugins.database.fileUnavailable.body": "Potser s’ha mogut, s’ha canviat de nom o s’ha suprimit. Comprova el camí o obre un altre fitxer.",
+  "plugins.database.fileUnavailable.title": "No es pot obrir aquest fitxer SQLite",
   "plugins.database.filter.add": "Filtra",
   "plugins.database.filter.after": "és posterior a",
   "plugins.database.filter.apply": "Afegeix un filtre",

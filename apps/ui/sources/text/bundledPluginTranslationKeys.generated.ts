@@ -2552,6 +2552,8 @@ export type BundledPluginTranslationKey =
     | 'plugins.database.failure.read_role_invalid'
     | 'plugins.database.failure.target_mismatch'
     | 'plugins.database.file.backToTables'
+    | 'plugins.database.fileUnavailable.body'
+    | 'plugins.database.fileUnavailable.title'
     | 'plugins.database.filter.add'
     | 'plugins.database.filter.after'
     | 'plugins.database.filter.apply'
@@ -14259,6 +14261,8 @@ export const BUNDLED_PLUGIN_TRANSLATION_KEYS: readonly BundledPluginTranslationK
   "plugins.database.failure.read_role_invalid",
   "plugins.database.failure.target_mismatch",
   "plugins.database.file.backToTables",
+  "plugins.database.fileUnavailable.body",
+  "plugins.database.fileUnavailable.title",
   "plugins.database.filter.add",
   "plugins.database.filter.after",
   "plugins.database.filter.apply",

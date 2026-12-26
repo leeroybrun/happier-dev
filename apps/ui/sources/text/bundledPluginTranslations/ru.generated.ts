@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "Не удалось использовать сохранённую учётную запись только для чтения, поэтому проверьте её или выберите другую.",
   "plugins.database.failure.target_mismatch": "Запрос не соответствует выбранной цели, поэтому откройте её снова и проверьте выбор.",
   "plugins.database.file.backToTables": "Вернуться к таблицам",
+  "plugins.database.fileUnavailable.body": "Возможно, его переместили, переименовали или удалили. Проверьте путь или откройте другой файл.",
+  "plugins.database.fileUnavailable.title": "Не удаётся открыть этот файл SQLite",
   "plugins.database.filter.add": "Фильтр",
   "plugins.database.filter.after": "позже",
   "plugins.database.filter.apply": "Добавить фильтр",

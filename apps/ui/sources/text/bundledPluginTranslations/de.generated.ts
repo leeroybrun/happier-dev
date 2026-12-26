@@ -2554,6 +2554,8 @@ export const BUNDLED_PLUGIN_TRANSLATIONS: Readonly<Partial<Record<BundledPluginT
   "plugins.database.failure.read_role_invalid": "Die gespeicherte Leseanmeldung konnte nicht verwendet werden, also prüfe sie oder wähle eine andere Leseanmeldung.",
   "plugins.database.failure.target_mismatch": "Die Anfrage passt nicht zum gewählten Ziel, also öffne es erneut und prüfe deine Auswahl.",
   "plugins.database.file.backToTables": "Zurück zu den Tabellen",
+  "plugins.database.fileUnavailable.body": "Vielleicht wurde sie verschoben, umbenannt oder gelöscht. Prüfe den Pfad oder öffne eine andere Datei.",
+  "plugins.database.fileUnavailable.title": "Diese SQLite-Datei lässt sich nicht öffnen",
   "plugins.database.filter.add": "Filter",
   "plugins.database.filter.after": "liegt nach",
   "plugins.database.filter.apply": "Filter hinzufügen",
