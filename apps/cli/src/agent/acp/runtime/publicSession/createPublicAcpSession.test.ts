@@ -8058,7 +8058,11 @@ describe('createPublicAcpSession', () => {
         expect(events.filter(event => event.kind === 'turn-complete'
           || event.kind === 'turn-failed' || event.kind === 'turn-cancelled')).toEqual([
           expect.objectContaining(withProjector
-            ? { kind: 'turn-complete', turnId: 'unknown-turn' }
+            ? { kind: 'turn-failed', turnId: 'unknown-turn', diagnostic: expect.objectContaining({
+              code: 'acp_turn_failed', details: expect.objectContaining({
+                stopReason: 'max_tokens', failureCause: expect.objectContaining({ providerErrorCode: 'acp_stop_max_tokens' }),
+              }),
+            }) }
             : { kind: 'turn-cancelled', turnId: 'unknown-turn', cause: 'unknown', diagnostic: {
               code: 'acp_unknown_stop_reason', severity: 'warning', details: { stopReason: 'future_stop' },
             } }),

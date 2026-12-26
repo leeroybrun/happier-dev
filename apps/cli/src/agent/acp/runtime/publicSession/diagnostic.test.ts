@@ -247,7 +247,8 @@ it.each([false, true])('publishes native refusal stop reason and sanitized error
       if (!failure || failure.kind !== 'turn-failed') throw new Error('Missing native refusal');
       expect(failure.diagnostic).toMatchObject({ code: 'acp_turn_refused', details: { stopReason: 'refusal' } });
       const issue = classifyPrimarySessionRuntimeIssue({ cause: 'session_error', error: failure.diagnostic });
-      expect(issue.failureCause).toMatchObject({ providerErrorCode: hasError ? 'vendor_refused' : 'refusal' });
+      const providerErrorCode = hasError ? 'vendor_refused' : 'acp_stop_refusal';
+      expect(issue.failureCause).toMatchObject({ providerErrorCode });
       if (hasError) expect(issue.failureCause?.providerErrorMessage).toContain('Native refusal');
       const writes: unknown[] = [];
       const project = createRuntimeFailureTranscriptProjector({ provider: 'codebuddy', providerName: 'CodeBuddy',
@@ -257,7 +258,7 @@ it.each([false, true])('publishes native refusal stop reason and sanitized error
         } } });
       await project(failure);
       expect(writes).toContainEqual(expect.objectContaining({ meta: expect.objectContaining({ runtimeIssueV1:
-        expect.objectContaining({ failureCause: expect.objectContaining({ providerErrorCode: hasError ? 'vendor_refused' : 'refusal' }) }) }) }));
+        expect.objectContaining({ failureCause: expect.objectContaining({ providerErrorCode }) }) }) }));
       expect(JSON.stringify({ failure, issue, writes })).not.toMatch(/synthetic-private-token|PRIVATE_BODY/);
       await session.send({ inputIds: ['next'], input: { text: 'Again' }, delivery: { kind: 'newTurn', turnId: 'next' } });
       await expect.poll(() => events.some(event => event.kind === 'turn-complete' && event.turnId === 'next')).toBe(true);

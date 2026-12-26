@@ -56,7 +56,7 @@ function fixture(dir: string, scenario: string) {
         }
         // ACP's own codes, in words that name neither a missing conversation nor a sign-in.
         else if (scenario === 'any-missing-session' && r.method === 'session/load') error = { code: -32002, message: 'Resource not found' };
-        else if (scenario === 'any-sign-in') error = { code: -32000, message: 'Please run /login' };
+        else if (scenario === 'any-sign-in') error = { code: -32000, message: 'Authentication required' };
         // Droid 1.40.0's own answer to session/load for an unknown id, and a constructed other refusal.
         else if (scenario === 'droid-missing-session' && r.method === 'session/load') {
           error = { code: -32602, message: 'Invalid params: Unknown session identifier', data: { sessionId: r.params.sessionId } };
