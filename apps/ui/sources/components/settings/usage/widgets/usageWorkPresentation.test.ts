@@ -88,6 +88,15 @@ function evidence(
 }
 
 describe('Work coverage details', () => {
+  it('includes usage without an identified Agent in the Work flow', () => {
+    const work = allocate({
+      contributions: [{ ...contribution('unidentified', 'session', 'turn'), agentId: null }],
+      evidence: [],
+    });
+
+    expect(summarize(work, { metric: 'tokens', costBasis: 'auto' }).flow)
+      .toEqual([expect.objectContaining({ agentId: null, projectKey: 'p1', amount: 14 })]);
+  });
   it('keeps a single displayed scope exact and avoids a page-wide count for separately scoped Sessions', () => {
     const scope = (session: string): UsageQueryResultSlice => {
       const query = normalizeUsageQuery({ period: { startMs: 0, endMs: 1000 }, session, includeWorkEvidence: true });
