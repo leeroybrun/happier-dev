@@ -8913,6 +8913,8 @@ encryptedUnavailable: "Detalles cifrados no disponibles",
       pluginCodeUnreadableOpenSecurity: "Tu usuario separado no puede acceder al código de los plugins. Abre la página Seguridad de esta máquina y configura usuarios separados; después, reinicia Happier en la máquina e inténtalo de nuevo.",
       requesterSessionCustodyUnavailable: "No se ha podido restaurar el acceso del solicitante a esta sesión. Ábrela desde la cuenta original o pide a un administrador de la máquina que revise el acceso.",
       agentIsolationWorkspaceUnavailable: "Elige un espacio de trabajo o una ruta admitida para esta sesión e inténtalo de nuevo.",
+      reviewedFormChanged: 'No se envió nada porque el formulario cambió después de la pregunta. El agente tiene que volver a preguntar.',
+      personHadControl: 'Una persona tenía el control, así que el agente se detuvo. Devuelve el control y pídele que lo intente de nuevo.',
       agentIsolationUnavailable:
         "El aislamiento de agentes no está listo en esta máquina. Pide al propietario de la máquina que revise la configuración y vuelve a intentarlo.",
       tryAgain: "Intenta de nuevo",

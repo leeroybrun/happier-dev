@@ -6,7 +6,7 @@ import {
 import { BROWSER_BRIDGE_CAPTURE_TO_TARGET_ACTION_ID } from '../actionIdsBrowser.js';
 import type { RuntimeActionDispatchArgs } from './types.js';
 import { BrowserCommandDispatchResultV1Schema } from '../../browser/control/v1.js';
-import { BrowserAutomationActionRequestV1Schema, BrowserAutomationActionResultV1Schema } from '../../browser/automation/v1.js';
+import { BrowserAutomationActionRequestV1Schema, BrowserAutomationActionResultV1Schema, BrowserReviewedClickPayloadV1Schema } from '../../browser/automation/v1.js';
 import type { ActionExecuteResult } from '../actionExecutionResult.js';
 import { isActionExecuteFailure, readActionFailureCauseV1 } from '../actionExecutionResult.js';
 
@@ -64,6 +64,36 @@ export async function readBrowserFormBeforeInputApproval(
   return isActionExecuteFailure(result) ? result : { ok: false, errorCode: 'runtime_unavailable', error: 'runtime_unavailable' };
 }
 
+export async function prepareBrowserReviewedClick(
+  args: RuntimeActionDispatchArgs<'browser.automation.click'>,
+): Promise<{ input: unknown } | ActionExecuteResult | null> {
+  const request = BrowserAutomationActionRequestV1Schema.parse(args.input);
+  if (!request.payload || !('reviewedClick' in request.payload)) return null;
+  const click = BrowserReviewedClickPayloadV1Schema.safeParse(request.payload);
+  if (!click.success) return { ok: false, errorCode: 'invalid_parameters', error: 'Provide the Send button and a filled field for review.' };
+  const locator = click.data.reviewedClick.locator;
+  const requestId = `${request.automationRequestId}:review`;
+  const result = await executeBrowserRuntimeAction({
+    actionId: 'browser.automation.queryElements',
+    input: { ...request, automationRequestId: requestId, actionKind: 'queryElements', payload: { locator, form: true } },
+    context: { ...args.context, actionRequestId: requestId },
+    runtimeActionExecute: args.runtimeActionExecute,
+  });
+  args.context.signal?.throwIfAborted();
+  if (isActionExecuteFailure(result)) return result;
+  const inspected = BrowserAutomationActionResultV1Schema.safeParse(result);
+  if (inspected.success) {
+    const { interactionResult, resultSummary, errorCode } = inspected.data;
+    const formReviewId = resultSummary.formReviewId;
+    if (inspected.data.status === 'succeeded' && interactionResult?.kind === 'form'
+      && typeof formReviewId === 'string' && formReviewId) {
+      return { input: { ...request, payload: { reviewedClick: { locator, form: interactionResult.form, formReviewId } } } };
+    }
+    if (errorCode) return { ok: false, errorCode, error: errorCode };
+  }
+  return { ok: false, errorCode: 'runtime_unavailable', error: 'Could not read the form for approval.' };
+}
+
 export async function executeBrowserRuntimeAction(args: RuntimeActionDispatchArgs<BrowserRuntimeActionId>): Promise<unknown> {
   const result = await args.runtimeActionExecute({
     actionId: args.actionId,
@@ -76,6 +106,14 @@ export async function executeBrowserRuntimeAction(args: RuntimeActionDispatchArg
   if (command.success && command.data.status === 'failed') {
     return { ok: false, errorCode: command.data.error.code, error: command.data.error.message, details: command.data,
       failureCause: readActionFailureCauseV1({ phase: args.actionId, errorClass: 'Error', errorCode: command.data.error.code, httpStatus: null }) };
+  }
+  if (args.actionId === 'browser.automation.click') {
+    const automation = BrowserAutomationActionResultV1Schema.safeParse(result);
+    if (automation.success && automation.data.errorCode === 'reviewed_form_changed') {
+      return { ok: false, errorCode: automation.data.errorCode,
+        error: 'The form changed since it was shown for approval. Nothing was sent. Read the form again and ask before sending.',
+        details: automation.data };
+    }
   }
   return result;
 }

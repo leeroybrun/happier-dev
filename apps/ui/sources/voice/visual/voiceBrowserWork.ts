@@ -83,7 +83,7 @@ const NOT_CLICKED: ReadonlySet<string> = new Set([
 /** Voice asked to send with something that sends no form, such as a link. The words are for Voice; the card has no draft to describe. */
 const NOT_A_FORM = { ok: false, errorCode: 'unsupported_action', error: 'unsupported_action', details: {
     reason: 'Nothing was clicked, because this control does not send a form. For a link or any other button, use browser.automation.tap.' } } as const;
-const PAGE_CHANGED: ReadonlySet<string> = new Set(['policy_denied', 'selector_not_found']);
+const PAGE_CHANGED: ReadonlySet<string> = new Set(['policy_denied', 'reviewed_form_changed', 'selector_not_found']);
 
 function readPageResult(result: ActionExecuteResult) {
     const parsed = BrowserAutomationActionResultV1Schema.safeParse(result.ok ? result.result : result.details);

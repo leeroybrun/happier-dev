@@ -9228,6 +9228,8 @@ localTailscale: {
       pluginCodeUnreadableOpenSecurity: "個別ユーザーからプラグインのコードにアクセスできません。このマシンの「セキュリティ」ページで個別ユーザーを設定し、マシン上の Happier を再起動してから、もう一度お試しください。",
       requesterSessionCustodyUnavailable: "このセッションの要求者のアクセスを復元できませんでした。元のアカウントから開き直すか、マシンの管理者にアクセスの確認を依頼してください。",
       agentIsolationWorkspaceUnavailable: "このセッションで使用できるワークスペースまたはパスを選んで、再試行してください。",
+      reviewedFormChanged: '確認の後にフォームが変わったため、何も送信されませんでした。エージェントがもう一度確認する必要があります。',
+      personHadControl: '人が操作していたため、エージェントは停止しました。操作を戻してから、もう一度試すよう依頼してください。',
       agentIsolationUnavailable:
         "このマシンではエージェントの分離の準備ができていません。マシンの所有者に設定の確認を依頼してから、もう一度お試しください。",
       tryAgain: "再試行してください",

@@ -891,7 +891,9 @@ export function createControlAdapterAutomationTransport(input: Readonly<{
       if (result === 'activated') {
         return 'form' in reviewed ? observeReviewedOutcome(handle, click.locator, reviewed.form, { ...effectScope, signal: command.signal }) : { ok: true };
       }
-      if (result === 'selector_not_found' || result === 'policy_denied') return { ok: false, errorCode: result };
+      if (result === 'selector_not_found' || result === 'policy_denied' || result === 'reviewed_form_changed') {
+        return { ok: false, errorCode: result };
+      }
       return { ok: false, errorCode: 'runtime_unavailable', interruptionCompletion: 'uncertain' };
     };
 

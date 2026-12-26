@@ -2,7 +2,7 @@ import { BROWSER_AUTOMATION_NOT_IMPLEMENTED_ACTION_KINDS } from '@happier-dev/pr
 import { BrowserActiveTargetV1Schema } from '@happier-dev/protocol/browser/events/activeTarget';
 import type { BrowserActiveTargetV1, BrowserCommandV1, BrowserCommandDispatchResultV1, BrowserEventV1, BrowserAutomationActionKindV1, BrowserAutomationActionResultV1, BrowserAutomationControllerKindV1, BrowserAutomationControllerStateV1, BrowserAutomationErrorCodeV1, BrowserAutomationRequesterKindV1, BrowserAutomationRequesterRefV1, BrowserAutomationTimelineEntryV1, BrowserAutomationTimelineV1 } from '@happier-dev/protocol';
 import { browserViewKey } from '@happier-dev/protocol/browser/view/key';
-import { BrowserAutomationActionResultV1Schema, BrowserAutomationTimelineEntryV1Schema, BrowserAutomationTimelineV1Schema, isBrowserAutomationMutatingActionKind, isBrowserAutomationPageObservationV1 } from '@happier-dev/protocol/browser/automation/v1';
+import { BrowserAutomationActionResultV1Schema, BrowserExactReviewedClickPayloadV1Schema, BrowserAutomationTimelineEntryV1Schema, BrowserAutomationTimelineV1Schema, isBrowserAutomationMutatingActionKind, isBrowserAutomationPageObservationV1 } from '@happier-dev/protocol/browser/automation/v1';
 
 import { executeBrowserAutomationAction } from './actions';
 import type { BrowserAutomationAdapter, BrowserAutomationExecutionRequest, BrowserConfidentialFillPreparation } from './adapters/types';
@@ -360,6 +360,8 @@ export function createBrowserAutomationDaemonService(input: Readonly<{
       }
       const execution = ownsInput ? await runtime.inputControl.execute({
         requestedBy,
+        ...(request.actionKind === 'click' && BrowserExactReviewedClickPayloadV1Schema.safeParse(request.payload).success
+          ? { requiresObservation: 'during_effect' as const } : {}),
         signal: context?.signal,
         effect,
         classifyCompletion: (outcome, signal) => outcome.result.interactionResult?.kind === 'submission' || outcome.interruptionCompletion === 'stopped' ? 'known'

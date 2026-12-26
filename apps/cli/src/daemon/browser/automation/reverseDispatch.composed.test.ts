@@ -103,18 +103,33 @@ describe('daemon browser reverse dispatch protocol boundary', () => {
     expect(await execute(args)).toMatchObject({ ok: false, errorCode: 'runtime_action_disabled' });
   });
 
-  it('tells the Agent how to open a missing page in its own Session', async () => {
+  it('tells the Agent how to reopen a managed page another client closed in its Session', async () => {
     const broker = createBrowserDaemonControlBroker();
-    const execute = createBrowserDaemonRuntimeActionExecutor({
-      featureGate: { isEnabled: () => true, refresh: async () => {} },
-      ownsAutomationView: broker.ownsView,
-      uiAutomation: createBrowserAutomationReverseDispatcher({ getMachineClient: () => ({
-        callConnectedClientRpc: async () => ({ ok: false, errorCode: RPC_ERROR_CODES.METHOD_NOT_FOUND }),
-      }) }),
-    });
-    expect(await execute({ ...args, context: { ...args.context, defaultSessionId: view.browserSessionId } }))
-      .toMatchObject({ ok: false, errorCode: 'view_not_found',
-        error: 'There is no open page with this ID in this Session. Open one with browser.view.open; if it answers that the browser is starting, wait for that operation to finish.' });
+    const adapter = createBrowserSidecarCdpControlAdapter({ browserSessionId: view.browserSessionId, sidecarId: 'sidecar', transport: {
+      openPage: async () => ({ targetId: 'managed-target' }),
+      dispatchPageCommand: async () => ({}),
+      dispatchBrowserCommand: async ({ method }) => method === 'Target.closeTarget' ? { success: true } : {},
+    } });
+    broker.registerAdapter(adapter);
+    try {
+      expect(await broker.dispatchCommand({ kind: 'openView', commandId: 'open', ...view, platform: 'desktop', focus: true,
+        target: { kind: 'externalUrl', targetId: 'page', url: 'https://example.test/' } })).toMatchObject({ status: 'dispatched' });
+      expect(broker.ownsView(view)).toBe(true);
+      expect(await broker.dispatchCommand({ kind: 'closeView', commandId: 'person-close', ...view }))
+        .toMatchObject({ status: 'dispatched', events: [expect.objectContaining({ kind: 'viewClosed', ...view })] });
+      const execute = createBrowserDaemonRuntimeActionExecutor({
+        featureGate: { isEnabled: () => true, refresh: async () => {} },
+        ownsAutomationView: broker.ownsView,
+        uiAutomation: createBrowserAutomationReverseDispatcher({ getMachineClient: () => ({
+          callConnectedClientRpc: async () => ({ ok: false, errorCode: RPC_ERROR_CODES.METHOD_NOT_FOUND }),
+        }) }),
+      });
+      expect(await execute({ ...args, actionId: 'browser.automation.queryElements',
+        input: { ...request, automationRequestId: 'read-after-close', actionKind: 'queryElements', payload: { locator: '#button' } },
+        context: { ...args.context, defaultSessionId: view.browserSessionId } }))
+        .toMatchObject({ ok: false, errorCode: 'view_not_found',
+          error: 'There is no open page with this ID in this Session. Open one with browser.view.open; if it answers that the browser is starting, wait for that operation to finish.' });
+    } finally { adapter.dispose(); }
   });
 
   it.each([

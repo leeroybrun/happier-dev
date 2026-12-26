@@ -8904,6 +8904,8 @@ encryptedUnavailable: "Verschlüsselte Details nicht verfügbar",
         pluginCodeUnreadableOpenSecurity: "Dein separater Benutzer kann nicht auf den Plugin-Code zugreifen. Öffne die Sicherheitsseite dieses Rechners und richte separate Benutzer ein. Starte danach Happier auf dem Rechner neu und versuche es erneut.",
         requesterSessionCustodyUnavailable: "Der Zugriff des Anfragenden auf diese Session konnte nicht wiederhergestellt werden. Öffne sie mit dem ursprünglichen Konto erneut oder bitte eine Rechnerverwaltung, den Zugriff zu prüfen.",
         agentIsolationWorkspaceUnavailable: "Wähle einen zulässigen Workspace oder Pfad für diese Session und versuche es erneut.",
+        reviewedFormChanged: 'Es wurde nichts gesendet, weil sich das Formular nach der Frage geändert hat. Der Agent muss erneut fragen.',
+        personHadControl: 'Eine Person hatte die Steuerung, deshalb hat der Agent aufgehört. Gib die Steuerung zurück und bitte ihn, es erneut zu versuchen.',
         agentIsolationUnavailable:
             'Die Agentenisolierung ist auf diesem Rechner nicht bereit. Bitte den Besitzer des Rechners, die Einrichtung zu prüfen, und versuche es dann erneut.',
         tryAgain: 'Versuche es noch einmal',

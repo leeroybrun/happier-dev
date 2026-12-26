@@ -264,6 +264,15 @@ export const BrowserReviewedClickPayloadV1Schema = lazyZodSchema(() => z.strictO
   }),
 }));
 
+/** The Browser's observed form, carried intact by the approval and compared when it sends. */
+export const BrowserExactReviewedClickPayloadV1Schema = lazyZodSchema(() => z.strictObject({
+  reviewedClick: z.looseObject({
+    locator: z.string().check(z.trim(), z.minLength(1)),
+    form: BrowserReviewedFormV1Schema,
+    formReviewId: z.string().check(z.trim(), z.minLength(1)),
+  }),
+}));
+
 export function voiceBrowserLocatorSchema() {
   // Built per field: a shared instance would reach the model as an unresolved reference.
   // CSS has no selector for text. Refused here, before anybody is asked about a step that can only miss.

@@ -3,6 +3,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BrowserAutomationActionKindV1 } from '@happier-dev/protocol/browser/automation/v1';
 
+import { createActionExecutor } from '@happier-dev/protocol/actions/actionExecutor';
+import { ActionsSettingsV1Schema } from '@happier-dev/protocol/actions/actionSettings';
+import type { ApprovalRequest } from '@happier-dev/protocol/approvals/approvalRequestV1';
+
+import { createActionExecutorBoundaryFixture } from '../../../../../../../packages/tests/src/testkit/actionExecutorBoundary';
+import { createBrowserAutomationRoutes } from '../routes';
+import { createBrowserAutomationDaemonService } from '../service';
 import { createReviewedFormPage } from './reviewedForm.testkit';
 
 const DRAFT = `
@@ -56,6 +63,63 @@ function emptyDraft() {
 }
 
 describe('reviewed submit on a managed page', () => {
+  it.each(['edited', 'held', 'unchanged'] as const)('uses the ordinary Agent approval when the draft is %s', async mode => {
+    const sent: string[] = [];
+    const { page, execute } = await draftPage(() => {
+      sent.push(document.querySelector<HTMLInputElement>('#subject')!.value);
+      document.body.innerHTML = '<p role="status">Message sent</p>';
+    });
+    await execute('setValue', { locator: '#to', value: 'nora@example.test' });
+    await execute('setValue', { locator: '#subject', value: 'Original subject' });
+    const view = { browserSessionId: page.browserSessionId, viewId: page.viewId };
+    const service = createBrowserAutomationDaemonService({ adapter: page.adapter });
+    const routes = createBrowserAutomationRoutes({ service });
+    const records = new Map<string, ApprovalRequest>();
+    const executor = createActionExecutor(createActionExecutorBoundaryFixture({
+      runtimeActionExecute: args => routes.dispatch(args.actionId, args.input, args.context),
+      readActionsSettings: () => ActionsSettingsV1Schema.parse({ v: 1, actions: {
+        'browser.automation.click': { approvalRequiredSurfaces: ['agent'] },
+      } }),
+      isApprovalExecutionOriginCurrent: async () => true,
+      approvalsCreate: async ({ request }) => {
+        const artifactId = `approval-${records.size + 1}`;
+        records.set(artifactId, request);
+        return { artifactId };
+      },
+      approvalsGet: async ({ artifactId }) => records.get(artifactId) ?? null,
+      approvalsUpdate: async ({ artifactId, request }) => { records.set(artifactId, request); return { ok: true }; },
+    }));
+    const ask = (index: number) => executor.execute('browser.automation.click', {
+      v: 1, ...view, automationRequestId: `send-${index}`, navigationGeneration: page.readGeneration(),
+      requestedBy: 'agent', requesterRef: { kind: 'account', id: 'requester' }, actionKind: 'click',
+      payload: { reviewedClick: { locator: '#send', field: { locator: '#to', value: 'nora@example.test' } } },
+      timeoutMs: 2000,
+    }, { surface: 'agent', authority: 'account_automation', serverId: 'home', defaultSessionId: view.browserSessionId,
+      defaultSessionMachineId: 'machine', actionRequestId: `send-${index}`, actionCaller: { kind: 'host' } });
+    const person = { authority: 'present_user' } as const;
+    const approve = (index: number) => executor.execute('approval.request.decide', { artifactId: `approval-${index}`, decision: 'approve' },
+      { ...person, surface: 'ui' });
+    try {
+      expect(await ask(1)).toMatchObject({ ok: true, result: { kind: 'approval_request_created' } });
+      expect(records.get('approval-1')?.preview).toMatchObject({ actionArgs: { payload: { reviewedClick: {
+        form: { fields: expect.arrayContaining([{ label: 'Subject', value: 'Original subject' }]) },
+      } } } });
+      await service.recordHumanInput({ ...view, ...person });
+      if (mode === 'edited') document.querySelector<HTMLInputElement>('#subject')!.value = 'Edited subject';
+      if (mode !== 'held') expect(await service.handBack({ ...view, ...person })).toEqual({ ok: true });
+      await approve(1);
+      expect(sent).toEqual(mode === 'unchanged' ? ['Original subject'] : []);
+      expect(records.get('approval-1')).toMatchObject(mode === 'unchanged'
+        ? { status: 'executed', execution: { ok: true } }
+        : { status: 'failed', execution: { ok: false, errorCode: mode === 'held' ? 'human_interrupted' : 'reviewed_form_changed' } });
+      if (mode === 'edited') {
+        expect(await ask(2)).toMatchObject({ ok: true, result: { kind: 'approval_request_created' } });
+        await approve(2);
+        expect(sent).toEqual(['Edited subject']);
+      }
+    } finally { service.dispose(); }
+  });
+
   it('reads what the form would send, without hidden or secret values', async () => {
     const { page, execute, read } = await draftPage(() => {});
     await execute('setValue', { locator: '#to', value: 'nora@example.test' });
@@ -142,13 +206,13 @@ describe('reviewed submit on a managed page', () => {
     await execute('setValue', { locator: '#to', value: 'nora@example.test' });
     const original = await inspect();
     form.setAttribute('action', 'https://mail.example.test/send?queue=outgoing');
-    await expect(send(original.form, undefined, original.formReviewId)).resolves.toMatchObject({ status: 'failed', errorCode: 'policy_denied' });
+    await expect(send(original.form, undefined, original.formReviewId)).resolves.toMatchObject({ status: 'failed', errorCode: 'reviewed_form_changed' });
     expect(sentTo).toEqual([]);
 
     const fresh = await inspect();
     expect(fresh.form).toEqual(original.form);
     expect(JSON.stringify(fresh)).not.toContain('queue');
-    await expect(send(original.form, undefined, original.formReviewId)).resolves.toMatchObject({ status: 'failed', errorCode: 'policy_denied' });
+    await expect(send(original.form, undefined, original.formReviewId)).resolves.toMatchObject({ status: 'failed', errorCode: 'reviewed_form_changed' });
     form.querySelector<HTMLInputElement>('input[type="hidden"]')!.value = 'updated-token';
     await expect(send(fresh.form, undefined, fresh.formReviewId)).resolves.toMatchObject({ status: 'succeeded', interactionResult: { outcome: 'accepted' } });
     expect(sentTo).toEqual(['outgoing']);

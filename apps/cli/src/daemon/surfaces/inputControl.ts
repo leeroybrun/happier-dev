@@ -26,8 +26,8 @@ export type SurfaceInputControl = Readonly<{
   registerConfidentialityDrain(drain: () => Promise<void>): () => void;
   execute<T>(input: Readonly<{
     requestedBy: SurfaceInputRequester;
-    /** Page-independent effects need no locator observation; hand-back recovery still does. */
-    requiresObservation?: boolean;
+    /** An effect may check its reviewed inputs before delivery, within the admitted input slot. */
+    requiresObservation?: boolean | 'during_effect';
     signal?: AbortSignal;
     effect(signal: AbortSignal): Promise<T>;
     classifyCompletion(value: T, signal: AbortSignal): SurfaceInputCompletion;
@@ -70,13 +70,14 @@ export function createSurfaceInputControl({ previousControl, ...options }: Reado
     return requestedBy === 'agent' && confidentialityHeld ? 'observation_held' : undefined;
   }
 
-  function getAdmissionFailure(requestedBy: SurfaceInputRequester, requiresObservation = true): SurfaceInputAdmissionFailure | undefined {
+  function getAdmissionFailure(requestedBy: SurfaceInputRequester, requiresObservation: boolean | 'during_effect' = true): SurfaceInputAdmissionFailure | undefined {
     if (active) return 'busy';
     const observationFailure = getObservationFailure(requestedBy);
     if (observationFailure) return observationFailure;
     if (uncertain && (requestedBy === 'human' || observationRequirement !== 'hand_back')) return 'uncertain';
     if (requestedBy === 'agent' && humanHeld) return 'human_interrupted';
-    if (requestedBy === 'agent' && observationRequirement && (requiresObservation || observationRequirement === 'hand_back')) return 'observation_required';
+    if (requestedBy === 'agent' && observationRequirement
+      && (requiresObservation === 'during_effect' ? uncertain : requiresObservation || observationRequirement === 'hand_back')) return 'observation_required';
     return undefined;
   }
 
@@ -170,12 +171,12 @@ export function createSurfaceInputControl({ previousControl, ...options }: Reado
     invalidateObservation() { observationRequirement ??= 'required'; },
     async execute<T>(input: Readonly<{
       requestedBy: SurfaceInputRequester;
-      requiresObservation?: boolean;
+      requiresObservation?: boolean | 'during_effect';
       signal?: AbortSignal;
       effect(signal: AbortSignal): Promise<T>;
       classifyCompletion(value: T, signal: AbortSignal): SurfaceInputCompletion;
     }>): Promise<SurfaceInputExecutionResult<T>> {
-      const errorCode = getAdmissionFailure(input.requestedBy, input.requiresObservation !== false);
+      const errorCode = getAdmissionFailure(input.requestedBy, input.requiresObservation);
       if (errorCode) return { ok: false, errorCode };
 
       const abort = new AbortController();

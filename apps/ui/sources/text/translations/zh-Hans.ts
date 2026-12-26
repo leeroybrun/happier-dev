@@ -8639,6 +8639,8 @@ export const zhHans: TranslationStructure = {
       pluginCodeUnreadableOpenSecurity: "你的独立用户无法访问插件代码。请打开此机器的“安全”页面，配置独立用户，然后重启机器上的 Happier 并重试。",
       requesterSessionCustodyUnavailable: "无法恢复此会话请求者的访问权限。请从原来的账户重新打开，或请机器管理员检查访问权限。",
       agentIsolationWorkspaceUnavailable: "请为此会话选择允许的工作区或路径，然后重试。",
+      reviewedFormChanged: '未发送任何内容，因为询问之后表单发生了变化。智能体需要重新询问。',
+      personHadControl: '当时由人控制，因此智能体已停止。请交还控制权，然后让它重试。',
       agentIsolationUnavailable:
         "这台机器上的智能体隔离尚未就绪。请让机器所有者检查设置，然后重试。",
       tryAgain: "请重试",

@@ -8407,6 +8407,8 @@ encryptedUnavailable: "Detalls xifrats no disponibles",
         pluginCodeUnreadableOpenSecurity: "El teu usuari separat no pot accedir al codi dels connectors. Obre la pàgina Seguretat d’aquesta màquina i configura usuaris separats; després, reinicia Happier a la màquina i torna-ho a provar.",
         requesterSessionCustodyUnavailable: "No s’ha pogut recuperar l’accés del sol·licitant a aquesta sessió. Torna-la a obrir des del compte original o demana a un administrador de la màquina que comprovi l’accés.",
         agentIsolationWorkspaceUnavailable: "Tria un espai de treball o un camí acceptat per a aquesta sessió i torna-ho a provar.",
+        reviewedFormChanged: 'No s’ha enviat res, perquè el formulari ha canviat després de la pregunta. L’agent ho ha de tornar a preguntar.',
+        personHadControl: 'Una persona tenia el control, així que l’agent s’ha aturat. Torna-li el control i demana-li que ho torni a provar.',
         agentIsolationUnavailable:
             'L’aïllament d’agents no està a punt en aquesta màquina. Demana al propietari de la màquina que en revisi la configuració i torna-ho a provar.',
         tryAgain: 'Torna-ho a provar',

@@ -9144,6 +9144,8 @@ encryptedUnavailable: "Dettagli crittografati non disponibili",
       pluginCodeUnreadableOpenSecurity: "Il tuo utente separato non può accedere al codice dei plugin. Apri la pagina Sicurezza di questa macchina e configura utenti separati, poi riavvia Happier sulla macchina e riprova.",
       requesterSessionCustodyUnavailable: "Non è stato possibile ripristinare l’accesso del richiedente a questa sessione. Riaprila dall’account originale o chiedi a un gestore della macchina di verificare l’accesso.",
       agentIsolationWorkspaceUnavailable: "Scegli uno spazio di lavoro o un percorso consentito per questa sessione e riprova.",
+      reviewedFormChanged: 'Non è stato inviato nulla, perché il modulo è cambiato dopo la domanda. L’agente deve chiedere di nuovo.',
+      personHadControl: 'Una persona aveva il controllo, quindi l’agente si è fermato. Restituisci il controllo e chiedigli di riprovare.',
       agentIsolationUnavailable:
         "L’isolamento degli agenti non è pronto su questa macchina. Chiedi al proprietario della macchina di controllare la configurazione, poi riprova.",
       tryAgain: "Per favore riprova",

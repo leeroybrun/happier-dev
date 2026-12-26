@@ -8736,6 +8736,8 @@ encryptedUnavailable: "Détails chiffrés indisponibles",
       pluginCodeUnreadableOpenSecurity: "Le code des plugins n’est pas accessible à votre utilisateur séparé. Ouvrez la page Sécurité de cette machine et configurez les utilisateurs séparés, puis redémarrez Happier sur la machine et réessayez.",
       requesterSessionCustodyUnavailable: "L’accès du demandeur à cette session n’a pas pu être rétabli. Rouvrez-la depuis le compte d’origine ou demandez à un gestionnaire de la machine de vérifier l’accès.",
       agentIsolationWorkspaceUnavailable: "Choisis un espace de travail ou un chemin autorisé pour cette session, puis réessaie.",
+      reviewedFormChanged: 'Rien n’a été envoyé, car le formulaire a changé après la question. L’agent doit redemander.',
+      personHadControl: 'Une personne avait le contrôle, l’agent s’est donc arrêté. Rendez le contrôle, puis demandez-lui de réessayer.',
       agentIsolationUnavailable:
         "L’isolement des agents n’est pas prêt sur cette machine. Demande au propriétaire de la machine de vérifier sa configuration, puis réessaie.",
       tryAgain: "Réessaie",

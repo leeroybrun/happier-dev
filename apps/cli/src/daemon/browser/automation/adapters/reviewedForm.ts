@@ -129,12 +129,13 @@ export function reviewedClickExpression(
   reviewed: Readonly<{ form: BrowserReviewedFormV1; formReviewId?: string }> | Readonly<{ field: Readonly<{ locator: string; value: string }> }>,
 ): string {
   const check = 'form' in reviewed
-    ? `const proposal = globalThis.happierFormProposal;
+    ? `const changed = ${JSON.stringify(reviewed.formReviewId === undefined ? 'policy_denied' : 'reviewed_form_changed')};
+    const proposal = globalThis.happierFormProposal;
     const button = submitButton(control);
     const action = submitAction(control, button);
-    if (proposal?.action !== action.href) return 'policy_denied';
-    ${reviewed.formReviewId === undefined ? '' : `if (proposal.id !== ${JSON.stringify(reviewed.formReviewId)}) return 'policy_denied';`}
-    if (JSON.stringify(readForm(control, button, action)) !== ${JSON.stringify(serializeBrowserReviewedFormV1(reviewed.form))}) return 'policy_denied';`
+    if (proposal?.action !== action.href) return changed;
+    ${reviewed.formReviewId === undefined ? '' : `if (proposal.id !== ${JSON.stringify(reviewed.formReviewId)}) return changed;`}
+    if (JSON.stringify(readForm(control, button, action)) !== ${JSON.stringify(serializeBrowserReviewedFormV1(reviewed.form))}) return changed;`
     : `const fields = ${locate(parseLocator(reviewed.field.locator))};
     if (fields.length !== 1) return 'selector_not_found';
     const [input] = fields;

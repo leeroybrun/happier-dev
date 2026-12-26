@@ -22,6 +22,7 @@ import { WidgetLayoutFragmentActionIdV1Schema } from '../../widgets/fragmentActi
 import { readWidgetLayoutFragmentActionAccountV1, readWidgetLayoutFragmentApprovalNameV1 } from '../../widgets/fragmentActionsV1.js';
 import { machineAccessApprovalDisclosure } from '../specs/machine/access.js';
 import type { ApprovalPresentationContext } from '../actionSpecs.js';
+import { prepareBrowserReviewedClick } from './browser.js';
 import { readActionFailureEnvelope } from './actionFailureEnvelope.js';
 import { ActionInvokeInputSchema } from '../actionInvokeInput.js';
 import { formatQualifiedPluginActionId } from '../../plugins/actions/qualifiedActionId.js';
@@ -443,6 +444,12 @@ export async function prepareApprovalRequest(params: Readonly<{
   if (scm && 'ok' in scm) return scm;
   if (scm && scm.input !== params.input) params = { ...params, input: scm.input, actionArgs: scm.input };
   const scmRepository = scm?.repository;
+  if (params.actionId === 'browser.automation.click' && params.deps.runtimeActionExecute) {
+    const reviewed = await prepareBrowserReviewedClick({ actionId: params.actionId, input: params.input,
+      context: params.context, runtimeActionExecute: params.deps.runtimeActionExecute });
+    if (reviewed && 'ok' in reviewed) return reviewed;
+    if (reviewed) params = { ...params, input: reviewed.input, actionArgs: reviewed.input };
+  }
   if (params.actionId === PLUGIN_SESSION_HOOK_INSTALL_ACTION_ID_V1) {
     const proposal = PluginSessionHookInstallProposalInputV1Schema.safeParse(params.input);
     if (proposal.success) {

@@ -537,6 +537,8 @@ function readFailureFallbackMessage(record: Record<string, unknown>, options?: F
     if (code === 'sandbox_unavailable' || code === 'managed_package_missing' || code === 'browser_runtime_provisioning_failed') {
         return resolveReasonCopy({ kind: 'browserFrame', reasonCode: code }).body;
     }
+    if (code === 'reviewed_form_changed') return t('errors.reviewedFormChanged');
+    if (code === 'human_interrupted') return t('errors.personHadControl');
     if (code === 'profile_exists') return t('browserShell.profile.management.profileExists');
     if (code === 'profile_not_found') return t('browserShell.profile.management.profileNotFound');
     if (code === 'profile_unavailable') return t('browserShell.profile.management.profileUnavailable');

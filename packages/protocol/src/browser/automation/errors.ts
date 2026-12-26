@@ -18,6 +18,7 @@ export const BrowserAutomationErrorCodeV1Schema = lazyZodSchema(() => z.enum([
   'owner_mismatch',
   'page_thread_blocked',
   'policy_denied',
+  'reviewed_form_changed',
   'runtime_unavailable',
   'selector_not_found',
   'stale_navigation',

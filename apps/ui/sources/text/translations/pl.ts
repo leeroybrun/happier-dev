@@ -8760,6 +8760,8 @@ encryptedUnavailable: "Zaszyfrowane dane niedostępne",
       pluginCodeUnreadableOpenSecurity: "Twoje oddzielne konto użytkownika nie ma dostępu do kodu wtyczek. Otwórz stronę Zabezpieczenia tej maszyny i skonfiguruj oddzielnych użytkowników, a następnie uruchom ponownie Happier na maszynie i spróbuj ponownie.",
       requesterSessionCustodyUnavailable: "Nie udało się przywrócić dostępu osoby żądającej do tej sesji. Otwórz ją ponownie z pierwotnego konta lub poproś administratora maszyny o sprawdzenie dostępu.",
       agentIsolationWorkspaceUnavailable: "Wybierz dozwoloną przestrzeń roboczą lub ścieżkę dla tej sesji i spróbuj ponownie.",
+      reviewedFormChanged: 'Nic nie wysłano, bo formularz zmienił się po zadaniu pytania. Agent musi zapytać ponownie.',
+      personHadControl: 'Sterowanie miała osoba, więc agent przerwał. Oddaj sterowanie i poproś go o ponowną próbę.',
       agentIsolationUnavailable:
         "Izolacja agentów nie jest gotowa na tej maszynie. Poproś właściciela maszyny o sprawdzenie konfiguracji i spróbuj ponownie.",
       tryAgain: "Spróbuj ponownie",
