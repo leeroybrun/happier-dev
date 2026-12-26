@@ -25,7 +25,7 @@ import { pendingPublicationResult, type PendingPublicationFields } from "./pendi
 import { isRetainedPendingContextForPublisherInTx, placeInputAdmissionReceipt } from './retainedPendingContext';
 import type { SessionRuntimeIssueV1 } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
 import { projectSessionRuntimeIssueMetadataV1 } from '@happier-dev/protocol/sessions/control/runtimeIssueMetadataV1';
-import { isRefusedPendingInput, isUnavailablePendingProviderPredecessor, wasRefusedInputSentAgain } from './selectPendingProviderInvocation';
+import { isRefusedPendingInput, isUnavailablePendingProviderPredecessor, RETURNED_CONDITIONAL_STEER_REASON, wasRefusedInputSentAgain } from './selectPendingProviderInvocation';
 import { resolveSessionAccountChangePublications, type SessionAccountChangePublication } from "@/app/session/changeTracking/markAccountChangesForSessionAccounts";
 import { reconcileSessionPendingQueueStateInTx } from "@/app/session/pending/reconcileSessionPendingQueueState";
 import { readPendingQueueCountsInTx } from "@/app/session/pending/materializeNextPendingMessage";
@@ -5224,15 +5224,15 @@ export async function blockPendingDelivery(params: {
                     // uncertainty (or a terminal disposition) into replay proof.
                     return { ok: false, error: "delivery-settlement-conflict" } as const;
                 }
-                if (reason === "conditional_steer_unavailable") {
+                if (reason === RETURNED_CONDITIONAL_STEER_REASON) {
                     const requestedAction = PendingRequestedActionV1StoredSchema.safeParse(existing.requestedAction);
                     if (
                         existing.status === "queued"
                         && existing.deliveryState === null
-                        && existing.deliveryBlockedReason === null
+                        && existing.deliveryBlockedReason === reason
                         && existing.providerAction === null
                         && requestedAction.success
-                        && requestedAction.data.kind === "enqueue"
+                        && requestedAction.data.kind === "steer_if_active"
                     ) {
                         return {
                             ok: true,
@@ -5262,10 +5262,12 @@ export async function blockPendingDelivery(params: {
                             providerAction: "steer",
                             updatedAt: existing.updatedAt,
                         },
-                        data: pendingRequestedActionReplacementData(
-                            { v: 1, kind: "enqueue" },
-                            nextUpdatedAt,
-                        ),
+                        data: {
+                            deliveryState: null,
+                            deliveryBlockedReason: reason,
+                            providerAction: null,
+                            updatedAt: nextUpdatedAt,
+                        },
                     });
                     if (updated.count !== 1) {
                         return { ok: false, error: "delivery-settlement-conflict" } as const;

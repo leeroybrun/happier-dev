@@ -143,15 +143,19 @@ const explicitPriorityActions = [
     { v: 1, kind: 'send_now' }, { v: 1, kind: 'steer_now' },
 ] as const satisfies readonly PendingRequestedActionV1[];
 const steeringPolicyAction = { v: 1, kind: 'steer_if_active' } as const satisfies PendingRequestedActionV1;
+export const RETURNED_CONDITIONAL_STEER_REASON = 'conditional_steer_unavailable';
 const priorityActions = [
     ...explicitPriorityActions, steeringPolicyAction, { v: 2, kind: 'recover_execution_run' },
 ] as const satisfies readonly PendingRequestedActionV1[];
 
 export function readExactPendingProviderActions(foregroundState: PendingClaimForegroundState, explicitActionsOnly = false) {
-    return (explicitActionsOnly ? explicitPriorityActions : priorityActions).flatMap(action => {
+    const actions = (explicitActionsOnly ? explicitPriorityActions : priorityActions).flatMap(action => {
         const providerAction = resolvePendingPriorityInvocation(action.kind, foregroundState, false);
         return providerAction ? [{ action, providerAction }] : [];
     });
+    return !explicitActionsOnly && foregroundState === 'ready'
+        ? [...actions, { action: steeringPolicyAction, providerAction: 'send' as const, returnedSteer: true as const }]
+        : actions;
 }
 
 export function readBackgroundSteeringInvocation(
@@ -174,7 +178,8 @@ function selectExactAction(row: PendingInvocationCandidate, actions: ReturnType<
     } catch {
         return null;
     }
-    const exact = actions.find(candidate => candidate.action.kind === action.kind);
+    const exact = actions.find(candidate => candidate.action.kind === action.kind
+        && (!('returnedSteer' in candidate) || row.deliveryBlockedReason === RETURNED_CONDITIONAL_STEER_REASON));
     return exact ? { localId: row.localId, providerAction: exact.providerAction } : null;
 }
 
@@ -218,14 +223,23 @@ export function selectPendingProviderInvocation(params: Readonly<{
     // Automatic claims remain FIFO. An explicit action instead targets its exact localId and may
     // bypass ordinary or blocked predecessors; any unresolved delivering claim is rejoined before
     // this selector and remains a hard predecessor above, except for the steer pipeline.
-    const actions = readExactPendingProviderActions(params.foregroundState, params.explicitActionsOnly !== undefined);
+    let actions = readExactPendingProviderActions(params.foregroundState, params.explicitActionsOnly !== undefined);
+    let waitingForReturnedSteer = false;
     for (const row of ordered) {
         const exactAction = selectExactAction(row, actions);
         if (!exactAction) continue;
         if (steerPipelineOpen && exactAction.providerAction !== 'steer') break;
+        // The Agent already refused this steer before taking it. Wait for the next turn
+        // boundary and keep later conditional steers behind it.
+        if (exactAction.providerAction === 'steer' && row.deliveryBlockedReason === RETURNED_CONDITIONAL_STEER_REASON) {
+            waitingForReturnedSteer = true;
+            actions = readExactPendingProviderActions(params.foregroundState, true);
+            continue;
+        }
         return exactAction;
     }
     if (params.explicitActionsOnly) return { deferredReason: params.explicitActionsOnly };
+    if (waitingForReturnedSteer) return { deferredReason: 'waiting_for_foreground_turn' };
     if (steerPipelineOpen) return { deferredReason: 'waiting_for_predecessor' };
 
     let activity: 'idle' | 'active' | 'unknown' | undefined;

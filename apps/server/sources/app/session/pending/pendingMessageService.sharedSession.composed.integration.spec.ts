@@ -5664,24 +5664,46 @@ describe("pendingMessageService (shared sessions)", () => {
         });
     });
 
-    it("atomically requeues a conditional steer rejected before provider effect", async () => {
+    it.each(["ordinary Session", "kept Run"] as const)("delivers a refused conditional steer in the %s before later steers", async destination => {
         const owner = await createAccount("conditional-steer-fallback-owner");
         const session = await createSession(owner.id);
         const localId = `conditional-steer-fallback-${randomUUID()}`;
-
-        await enqueuePendingMessage({
-            actorUserId: owner.id,
+        const scope = { actorUserId: owner.id, sessionId: session.id };
+        const publisher = await createCurrentPendingPublisher({ accountId: owner.id, sessionId: session.id });
+        const target = destination === "kept Run"
+            ? { targetExecutionRunId: "kept-run", expectedSidechainId: "kept-sidechain" }
+            : {};
+        if (target.targetExecutionRunId) {
+            await db.machine.update({ where: { id: publisher.machineId }, data: {
+                installationId: 'steerkeep-installation',
+                operationProtocolCapabilities: { sessionInputAdmission: { protocolVersions: [1, 2] } },
+                operationProtocolCapabilitiesRevision: 1,
+            } });
+        }
+        const activity = createHostRuntimeActivityProjection({
             sessionId: session.id,
-            localId,
-            ciphertext: "cipher-conditional-steer-fallback",
-            requestedAction: { v: 1, kind: "steer_if_active" },
+            agentRuntimeApplicability: "not_applicable",
+            enqueueRegisteredSessionStateFieldMutation: async mutation => {
+                if (mutation.op.kind !== "set") throw new Error("expected an Activity snapshot");
+                const result = await publisher.presence.publishSnapshot({
+                    socket: publisher.socket, binding: publisher, completeSnapshot: mutation.op.value,
+                });
+                expect(["applied", "unchanged"]).toContain(result.status);
+            },
         });
-        const claim = await materializeNextPendingMessage({
-            actorUserId: owner.id,
-            sessionId: session.id,
-            deliveryState: "provider",
-            foregroundState: "active_steerable",
+        onTestFinished(() => activity.dispose());
+        await activity.bindExecutionRuns().observeSnapshot({ state: "active", activeCount: 1 });
+        const enqueue = (id: string, kind: "enqueue" | "steer_if_active" | "steer_now") => enqueuePendingMessage({
+            ...scope, targetExecutionRunId: target.targetExecutionRunId, targetMachineId: publisher.machineId,
+            localId: id, ciphertext: `cipher-${id}`, requestedAction: { v: 1, kind },
         });
+        const claimNext = (foregroundState: "active_steerable" | "ready") => materializeNextPendingMessage({
+            ...scope, ...target, publisherAuthority: publisher, deliveryState: "provider",
+            deliveryTiming: "after_runtime_idle", foregroundState,
+        });
+        await expect(enqueue("queue-on-purpose", "enqueue")).resolves.toMatchObject({ ok: true });
+        await expect(enqueue(localId, "steer_if_active")).resolves.toMatchObject({ ok: true });
+        const claim = await claimNext("active_steerable");
         expect(claim).toMatchObject({
             ok: true,
             didMaterialize: true,
@@ -5692,54 +5714,41 @@ describe("pendingMessageService (shared sessions)", () => {
             },
         });
 
-        await expect(blockPendingDelivery({
-            actorUserId: owner.id,
-            sessionId: session.id,
-            localId,
-            reason: "conditional_steer_unavailable",
-        })).resolves.toMatchObject({
-            ok: true,
-            didUpdate: true,
-            pendingCount: 1,
-            pendingBlockedCount: 0,
+        const returnSteer = () => blockPendingDelivery({
+            ...scope, ...target, publisherAuthority: publisher, localId, reason: "conditional_steer_unavailable",
         });
-        await expect(db.sessionPendingMessage.findUniqueOrThrow({
-            where: { sessionId_localId: { sessionId: session.id, localId } },
-            select: {
-                requestedAction: true,
-                providerAction: true,
-                deliveryState: true,
-                deliveryBlockedReason: true,
+        await expect(returnSteer()).resolves.toMatchObject({ ok: true, didUpdate: true, pendingBlockedCount: 0 });
+        await expect(returnSteer()).resolves.toMatchObject({ ok: true, didUpdate: false, pendingBlockedCount: 0 });
+        const accept = (id: string) => resolveAcceptedPendingDelivery({
+            ...scope, ...target, publisherAuthority: publisher, localId: id,
+        });
+
+        const laterId = "later-steer";
+        await expect(enqueue(laterId, "steer_if_active")).resolves.toMatchObject({ ok: true });
+        await expect.soft(claimNext("active_steerable")).resolves.toMatchObject({
+            ok: true, didMaterialize: false, deferredReason: "waiting_for_foreground_turn",
+        });
+        await expect(enqueue("explicit-steer", "steer_now")).resolves.toMatchObject({ ok: true });
+        await expect(claimNext("active_steerable")).resolves.toMatchObject({
+            ok: true, didMaterialize: true, message: { localId: "explicit-steer", providerAction: "steer" },
+        });
+        await expect(accept("explicit-steer")).resolves.toMatchObject({ ok: true, didResolve: true });
+        await expect(claimNext("ready")).resolves.toMatchObject({
+            ok: true, didMaterialize: true, message: {
+                localId, providerAction: "send", requestedAction: { v: 1, kind: "steer_if_active" },
             },
-        })).resolves.toEqual({
-            requestedAction: { v: 1, kind: "enqueue" },
-            providerAction: null,
-            deliveryState: null,
-            deliveryBlockedReason: null,
         });
-
-        await expect(blockPendingDelivery({
-            actorUserId: owner.id,
-            sessionId: session.id,
-            localId,
-            reason: "conditional_steer_unavailable",
-        })).resolves.toMatchObject({
-            ok: true,
-            didUpdate: false,
-            pendingCount: 1,
-            pendingBlockedCount: 0,
+        await expect(accept(localId)).resolves.toMatchObject({ ok: true, didResolve: true });
+        await expect(claimNext("active_steerable")).resolves.toMatchObject({
+            ok: true, didMaterialize: true, message: { localId: laterId, providerAction: "steer" },
         });
-
-        // The turn that handed it back is never offered it again. It goes out by itself once that turn is over.
-        const claimNext = (foregroundState: "active_steerable" | "ready") => materializeNextPendingMessage({
-            actorUserId: owner.id, sessionId: session.id, deliveryState: "provider", foregroundState,
-        });
+        await expect(accept(laterId)).resolves.toMatchObject({ ok: true, didResolve: true });
         await expect(claimNext("active_steerable")).resolves.toMatchObject({
             ok: true, didMaterialize: false, deferredReason: "waiting_for_foreground_turn",
         });
-        await expect(claimNext("ready")).resolves.toMatchObject({
-            ok: true, didMaterialize: true, message: { localId, providerAction: "send" },
-        });
+        await expect(claimNext("ready")).resolves.toMatchObject(target.targetExecutionRunId
+            ? { ok: true, didMaterialize: true, message: { localId: "queue-on-purpose", providerAction: "send" } }
+            : { ok: true, didMaterialize: false, deferredReason: "waiting_for_runtime_activity" });
     });
 
     it("keeps an explicit steer strict when steering is unavailable before provider effect", async () => {

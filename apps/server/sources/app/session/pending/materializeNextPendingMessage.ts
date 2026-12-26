@@ -43,6 +43,7 @@ import {
     readBackgroundSteeringInvocation,
     readExactPendingProviderActions,
     readPendingSteerCustody,
+    RETURNED_CONDITIONAL_STEER_REASON,
     isUnavailablePendingProviderPredecessor,
     selectPendingProviderInvocation,
     wasRefusedInputSentAgain,
@@ -732,10 +733,11 @@ async function materializePendingTargetInTx(
             if (targetCandidates) {
                 pendingCandidates = visibleCandidates(targetCandidates);
             } else {
-                const makeExactActionWhere = (actions: readonly { action: PendingRequestedActionV1 }[]) => ({
+                const makeExactActionWhere = (actions: readonly { action: PendingRequestedActionV1; returnedSteer?: true }[]) => ({
                     ...candidateScope,
                     deliveryState: null,
-                    OR: actions.map(({ action }) => ({
+                    OR: actions.map(({ action, returnedSteer }) => ({
+                        ...(returnedSteer ? { deliveryBlockedReason: RETURNED_CONDITIONAL_STEER_REASON } : {}),
                         AND: [
                             { requestedAction: jsonPathEquals(['kind'], action.kind) },
                             { requestedAction: jsonPathEquals(['v'], action.v) },
@@ -763,6 +765,21 @@ async function materializePendingTargetInTx(
                     where: { ...(earliestExact ? exactActionWhere : candidateScope), position: earliest.position },
                     select: pendingClaimCandidateSelect,
                 })) : [];
+                if (earliestExact && foregroundState === 'active_steerable'
+                    && pendingCandidates.some(row => row.deliveryBlockedReason === RETURNED_CONDITIONAL_STEER_REASON)) {
+                    // The returned steer holds later automatic steers. Still offer the next explicit action.
+                    const explicitWhere = makeExactActionWhere(readExactPendingProviderActions(foregroundState, true));
+                    const explicit = await tx.sessionPendingMessage.findFirst({
+                        where: { ...explicitWhere, position: { gt: earliestExact.position } },
+                        orderBy: { position: 'asc' }, select: { position: true },
+                    });
+                    if (explicit) {
+                        pendingCandidates.push(...visibleCandidates(await tx.sessionPendingMessage.findMany({
+                            where: { ...explicitWhere, position: explicit.position },
+                            select: pendingClaimCandidateSelect,
+                        })));
+                    }
+                }
                 if (earliest && !earliestExact && pendingFifoNeedsSuccessors(pendingCandidates)) {
                     pendingCandidates = visibleCandidates(await tx.sessionPendingMessage.findMany({
                         where: candidateScope,
@@ -856,8 +873,9 @@ async function materializePendingTargetInTx(
                     pendingBlockedCount: sessionBefore.pendingBlockedCount, pendingVersion: sessionBefore.pendingVersion,
                     deferredReason: 'waiting_for_predecessor', deliveryState: noopDeliveryState } as const;
             }
-            const isActivityBlindAction = requestedAction.kind !== 'recover_execution_run'
-                && resolvePendingPriorityInvocation(requestedAction.kind, foregroundState, false) !== null;
+            const isActivityBlindAction = nextPending.deliveryBlockedReason === RETURNED_CONDITIONAL_STEER_REASON
+                || (requestedAction.kind !== 'recover_execution_run'
+                    && resolvePendingPriorityInvocation(requestedAction.kind, foregroundState, false) !== null);
             const requiresRuntimeActivityRevision = params.targetExecutionRunId === null && deliveryTiming === "after_runtime_idle"
                 && !isActivityBlindAction;
             // The fenced Session row supplies the revision used by the idle decision.
