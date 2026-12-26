@@ -49,6 +49,7 @@ export type WorkflowSentenceDraft = Readonly<{
     draftActions: WorkflowMountedDraftActions;
     saving: boolean;
     failed: string | null;
+    recovery: Readonly<{ label: string; onPress: () => void }> | undefined;
     saved: WorkflowEditorSavedRevision | null;
     openInEditor: () => ReturnType<typeof prepareWorkflowSentenceEditorEntry>;
 }>;

@@ -283,7 +283,8 @@ export function useWorkflowTriggerEditing(params: Readonly<{
         const state = stateRef.current;
         const captured = draft === undefined ? state : { ...state, draft };
         const capturedIdentities = identitiesRef.current;
-        const lifetime = params.accountLifetime === undefined ? captureActiveServerAccountScopeCurrentness() : params.accountLifetime;
+        const fallbackLifetime = params.accountLifetime === undefined ? captureActiveServerAccountScopeCurrentness() : null;
+        const lifetime = params.accountLifetime ?? fallbackLifetime;
         const current = () => mounted.current && identityRef.current === captured.identity && lifetime?.isCurrent() === true && isCurrent();
         if (!current()) return 'stale';
         if (!isWorkflowTriggerDraftDirty(captured.draft)) return 'saved';
@@ -373,8 +374,9 @@ export function useWorkflowTriggerEditing(params: Readonly<{
                 : remaining.updates[failedId]?.trigger ?? captured.set?.triggers.find(row => row.id === failedId);
             const exactTurnError = formatExactTurnAutomationError(outcome.error);
             const failedAdd = failedId === undefined ? remaining.adds[0] : undefined;
+            const scopedLifetime = params.accountLifetime ?? (fallbackLifetime && 'scope' in fallbackLifetime ? fallbackLifetime : null);
             const recovery = exactTurnError?.kind === 'stale' && failedAdd && isExactTurnWorkflowTrigger(failedAdd.trigger)
-                && lifetime && 'scope' in lifetime
+                && scopedLifetime
                 ? {
                     label: exactTurnError.action,
                     readDraftWithCurrentTurn: () => {
@@ -383,7 +385,7 @@ export function useWorkflowTriggerEditing(params: Readonly<{
                         const row = draft.adds.find(add => add.clientId === failedAdd.clientId);
                         if (!row || !isExactTurnWorkflowTrigger(row.trigger)
                             || !sameStrictJsonValue(row.trigger, failedAdd.trigger, { omitUndefinedObjectMembers: true })) return null;
-                        const trigger = readCurrentExactTurnWorkflowTrigger(row.trigger, lifetime);
+                        const trigger = readCurrentExactTurnWorkflowTrigger(row.trigger, scopedLifetime);
                         return trigger ? { ...draft, adds: draft.adds.map(add => add === row ? { ...row, trigger } : add) } : null;
                     },
                 } : undefined;

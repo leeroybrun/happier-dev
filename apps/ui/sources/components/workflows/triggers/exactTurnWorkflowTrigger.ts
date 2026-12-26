@@ -1,7 +1,7 @@
 import type {
   AutomationSessionLifecycleTriggerInput,
-  AutomationTriggerDefinitionInput,
 } from '@happier-dev/protocol/automations/automationTriggerDefinition';
+import type { SessionTriggerDefinitionInputV1 } from '@happier-dev/protocol/workflows/triggers/workflowTriggerActionsV1';
 
 type AuthoredSessionLifecycleTrigger = Exclude<AutomationSessionLifecycleTriggerInput, { triggerDefinitionEnvelope: unknown }>;
 
@@ -11,7 +11,7 @@ export type ExactTurnWorkflowTrigger = AuthoredSessionLifecycleTrigger & {
 };
 
 export function isExactTurnWorkflowTrigger(
-  trigger: AutomationTriggerDefinitionInput | undefined,
+  trigger: SessionTriggerDefinitionInputV1 | undefined,
 ): trigger is ExactTurnWorkflowTrigger {
   return trigger?.kind === 'sessionLifecycle' && !('triggerDefinitionEnvelope' in trigger)
     && trigger.subject?.kind === 'session' && trigger.policy.kind === 'currentTurn';
