@@ -22,17 +22,19 @@ describe('GitHub repository directory Action', () => {
       services: transport.context.services });
     try {
       const first = await kit.invokeAction(GITHUB_REPOSITORY_DIRECTORY_ACTION_ID_V1, { credentialRef: GITHUB_TEST_ACCOUNT });
-      expect(GithubRepositoryDirectoryResultV1Schema.parse(first)).toEqual(first);
+      const page = GithubRepositoryDirectoryResultV1Schema.parse(first);
+      expect(page).toEqual(first);
+      if (page.kind !== 'page') throw new Error('Expected a repository page');
       expect(first).toMatchObject({ kind: 'page', repositories: [{ repositoryKey: 'octo-org/example-app', defaultBranch: 'main' }], partial: false });
-      expect(first.nextCursor).toEqual(expect.any(String));
+      if (page.nextCursor === null) throw new Error('Expected the next repository page cursor');
       const next = await kit.invokeAction(GITHUB_REPOSITORY_DIRECTORY_ACTION_ID_V1,
-        { credentialRef: GITHUB_TEST_ACCOUNT, cursor: first.nextCursor });
+        { credentialRef: GITHUB_TEST_ACCOUNT, cursor: page.nextCursor });
       expect(next).toMatchObject({ kind: 'page', repositories: [], nextCursor: null });
       const search = await kit.invokeAction(GITHUB_REPOSITORY_DIRECTORY_ACTION_ID_V1,
         { credentialRef: GITHUB_TEST_ACCOUNT, query: 'example' });
       expect(search).toMatchObject({ kind: 'page', repositories: [{ repositoryKey: 'octo-org/example-app', defaultBranch: 'main' }] });
       expect(await kit.invokeAction(GITHUB_REPOSITORY_DIRECTORY_ACTION_ID_V1,
-        { credentialRef: GITHUB_TEST_ACCOUNT, query: 'different', cursor: first.nextCursor })).toEqual({
+        { credentialRef: GITHUB_TEST_ACCOUNT, query: 'different', cursor: page.nextCursor })).toEqual({
         kind: 'failed', code: 'github_repository_cursor_invalid',
       });
       expect(transport.requests.map(request => new URL(request.url).pathname)).toEqual([

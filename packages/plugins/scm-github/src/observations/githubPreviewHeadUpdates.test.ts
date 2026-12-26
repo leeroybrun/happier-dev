@@ -5,7 +5,7 @@ import {
   createGithubOpenPreviewPullRequestReader,
   readGithubPreviewHeadUpdates,
 } from './githubPreviewHeadUpdates.js';
-import type { GithubApiClientV1 } from './githubApiClient.js';
+import type { GithubApiClientV1, GithubApiResponseV1 } from './githubApiClient.js';
 
 function createDeferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -168,7 +168,8 @@ describe('readGithubPreviewHeadUpdates concurrency contracts', () => {
           ])),
         };
       },
-    } as unknown as GithubApiClientV1;
+      requestWithoutFollowingRedirects: async () => { throw new Error('Unexpected request without following redirects'); },
+    };
 
     const context = {
       signal: new AbortController().signal,
@@ -266,7 +267,7 @@ describe('readGithubPreviewHeadUpdates concurrency contracts', () => {
     const requests: { url: string; headers?: Record<string, string> }[] = [];
     const etag = '"open-pulls-etag-1"';
     const client: GithubApiClientV1 = {
-      async request(req) {
+      async request(req): Promise<GithubApiResponseV1> {
         requests.push({ url: req.url, headers: req.headers });
         const parsed = new URL(req.url);
         if (parsed.pathname === '/repos/octo-org/example-app/pulls') {
@@ -291,7 +292,8 @@ describe('readGithubPreviewHeadUpdates concurrency contracts', () => {
           )),
         };
       },
-    } as unknown as GithubApiClientV1;
+      requestWithoutFollowingRedirects: async () => { throw new Error('Unexpected request without following redirects'); },
+    };
 
     const context = {
       signal: new AbortController().signal,

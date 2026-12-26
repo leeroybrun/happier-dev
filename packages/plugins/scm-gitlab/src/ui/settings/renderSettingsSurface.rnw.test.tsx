@@ -63,7 +63,7 @@ async function mountSettings(): Promise<PluginUiTestkit> {
       adapter: createPluginUiRnwSemanticSurfaceAdapter(),
       handlers: {
         executeAction: async ({ action, input }) => await executeAction({ action, input }),
-        openConnectedAccounts: async ({ request }) => { openedPurposes.push(request); return null; },
+        openConnectedAccounts: async ({ request }) => { openedPurposes.push(request); },
       },
     });
   });

@@ -117,7 +117,7 @@ describe('W62 scm-github perf cost contracts', () => {
     });
     const client: GithubApiClientV1 = {
       request: async () => response,
-      requestManualRedirect: async () => {
+      requestWithoutFollowingRedirects: async () => {
         throw new Error('unused');
       },
     };
@@ -164,6 +164,7 @@ describe('W62 scm-github perf cost contracts', () => {
       user: { id: 500, login: 'alice', type: 'User' },
     }));
     const client: GithubApiClientV1 = {
+      requestWithoutFollowingRedirects: async () => { throw new Error('Unexpected request without following redirects'); },
       request: async () => ({
         status: 200,
         headers: { 'x-ratelimit-remaining': '5000' },

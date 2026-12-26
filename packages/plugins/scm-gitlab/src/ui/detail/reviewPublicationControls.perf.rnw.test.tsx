@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import * as React from 'react';
+import { completeReviewPublicationComment } from '../../../../../plugin-ui/src/testing/reviewPublicationPreview.testSupport.js';
 import { act } from 'react';
 import * as reviewsSdk from '@happier-dev/plugin-sdk/reviews';
 import { createPluginUiActionControlTestHost, createPluginUiTestkit, createSurfaceContextFixture } from '@happier-dev/plugin-sdk/testing';
@@ -66,8 +67,10 @@ const INPUT = {
 
 const PROPOSALS: GitlabReviewProposalReadV1 = {
   status: 'ready',
-  proposals: Array.from({ length: 20 }, (_, index) => ({
+  proposals: Array.from({ length: 20 }, (_, index) => completeReviewPublicationComment({
+    reviewId: 'review-1',
     id: `review-comment-${index + 1}`,
+    state: 'proposed' as const,
     body: `Finding body ${index + 1}`,
     serverRevision: 1,
     anchor: { kind: 'line' as const, filePath: `src/file-${index + 1}.ts`, line: index + 1, side: 'after' as const },
@@ -143,7 +146,7 @@ describe('GitLab GitlabMergeRequestPublicationControls performance contracts', (
               commentIds: (input as { commentIds: string[] }).commentIds, findings: [] };
           },
           readResource: async ({ resource }) => {
-            if ('hostRead' in resource && resource.hostRead === 'review.get') reviewGetCalls.push(resource);
+            if (typeof resource !== 'string' && 'hostRead' in resource && resource.hostRead === 'review.get') reviewGetCalls.push(resource);
             return {
               contentType: 'application/json',
               digest: `sha256:${'1'.repeat(64)}`,

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { CONNECTED_SERVICES_ACCOUNTS_LIST_ACTION_ID_V1 as listConnectedAccounts, emptySavedAccounts as emptyConnectedAccounts } from '../../../../../triage-sources/src/settings/connectedAccounts.test-support.js';
 import type { JsonValue } from '@happier-dev/plugin-sdk';
 import { createPluginUiTestkit, createSurfaceContextFixture } from '@happier-dev/plugin-sdk/testing';
 import type { PluginUiTestkit } from '@happier-dev/plugin-sdk/testing';
@@ -54,8 +55,6 @@ async function executeAction(
   return { kind: 'read', status: 'complete', instances: [] };
 }
 
-const emptyConnectedAccounts = { accounts: [], pools: [], source: { completeness: 'complete', observedAtMs: null }, healthBasis: 'credentials' } satisfies JsonValue;
-const listConnectedAccounts = 'connectedServices.accounts.list';
 
 async function mountSettings(handler = executeAction, surfaceContext = createSurfaceContextFixture(),
   readAccounts: (input: unknown) => JsonValue = input => { recorded.push({ action: listConnectedAccounts, input }); return emptyConnectedAccounts; },
@@ -70,7 +69,7 @@ async function mountSettings(handler = executeAction, surfaceContext = createSur
       adapter: createPluginUiRnwSemanticSurfaceAdapter(),
       handlers: {
         executeAction: async ({ action, input }) => action === listConnectedAccounts ? readAccounts(input) : await handler({ action, input }),
-        openConnectedAccounts: async ({ request }) => { openedPurposes.push(request); return null; },
+        openConnectedAccounts: async ({ request }) => { openedPurposes.push(request); },
       },
     });
   });
@@ -119,7 +118,7 @@ describe('the mounted GitHub PRs & Issues settings page', () => {
     const account = { ...GITHUB_TEST_ACCOUNT, accountId: 'saved-fine-grained-token' };
     const calls: unknown[] = [];
     const administrations: unknown[] = [];
-    const page = await mountSettings(async ({ action, input }) => {
+    const page = await mountSettings(async ({ action, input }): Promise<JsonValue> => {
       const ref = action as Readonly<{ localId?: string }>;
       calls.push(action);
       if (ref.localId === GITHUB_TRIAGE_ACTION_IDS_V1.listInstances) return { kind: 'complete', candidates: [], failures: [] };

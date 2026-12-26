@@ -293,10 +293,10 @@ describe('GitHub preview-status registered Action', () => {
     expect(stub.requests.filter(request => request.method === 'POST')).toHaveLength(0);
   });
 
-  it.each([
+  it.each<NonNullable<NonNullable<Parameters<typeof previewStatusTransport>[0]>['nativeProviderPreview']>>([
     { v: 1, kind: 'matched', providerDeploymentId: 'native-preview', url: 'https://native-preview.example.test/', state: 'cancelled' },
     { v: 1, kind: 'unmatched' },
-  ] as const)('carries the native provider result `$kind` without a Happier child or a Forge write', async nativeProviderPreview => {
+  ])('carries the native provider result `$kind` without a Happier child or a Forge write', async nativeProviderPreview => {
     const stub = previewStatusTransport({ pullRequestState: 'open', nativeProviderPreview });
     // What the Overview sends once its Environment list has no child for this pull request.
     const result = await invokeRegisteredGithubMutation('github/pull-request/preview', {

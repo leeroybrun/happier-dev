@@ -13,6 +13,7 @@ import { GITHUB_PLUGIN_ID } from './githubProviderContracts.js';
 import { readGithubChecksConditionBatch } from '../triage/checksCondition.js';
 import {
   createStubGithubTransport,
+  type StubHttpResponse,
   createTestGithubApiClient,
 } from '../triage/testkit/githubTriage.test-support.js';
 
@@ -121,7 +122,7 @@ describe('SCM-GitHub checkpoint retirement batch & witness pagination cost contr
     const sha = 'a'.repeat(40);
 
     const transport = createStubGithubTransport({
-      respond: async (req) => {
+      respond: async (req): Promise<StubHttpResponse> => {
         const url = req.url;
         if (url.endsWith('/graphql')) {
           return {

@@ -193,7 +193,7 @@ it('fetches failure logs and annotations across independent jobs in parallel whi
     const promise = new Promise<T>(res => { resolve = res; });
     return { promise, resolve };
   };
-  type StubResponse = ReturnType<Parameters<typeof createStubGithubTransport>[0]['respond']>;
+  type StubResponse = Awaited<ReturnType<Parameters<typeof createStubGithubTransport>[0]['respond']>>;
   const gates = new Map<string, ReturnType<typeof createDeferred<StubResponse>>>();
   const startedUrls: string[] = [];
   const jobs = [

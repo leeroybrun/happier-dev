@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import * as tar from 'tar';
-import { createPluginActionPresentUserGate, ingestPluginManifestV2, normalizePluginActionInputHintsV2, PluginActionContributionV2Schema, PluginNotificationCategoryContributionV2Schema, pluginActionRequiresPresentUserIntent } from '@happier-dev/protocol';
+import { createPluginActionPresentUserGate, ingestPluginManifestV2, normalizePluginActionInputHintsV2, PluginActionContributionV2Schema, PluginConnectedAccountDescriptorContributionV2Schema, PluginEventContributionV1Schema, PluginNotificationCategoryContributionV2Schema, pluginActionRequiresPresentUserIntent } from '@happier-dev/protocol';
 import { assertTriageSourceContributionV1 } from '@happier-dev/triage-protocol/testing/v1';
 import { describe, expect, it } from 'vitest';
 
@@ -47,7 +47,10 @@ const githubAccountHttpIds = [
 ];
 
 it('advertises finite GitHub actions to Account hosts and keeps local transfers on the daemon', () => {
-  const actions = new Map(PLUGIN_MANIFEST.contributes.actions?.map(action => [action.id, action.execution.target]));
+  const actions = new Map(PLUGIN_MANIFEST.contributes.actions?.map(action => {
+    const declaration = PluginActionContributionV2Schema.parse(action);
+    return [declaration.id, declaration.execution.target];
+  }));
   const localActions: ReadonlySet<string> = new Set([
     GITHUB_CI_ACTION_IDS_V1.downloadArtifact,
     GITHUB_CI_ACTION_IDS_V1.downloadJobLog,
@@ -174,8 +177,10 @@ async function readPackedGitHubBrandAsset(): Promise<Buffer> {
 
 describe('GitHub SCM manifest', () => {
   it('opens the GitHub token page with the rights a pull request preview needs already chosen', () => {
-    const mode = PLUGIN_MANIFEST.contributes.connectedAccountDescriptors?.find(account => account.id === GITHUB_CONNECTED_ACCOUNT_ID)
-      ?.authentication.modes.find(candidate => candidate.id === 'fine-grained-pat');
+    const account = PluginConnectedAccountDescriptorContributionV2Schema.parse(
+      PLUGIN_MANIFEST.contributes.connectedAccountDescriptors?.find(account => account.id === GITHUB_CONNECTED_ACCOUNT_ID),
+    );
+    const mode = account.authentication.modes.find(candidate => candidate.id === 'fine-grained-pat');
     if (mode?.kind !== 'manual' || !mode.setup) throw new Error('Expected the fine-grained token guide');
     const url = new URL(mode.setup.url);
     expect(url.origin + url.pathname).toBe('https://github.com/settings/personal-access-tokens/new');
@@ -224,10 +229,13 @@ describe('GitHub SCM manifest', () => {
   });
 
   it('lets the GitHub checks Event select a connected Account and the exact pull request head', () => {
-    const event = PLUGIN_MANIFEST.contributes.events?.find(({ id }) => id === GITHUB_AUTOMATION_EVENT_LOCAL_IDS.checksFailed);
-    expect(event?.automation?.source?.supportedObservationTransports).toEqual(['checkpointedPull']);
+    const event = PluginEventContributionV1Schema.parse(
+      PLUGIN_MANIFEST.contributes.events?.find(({ id }) => id === GITHUB_AUTOMATION_EVENT_LOCAL_IDS.checksFailed),
+    );
+    if (event.kind !== 'event') throw new Error('Expected the checks Event');
+    expect(event.automation?.source.supportedObservationTransports).toEqual(['checkpointedPull']);
     const action = PluginActionContributionV2Schema.parse(
-      PLUGIN_MANIFEST.contributes.actions?.find(({ id }) => id === event?.automation?.source?.setupActionRef?.localId),
+      PLUGIN_MANIFEST.contributes.actions?.find(({ id }) => id === event.automation?.source.setupActionRef?.localId),
     );
     const fields = normalizePluginActionInputHintsV2(action.inputHints, action.inputSchema ?? undefined)?.fields;
     expect(fields).toEqual(expect.arrayContaining([

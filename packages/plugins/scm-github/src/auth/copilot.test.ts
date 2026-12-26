@@ -1,3 +1,4 @@
+import { PluginConnectedAccountDescriptorContributionV2Schema } from '@happier-dev/protocol/connect/plugin-connected-account-authentication-v2';
 import { describe, expect, it } from 'vitest';
 import { projectConnectedAccountLendableMaterialV1, resolveConnectedAccountExportDeclarationV1 } from '@happier-dev/protocol/connect/plugin-connected-account-authentication-v2';
 import { isGithubCopilotCompatibleToken } from './tokenKinds.js';
@@ -73,7 +74,8 @@ describe('GitHub Copilot device authentication', () => {
     expect([...f.values.values()].join('\n')).not.toContain('fake-device');
 
     // For a Session on another person's Machine: the access token, with its expiry when GitHub gave one, and no way to renew it.
-    const declared = PLUGIN_MANIFEST.contributes.connectedAccountDescriptors?.[0]?.authentication?.modes.find(({ id }) => id === 'copilot-device');
+    const declared = PluginConnectedAccountDescriptorContributionV2Schema.parse(PLUGIN_MANIFEST.contributes.connectedAccountDescriptors?.[0])
+      .authentication.modes.find(({ id }) => id === 'copilot-device');
     if (!declared) throw new Error('GitHub Copilot device mode is not declared');
     expect(projectConnectedAccountLendableMaterialV1({ ...resolveConnectedAccountExportDeclarationV1(declared, 'oauth'),
       credential: { v: 1, values: Object.fromEntries(f.values) }, nowMs: Date.now() })).toEqual({ ok: true, credential: { v: 1, values: {

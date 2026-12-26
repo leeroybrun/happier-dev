@@ -1,5 +1,6 @@
 import { PluginError, type JsonValue } from '@happier-dev/plugin-sdk';
-import { createActionExecutor, type ActionExecutorDeps } from '@happier-dev/protocol';
+import { createActionExecutor } from '@happier-dev/protocol';
+import { createActionExecutorBoundaryFixture } from '../../../tests/src/testkit/actionExecutorBoundary.js';
 import { REVIEW_PUBLICATION_PREVIEW_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { ReviewCommentActionInputSchemasV1 } from '@happier-dev/protocol/reviews/comments/actions';
 import { ReviewCommentV1Schema, type ReviewCommentV1 } from '@happier-dev/protocol/reviews/comments/v1';
@@ -9,6 +10,7 @@ import {
 import {
   ScmDiffSummaryResultListResponseSchema, ScmDiffSummaryResultResponseSchema, ScmDiffSummaryResultSchema,
 } from '@happier-dev/protocol/scm/diffSummaryResult';
+import type { ReviewPublicationCommentV1 } from '@happier-dev/protocol/reviews/reviewPublicationPreviewV1';
 import type { ScmComparisonSource } from '@happier-dev/protocol/scm/comparison';
 
 type Round = ReviewArtifactBodyV1['rounds'][number];
@@ -19,6 +21,15 @@ export function completeReviewComment(row: Readonly<Record<string, unknown> & { 
     v: 1, accountId: 'account', threadId: row.id, bodyVersion: 1, edits: [], flags: {}, dispositions: {}, transitions: [],
     state: 'proposed', createdAt: 1, updatedAt: 1, author: { kind: 'user', userId: 'person' }, ...row,
   });
+}
+
+export function completeReviewPublicationComment(
+  row: Readonly<Record<string, unknown> & { id: string }>,
+): ReviewPublicationCommentV1 {
+  const comment = completeReviewComment(row);
+  const { body, snapshot } = comment;
+  if (typeof body !== 'string' || !('kind' in snapshot)) throw new Error('Expected readable Review comment content');
+  return { ...comment, body, snapshot };
 }
 
 export type ReviewPublicationFixtureRound = Readonly<{
@@ -88,7 +99,7 @@ export function createReviewPublicationPreviewFixture(options: Readonly<{
     update: async () => { throw new Error('The preview only reads the Review record.'); },
   });
   const saved = options.rounds.flatMap((round, index) => round.walkthrough ? [savedWalkthrough(rounds[index]!, round.walkthrough)] : []);
-  const executor = createActionExecutor({
+  const executor = createActionExecutor(createActionExecutorBoundaryFixture({
     reviewRecords: () => records,
     reviewCommentAction: async ({ input }) => {
       const request = ReviewCommentActionInputSchemasV1['reviews.comments.list'].parse(input);
@@ -108,9 +119,9 @@ export function createReviewPublicationPreviewFixture(options: Readonly<{
       }
       return ScmDiffSummaryResultResponseSchema.parse({ success: true, result: saved[0] });
     },
-  } as unknown as ActionExecutorDeps);
+  }));
   return {
-    comments: comments as readonly ReviewCommentV1[],
+    comments,
     /** The host's Action answer: the executor's result, or its typed refusal as a PluginError. */
     async preview(input: unknown): Promise<JsonValue> {
       const outcome = await executor.execute(REVIEW_PUBLICATION_PREVIEW_ACTION_ID_V1,

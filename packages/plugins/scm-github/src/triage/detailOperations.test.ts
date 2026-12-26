@@ -3011,6 +3011,7 @@ describe('Packet 3 performance contracts (PR Files instant expand + PR Activity 
       expect(result.kind).toBe('all');
       if (result.kind !== 'all') return;
       expect(isExternalActionResultWithinResponseEnvelopeLimitV1(result)).toBe(true);
+      if (!('rows' in result.comments)) throw new Error('Expected comment rows');
       expect(result.comments.omittedRowCount).toBeGreaterThan(10);
       expect(result.comments.rows.length + result.comments.omittedRowCount).toBe(commentCount);
       expect(result.comments.projectionTruncated).toBe(true);

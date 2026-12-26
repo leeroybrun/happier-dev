@@ -1,3 +1,4 @@
+import { PluginEventContributionV1Schema } from '@happier-dev/protocol';
 import { createPluginHttpFixture } from '@happier-dev/plugin-sdk/testing';
 import { compilePluginJsonSchema } from '@happier-dev/protocol/plugins/actions/json-schema-validation';
 import { describe, expect, it, vi } from 'vitest';
@@ -51,7 +52,7 @@ function jsonResponse(value: unknown, status = 200) {
 
 function automationContext(params: Readonly<{
   connectedAccounts: Readonly<{ materialize: ReturnType<typeof vi.fn>; getBinding?: ReturnType<typeof vi.fn> }>;
-  http: Readonly<{ request: ReturnType<typeof vi.fn> }>;
+  http: Readonly<{ request: NonNullable<Parameters<typeof createPluginHttpFixture>[0]>['request'] }>;
   signal?: AbortSignal;
 }>): PluginInvocationContext {
   return {
@@ -73,8 +74,11 @@ function automationContext(params: Readonly<{
 
 describe('GitHub Automation Event source setup', () => {
   it('lets the Workflow editor invoke the completed-check Event’s declared setup Action', () => {
-    const event = PLUGIN_MANIFEST.contributes.events?.find(({ id }) => id === GITHUB_AUTOMATION_EVENT_LOCAL_IDS.checksCompleted);
-    const setup = event?.automation?.source.setupActionRef;
+    const event = PluginEventContributionV1Schema.parse(
+      PLUGIN_MANIFEST.contributes.events?.find(({ id }) => id === GITHUB_AUTOMATION_EVENT_LOCAL_IDS.checksCompleted),
+    );
+    if (event.kind !== 'event') throw new Error('Expected the completed-check Event');
+    const setup = event.automation?.source.setupActionRef;
     expect(setup?.pluginId).toBe(PLUGIN_MANIFEST.id);
     const action = PLUGIN_MANIFEST.contributes.actions?.find(({ id }) => id === setup?.localId);
     expect(action?.surfaces).toContain('ui');
@@ -113,7 +117,8 @@ describe('GitHub Automation Event source setup', () => {
   });
 
   it('names the events whose text anybody can write in a public repository', () => {
-    const open = PLUGIN_MANIFEST.contributes.events?.flatMap(event => event.automation?.source.strangersCanWrite ? [event.id] : []);
+    const open = PLUGIN_MANIFEST.contributes.events?.map(event => PluginEventContributionV1Schema.parse(event))
+      .flatMap(event => event.kind === 'event' && event.automation?.source.strangersCanWrite ? [event.id] : []);
     expect(open?.sort()).toEqual([GITHUB_AUTOMATION_EVENT_LOCAL_IDS.issueLabeled, GITHUB_AUTOMATION_EVENT_LOCAL_IDS.issueOpened,
       GITHUB_AUTOMATION_EVENT_LOCAL_IDS.pullRequestLifecycle, GITHUB_AUTOMATION_EVENT_LOCAL_IDS.pullRequestOpened].sort());
   });

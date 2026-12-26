@@ -138,7 +138,7 @@ function readableCapabilitiesAnswer(): JsonValue {
 }
 
 /** GitHub's own pull request, as the exact overview read states it. */
-function overviewAnswer(): JsonValue {
+function overviewAnswer() {
   return {
     kind: 'overview',
     kindId: 'pull-request',
@@ -159,7 +159,7 @@ function overviewAnswer(): JsonValue {
     deletions: 142,
     changedFiles: 17,
     branchUpdateEligibility: 'not-behind',
-  } as JsonValue;
+  } satisfies JsonValue;
 }
 
 /** The canonical HTTP testkit runs the actual native-status and operation producer. */
@@ -244,7 +244,7 @@ async function mountPanel(panel: string | (() => string), options: Readonly<{
   /** The Triage frame's panel selection, as its detail body installs it around the source. */
   panelNavigation?: TriageDetailPanelNavigationV1;
   /** Answers one Action before the defaults (a CI write, a changed-files page); `undefined` falls through. */
-  onAction?: (localId: string, input: unknown) => JsonValue | undefined;
+  onAction?: (localId: string, input: unknown) => JsonValue | undefined | Promise<JsonValue | undefined>;
   changedFilesReview?: boolean;
 }> = {}): Promise<PluginUiTestkit> {
   let detail!: PluginUiTestkit;
@@ -306,7 +306,7 @@ async function mountPanel(panel: string | (() => string), options: Readonly<{
           options.reads?.push('review.get');
           const refusal = options.rejectRead?.('review.get');
           if (refusal) throw refusal;
-          const answer = options.onAction?.('review.get', resource.input);
+          const answer = await options.onAction?.('review.get', resource.input);
           if (answer === undefined) throw new PluginError({ code: 'unavailable' });
           const value = JSON.stringify(answer);
           const bytes = new TextEncoder().encode(value);
@@ -318,7 +318,7 @@ async function mountPanel(panel: string | (() => string), options: Readonly<{
           if (typeof resource === 'string' || !('hostRead' in resource) || resource.hostRead !== 'review.get')
             throw new PluginError({ code: 'unsupported_method' });
           // A real host acknowledges the current digest before it can push an invalidation.
-          const value = JSON.stringify(options.onAction?.('review.get', resource.input));
+          const value = JSON.stringify(await options.onAction?.('review.get', resource.input));
           if (value === undefined) throw new PluginError({ code: 'unavailable' });
           return { digest: `sha256:${createHash('sha256').update(value).digest('hex')}` };
         },
@@ -335,7 +335,7 @@ async function mountPanel(panel: string | (() => string), options: Readonly<{
           }
           const localId = typeof action === 'string' ? action : action.localId;
           options.reads?.push(localId);
-          const answered = options.onAction?.(localId, input);
+          const answered = await options.onAction?.(localId, input);
           if (answered !== undefined) return answered;
           const refusal = options.rejectRead?.(localId);
           if (refusal !== undefined) throw refusal;

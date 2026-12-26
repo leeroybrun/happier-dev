@@ -1,3 +1,5 @@
+import { PluginHostAccessRequestV2Schema } from '@happier-dev/protocol';
+import { parsePluginManifest, type PluginTestkitManifest } from '@happier-dev/plugin-sdk/manifest';
 import type { JsonValue, PluginServices } from '@happier-dev/plugin-sdk';
 import { createPluginTestkit } from '@happier-dev/plugin-sdk/testing';
 import { createInMemoryAccountCollection } from '@happier-dev/plugin-sdk/collections';
@@ -54,10 +56,10 @@ export async function createGithubSessionRelationTestkit(options: Readonly<{ ref
         if (definition.id === collections.CHANNEL_DELIVERIES_COLLECTION.id) return deliveries;
         throw new Error(`Unexpected Channels Collection ${definition.id}`);
       } } } as unknown as PluginServices['storage'],
-      settings: { forScope: () => ({ snapshot: async () => ({ scope: { kind: 'account' }, revision: '1', values: {} }),
+      settings: { forScope: (scope) => ({ snapshot: async () => ({ scope, revision: '1', values: {} }),
         get: async () => null, describe: () => [], watch: () => ({ dispose() {} }),
         set: async () => { throw new Error('Linking must not mutate Settings'); },
-        reset: async () => { throw new Error('Linking must not mutate Settings'); } }) },
+        reset: async () => { throw new Error('Linking must not mutate Settings'); } }) } satisfies NonNullable<PluginServices['settings']>,
       actions: { execute: async (actionId: string, input: JsonValue) => {
         const sessionId = input !== null && typeof input === 'object' && 'sessionId' in input ? input.sessionId : undefined;
         if (actionId === 'session.targets.resolve') return { coverage: 'complete', addresses: [{
@@ -84,20 +86,24 @@ export async function createGithubSessionRelationTestkit(options: Readonly<{ ref
     services: coreServices,
   });
   // The second host loads the actual portable artifact with its cold Account declarations.
-  const { brand: _brand, contributes: { actions, connectedAccountDescriptors, targetedPluginContributions }, hostAccess, ...manifest } = GITHUB_PLUGIN.manifest;
-  const accountActions = (actions ?? []).filter(action => action.execution.target === 'account');
-  const accountManifest = { ...manifest,
-    hostAccess: { required: (hostAccess?.required ?? []).flatMap(grant => {
-      if (grant.capability === 'process') return [];
-      return grant.capability === 'network' ? [{ ...grant, scope: { ...grant.scope,
-        targets: grant.scope.targets.filter(target => target.kind !== 'scmProviderOrigin'),
-      } }] : [grant];
-    }) },
+  const parsed = parsePluginManifest(GITHUB_PLUGIN.manifest);
+  if (!parsed.ok) throw new Error('The GitHub plugin manifest did not parse');
+  const { brand: _brand, contributes: { actions, connectedAccountDescriptors, targetedPluginContributions }, hostAccess, ...manifest } = parsed.manifest;
+  const accountActions = actions.filter(action => action.execution.target === 'account');
+  const required = hostAccess.required.filter(grant => grant.capability !== 'process').map(grant => {
+    if (grant.capability !== 'network') return grant;
+    const network = PluginHostAccessRequestV2Schema.parse(grant);
+    if (network.capability !== 'network') throw new Error('Expected the GitHub network grant');
+    const targets = network.scope.targets.filter(target => target.kind !== 'scmProviderOrigin');
+    return { ...grant, scope: { ...network.scope, targets } };
+  });
+  const accountManifest: PluginTestkitManifest = { ...manifest,
+    hostAccess: { required },
     contributes: {
       actions: accountActions,
       ...(connectedAccountDescriptors === undefined ? {} : { connectedAccountDescriptors }),
       // Triage reaches the source through its Account operations; preparing a review checkout stays on a Machine.
-      targetedPluginContributions: (targetedPluginContributions ?? []).filter(entry => entry.target.pluginId === 'happier.triage')
+      targetedPluginContributions: targetedPluginContributions.filter(entry => entry.target.pluginId === 'happier.triage')
         .map(entry => ({ ...entry, operations: Object.fromEntries(Object.entries(entry.operations)
           .filter(([, localId]) => accountActions.some(action => action.id === localId))) })),
     },

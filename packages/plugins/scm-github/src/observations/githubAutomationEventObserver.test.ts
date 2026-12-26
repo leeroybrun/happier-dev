@@ -1509,13 +1509,13 @@ describe('GitHub Automation Event checkpointed-pull observer', () => {
     const enrolledAccount = { ...credentialRef, accountId: 'enrolled-preview-account' };
     const configured = definition({ automationId: 'finite-preview', sourceSelectorId: sourceSelectorA,
       eventLocalId: GITHUB_AUTOMATION_EVENT_LOCAL_IDS.pullRequestLifecycle });
+    if (configured.observationTransport.kind !== 'checkpointedPull') throw new Error('Expected a checkpointed Preview fixture');
     const source = prepareGithubPreviewSourceRead({
       ...configured, deploymentPreview: { serverId: 'srv_preview', environmentId: 'preview-template' },
-      ...(transportKind === 'durablePush' ? { observationTransport: {
+      observationTransport: transportKind === 'durablePush' ? {
         kind: 'durablePush', webhookEndpointId: 'wh_ep_AAECAwQFBgcICQoLDA0ODw', observationStartsAt: 1,
-        endpointMaterializationRef: configured.observationTransport.kind === 'checkpointedPull'
-          ? configured.observationTransport.watcherMaterializationRef : null,
-      } } : {}),
+        endpointMaterializationRef: configured.observationTransport.watcherMaterializationRef,
+      } : configured.observationTransport,
       sourceConfig: { ...(configured.sourceConfig as Readonly<Record<string, JsonValue>>), credentialRef: enrolledAccount },
     });
     const headSha = 'b'.repeat(40);
@@ -2646,7 +2646,7 @@ describe('GitHub Automation Event checkpointed-pull observer', () => {
       }),
       checkpointRow({
         automationId: issueLabeled.automationId,
-        eventLocalId: issueLabeled.eventRef.localId,
+        eventLocalId: GITHUB_AUTOMATION_EVENT_LOCAL_IDS.issueLabeled,
         sourceSelectorId: issueLabeled.sourceSelectorId,
       }),
     ]);

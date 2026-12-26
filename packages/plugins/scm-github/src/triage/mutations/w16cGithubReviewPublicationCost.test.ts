@@ -19,6 +19,7 @@ import { publishGithubIssueComment } from './issue.js';
 
 const ROUTE = Object.freeze({ owner: GITHUB_FIXTURE_OWNER, name: GITHUB_FIXTURE_REPOSITORY });
 const COLLISION_SCOPE = buildGithubCollisionScope(GITHUB_FIXTURE_REPOSITORY_ID);
+if (COLLISION_SCOPE === null) throw new Error('Invalid GitHub repository fixture ID');
 const CORR_1 = 'A'.repeat(43);
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): GithubApiResponseV1 {

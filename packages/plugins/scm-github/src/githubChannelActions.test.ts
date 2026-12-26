@@ -100,7 +100,7 @@ function githubChannelConnectionInput() {
     v: 1 as const,
     connectionId: 'connection-1',
     providerConnectionKey: 'github:repository:77',
-    providerConfigVersion: 1,
+    providerConfigVersion: 1 as const,
     providerConfig: GITHUB_CHANNEL_PROVIDER_CONFIG,
     credentialRef: GITHUB_ACCOUNT,
   };

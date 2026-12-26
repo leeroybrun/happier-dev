@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import * as React from 'react';
+import { REVIEW_PUBLICATION_PREVIEW_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { ReviewPublicationPreviewInputV1Schema } from '@happier-dev/protocol/reviews/reviewPublicationPreviewV1';
+import { completeReviewPublicationComment } from '../../../../../plugin-ui/src/testing/reviewPublicationPreview.testSupport.js';
 import { act } from 'react';
 import * as reviewsSdk from '@happier-dev/plugin-sdk/reviews';
 import { PluginError } from '@happier-dev/plugin-sdk';
@@ -68,7 +71,8 @@ const INPUT = {
 
 const PROPOSALS: ReviewCommentProposalReadV1 = {
   status: 'ready',
-  proposals: Array.from({ length: 20 }, (_, index) => ({
+  proposals: Array.from({ length: 20 }, (_, index) => completeReviewPublicationComment({
+    reviewId: 'review-1',
     id: `review-comment-${index + 1}`,
     state: 'proposed' as const,
     body: `Finding body ${index + 1}`,
@@ -148,17 +152,17 @@ describe('GitHub PullRequestReviewPublicationWrite performance contracts', () =>
         handlers: {
           actionControl: actionHost.handler,
           executeAction: async ({ action, input }) => {
-            if (action !== 'review.publication.preview' || typeof input !== 'object' || input === null || Array.isArray(input)
-              || !Array.isArray(input.commentIds)) {
+            if (action !== REVIEW_PUBLICATION_PREVIEW_ACTION_ID_V1) {
               throw new Error('Expected the addressed publication Preview Action');
             }
+            const preview = ReviewPublicationPreviewInputV1Schema.parse(input);
             previewInputs.push(input);
-            if (input.headRevision !== HEAD) throw new PluginError({ code: 'review_publication_head_moved' });
+            if (preview.headRevision !== HEAD) throw new PluginError({ code: 'review_publication_head_moved' });
             return { status: 'current', roundOrdinal: 1, reviewedHead: HEAD, supportedVerdicts: ['comment', 'approve', 'requestChanges'],
-              commentIds: input.commentIds, findings: [], quality: { aggregation: 'median', score: 4, reviewers: [{ displayName: 'Claude', score: 4 }] } };
+              commentIds: preview.commentIds, findings: [], quality: { aggregation: 'median', score: 4, reviewers: [{ displayName: 'Claude', score: 4 }] } };
           },
           readResource: async ({ resource }) => {
-            if ('hostRead' in resource && resource.hostRead === 'review.get') reviewGetCalls.push(resource);
+            if (typeof resource !== 'string' && 'hostRead' in resource && resource.hostRead === 'review.get') reviewGetCalls.push(resource);
             return {
               contentType: 'application/json',
               digest: `sha256:${'1'.repeat(64)}`,
