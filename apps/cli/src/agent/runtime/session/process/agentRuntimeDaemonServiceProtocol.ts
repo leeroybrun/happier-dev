@@ -95,6 +95,8 @@ export const PROVIDER_BROKER_CARRIER_OPEN_PHASE = 'providers.team_credential.car
  * current binding of this daemon. Recoverable by reopening the runtime. */
 export const TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT =
   'team_credential_binding_not_current';
+export const TURN_ADMISSION_CONNECTED_SERVICE_POOL_PENDING =
+  'connected_service_pool_reconciliation_pending';
 
 const OpaqueIdSchema = z.string().check(z.trim(), z.minLength(1), z.maxLength(512));
 // Host-private projection: never transport the requester's Account document.

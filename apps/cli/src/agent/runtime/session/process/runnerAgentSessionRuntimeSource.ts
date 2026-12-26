@@ -39,7 +39,7 @@ import {
     AgentRuntimeDaemonTurnPayloadV1Schema,
     ComposerStagedMediaAdmissionSettlementV1Schema,
 } from './agentRuntimeRunnerProtocol';
-import { REQUESTER_ADMITTED_FACTS_UNAVAILABLE, TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT } from './agentRuntimeDaemonServiceProtocol';
+import { REQUESTER_ADMITTED_FACTS_UNAVAILABLE, TURN_ADMISSION_CONNECTED_SERVICE_POOL_PENDING, TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT } from './agentRuntimeDaemonServiceProtocol';
 import type {
     SessionModelTransitionProviderTargetAuthorizer,
 } from '@/providers/sessions/authorizeSessionModelTransitionTarget';
@@ -2071,15 +2071,14 @@ export async function createRunnerAgentSessionRuntimeSource(input: Readonly<{
                     status: 'admitted' as const,
                 });
             }
-            // The daemon refused this runtime's brokered Team endpoint before any
-            // effect; the Session reopens the runtime through a fresh binding.
-            const bindingNotCurrent = response.ok && response.result.kind === 'turn.admission'
-                && response.result.status === 'denied'
-                && response.result.reason === TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT;
+            const refusal = response.ok && response.result.kind === 'turn.admission' && response.result.status === 'denied'
+                ? response.result.reason : null;
+            const canRecover = refusal === TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT
+                || refusal === TURN_ADMISSION_CONNECTED_SERVICE_POOL_PENDING;
             throw Object.assign(createNativeAgentSessionEffectBoundaryError(
                 'authority_unavailable_before_effect',
-            ), bindingNotCurrent
-                ? { failureCause: { code: TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT, phase: 'turn_start' as const,
+            ), canRecover
+                ? { failureCause: { code: refusal, phase: 'turn_start' as const,
                     failureReason: 'unknown' as const, retryable: true } }
                 : response.ok ? {} : { failureCause: projectDaemonServiceRefusalCause(response.error) });
         },

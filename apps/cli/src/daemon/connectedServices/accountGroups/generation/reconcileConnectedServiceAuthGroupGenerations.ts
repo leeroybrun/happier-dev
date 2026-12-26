@@ -32,6 +32,14 @@ export type ConnectedServiceProjectedAuthGroup = Readonly<{
   generation: number;
 }>;
 
+export function matchesMaterializedPoolGeneration(
+  group: Pick<ConnectedServiceProjectedAuthGroup, 'activeProfileId' | 'generation'> | null,
+  materialized: Readonly<{ profileId: string; generation: number | null }> | null,
+): boolean {
+  return group !== null && group.activeProfileId !== null && materialized !== null
+    && group.activeProfileId === materialized.profileId && group.generation === materialized.generation;
+}
+
 export class ConnectedServiceGenerationReconciliationNotAcknowledgeableError extends Error {
   constructor() {
     super('connected_service_generation_reconciliation_not_acknowledgeable');
@@ -235,14 +243,9 @@ export async function reconcileConnectedServiceAuthGroupGenerationForRuntimeTarg
       }
       continue;
     }
-    if (
-        credentialPresence.status === 'present'
-        && credentialRevision !== null
-        && (materialized
-          && materialized.profileId === activeProfileId
-          && materialized.generation === group.generation
-          && materialized.credentialRevision === credentialRevision)
-    ) {
+    const samePoolGeneration = matchesMaterializedPoolGeneration(group, materialized);
+    if (samePoolGeneration && credentialPresence.status === 'present' && credentialRevision !== null
+      && materialized?.credentialRevision === credentialRevision) {
       const settlement = await params.consumer.settleExactRecipientApplication({ sessionId,
         providerAdoptedTarget: { serviceId: group.serviceId, groupId: group.groupId, profileId: activeProfileId,
           generation: group.generation, credentialRevision,
@@ -253,8 +256,7 @@ export async function reconcileConnectedServiceAuthGroupGenerationForRuntimeTarg
     }
     // The Home can publish a credential revision without moving the pool.
     // The credential-update owner applies renewals to this runner.
-    if (params.executionAuthority === 'runtime_recovery'
-      && materialized?.profileId === activeProfileId && materialized.generation === group.generation) continue;
+    if (params.executionAuthority === 'runtime_recovery' && samePoolGeneration) continue;
     const decisionCommittedTarget = {
       serviceId: group.serviceId,
       groupId: group.groupId,

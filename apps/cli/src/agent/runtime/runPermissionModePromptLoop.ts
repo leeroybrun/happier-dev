@@ -65,7 +65,7 @@ import type { UnsettledReplaySeedRetirement } from '@/agent/runtime/replaySeed/u
 import { isAbortLikeError } from '@/agent/runtime/lifecycle/classifyAbortLikeError';
 import { INPUT_STOPPED_PREVIEW, SESSION_TEAM_ACCOUNT_NOT_RESTORED_PREVIEW } from '@/agent/runtime/session/errors/sessionRuntimeIssuePreview';
 import { readSessionRuntimeFailureCause } from '@/agent/runtime/session/errors/readSessionRuntimeFailureCause';
-import { isStaleTeamEndpointAdmissionRefusal } from '@/agent/runtime/registry/engineRegistry/nativeAgentSessionBoundaryError';
+import { isConnectedServicePoolAdmissionPending, isStaleTeamEndpointAdmissionRefusal } from '@/agent/runtime/registry/engineRegistry/nativeAgentSessionBoundaryError';
 import { TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceProtocol';
 import { isAgentNativeResumeIdentityMismatchError } from '@/session/agentTransition/agentNativeReturn';
 import {
@@ -2088,34 +2088,39 @@ export async function runPermissionModePromptLoop(opts: {
               localInputId: follow.localInputId, userMessageSeq: follow.userMessageSeq }, pendingSettlement);
           });
         }
-        // Invoking the runtime is the effect boundary. From here onward a thrown transport or
-        // AbortError is ambiguous, so the durable association must remain for reconciliation.
-        opts.session.markPendingProviderInputDispatched([
-          ...localIds, ...representedPendingInputs.map(input => input.localId),
-        ]);
-        releaseUndispatchedReplaySeed = null;
-        for (const follow of representedFollowDeliveries) {
-          opts.messageQueue.discardMatching(prompt => prompt.localId === follow.localInputId
-            && Boolean(prompt.followDeliveries?.some(item => item.localInputId === follow.localInputId)));
-        }
-        for (const answer of message.message.returnedAnswerContext ?? []) {
-          if (!answer.localId) continue;
-          opts.messageQueue.discardMatching(prompt => prompt.localId === answer.localId
-            && prompt.returnedAnswer?.delivery === 'next_turn');
-        }
-        for (const note of providerNativeCommand ? [] : message.message.fileReviewNoteContext ?? []) {
-          if (!note.localId) continue;
-          opts.messageQueue.discardMatching(prompt => prompt.localId === note.localId && prompt.fileReviewNote !== undefined);
-        }
+        const markProviderSend = (): void => {
+          // A transport failure after this point can have a provider effect.
+          opts.session.markPendingProviderInputDispatched([
+            ...localIds, ...representedPendingInputs.map(input => input.localId),
+          ]);
+          releaseUndispatchedReplaySeed = null;
+          for (const follow of representedFollowDeliveries) {
+            opts.messageQueue.discardMatching(prompt => prompt.localId === follow.localInputId
+              && Boolean(prompt.followDeliveries?.some(item => item.localInputId === follow.localInputId)));
+          }
+          for (const answer of message.message.returnedAnswerContext ?? []) {
+            if (!answer.localId) continue;
+            opts.messageQueue.discardMatching(prompt => prompt.localId === answer.localId
+              && prompt.returnedAnswer?.delivery === 'next_turn');
+          }
+          for (const note of providerNativeCommand ? [] : message.message.fileReviewNoteContext ?? []) {
+            if (!note.localId) continue;
+            opts.messageQueue.discardMatching(prompt => prompt.localId === note.localId && prompt.fileReviewNote !== undefined);
+          }
+          void preparedDispatch.retainComposition({ deliveryKind: 'newTurn', observedAtMs: Date.now(), turnId: null });
+        };
         recordPreparationPhase('native_send_entered');
-        const canReopenTeamEndpoint = localId !== null && Boolean(opts.runtime.readActiveTurnAdmissionWitness);
-        const providerSend = canReopenTeamEndpoint
-          ? opts.runtime.sendTurnPrompt(dispatchPrompt, { ...promptDeliveryMeta, hostReopensStaleTeamEndpoint: true })
+        const nativeAdmission = localId !== null && Boolean(opts.runtime.readActiveTurnAdmissionWitness);
+        if (!nativeAdmission) markProviderSend();
+        const providerSend = nativeAdmission
+          ? opts.runtime.sendTurnPrompt(dispatchPrompt, {
+            ...promptDeliveryMeta, onBeforeProviderSend: markProviderSend,
+            hostRetainsInputOnAdmissionFailure: error =>
+              isStaleTeamEndpointAdmissionRefusal(error) || isConnectedServicePoolAdmissionPending(error),
+          })
           : Object.keys(promptDeliveryMeta).length === 0
             ? opts.runtime.sendTurnPrompt(dispatchPrompt)
             : opts.runtime.sendTurnPrompt(dispatchPrompt, promptDeliveryMeta);
-        void preparedDispatch.retainComposition({ deliveryKind: 'newTurn', observedAtMs: Date.now(),
-          turnId: null });
         // Runtime adapters update exact steerability synchronously when provider dispatch
         // acquires a live turn. Re-check only at that lifecycle edge; no cadence or inferred
         // turn-in-flight state is allowed to start the Pending pump.
@@ -2123,7 +2128,7 @@ export async function runPermissionModePromptLoop(opts: {
         try {
           await providerSend;
         } catch (error) {
-          if (!canReopenTeamEndpoint || !isStaleTeamEndpointAdmissionRefusal(error)) throw error;
+          if (!nativeAdmission || !isStaleTeamEndpointAdmissionRefusal(error)) throw error;
           // Admission proved there was no native dispatch. Keep this input's
           // custody while reopening through the ordinary Team binding owner.
           stopActiveTurnPendingPump();
@@ -2134,7 +2139,10 @@ export async function runPermissionModePromptLoop(opts: {
           await applyMessagePermissionMode();
           opts.runtime.beginTurnLifecycle();
           beganTurn = true;
-          const reopenedSend = opts.runtime.sendTurnPrompt(dispatchPrompt, promptDeliveryMeta);
+          const reopenedSend = opts.runtime.sendTurnPrompt(dispatchPrompt, {
+            ...promptDeliveryMeta, onBeforeProviderSend: markProviderSend,
+            hostRetainsInputOnAdmissionFailure: isConnectedServicePoolAdmissionPending,
+          });
           startActiveTurnPendingPump();
           await reopenedSend;
         }
@@ -2156,6 +2164,11 @@ export async function runPermissionModePromptLoop(opts: {
         continue;
       }
     } catch (error) {
+      const awaitingPool = isConnectedServicePoolAdmissionPending(error);
+      if (awaitingPool) {
+        stopActiveTurnPendingPump();
+        beganTurn = false;
+      }
       if (!beganTurn && inputAbortSignal.aborted) {
         await settleInputStoppedBeforeTurn(message);
         continue;
@@ -2165,8 +2178,9 @@ export async function runPermissionModePromptLoop(opts: {
       const preTurnFailure = !beganTurn && !isAbortLikeError(error)
         ? readPreTurnFailure(error)
         : null;
-      if (preTurnFailure?.retryable && error !== null && typeof error === 'object'
-        && 'status' in error && error.status === 'preparation_pending') {
+      if (awaitingPool || (preTurnFailure?.retryable && error !== null && typeof error === 'object'
+        && 'status' in error && error.status === 'preparation_pending')) {
+        await releaseReplaySeedBeforeProviderDispatch();
         // No native effect occurred. Keep this exact input in the existing loop
         // custody instead of durably blocking it and publishing a failed turn.
         // Each event or paced retry re-runs full preparation/currentness checks.

@@ -19192,7 +19192,7 @@ describe('startDaemonSessionControlRuntime', () => {
         await runtime.stopControlServer();
     });
 
-    it.each(['idle', 'active turn', 'reattachment', 'queued during reattachment', 'unchanged during reattachment', 'empty during reattachment', 'second move after reattachment'] as const)('delivers the next queued Claude message on the new Anthropic pool account (%s)', async (scenario) => {
+    it.each(['idle', 'active turn', 'reattachment', 'claimed before daemon startup', 'queued during reattachment', 'unchanged during reattachment', 'empty during reattachment', 'second move after reattachment'] as const)('delivers the next queued Claude message on the new Anthropic pool account (%s)', async (scenario) => {
         await serveBundledAgents('happier.agent.claude');
         const { createSessionProviderInputConsumer } = await import('@/agent/runtime/session/input/sessionProviderInputConsumer');
         const { registerSessionProviderInputAdmissionRpc } = await import('@/agent/runtime/session/input/sessionProviderInputAdmissionRpc');
@@ -19223,11 +19223,12 @@ describe('startDaemonSessionControlRuntime', () => {
         const bindings = { v: 2 as const, bindingsByServiceId: {
             [serviceId]: { source: 'connected' as const, selection: 'group' as const, groupId, profileId: accountA },
         } };
+        const claimedBeforeStartup = scenario === 'claimed before daemon startup';
         const duringReattachment = scenario === 'queued during reattachment' || scenario === 'unchanged during reattachment'
             || scenario === 'empty during reattachment';
         const tracked: TrackedSession = {
             trackingKey: legacyPidSessionTrackingKey(7714), startedBy: 'daemon', happySessionId: sessionId, pid: 7714,
-            ...(duringReattachment ? { reattachedFromDiskMarker: true } : {}),
+            ...(duringReattachment || claimedBeforeStartup ? { reattachedFromDiskMarker: true } : {}),
             processCommand: 'node /fixture/index.mjs claude --happy-starting-mode remote --started-by daemon',
             processCommandHash: 'a'.repeat(64), processStartTimeMs: 100,
             runnerProcessIdentity: { pid: 7714, processStartTimeMs: 100, processCommandHash: 'a'.repeat(64),
@@ -19314,6 +19315,12 @@ describe('startDaemonSessionControlRuntime', () => {
             return { consumer, handleAdmission: (request: unknown) => handleAdmission(request) };
         };
         const predecessor = startRunner();
+        const claimed = claimedBeforeStartup ? await predecessor.consumer.waitForNextInput({ abortSignal: stopInput.signal }) : null;
+        if (claimedBeforeStartup) {
+            expect(claimed?.message).toBe('birch');
+            expect(pending).toEqual([]);
+            pool = { accountId: accountB, generation: 2 };
+        }
         let runner = predecessor;
         vi.mocked(callSessionRpc).mockImplementation(async ({ method, request, signal }) => {
             if (method.endsWith(SESSION_RPC_METHODS.SESSION_PROVIDER_INPUT_ADMISSION)) {
@@ -19424,7 +19431,36 @@ describe('startDaemonSessionControlRuntime', () => {
             scenario === 'second move after reattachment' ? accounts.activatePurposeBindings : undefined);
         onTestFinished(() => runtime.stopControlServer());
         try {
-            if (scenario !== 'reattachment' && !duringReattachment) {
+            if (claimed) {
+                const dispatch = vi.mocked(startDaemonControlServer).mock.calls.at(-1)![0].agentRuntimeDaemonServices!.dispatch;
+                const result = await dispatch(AgentRuntimeDaemonServiceRequestV1Schema.parse({
+                    v: 1, context: { token: 'e'.repeat(43), sessionId },
+                    operation: {
+                        kind: 'turn.admission.authorize', requestId: 'offline-input', keepsGitName: true,
+                        witness: { turnId: 'offline-turn', inputId: claimed.message, userMessageSeq: 1, userMessageSeqs: [1] },
+                    },
+                }), {
+                    sessionId, trackedSession: tracked,
+                    runner: { ...tracked.runnerProcessIdentity!, snapshotIdentity: 'snapshot:offline-pool' },
+                    retainedAgent: createAgentSessionRunnerFactoryBinding({
+                        v: 1, pluginId: 'happier.agent.claude', pluginVersion: '1.0.0', agentId: 'claude', localAgentId: 'claude',
+                        sourceCustody: { kind: 'managed', immutableGenerationId: 'offline-pool', installSource: 'localPath' },
+                        locator: { module: './runtime.mjs', export: 'createRuntime', runtimeApiVersion: 1 },
+                        normalizedModulePath: '/immutable/runtime.mjs', loadMode: 'immutable-js',
+                    }),
+                    invocationContext: { cwd: home, environment: {}, providerBindingActive: false },
+                    isCurrent: async () => true,
+                });
+                if (result.ok && result.result.kind === 'turn.admission' && result.result.status === 'admitted') {
+                    vendor(accountA, claimed.message);
+                }
+                expect(vendor.mock.calls).toEqual([]);
+                expect(result).toMatchObject({ ok: true, result: { kind: 'turn.admission', status: 'denied',
+                    reason: 'connected_service_pool_reconciliation_pending' } });
+                // The Home fixture reoffers its materialized but undispatched input on runner replacement.
+                pending.push(claimed.message);
+            }
+            if (scenario !== 'reattachment' && !duringReattachment && !claimedBeforeStartup) {
                 registry.registerTarget({ pid: tracked.pid, sessionId, agentId: 'claude', spawnTrackingKey: tracked.trackingKey,
                     connectedServicesBindingsRaw: bindings, connectedServiceSelectionsEnv: tracked.spawnOptions?.environmentVariables,
                     connectedServiceMaterializationIdentityV1: connectedServiceMaterializationIdentity });
@@ -19433,12 +19469,12 @@ describe('startDaemonSessionControlRuntime', () => {
             const inFlight = { sessionId, turnId: 'preceding-turn' };
             if (scenario === 'active turn') {
                 const started = await lifecycle({ ...inFlight, event: 'task_started' });
-                expect(started.turnCustody).toMatchObject({ status: 'recorded' });
+                expect(started).toMatchObject({ status: 'continue', turnCustody: { status: 'recorded' } });
             }
             if (scenario !== 'unchanged during reattachment') {
                 pool = { accountId: scenario === 'empty during reattachment' ? null : accountB, generation: 2 };
             }
-            const move = scenario !== 'reattachment' && !duringReattachment
+            const move = scenario !== 'reattachment' && !duringReattachment && !claimedBeforeStartup
                 ? runtime.reconcileConnectedServicesProjection({
                     source: 'changes', executionAuthority: 'runtime_recovery', signal: new AbortController().signal,
                     connectedServiceRefs: [service], connectedServicesV2: [], connectedServiceCredentialRevisionsV1: [],

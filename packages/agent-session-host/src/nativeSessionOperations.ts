@@ -2183,7 +2183,7 @@ export function createNativeAgentSessionOperations(params: Readonly<{
                 } catch (error) {
                     const resetBeforeEffect = host.isStaleTeamEndpointAdmissionRefusal?.(error);
                     if (host.classifyNativeAgentSessionEffectBoundaryError?.(error) === 'authority_unavailable_before_effect'
-                        && !(meta?.hostReopensStaleTeamEndpoint && resetBeforeEffect)) {
+                        && !meta?.hostRetainsInputOnAdmissionFailure?.(error)) {
                         emitDeliveryOutcome({
                             type: 'input-rejected-before-provider',
                             localInputId: correlation.inputId,
@@ -2268,6 +2268,7 @@ export function createNativeAgentSessionOperations(params: Readonly<{
                             ? copyCausalPermissionAuthorityForNativeRuntime(correlation.causalPermissionAuthority)
                             : undefined,
                     );
+                    meta?.onBeforeProviderSend?.();
                     result = await session.send(meta?.[nativePendingVerifiedPresentOwner] === true
                         ? { ...request, verifiedPresentOwner: true }
                         : request);

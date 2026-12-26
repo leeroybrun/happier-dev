@@ -1044,6 +1044,69 @@ describe('native prompt loop non-admission recovery', () => {
     );
 });
 
+it('hands over the claimed input when final authorization finds a newer connected-account pool', async () => {
+    const abort = new AbortController();
+    const authorization = Promise.withResolvers<void>();
+    const resumedPreparation = Promise.withResolvers<void>();
+    const queue = new MessageQueue2<PermissionModeQueuedPromptMode, PermissionModeQueuedPrompt>(mode => mode.permissionMode,
+        { batcher: combinePermissionModeQueuedPrompts });
+    const durableInput = { known: true as const, pendingCount: 1, pendingBlockedCount: 0, pendingVersion: 1 };
+    const markDispatched = vi.fn();
+    const session = createMutableApiSessionClientFixture({ sessionId: 'session-1',
+        metadata: createTestMetadata({ permissionMode: 'default', permissionModeUpdatedAt: 0 }),
+        overrides: { markPendingProviderInputDispatched: markDispatched },
+    });
+    const consumer = createSessionProviderInputConsumer({ messageQueue: queue, session: {
+        waitForMetadataUpdate: () => new Promise<boolean>(() => {}),
+        getPendingQueueState: () => durableInput, readPendingQueueStateForLiveWork: async () => durableInput,
+        holdsOnlyUndispatchedProviderInput: ids => ids.join() === 'offline-message' && markDispatched.mock.calls.length === 0,
+    } });
+    const vendor = vi.fn<AgentSessionRuntime['send']>();
+    const runtime = createNativeAgentSessionOperations({
+        send: vendor, watch: () => ({ dispose() {} }), dispose: async () => undefined,
+    }, 'session-1', undefined, undefined, undefined, undefined, undefined, {
+        context: {} as AgentSessionRuntimeContext,
+        cwd: '/repo', connectedAccounts: [],
+        capabilities: { open: ['create'], delivery: ['newTurn'], cancel: false },
+        cancellation: { declared: false }, configuration: { declared: false }, compaction: { capability: null },
+    }, undefined, [], undefined, undefined, async () => {
+        authorization.resolve();
+        await resumedPreparation.promise;
+        // The daemon RPC is the process boundary. Its pool decision is tested at the daemon.
+        throw Object.assign(createNativeAgentSessionEffectBoundaryError('authority_unavailable_before_effect'), {
+            failureCause: { code: 'connected_service_pool_reconciliation_pending', phase: 'turn_start', failureReason: 'unknown', retryable: true },
+        });
+    });
+    const failures: unknown[] = [];
+    queue.push({ text: 'birch', localId: 'offline-message' }, { permissionMode: 'default' });
+    const loop = runPermissionModePromptLoop({
+        providerName: 'Test Agent', agentMessageType: 'codex', explicitPermissionMode: undefined, session, messageQueue: queue,
+        inputConsumer: consumer, runtime, permissionHandler: { setPermissionMode() {}, reset() {} },
+        createOverrideSynchronizer: () => ({ syncFromMetadata() {}, async flushPendingAfterStart() {} }),
+        messageBuffer: new MessageBuffer(), shouldExit: () => abort.signal.aborted, getAbortSignal: () => abort.signal,
+        keepAlive() {}, setThinking() {}, sendReady() {},
+        currentPermissionModeUpdatedAt: 0, setCurrentPermissionMode() {}, setCurrentPermissionModeUpdatedAt() {},
+        formatPromptErrorMessage: String, registerProviderAcceptedEffect() {},
+        onPromptFailure: async error => { failures.push(error); },
+    });
+    try {
+        await authorization.promise;
+        expect(queue.size()).toBe(0);
+        resumedPreparation.resolve();
+        expect(markDispatched).not.toHaveBeenCalled();
+        await vi.waitFor(async () => {
+            await expect(consumer.readLiveWork({ forHandover: true })).resolves.toMatchObject({ input: 'settled' });
+        });
+        expect(vendor).not.toHaveBeenCalled();
+        expect(failures).toEqual([]);
+    } finally {
+        resumedPreparation.resolve();
+        abort.abort();
+        await loop;
+        await runtime.resetOrDisposeRuntime();
+    }
+});
+
 it.each(['admission', 'runtime_event', 'clear', 'daemon_restart', 'daemon_restart_bump', 'daemon_restart_model_removed', 'daemon_restart_access_removed'] as const)('reopens the retained Team broker job after two turns, withdrawal and restoration (%s)', async (recoveryPath) => {
     const refusalDelivery = recoveryPath === 'runtime_event' ? 'runtime_event' : 'admission';
     const daemonRestart = recoveryPath.startsWith('daemon_restart');

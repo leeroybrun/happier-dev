@@ -12,7 +12,7 @@ import {
     readOwnDataProperty,
 } from '@happier-dev/agent-session-host/nativeSessionBoundaryError';
 import { projectPluginFailureText } from '@/plugins/runtime/lifecycle/utils';
-import { TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceProtocol';
+import { TURN_ADMISSION_CONNECTED_SERVICE_POOL_PENDING, TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceProtocol';
 import { SessionStartupInputRefusalError } from '@/agent/runtime/session/input/sessionStartupInputRefusal';
 
 export {
@@ -25,11 +25,18 @@ export {
     type NativeAgentSessionEffectBoundaryKind,
 } from '@happier-dev/agent-session-host/nativeSessionBoundaryError';
 
-export function isStaleTeamEndpointAdmissionRefusal(error: unknown): boolean {
+function isTurnAdmissionRefusal(error: unknown, code: string): boolean {
     const cause = readSessionRuntimeFailureCause(error);
     return classifyNativeAgentSessionEffectBoundaryError(error) === 'authority_unavailable_before_effect'
-        && cause?.phase === 'turn_start'
-        && cause.code === TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT;
+        && cause?.phase === 'turn_start' && cause.code === code;
+}
+
+export function isStaleTeamEndpointAdmissionRefusal(error: unknown): boolean {
+    return isTurnAdmissionRefusal(error, TURN_ADMISSION_TEAM_CREDENTIAL_BINDING_NOT_CURRENT);
+}
+
+export function isConnectedServicePoolAdmissionPending(error: unknown): boolean {
+    return isTurnAdmissionRefusal(error, TURN_ADMISSION_CONNECTED_SERVICE_POOL_PENDING);
 }
 
 function readCanonicalPluginError(error: Error, code: string | undefined): PluginError | null {

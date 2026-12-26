@@ -120,8 +120,10 @@ export type RuntimeTurnPromptMeta = Readonly<{
   causalPermissionAuthority?: SessionInputCausalPermissionAuthorityV1;
   /** Host-private admission facts, never projected into the Agent's send request. */
   agentStartCaller?: import('@happier-dev/protocol').AgentStartSessionCallerV1;
-  /** The prompt host owns settlement while it reopens a stale Team endpoint before any provider effect. */
-  hostReopensStaleTeamEndpoint?: true;
+  /** The prompt host retains the input on this pre-effect refusal. */
+  hostRetainsInputOnAdmissionFailure?: (error: unknown) => boolean;
+  /** Records Pending custody at the native send boundary, after admission. */
+  onBeforeProviderSend?: () => void;
 }> & NativePendingPresentOwner;
 
 /** The message a steer question is asked about: whose request it is and what it may do. */

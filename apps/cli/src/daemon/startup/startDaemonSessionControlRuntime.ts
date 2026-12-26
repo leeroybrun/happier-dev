@@ -373,7 +373,7 @@ import {
   AgentRuntimeDaemonTurnContributionsResultV1Schema,
   COMPOSER_STAGED_MEDIA_ADMISSION_SETTLEMENT_FIELD,
 } from '@/agent/runtime/session/process/agentRuntimeRunnerProtocol';
-import { AgentRuntimeDaemonServiceResponseV1Schema, EXECUTION_RUN_REQUESTER_REFUSED_CODE, REQUESTER_ADMITTED_FACTS_UNAVAILABLE } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceProtocol';
+import { AgentRuntimeDaemonServiceResponseV1Schema, EXECUTION_RUN_REQUESTER_REFUSED_CODE, REQUESTER_ADMITTED_FACTS_UNAVAILABLE, TURN_ADMISSION_CONNECTED_SERVICE_POOL_PENDING } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceProtocol';
 import { createRunnerExecutionRunSnapshots } from '../agentRuntime/runnerExecutionRunSnapshots';
 import { RunnerDaemonPluginServiceOperationV1Schema } from '@/agent/runtime/session/process/agentRuntimeDaemonPluginServicesProtocol';
 import {
@@ -673,6 +673,7 @@ import { ConnectedServiceAuthGroupGenerationConsumer } from '../connectedService
 import { readConnectedServiceProviderAdoptedAuthGroupGenerationsFromMetadata } from '../connectedServices/accountGroups/generation/pendingGenerationMetadata';
 import {
   hasConnectedServiceAuthGroupGenerationScope,
+  matchesMaterializedPoolGeneration,
   reconcileConnectedServiceAuthGroupGenerationForRuntimeTarget,
   reconcileConnectedServiceDirectCredentialRevisions,
 } from '../connectedServices/accountGroups/generation/reconcileConnectedServiceAuthGroupGenerations';
@@ -2558,6 +2559,32 @@ export async function startDaemonSessionControlRuntime(
     };
     return input.accountContext ? await readGroup(input.accountContext)
       : await withSessionAccountContext(input.sessionId ?? null, readGroup, undefined, input.signal);
+  };
+  // A retained runner can finish preparation before reattachment has held input.
+  // Read its current binding, with the accepted spawn selection as the pre-registration witness.
+  // A refusal returns the input to preparation so the existing pool owner can drain and apply.
+  const isReattachedRunnerPoolCurrent = async (tracked: TrackedSession, sessionId: string, signal?: AbortSignal): Promise<boolean> => {
+    if (params.resolveQualifiedConnectedAccountV4Support?.() !== 'advertised') return true;
+    const target = connectedServiceRuntimeRegistry.getSessionTarget(tracked.pid, sessionId, tracked.trackingKey);
+    const groups = target
+      ? target.activeBindings.flatMap(binding => binding.groupId && binding.groupGeneration !== null
+        ? [{ serviceId: binding.serviceId, groupId: binding.groupId, profileId: binding.profileId, generation: binding.groupGeneration }]
+        : [])
+      : [...readConnectedServiceChildSelectionsFromEnv(tracked.spawnOptions?.environmentVariables ?? {})?.values() ?? []]
+        .flatMap(selection => selection.kind === 'group'
+          ? [{ serviceId: selection.serviceId, groupId: selection.groupId, profileId: selection.activeProfileId, generation: selection.generation }]
+          : []);
+    const currentness = await Promise.all(groups.filter(group => parseQualifiedPluginContributionKey(group.serviceId))
+      .map(async (binding) => {
+        const group = await readQualifiedConnectedServiceAuthGroup({
+          serviceId: binding.serviceId, groupId: binding.groupId, sessionId, signal,
+        }).catch(() => null);
+        signal?.throwIfAborted();
+        return matchesMaterializedPoolGeneration(group && {
+          activeProfileId: group.activeConnectedAccountId, generation: group.generation,
+        }, binding);
+      }));
+    return currentness.every(Boolean);
   };
   const resolveQualifiedProviderAccountUsagePersistenceTargets = async (
     input: Readonly<{
@@ -15323,6 +15350,12 @@ export async function startDaemonSessionControlRuntime(
             };
           }
           if (request.operation.kind === 'turn.admission.authorize') {
+            if (!executionRunSnapshotId && trackedSession?.reattachedFromDiskMarker
+              && !keepsAccountContentClosed(trackedSession, params.externalActionAccountId)
+              && !await isReattachedRunnerPoolCurrent(trackedSession, sessionId, context.signal)) {
+              return { ok: true as const, result: { kind: 'turn.admission' as const, status: 'denied' as const,
+                reason: TURN_ADMISSION_CONNECTED_SERVICE_POOL_PENDING } };
+            }
             return await authorizeRunnerAgentTurnAdmission({ retainedAgent, witness: request.operation.witness,
               ...(request.operation.sealedGitIdentityV1 ? { sealedGitIdentityV1: request.operation.sealedGitIdentityV1 } : {}),
               ...(request.operation.keepsGitName ? { keepsGitName: true } : {}),
