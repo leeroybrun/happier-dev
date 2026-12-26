@@ -130,7 +130,7 @@ export function createOpenCodeHappierAuthoredProviderUserMessageIds(params: Read
   markIfHappierAuthoredProviderUserMessage(input: Readonly<{
     messageId: string;
     text: string;
-    createdAtMs: number;
+    createdAtMs: number | null;
   }>): Promise<boolean>;
   hydrate(): Promise<void>;
   hydrateCommittedIdentities(messageIds: readonly string[]): void;
@@ -196,7 +196,7 @@ export function createOpenCodeHappierAuthoredProviderUserMessageIds(params: Read
       const providerSessionId = readNonBlankOpaqueIdentifier(params.readProviderSessionId());
       if (!providerSessionId) return false;
       const text = normalizePromptText(input.text);
-      const createdAtMs = Number.isFinite(input.createdAtMs) ? Math.trunc(input.createdAtMs) : NaN;
+      const createdAtMs = input.createdAtMs !== null && Number.isFinite(input.createdAtMs) ? Math.trunc(input.createdAtMs) : NaN;
       if (!text || !Number.isFinite(createdAtMs) || createdAtMs <= 0) return false;
       const digest = digestPromptText(text);
       const matchedAnchor = pendingPromptAnchors
