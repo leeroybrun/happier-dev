@@ -298,9 +298,11 @@ before sharing a token with automation. The same credential-aware Action
 transport supports delegated work, planning, and voice-agent runs; these retain
 the API Token's account-automation ceiling.
 
-On a Plain Account, a deployment Environment list goes directly to Home and
-returns the Environments visible to the API token's Account. Supply the Home
-identity in the Action input:
+On a Plain Account, a deployment Environment list goes directly to Home. An
+API token needs Account-wide target scope and access to the list Action. A
+[Deploy from CI token](/security/api-tokens#deploy-from-ci) is scoped to one
+Environment and cannot list Environments. Supply the Home identity in the Action
+input:
 
 ```bash
 hdev actions invoke deployments.environments.list --input-json '{"serverId":"srv_…"}' --json

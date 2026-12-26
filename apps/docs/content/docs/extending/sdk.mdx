@@ -971,9 +971,15 @@ has Account scope. Raw HTTP callers can send the same input without a
 `target` in the v1 envelope.
 
 In unreleased 0.3, Home serves Deployment Environment, receipt and domain reads
-and the data-service page directly for Plain Accounts. Call
+and the data-service page directly for Plain Accounts. For these reads, the API
+token needs Account-wide target scope and access to the relevant Action. Call
 `happier.actions.execute('deployments.environments.list', { serverId })` without a
-machine target to list the Environments visible to the API token's Account.
+machine target to list the Environments visible to the Account. A [Deploy from CI
+token](/security/api-tokens#deploy-from-ci) can read its own Action operation.
+Environment, receipt and build-log reads require a separate grant.
+
+For a saved-definition deploy, supply the Environment's runtime computer as the
+machine target and its target link in the Action input.
 
 An admitted response preserves the Action result without an SDK-specific
 remapping:
