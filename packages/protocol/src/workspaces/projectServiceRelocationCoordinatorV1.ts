@@ -42,7 +42,7 @@ export interface ProjectServiceRelocationPorts {
   startService(input: ProjectServiceRelocateInputV1 & Readonly<{
     currentTarget: ManagedTarget & Readonly<{ declaration: ProjectServiceDeclarationRefV1 }>;
   }>, destination: WorkspaceRefV1, signal?: AbortSignal): Promise<Readonly<
-    Pick<DaemonLocalServiceLauncherStartResponseV1, 'status' | 'currentTarget' | 'reasonCode'>
+    Pick<DaemonLocalServiceLauncherStartResponseV1, 'status' | 'currentTarget' | 'reasonCode' | 'failureCause' | 'establishmentFailure'>
   >>;
 }
 
@@ -151,13 +151,16 @@ export function createProjectServiceMoveChildPorts(request: ProjectServiceReloca
           || result.errorCode === 'service_move_start_authority_unavailable'
           || result.errorCode === 'service_move_not_starting'
           || result.errorCode === 'project_service_runtime_unavailable';
-        return { status: denied ? 'denied' : 'failed', reasonCode: result.errorCode ?? 'launcher_start_failed' };
+        return { status: denied ? 'denied' : 'failed', reasonCode: result.errorCode ?? 'launcher_start_failed',
+          ...(result.failureCause ? { failureCause: result.failureCause } : {}) };
       }
       const parsed = DaemonLocalServiceLauncherStartResponseV1Schema.safeParse(result.result);
       return parsed.success ? {
         status: parsed.data.status,
         ...(parsed.data.reasonCode ? { reasonCode: parsed.data.reasonCode } : {}),
         ...(parsed.data.currentTarget ? { currentTarget: parsed.data.currentTarget } : {}),
+        ...(parsed.data.failureCause ? { failureCause: parsed.data.failureCause } : {}),
+        ...(parsed.data.establishmentFailure ? { establishmentFailure: parsed.data.establishmentFailure } : {}),
       } : { status: 'failed', reasonCode: 'launcher_start_result_unavailable' };
     },
   };
@@ -289,12 +292,19 @@ export function createProjectServiceRelocation(ports: ProjectServiceRelocationPo
         const started = await ports.startService({ ...input, currentTarget: current.currentTarget }, selected, signal);
         // Launcher denial is a completed pre-establishment refusal. Failed or
         // lost establishment may retain native custody and must remain unknown.
-        if (started.status === 'denied') {
-          progress('stopped', 'Service stopped');
-          return failure(started.reasonCode ?? 'launcher_start_denied');
+        if (started.status !== 'succeeded') {
+          if (started.status === 'denied') progress('stopped', 'Service stopped');
+          const errorCode = started.status === 'denied' ? started.reasonCode ?? 'launcher_start_denied' : 'outcome_uncertain';
+          const failureCause = started.failureCause ?? (started.status === 'failed' && started.reasonCode
+            ? projectActionFailureCauseV1({ code: started.reasonCode }, 'dispatch', { allowUnknownErrorCode: true })
+            : undefined);
+          return {
+            ok: false, errorCode, error: errorCode,
+            ...(failureCause ? { failureCause } : {}),
+            ...(started.establishmentFailure ? { details: { establishmentFailure: started.establishmentFailure } } : {}),
+          };
         }
-        if (started.status !== 'succeeded' && started.reasonCode) return uncertainStart({ code: started.reasonCode });
-        if (started.status !== 'succeeded' || !started.currentTarget) return failure('outcome_uncertain');
+        if (!started.currentTarget) return failure('outcome_uncertain');
         const binding = LocalServiceManagedServiceActionTargetV1Schema.safeParse(started.currentTarget);
         if (!binding.success) return failure('outcome_uncertain');
         const target = binding.data;

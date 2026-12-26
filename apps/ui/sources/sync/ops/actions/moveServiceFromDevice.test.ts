@@ -66,7 +66,11 @@ async function moveWeb(fault?: Fault) {
     const endpoint = { connected: true, scanned: true, scanProblemCount: 0, transitionProblemCount: 0 };
     const startResult = () => {
         if (fault === 'start_refused') return { status: 'denied', reasonCode: 'launcher_start_denied' };
-        if (fault === 'start_failed') return { status: 'failed', reasonCode: 'plugin_managed_service_establishment_failed' };
+        if (fault === 'start_failed') return {
+            status: 'failed',
+            reasonCode: 'plugin_managed_service_establishment_failed',
+            establishmentFailure: { cause: 'process_exited', exitCode: 3, lastStderrLine: 'destination exited' },
+        };
         return { status: 'succeeded', currentTarget: service(to, 'web-2') };
     };
     const answers: Readonly<Partial<Record<ActionId, (input: Record<string, unknown>) => unknown>>> = {
@@ -195,7 +199,10 @@ describe("an encrypted person moves a service between somebody else's computers"
             ok: false,
             errorCode: 'outcome_uncertain',
             failureCause: { errorCode: 'plugin_managed_service_establishment_failed' },
-            details: { serviceStopped: true },
+            details: {
+                serviceStopped: true,
+                establishmentFailure: { cause: 'process_exited', exitCode: 3, lastStderrLine: 'destination exited' },
+            },
         });
     });
 });
