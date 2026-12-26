@@ -174,13 +174,16 @@ export type ConnectedAccountRequestAuthServiceDependencies = Readonly<{
         resolved: ConnectedAccountRequestAuthResolvedBinding;
         failure: ConnectedAccountQuotaFailureRequestV1['normalizedFailure'];
         signal: AbortSignal;
-    }>) => Promise<RequestAuthFailureOutcomeV1>;
+    }>) => Promise<RequestAuthQuotaFailureOutcome>;
     /** Explicit operation budget, when the containing operation supplies one. Otherwise cancellation owns the lifetime. */
     operationDeadlineMs?: number;
     /** OAuth rotation and provider evidence are bounded separately from ordinary lookup and quota operations. */
     authFailureOperationDeadlineMs?: number;
     nowMs?: () => number;
 }>;
+
+export const CONNECTED_ACCOUNT_EXHAUSTED_HEADER = 'x-happier-connected-account-exhausted';
+export type RequestAuthQuotaFailureOutcome = RequestAuthFailureOutcomeV1 & Readonly<{ accountExhausted?: true }>;
 
 export type ConnectedAccountRequestAuthService = Readonly<{
     /**
@@ -206,7 +209,7 @@ export type ConnectedAccountRequestAuthService = Readonly<{
         subject: ConnectedAccountRequestAuthSubject;
         request: ConnectedAccountQuotaFailureRequestV1;
         signal?: AbortSignal;
-    }>) => Promise<RequestAuthFailureOutcomeV1>;
+    }>) => Promise<RequestAuthQuotaFailureOutcome>;
     reconcileCredentialLeases: (input: Readonly<{
         isCurrent: (
             account: QualifiedConnectedAccountRef,
@@ -1053,7 +1056,13 @@ export function createConnectedAccountRequestAuthService(
                     });
                 },
             );
-            const parsed = RequestAuthFailureOutcomeV1Schema.parse(outcome);
+            const { accountExhausted, ...wireOutcome } = outcome;
+            const parsed = RequestAuthFailureOutcomeV1Schema.parse(wireOutcome);
+            if (accountExhausted && parsed.status !== 'stale_context' && input.subject.isCurrent()) {
+                // Recovery admitted the refusal against the lease. A successful move changes the
+                // current pool account by design. Carry that admitted result to the same turn.
+                return { ...parsed, accountExhausted };
+            }
             return await isFailureCallerCurrentAfterAwait(
                 input.subject,
                 request.credentialContext,

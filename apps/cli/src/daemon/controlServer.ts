@@ -154,6 +154,7 @@ import type { RuntimeActionExecute, ConnectedServiceId, ConnectedServiceQuotaRec
 import { ConnectedServiceQuotaRecoveryCreditConsumeRequestV1Schema } from '@happier-dev/protocol/sessions/work/state/sessionWorkStateRpc';
 import { pluginSourceCustodyV1Equal } from '@happier-dev/protocol/plugins/runtime/sourceCustody';
 import {
+  CONNECTED_ACCOUNT_EXHAUSTED_HEADER,
   ConnectedAccountRequestAuthError,
   type ConnectedAccountRequestAuthService,
   type ConnectedAccountRequestAuthSubject,
@@ -1886,7 +1887,7 @@ export function createDaemonControlApp({
     }
     const requestLifetime = createDaemonControlRequestLifetime(request, reply);
     try {
-      const value = await connectedAccountRequestAuth.reportQuotaFailure({
+      const { accountExhausted, ...value } = await connectedAccountRequestAuth.reportQuotaFailure({
         subject: principal,
         request: request.body,
         signal: requestLifetime.signal,
@@ -1894,6 +1895,7 @@ export function createDaemonControlApp({
       if (!principal.isCurrent()) {
         return sendConnectedAccountRequestAuthError(reply, 'request_auth_not_active');
       }
+      if (accountExhausted) reply.header(CONNECTED_ACCOUNT_EXHAUSTED_HEADER, '1');
       return { ok: true as const, value };
     } catch (error) {
       return sendConnectedAccountRequestAuthFailure(reply, error);

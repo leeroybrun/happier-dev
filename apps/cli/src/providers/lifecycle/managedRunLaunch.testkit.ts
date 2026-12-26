@@ -52,6 +52,7 @@ export async function createManagedRunLaunchFixture(input: Readonly<{ directory?
   readUpstreamAnswer?: boolean;
   experimental?: boolean;
   runtimeCredentialHeader?: Readonly<{ name: string; format: 'raw' | 'bearer' }>;
+  agentProviderProtocol?: 'anthropic';
   acceptedCredentialFormats?: readonly ('raw' | 'bearer')[];
   connectedAccounts?: readonly ConnectedAccountPurposeDeclarationV1[];
   requiredCapabilities?: AgentProviderRequirementsV1['required'];
@@ -80,8 +81,8 @@ export async function createManagedRunLaunchFixture(input: Readonly<{ directory?
     ...(input.probeCatalog ? { catalog: { source: 'static+probe' as const, manualModelPolicy: input.manualModelPolicy ?? 'catalog-only',
       staticModels: [{ id: 'example', name: 'Example' }], sourceRegistryVersion: 'fixture-registry:v1',
       probes: [{ endpointTemplateId: 'api', path: '/v1/models', parser: 'openai-models' as const }] } } : {}),
-    credential: { kind: 'apiKey', required: false, slotId: 'apiKey', transports: [{ id: 'bearer',
-      protocols: ['openai-responses'], uses: ['runtime'], destination: { kind: 'httpHeader', name: 'authorization', format: 'bearer' } }] },
+    ...(input.credentiallessProvider ? {} : { credential: { kind: 'apiKey', required: false, slotId: 'apiKey', transports: [{ id: 'bearer',
+      protocols: ['openai-responses'], uses: ['runtime'], destination: { kind: 'httpHeader', name: 'authorization', format: 'bearer' } }] } }),
     compatibilityOverrides: [{ agentTargetKey, protocol: 'openai-responses', status: input.experimental ? 'experimental' : 'verified', reason: 'Fixture endpoint contract',
       evidence: { sourceUrls: ['https://example.test'], verifiedAt: '2026-10-09' } }],
     resolveAccountTarget: input.resolveAccountTarget ?? (async (target, signal) => {
@@ -125,10 +126,10 @@ export async function createManagedRunLaunchFixture(input: Readonly<{ directory?
           skills: { delivery: 'none', nativeDisable: 'unsupported', liveReload: 'unsupported' } } : {}), sessions: { open: input.resumableConversation ? ['create', 'resume'] : ['create'], delivery: ['newTurn'], cancel: true,
           ...(input.workspaceWrites ? { workspaceWrites: input.workspaceWrites } : {}),
           executionRunContext: { versions: [1] } } },
-        providerRequirements: { acceptsProtocols: ['openai-responses'], required: input.requiredCapabilities ?? { streaming: true },
+        providerRequirements: { acceptsProtocols: [input.agentProviderProtocol ?? 'openai-responses'], required: input.requiredCapabilities ?? { streaming: true },
           ...(input.supportsReasoningEffort !== undefined ? { supportsReasoningEffort: input.supportsReasoningEffort } : {}),
           ...(input.reasoningEffortValues ? { reasoningEffortValues: input.reasoningEffortValues } : {}),
-          credentialSupport: { supportsNoAuth: true, apiKeyTransports: [{ protocol: 'openai-responses',
+          credentialSupport: { supportsNoAuth: true, apiKeyTransports: [{ protocol: input.agentProviderProtocol ?? 'openai-responses',
             destination: { kind: 'httpHeader', names: 'anyValidated', formats: input.acceptedCredentialFormats ?? [input.runtimeCredentialHeader?.format ?? 'bearer'] } }] },
           authIsolation: { suppressConnectedServiceIds: [], ownedEnvKeys: ['RUN_PROVIDER_TOKEN', 'RUN_PROVIDER_URL'] },
           materialization: input.materializationFiles ? 'configFile' : 'spawnEnv', applyPolicy: 'restart_session', supportsFreeformModelIds: input.supportsFreeformModelIds ?? false } }],
@@ -255,12 +256,12 @@ export async function createManagedRunLaunchFixture(input: Readonly<{ directory?
       } },` : ''}
       providerBinding: { v: 1, adapterVersion: 1,
       prepare() { return { v: 1, materialization: ${JSON.stringify(input.materializationFiles ? 'configFile' : 'spawnEnv')} }; },
-      async materialize(input) { if (input.credential.kind !== 'apiKey') throw new Error('Expected consumer bearer');
+      async materialize(input) { ${input.credentiallessProvider ? '' : "if (input.credential.kind !== 'apiKey') throw new Error('Expected consumer bearer');"}
         ${input.materializationUrl ? `await fetch(${JSON.stringify(input.materializationUrl)});` : ''}
         return { v: 1, kind: ${JSON.stringify(input.materializationFiles ? 'configFile' : 'spawnEnv')},
           ${input.materializeInNativeHome ? 'nativeHome: true,' : ''}
           ${input.materializationFiles ? `files: ${JSON.stringify(input.materializationFiles)},` : ''} env: [
-          { name: 'RUN_PROVIDER_TOKEN', value: input.credential.value, source: 'provider' },
+          { name: 'RUN_PROVIDER_TOKEN', value: input.credential.kind === 'apiKey' ? input.credential.value : null, source: 'provider' },
           { name: 'RUN_PROVIDER_URL', value: input.binding.endpoint.normalizedUrl, source: 'provider' }
         ] }; }
     } });
@@ -310,7 +311,7 @@ export async function createManagedRunLaunchFixture(input: Readonly<{ directory?
   const base = ProviderSettingsV1Schema.parse({ ...DEFAULT_PROVIDER_SETTINGS_V1, connections: [{
     v: 1, id: 'run-gateway', source: { kind: 'contribution', contributionKey: `${gateway?.pluginId ?? pluginId}/gateway` },
     deployment: { kind: input.externalProvider ? 'external' : 'managedLocal' },
-    ...(gateway ? { purposeBindingDefaults: Object.fromEntries(gateway.purposeBindings.bindings.map(binding => [
+    ...(gateway && !input.externalProvider ? { purposeBindingDefaults: Object.fromEntries(gateway.purposeBindings.bindings.map(binding => [
       binding.purpose.purpose, binding.target,
     ])) } : {}),
     ...(input.remote ? { gatewayPlacement: { kind: 'machine', machineId: 'hub' } } : {}),

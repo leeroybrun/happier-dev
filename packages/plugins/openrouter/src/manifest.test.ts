@@ -158,7 +158,18 @@ describe('OpenRouter plugin manifest', () => {
         headerNames: ['authorization'] }, readContext)).resolves.toEqual({ kind: 'httpHeaders', headers: { authorization: `Bearer ${token}` } });
       await expect(registration.materialize({ kind: 'httpHeaders', origin: 'https://foreign.example',
         headerNames: ['authorization'] }, readContext)).rejects.toMatchObject({ code: 'credential_unavailable' });
-      expect(requests).toEqual(['https://openrouter.ai/api/v1/key', 'https://openrouter.ai/api/v1/key']);
+      response = { data: { usage: 1, limit: 10, limit_remaining: 9 } };
+      expect(registration.quota).toBeTypeOf('function');
+      await expect(registration.quota?.(readContext)).resolves.toMatchObject({
+        limits: [{ id: 'openrouter_key_limit', unit: 'usd', limit: 10, remaining: 9 }],
+      });
+      response = { data: { usage: 1, limit_remaining: 9 } };
+      await expect(registration.quota?.(readContext)).resolves.toMatchObject({
+        limits: [{ id: 'openrouter_key_limit', unit: 'usd', limit: null, remaining: 9 }],
+      });
+      response = { data: { usage: 1, limit: null, limit_remaining: null } };
+      await expect(registration.quota?.(readContext)).resolves.toMatchObject({ limits: [] });
+      expect(requests).toEqual(Array.from({ length: 5 }, () => 'https://openrouter.ai/api/v1/key'));
     } finally { await kit.dispose(); }
   });
 

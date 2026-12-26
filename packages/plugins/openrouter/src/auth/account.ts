@@ -5,6 +5,7 @@ import { connectedApiKey, OPENROUTER_CONNECTED_ACCOUNT_ID } from './connectedAcc
 
 export const openRouterAccountAuthentication: ConnectedAccountPortableRuntime = {
   authentication: connectedApiKey.runtime.authentication,
+  quota: connectedApiKey.runtime.quota,
 };
 
 export function activate(api: PluginAccountApi): void {

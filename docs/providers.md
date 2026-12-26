@@ -2554,11 +2554,16 @@ Session (`modelSourceSessionId`), so a refusal counts only for the Session whose
 When another Session has already moved the pool, a late refusal of the previous account still counts for
 its Session, which continues on the account the pool uses now. Each Session that continues says once
 that it uses another account; "authentication recovered" is only said after a broken sign-in.
-A refusal alone repeats nothing. Runs, Team pools behind a gateway and a gateway on another computer
-move to the next account but repeat nothing. A pool
-remembers a refused account and leaves it alone for its cooldown. Each account is tried once for a
-message. When none is left, nothing repeats: the Session says once that the pool is used up, with the
-earliest time an account can be used again when a provider named one.
+In 0.3 development, the broker can repeat a refused request in the same turn for an owner's direct
+or CLIProxyAPI gateway pool and for a Team member's brokered Session or Run. It repeats only when
+the daemon's request-auth service confirms exhausted allowance and the same pool can supply an
+eligible replacement. A plain throttle, an in-flight request limit, or a provider failure is
+returned to the caller. Gateway routes that do not carry the daemon's exhaustion verdict use the
+new account on subsequent requests after a switch. Native Sessions follow their turn-continuation
+policy. The broker tries each account at most once per request. When a shared Team pool is
+out of allowance, the member receives the shared credential usage-limit refusal with the pool's
+earliest known reset. The refusal gives no individual account balance, allowance, or reset details.
+For the owner's own pool, the Session shows the earliest known pool reset.
 That notice carries account and pool ids, never names or addresses, because everyone the Session is shared with
 reads it. The owner's App names its own accounts and pool; any other reader sees "<service> account". The push goes
 only to the Session's own Account and names them.

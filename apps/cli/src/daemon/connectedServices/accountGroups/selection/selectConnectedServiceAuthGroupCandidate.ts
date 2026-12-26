@@ -37,6 +37,7 @@ export type ConnectedServiceAuthGroupQuotaMeterSnapshot = Readonly<{
   modelId?: string | null;
   limitCategory: ConnectedServiceLimitCategoryV1;
   remainingPct: number | null;
+  remaining?: number | null;
   resetAtMs: number | null;
   providerLimitId: string | null;
   windowDurationMs?: number | null;
@@ -712,6 +713,7 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
   memberStatesByProfileId: ReadonlyMap<string, ConnectedServiceAuthGroupMemberRuntimeState>;
   allowCurrentProfileRetry?: boolean;
   unavailableProfileIds?: ReadonlySet<string>;
+  exhaustedForRequestProfileIds?: ReadonlySet<string>;
   requireFreshQuotaEvidence?: boolean;
   quotaProbeIsAdvisory?: boolean;
   quotaProbeDeferredUntilMsByProfileId?: ReadonlyMap<string, number>;
@@ -821,7 +823,7 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       }
     }
     const persistedQuotaRetryAtMs = resolveQuotaRuntimeExhaustion(effectiveState, params.nowMs);
-    if (persistedQuotaRetryAtMs !== null) {
+    if (persistedQuotaRetryAtMs !== null || params.exhaustedForRequestProfileIds?.has(member.profileId)) {
       exclude('quota_exhausted', persistedQuotaRetryAtMs);
       continue;
     }

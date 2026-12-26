@@ -173,6 +173,7 @@ export function createConnectedServicesBrokerSourceOpen(input: Readonly<{
         const bindingLease = purposeBindings.activatePurposeBindings({
           subject: { kind: 'operation', operationId: randomUUID(), consumer: purpose.consumer, isCurrent: () => !signal.aborted },
           purposes: [purpose], bindings: [{ purpose, target: exactTarget }],
+          ...(request.source.kind === 'connected_pool' ? { memberPools: [{ purpose, target: request.source.target }] } : {}),
         });
         try {
           const projection = await openConnectedAccountProviderTransport({ endpoint, purpose, materialization,

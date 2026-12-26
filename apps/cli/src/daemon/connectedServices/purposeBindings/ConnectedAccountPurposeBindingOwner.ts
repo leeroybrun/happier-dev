@@ -36,6 +36,7 @@ import { resolveAccountSettingsScopeKey } from '@/settings/accountSettings/accou
 import type { SavedSecretOperationContextV1 } from '@/settings/secrets/hydrateSavedSecretCatalog';
 import { createCliConnectedAccountCatalogStore } from '@/settings/connectedAccounts/connectedAccountCatalogStore';
 import { readActiveConnectedAccountCatalog, refreshActiveConnectedAccountCatalog } from '@/settings/connectedAccounts/hydrateConnectedAccountCatalog';
+import { prepareIdlePoolQuotaProbe, type ProbeIdlePoolQuota } from '../accountGroups/selection/pickConnectedPoolAccount';
 import {
   commitActiveConnectedAccountCatalog,
   getActiveAccountSettingsSnapshot,
@@ -138,6 +139,7 @@ export type ConnectedAccountPurposeBindingOwnerDependencies = Readonly<{
     accountInUse?: QualifiedConnectedAccountRef,
     pickPoolAccount?: PickPoolAccount,
   ): Promise<ConnectedAccountPurposeResolvedTarget | null>;
+  probeIdlePoolQuota?: ProbeIdlePoolQuota;
   /** Producer-owned materializer boundary for the exact resolved current account. */
   materializeAccount(input: Readonly<{
     account: QualifiedConnectedAccountRef;
@@ -1940,7 +1942,18 @@ export function createConnectedAccountPurposeBindingOwner(
     assertRequesterOwnsCredentials(input.requesterAccountId, purpose);
     const target = QualifiedConnectedAccountPurposeBindingTargetV1Schema.parse(input.target);
     assertTargetAuthorized(target, input.serviceRefs);
-    const resolved = await dependencies.resolveTarget(target, input.signal, undefined, undefined, input.pickPoolAccount);
+    const probeIdlePoolQuota = dependencies.probeIdlePoolQuota;
+    let quotaRead = false;
+    const admission = input.pickPoolAccount && probeIdlePoolQuota
+      ? prepareIdlePoolQuotaProbe(input.pickPoolAccount, async (request) => {
+        quotaRead = await probeIdlePoolQuota(request);
+        return quotaRead;
+      }) : null;
+    const retainedPick = admission?.retainedPick ?? input.pickPoolAccount;
+    let resolved = await dependencies.resolveTarget(target, input.signal, undefined, undefined, admission?.initialPick ?? retainedPick);
+    if (!resolved && quotaRead) {
+      resolved = await dependencies.resolveTarget(target, input.signal, undefined, undefined, retainedPick);
+    }
     input.signal.throwIfAborted();
     if (!resolved) throw resourceNotSelected(purpose);
     assertResolvedTargetMatchesIntent(target, resolved);
@@ -1948,10 +1961,10 @@ export function createConnectedAccountPurposeBindingOwner(
     return Object.freeze({
       binding,
       resolved,
-      ...(input.pickPoolAccount ? { pickPoolAccount: input.pickPoolAccount } : {}),
+      ...(retainedPick ? { pickPoolAccount: retainedPick } : {}),
       async isCurrent(signal: AbortSignal = input.signal) {
         if (signal.aborted) return false;
-        const current = await dependencies.resolveTarget(target, signal, undefined, undefined, input.pickPoolAccount);
+        const current = await dependencies.resolveTarget(target, signal, undefined, undefined, retainedPick);
         return !signal.aborted && current !== null
           && sameQualifiedConnectedAccountRef(current.account, resolved.account)
           && current.group?.groupId === resolved.group?.groupId

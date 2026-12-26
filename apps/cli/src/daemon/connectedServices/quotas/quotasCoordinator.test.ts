@@ -130,6 +130,7 @@ import {
 } from '../accountUsage/fromConnectedServiceQuotaObservation';
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from '../accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 import { DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V2, selectConnectedServiceAuthGroupCandidate } from '../accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
+import { pickConnectedPoolAccount } from '../accountGroups/selection/pickConnectedPoolAccount';
 import { createDaemonConnectedAccountPurposeBindingRuntime } from '../purposeBindings/createDaemonConnectedAccountPurposeBindingRuntime';
 import { createPluginReloadController } from '@/plugins/runtime/reload/controller';
 import { projectProviderAccountUsageSnapshotToAuthGroupRuntimeState } from '../accountGroups/quotas/projection';
@@ -144,7 +145,8 @@ import { buildConnectedServiceAuthGroupCommittedGenerationFact } from '../sessio
 import { createQualifiedConnectedAccountEstablishedRuntimeOwner } from '../qualifiedConnectedAccountEstablishedRuntimeOwner';
 import { createQualifiedConnectedAccountDaemonPersistence } from '../qualifiedConnectedAccountDaemonPersistence';
 import { resolveConnectedAccountStatusConsentContext } from '../consent/connectedAccountStatusConsent';
-import { createAuthoredAdmittedPluginRuntimeFixture } from '@/plugins/testkit/admittedRuntime';
+import { createAuthoredAdmittedPluginRuntimeFixture, requireDaemonEntrypoint } from '@/plugins/testkit/admittedRuntime';
+import * as undiciRuntime from '@/utils/loadUndici';
 import { PluginConnectedAccountDescriptorContributionV2Schema, type PluginConnectedAccountDescriptorContributionV2 } from '@happier-dev/protocol';
 import { canonicalizeAgentAccountUsageSnapshot } from '@/agent/runtime/registry/engineRegistry/nativeAgentAccountUsage';
 import { recordProviderAccountUsageSnapshotForSession } from '../accountUsage/recordProviderAccountUsageSnapshotForSession';
@@ -154,6 +156,8 @@ import { startConnectedServiceQuotasLoop } from './startConnectedServiceQuotasLo
 import { resolveRuntimeAuthRecoveryResultDisposition } from '../runtimeAuth/resolveRuntimeAuthRecoveryResultDisposition';
 import { PLUGIN_MANIFEST as CLAUDE_USAGE_MANIFEST } from '../../../../../../packages/plugins/claude/src/manifest';
 import { PLUGIN_MANIFEST as CODEX_USAGE_MANIFEST } from '../../../../../../packages/plugins/codex/src/manifest';
+import { activate as activateOpenRouter, PLUGIN_MANIFEST as OPENROUTER_MANIFEST } from '../../../../../../packages/plugins/openrouter/src/manifest';
+import { OPENROUTER_CONNECTED_ACCOUNT_ID } from '../../../../../../packages/plugins/openrouter/src/auth/connectedAccountRuntime';
 import { mapClaudeUsageLimitDetailsToProviderAccountUsageSnapshot } from '../../../../../../packages/plugins/claude/src/agent/auth/services/usage/snapshot';
 import { mapCodexRateLimitSnapshotToProviderAccountUsageSnapshot } from '../../../../../../packages/plugins/codex/src/agent/auth/services/usage/snapshot';
 
@@ -218,7 +222,7 @@ async function createQualifiedQuotaRuntimeFixture(profile: QualifiedConnectedAcc
             return { status: 'consumed' };
           },
         },` : ''}
-        ${options?.withoutQuotaReader ? 'async unusedQuota' : 'async quota'}(context) {
+        async ${options?.withoutQuotaReader ? 'unusedQuota' : 'quota'}(context) {
           if (await context.credentials.get('token') !== 'fixture-token') throw new Error('Unexpected quota credential');
           ${options?.accountConfiguredQuota ? "if (context.configuration.values.endpoint !== 'https://' + context.account.accountId + '.provider.test/quota') throw new Error('Unexpected quota endpoint');" : ''}
           await (await import('node:fs/promises')).appendFile(${JSON.stringify(marker)}, context.account.accountId + '\\n');
@@ -2626,18 +2630,145 @@ function recordGroupMemberAccountUsageFixture(
 }
 
 describe('ConnectedServiceQuotasCoordinator', () => {
-  it.each(['same_window', 'different_window', 'within_policy_cooldown'] as const)(
+  it('reads the OpenRouter key once per scheduled cadence and clears exhaustion in both active pools', async () => {
+    let now = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => vi.useRealTimers());
+    vi.setSystemTime(now);
+    const cadenceMs = DEFAULT_CONNECTED_SERVICE_QUOTA_FRESHNESS_MS;
+    const service = { pluginId: OPENROUTER_MANIFEST.id, localId: OPENROUTER_CONNECTED_ACCOUNT_ID };
+    const profile: QualifiedConnectedAccountProfileV4 = {
+      ref: { service, accountId: 'primary' }, status: 'connected', authenticationModeId: 'token',
+      revisionSemantics: 'revisioned', credentialRevision: 'csr_0123456789ABCDEFGHJKMNPQRS',
+      configurationReady: true, configurationRevision: null, scopes: [],
+    };
+    const runtime = await createAuthoredAdmittedPluginRuntimeFixture({
+      resolveContributes: async happyHomeDir => createResolvedContributionRegistry(await resolvePluginContributes({ happyHomeDir })),
+      plugins: [{
+        manifest: OPENROUTER_MANIFEST,
+        files: {
+          [requireDaemonEntrypoint(OPENROUTER_MANIFEST)]: 'export function activate() {}',
+          'assets/brand.png': await readFile(new URL('../../../../../../packages/plugins/openrouter/assets/brand.png', import.meta.url)),
+          'assets/brand.svg': await readFile(new URL('../../../../../../packages/plugins/openrouter/assets/brand.svg', import.meta.url)),
+        },
+        instantiateCommittedModule: () => ({ activate: activateOpenRouter }),
+      }],
+    });
+    onTestFinished(() => runtime.dispose());
+    const credentials = { token: 'happy-token', encryption: null } satisfies StoredCredentials;
+    const unexpectedConfiguration = async (): Promise<never> => { throw new Error('Unexpected OpenRouter configuration I/O'); };
+    const owner = createQualifiedConnectedAccountEstablishedRuntimeOwner({
+      reloadController: runtime.controller, credentials, getAccountEncryptionMode: async () => 'plain',
+      readCredential: async ({ ref }) => QualifiedConnectedAccountCredentialSnapshotV4Schema.parse({
+        ref, authenticationModeId: 'token', revisionSemantics: 'revisioned', credentialRevision: profile.credentialRevision,
+        configurationRevision: null, content: { t: 'plain', v: { v: 1, values: { token: 'fixture-token' } } }, metadata: { scopes: [] },
+      }),
+      readConfiguration: async () => null,
+      configuration: { read: unexpectedConfiguration, secrets: {
+        admit: unexpectedConfiguration, has: unexpectedConfiguration, read: unexpectedConfiguration,
+      } },
+    });
+    let remaining = 0;
+    const requests: { method: string | undefined; url: string }[] = [];
+    const fetch = async (url: string, method: string | undefined) => {
+      requests.push({ method, url });
+      if (url !== 'https://openrouter.ai/api/v1/key') throw new Error('Unexpected vendor request');
+      return JSON.stringify({ data: { usage: 10, limit_remaining: remaining } });
+    };
+    if (process.versions.bun) {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => new Response(await fetch(String(url), init?.method)));
+    } else {
+      const undici = await undiciRuntime.loadUndici();
+      vi.spyOn(undiciRuntime, 'loadUndici').mockResolvedValue({
+        ...undici,
+        fetch: async (url, init) => new undici.Response(await fetch(String(url), init?.method)),
+      });
+    }
+
+    const groupIds = ['first-pool', 'second-pool'];
+    const exhausted = {
+      lastFailureKind: 'usage_limit', lastFailureProviderLimitId: 'openrouter_key_limit',
+      lastObservedAtMs: now - 60_000, quotaExhaustedUntilMs: now + 600_000, providerResetsAtMs: now + 600_000,
+    };
+    const groups = new Map(groupIds.map(groupId => [groupId, buildQualifiedConnectedAccountGroupV4Fixture({
+      service, groupId, activeProfileId: 'primary', memberProfileIds: ['primary'], memberStatesByProfileId: { primary: exhausted },
+    })]));
+    const listGroups = vi.fn(async () => [...groups.values()]);
+    const coordinator = createQuotaCoordinatorFixture({
+      api: { getAccountEncryptionMode: async () => 'plain' } as unknown as QuotaApi,
+      credentials, now: () => now, randomBytes, accountUsageStore: createProviderAccountUsageStore(),
+      quotaPersistenceMinFreshnessMs: cadenceMs,
+      qualifiedConnectedAccountRuntime: {
+        resolvePeerClass: () => 'advertised_v4', establishedRuntimeOwner: owner,
+        listScheduledAccounts: async () => [profile], listGroupQuotaTargets: async () => [{ profile, groupGeneration: 1 }],
+        listGroups, readGroup: async ({ groupId }) => groups.get(groupId) ?? null, readQuota: async () => null,
+        writeProviderAccountUsage: async () => ({ success: true }),
+        updateGroupRuntimeState: async ({ groupId, runtimeState }) => {
+          const group = groups.get(groupId);
+          if (!group) throw new Error('Unexpected quota recovery group');
+          const updated = { ...group, runtimeStateRevision: group.runtimeStateRevision + 1,
+            members: group.members.map(member => ({ ...member, state: runtimeState.memberStates[0]!.state })) };
+          groups.set(groupId, updated);
+          return updated;
+        },
+      },
+    });
+    const serviceId = buildQualifiedPluginContributionKey(service);
+    for (const [index, groupId] of [...groupIds, groupIds[0]!].entries()) {
+      coordinator.registerSpawnTarget({ pid: index + 991, sessionId: `openrouter-${index}`,
+        connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: {
+          [serviceId]: { source: 'connected', selection: 'group', groupId },
+        } },
+        connectedServiceSelectionsEnv: { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{
+          kind: 'group', serviceId, groupId, activeProfileId: 'primary', fallbackProfileId: 'primary', generation: 1,
+        }]) },
+      });
+    }
+    const keyRead = { method: 'GET', url: 'https://openrouter.ai/api/v1/key' };
+    const groupStates = () => [...groups.values()].map(group => group.members[0]?.state);
+    await coordinator.tickOnce();
+    expect(requests).toEqual([keyRead]);
+    expect(groupStates()).toEqual([exhausted, exhausted]);
+
+    remaining = 9;
+    now += cadenceMs - 1;
+    vi.setSystemTime(now);
+    await coordinator.tickOnce();
+    expect(requests).toEqual([keyRead]);
+    expect(groupStates()).toEqual([exhausted, exhausted]);
+
+    now += 1;
+    vi.setSystemTime(now);
+    await coordinator.tickOnce();
+    expect(requests).toEqual([keyRead, keyRead]);
+    expect(groupStates()).toEqual([{}, {}]);
+    expect(listGroups).not.toHaveBeenCalled();
+  });
+
+  it.each(['same_window', 'same_window_local_subject', 'refresh_without_session', 'refresh_with_remaining_only', 'refresh_without_readable_quota',
+    'idle_send_with_credit', 'idle_send_without_readable_quota', 'idle_send_without_consent', 'idle_send_without_reader', 'different_window', 'within_policy_cooldown'] as const)(
     'reconciles qualified persisted exhaustion only with recovered same-window quota (%s)', async scenario => {
-      const now = 1_000_000;
       const credentialRevision = 'csr_0123456789ABCDEFGHJKMNPQRS';
+      const explicitRefresh = scenario === 'refresh_with_remaining_only' || scenario === 'refresh_without_readable_quota'
+        || scenario === 'refresh_without_session';
+      const idleSend = scenario.startsWith('idle_send_');
+      const noConsent = scenario === 'idle_send_without_consent';
+      const noReader = scenario === 'idle_send_without_reader';
+      const skippedRead = noConsent || noReader;
+      const now = idleSend ? Date.now() : 1_000_000;
+      const unreadableQuota = scenario === 'refresh_without_readable_quota' || scenario === 'idle_send_without_readable_quota';
+      const localSubject = scenario === 'same_window_local_subject' || explicitRefresh || idleSend;
       const profile: QualifiedConnectedAccountProfileV4 = {
         ref: { service: CODEX_QUALIFIED_SERVICE, accountId: 'primary' }, status: 'connected',
-        authenticationModeId: 'oauth', revisionSemantics: 'revisioned', credentialRevision,
-        configurationReady: true, configurationRevision: null, providerIdentity: { accountId: 'provider-primary' },
+        authenticationModeId: idleSend ? 'manual' : 'oauth', revisionSemantics: 'revisioned', credentialRevision,
+        configurationReady: true, configurationRevision: null,
+        ...(localSubject ? {} : { providerIdentity: { accountId: 'provider-primary' } }),
         displayName: 'Primary', scopes: [],
       };
       const fixture = await createQualifiedQuotaRuntimeFixture(profile, now, {
-        quotaLimitsByProfileId: { primary: [{ id: scenario === 'different_window' ? 'session' : 'weekly', used: 20, remaining: 80 }] },
+        ...(noReader ? { withoutQuotaReader: true } : {}),
+        quotaLimitsByProfileId: { primary: unreadableQuota ? [] : [{ id: scenario === 'different_window' ? 'session' : 'weekly',
+          used: scenario === 'refresh_with_remaining_only' || idleSend ? null : 20, remaining: 80 }] },
       });
       let group = buildQualifiedConnectedAccountGroupV4Fixture({ activeProfileId: 'primary',
         memberProfileIds: ['primary'], policy: { cooldownMs: 60_000 },
@@ -2646,6 +2777,8 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           quotaExhaustedUntilMs: now + 600_000, providerResetsAtMs: now + 600_000 } },
       });
       const ownedMember = group.members[0]!;
+      const backup = { ...profile, ref: { ...profile.ref, accountId: 'backup' } };
+      const backupMembers = idleSend ? [{ ...ownedMember, connectedAccountId: backup.ref.accountId, priority: 1 }] : [];
       const borrowedMember = {
         v: 1,
         memberKey: 'borrowed-share',
@@ -2656,8 +2789,10 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         createdAt: 1,
         updatedAt: 1,
       } satisfies QualifiedConnectedAccountGroupV4['members'][number];
-      group = { ...group, members: [borrowedMember, ownedMember] };
+      group = { ...group, members: [borrowedMember, ownedMember, ...backupMembers] };
       const accountUsageStore = createProviderAccountUsageStore();
+      const previous = buildProviderAccountUsageSnapshotFromPluginConnectedAccountQuota({ profile,
+        quota: { observedAtMs: now - 120_000, limits: [{ id: 'weekly', used: 100, remaining: 0 }] }, staleAfterMs: 300_000 });
       const updateGroupRuntimeState: NonNullable<QualifiedConnectedAccountQuotaRuntime['updateGroupRuntimeState']> = async input => {
         group = { ...group, runtimeStateRevision: group.runtimeStateRevision + 1,
           members: group.members.map(member => {
@@ -2667,6 +2802,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           }) };
         return group;
       };
+      const listGroups = vi.fn(async () => [group]);
       const coordinator = createQuotaCoordinatorFixture({
         api: { getAccountEncryptionMode: async () => 'plain' } as unknown as QuotaApi,
         credentials: { token: 'happy-token', encryption: null },
@@ -2675,13 +2811,26 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         qualifiedConnectedAccountRuntime: {
           resolvePeerClass: () => 'advertised_v4',
           establishedRuntimeOwner: fixture.owner,
+          ...(noConsent ? { resolveAccountStatusConsent: async () => ({
+            service: profile.ref.service, accountScoped: true, agents: [],
+            consent: { notice: 'Reads provider quota.', learnMoreUrl: 'https://provider.test/quota' },
+          }) } : {}),
           listScheduledAccounts: async () => [profile],
-          listGroupQuotaTargets: async () => [{ profile, groupGeneration: 1 }],
-          readGroup: async () => group, readQuota: async () => null,
+          listGroupQuotaTargets: async ({ accountIds }: Parameters<NonNullable<QualifiedConnectedAccountQuotaRuntime['listGroupQuotaTargets']>>[0]) => (idleSend ? [profile, backup] : [profile])
+            .filter(account => !accountIds || accountIds.includes(account.ref.accountId))
+            .map(account => ({ profile: account, groupGeneration: 1 })),
+          listGroups, readGroup: async () => group,
+          readQuota: async () => explicitRefresh ? {
+            ref: profile.ref,
+            sourceResolution: { source: { ref: profile.ref, bindingKind: 'account' }, recordId: previous.recordId,
+              providerAccountId: previous.recordKey.accountSubjectId, fetchedAt: previous.fetchedAtMs, staleAfterMs: previous.staleAfterMs },
+            content: { t: 'plain', v: projectProviderAccountUsageSnapshotToQualifiedConnectedAccountQuotaSnapshotV4({ snapshot: previous, ref: profile.ref }) },
+            metadata: { fetchedAt: previous.fetchedAtMs, staleAfterMs: previous.staleAfterMs, status: 'ok', refreshRequestedAt: now },
+          } : null,
           writeProviderAccountUsage: async () => ({ success: true }), updateGroupRuntimeState,
         } as unknown as QualifiedConnectedAccountQuotaRuntime,
       });
-      coordinator.registerSpawnTarget({ pid: 991, sessionId: 'quota-recovery',
+      if (!explicitRefresh && !idleSend) coordinator.registerSpawnTarget({ pid: 991, sessionId: 'quota-recovery',
         connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: {
           'openai-codex': { source: 'connected', selection: 'group', groupId: 'team' },
         } },
@@ -2689,14 +2838,56 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           kind: 'group', serviceId: 'openai-codex', groupId: 'team', activeProfileId: 'primary', fallbackProfileId: 'primary', generation: 1,
         }]) },
       });
-      await coordinator.tickOnce();
-      expect(accountUsageStore.resolveBySource({ serviceId: CODEX_QUALIFIED_SERVICE_ID, profileId: 'primary',
-        bindingKind: 'group_member', groupId: 'team', groupGeneration: 1 })).toMatchObject({
-        meters: [expect.objectContaining({ remaining: 80 })],
-      });
+      if (idleSend) {
+        const { service, groupId } = group.ref;
+        const readGroup = vi.fn(async () => group);
+        const runtime = createDaemonConnectedAccountPurposeBindingRuntime({
+          establishedRuntimeOwner: fixture.owner, reloadController: fixture.reloadController,
+          resolveQualifiedConnectedAccountV4Support: () => 'advertised',
+          readQuotaRuntime: () => coordinator,
+          qualifiedApi: {
+            listAccountsForServices: async services => ({ services, accounts: [profile, backup] }),
+            listAccounts: async () => ({ service, accounts: [profile, backup] }),
+            listGroups: async () => ({ groups: await listGroups() }), readGroup,
+          },
+        });
+        const request = { purpose: { consumer: service, purpose: 'upstream' }, serviceRefs: [service],
+          target: { kind: 'group', service, groupId } as const, signal: new AbortController().signal };
+        const persistedExhaustion = group;
+        const refusal = { code: 'plugin_host_access_resource_not_selected' };
+        await expect(runtime.resolveBindingIntentSelection({ ...request, pickPoolAccount: pickConnectedPoolAccount({}) }))
+          .rejects.toMatchObject(refusal);
+        const send = () => runtime.resolveBindingIntentSelection({
+          ...request, pickPoolAccount: pickConnectedPoolAccount({ recoverIdleQuota: true }),
+        });
+        readGroup.mockClear();
+        if (unreadableQuota || skippedRead) {
+          await expect(send()).rejects.toMatchObject(refusal);
+          if (skippedRead) expect(readGroup).toHaveBeenCalledTimes(1);
+        } else {
+          const selection = await send();
+          expect(selection.resolved.account).toEqual(profile.ref);
+          const recovered = group;
+          group = persistedExhaustion;
+          expect(await selection.isCurrent()).toBe(false);
+          await expect(runtime.resolveBindingIntentSelection({ ...request, pickPoolAccount: selection.pickPoolAccount }))
+            .rejects.toMatchObject(refusal);
+          group = recovered;
+        }
+        expect(listGroups).not.toHaveBeenCalled();
+      } else {
+        await coordinator.tickOnce();
+      }
+      const sharedUsage = accountUsageStore.resolveBySource({ serviceId: CODEX_QUALIFIED_SERVICE_ID, profileId: 'primary',
+        bindingKind: 'group_member', groupId: 'team', groupGeneration: 1 });
+      if (skippedRead) await expect(readFile(fixture.marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      else if (explicitRefresh || idleSend) expect(await readFile(fixture.marker, 'utf8')).toEqual('primary\n');
+      if (localSubject) expect(sharedUsage).toBeNull();
+      else expect(sharedUsage).toMatchObject({ meters: [expect.objectContaining({ remaining: 80 })] });
       expect(group.members).toEqual([
         borrowedMember,
-        { ...ownedMember, state: scenario === 'same_window' ? {} : ownedMember.state },
+        { ...ownedMember, state: (scenario === 'same_window' || localSubject) && !unreadableQuota && !skippedRead ? {} : ownedMember.state },
+        ...backupMembers,
       ]);
     },
   );
@@ -3162,6 +3353,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       status: 'complete',
       requestedProfileCount: 1,
       completedProfileCount: 1,
+      readProfileCount: 1,
     });
     expect(listGroupQuotaTargets).toHaveBeenCalledWith({
       service,
@@ -6465,6 +6657,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       status: 'complete',
       requestedProfileCount: 13,
       completedProfileCount: 13,
+      readProfileCount: 13,
     });
     expect(invokeWithReceipt).toHaveBeenCalledTimes(13);
     expect(maxActiveInvocations).toBeGreaterThan(1);
@@ -10753,6 +10946,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       status: 'complete',
       requestedProfileCount: 1,
       completedProfileCount: 1,
+      readProfileCount: 1,
     });
 
     // The probe executed through the advertised-V4 runtime owner, not the legacy fetcher.

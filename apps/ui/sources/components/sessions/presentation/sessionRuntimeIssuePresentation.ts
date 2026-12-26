@@ -1,3 +1,4 @@
+import { formatResetAtTime } from '@/utils/time/formatResetAtTime';
 import { ACCOUNT_MODE_DOWNGRADE_UNVERIFIED } from '@happier-dev/protocol/account/encryptionMode';
 import { PAIRING_CONTENT_RELINK_REQUIRED } from '@happier-dev/protocol/crypto/pairingProvisioning';
 import { MachineTargetNotCurrentReasonV1Schema } from '@happier-dev/protocol/machines/machineTargetNotCurrentReasonV1';
@@ -336,6 +337,12 @@ export function presentSessionStartupFailureCauseFromRedactedText(
     failureCause = issue?.failureCause,
     executionRunMessage?: string,
 ): string | null {
+    if (failureCause?.code === 'usage_limit') {
+        const title = t('session.usageLimitRecovery.banner.title');
+        return failureCause.resetAtMs === undefined ? title : `${title}. ${t('connectedServicesPool.startUnavailableRetryAfter', {
+            time: formatResetAtTime(failureCause.resetAtMs),
+        })}`;
+    }
     if (code === CONNECTED_SERVICE_BINDING_UNSUPPORTED || failureCause?.code === CONNECTED_SERVICE_BINDING_UNSUPPORTED) {
         const correction = failureCause?.providerErrorMessage ?? executionRunMessage;
         if (correction) return correction.trim() || null;

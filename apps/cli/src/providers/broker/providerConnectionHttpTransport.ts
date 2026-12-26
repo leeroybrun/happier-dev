@@ -1,3 +1,4 @@
+import { ConnectedServiceSpawnNoEligibleMemberError } from '@/daemon/connectedServices/resolveConnectedServiceAuthForSpawn';
 import type { ManagedServiceRequest, ManagedServiceResponse } from '@happier-dev/plugin-sdk/managed-services';
 import { projectActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { normalizeProviderOriginRelativePathSyntax } from '@happier-dev/protocol/providers/safety/url';
@@ -10,17 +11,19 @@ import type { resolveRuntimeProviderCredential } from '@/providers/spawn/runtime
 import { ProviderBrokerApplicationFailureError, providerBrokerApplicationFailureBody } from './providerBrokerApplicationFailure';
 import { preserveBrokerSourceHealthFailure } from './sourceFailure';
 import { withProviderBrokerGenerationHeaderDefaultsV1 } from './requestPolicyV1';
+import { markBrokerAccountExhausted, replayBrokerPoolRequest, type BrokerPoolRequestAttempt } from './replayBrokerPoolRequest';
 
 type RuntimeCredentialLease = Extract<Awaited<ReturnType<typeof resolveRuntimeProviderCredential>>, { ok: true }>['lease'];
 export type RequestCredentialLease = Omit<RuntimeCredentialLease, 'credential'> & Readonly<{
   credential?: RuntimeCredentialLease['credential'];
+  poolAccountId?: string;
   queryParameters?: Readonly<Record<string, string>>;
   /** `readBody` keeps what it reads, so the caller still receives the whole response. */
   onResponse?(response: Readonly<{
     status: number;
     headers: PinnedHttpStreamResponse['headers'];
     readBody(): Promise<string>;
-  }>, signal: AbortSignal): Promise<void>;
+  }>, signal: AbortSignal): Promise<Readonly<{ exhaustedAccountId: string }> | void>;
 }>;
 
 type OpenInput = Readonly<{
@@ -177,55 +180,80 @@ export function createProviderConnectionHttpTransport(
         const signal = requestInput.signal ? AbortSignal.any([lifetime, requestInput.signal]) : lifetime;
         signal.throwIfAborted();
         const target = requestTarget(input, basePath, requestInput.pathAndQuery);
-        const lease = await input.acquireRequestCredential(signal).catch(error => {
+        const acquireLease = () => input.acquireRequestCredential(signal).catch(error => {
+          signal.throwIfAborted();
+          if (error instanceof ConnectedServiceSpawnNoEligibleMemberError) throw error;
           const providerError = ProviderErrorV1Schema.safeParse(error);
           if (providerError.success) throw providerError.data;
           preserveBrokerSourceHealthFailure(error);
           throw new ProviderBrokerApplicationFailureError({ ok: false, reasonCode: 'source_unavailable',
             failureCause: projectActionFailureCauseV1(error) });
         });
-        if (!lease) throw sourceUnavailable();
-        try {
-          const headers = requestHeaders(input, requestInput, lease);
-          for (const [name, value] of Object.entries(lease.queryParameters ?? {})) target.searchParams.set(name, value);
-          signal.throwIfAborted();
-          let response = await openHttp({
-            url: target.href, validatedAddresses: input.endpoint.resolvedAddresses, headers,
-            method: requestInput.method, body: requestInput.body, signal,
-          });
-          const encoding = response.headers['content-encoding'];
-          if (signal.aborted || (response.status >= 300 && response.status < 400)
-            || (encoding !== undefined && encoding.toLowerCase() !== 'identity')) {
-            response.cancel();
-            lease.close();
-            return upstreamUnavailable();
-          }
-          // The lease owner classifies the refusal for future requests. Preserve this response if recovery fails.
-          let bodyFailure: unknown;
-          await lease.onResponse?.({ status: response.status, headers: response.headers, readBody: async () => {
-            try {
-              const buffered = await bufferResponse(response);
-              response = buffered.response;
-              return buffered.body;
-            } catch (error) {
-              bodyFailure = error;
-              throw error;
+        const firstLease = await acquireLease();
+        if (!firstLease) throw sourceUnavailable();
+        const send = async (lease: RequestCredentialLease): Promise<BrokerPoolRequestAttempt<ManagedServiceResponse>> => {
+          let response: PinnedHttpStreamResponse | undefined;
+          try {
+            const headers = requestHeaders(input, requestInput, lease);
+            const url = new URL(target);
+            for (const [name, value] of Object.entries(lease.queryParameters ?? {})) url.searchParams.set(name, value);
+            signal.throwIfAborted();
+            let received = await openHttp({
+              url: url.href, validatedAddresses: input.endpoint.resolvedAddresses, headers,
+              method: requestInput.method, body: requestInput.body, signal,
+            });
+            response = received;
+            const encoding = received.headers['content-encoding'];
+            if (signal.aborted || (received.status >= 300 && received.status < 400)
+              || (encoding !== undefined && encoding.toLowerCase() !== 'identity')) {
+              received.cancel();
+              lease.close();
+              return { result: upstreamUnavailable() };
             }
-          } }, signal).catch(() => undefined);
-          if (bodyFailure !== undefined) {
-            response.cancel();
-            throw bodyFailure;
+            let bodyFailure: unknown;
+            const recovery = await lease.onResponse?.({ status: received.status, headers: received.headers, readBody: async () => {
+              try {
+                const buffered = await bufferResponse(received);
+                received = buffered.response;
+                return buffered.body;
+              } catch (error) {
+                bodyFailure = error;
+                throw error;
+              }
+            } }, signal).catch(error => {
+              if (error instanceof ConnectedServiceSpawnNoEligibleMemberError) throw error;
+            });
+            if (bodyFailure !== undefined) throw bodyFailure;
+            signal.throwIfAborted();
+            const filtered = Object.fromEntries(Object.entries(received.headers).flatMap(([name, value]) => (
+              value !== undefined && mayForwardHeader(name) && !lease.containsSensitiveValue(value) ? [[name, value]] : []
+            )));
+            const body = streamResponseBody(received, signal, lease);
+            const result = { status: received.status, ok: received.status >= 200 && received.status < 300,
+              statusText: '', headers: filtered, body };
+            if (recovery?.exhaustedAccountId !== undefined) markBrokerAccountExhausted(result, recovery.exhaustedAccountId);
+            return lease.poolAccountId !== undefined && recovery?.exhaustedAccountId === lease.poolAccountId
+              ? { result, refusal: { memberKey: lease.poolAccountId, discard: () => body.cancel() } }
+              : { result };
+          } catch (error) {
+            response?.cancel();
+            lease.close();
+            throw error;
           }
-          const filtered = Object.fromEntries(Object.entries(response.headers).flatMap(([name, value]) => (
-            value !== undefined && mayForwardHeader(name) && !lease.containsSensitiveValue(value) ? [[name, value]] : []
-          )));
-          return {
-            status: response.status, ok: response.status >= 200 && response.status < 300, statusText: '',
-            headers: filtered, body: streamResponseBody(response, signal, lease),
-          };
+        };
+        try {
+          return await replayBrokerPoolRequest(await send(firstLease), async refused => {
+            const next = await acquireLease().catch(error => {
+              signal.throwIfAborted();
+              if (error instanceof ConnectedServiceSpawnNoEligibleMemberError) throw error;
+              return null;
+            });
+            if (next?.poolAccountId !== undefined && !refused.has(next.poolAccountId)) return send(next);
+            next?.close();
+            return null;
+          }, signal);
         } catch (error) {
-          lease.close();
-          if (error instanceof ProviderBrokerApplicationFailureError) throw error;
+          if (error instanceof ProviderBrokerApplicationFailureError || error instanceof ConnectedServiceSpawnNoEligibleMemberError) throw error;
           return upstreamUnavailable(error);
         }
       };

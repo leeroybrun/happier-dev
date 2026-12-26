@@ -1,4 +1,6 @@
 import type { ProviderUsageParser, ProviderRequestCostParser } from '@happier-dev/plugin-sdk/providers';
+export const OPENROUTER_KEY_LIMIT_ID = 'openrouter_key_limit';
+
 type UsageMeter = ReturnType<ProviderUsageParser>['meters'][number];
 
 /** OpenRouter's terminal usage.cost is the USD account charge. Upstream
@@ -37,7 +39,11 @@ export const parseOpenRouterKeyUsage: ProviderUsageParser = (body) => {
   const limit = amount(data.limit);
   const remaining = amount(data.limit_remaining);
   meters.push(meter('key-allowance', 'Allowance', limit !== null && remaining !== null ? limit - remaining : null,
-    { limit, remaining }));
+    { limit, remaining, providerLimitId: OPENROUTER_KEY_LIMIT_ID,
+      ...(limit !== null && remaining !== null ? {
+        remainingPct: remaining <= 0 ? 0 : limit > 0 ? Math.min(100, 100 * remaining / limit) : null,
+      } : {}),
+    }));
   return { meters };
 };
 

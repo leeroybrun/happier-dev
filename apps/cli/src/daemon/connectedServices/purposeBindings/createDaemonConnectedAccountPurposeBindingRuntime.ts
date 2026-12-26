@@ -35,6 +35,7 @@ import type { PluginReloadController, PluginRuntimeRegistryLease } from '@/plugi
 import type { PluginAccessSelection } from '@/plugins/store/install/accessScopeRegistry';
 import { logger } from '@/ui/logger';
 import { sanitizeConnectedServiceDiagnosticError } from '../runtimeAuth/sanitizeConnectedServiceDiagnosticString';
+import type { ConnectedServiceQuotasCoordinator } from '../quotas/ConnectedServiceQuotasCoordinator';
 import { createPurposeTargetResolver } from './resolveTarget';
 import { createCoordinatorInventory } from './coordinatorInventory';
 import { createActionPurposeBindingAdmission, materializeOpenedTeamDirectMaterial, teamDirectMaterialFailure, teamDirectMaterialOperationFailure, type ExecuteTeamCredentialBrokerAction } from './teamDirectMaterialAdmission';
@@ -292,6 +293,7 @@ export type RequesterActionFormConnectedAccountInventory = Readonly<{
 export function createDaemonConnectedAccountPurposeBindingRuntime(params: Readonly<{
   credentialOwnerAccountId?: string;
   readAccountRuntime?: Parameters<typeof createConnectedAccountPurposeBindingOwner>[0]['readAccountRuntime'];
+  readQuotaRuntime?: () => Pick<ConnectedServiceQuotasCoordinator, 'probeGroupQuotaSnapshots'> | null;
   establishedRuntimeOwner: QualifiedConnectedAccountMaterializationOwner;
   listTeamResources?: ConnectedAccountPurposeTargetSource['listTeamResources'];
   openTeamDirect?: TeamCredentialDirectMaterialClient['open'];
@@ -763,6 +765,16 @@ export function createDaemonConnectedAccountPurposeBindingRuntime(params: Readon
     store: bindingStore,
     selectTarget,
     resolveTarget,
+    probeIdlePoolQuota: params.readQuotaRuntime ? async ({ group, profileId, signal }) => {
+      const result = await params.readQuotaRuntime?.()?.probeGroupQuotaSnapshots({
+        serviceId: buildQualifiedPluginContributionKey(group.service),
+        groupId: group.groupId,
+        profileIds: [profileId],
+        reconcileMemberBlockers: true,
+        signal,
+      });
+      return result?.status === 'complete' && result.readProfileCount === 1;
+    } : undefined,
     materializeAccount,
     async materializeNative(input): Promise<PluginConnectedAccountMaterialization> {
       if (params.allowNativeAccountCredentials === false) throw new PluginError({

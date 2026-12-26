@@ -29,12 +29,12 @@ export function isConnectedServiceAuthGroupRateLimitMeter(meter: ConnectedServic
 }
 
 export function connectedServiceAuthGroupMeterHasRemainingQuota(meter: ConnectedServiceAuthGroupQuotaMeterSnapshot): boolean {
-  const remaining = numberOrNull(meter.remainingPct);
+  const remaining = numberOrNull(meter.remainingPct) ?? numberOrNull(meter.remaining);
   return remaining !== null && remaining > 0;
 }
 
 export function isConnectedServiceAuthGroupMeterExhausted(meter: ConnectedServiceAuthGroupQuotaMeterSnapshot): boolean {
-  const remaining = numberOrNull(meter.remainingPct);
+  const remaining = numberOrNull(meter.remainingPct) ?? numberOrNull(meter.remaining);
   return remaining !== null && remaining <= 0;
 }
 

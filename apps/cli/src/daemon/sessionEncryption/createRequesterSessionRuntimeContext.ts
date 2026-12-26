@@ -167,10 +167,17 @@ export async function createRequesterSessionRuntimeContext(input: Readonly<{
   });
   let releaseConnectedAccountObservation: (() => void) | undefined;
   let accountRuntime: RequesterSessionRuntimeContext | null = null;
+  let coordinators: Awaited<ReturnType<typeof startDaemonConnectedServiceRuntime>> | null = null;
   const { established, qualifiedConnectedAccountApi, purposes, invokeConnectedAccountNativeModels } = createRequesterConnectedAccountPurposeBindingRuntime({
     serverId: bootstrap.attribution.serverId, operationContext: savedSecrets, accountId: bootstrap.attribution.accountId, machineId: bootstrap.attribution.machineId,
     reloadController: pluginReloadController,
     readAccountRuntime: () => disposed ? null : accountRuntime,
+    readQuotaRuntime: () => {
+      const quotaRuntime = disposed ? null : coordinators?.connectedServiceQuotaRuntime;
+      return quotaRuntime ? {
+        probeGroupQuotaSnapshots: request => withHome(() => quotaRuntime.probeGroupQuotaSnapshots(request), request.signal),
+      } : null;
+    },
     getAccountEncryptionMode: async options => await withHome(() => api.getAccountEncryptionMode(options)),
     // New secret acquisition admits through the captured credential owner.
     isCurrent: savedSecrets.isCurrent, signal: lifetime.signal,
@@ -179,7 +186,6 @@ export async function createRequesterSessionRuntimeContext(input: Readonly<{
     coordinatorInventoryIsObserved: () => releaseConnectedAccountObservation !== undefined
       && bootstrap.hasCurrentConnectedAccountChangesObserver(),
   });
-  let coordinators: Awaited<ReturnType<typeof startDaemonConnectedServiceRuntime>> | null = null;
   const providerAccountUsageStore = input.providerAccountUsageStore;
   const providerAccountUsagePersistence = createProviderAccountUsagePersistenceScheduler({
     resolveAccountStorage: request => withHome(() => resolveCliAccountContentStorageContext({

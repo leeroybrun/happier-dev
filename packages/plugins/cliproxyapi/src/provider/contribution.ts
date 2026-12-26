@@ -35,7 +35,12 @@ export const CLIPROXYAPI_PROVIDER_CONTRIBUTION = {
       'x-codex-credits-*', 'x-codex-active-limit', 'x-codex-plan-type', 'x-codex-rate-limit-reached-type',
     ],
     sseEvents: ['codex.rate_limits'],
-    errorFields: { usage_limit_reached: ['resets_at', 'resets_in_seconds', 'plan_type', 'headers'] },
+    errorFields: {
+      usage_limit_reached: ['resets_at', 'resets_in_seconds', 'plan_type', 'headers'],
+      '402': ['message', 'metadata'],
+      '403': ['message', 'metadata'],
+      '429': ['message', 'metadata'],
+    },
   },
   endpointTemplates: CLIPROXYAPI_ENDPOINT_TEMPLATES,
   credential: {

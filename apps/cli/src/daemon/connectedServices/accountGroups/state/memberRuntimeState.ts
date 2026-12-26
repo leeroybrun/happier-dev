@@ -3,28 +3,19 @@ import { compareConnectedServiceQuotaObservationRecency, isConnectedServiceQuota
 import type { ConnectedServiceQuotaSnapshotV1 } from '@happier-dev/protocol';
 
 import { buildConnectedServiceAuthGroupRuntimeStateFromMeters } from '../quotas/projection';
+import {
+  connectedServiceAuthGroupMeterHasRemainingQuota as meterHasRemainingQuota,
+  isConnectedServiceAuthGroupRateLimitMeter as isRateLimitMeter,
+  isConnectedServiceAuthGroupUsageMeter as isQuotaMeter,
+} from '../quotas/quotaUsability';
 import type {
   ConnectedServiceAuthGroupMemberRuntimeState,
   ConnectedServiceAuthGroupPolicyV2,
-  ConnectedServiceAuthGroupQuotaMeterSnapshot,
   ConnectedServiceAuthGroupQuotaSnapshot,
 } from '../selection/selectConnectedServiceAuthGroupCandidate';
 
 function numberOrNull(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function meterHasRemainingQuota(meter: ConnectedServiceAuthGroupQuotaMeterSnapshot): boolean {
-  const remaining = numberOrNull(meter.remainingPct);
-  return remaining !== null && remaining > 0;
-}
-
-function isQuotaMeter(meter: ConnectedServiceAuthGroupQuotaMeterSnapshot): boolean {
-  return meter.limitCategory === 'usage_limit';
-}
-
-function isRateLimitMeter(meter: ConnectedServiceAuthGroupQuotaMeterSnapshot): boolean {
-  return meter.limitCategory === 'rate_limit';
 }
 
 function snapshotProvesQuotaUsable(

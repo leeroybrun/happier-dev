@@ -86,7 +86,8 @@ const (
 )
 
 type RequestAuthFailureOutcome struct {
-	Status FailureStatus `json:"status"`
+	Status           FailureStatus `json:"status"`
+	AccountExhausted bool          `json:"-"`
 }
 
 var managedStripHeaderNamesLower = func() map[string]struct{} {
@@ -210,6 +211,8 @@ func (t *leaseRoundTripper) roundTrip(request *http.Request, allowAuthRetry bool
 	if err != nil || response == nil {
 		return response, err
 	}
+	// This header is reserved for the daemon's quota verdict.
+	response.Header.Del(connectedAccountExhaustedHeader)
 	if t.entry.Provider == ProviderMeta {
 		if err := normalizeMetaQuotaResponse(response); err != nil {
 			return nil, err
@@ -220,6 +223,7 @@ func (t *leaseRoundTripper) roundTrip(request *http.Request, allowAuthRetry bool
 		return nil, err
 	}
 	status := response.StatusCode
+	var quotaFailure *ConnectedAccountConsumerFailure
 	switch status {
 	case http.StatusUnauthorized:
 		outcome, errReport := t.broker.ReportAuthFailure(request.Context(), ConnectedAccountAuthFailureRequest{
@@ -248,10 +252,7 @@ func (t *leaseRoundTripper) roundTrip(request *http.Request, allowAuthRetry bool
 			failure.Evidence.QuotaScope = spent.owner
 			failure.Evidence.ResetAtMS = spent.resetAtMS
 		}
-		_, _ = t.broker.ReportQuotaFailure(request.Context(), ConnectedAccountQuotaFailureRequest{
-			CredentialContext: lease.CredentialContext,
-			NormalizedFailure: failure,
-		})
+		quotaFailure = &failure
 	case http.StatusPaymentRequired, http.StatusForbidden:
 		// A 403 is about permission unless it names the key's own spending limit.
 		if refusal.code == "" || (status == http.StatusForbidden && refusal.scope != "key_limit") {
@@ -260,19 +261,23 @@ func (t *leaseRoundTripper) roundTrip(request *http.Request, allowAuthRetry bool
 		failure := normalizedHTTPFailure("quota", response)
 		failure.Evidence.ProviderCode = refusal.code
 		failure.Evidence.ResetAtMS = refusal.resetAtMS
-		_, _ = t.broker.ReportQuotaFailure(request.Context(), ConnectedAccountQuotaFailureRequest{
-			CredentialContext: lease.CredentialContext,
-			NormalizedFailure: failure,
-		})
+		quotaFailure = &failure
 		// Clients read a 403 as a failed sign-in. The vendor also answers a spent key with 402.
 		response.StatusCode = http.StatusPaymentRequired
 		response.Status = "402 Payment Required"
 	default:
 		if status >= http.StatusInternalServerError && status <= 599 {
-			_, _ = t.broker.ReportQuotaFailure(request.Context(), ConnectedAccountQuotaFailureRequest{
-				CredentialContext: lease.CredentialContext,
-				NormalizedFailure: normalizedHTTPFailure("quota", response),
-			})
+			failure := normalizedHTTPFailure("quota", response)
+			quotaFailure = &failure
+		}
+	}
+	if quotaFailure != nil {
+		outcome, err := t.broker.ReportQuotaFailure(request.Context(), ConnectedAccountQuotaFailureRequest{
+			CredentialContext: lease.CredentialContext,
+			NormalizedFailure: *quotaFailure,
+		})
+		if err == nil && outcome.AccountExhausted {
+			setServingResponseHeader(request, connectedAccountExhaustedHeader, lease.CredentialContext.Account.AccountID)
 		}
 	}
 	return response, nil

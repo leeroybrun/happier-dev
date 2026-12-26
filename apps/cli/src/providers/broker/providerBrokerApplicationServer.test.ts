@@ -254,7 +254,7 @@ describe('Provider broker target application integration', () => {
           headers: { 'X-RateLimit-Limit': '20', 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '1792444980000' },
           previous_errors: [{ code: 429, message: 'Daily free-model limit reached', metadata: { headers: { 'X-RateLimit-Limit': '20' } } }],
         } },
-      hiddenError: { code: 429, metadata: { limit_source: 'openrouter_free_tier_daily' } },
+      hiddenError: { code: 429 },
     },
     {
       contribution: OPENROUTER_PROVIDER_CONTRIBUTION,
@@ -262,7 +262,15 @@ describe('Provider broker target application integration', () => {
       headers: { 'Retry-After': '8' },
       visibleError: { code: 402, message: 'You requested 900000 tokens but can only afford 664657.',
         metadata: { limit_source: 'openrouter_key_limit' } },
-      hiddenError: { code: 402, metadata: { limit_source: 'openrouter_key_limit' } },
+      hiddenError: { code: 402 },
+    },
+    {
+      contribution: CLIPROXYAPI_PROVIDER_CONTRIBUTION,
+      status: 402,
+      headers: { 'Retry-After': '8' },
+      visibleError: { code: 403, message: 'Current spend: $173.00, limit: $172.00',
+        metadata: { spend_usd: 173, limit_usd: 172, resets_at: 1893456000 } },
+      hiddenError: { code: 403 },
     },
     {
       contribution: VERCEL_AI_GATEWAY_PROVIDER_CONTRIBUTION,

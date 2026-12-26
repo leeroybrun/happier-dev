@@ -17,6 +17,7 @@ import { isCpxBrokerApplication } from '@/providers/broker/teamCredentialBrokerS
 import { resolveProviderConnectionBrokerDownstreamUrl } from '@/providers/broker/providerConnectionBrokerApplication';
 import type { createPurposeTargetResolver, PickPoolAccount } from '@happier-dev/cli-common/connectedAccounts';
 import { readTeamCredentialShareProviderError } from '@/providers/broker/teamCredentialShareAdmission';
+import { ProviderBrokerApplicationFailureError } from '@/providers/broker/providerBrokerApplicationFailure';
 import { resolveProviderBrokerLocalCredential } from '@/providers/broker/providerBrokerPrivateProtocol';
 import { qualifiedPurposeKey } from '@happier-dev/protocol/connect/connected-account-purpose-bindings';
 import { projectConnectedServiceBindingsToQualifiedPurposeBindingSnapshot } from '@/daemon/connectedServices/requestAuth/firstPartyConnectedAccountRequestAuthAdapter';
@@ -120,7 +121,7 @@ export async function readConnectedAccountCatalogSources(input: ConnectedAccount
         return false;
       }), pickPoolAccount) : pickPoolAccount,
     }).catch(error => {
-      if (readTeamCredentialShareProviderError(error)) throw error;
+      if (error instanceof ProviderBrokerApplicationFailureError) throw error;
       return preserveConnectedAccountSourceHealthFailure(error);
     });
     if (!selection || signal.aborted) return null;
@@ -429,6 +430,7 @@ export async function readConnectedAccountModelCatalog(
   } catch (error) {
     if (error instanceof ProviderOperationAbandonedError || error instanceof Error && error.name === 'AbortError') throw error;
     const shareRefusal = readTeamCredentialShareProviderError(error);
+    if (!shareRefusal && error instanceof ProviderBrokerApplicationFailureError) throw error;
     const failure = providerErrorFromRpcFailure(shareRefusal ?? error, context);
     if (shareRefusal || failure.credentialKindRecovery) return { groups: [], error: failure, isCurrent: async () => false };
     throw failure;

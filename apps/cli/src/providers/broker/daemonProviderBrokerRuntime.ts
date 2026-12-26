@@ -17,6 +17,7 @@ import { decodeProviderBrokerAuthorityV1, type SignedProviderBrokerModelRouteGra
   type SignedProviderBrokerWatcherRouteGrantV1, type SignedProviderBrokerRouteGrantV2,
   type ProviderBrokerSourceApplicationBindingV1 } from '@happier-dev/protocol/providers/brokerRouteGrantV1';
 import { CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES } from '@happier-dev/protocol/connect/connectedServiceUxDiagnostics';
+import { computeTeamCredentialSourceMemberKeyV1 } from '@happier-dev/protocol/teams/credentials/directMaterialV1';
 import { preserveBrokerSourceHealthFailure } from './sourceFailure';
 import { pickSharedPoolAccount, type AdmittedTeamCredentialSource, type TeamCredentialShareAdmission } from './teamCredentialShareAdmission';
 
@@ -498,15 +499,34 @@ export async function startDaemonProviderBrokerRuntime(input: Readonly<{
       // without starting or joining managed custody, so a refused request
       // materializes nothing.
       const retainedPoolMember = request.selectedSource.kind === 'connected_pool' ? request.admittedSource : undefined;
-      const selectedMember = (retainedPoolMember ? undefined : request.admittedSource) ?? await runProviderBrokerApplicationPhase('source_select', request.requestId, () =>
+      let selectedMember = (retainedPoolMember ? undefined : request.admittedSource) ?? (retainedPoolMember && request.refusedSourceMemberKeys
+        ? null : await runProviderBrokerApplicationPhase('source_select', request.requestId, () =>
         input.sourceOwner.selectSourceMember({
           source: request.selectedSource,
           application: request.authority.payload.application,
           pickPoolAccount: pickSharedPoolAccount(share, { modelId: request.refusedSourceMemberKeys ? request.requestFacts.modelId : undefined,
             retainedMemberKey: retainedPoolMember?.sourceMemberKey,
-            refusedMemberKeys: request.refusedSourceMemberKeys }),
+            refusedMemberKeys: request.refusedSourceMemberKeys, reportQuotaExhaustion: true }),
           signal: request.request.signal ?? new AbortController().signal,
-        })).catch(preserveBrokerSourceHealthFailure);
+        })).catch(preserveBrokerSourceHealthFailure));
+      let { sourceCatalog, expectedSourceRevision } = request;
+      if (retainedPoolMember && !selectedMember) {
+        // The signed operation keeps its policy, while the pool can choose a different
+        // shared account for this model at the next request boundary.
+        const replacement = await runProviderBrokerApplicationPhase('source_select', request.requestId, () => input.resolveRequestPolicy({
+          authority: request.authority.payload,
+          request: request.request,
+          authorizedResource: { resourceRevision: request.expectedResourceRevision, source: request.selectedSource,
+            policy: request.policy },
+          poolRetry: { modelId: request.requestFacts.modelId, refusedMemberKeys: request.refusedSourceMemberKeys },
+        }));
+        const catalog = replacement?.sourceCatalog;
+        const member = catalog?.sourceMember;
+        if (!catalog || !member) return unavailable;
+        sourceCatalog = catalog;
+        expectedSourceRevision = catalog.sourceRevision;
+        selectedMember = { sourceMember: member, sourceMemberKey: computeTeamCredentialSourceMemberKeyV1(member) };
+      }
       if (!selectedMember) return unavailable;
       const { sourceMemberKey } = selectedMember;
       if (request.refusedSourceMemberKeys?.has(sourceMemberKey)) return unavailable;
@@ -515,7 +535,7 @@ export async function startDaemonProviderBrokerRuntime(input: Readonly<{
       // A borrowed member opens nothing here; its own owner's record decides.
       if (!('borrowedMemberKey' in selectedMember)) share.requireMember(selectedMember.sourceMember);
       const admitted = await runProviderBrokerApplicationPhase('home_admission', request.requestId, () =>
-        input.admitRequest({ ...request, sourceMemberKey }));
+        input.admitRequest({ ...request, expectedSourceRevision, sourceCatalog, sourceMemberKey }));
       // Home liveness refuses this request at its natural boundary. Physical
       // custody belongs to the operation and may still serve an in-flight body.
       if (!admitted.ok) return admitted;
@@ -539,8 +559,8 @@ export async function startDaemonProviderBrokerRuntime(input: Readonly<{
           expectedResourceRevision: request.expectedResourceRevision,
           application: request.authority.payload.application,
           modelId: request.requestFacts.modelId,
-          sourceRevision: request.expectedSourceRevision,
-          ...(request.sourceCatalog ? { sourceCatalog: request.sourceCatalog } : {}),
+          sourceRevision: expectedSourceRevision,
+          ...(sourceCatalog ? { sourceCatalog } : {}),
           admittedSource: selectedMember,
         }));
       if (!selected) return unavailable;
@@ -638,7 +658,7 @@ export async function startDaemonProviderBrokerRuntime(input: Readonly<{
         const cleanup = async () => { if (!cleaned) { cleaned = true; await acquired.projection.cleanup(); } };
         return {
           ok: true as const,
-          quotaVisible: admitted.quotaVisible,
+          quotaVisible: admitted.source.kind !== 'connected_pool' && admitted.quotaVisible === true,
           ...(terminalUsage ? { terminalUsage: { ...terminalUsage,
             ...(acquired.projection.requestCostParser ? { requestCostParser: acquired.projection.requestCostParser } : {}),
           } } : {}),

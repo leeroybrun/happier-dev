@@ -2,7 +2,7 @@ import { projectActionFailureCauseV1, type ActionFailureCauseV1 } from '@happier
 import type {
     ManagedProviderEndpointHttpAccess,
 } from '@/plugins/runtime/invocation/services/managedServicesAdapter';
-import { toManagedServiceResponse, type ManagedServiceRequest, type ManagedServiceResponse } from '@happier-dev/plugin-sdk/managed-services';
+import type { ManagedServiceRequest, ManagedServiceResponse } from '@happier-dev/plugin-sdk/managed-services';
 import type {
     ProviderBrokerAdmissionFailureCodeV1,
     ProviderBrokerApplicationBindingV1,
@@ -37,6 +37,7 @@ import type { TeamCredentialBrokerApplicationFailureCodeV1 } from '@happier-dev/
 import type { TeamCredentialBrokerSourceOpenFailureReason } from './teamCredentialBrokerSourceOwner';
 import { ProviderBrokerApplicationFailureError } from './providerBrokerApplicationFailure';
 import type { AdmittedTeamCredentialSource, TeamCredentialShareAdmission } from './teamCredentialShareAdmission';
+import { readBrokerExhaustedAccount, replayBrokerPoolRequest, type BrokerPoolRequestAttempt } from './replayBrokerPoolRequest';
 
 function teamPrivateEndpointUnavailable(errorCode: 'provider_catalog_unavailable' | 'provider_endpoint_unavailable') {
     return { ok: false as const, reasonCode: 'resource_unavailable' as const, failureCause: {
@@ -60,12 +61,6 @@ async function requestProviderAccess(
     }
 }
 
-/** Reads a refusal's body before its account's gateway may be released, so it can still be answered. */
-async function keepRefusalBody(result: Extract<ProviderBrokerRequestHandlerResult, { ok: true }>) {
-    const body = await toManagedServiceResponse(result.response).arrayBuffer();
-    return { ...result, response: { ...result.response, body: new Response(body).body } };
-}
-
 export type ProviderBrokerRequestAdmission = Readonly<{
     authority: SignedProviderBrokerModelRouteGrantV1;
     streamLifetime?: ProviderBrokerApplicationStreamLifetime;
@@ -73,6 +68,7 @@ export type ProviderBrokerRequestAdmission = Readonly<{
     expectedResourceRevision: number;
     expectedSourceRevision: string;
     sourceCatalog?: ProviderSourceModelCatalog;
+    policy: TeamCredentialRequestPolicyV1 | null;
     selectedSource: TeamCredentialSourceBindingV1;
     share: AdmittedTeamCredentialSource;
     requestId: string;
@@ -319,7 +315,7 @@ export function createProviderBrokerRequestHandler(input: Readonly<{
         authority: ProviderBrokerModelRouteGrantPayloadV1;
         request: ManagedServiceRequest;
         authorizedResource?: ProviderBrokerRequestPolicyProjectionV1;
-        poolRetry?: Readonly<{ modelId: string; refusedMemberKeys: ReadonlySet<string> }>;
+        poolRetry?: Readonly<{ modelId: string; refusedMemberKeys?: ReadonlySet<string> }>;
     }>) => Promise<(ProviderBrokerRequestPolicySnapshot & Readonly<{
         share?: AdmittedTeamCredentialSource;
     }>) | null>;
@@ -743,6 +739,7 @@ export function createProviderBrokerRequestHandler(input: Readonly<{
             expectedResourceRevision: policySnapshot.resourceRevision,
             expectedSourceRevision: policySnapshot.sourceRevision,
             admittedSource,
+            policy: policySnapshot.policy,
             ...(policySnapshot.sourceCatalog ? { sourceCatalog: policySnapshot.sourceCatalog } : {}),
             selectedSource: policySnapshot.source,
             share,
@@ -755,46 +752,32 @@ export function createProviderBrokerRequestHandler(input: Readonly<{
                 reasoningEffort: evaluated.reasoningEffort,
             },
         };
-        let admitted = await runProviderBrokerApplicationPhase('home_admission', requestId, () => input.admit(admission));
+        const admitted = await runProviderBrokerApplicationPhase('home_admission', requestId, () => input.admit(admission));
         if (!admitted.ok) return admitted;
         if (!request.signal?.aborted) input.retainAdmittedRequestPolicy?.(authority.payload, policySnapshot);
-        const refusedSourceMemberKeys = new Set<string>();
-        while (true) {
-            if ('poolUsageEventId' in admitted) {
-                return { ok: true, poolUsageEventId: admitted.poolUsageEventId,
-                    response: { status: 204, statusText: '', ok: true, headers: {}, body: null } };
-            }
-            const { access, quotaVisible, sourceMemberKey } = admitted;
-            const result = await runProviderBrokerApplicationPhase('upstream_forward', requestId, () =>
-                requestProviderAccess(access, evaluated.request, quotaVisible === true));
-            // Nothing of an answer has gone out yet. The gateway has already told the pool about this account;
-            // when the pool moved on, the same request goes to its next account, admitted by Home like any other.
-            if (policySnapshot.source.kind !== 'connected_pool' || !result.ok
-                || (result.response.status !== 429 && result.response.status !== 402)) return result;
-            const refusal = await keepRefusalBody(result);
-            if (request.signal?.aborted) return refusal;
-            refusedSourceMemberKeys.add(sourceMemberKey);
-            const nextRequestId = input.createRequestId();
-            let retry: ProviderBrokerRequestAdmission = { ...admission, admittedSource: undefined,
-                requestId: nextRequestId, refusedSourceMemberKeys };
-            if (sourceMember) {
-                const fallback = await input.resolveRequestPolicy({
-                    authority: authority.payload,
-                    request: evaluated.request,
-                    authorizedResource: { resourceRevision: policySnapshot.resourceRevision,
-                        source: policySnapshot.source, policy: policySnapshot.policy },
-                    poolRetry: { modelId: evaluated.modelId, refusedMemberKeys: refusedSourceMemberKeys },
-                }).catch(() => null);
-                const catalog = fallback?.sourceCatalog;
-                if (!catalog?.sourceMember) return refusal;
-                retry = { ...retry, sourceCatalog: catalog, expectedSourceRevision: catalog.sourceRevision,
-                    admittedSource: { sourceMember: catalog.sourceMember,
-                        sourceMemberKey: computeTeamCredentialSourceMemberKeyV1(catalog.sourceMember) } };
-            }
-            const next = await runProviderBrokerApplicationPhase('home_admission', nextRequestId, () =>
-                input.admit(retry)).catch(() => null);
-            if (!next?.ok || 'poolUsageEventId' in next) return refusal;
-            admitted = next;
+        const forward = async (
+            source: Extract<typeof admitted, { access: unknown }>,
+            upstreamRequestId: string,
+        ): Promise<BrokerPoolRequestAttempt<ProviderBrokerRequestHandlerResult>> => {
+            const { access, quotaVisible, sourceMemberKey } = source;
+            const pooled = policySnapshot.source.kind === 'connected_pool';
+            const result = await runProviderBrokerApplicationPhase('upstream_forward', upstreamRequestId, () =>
+                requestProviderAccess(access, evaluated.request, !pooled && quotaVisible === true));
+            if (!pooled || !result.ok || !readBrokerExhaustedAccount(result.response)) return { result };
+            await result.response.body?.cancel().catch(() => undefined);
+            return { result: { ok: false, reasonCode: 'resource_unavailable' }, refusal: { memberKey: sourceMemberKey } };
+        };
+        if ('poolUsageEventId' in admitted) {
+            return { ok: true, poolUsageEventId: admitted.poolUsageEventId,
+                response: { status: 204, statusText: '', ok: true, headers: {}, body: null } };
         }
+        return replayBrokerPoolRequest(await forward(admitted, requestId), async refusedSourceMemberKeys => {
+            const nextRequestId = input.createRequestId();
+            const retry: ProviderBrokerRequestAdmission = { ...admission, requestId: nextRequestId, refusedSourceMemberKeys };
+            const next = await runProviderBrokerApplicationPhase('home_admission', nextRequestId, () =>
+                input.admit(retry));
+            if (!next.ok) return { result: next };
+            return 'poolUsageEventId' in next ? null : forward(next, nextRequestId);
+        }, request.signal);
     };
 }

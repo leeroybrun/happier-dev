@@ -96,8 +96,9 @@ export const OPENROUTER_PROVIDER_CONTRIBUTION = {
   quotaTelemetry: {
     headers: ['retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset'],
     errorFields: {
-      '429': ['message', 'metadata.headers', 'metadata.previous_errors', 'metadata.raw'],
-      '402': ['message'],
+      '429': ['message', 'metadata'],
+      '402': ['message', 'metadata'],
+      '403': ['message', 'metadata'],
     },
   },
   requestCost: { endpointTemplateIds: ['openrouter-openai-chat'] },

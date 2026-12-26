@@ -8,14 +8,14 @@ import { resolveProviderBindingCompatibilityFromSourceFactsV1 } from '@happier-d
 import type { ConnectedServiceBindingsV2, PluginExecutionScopeV1, SessionEnvOverlayV1 } from '@happier-dev/protocol';
 import { withPickedModelAccount } from '@happier-dev/agents/session/state/metadataWriters';
 import { qualifiedPurposeKey, type QualifiedConnectedAccountPurposeBindingV1 } from '@happier-dev/protocol/connect/connected-account-purpose-bindings';
-import { toManagedServiceResponse } from '@happier-dev/plugin-sdk/managed-services';
+import type { ManagedServiceRequest, ManagedServiceResponse } from '@happier-dev/plugin-sdk/managed-services';
 import type { AgentSessionProviderBinding } from '@happier-dev/plugin-sdk/agents/runtime';
 import type { PluginRuntimeRegistryLease } from '@/plugins/runtime/reload/controller';
 import { activateAgentRuntimeContributionOnDemand } from '@/agent/runtime/registry/activationDemand';
 import { scopeConnectedAccountPurposeBindingLease, type ConnectedAccountPurposeBindingOwner } from '@/daemon/connectedServices/purposeBindings/ConnectedAccountPurposeBindingOwner';
 import { ConnectedAccountRequestAuthError, type ConnectedAccountRequestAuthService } from '@/daemon/connectedServices/requestAuth/ConnectedAccountRequestAuthService';
 import { openConnectedAccountProviderTransport } from '@/providers/broker/connectedAccountTransport';
-import { readProviderLimitFailure } from '@/providers/broker/providerLimitFailure';
+import { readBrokerExhaustedAccount, replayBrokerPoolRequest, type BrokerPoolRequestAttempt } from '@/providers/broker/replayBrokerPoolRequest';
 import type { ProviderConnectionHttpTransport } from '@/providers/broker/providerConnectionHttpTransport';
 import { bindBackgroundTaskGeneration, bindManagedBackgroundTaskBrokerRequest, type GenerateBackgroundTaskText } from '@/providers/broker/backgroundTaskRequest';
 import { readProviderBrokerGenerationRouteV1 } from '@/providers/broker/requestPolicyV1';
@@ -116,9 +116,8 @@ function readPoolUsageLimit(
   service: QualifiedConnectedAccountPurposeBindingV1['purpose']['consumer'],
   selection: ConnectedServiceAuthGroupCandidateSelection,
 ): ConnectedServiceSpawnNoEligibleMemberError | undefined {
-  if (!selection.nextQuotaRetry) return undefined;
   const refusal = new ConnectedServiceSpawnNoEligibleMemberError(selection.excluded,
-    buildQualifiedPluginContributionKey(service), selection.nextQuotaRetry.retryAtMs);
+    buildQualifiedPluginContributionKey(service), selection.nextQuotaRetry?.retryAtMs ?? null);
   return refusal.failureCause?.code === 'usage_limit' ? refusal : undefined;
 }
 
@@ -178,9 +177,10 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
     const target = binding.target;
     const pickPoolAccount = target.kind === 'group' ? pickConnectedPoolAccount({
       modelId,
+      recoverIdleQuota: true,
       onPoolExhausted: selection => {
         const refusal = readPoolUsageLimit(target.service, selection);
-        if (refusal && (refusal.retryAtMs ?? Infinity) < (poolRefusal?.retryAtMs ?? Infinity)) poolRefusal = refusal;
+        if (refusal && (!poolRefusal || (refusal.retryAtMs ?? Infinity) < (poolRefusal.retryAtMs ?? Infinity))) poolRefusal = refusal;
       },
     }) : undefined;
     const catalog = await readConnectedAccountModelCatalog({ registry, provider, purpose: binding.purpose.purpose,
@@ -296,15 +296,25 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
         if (!connectedAccountRequestAuth || !accountBindings || !endpoint.baseUrl) return refuse('provider_endpoint_unavailable');
         const use = requestAuthUses.find(use => use.purpose === family.purpose);
         if (!use) return refuse('provider_authorization_changed');
+        const { target } = binding;
+        const runtimeSelections = target.kind === 'group' ? [{ ...selection,
+          pickPoolAccount: pickConnectedPoolAccount({ modelId: row.descriptor.id,
+            onPoolExhausted: current => {
+              const refusal = readPoolUsageLimit(target.service, current);
+              if (refusal) throw refusal;
+            },
+          }),
+        }] : undefined;
         const lease = accountBindings.activatePurposeBindings({
           subject: { kind: 'operation', operationId: scope.kind === 'session' ? scope.sessionId : scope.executionRunId,
             consumer: provider.identity, ...(scope.kind === 'session' ? { sessionId: scope.sessionId } : {}),
             isCurrent: () => !signal.aborted },
-          purposes: [purpose], bindings: [binding], bindingSelections,
+          purposes: [purpose], bindings: [binding], bindingSelections: runtimeSelections,
         });
         resources.register(() => lease.dispose());
         const opened = await openConnectedAccountProviderTransport({
           endpoint, purpose, materialization: use.materialization, bindingLease: lease,
+          replayOwnedPoolRefusals: target.kind === 'group',
           ...(scope.kind === 'session' ? { parentSessionId: scope.sessionId } : {}),
           requestAuth: connectedAccountRequestAuth, signal,
           isCurrent: async currentSignal => !currentSignal?.aborted && await catalog.isCurrent(),
@@ -350,6 +360,25 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
     });
     return resetAtMs;
   };
+  const requestSource = async (source: Source, request: ManagedServiceRequest): Promise<ManagedServiceResponse> => {
+    const { target } = candidate.binding;
+    if (target.kind !== 'group' || !provider.definition.managedRuntime) return source.access.request(request);
+    const send = async (): Promise<BrokerPoolRequestAttempt<ManagedServiceResponse>> => {
+      const result = await source.access.request(request);
+      const memberKey = readBrokerExhaustedAccount(result);
+      return { result, ...(memberKey ? { refusal: { memberKey, discard: async () => { await result.body?.cancel(); } } } : {}) };
+    };
+    return replayBrokerPoolRequest(await send(), async refused => {
+      const current = await resolveSelection({
+        purpose: candidate.binding.purpose, target, serviceRefs: [target.service], signal: request.signal ?? signal,
+        pickPoolAccount: selection.pickPoolAccount,
+      }).catch(() => {
+        (request.signal ?? signal).throwIfAborted();
+        return null;
+      });
+      return current && !refused.has(current.resolved.account.accountId) ? send() : null;
+    }, request.signal);
+  };
   const route = readProviderBrokerGenerationRouteV1(group.application.protocol);
   return { ok: true, kind: 'managedPurpose', agentTargetKey, selection: selectedModelRef, backgroundTaskRoute: route,
     model: row.descriptor, connectedAccountBinding: candidate.binding, connectedServices, agentConnectedServices,
@@ -357,7 +386,7 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
     async prepareBackgroundTask(scope, configOptions) {
       if (!route) return refuse('provider_incompatible_with_agent');
       return await withSource<BackgroundManagedPurposeLaunch>(scope, (source, endpointUrl, resources) => {
-        const request = bindManagedBackgroundTaskBrokerRequest({ endpointUrl, signal, request: source.access.request });
+        const request = bindManagedBackgroundTaskBrokerRequest({ endpointUrl, signal, request: request => requestSource(source, request) });
         const generateBackgroundTaskText = bindBackgroundTaskGeneration({ route, request, modelId: row.descriptor.id,
           thinkingControl: row.descriptor.thinkingControl, configOptions });
         return { ok: true, generateBackgroundTaskText, cleanup: resources.transfer() };
@@ -366,32 +395,31 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
     materialize: (scope, exposeEndpoint, isolatedNativeHomeSourceRoot) => withSource<MaterializedManagedPurposeLaunch>(scope, async (source, endpointUrl, resources) => {
       const consumer = await startManagedProviderConsumerApplication({ signal, endpointUrl, credentialTransport: transport, exposeEndpoint,
         request: async request => {
-          let response = await source.access.request(request);
-          const { target } = candidate.binding;
-          if (response.ok || target.kind !== 'group') return { ok: true, response };
-          const failure = await readProviderLimitFailure({
-            status: response.status, headers: response.headers, readBody: () => {
-              const refusal = toManagedServiceResponse(response);
-              const inspection = refusal.clone();
-              response = { ...response, body: refusal.body };
-              return inspection.text();
-            },
-          });
-          const resetAtMs = failure ? await readPoolResetAtMs(target, request.signal) : null;
-          if (resetAtMs === null) return { ok: true, response };
-          await response.body?.cancel().catch(() => undefined);
-          const reset = new Date(resetAtMs);
+          let resetAtMs: number | null;
+          try {
+            const response = await requestSource(source, request);
+            const { target } = candidate.binding;
+            if (target.kind !== 'group' || !readBrokerExhaustedAccount(response)) return { ok: true, response };
+            resetAtMs = await readPoolResetAtMs(target, request.signal);
+            if (resetAtMs === null) return { ok: true, response };
+            await response.body?.cancel().catch(() => undefined);
+          } catch (error) {
+            if (!(error instanceof ConnectedServiceSpawnNoEligibleMemberError)) throw error;
+            resetAtMs = error.retryAtMs;
+          }
+          const reset = resetAtMs === null ? null : new Date(resetAtMs);
           // Claude can retain only the error text. Its native usage-limit parser recognizes the pipe timestamp.
-          const limit = route?.kind === 'anthropic_messages'
+          const limit = route?.kind === 'anthropic_messages' && resetAtMs !== null
             ? `Connected account pool usage limit reached | ${resetAtMs}.`
             : 'Connected account pool usage limit reached.';
           const body = JSON.stringify({ type: 'error', error: {
             type: 'rate_limit_error', code: 'usage_limit', limit_category: 'usage_limit', reset_at_ms: resetAtMs,
-            message: `${limit} Try again after ${reset.toISOString()}.`,
+            message: reset ? `${limit} Try again after ${reset.toISOString()}.` : limit,
           } });
           return { ok: true, response: {
             ok: false, status: 429, statusText: 'Too Many Requests',
-            headers: { 'content-type': 'application/json', 'retry-after': reset.toUTCString() },
+            headers: { 'content-type': 'application/json', 'x-should-retry': 'false',
+              ...(reset ? { 'retry-after': reset.toUTCString() } : {}) },
             body: new Response(body).body,
           } };
         } });

@@ -24,6 +24,7 @@ const (
 	ConnectedAccountRequestAuthFailurePath      = "/connected-accounts/request-auth/auth-failure"
 	ConnectedAccountRequestAuthQuotaFailurePath = "/connected-accounts/request-auth/quota-failure"
 	ConnectedAccountCapabilityHeader            = "x-happier-connected-account-capability"
+	connectedAccountExhaustedHeader             = "X-Happier-Connected-Account-Exhausted"
 	// Quota reports keep their existing request-auth transport lifetime.
 	requestAuthBrokerTransportTimeout = 30 * time.Second
 	// An authentication-failure report may trigger the daemon's canonical
@@ -69,16 +70,20 @@ func (e *BrokerHTTPError) providerResponse(request *http.Request) *http.Response
 	if e.Code == "request_auth_unauthorized" || e.Code == "request_auth_purpose_forbidden" || e.Code == "request_auth_not_active" {
 		status, code = http.StatusForbidden, "source_unavailable"
 	}
-	// v8.0.61 carries the serving Gin context under this key into executor
-	// requests. Stamp the existing private refusal header before its Claude
-	// codec drops error.code; Happier's application owns the final body.
-	if serving, ok := request.Context().Value("gin").(*gin.Context); ok && serving != nil {
-		serving.Header("x-happier-provider-broker-error-code", code)
-	}
+	setServingResponseHeader(request, "x-happier-provider-broker-error-code", code)
 	body := `{"type":"error","error":{"type":"permission_error","code":"` + code + `","message":"Happier refused this request: ` + code + `."}}`
 	return &http.Response{StatusCode: status, Status: fmt.Sprintf("%d %s", status, http.StatusText(status)),
 		Header: http.Header{"Content-Type": []string{"application/json"}},
 		Body:   io.NopCloser(strings.NewReader(body)), ContentLength: int64(len(body)), Request: request}
+}
+
+// The pinned SDK carries the serving Gin context into its executor requests.
+// Set host-owned headers there because the codec reshapes errors and does not
+// forward arbitrary upstream response headers.
+func setServingResponseHeader(request *http.Request, name, value string) {
+	if serving, ok := request.Context().Value("gin").(*gin.Context); ok && serving != nil {
+		serving.Header(name, value)
+	}
 }
 
 func NewHTTPBroker(config HTTPBrokerConfig) (*HTTPBroker, error) {
@@ -104,7 +109,7 @@ func (b *HTTPBroker) LookupRequestAuth(ctx context.Context, purpose QualifiedPur
 		return RequestAuthHeaders{}, fmt.Errorf("request-auth purpose is invalid: %w", err)
 	}
 	var lease RequestAuthHeaders
-	err := b.post(ctx, ConnectedAccountRequestAuthLookupPath, struct {
+	_, err := b.post(ctx, ConnectedAccountRequestAuthLookupPath, struct {
 		Purpose QualifiedPurpose `json:"purpose"`
 	}{Purpose: purpose}, &lease, 0)
 	if err != nil {
@@ -121,7 +126,7 @@ func (b *HTTPBroker) ReportAuthFailure(ctx context.Context, request ConnectedAcc
 		return RequestAuthFailureOutcome{}, fmt.Errorf("auth-failure report must use authentication class")
 	}
 	var outcome RequestAuthFailureOutcome
-	if err := b.post(ctx, ConnectedAccountRequestAuthFailurePath, request, &outcome, requestAuthRecoveryReportTimeout); err != nil {
+	if _, err := b.post(ctx, ConnectedAccountRequestAuthFailurePath, request, &outcome, requestAuthRecoveryReportTimeout); err != nil {
 		return RequestAuthFailureOutcome{}, err
 	}
 	if !validFailureStatus(outcome.Status) {
@@ -135,26 +140,29 @@ func (b *HTTPBroker) ReportQuotaFailure(ctx context.Context, request ConnectedAc
 		return RequestAuthFailureOutcome{}, fmt.Errorf("quota-failure report must use quota class")
 	}
 	var outcome RequestAuthFailureOutcome
-	if err := b.post(ctx, ConnectedAccountRequestAuthQuotaFailurePath, request, &outcome, requestAuthBrokerTransportTimeout); err != nil {
+	headers, err := b.post(ctx, ConnectedAccountRequestAuthQuotaFailurePath, request, &outcome, requestAuthBrokerTransportTimeout)
+	if err != nil {
 		return RequestAuthFailureOutcome{}, err
 	}
 	if !validFailureStatus(outcome.Status) {
 		return RequestAuthFailureOutcome{}, fmt.Errorf("request-auth broker returned an invalid failure outcome")
 	}
+	values := headers.Values(connectedAccountExhaustedHeader)
+	outcome.AccountExhausted = len(values) == 1 && values[0] == "1"
 	return outcome, nil
 }
 
-func (b *HTTPBroker) post(ctx context.Context, path string, input, output any, operationTimeout time.Duration) error {
+func (b *HTTPBroker) post(ctx context.Context, path string, input, output any, operationTimeout time.Duration) (http.Header, error) {
 	if b == nil || b.client == nil {
-		return fmt.Errorf("request-auth broker is not initialized")
+		return nil, fmt.Errorf("request-auth broker is not initialized")
 	}
 	transport, err := b.readTransportTuple(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	body, err := json.Marshal(input)
 	if err != nil {
-		return fmt.Errorf("encode request-auth broker request: %w", err)
+		return nil, fmt.Errorf("encode request-auth broker request: %w", err)
 	}
 	endpoint := url.URL{
 		Scheme: "http",
@@ -172,17 +180,17 @@ func (b *HTTPBroker) post(ctx context.Context, path string, input, output any, o
 	}
 	request, err := http.NewRequestWithContext(operationCtx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("create request-auth broker request: %w", err)
+		return nil, fmt.Errorf("create request-auth broker request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set(ConnectedAccountCapabilityHeader, transport.capability)
 	response, err := b.client.Do(request)
 	if err != nil {
-		return fmt.Errorf("request-auth broker operation failed: %w", err)
+		return nil, fmt.Errorf("request-auth broker operation failed: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized {
-		return &BrokerHTTPError{
+		return nil, &BrokerHTTPError{
 			StatusCode: http.StatusServiceUnavailable,
 			Code:       "request_auth_unavailable",
 		}
@@ -191,10 +199,12 @@ func (b *HTTPBroker) post(ctx context.Context, path string, input, output any, o
 	// admitted response may exceed a catalog-sized or phase-local envelope.
 	responseBody, err := io.ReadAll(response.Body)
 	if err != nil {
-		return fmt.Errorf("read request-auth broker response: %w", err)
+		return nil, fmt.Errorf("read request-auth broker response: %w", err)
 	}
-	responseErr := decodeBrokerEnvelope(response.StatusCode, responseBody, output)
-	return responseErr
+	if err := decodeBrokerEnvelope(response.StatusCode, responseBody, output); err != nil {
+		return nil, err
+	}
+	return response.Header, nil
 }
 
 func (b *HTTPBroker) readTransportTuple(ctx context.Context) (requestAuthTransportTuple, error) {

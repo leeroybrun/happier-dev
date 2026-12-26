@@ -1,3 +1,4 @@
+import { ConnectedServiceSpawnNoEligibleMemberError } from '@/daemon/connectedServices/resolveConnectedServiceAuthForSpawn';
 import type { RequesterSessionRuntimeContext } from '../../sessionEncryption/requesterSessionCredentials';
 import type { QualifiedConnectedAccountEstablishedRuntimeOwner } from '../qualifiedConnectedAccountEstablishedRuntimeOwner';
 import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
@@ -22,7 +23,7 @@ const ownerCauseCodes = [
 ] as const satisfies readonly ConnectedAccountRequestAuthDiagnostic['causeCode'][];
 
 function requestAuthFailure(error: unknown, phase: 'requester' | 'binding' | 'materialization', code: ConnectedAccountRequestAuthErrorCode) {
-    if (error instanceof ConnectedAccountRequestAuthError) return error;
+    if (error instanceof ConnectedAccountRequestAuthError || error instanceof ConnectedServiceSpawnNoEligibleMemberError) return error;
     let ownerCode: typeof ownerCauseCodes[number] | undefined;
     try {
         const errorCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined;

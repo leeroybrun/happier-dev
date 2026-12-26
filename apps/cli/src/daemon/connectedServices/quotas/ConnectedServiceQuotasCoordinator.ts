@@ -1309,6 +1309,7 @@ export class ConnectedServiceQuotasCoordinator {
     now: number;
     signal?: AbortSignal;
     authenticatedProbe?: boolean;
+    explicitRefresh?: boolean;
     groupContexts?: ReadonlyArray<ConnectedServiceQuotaGroupContext> | null;
     groupTargets?: ReadonlyArray<ActiveGroupQuotaSwitchTarget> | null;
   }>): Promise<void> {
@@ -1320,7 +1321,9 @@ export class ConnectedServiceQuotasCoordinator {
     ) return;
 
     const profileId = input.profileId.trim();
-    if (!profileId) return;
+    const service = resolveQualifiedConnectedAccountServiceForIngressServiceId(input.serviceId);
+    const quotaEvidence = input.quotaEvidence;
+    if (!profileId || !service || !quotaEvidence) return;
 
     const contexts: ConnectedServiceQuotaGroupContext[] = [
       ...(input.groupContexts ?? []),
@@ -1329,8 +1332,19 @@ export class ConnectedServiceQuotasCoordinator {
         groupGeneration: target.groupGeneration,
       })),
     ];
-    const quotaEvidence = input.quotaEvidence;
-    if (!quotaEvidence) return;
+    // An Account refresh also reaches pools with no registered Session target.
+    if (input.explicitRefresh && runtime.listGroups) {
+      const groups = await runtime.listGroups({ service, signal: input.signal }).catch(() => {
+        input.signal?.throwIfAborted();
+        logger.infoFile('[ConnectedServices] Pool reconciliation unavailable after quota refresh', { serviceId: input.serviceId });
+        return [];
+      });
+      for (const group of groups) {
+        if (group.members.some(member => isOwnedQualifiedConnectedAccountGroupMemberV4(member) && member.connectedAccountId === profileId)) {
+          contexts.push({ groupId: group.ref.groupId, groupGeneration: group.generation });
+        }
+      }
+    }
     const visited = new Set<string>();
 
     for (const context of contexts) {
@@ -1340,9 +1354,6 @@ export class ConnectedServiceQuotasCoordinator {
       const visitKey = `${groupId}\u0000${expectedGeneration}`;
       if (visited.has(visitKey)) continue;
       visited.add(visitKey);
-
-      const service = resolveQualifiedConnectedAccountServiceForIngressServiceId(input.serviceId);
-      if (!service) continue;
 
       let clearedFields: string[] = [];
       await updateConnectedServiceAuthGroupRuntimeStateWithRetry<
@@ -3587,6 +3598,7 @@ export class ConnectedServiceQuotasCoordinator {
     serviceId: ConnectedAccountServiceKey;
     groupId: string;
     profileIds: ReadonlyArray<string>;
+    reconcileMemberBlockers?: true;
   }>): Promise<ConnectedServiceAuthGroupQuotaProbeResult> {
     input.signal?.throwIfAborted();
     const serviceId = input.serviceId;
@@ -3597,6 +3609,7 @@ export class ConnectedServiceQuotasCoordinator {
     let retryAtMs: number | undefined;
     const deferredProfiles = new Map<string, number>();
     const profilesWithoutQuotaReader: string[] = [];
+    let readProfileCount = 0;
     const retainRetryBoundary = (profile: QualifiedConnectedAccountProfileV4): void => {
       const failure = this.failureStateByBindingKey.get(`qualified:${qualifiedAccountQuotaKey(profile.ref)}`);
       const boundary = failure?.nextAllowedAt;
@@ -3699,8 +3712,10 @@ export class ConnectedServiceQuotasCoordinator {
               profile: invocation.profile, snapshot, usageIdentity: invocation.usageIdentity,
               sourceProviderAccountId: invocation.profile.providerIdentity?.accountId?.trim() ?? '',
               groupContexts: [{ groupId, groupGeneration: target.groupGeneration }],
+              reconcileMemberBlockers: input.reconcileMemberBlockers,
               qualifiedGroupTargets: [], switchEvaluationTargets: [], emitLiveLifecycle: false,
             });
+            readProfileCount += 1;
             completedProfileIds.add(profileId);
           } catch {
             if (signal.aborted) return;
@@ -3718,6 +3733,7 @@ export class ConnectedServiceQuotasCoordinator {
       if (signal.aborted) return incomplete(completedProfileIds.size, 'deadline_exceeded');
       if (completedProfileIds.size + deferredProfiles.size !== profileIds.length) return incomplete(completedProfileIds.size, 'probe_unavailable');
       return { status: 'complete', requestedProfileCount: profileIds.length, completedProfileCount: completedProfileIds.size,
+        ...(readProfileCount > 0 ? { readProfileCount } : {}),
         ...quotaReaderAvailability(),
         ...(deferredProfiles.size ? { deferredProfiles: Array.from(deferredProfiles, ([profileId, retryAtMs]) => ({ profileId, retryAtMs })) } : {}) };
     }
@@ -4488,6 +4504,8 @@ export class ConnectedServiceQuotasCoordinator {
     qualifiedGroupTargets: ReadonlyArray<ActiveGroupQuotaSwitchTarget>;
     switchEvaluationTargets: ActiveGroupQuotaSwitchTarget[];
     storage?: QuotaAccountStorage;
+    explicitRefresh?: boolean;
+    reconcileMemberBlockers?: true;
     deferLifecycle?: (notify: () => void | Promise<void>) => void;
     /**
      * Freshly written rows emit the live lifecycle edge; a freshly opened authoritative server
@@ -4503,10 +4521,12 @@ export class ConnectedServiceQuotasCoordinator {
     // Same source-link algebra as the legacy fetch path: sources are recorded only when the
     // snapshot's account subject is the confirmed fetched identity.
     input.signal?.throwIfAborted();
-    const canPersistSourceLinks = canPersistUsageSourceLinkWithProviderIdentity({
+    const identityMatches = isProviderAccountUsageIdentityMatch(input.snapshot.recordKey,
+      this.qualifiedProfileOrganizationContext(input.profile), input.usageIdentity);
+    const canPersistSourceLinks = identityMatches && canPersistUsageSourceLinkWithProviderIdentity({
       sourceProviderAccountId: input.sourceProviderAccountId,
       recordKey: input.snapshot.recordKey,
-    }) && isProviderAccountUsageIdentityMatch(input.snapshot.recordKey, this.qualifiedProfileOrganizationContext(input.profile), input.usageIdentity);
+    });
     const sources: ConnectedServiceUsageSourceV1[] = [];
     if (canPersistSourceLinks && accountId) {
       sources.push({
@@ -4529,11 +4549,17 @@ export class ConnectedServiceQuotasCoordinator {
     const previous = store.resolveRecordId(input.snapshot.recordId);
     const mutation = store.recordSnapshot(input.snapshot, { sources });
     const accepted = mutation.snapshotAdvanced && input.emitLiveLifecycle ? store.resolveRecordId(mutation.recordId) : null;
-    if (input.emitLiveLifecycle && mutation.snapshotAdvanced && canPersistSourceLinks && accountId) {
+    // A live read on this exact connection can clear its own quota blocker without a
+    // provider account ID. It cannot provide quota evidence for another connection.
+    const localConnection = identityMatches && !input.sourceProviderAccountId
+      && input.snapshot.accountSubject.kind === 'provisionalLocalSubject'
+      && input.snapshot.recordKey.accountSubjectId === qualifiedAccountQuotaKey(input.profile.ref);
+    if ((input.emitLiveLifecycle || input.reconcileMemberBlockers) && mutation.snapshotAdvanced && (canPersistSourceLinks || localConnection) && accountId) {
       await this.clearPersistedMemberRuntimeBlockersWithQuotaEvidence({
         serviceId, profileId: accountId,
         quotaEvidence: projectProviderAccountUsageSnapshotToAuthGroupRuntimeState(input.snapshot)?.quotaSnapshot ?? null,
-        now: this.now(), authenticatedProbe: true, groupContexts: input.groupContexts, signal: input.signal,
+        now: this.now(), authenticatedProbe: true, explicitRefresh: input.explicitRefresh,
+        groupContexts: input.groupContexts, signal: input.signal,
       });
       input.signal?.throwIfAborted();
     }
@@ -4994,7 +5020,7 @@ export class ConnectedServiceQuotasCoordinator {
           await settleRefreshRefusal('quota_refresh_consent_required');
           return;
         }
-        const canProbe = this.shouldRunQualifiedQuotaOperation(profile, 'quota_poll');
+        const canProbe = this.shouldRunQualifiedQuotaOperation(profile, pendingRefresh ? 'quota_refresh' : 'quota_poll');
         // A reload must upgrade retained days even when no new observation is
         // needed, provider credentials need reauthentication, or this Account's
         // plugin has no quota acquisition capability. Account keys own history;
@@ -5114,7 +5140,7 @@ export class ConnectedServiceQuotasCoordinator {
           });
         if (refreshAdmissionRefused) return;
         if (invocation && invocation.basis.isCurrent() && invocation.result === null) {
-          // The trusted invoker returns null only when the optional quota leaf is absent.
+          // The optional quota reader for this operation is absent.
           nextProbeAt = null;
           return;
         }
@@ -5163,6 +5189,7 @@ export class ConnectedServiceQuotasCoordinator {
           // the existing per-record settlement for this scheduled observation.
           deferLifecycle: summaryWork ? notify => { summaryWork.settle.push(notify); } : undefined,
           profile,
+          explicitRefresh: pendingRefresh,
           usageIdentity: invocation.usageIdentity,
           snapshot,
           // Live observation proof: the polled profile's own provider identity.

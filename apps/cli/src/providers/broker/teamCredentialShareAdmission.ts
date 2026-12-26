@@ -42,7 +42,9 @@ export type TeamCredentialShareRequest<T extends TeamCredentialSourceBindingV1 =
  * first, without moving the pool. The accounts that already refused this request are left out.
  */
 export function pickSharedPoolAccount(share: AdmittedTeamCredentialSource, use: Readonly<{
-  modelId?: string; sourceRevision?: string; retainedMemberKey?: string; refusedMemberKeys?: ReadonlySet<string> }> = {}): PickPoolAccount | undefined {
+  modelId?: string; sourceRevision?: string; retainedMemberKey?: string; refusedMemberKeys?: ReadonlySet<string>; ownedOnly?: boolean;
+  reportQuotaExhaustion?: true;
+}> = {}): PickPoolAccount | undefined {
   const resourceId = share.poolShareResourceId;
   if (share.binding.kind !== 'connected_pool' || (!resourceId && !use.modelId && !use.sourceRevision && !use.retainedMemberKey)) return undefined;
   const { refusedMemberKeys } = use;
@@ -50,11 +52,21 @@ export function pickSharedPoolAccount(share: AdmittedTeamCredentialSource, use: 
     computeTeamCredentialSourceMemberKeyV1({ kind: 'connected_account', service, connectedAccountId: accountId });
   return pickConnectedPoolAccount({
     modelId: use.modelId,
-    ownedOnly: Boolean(resourceId || use.retainedMemberKey),
+    poolIncarnation: share.binding.poolIncarnation,
+    ownedOnly: Boolean(resourceId || use.retainedMemberKey || use.ownedOnly),
     admitsAccount: share.names,
     retainsAccount: use.retainedMemberKey ? account => memberKey(account) === use.retainedMemberKey : undefined,
-    excludesAccount: refusedMemberKeys ? account => refusedMemberKeys.has(memberKey(account)) : undefined,
+    exhaustedForRequest: refusedMemberKeys ? account => refusedMemberKeys.has(memberKey(account)) : undefined,
     onNoAdmittedAccount: resourceId ? () => { throw new TeamCredentialShareRefusedError(resourceId, 'source_not_shared'); } : undefined,
+    onPoolQuotaExhausted: use.reportQuotaExhaustion ? resetAtMs => {
+      throw new ProviderBrokerApplicationFailureError({
+        ok: false,
+        reasonCode: 'team_credential_usage_limit',
+        ...(resetAtMs === null ? {} : {
+          usageLimit: { metric: 'inference_requests', remaining: '0', resetsAtUtc: new Date(resetAtMs).toISOString() },
+        }),
+      });
+    } : undefined,
   });
 }
 

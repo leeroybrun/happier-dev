@@ -73,6 +73,18 @@ describe('connected-account pool start failure presentation', () => {
         expect(resolveSessionSpawnNewConnectedAccountFailure(failure, 'Codex')?.reasons)
             .not.toContain(t('connectedServicesPool.startUnavailableRetryAfter', { time: '' }).trim());
     });
+    it('presents the reset carried by a typed launch usage limit', async () => {
+        await preloadTranslations('en');
+        const now = Date.now();
+        const resetAtMs = now + 60 * 60 * 1000;
+        const result = SessionSpawnNewResultV1Schema.parse({
+            type: 'error', code: 'spawn_failed', retryable: false,
+            launchError: { kind: 'launch_error', code: 'usage_limit', message: 'The selected pool has reached its usage limits',
+                failureCause: { code: 'usage_limit', phase: 'client_start', failureReason: 'usage_limit', resetAtMs } },
+        });
+        if (result.type !== 'error') throw new Error('Expected refusal');
+        expect(resolveSessionSpawnNewResultFailureMessage(result)).toContain(formatResetAtTime(resetAtMs, now));
+    });
     it('offers account selection without inventing sign-in for quota-only or empty exclusions', () => {
         for (const excluded of [failure.launchError.connectedAccountPool.excluded.slice(0, 2), []]) {
             const result = { ...failure, launchError: { ...failure.launchError,

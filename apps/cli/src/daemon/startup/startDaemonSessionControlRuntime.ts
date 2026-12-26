@@ -263,7 +263,7 @@ import { prepareInactiveSessionControlLaunchScope } from '../spawn/prepareInacti
 import type { ExecutionRunProviderLaunchRequest } from '@/agent/runtime/bridges/executionRun/runtime/providerLaunch';
 import { reportRunProviderAuthorizationRefusal, type RunnerExecutionRunProviderPreparation, type RunProviderAuthorizationRefusal } from '@/daemon/agentRuntime/runnerExecutionRunProviderLaunch';
 import { readMachineSignInForScopedSession } from '@/daemon/agentRuntime/readMachineSignIn';
-import type { ExternalActionExecutionAuthorizationV1, ComposerRefV1, ConnectedAccountServiceKey, ConnectedServiceBindingsV2, ConnectedServiceCredentialRevisionV1, ConnectedServiceExecutionAuthorityV1, ConnectedServiceId, ConnectedServiceMaterializationIdentityV1, ConnectedServiceUsageSourceV1, ProviderAccountUsageSnapshotV1, MachineSessionTerminalAuthorityV1, QualifiedConnectedAccountServiceRef, ProviderAccountUsageRecordId, RequestAuthFailureOutcomeV1, SessionContinuationResumePromptModeV1, SessionRunnerRestartDisabledReason, SessionRunnerRuntimeStateV1, SessionRunnerRuntimeStatusV2, SessionRunnerStatusGetRequestV1, SessionUsageLimitRecoveryV1 } from '@happier-dev/protocol';
+import type { ExternalActionExecutionAuthorizationV1, ComposerRefV1, ConnectedAccountServiceKey, ConnectedServiceBindingsV2, ConnectedServiceCredentialRevisionV1, ConnectedServiceExecutionAuthorityV1, ConnectedServiceId, ConnectedServiceMaterializationIdentityV1, ConnectedServiceUsageSourceV1, ProviderAccountUsageSnapshotV1, MachineSessionTerminalAuthorityV1, QualifiedConnectedAccountServiceRef, ProviderAccountUsageRecordId, SessionContinuationResumePromptModeV1, SessionRunnerRestartDisabledReason, SessionRunnerRuntimeStateV1, SessionRunnerRuntimeStatusV2, SessionRunnerStatusGetRequestV1, SessionUsageLimitRecoveryV1 } from '@happier-dev/protocol';
 
 import { pluginSourceCustodyV1Equal } from '@happier-dev/protocol/plugins/runtime/sourceCustody';
 import { TeamCredentialErrorCodeV1Schema } from '@happier-dev/protocol/teams/credentials/resourceV1';
@@ -686,6 +686,7 @@ import {
   createConnectedAccountRequestAuthService,
   type ConnectedAccountRequestAuthBindingAuthority,
   type ConnectedAccountRequestAuthResolvedBinding,
+  type RequestAuthQuotaFailureOutcome,
   type ConnectedAccountRequestAuthSubject,
 } from '../connectedServices/requestAuth/ConnectedAccountRequestAuthService';
 import {
@@ -3033,7 +3034,7 @@ export async function startDaemonSessionControlRuntime(
       signal: AbortSignal;
       allowCredentialRefresh: boolean;
     }>,
-  ): Promise<RequestAuthFailureOutcomeV1> => {
+  ): Promise<RequestAuthQuotaFailureOutcome> => {
     input.signal.throwIfAborted();
     const parentSessionId = input.subject.parentSessionId;
     return await withSessionProcessContext(parentSessionId ?? null, async (accountContext) => {
@@ -3141,9 +3142,9 @@ export async function startDaemonSessionControlRuntime(
           return { status: 'denied' };
         }
         if (!legacyServiceId) {
-          // The qualified purpose-binding owner re-resolves current account/group truth after
-          // this callback. It alone turns an actual replacement into stale_context.
-          return { status: 'current_unchanged' };
+          return { status: 'current_unchanged',
+            ...('accountExhausted' in recovery && recovery.accountExhausted ? { accountExhausted: true } : {}),
+          };
         }
         const projection = await fetchConnectedServiceProjectionSnapshot(
           input.signal,

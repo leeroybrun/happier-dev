@@ -6,6 +6,8 @@ export type ConnectedServiceAuthGroupQuotaProbeResult = Readonly<{
   /** Provider-owned backoff is known per-member evidence, not an incomplete group probe. */
   deferredProfiles?: ReadonlyArray<Readonly<{ profileId: string; retryAtMs: number }>>;
   profilesWithoutQuotaReader?: ReadonlyArray<string>;
+  /** Profiles with a quota observation recorded by the probe. Skipped profiles only count as completed. */
+  readProfileCount?: number;
 }> & Readonly<
   | {
       status: 'complete';

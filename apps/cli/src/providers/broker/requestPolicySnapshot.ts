@@ -12,7 +12,7 @@ export async function resolveTeamCredentialBrokerRequestPolicy(input: Readonly<{
   authority: ProviderBrokerModelRouteGrantPayloadV1;
   signal: AbortSignal;
   authorizedResource?: ProviderBrokerRequestPolicyProjectionV1;
-  poolRetry?: Readonly<{ modelId: string; refusedMemberKeys: ReadonlySet<string> }>;
+  poolRetry?: Readonly<{ modelId: string; refusedMemberKeys?: ReadonlySet<string> }>;
   shareAdmission: Pick<TeamCredentialShareAdmission, 'admit'>;
   readResource(resourceId: string, signal: AbortSignal): Promise<TeamCredentialResourceSummaryV1 | null>;
   readSourceModelCatalogs(request: ProviderSourceModelCatalogRequest, signal?: AbortSignal): Promise<ProviderSourceModelCatalogResult>;
@@ -30,7 +30,9 @@ export async function resolveTeamCredentialBrokerRequestPolicy(input: Readonly<{
     expectedResourceRevision: observation.resourceRevision, source: observation.source,
     application: input.authority.application, refreshPolicy: 'current_only',
     readSourceModelCatalogs: input.readSourceModelCatalogs, signal: input.signal,
-    pickPoolAccount: pickSharedPoolAccount(share, input.poolRetry ?? { sourceRevision: input.authority.sourceRevision }),
+    pickPoolAccount: pickSharedPoolAccount(share, input.poolRetry
+      ? { ...input.poolRetry, ownedOnly: true, reportQuotaExhaustion: true }
+      : { sourceRevision: input.authority.sourceRevision, reportQuotaExhaustion: true }),
     poolModel: input.poolRetry ? { modelId: input.poolRetry.modelId } : { sourceRevision: input.authority.sourceRevision },
   }).catch(preserveBrokerSourceHealthFailure);
   if (!read) return null;

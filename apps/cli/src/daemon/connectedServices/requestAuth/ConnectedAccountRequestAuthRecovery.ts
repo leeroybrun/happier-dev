@@ -83,6 +83,7 @@ export type ConnectedAccountRequestAuthRecoveryInput = Readonly<{
 export type ConnectedAccountRequestAuthRecoveryResult =
     | Readonly<{
         effect: 'refresh' | 'switch_account' | 'none';
+        accountExhausted?: true;
         decision: ConnectedServiceRecoveryPolicyDecision<
             QualifiedConnectedAccountServiceRef
         >;
@@ -241,7 +242,10 @@ async function applySwitch(
     ) {
         return { effect: 'stale_context', decision };
     }
-    return { effect: 'switch_account', decision };
+    return { effect: 'switch_account', decision,
+        ...(switchResult && classification.kind === 'usage_limit' && decision.reason === 'usage_limit'
+            ? { accountExhausted: true } : {}),
+    };
 }
 
 /**

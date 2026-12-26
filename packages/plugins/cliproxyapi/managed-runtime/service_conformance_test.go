@@ -157,6 +157,87 @@ func TestPinnedSDKRequestAuthRefusalKeepsTypedStatusWithoutUpstreamOrReplay(t *t
 	}
 }
 
+func TestPinnedSDKQuotaExhaustionUsesOnlyTheDaemonVerdict(t *testing.T) {
+	const marker = "X-Happier-Connected-Account-Exhausted"
+	const keyLimitBody = `{"error":{"code":403,"message":"Key limit exceeded","metadata":{"limit_source":"openrouter_key_limit","scope":"key_limit","limit_usd":50,"spend_usd":52,"resets_at":"2026-10-12T00:00:00.000Z"}}}`
+	for _, scenario := range []struct {
+		name, status, markerValue, wantMarker string
+	}{
+		{"affirmative", "current_changed", "1", "exhausted-account"},
+		{"stale", "stale_context", "", ""},
+		{"invalid verdict", "current_changed", "2", ""},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			lease := validLease("upstream", nil)
+			lease.CredentialContext.Account.AccountID = "exhausted-account"
+			var lookups, reports, requests atomic.Int32
+			daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				writer.Header().Set("Content-Type", "application/json")
+				switch request.URL.Path {
+				case ConnectedAccountRequestAuthLookupPath:
+					lookups.Add(1)
+					_ = json.NewEncoder(writer).Encode(map[string]any{"ok": true, "value": lease})
+				case ConnectedAccountRequestAuthQuotaFailurePath:
+					reports.Add(1)
+					var report ConnectedAccountQuotaFailureRequest
+					if err := json.NewDecoder(request.Body).Decode(&report); err != nil {
+						t.Errorf("decode quota report: %v", err)
+						http.Error(writer, "invalid quota report", http.StatusBadRequest)
+						return
+					}
+					evidence := report.NormalizedFailure.Evidence
+					if report.CredentialContext.Account != lease.CredentialContext.Account || evidence.HTTPStatus == nil || *evidence.HTTPStatus != http.StatusForbidden || evidence.ProviderCode != "openrouter_key_limit" {
+						t.Errorf("quota report lost the admitted account or original vendor refusal: %+v", report)
+					}
+					if scenario.markerValue != "" {
+						writer.Header().Set(marker, scenario.markerValue)
+					}
+					_, _ = fmt.Fprintf(writer, `{"ok":true,"value":{"status":%q}}`, scenario.status)
+				default:
+					http.NotFound(writer, request)
+				}
+			}))
+			defer daemon.Close()
+			runtimeDir := t.TempDir()
+			capabilityPath := filepath.Join(runtimeDir, "capability.json")
+			writeCapabilityV2(t, capabilityPath, testCapability(3), daemon.Listener.Addr().(*net.TCPAddr).Port)
+			broker, err := NewHTTPBroker(HTTPBrokerConfig{CapabilityPath: capabilityPath})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := Config{Host: "127.0.0.1", Port: reserveLoopbackPort(t), DownstreamBearer: "fixture-downstream",
+				RuntimeDir: runtimeDir, AuthEntries: []AuthEntry{testAuthEntry("codex", ProviderCodex, "upstream")},
+				Protocols: []ProviderProtocol{ProtocolAnthropic}}
+			upstream := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				requests.Add(1)
+				header := make(http.Header)
+				header.Set("Content-Type", "application/json")
+				header.Set(marker, "spoofed-account")
+				return &http.Response{StatusCode: http.StatusForbidden, Status: "403 Forbidden", Header: header,
+					Body: io.NopCloser(strings.NewReader(keyLimitBody)), Request: request}, nil
+			})
+			gateway, err := NewGateway(cfg, testRuntimeIdentity(), broker, upstream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cancel, result := runGateway(t, gateway)
+			defer stopGateway(t, cancel, result)
+			_ = awaitManagedHealthIdentity(t, cfg)
+			response := postJSON(t, cfg, "/v1/messages", `{"model":"gpt-6.1-sol","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hello"}]}`)
+			body := readResponse(t, response)
+			if response.StatusCode != http.StatusPaymentRequired || !strings.Contains(body, "Key limit exceeded") {
+				t.Fatalf("downstream refusal status=%d body=%s", response.StatusCode, body)
+			}
+			if lookups.Load() != 1 || reports.Load() != 1 || requests.Load() != 1 {
+				t.Fatalf("requests, credential lookups, and quota reports = %d/%d/%d, want 1/1/1", requests.Load(), lookups.Load(), reports.Load())
+			}
+			if got := response.Header.Get(marker); got != scenario.wantMarker {
+				t.Fatalf("downstream exhaustion marker = %q, want %q", got, scenario.wantMarker)
+			}
+		})
+	}
+}
+
 func TestPinnedSDKBoundPurposeDoesNotForwardUpstreamBrokerControlHeaders(t *testing.T) {
 	// Derive the header names from their Protocol owner, rather than freezing a
 	// second reserved-header list in this cross-language conformance fixture.

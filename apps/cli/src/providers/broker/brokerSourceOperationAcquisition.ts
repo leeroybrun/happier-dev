@@ -6,6 +6,8 @@ import type { SharedManagedProviderGatewayBinding } from '@/plugins/runtime/invo
 import { createProviderErrorV1 } from '@happier-dev/protocol/providers/errors';
 import { projectActionFailureCauseV1, type ActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import type { ResolvedProviderManagedRuntimeDeclarationV1 } from '@happier-dev/protocol';
+import { CONNECTED_ACCOUNT_EXHAUSTED_HEADER } from '@/daemon/connectedServices/requestAuth/ConnectedAccountRequestAuthService';
+import { markBrokerAccountExhausted } from './replayBrokerPoolRequest';
 import { unwrapTrustedManagedBrokerResponse } from './providerBrokerApplicationFailure';
 import { withProviderBrokerGenerationHeaderDefaultsV1 } from './requestPolicyV1';
 
@@ -128,7 +130,17 @@ export async function acquireBrokerSourceOperation(input: Readonly<{
           const response = await projection.access.request({
             ...request, headers: withProviderBrokerGenerationHeaderDefaultsV1(request, request.headers ?? {}),
           });
-          return hasBrokerFailureHeaders ? await unwrapTrustedManagedBrokerResponse(response) : response;
+          const exhaustedAccountId = response.headers[CONNECTED_ACCOUNT_EXHAUSTED_HEADER];
+          let publicResponse = response;
+          if (exhaustedAccountId !== undefined) {
+            const headers = { ...response.headers };
+            delete headers[CONNECTED_ACCOUNT_EXHAUSTED_HEADER];
+            publicResponse = { ...response, headers };
+          }
+          if (!hasBrokerFailureHeaders) return publicResponse;
+          const result = await unwrapTrustedManagedBrokerResponse(publicResponse);
+          if (exhaustedAccountId) markBrokerAccountExhausted(result, exhaustedAccountId);
+          return result;
         },
       },
     };

@@ -17,7 +17,11 @@ import {
 import { logger } from '@/ui/logger';
 import { createDaemonControlApp } from './controlServer';
 import type { ConnectedAccountRequestAuthSubject, HeadersMaterial } from './connectedServices/requestAuth/ConnectedAccountRequestAuthService';
-import { createConnectedAccountRequestAuthService } from './connectedServices/requestAuth/ConnectedAccountRequestAuthService';
+import {
+  CONNECTED_ACCOUNT_EXHAUSTED_HEADER,
+  createConnectedAccountRequestAuthService,
+  type RequestAuthQuotaFailureOutcome,
+} from './connectedServices/requestAuth/ConnectedAccountRequestAuthService';
 import { createConnectedAccountRequestAuthSubjectRegistry } from './connectedServices/requestAuth/ConnectedAccountRequestAuthSubjectRegistry';
 import { readConnectedAccountRequestAuthCapabilityFile } from '@happier-dev/agents/request-auth';
 import { createDaemonAdmissionDrain } from './lifecycle/admissionDrain';
@@ -67,7 +71,7 @@ function createApp(overrides: Record<string, unknown> = {}) {
     credentialContext: typeof credentialContext;
   }> => ({ headers: { authorization: 'Bearer ' + ('access-token') }, facts: {}, credentialContext }));
   const refreshAfterAuthFailure = vi.fn(async () => ({ status: 'current_changed' as const }));
-  const reportQuotaFailure = vi.fn(async () => ({ status: 'current_changed' as const }));
+  const reportQuotaFailure = vi.fn(async (): Promise<RequestAuthQuotaFailureOutcome> => ({ status: 'current_changed' }));
   const app = createDaemonControlApp({
     getChildren: () => [],
     machineId: 'machine',
@@ -263,8 +267,9 @@ describe('daemon private connected-account request-auth routes', () => {
     }
   });
 
-  it('keeps auth and quota reports separate and returns no replay authorization', async () => {
+  it.each([undefined, true] as const)('keeps auth and quota reports separate with account exhaustion %s', async accountExhausted => {
     const { app, refreshAfterAuthFailure, reportQuotaFailure } = createApp();
+    if (accountExhausted) reportQuotaFailure.mockResolvedValueOnce({ status: 'current_changed', accountExhausted });
     try {
       const headers = {
         [CONNECTED_ACCOUNT_REQUEST_AUTH_CAPABILITY_HEADER]: 'scoped-capability',
@@ -309,7 +314,8 @@ describe('daemon private connected-account request-auth routes', () => {
       expect(authentication.json()).toEqual({ ok: true, value: { status: 'current_changed' } });
       expect(quota.statusCode).toBe(200);
       expect(quota.json()).toEqual({ ok: true, value: { status: 'current_changed' } });
-      expect(JSON.stringify([authentication.json(), quota.json()])).not.toContain('retry');
+      expect(authentication.headers[CONNECTED_ACCOUNT_EXHAUSTED_HEADER]).toBeUndefined();
+      expect(quota.headers[CONNECTED_ACCOUNT_EXHAUSTED_HEADER]).toBe(accountExhausted ? '1' : undefined);
       expect(refreshAfterAuthFailure).toHaveBeenCalledOnce();
       expect(reportQuotaFailure).toHaveBeenCalledOnce();
     } finally {

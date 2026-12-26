@@ -17,6 +17,7 @@ import { createCliActionExecutor } from '@/session/actions/createCliActionExecut
 import { createActionSettingsProvider } from '@/settings/actionsSettingsProvider';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
+import { CONNECTED_ACCOUNT_EXHAUSTED_HEADER } from '@/daemon/connectedServices/requestAuth/ConnectedAccountRequestAuthService';
 import { ConnectedAccountSourceReconnectRequiredError } from '@/daemon/connectedServices/purposeBindings/sourceHealth';
 import { once } from 'node:events';
 import axios, { AxiosError } from 'axios';
@@ -86,7 +87,7 @@ import { createConnectedAccountPurposeBindingOwner } from '@/daemon/connectedSer
 import { createPurposeTargetResolver } from '@/daemon/connectedServices/purposeBindings/resolveTarget';
 import { QualifiedConnectedAccountGroupV4Schema, QualifiedConnectedAccountProfileV4Schema } from '@happier-dev/protocol/connect/qualified-connected-account-projections';
 import { createTeamCredentialBrokerWatcherRead } from './teamCredentialBrokerWatcherRead';
-import { createTeamCredentialShareAdmission, pickSharedPoolAccount, type TeamCredentialShareAdmission } from './teamCredentialShareAdmission';
+import { createTeamCredentialShareAdmission, pickSharedPoolAccount, TeamCredentialShareRefusedError, type TeamCredentialShareAdmission } from './teamCredentialShareAdmission';
 import { projectTeamCredentialCatalogModels } from '../../../../server/sources/app/teams/credentials/catalogModels';
 import { buildBackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { TeamCredentialResourceCatalogEntryV1Schema } from '@happier-dev/protocol/teams/credentials/resourceV1';
@@ -152,7 +153,7 @@ const connectedPoolSource = {
 };
 
 type PoolFixture = Readonly<{ active: string; incarnation?: string; borrowed?: string; strategy?: 'priority' | 'manual';
-  members: Readonly<Record<string, Readonly<{ status?: 'connected' | 'needs_reauth'; usedUp?: boolean; enabled?: boolean }>>> }>;
+  members: Readonly<Record<string, Readonly<{ status?: 'connected' | 'needs_reauth'; usedUp?: boolean; resetAtMs?: number; enabled?: boolean }>>> }>;
 
 const tokenAuthentication = PluginConnectedAccountAuthenticationV2Schema.parse({ defaultModeId: 'token', modes: [{
   id: 'token', kind: 'manual', outcomeReconciliation: 'none',
@@ -174,7 +175,7 @@ const resolvePoolFixture = (readPool: () => PoolFixture, leaveSignedOutAccount?:
       activeConnectedAccountId: pool.borrowed ? null : pool.active, activeTeamCredentialMemberKey: pool.borrowed, generation: 1,
       runtimeStateRevision: 0, state: {}, createdAt: 0, updatedAt: 0,
       members: Object.entries(pool.members).map(([connectedAccountId, member], priority) => ({ v: 1, connectedAccountId, priority,
-        enabled: member.enabled ?? true, state: member.usedUp ? { quotaExhaustedUntilMs: Date.now() + 3_600_000 } : {}, createdAt: 0, updatedAt: 0 })) });
+        enabled: member.enabled ?? true, state: member.usedUp ? { quotaExhaustedUntilMs: member.resetAtMs ?? Date.now() + 3_600_000 } : {}, createdAt: 0, updatedAt: 0 })) });
   },
 });
 
@@ -2949,11 +2950,14 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
     expect(target.order).toEqual(['home-admission', 'source-custody']);
   });
 
-  it.each([{ status: 429, code: 'usage_limit_reached' }, { status: 402, code: 'insufficient_quota' }])(
-    'answers a request refused for one pool account ($status) with the next, each account once', async ({ status, code }) => {
+  it.each([{ status: 429, code: 'usage_limit_reached', resetKnown: true },
+    { status: 402, code: 'insufficient_quota', resetKnown: false }])(
+    'replays a refused pool request ($status) and reports when every account is exhausted', async ({ status, code, resetKnown }) => {
     const members = ['account-a', 'account-b', 'account-c'];
     let current = 0;
     let working = 'account-c';
+    const resets = new Map<string, number>();
+    const poolReset = Date.now() + 3_600_000;
     const admittedMembers: string[] = [];
     const bodies: string[] = [];
     const reply = (replyStatus: number, body: object) => ({ ok: replyStatus < 400, status: replyStatus, statusText: '',
@@ -2964,7 +2968,9 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
       return { ok: true as const, resourceId: 'resource-1', brokerMachineId: 'broker-machine', source: connectedPoolSource,
         operation: request.authority.payload.consumer, usageEventId: `usage-${admittedMembers.length}`, quotaVisible: true };
     }, {
-      pool: { source: connectedPoolSource, currentMember: () => members[current]! },
+      poolAccounts: () => ({ active: members[current]!, members: Object.fromEntries(members.map(account => [
+        account, { usedUp: resets.has(account), resetAtMs: resets.get(account) },
+      ])) }),
       // Only the first account's models were ever read on this computer.
       readCatalog: () => current === 0 ? { status: 'success', catalogs: [gpt5Catalog] }
         : { status: 'error', error: createProviderErrorV1('provider_catalog_unavailable') },
@@ -2972,8 +2978,10 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
         bodies.push(new TextDecoder().decode(request.body as Uint8Array));
         const account = members[current]!;
         if (account === working) return reply(200, { answered: account });
+        if (working === 'none' && resetKnown) resets.set(account, poolReset + current * 60_000);
         if (current < members.length - 1) current += 1;
-        return reply(status, { error: { code, refused: account } });
+        const refusal = reply(status, { error: { code, refused: account } });
+        return { ...refusal, headers: { ...refusal.headers, [CONNECTED_ACCOUNT_EXHAUSTED_HEADER]: account } };
       },
     });
     const answered = await target.infer();
@@ -2983,12 +2991,67 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
     expect(new Set(admittedMembers).size).toBe(3);
     expect(bodies).toEqual(Array(3).fill(JSON.stringify({ model: 'gpt-5', input: 'hello' })));
 
-    // All used up: the last refusal comes back, and no account is asked twice.
+    // All used up: the member sees a safe refusal, and no account is asked twice.
     current = 0; working = 'none'; admittedMembers.length = 0;
     const usedUp = await target.infer();
-    expect(usedUp).toContain(String(status));
-    expect(usedUp).toContain('"refused":"account-c"');
+    expect(usedUp).toContain('team_credential_usage_limit');
+    for (const account of members) expect(usedUp).not.toContain(account);
+    if (resetKnown) {
+      expect(usedUp).toContain(new Date(poolReset).toISOString());
+      expect(usedUp).not.toContain(new Date(poolReset + 60_000).toISOString());
+    } else {
+      expect(usedUp).not.toContain('resetsAtUtc');
+    }
     expect(admittedMembers).toHaveLength(3);
+  });
+
+  it.each([{ status: 429, code: 'throttle' }, { status: 402, code: 'in_flight_budget' }, { status: 503, code: 'upstream_unavailable' }])(
+    'returns an unclassified $status unchanged even if the active account has moved', async ({ status, code }) => {
+      let current = 'account-a';
+      const target = await startTarget(async request => ({ ok: true, resourceId: 'resource-1', brokerMachineId: 'broker-machine',
+        source: connectedPoolSource, operation: request.authority.payload.consumer, usageEventId: 'usage-1', quotaVisible: true }), {
+        pool: { source: connectedPoolSource, currentMember: () => current },
+        providerRequest: async () => {
+          current = 'account-b';
+          return { ok: false, status, statusText: '', headers: { 'content-type': 'application/json' },
+            body: Response.json({ error: { code, message: 'Retry the original request' } }).body };
+        },
+      });
+      const response = await target.infer();
+      expect(response).toContain(`HTTP/1.1 ${status}`);
+      expect(response).toContain(JSON.stringify({ error: { code, message: 'Retry the original request' } }));
+      expect(target.order).toEqual(['home-admission', 'source-custody']);
+    });
+
+  it.each(['returned', 'thrown'] as const)('preserves the %s Team refusal when Home refuses the replacement account', async refusal => {
+    let current = 'account-a';
+    const resetsAtUtc = '2026-10-12T00:00:00.000Z';
+    let admissions = 0;
+    let sends = 0;
+    const target = await startTarget(async request => {
+      if (++admissions === 2) {
+        if (refusal === 'thrown') throw new TeamCredentialShareRefusedError('resource-1', 'source_not_shared');
+        return { ok: false, reasonCode: 'team_credential_usage_limit',
+          usageLimit: { metric: 'inference_requests', remaining: '0', resetsAtUtc } };
+      }
+      return { ok: true, resourceId: 'resource-1', brokerMachineId: 'broker-machine',
+        source: connectedPoolSource, operation: request.authority.payload.consumer, usageEventId: 'usage-1', quotaVisible: true };
+    }, {
+      pool: { source: connectedPoolSource, currentMember: () => current },
+      providerRequest: async () => {
+        sends += 1;
+        current = 'account-b';
+        return { ok: false, status: 402, statusText: '', headers: {
+          'content-type': 'application/json', [CONNECTED_ACCOUNT_EXHAUSTED_HEADER]: 'account-a',
+        }, body: Response.json({ error: { code: 403, message: 'private account allowance' } }).body };
+      },
+    });
+    const response = await target.infer();
+    expect(response).toContain(refusal === 'thrown' ? 'share_again_required' : 'team_credential_usage_limit');
+    if (refusal === 'returned') expect(response).toContain(resetsAtUtc);
+    expect(response).not.toContain('private account allowance');
+    expect(admissions).toBe(2);
+    expect(sends).toBe(1);
   });
 
   it('does not ask Home for a borrowed account a refused request can no longer reach', async () => {
@@ -2999,11 +3062,12 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
       borrowed: { memberKey: 'opaque-member', endpointUrl: 'http://127.0.0.1:8317/v1', after: 'account-a' },
       providerRequest: async () => {
         current = 'borrowed';
-        return { ok: false, status: 429, statusText: '', headers: { 'content-type': 'application/json' },
+        return { ok: false, status: 429, statusText: '',
+          headers: { 'content-type': 'application/json', [CONNECTED_ACCOUNT_EXHAUSTED_HEADER]: 'account-a' },
           body: Response.json({ error: { code: 'usage_limit_reached' } }).body };
       },
     });
-    expect(await target.infer()).toContain('usage_limit_reached');
+    expect(await target.infer()).toContain('resource_unavailable');
     expect(target.order.filter(step => step === 'home-admission')).toHaveLength(1);
   });
 
@@ -3092,12 +3156,25 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
       { initialActive: 'second', finalActive: 'second', observesSecond: true, fallback: 'unused' },
       { initialActive: 'first', finalActive: 'added-later', observesSecond: true, fallback: 'runnable' },
       { initialActive: 'first', finalActive: 'added-later', observesSecond: true, fallback: 'missing_model' },
+      { initialActive: 'first', finalActive: 'first', observesSecond: false, fallback: 'pool_exhausted' },
+      { initialActive: 'first', finalActive: 'second', observesSecond: true, fallback: 'member_disabled' },
+      { initialActive: 'first', finalActive: 'second', observesSecond: true, fallback: 'member_exhausted' },
+      { initialActive: 'first', finalActive: 'elsewhere', observesSecond: true, fallback: 'plain_borrowed_active' },
+      { initialActive: 'first', finalActive: 'second', observesSecond: true, fallback: 'pool_recreated' },
       { initialActive: 'unreadable', finalActive: 'unreadable', observesSecond: false, fallback: 'unused' },
     ])('uses the signed Pool catalog with active members $initialActive then $finalActive and a $fallback fallback', async ({
       initialActive, finalActive, observesSecond, fallback,
     }) => {
       let active = 'first';
-      const readPool = () => ({ active, members: { first: {}, second: {}, 'added-later': {}, unreadable: {} } });
+      let firstEnabled = true;
+      let incarnation = connectedPoolSource.poolIncarnation;
+      const membershipChange = fallback === 'member_disabled' || fallback === 'member_exhausted'
+        || fallback === 'pool_recreated' || fallback === 'plain_borrowed_active';
+      let firstUsedUp = false;
+      const poolReset = Date.now() + 3_600_000;
+      const readPool = () => ({ active, incarnation, ...(active === 'elsewhere' ? { borrowed: active } : {}),
+        members: { first: { enabled: firstEnabled, usedUp: firstUsedUp },
+          second: { usedUp: fallback === 'pool_exhausted', resetAtMs: poolReset }, 'added-later': {}, unreadable: {} } });
       const resolver = resolvePoolFixture(readPool);
       const unused = (): never => { throw new Error('Unexpected credential effect'); };
       const bindingOwner = createConnectedAccountPurposeBindingOwner({
@@ -3116,11 +3193,12 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
           observeModels: async ({ account }) => {
             if (account.accountId === 'unreadable') throw new Error('The list could not be read');
             observed.push(account.accountId);
-            const offersModel = account.accountId === 'first' || (account.accountId === 'second' && fallback === 'runnable');
+            const offersModel = account.accountId === 'first'
+              || (account.accountId === 'second' && (fallback === 'runnable' || membershipChange));
             return { source: 'dynamic', models: [offersModel ? gpt5 : { id: 'later-model', name: 'Later' }], stale: false };
           },
         });
-        if (request) active = finalActive;
+        if (request && !membershipChange) active = finalActive;
         return projectCurrentConnectedAccountSourceCatalogs(catalog.groups, Boolean(request?.pickPoolAccount));
       };
       const { catalogs: [expected] } = await read();
@@ -3133,21 +3211,39 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
           operation: request.authority.payload.consumer, usageEventId: `usage-${admitted.length}`, quotaVisible: true };
       }, { poolAccounts: readPool, sourceRevision: () => expected.sourceRevision,
         readCatalog: read,
-        ...(fallback === 'unused' ? {} : { providerRequest: async () => admitted.at(-1) === memberKey('first')
-          ? reply(429, { error: { code: 'usage_limit_reached' } }) : reply(200, { ok: true }) }),
-        shareAdmission: recordedShareAdmission([shareEntry({ teamId: 'team-1', resourceId: 'resource-1',
-          source: connectedPoolSource, poolAccountIds: ['first', 'second', 'unreadable'] })]) });
-      expect(await target.infer()).toContain(fallback === 'missing_model' ? 'usage_limit_reached' : '200 OK');
+        ...(fallback === 'unused' || membershipChange ? {} : { providerRequest: async () => {
+          if (admitted.at(-1) !== memberKey('first')) return reply(200, { ok: true });
+          const refusal = reply(429, { error: { code: 'usage_limit_reached' } });
+          return { ...refusal, headers: { ...refusal.headers, [CONNECTED_ACCOUNT_EXHAUSTED_HEADER]: 'first' } };
+        } }),
+        shareAdmission: fallback === 'plain_borrowed_active' ? plainShareAdmission() : recordedShareAdmission([shareEntry({ teamId: 'team-1', resourceId: 'resource-1',
+          source: connectedPoolSource, poolAccountIds: fallback === 'pool_exhausted' ? ['first', 'second'] : ['first', 'second', 'unreadable'] })]) });
+      const response = await target.infer();
+      if (fallback === 'pool_exhausted') {
+        expect(response).toContain('team_credential_usage_limit');
+        expect(response).toContain(new Date(poolReset).toISOString());
+      } else {
+        expect(response).toContain(fallback === 'missing_model' ? 'resource_unavailable' : '200 OK');
+      }
       if (fallback === 'unused') {
         expect(await target.infer()).toContain('200 OK');
         expect(await target.readEndpoint()).toMatch(/^HTTP\/1\.1 2/u);
       }
+      if (membershipChange) {
+        firstUsedUp = fallback === 'member_exhausted';
+        firstEnabled = firstUsedUp;
+        active = finalActive;
+        if (fallback === 'pool_recreated') incarnation = 'new-pool-incarnation';
+        expect(await target.infer()).toContain(fallback === 'pool_recreated' ? 'resource_unavailable' : '200 OK');
+        expect(target.upstreamHits()).toBe(fallback === 'pool_recreated' ? 1 : 2);
+      }
       expect(admitted).toEqual([
         memberKey('first'),
-        ...(fallback === 'runnable' ? [memberKey('second')] : fallback === 'unused' ? [memberKey('first')] : []),
+        ...(fallback === 'runnable' || (membershipChange && fallback !== 'pool_recreated') ? [memberKey('second')]
+          : fallback === 'unused' ? [memberKey('first')] : []),
       ]);
       expect(observed.length).toBeGreaterThan(1);
-      expect(new Set(observed)).toEqual(new Set(observesSecond ? ['first', 'second'] : ['first']));
+      expect(new Set(observed)).toEqual(new Set(observesSecond && fallback !== 'pool_recreated' ? ['first', 'second'] : ['first']));
       expect(active).toBe(finalActive);
     });
 
@@ -3246,25 +3342,30 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
       expect(target.used).toEqual([memberKey('second')]);
     });
 
+    const exhaustedFirstAccount = () => {
+      const refusal = reply(429, { error: { code: 'usage_limit_reached' } });
+      return { ...refusal, headers: { ...refusal.headers, [CONNECTED_ACCOUNT_EXHAUSTED_HEADER]: 'first' } };
+    };
+
     it('goes on to the next shared account when one reaches its limit and the pool moves to one added later', async () => {
       let active = 'first';
       const target = await startSharedPool(() => ({ active, members: { first: {}, 'added-later': {}, second: {} } }), ['first', 'second'],
         async () => {
           if (active !== 'first') return reply(200, { answered: true });
           active = 'added-later';
-          return reply(429, { error: { code: 'usage_limit_reached' } });
+          return exhaustedFirstAccount();
         });
       expect(await target.infer()).toContain('200 OK');
       expect(target.used).toEqual([memberKey('first'), memberKey('second')]);
     });
 
-    it('gives the limit of the only shared account when the pool moves to one added later', async () => {
+    it('returns a safe refusal when the only shared account is exhausted and the pool moves to one added later', async () => {
       let active = 'first';
       const target = await startSharedPool(() => ({ active, members: { first: {}, 'added-later': {} } }), ['first'], async () => {
         active = 'added-later';
-        return reply(429, { error: { code: 'usage_limit_reached' } });
+        return exhaustedFirstAccount();
       });
-      expect(await target.infer()).toContain('usage_limit_reached');
+      expect(await target.infer()).toContain('team_credential_usage_limit');
       expect(target.used).toEqual([memberKey('first')]);
     });
 
@@ -3281,7 +3382,7 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
         ['first', 'second'], async () => {
           if (borrowed) return reply(200, { answered: true });
           borrowed = 'borrowed';
-          return reply(429, { error: { code: 'usage_limit_reached' } });
+          return exhaustedFirstAccount();
         });
       expect(await target.infer()).toContain('200 OK');
       expect(target.used).toEqual([memberKey('first'), memberKey('second')]);
@@ -3301,7 +3402,7 @@ describe('Provider-broker admission precedes source custody (machine/1 admission
       const target = await startSharedPool(() => ({ active: 'added-later',
         members: { 'added-later': {}, 'used-up': { usedUp: true } } }), ['used-up']);
       const answer = await target.infer();
-      expect(answer).toContain('resource_unavailable');
+      expect(answer).toContain('team_credential_usage_limit');
       expect(answer).not.toContain('share_again_required');
       expect(target.used).toEqual([]);
     });

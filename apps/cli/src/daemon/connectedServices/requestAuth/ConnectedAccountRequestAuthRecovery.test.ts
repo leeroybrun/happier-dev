@@ -161,7 +161,7 @@ describe('ConnectedAccountRequestAuthRecovery', () => {
             failure: { class: 'quota', evidence: { httpStatus, providerCode, resetAtMs: 1_791_763_200_000,
                 limitCategory: httpStatus === 429 ? 'rate_limit' : 'usage_limit', quotaScope: 'unknown', evidenceSource: { kind: 'structured' } } },
             switchAfterClassifiedFailure, recordTemporaryRetry,
-        }))).resolves.toMatchObject({ effect: 'switch_account' });
+        }))).resolves.toMatchObject({ effect: 'switch_account', accountExhausted: true });
         expect(switchAfterClassifiedFailure).toHaveBeenCalledWith(expect.objectContaining({
             groupId: 'fallbacks', observedProfileId: 'primary', reason: 'usage_limit',
             limitCategory: 'usage_limit', resetsAtMs: 1_791_763_200_000,
@@ -175,12 +175,14 @@ describe('ConnectedAccountRequestAuthRecovery', () => {
         [undefined, 429, 'rate_limit', undefined, 'temporary_retry'],
     ] as const)('stays on the account for %s (%i)', async (providerCode, httpStatus, limitCategory, retryAfterMs, effect) => {
         const switchAfterClassifiedFailure = vi.fn(async () => ({ status: 'switched' }));
-        await expect(applyConnectedAccountRequestAuthRecovery(recoveryInput({
+        const result = await applyConnectedAccountRequestAuthRecovery(recoveryInput({
             failure: { class: 'quota', evidence: { httpStatus, ...(providerCode ? { providerCode } : {}),
                 ...(retryAfterMs ? { retryAfterMs } : {}),
                 limitCategory, quotaScope: 'unknown', evidenceSource: { kind: 'structured' } } },
             switchAfterClassifiedFailure,
-        }))).resolves.toMatchObject({ effect });
+        }));
+        expect(result).toMatchObject({ effect });
+        expect(result).not.toHaveProperty('accountExhausted');
         expect(switchAfterClassifiedFailure).not.toHaveBeenCalled();
     });
 

@@ -28,6 +28,7 @@ export function createRequesterConnectedAccountPurposeBindingRuntime(input: Read
   resolveQualifiedConnectedAccountV4Support: Parameters<typeof createDaemonConnectedAccountPurposeBindingRuntime>[0]['resolveQualifiedConnectedAccountV4Support'];
   coordinatorInventoryIsObserved?: () => boolean;
   readAccountRuntime?: Parameters<typeof createDaemonConnectedAccountPurposeBindingRuntime>[0]['readAccountRuntime'];
+  readQuotaRuntime?: Parameters<typeof createDaemonConnectedAccountPurposeBindingRuntime>[0]['readQuotaRuntime'];
   allowNativeAccountCredentials: boolean;
   openTeamDirect?: Parameters<typeof createDaemonConnectedAccountPurposeBindingRuntime>[0]['openTeamDirect'];
   executeTeamCredentialBrokerAction?: Parameters<typeof createDaemonConnectedAccountPurposeBindingRuntime>[0]['executeTeamCredentialBrokerAction'];
@@ -78,6 +79,7 @@ export function createRequesterConnectedAccountPurposeBindingRuntime(input: Read
   const purposes = createDaemonConnectedAccountPurposeBindingRuntime({ establishedRuntimeOwner: established,
     credentialOwnerAccountId: input.accountId, readAccountRuntime: input.readAccountRuntime, workerMachineId: input.machineId, store, reloadController: input.reloadController,
     nativeReloadController: input.nativeReloadController,
+    readQuotaRuntime: input.readQuotaRuntime,
     listTeamResources: createConnectedAccountActionTeamResourceCatalogReader({
       privateLabelOpen: createCliPrivateLabelActionOpener(credentials.encryption),
       homeDomainAction: (...args) => createAccountServerActionDeps({ token: credentials.token, credentials,

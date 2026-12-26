@@ -1900,6 +1900,13 @@ export async function startDaemon(
     const connectedAccountPurposeBindingRuntime = createDaemonConnectedAccountPurposeBindingRuntime({
       credentialOwnerAccountId: readAccountIdFromToken(credentials.token) ?? undefined,
       coordinatorInventoryIsObserved: () => apiMachine?.hasCurrentAccountChangesObserver() === true,
+      readQuotaRuntime: () => {
+        const quotaRuntime = connectedServiceQuotaRuntime;
+        return quotaRuntime ? {
+          probeGroupQuotaSnapshots: request => runWithServerHttpBaseUrl(readDaemonHomeServerHttpBaseUrl(),
+            () => quotaRuntime.probeGroupQuotaSnapshots(request)),
+        } : null;
+      },
       get workerMachineId() { return machineId; },
       establishedRuntimeOwner: establishedConnectedAccountRuntimeOwner,
       openTeamDirect: teamCredentialDirectMaterialClient.open,

@@ -17,7 +17,7 @@ import { DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V2 } from '@/daemon/connect
 import { createConnectedAccountPurposeBindingOwner } from '@/daemon/connectedServices/purposeBindings/ConnectedAccountPurposeBindingOwner';
 import { applyConnectedAccountRequestAuthRecovery } from '@/daemon/connectedServices/requestAuth/ConnectedAccountRequestAuthRecovery';
 import { createPurposeTargetResolver } from '@/daemon/connectedServices/purposeBindings/resolveTarget';
-import { createConnectedAccountRequestAuthService } from '@/daemon/connectedServices/requestAuth/ConnectedAccountRequestAuthService';
+import { CONNECTED_ACCOUNT_EXHAUSTED_HEADER, createConnectedAccountRequestAuthService } from '@/daemon/connectedServices/requestAuth/ConnectedAccountRequestAuthService';
 import { createDaemonQualifiedRequestAuthCallbacks } from '@/daemon/connectedServices/requestAuth/createDaemonQualifiedRequestAuthCallbacks';
 import { createDaemonQualifiedConnectedAccountAuthGroupSwitchCoordinator } from '@/daemon/connectedServices/runtimeAuth/createDaemonQualifiedConnectedAccountAuthGroupSwitchCoordinator';
 import { withConfiguredDaemonTestHome } from '@/daemon/testkit/fakeDaemonLifecycle.testkit';
@@ -99,7 +99,7 @@ function createSavedPool(accountIds: readonly string[], firstMemberState: object
 const unused = async (): Promise<never> => { throw new Error('Unrelated Account operation'); };
 
 /** The pool owner's Machine: real purpose, request-auth and switch owners around one vendor. */
-async function openPoolHost(homeDir: string, alternateModel = false, promoteBeforeRecording = false) {
+async function openPoolHost(homeDir: string, alternateModel = false, promoteBeforeRecording = false, anthropic = false) {
   const vendorKeys: (string | undefined)[] = [];
   const spent = new Set([alternateModel ? 'Bearer key-second' : 'Bearer key-first']);
   const vendor = (authorization: string | undefined) => {
@@ -132,7 +132,7 @@ async function openPoolHost(homeDir: string, alternateModel = false, promoteBefo
     refreshAfterAuthFailure: unused,
     reportQuotaFailure: async ({ resolved, failure, signal }) => {
       quotaGroups.push(resolved.group?.groupId);
-      await applyConnectedAccountRequestAuthRecovery({ resolved, failure, signal, refreshCredential: unused,
+      const recovery = await applyConnectedAccountRequestAuthRecovery({ resolved, failure, signal, refreshCredential: unused,
         recordTemporaryRetry: async () => ({ status: 'recorded' }),
         switchAfterClassifiedFailure: async input => {
           if (promoteBeforeRecording) {
@@ -141,12 +141,15 @@ async function openPoolHost(homeDir: string, alternateModel = false, promoteBefo
           }
           return await switching.switchAfterClassifiedFailure(input);
         } });
-      return { status: 'current_unchanged' };
+      if (recovery.effect === 'stale_context') return { status: 'stale_context' };
+      return { status: 'current_unchanged',
+        ...('accountExhausted' in recovery && recovery.accountExhausted ? { accountExhausted: true } : {}),
+      };
     },
   });
 
   // The managed gateway process asks for each request's credential and reports
-  // the vendor's refusal, as its own transport tests cover. It ignores how that report ends.
+  // the vendor's refusal, as its own transport tests cover.
   let finishLongAnswer = () => {};
   const managedGateway = createServer(async (request, response) => {
     let body = '';
@@ -163,9 +166,10 @@ async function openPoolHost(homeDir: string, alternateModel = false, promoteBefo
     }
     const answer = vendor(material.headers.authorization);
     if (answer.status === 402) {
-      await requestAuth.reportQuotaFailure({ subject, request: { credentialContext: material.credentialContext, normalizedFailure: {
+      const outcome = await requestAuth.reportQuotaFailure({ subject, request: { credentialContext: material.credentialContext, normalizedFailure: {
         class: 'quota', evidence: { httpStatus: 402, limitCategory: 'usage_limit', quotaScope: 'unknown',
           providerCode: 'openrouter_credits', evidenceSource: { kind: 'structured' } } } } }).catch(() => undefined);
+      if (outcome?.accountExhausted) response.setHeader(CONNECTED_ACCOUNT_EXHAUSTED_HEADER, material.credentialContext.account.accountId);
     }
     response.writeHead(answer.status).end(answer.body);
   });
@@ -174,7 +178,9 @@ async function openPoolHost(homeDir: string, alternateModel = false, promoteBefo
   const address = managedGateway.address();
   if (!address || typeof address === 'string') throw new Error('Expected a TCP gateway');
   const fixture = await createManagedRunLaunchFixture({ directory: join(homeDir, 'fixture'), happyHomeDir: homeDir,
-    physicalGateway: true, sourceEnvelopeTransport: 'cpx-v1', upstreamUrl: `http://127.0.0.1:${address.port}/responses`,
+    physicalGateway: true, sourceEnvelopeTransport: 'cpx-v1',
+    ...(anthropic ? { agentProviderProtocol: 'anthropic', acceptedCredentialFormats: ['raw'] } : {}),
+    upstreamUrl: `http://127.0.0.1:${address.port}/responses`,
     ...(alternateModel ? { observedAccountCatalog: true as const }
       : { connectedAccountModels: [{ id: 'example', name: 'Example' }] }), resumableConversation: true,
     agentIsolation: { read: () => ({ enabled: false, status: { kind: 'disabled' }, workspaceRoots: [] }),
@@ -194,15 +200,24 @@ it.each([
   { gateway: 'managed', kind: 'session', alternate: false },
   { gateway: 'managed', kind: 'execution_run', alternate: false },
   { gateway: 'direct', kind: 'session', alternate: false },
+  { gateway: 'direct', kind: 'session', alternate: false, dailyLimit: 'replay' },
+  { gateway: 'direct', kind: 'session', alternate: false, dailyLimit: 'exhausted' },
   { gateway: 'direct', kind: 'execution_run', alternate: false },
   { gateway: 'managed', kind: 'session', alternate: true },
   { gateway: 'direct', kind: 'session', alternate: true },
   { gateway: 'direct', kind: 'session', alternate: true, promoteBeforeRecording: true },
-] as const)('moves to another pool account when the model source runs out of credit ($gateway, $kind, alternate=$alternate, late=$promoteBeforeRecording)', async scenario => {
+] as const)('moves to another pool account when the model source runs out of credit ($gateway, $kind, alternate=$alternate, late=$promoteBeforeRecording, daily limit=$dailyLimit)', async scenario => {
   await withConfiguredDaemonTestHome({ prefix: 'pool-model-source-' }, async ({ homeDir }) => {
     const { gateway: route, kind, alternate } = scenario;
     const promoteBeforeRecording = 'promoteBeforeRecording' in scenario;
-    const { vendorKeys, vendor, spent, pool, owner, requestAuth, fixture, accountAuthority, quotaGroups, close } = await openPoolHost(homeDir, alternate, promoteBeforeRecording);
+    const dailyLimit = 'dailyLimit' in scenario ? scenario.dailyLimit : null;
+    const resetAtMs = Date.now() + 60 * 60 * 1000;
+    const dailyRefusal = (later: boolean) => JSON.stringify({ error: { code: 403, message: 'Key limit exceeded',
+      metadata: { limit_source: 'openrouter_key_limit', scope: 'key_limit',
+        resets_at: new Date(later ? resetAtMs + 3_600_000 : resetAtMs).toISOString() } } });
+    const answerMessage = { type: 'message', role: 'assistant', content: [{ type: 'text', text: 'answered' }] };
+    const { vendorKeys, vendor, spent, pool, owner, requestAuth, fixture, accountAuthority, quotaGroups, close } = await openPoolHost(homeDir, alternate, promoteBeforeRecording, dailyLimit !== null);
+    if (dailyLimit === 'exhausted') spent.add('Bearer key-second');
     let lease = fixture.lease;
     if (route === 'direct') {
       const contributes = lease.registry.contributes;
@@ -210,6 +225,12 @@ it.each([
         providersByContributionKey: new Map([...contributes.providersByContributionKey!].map(([key, value]) => {
           const { managedRuntime: _managedRuntime, ...declared } = value.definition;
           const definition = ProviderContributionV1Schema.parse({ ...declared,
+            ...(dailyLimit === null ? {} : {
+              endpointTemplates: declared.endpointTemplates.map(endpoint => ({ ...endpoint, protocol: 'anthropic', baseUrl: 'https://example.test/api' })),
+              ...(declared.credential ? { credential: { ...declared.credential, transports: declared.credential.transports.map(
+                transport => ({ ...transport, protocols: ['anthropic'] })) } } : {}),
+              compatibilityOverrides: declared.compatibilityOverrides?.map(override => ({ ...override, protocol: 'anthropic' })),
+            }),
             requestAuthUses: declared.requestAuthUses?.map(use => ({ ...use,
               materialization: { ...use.materialization, origin: 'https://example.test' } })) });
           return [key, { ...value, definition,
@@ -245,9 +266,14 @@ it.each([
           accountAuthority,
           resolveProviderAddresses: async () => ['1.1.1.1'],
           providerConnectionHttpTransport: createProviderConnectionHttpTransport({ openHttp: async request => {
-            const answer = vendor(request.headers?.authorization);
-            const chunks = [new TextEncoder().encode(answer.body)];
-            return { status: answer.status, headers: { 'content-type': 'application/json' }, contentLength: null,
+            const credential = request.headers?.authorization;
+            if (dailyLimit !== null) expect(new URL(request.url).pathname).toBe('/api/v1/messages');
+            const answer = vendor(credential);
+            const isDailyRefusal = dailyLimit !== null && answer.status === 402;
+            const body = dailyLimit === null ? answer.body
+              : isDailyRefusal ? dailyRefusal(credential === 'Bearer key-second') : JSON.stringify(answerMessage);
+            const chunks = [new TextEncoder().encode(body)];
+            return { status: isDailyRefusal ? 403 : answer.status, headers: { 'content-type': 'application/json' }, contentLength: null,
               read: async () => chunks.shift() ?? null, cancel() {} };
           } }) },
       });
@@ -257,20 +283,43 @@ it.each([
         ? { kind, sessionId: 'pool-session' } : { kind, executionRunId: 'pool-run' });
       if (!running.ok) throw new Error(JSON.stringify(running.error));
       const environment = (name: string) => running.environmentOverlay.find(entry => entry.name === name)!.value!;
-      const send = () => fetch(environment('RUN_PROVIDER_URL') + '/responses', { method: 'POST',
-        headers: { authorization: 'Bearer ' + environment('RUN_PROVIDER_TOKEN'), 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'example', input: 'hello' }) });
+      const send = () => dailyLimit === null
+        ? fetch(environment('RUN_PROVIDER_URL') + '/responses', { method: 'POST',
+          headers: { authorization: 'Bearer ' + environment('RUN_PROVIDER_TOKEN'), 'content-type': 'application/json' },
+          body: JSON.stringify({ model: 'example', input: 'hello' }) })
+        : fetch(new URL('/v1/messages', environment('RUN_PROVIDER_URL')), { method: 'POST',
+          headers: { 'x-api-key': environment('RUN_PROVIDER_TOKEN'), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+          body: JSON.stringify({ model: 'example', max_tokens: 32, messages: [{ role: 'user', content: 'hello' }] }) });
       try {
         const refused = await send();
-        expect(refused.status).toBe(402);
-        expect(await refused.text()).toBe(spentCredit);
+        if (dailyLimit === 'replay') {
+          expect({ status: refused.status, body: await refused.json(), vendorKeys })
+            .toEqual({ status: 200, body: answerMessage, vendorKeys: ['Bearer key-first', 'Bearer key-second'] });
+          return;
+        }
+        if (dailyLimit === 'exhausted') {
+          expect(refused.headers.get('x-should-retry')).toBe('false');
+          expect({ status: refused.status, body: await refused.json(), vendorKeys }).toMatchObject({
+            status: 429, body: { error: { code: 'usage_limit', reset_at_ms: resetAtMs, message: expect.stringContaining(`| ${resetAtMs}.`) } },
+            vendorKeys: ['Bearer key-first', 'Bearer key-second'],
+          });
+          const next = await send();
+          expect({ status: next.status, body: await next.json(), vendorKeys }).toMatchObject({
+            status: 429, body: { error: { code: 'usage_limit', reset_at_ms: resetAtMs } },
+            vendorKeys: ['Bearer key-first', 'Bearer key-second'],
+          });
+          return;
+        }
         expect(quotaGroups).toEqual(['source-pool']);
         if (promoteBeforeRecording) {
+          expect(refused.status).toBe(402);
+          expect(await refused.text()).toBe(spentCredit);
           expect(vendorKeys).toEqual(['Bearer key-second']);
           expect(await pool.readGroup()).toMatchObject({ activeConnectedAccountId: 'second', generation: 2 });
           return;
         }
-        const next = await send();
+        expect(refused.headers.has(CONNECTED_ACCOUNT_EXHAUSTED_HEADER)).toBe(false);
+        const next = refused;
         expect(vendorKeys).toEqual(alternate ? ['Bearer key-second', 'Bearer key-third'] : ['Bearer key-first', 'Bearer key-second']);
         expect(next.status).toBe(200);
         expect(await next.text()).toBe('answered');

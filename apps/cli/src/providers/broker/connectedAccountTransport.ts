@@ -18,6 +18,7 @@ export async function openConnectedAccountProviderTransport(input: Readonly<{
   materialization: QualifiedConnectedAccountRequestAuthUseV1['materialization'];
   bindingLease: ConnectedAccountPurposeBindingLease;
   parentSessionId?: string;
+  replayOwnedPoolRefusals?: boolean;
   requestAuth: Pick<ConnectedAccountRequestAuthService, 'lookupRequestAuth' | 'refreshAfterAuthFailure' | 'reportQuotaFailure'>;
   signal: AbortSignal;
   isCurrent(signal?: AbortSignal): Promise<boolean>;
@@ -55,7 +56,10 @@ export async function openConnectedAccountProviderTransport(input: Readonly<{
           redaction.close();
           return null;
         }
+        const poolAccountId = input.replayOwnedPoolRefusals && material.credentialContext.group
+          ? material.credentialContext.account.accountId : undefined;
         return {
+          poolAccountId,
           credential: { ...primary, additionalCredentials },
           redact: redaction.redact,
           containsSensitiveValue: redaction.containsSensitiveValue,
@@ -65,9 +69,9 @@ export async function openConnectedAccountProviderTransport(input: Readonly<{
           onResponse: async (response, requestSignal) => {
             const limit = await readProviderLimitFailure(response);
             if (limit) {
-              // The pool's owner decides whether the next request uses another member.
-              await input.requestAuth.reportQuotaFailure({ subject, signal: requestSignal,
+              const outcome = await input.requestAuth.reportQuotaFailure({ subject, signal: requestSignal,
                 request: { credentialContext: material.credentialContext, normalizedFailure: limit } });
+              if (outcome.accountExhausted) return { exhaustedAccountId: material.credentialContext.account.accountId };
               return;
             }
             if (response.status !== 401) return;
