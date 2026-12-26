@@ -138,13 +138,11 @@ describe('embed snippets', () => {
         const returningOnly = buildEmbedSnippetsV1({
             ...baseInput, newChat: false, hasListingOrganization: false, organizationLabel: null,
         });
-        const withoutRule = snippets.backend
-            .split('\n')
-            .filter((line) => !line.includes('declare function canOpenSession'))
-            .map((line) => line.includes('await canOpenSession(')
-                ? `// @ts-expect-error The host must supply canOpenSession.\n${line}`
-                : line)
-            .join('\n');
+        const backendLines = snippets.backend.split('\n');
+        const ruleCallIndex = backendLines.findIndex((line) => /\bawait canOpenSession\(/.test(line));
+        expect(ruleCallIndex, 'The backend must call the host rule to mint a credential').toBeGreaterThanOrEqual(0);
+        backendLines.splice(ruleCallIndex, 0, '// @ts-expect-error The host must supply canOpenSession.');
+        const withoutRule = backendLines.filter((line) => !line.includes('declare function canOpenSession')).join('\n');
         await compile({
             'backend.ts': snippets.backend,
             'chat.tsx': snippets.react,
