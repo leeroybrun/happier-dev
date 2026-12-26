@@ -28,11 +28,14 @@ export async function resolveTeamCredentialBrokerRequestPolicy(input: Readonly<{
   const read = await resolveTeamCredentialBrokerSourceCatalogObservation({
     machineId: input.machineId, teamId: input.authority.teamId, resourceId: input.authority.resourceId,
     expectedResourceRevision: observation.resourceRevision, source: observation.source,
-    application: input.authority.application, refreshPolicy: 'current_only',
+    application: input.authority.application,
+    refreshPolicy: observation.source.kind === 'connected_pool' ? undefined : 'current_only',
+    acquireIfMissing: observation.source.kind === 'connected_pool' ? true : undefined,
     readSourceModelCatalogs: input.readSourceModelCatalogs, signal: input.signal,
     pickPoolAccount: pickSharedPoolAccount(share, input.poolRetry
-      ? { ...input.poolRetry, ownedOnly: true, reportQuotaExhaustion: true }
-      : { sourceRevision: input.authority.sourceRevision, reportQuotaExhaustion: true }),
+      ? { ...input.poolRetry, ownedOnly: true, reportQuotaExhaustion: true,
+        recoverIdleQuota: input.poolRetry.refusedMemberKeys ? undefined : true }
+      : { sourceRevision: input.authority.sourceRevision, reportQuotaExhaustion: true, recoverIdleQuota: true }),
     poolModel: input.poolRetry ? { modelId: input.poolRetry.modelId } : { sourceRevision: input.authority.sourceRevision },
   }).catch(preserveBrokerSourceHealthFailure);
   if (!read) return null;

@@ -69,7 +69,7 @@ export function pickConnectedPoolAccount(use: Readonly<{
       }
       if (use.onPoolQuotaExhausted && selection.excluded.length > 0
         && selection.excluded.every(member => member.reason === 'quota_exhausted')) {
-        use.onPoolQuotaExhausted(selection.nextQuotaRetry?.retryAtMs ?? null);
+        use.onPoolQuotaExhausted(selection.nextQuotaResetAtMs ?? null);
       }
       use.onPoolExhausted?.(selection);
     }

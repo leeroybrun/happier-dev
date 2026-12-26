@@ -47,11 +47,11 @@ const teamCredentialUsageLimitDecimalV1 = new RegExp(
   `^(?:0|[1-9]\\d*)(?:\\.\\d{1,${TEAM_CREDENTIAL_USAGE_LIMIT_DECIMAL_PLACES_V1}})?$`, 'u',
 );
 
-/** Recipient-safe exhaustion facts. Limit identity, audience, maximum and
- * other members' recorded use stay manager-private. */
+/** Recipient-safe exhaustion facts. A provider pool may have only a confirmed reset.
+ * Limit identity, audience, maximum and other members' recorded use stay manager-private. */
 export const TeamCredentialUsageLimitDenialV1Schema = lazyZodSchema(() => z.strictObject({
-  metric: TeamCredentialUsageLimitMetricV1Schema,
-  remaining: z.string().check(z.regex(teamCredentialUsageLimitDecimalV1, 'remaining must be a canonical decimal')),
+  metric: z.optional(TeamCredentialUsageLimitMetricV1Schema),
+  remaining: z.optional(z.string().check(z.regex(teamCredentialUsageLimitDecimalV1, 'remaining must be a canonical decimal'))),
   resetsAtUtc: z.string().check(z.iso.datetime({ offset: true })),
 }));
 export type TeamCredentialUsageLimitDenialV1 = z.infer<typeof TeamCredentialUsageLimitDenialV1Schema>;

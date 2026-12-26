@@ -79,6 +79,7 @@ import { TeamCredentialConnectedPoolSourceBindingV1Schema, TeamCredentialConnect
 import { ProviderAccountUsageSnapshotV1Schema } from '../connect/providerAccountUsagePrimitives.js';
 import { TeamCredentialResourceTestApplicationRequestV1Schema } from '../teams/credentials/externalProviderApiV1.js';
 import { TeamCredentialResourceCatalogEntryV1Schema } from '../teams/credentials/resourceV1.js';
+import { TeamCredentialLimitReachedReadinessV1Schema } from '../teams/credentials/resourceReadinessV1.js';
 import { ProviderModelBindingSourceV1Schema, ProviderModelConfirmationSourceV1Schema } from '../providers/compatibility/sourceFacts.js';
 
 const ProviderRpcIdentityV1Schema = lazyZodSchema(() => z.strictObject({
@@ -1251,7 +1252,11 @@ export const DaemonProviderModelProjectionResponseV1Schema = lazyZodSchema(() =>
     /** Present only for the opt-in combined picker request; each side retains its typed outcome. */
     combinedProjection: z.optional(DaemonProviderCombinedModelProjectionV1Schema),
   }),
-  z.strictObject({ status: z.literal('error'), error: ProviderErrorV1Schema }),
+  z.strictObject({
+    status: z.literal('error'),
+    error: ProviderErrorV1Schema,
+    teamCredentialReadiness: z.optional(TeamCredentialLimitReachedReadinessV1Schema),
+  }),
 ]));
 export type DaemonProviderModelProjectionResponseV1 = z.infer<typeof DaemonProviderModelProjectionResponseV1Schema>;
 export const DaemonProviderModelRefreshResponseV1Schema = lazyZodSchema(() => z.union([

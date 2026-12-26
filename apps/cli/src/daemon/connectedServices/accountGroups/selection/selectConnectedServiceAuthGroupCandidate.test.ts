@@ -46,11 +46,14 @@ describe('expiry-first selection', () => {
   });
 
   it('reports which exhausted account has the first known quota retry', () => {
-    const resolve = (nowMs: number, primaryRetryAtMs: number | null = 150_000) => ConnectedServicePoolSelectionV1Schema.parse(selectConnectedServiceAuthGroupCandidate({
-      nowMs, activeProfileId: 'primary', allowCurrentProfileRetry: true, policy: basePolicy,
-      members: [member('primary', 1, 1), member('backup', 2, 2)],
-      memberStatesByProfileId: new Map([['primary', state(0, primaryRetryAtMs)], ['backup', state(0, 120_000)]]),
-    }));
+    const resolve = (nowMs: number, primaryRetryAtMs: number | null = 150_000) => {
+      const { nextQuotaResetAtMs, ...selection } = selectConnectedServiceAuthGroupCandidate({
+        nowMs, activeProfileId: 'primary', allowCurrentProfileRetry: true, policy: basePolicy,
+        members: [member('primary', 1, 1), member('backup', 2, 2)],
+        memberStatesByProfileId: new Map([['primary', state(0, primaryRetryAtMs)], ['backup', state(0, 120_000)]]),
+      });
+      return { ...ConnectedServicePoolSelectionV1Schema.parse(selection), nextQuotaResetAtMs };
+    };
 
     const beforeRetry = resolve(61_001);
     expect(beforeRetry.selected).toBeNull();
@@ -58,7 +61,10 @@ describe('expiry-first selection', () => {
       { profileId: 'primary', reason: 'quota_exhausted', retryAtMs: 150_000 },
       { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 120_000 },
     ]));
-    expect(beforeRetry).toMatchObject({ nextQuotaRetry: { profileId: 'backup', retryAtMs: 120_000 } });
+    expect(beforeRetry).toMatchObject({
+      nextQuotaRetry: { profileId: 'backup', retryAtMs: 120_000 },
+      nextQuotaResetAtMs: 120_000,
+    });
 
     const withUnknownRetry = resolve(2_000, null);
     expect(withUnknownRetry.excluded).toContainEqual({ profileId: 'primary', reason: 'quota_exhausted', retryAtMs: null });

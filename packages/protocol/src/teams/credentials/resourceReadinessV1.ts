@@ -4,6 +4,12 @@ import { CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES } from '../../connect/connectedSe
 import { SHARED_CONNECTION_REFUSAL_CODES_V1 } from '../../providers/sharedConnectionRefusalV1.js';
 import { TeamCredentialUsageLimitMetricV1Schema } from './usageV1.js';
 
+export const TeamCredentialLimitReachedReadinessV1Schema = lazyZodSchema(() => z.strictObject({
+  kind: z.literal('limit_reached'),
+  metric: z.optional(TeamCredentialUsageLimitMetricV1Schema),
+  resetsAtUtc: z.optional(z.string().check(z.iso.datetime())),
+}));
+
 /** Safe, content-free readiness reported by the credential-resource owner. */
 export const TeamCredentialResourceReadinessV1Schema = lazyZodSchema(() => z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('available') }),
@@ -23,14 +29,7 @@ export const TeamCredentialResourceReadinessV1Schema = lazyZodSchema(() => z.dis
   }),
   z.strictObject({ kind: z.literal('update_required') }),
   z.strictObject({ kind: z.literal('policy_denied') }),
-  z.strictObject({
-    kind: z.literal('limit_reached'),
-    // The one metric vocabulary: the limit owner decides with it, the catalog
-    // read copies the denial's metric into this readiness, and the picker
-    // labels it. A second spelling here makes the whole catalog entry throw.
-    metric: TeamCredentialUsageLimitMetricV1Schema,
-    resetsAtUtc: z.string().check(z.iso.datetime()),
-  }),
+  TeamCredentialLimitReachedReadinessV1Schema,
 ]));
 export type TeamCredentialResourceReadinessV1 = z.infer<typeof TeamCredentialResourceReadinessV1Schema>;
 

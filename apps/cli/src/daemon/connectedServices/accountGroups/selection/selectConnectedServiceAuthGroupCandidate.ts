@@ -99,6 +99,7 @@ export type ConnectedServiceAuthGroupCandidateSelection = Readonly<{
   reason: 'selected' | 'manual_strategy' | 'no_eligible_members';
   excluded: ReadonlyArray<ConnectedServiceAuthGroupCandidateExclusion>;
   nextQuotaRetry?: Readonly<NonNullable<ConnectedServicePoolSelectionV1['nextQuotaRetry']>>;
+  nextQuotaResetAtMs?: number;
   decisionTrace: ConnectedServiceAuthGroupCandidateDecisionTrace & Readonly<{
     strategy: ConnectedServiceAuthGroupPolicyV2['strategy'];
     selectionBasis: 'manual_strategy' | 'no_eligible_members' | 'preference' | 'primary_restore' | 'active_stickiness' | 'soft_switch';
@@ -740,6 +741,7 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
   const creditsOnlyProfileIds = new Set<string>();
   const decisionTraceCandidates: ConnectedServiceAuthGroupCandidateDecisionTraceEntry[] = [];
 
+  let nextQuotaResetAtMs: number | undefined;
   const requiredModelIds = new Set([...(params.requiredModelIds ?? []), params.providerLimitId]);
   for (const member of params.members) {
     const state = params.memberStatesByProfileId.get(member.profileId) ?? null;
@@ -757,7 +759,12 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     const exclude = (
       reason: ConnectedServiceAuthGroupCandidateExclusion['reason'],
       retryAtMs?: number | null,
+      confirmedResetAtMs?: number | null,
     ): void => {
+      if (confirmedResetAtMs != null && confirmedResetAtMs > params.nowMs
+        && (nextQuotaResetAtMs === undefined || confirmedResetAtMs < nextQuotaResetAtMs)) {
+        nextQuotaResetAtMs = confirmedResetAtMs;
+      }
       decisionTraceCandidates.push({
         profileId: member.profileId,
         decision: 'excluded',
@@ -818,13 +825,15 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       );
       // Freshness ages out the measured headroom. A witnessed future reset still bounds the exhausted window.
       if (quotaSnapshot || (projectedQuotaSnapshot.capturedAtMs <= params.nowMs && retryAtMs !== null)) {
-        exclude('quota_exhausted', retryAtMs);
+        exclude('quota_exhausted', retryAtMs, retryAtMs);
         continue;
       }
     }
     const persistedQuotaRetryAtMs = resolveQuotaRuntimeExhaustion(effectiveState, params.nowMs);
     if (persistedQuotaRetryAtMs !== null || params.exhaustedForRequestProfileIds?.has(member.profileId)) {
-      exclude('quota_exhausted', persistedQuotaRetryAtMs);
+      const confirmedReset = persistedQuotaRetryAtMs !== null && (effectiveState?.lastFailureKind === 'usage_limit'
+        || effectiveState?.lastFailureKind === 'rate_limit') ? effectiveState.providerResetsAtMs : undefined;
+      exclude('quota_exhausted', persistedQuotaRetryAtMs, confirmedReset);
       continue;
     }
 
@@ -952,6 +961,7 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     reason,
     excluded,
     ...(nextQuotaRetry ? { nextQuotaRetry } : {}),
+    ...(!selected && nextQuotaResetAtMs !== undefined ? { nextQuotaResetAtMs } : {}),
     decisionTrace: {
       activeProfileId: params.activeProfileId,
       reason,

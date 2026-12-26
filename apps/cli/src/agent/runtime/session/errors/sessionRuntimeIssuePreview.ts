@@ -17,7 +17,13 @@ export function presentNativeSessionSignInPreview(issue: Pick<SessionRuntimeIssu
 }
 
 /** CLI and transcript readers without a model picker still need a recovery step. */
-export function presentSessionTeamCredentialRefusalPreview(reason: SessionRuntimeTeamCredentialDenialDetailsV1['reasonCode']): string {
+export function presentSessionTeamCredentialRefusalPreview(
+  reason: SessionRuntimeTeamCredentialDenialDetailsV1['reasonCode'],
+  resetsAtUtc?: string,
+): string {
+  if (reason === 'team_credential_usage_limit') {
+    return `${SESSION_RUNTIME_ISSUE_PREVIEW_BY_SOURCE.usage_limit}.${resetsAtUtc ? ` Resets ${resetsAtUtc}.` : ''}`;
+  }
   if (reason === 'request_constraint_unsupported') {
     return 'This shared connection can’t apply its reasoning limits to the request’s reasoning settings.';
   }

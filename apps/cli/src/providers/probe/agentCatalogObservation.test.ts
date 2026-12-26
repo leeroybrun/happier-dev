@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ProviderContributionV1Schema } from '@happier-dev/protocol';
+import { buildQualifiedPluginContributionKey } from '@happier-dev/protocol/plugins/contribution-key';
+import { resolveProviderConnectedAccountDeclarationsV1 } from '@happier-dev/protocol/providers/contributions';
+import { createBrokerProviderRegistry } from '@/providers/broker/providerBroker.testkit';
+import { plainShareAdmission } from '@/providers/broker/teamCredentialShareAdmission.testkit';
+import { resolveTeamCredentialExternalRequestPolicy, resolveTeamCredentialResourceTestRequestPolicy } from '@/providers/broker/externalRequestPolicy';
+import { createManagedRunLaunchFixture } from '@/providers/lifecycle/managedRunLaunch.testkit';
+import { createRuntimeProviderModelManagementServices } from '@/providers/modelManagement/runtimeServices';
 import { createConnectedAccountPurposeBindingOwner } from '@/daemon/connectedServices/purposeBindings/ConnectedAccountPurposeBindingOwner';
 import {
   ConnectedAccountRequestAuthError,
@@ -148,7 +155,7 @@ function harness(
     scheduler,
     now: (() => { let value = 10; return () => value += 1; })(),
   });
-  return { observation, requestAuth, refreshAfterAuthFailure, redacted, resolveTarget,
+  return { observation, bindingOwner, requestAuth, refreshAfterAuthFailure, redacted, resolveTarget,
     setGroupMember: (accountId: string | null) => { groupMember = accountId; groupGeneration += 1; },
     setConfigurationRevision: (value: string) => { configurationRevision = value; },
     setCurrent: (value: boolean) => { current = value; } };
@@ -170,6 +177,63 @@ function input(selection: 'selected-account' | 'other-account' = 'selected-accou
     isCurrent: () => true,
   };
 }
+
+it.each(['external key', 'resource Test'] as const)('refreshes a stale Connected Pool catalog through %s', async route => {
+  const fixture = await createManagedRunLaunchFixture({ acceptedCredentialFormats: ['raw', 'bearer'] });
+  const statuses = [200, 503, 200];
+  const transport = vi.fn(async () => response(statuses.shift() ?? 503, ['curated']));
+  const h = harness(transport);
+  h.setGroupMember('selected-account');
+  const gateway = [...createBrokerProviderRegistry().providersByContributionKey.values()][0]!;
+  const upstreamIdentity = { pluginId: 'example.provider.anthropic', localId: provider.id };
+  const application = { implementationIdentity: gateway.identity, endpointTemplateId: 'cliproxyapi-anthropic',
+    protocol: 'anthropic' as const };
+  const gatewayPurpose = { consumer: gateway.identity, purpose: 'anthropic-upstream' };
+  const definition = ProviderContributionV1Schema.parse({ ...gateway.definition,
+    connectedAccounts: gateway.definition.connectedAccounts?.map(family => family.purpose === gatewayPurpose.purpose
+      ? { ...family, catalogObservation: { provider: upstreamIdentity } } : family),
+    requestAuthUses: [{ purpose: gatewayPurpose.purpose, materialization: use.materialization }],
+  });
+  const registry = { ...fixture.lease.registry, contributes: { ...fixture.lease.registry.contributes,
+    providersByContributionKey: new Map([
+      [buildQualifiedPluginContributionKey(gateway.identity), { ...gateway, definition,
+        connectedAccountDeclarations: resolveProviderConnectedAccountDeclarationsV1({ identity: gateway.identity, definition }) }],
+      [buildQualifiedPluginContributionKey(upstreamIdentity), { ...gateway, identity: upstreamIdentity,
+        pluginId: upstreamIdentity.pluginId, definition: provider, connectedAccountDeclarations: undefined }],
+    ]),
+  } };
+  const target = { kind: 'group' as const, service, groupId: 'pool' };
+  const source = { v: 1 as const, kind: 'connected_pool' as const, target, poolIncarnation: 'incarnation' };
+  const probe = { ...input(), machineId: fixture.machineId, consumer: gateway.identity, purpose: gatewayPurpose,
+    binding: { purpose: gatewayPurpose, target }, requestAuthUse: { ...use, purpose: gatewayPurpose } };
+  try {
+    expect(await h.observation.observe(probe)).toMatchObject({ source: 'dynamic', stale: false });
+    expect(await h.observation.observe(probe)).toMatchObject({ source: 'dynamic', stale: true });
+    const shareAdmission = plainShareAdmission();
+    const services = createRuntimeProviderModelManagementServices({ machineId: fixture.machineId,
+      teamCredentialShareAdmission: shareAdmission, featureGate: { isEnabled: () => true },
+      acquireRuntimeLease: async () => ({ ...fixture.lease, registry }),
+      resolveManagedPurposeBindingIntentSelection: h.bindingOwner.resolveBindingIntentSelection,
+      observeConnectedAccountSourceModels: h.observation.observe,
+      modelSettingsMutation: async () => { throw new Error('Unexpected settings mutation'); } });
+    const resource = { id: 'resource', teamId: 'team', revision: 1, enabled: true, source, requestPolicy: null,
+      brokerPlacement: { kind: 'machine' as const, machineId: fixture.machineId } };
+    const shared = { machineId: fixture.machineId, shareAdmission, readResource: async () => resource,
+      readSourceModelCatalogs: services.readSourceModelCatalogs };
+    const result = route === 'external key'
+      ? await resolveTeamCredentialExternalRequestPolicy({ ...shared, request: { method: 'GET', pathAndQuery: '/v1/models' },
+        binding: { v: 1, kind: 'external_api_key', teamId: 'team', resourceId: 'resource', requestId: 'external-request',
+          externalApiKeyId: '550e8400-e29b-41d4-a716-446655440000', operationId: null,
+          brokerPlacementFingerprint: 'a'.repeat(64), assignedAccountId: 'recipient', assignedTeamMembershipId: 'membership' } })
+      : await resolveTeamCredentialResourceTestRequestPolicy({ ...shared,
+        request: { method: 'POST', pathAndQuery: '/v1/messages' },
+        binding: { teamId: 'team', resourceId: 'resource', expectedResourceRevision: 1, source, application } });
+    expect(transport).toHaveBeenCalledTimes(3);
+    expect(result).toMatchObject({ modelCatalog: { models: [{ id: 'curated' }] } });
+  } finally {
+    await fixture.cleanup();
+  }
+});
 
 describe('Agent Provider catalog observation', () => {
   it('retains an exact native credential observation after more than 64 other identities', async () => {

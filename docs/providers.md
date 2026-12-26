@@ -2563,9 +2563,14 @@ the daemon's request-auth service confirms exhausted allowance and the same pool
 eligible replacement. A plain throttle, an in-flight request limit, or a provider failure is
 returned to the caller. Gateway routes that do not carry the daemon's exhaustion verdict use the
 new account on subsequent requests after a switch. Native Sessions follow their turn-continuation
-policy. The broker tries each account at most once per request. When a shared Team pool is
-out of allowance, the member receives the shared credential usage-limit refusal with the pool's
-earliest known reset. The refusal gives no individual account balance, allowance, or reset details.
+policy. The broker tries each account at most once per request. The owner's daemon reads an
+admitted replacement account's model list on demand when there is no retained observation.
+The external API and resource Test refresh stale lists through the same catalog owner.
+A spent Team pool uses the owner's existing idle quota recovery before serving the next turn.
+If the pool remains spent, the broker refuses the turn before sending it to the provider.
+When no broker offers the resource, New Session model discovery preserves a broker's usage-limit
+refusal even if another broker times out. Members see the earliest confirmed pool reset when
+available. Only a configured Team allowance supplies a metric or remaining count.
 For the owner's own pool, the Session shows the earliest known pool reset.
 That notice carries account and pool ids, never names or addresses, because everyone the Session is shared with
 reads it. The owner's App names its own accounts and pool; any other reader sees "<service> account". The push goes

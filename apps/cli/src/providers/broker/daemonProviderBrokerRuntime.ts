@@ -506,7 +506,7 @@ export async function startDaemonProviderBrokerRuntime(input: Readonly<{
           application: request.authority.payload.application,
           pickPoolAccount: pickSharedPoolAccount(share, { modelId: request.refusedSourceMemberKeys ? request.requestFacts.modelId : undefined,
             retainedMemberKey: retainedPoolMember?.sourceMemberKey,
-            refusedMemberKeys: request.refusedSourceMemberKeys, reportQuotaExhaustion: true }),
+            refusedMemberKeys: request.refusedSourceMemberKeys, reportQuotaExhaustion: retainedPoolMember ? undefined : true }),
           signal: request.request.signal ?? new AbortController().signal,
         })).catch(preserveBrokerSourceHealthFailure));
       let { sourceCatalog, expectedSourceRevision } = request;

@@ -99,6 +99,7 @@ export async function resolveTeamCredentialResourceSourceCatalogs(input: Readonl
   source: TeamCredentialSourceBindingV1;
   application?: ProviderBrokerSourceApplicationBindingV1;
   refreshPolicy?: 'current_only';
+  acquireIfMissing?: ProviderSourceModelCatalogRequest['acquireIfMissing'];
   pickPoolAccount?: ProviderSourceModelCatalogRequest['pickPoolAccount'];
   poolModel?: ProviderSourceModelCatalogRequest['poolModel'];
   readSourceModelCatalogs(request: ProviderSourceModelCatalogRequest, signal?: AbortSignal): Promise<ProviderSourceModelCatalogResult>;
@@ -112,7 +113,8 @@ async function readTeamCredentialResourceSourceCatalogs(
 ): Promise<readonly Readonly<{ resolver: TeamCredentialModelCatalogResolver; sourceCatalog: ProviderSourceModelCatalog }>[]> {
   input.signal?.throwIfAborted();
   const source = await input.readSourceModelCatalogs({ machineId: input.machineId, source: input.source,
-    application: input.application, refreshPolicy: input.refreshPolicy, pickPoolAccount: input.pickPoolAccount, poolModel: input.poolModel }, input.signal);
+    application: input.application, refreshPolicy: input.refreshPolicy, acquireIfMissing: input.acquireIfMissing,
+    pickPoolAccount: input.pickPoolAccount, poolModel: input.poolModel }, input.signal);
   if (source.status !== 'success') throw { status: 'unavailable', reason: source.error.code === CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialReconnectRequired
     || isSharedConnectionRefusalCodeV1(source.error.code) || isTeamCredentialShareProjectionRefusalV1(source.error.code)
     ? source.error.code : 'projection_unavailable', error: source.error };

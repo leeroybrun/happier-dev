@@ -184,6 +184,9 @@ function resolveSessionStartupFailureCause(
             return t('session.startFailure.cause.codex_experimental_api_unavailable');
         }
     }
+    if ((issue?.teamCredential?.reasonCode ?? failureCause?.code ?? code) === 'team_credential_usage_limit') {
+        return t('teams.credentials.limits.reached');
+    }
     const reconnect = teamCredentialReconnectPresentation(code);
     if (reconnect) return reconnect.message;
     const shareRefusal = teamCredentialShareRefusalForMember(issue?.teamCredential?.reasonCode ?? code);

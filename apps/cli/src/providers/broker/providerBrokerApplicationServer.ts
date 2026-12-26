@@ -295,9 +295,25 @@ export async function startProviderBrokerApplicationServer(input: Readonly<{
             ...(errorCode ? { errorCode } : {}),
         });
     });
-    app.setErrorHandler((error: FastifyError, _request, reply) => {
+    const writeContextualFailure = (
+        reply: FastifyReply,
+        failure: ProviderBrokerApplicationFailure,
+        context?: ApplicationStreamContext,
+    ) => {
+        // A private Session or watcher already knows its selected resource. An external carrier answers an API key.
+        const privateAuthority = context && (context.kind === undefined || context.kind === 'private') ? context.authority.payload : undefined;
+        const resourceId = privateAuthority?.poolRequest?.resourceId ?? privateAuthority?.resourceId
+            ?? (context?.kind === 'automation_event_watcher' ? context.authority.payload.resourceId : undefined);
+        return writeProviderBrokerApplicationFailure(reply, failure, resourceId,
+            context ? privateAuthority?.application.protocol : input.localConsumer?.agentProtocol);
+    };
+    app.setErrorHandler((error: FastifyError, request, reply) => {
         const original = error instanceof ProviderBrokerApplicationPhaseError ? error.cause : error;
-        if (original instanceof ProviderBrokerApplicationFailureError) return writeProviderBrokerApplicationFailure(reply, original.failure);
+        if (original instanceof ProviderBrokerApplicationFailureError) {
+            const remotePort = request.raw.socket.remotePort;
+            const context = remotePort === undefined ? undefined : contextsByRemotePort.get(remotePort);
+            return writeContextualFailure(reply, original.failure, context);
+        }
         if (isConnectedAccountSourceReconnectRequiredError(original)) return writeProviderBrokerApplicationFailure(reply, {
             ok: false, reasonCode: CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialReconnectRequired,
         });
@@ -319,18 +335,7 @@ export async function startProviderBrokerApplicationServer(input: Readonly<{
         if (!response.ok) {
             logger.warnLocalFile('[provider-broker-application]', { stage: 'application_response', applicationRequestId, code: response.reasonCode,
                 ...(response.sourceOpenFailureReason ? { sourceOpenFailureReason: response.sourceOpenFailureReason } : {}) });
-            return writeProviderBrokerApplicationFailure(
-                reply,
-                response,
-                // Only the private stream has a recipient Session to attribute
-                // the refusal to; the external carrier answers an API key.
-                context?.kind === undefined || context.kind === 'private'
-                    ? context?.authority.payload.poolRequest?.resourceId ?? context?.authority.payload.resourceId
-                    : context.kind === 'automation_event_watcher' ? context.authority.payload.resourceId : undefined,
-                context
-                    ? (context.kind === undefined || context.kind === 'private' ? context.authority.payload.application.protocol : undefined)
-                    : input.localConsumer?.agentProtocol,
-            );
+            return writeContextualFailure(reply, response, context);
         }
         if (response.poolUsageEventId) {
             if (!context || (context.kind !== undefined && context.kind !== 'private')

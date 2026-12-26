@@ -160,6 +160,15 @@ it.each([
     expect(presentExecutionRunFailureSummary({ code }).summary).toMatch(explanation);
 });
 
+it('uses the localized Team limit when a shared pool refuses a Session start', async () => {
+    await useLanguage('en');
+    const code = 'team_credential_usage_limit';
+    expect(presentSessionStartupFailureCause(code)).toBe(t('teams.credentials.limits.reached'));
+    expect(presentSessionStartupFailureCause('spawn_failed', undefined, {
+        code, phase: 'authentication', failureReason: 'unknown',
+    })).toBe(t('teams.credentials.limits.reached'));
+});
+
 it('names the Agent somebody set up themselves that the Run’s computer doesn’t have', async () => {
     const error = { code: 'own_agent_unavailable_on_machine' };
     const summaries = new Set<string>();

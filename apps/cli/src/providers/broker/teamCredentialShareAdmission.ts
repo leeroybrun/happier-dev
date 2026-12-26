@@ -44,14 +44,17 @@ export type TeamCredentialShareRequest<T extends TeamCredentialSourceBindingV1 =
 export function pickSharedPoolAccount(share: AdmittedTeamCredentialSource, use: Readonly<{
   modelId?: string; sourceRevision?: string; retainedMemberKey?: string; refusedMemberKeys?: ReadonlySet<string>; ownedOnly?: boolean;
   reportQuotaExhaustion?: true;
+  recoverIdleQuota?: true;
 }> = {}): PickPoolAccount | undefined {
   const resourceId = share.poolShareResourceId;
-  if (share.binding.kind !== 'connected_pool' || (!resourceId && !use.modelId && !use.sourceRevision && !use.retainedMemberKey)) return undefined;
+  if (share.binding.kind !== 'connected_pool'
+    || (!resourceId && !use.modelId && !use.sourceRevision && !use.retainedMemberKey && !use.reportQuotaExhaustion)) return undefined;
   const { refusedMemberKeys } = use;
   const memberKey = ({ service, accountId }: QualifiedConnectedAccountRef) =>
     computeTeamCredentialSourceMemberKeyV1({ kind: 'connected_account', service, connectedAccountId: accountId });
   return pickConnectedPoolAccount({
     modelId: use.modelId,
+    recoverIdleQuota: use.recoverIdleQuota,
     poolIncarnation: share.binding.poolIncarnation,
     ownedOnly: Boolean(resourceId || use.retainedMemberKey || use.ownedOnly),
     admitsAccount: share.names,
@@ -63,7 +66,7 @@ export function pickSharedPoolAccount(share: AdmittedTeamCredentialSource, use: 
         ok: false,
         reasonCode: 'team_credential_usage_limit',
         ...(resetAtMs === null ? {} : {
-          usageLimit: { metric: 'inference_requests', remaining: '0', resetsAtUtc: new Date(resetAtMs).toISOString() },
+          usageLimit: { resetsAtUtc: new Date(resetAtMs).toISOString() },
         }),
       });
     } : undefined,

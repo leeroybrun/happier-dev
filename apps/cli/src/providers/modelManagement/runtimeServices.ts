@@ -543,7 +543,7 @@ export function createRuntimeProviderModelManagementServices(input: Readonly<{
       const observe = input.observeConnectedAccountSourceModels;
       const projection = await awaitWithinProviderOperation(readConnectedAccountModelCatalog({ registry, resolveSelection, signal,
         provider, purpose: savedPurpose?.purpose, readBrokerSelection: input.readConnectedPoolBrokerSelection,
-        pickPoolAccount: request.pickPoolAccount, poolModel: request.poolModel,
+        pickPoolAccount: request.pickPoolAccount, poolModel: request.poolModel, acquireIfMissing: request.acquireIfMissing,
         request: { machineId: request.machineId, connectedAccountTarget: request.source.target,
           application: request.application, agentTargetKey: request.application?.agentTargetKey,
           refreshPolicy: request.refreshPolicy, forceRefresh: request.forceRefresh },
@@ -870,7 +870,7 @@ export function createRuntimeProviderModelManagementServices(input: Readonly<{
             ? pickSharedPoolAccount(await shareAdmission.admit({
               teamId: share.teamId, resourceId: share.resourceId, route: 'brokered',
               source: { v: 1, kind: 'connected_pool', target: shareTarget, poolIncarnation: share.poolIncarnation },
-            }), share) : undefined;
+            }), { ...share, reportQuotaExhaustion: true }) : undefined;
           const readCatalogCustodian = input.readConnectedAccountCatalogCustodianMachineId;
           const catalogCustodianMachineId = !accountContext && sources.length > 0 && readCatalogCustodian
             ? await awaitAbortableWithinProviderOperation(async signal => readCatalogCustodian(signal), operationLifetime)
@@ -899,7 +899,8 @@ export function createRuntimeProviderModelManagementServices(input: Readonly<{
           for (const result of projections) {
             if (result.status === 'rejected') throw result.reason;
             const { projection, current } = result.value;
-            if (projection.error) return { status: 'error', error: projection.error };
+            if (projection.error) return { status: 'error', error: projection.error,
+              ...('teamCredentialReadiness' in projection ? { teamCredentialReadiness: projection.teamCredentialReadiness } : {}) };
             if (!current) return unavailable();
             groups.push(...projection.groups);
           }

@@ -46,6 +46,7 @@ export type ProviderSourceModelCatalogRequest = Readonly<{
   source: TeamCredentialSourceBindingV1;
   application?: ProviderBrokerSourceApplicationBindingV1;
   refreshPolicy?: 'current_only';
+  acquireIfMissing?: true;
   forceRefresh?: true;
   pickPoolAccount?: PickPoolAccount;
   poolModel?: Readonly<{ modelId?: string; sourceRevision?: string }>;

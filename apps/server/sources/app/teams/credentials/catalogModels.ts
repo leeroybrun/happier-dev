@@ -72,7 +72,8 @@ export async function projectTeamCredentialCatalogModels(
     const resourcesById = new Map(result.page.resources.map(resource => [resource.id, resource] as const));
     const { presenceByAccount, poolSnapshots } = result.brokerReadiness;
     type ProjectionFailureReason = TeamCredentialSourceModelProjectionFailureV1['reason'] | 'catalog_empty' | 'provider_model_not_found' | ConnectionKeyFailure;
-    const projectionFailuresByResourceId = new Map<string, ProjectionFailureReason[]>();
+    type ProjectionFailure = ProjectionFailureReason | NonNullable<TeamCredentialSourceModelProjectionFailureV1['readiness']>;
+    const projectionFailuresByResourceId = new Map<string, ProjectionFailure[]>();
     await Promise.all(result.projectionRequests.map(async projectionRequest => {
         const resource = resourcesById.get(projectionRequest.resourceId);
         if (!resource) return;
@@ -166,8 +167,8 @@ export async function projectTeamCredentialCatalogModels(
                 machineId,
                 models: [...projection.models],
                 failure: projection.status === 'unavailable'
-                    ? modelId && projection.error?.code === 'provider_model_not_found' ? 'provider_model_not_found' as const
-                        : readConnectionKeyFailure(projection) ?? projection.reason
+                    ? projection.readiness ?? (modelId && projection.error?.code === 'provider_model_not_found' ? 'provider_model_not_found' as const
+                        : readConnectionKeyFailure(projection) ?? projection.reason)
                     : null,
                 sourcePresentation: projection.status === 'success' ? projection.sourcePresentation ?? null : null,
             };
@@ -199,7 +200,7 @@ export async function projectTeamCredentialCatalogModels(
         }
         resource.providerModels = [...models.values()];
         if (projectedModels.length === 0) {
-            const reasons: ProjectionFailureReason[] = projections.length === 0
+            const reasons: ProjectionFailure[] = projections.length === 0
                 ? ['projection_unavailable']
                 : projections.map(projection => projection.failure ?? 'catalog_empty');
             const current = projectionFailuresByResourceId.get(resource.id) ?? [];
@@ -234,19 +235,29 @@ export async function projectTeamCredentialCatalogModels(
             delete resource.deliveryUnavailableReason;
         } else if (resource.providerModels.length === 0) {
             if (!reasons?.length) continue;
-            const shareRefusal = reasons.find(isTeamCredentialShareProjectionRefusalV1);
+            const limits = reasons.filter(reason => typeof reason !== 'string');
+            if (limits.length > 0) {
+                const reset = limits.flatMap(limit => limit.resetsAtUtc ? [limit.resetsAtUtc] : []).sort()[0];
+                const metric = limits.find(limit => limit.metric !== undefined)?.metric;
+                resource.readiness = { kind: 'limit_reached', ...(metric ? { metric } : {}), ...(reset ? { resetsAtUtc: reset } : {}) };
+                resource.recoveryAction = 'retry';
+                delete resource.deliveryUnavailableReason;
+                continue;
+            }
+            const otherReasons = reasons.filter(reason => typeof reason === 'string');
+            const shareRefusal = otherReasons.find(isTeamCredentialShareProjectionRefusalV1);
             if (shareRefusal) {
                 resource.readiness = { kind: 'source_unavailable', reason: shareRefusal };
                 resource.recoveryAction = shareRefusal === 'share_again_required' ? 'source_owner_action' : 'retry';
                 continue;
             }
-            const connectionRefusal = reasons.find(isSharedConnectionRefusalCodeV1);
+            const connectionRefusal = otherReasons.find(isSharedConnectionRefusalCodeV1);
             if (connectionRefusal) {
                 resource.readiness = { kind: 'source_unavailable', reason: connectionRefusal };
                 resource.recoveryAction = 'source_owner_action';
                 continue;
             }
-            const brokerReasons = reasons.filter(reason => reason !== 'connected_service_credential_reconnect_required' && !isSharedConnectionRefusalCodeV1(reason)
+            const brokerReasons = otherReasons.filter(reason => reason !== 'connected_service_credential_reconnect_required' && !isSharedConnectionRefusalCodeV1(reason)
                 && !isTeamCredentialShareProjectionRefusalV1(reason));
             const reason = brokerReasons.every(candidate => candidate === brokerReasons[0]) ? brokerReasons[0]! : 'projection_unavailable';
             if (reason === 'provider_model_not_found') {

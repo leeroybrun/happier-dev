@@ -61,8 +61,8 @@ export function presentSessionTeamCredentialDenial(input: Readonly<{
         bindingReason ? presentSessionTeamCredentialBindingRejection(bindingReason)
             : reason === undefined ? null : reconnect ? teamCredentialOwnerHandoffLabel() : teamCredentialShareRefusalForMember(reason, resourceId === null ? null : input.resolveSourceOwnerName?.(resourceId))
                 ?? credentialApprovalFailureMessage(reason) ?? reason,
-        usageLimit === null ? null : limitMetricLabel(usageLimit.metric),
-        usageLimit === null ? null : t('teams.credentials.limits.remaining', { remaining: usageLimit.remaining }),
+        usageLimit?.metric === undefined ? null : limitMetricLabel(usageLimit.metric),
+        usageLimit?.remaining === undefined ? null : t('teams.credentials.limits.remaining', { remaining: usageLimit.remaining }),
         usageLimit === null ? null : formatLimitResetUtc(usageLimit.resetsAtUtc),
     ].filter((part): part is string => Boolean(part));
     return {

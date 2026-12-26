@@ -799,7 +799,7 @@ export function classifyPrimarySessionRuntimeIssue(
       ?? (startupFailureCode === 'agent_cli_update_required' ? nativeFailurePreview ?? diagnosticPreview : null)
       ?? (startupFailureCode ? nativeFailurePreview
         ?? readSessionStartupFailurePreview(startupFailureCode, null, nativeConstructionFailure ?? (failureCause.success ? failureCause.data : undefined)) : null)
-      ?? (teamCredentialReason ? presentSessionTeamCredentialRefusalPreview(teamCredentialReason) : null)
+      ?? (teamCredentialReason ? presentSessionTeamCredentialRefusalPreview(teamCredentialReason, teamCredential?.usageLimit?.resetsAtUtc) : null)
       ?? (sessionPreparationFailureCode ? readSessionStartupFailurePreview(sessionPreparationFailureCode) : null)
       ?? (requesterRefusalCode ? REQUESTER_SESSION_RUNTIME_REFUSAL_PREVIEWS[requesterRefusalCode] : null)
       ?? nativeAuthPreview

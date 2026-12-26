@@ -14,7 +14,7 @@ const SOURCE_LABEL = projectPrivateLabelForRecipientV1({
     recipientAccountId: 'recipient',
 });
 
-it('projects two shares of the same pool through their own catalog observations', async () => {
+it.each(['share_again_required', 'team_credential_usage_limit'] as const)('projects each pool share independently when a broker returns %s', async reason => {
     const service = { pluginId: 'happier.agent.codex', localId: 'openai-codex' };
     const target = { kind: 'group', service, groupId: 'pool' };
     const source = TeamCredentialSourceBindingV1Schema.parse({ v: 1, kind: 'connected_pool', target, poolIncarnation: 'incarnation' });
@@ -26,25 +26,34 @@ it('projects two shares of the same pool through their own catalog observations'
         recoveryAction: null, mayBroker: true, mayReceiveDirect: false, directMaterialState: 'never_delivered',
         sessionUsePolicy: 'personal_allowed', providerModels: [], sourcePresentation: { kind: 'connected_service', service },
     }));
+    const pooledBrokers = reason === 'team_credential_usage_limit';
+    const machineIds = ['machine', 'other-machine'];
+    const resetsAtUtc = '2027-01-01T10:00:00.000Z';
     const result: TeamCredentialCatalogReadinessProjection = { ok: true, page: { resources, nextCursor: null },
         brokerReadinessRequests: [], unavailableNativeResourceIds: new Set(), projectionRequests: resources.map(resource => ({
             resourceId: resource.id, teamId: resource.teamId, resourceRevision: 4,
-            custodianAccountId: 'custodian', brokerMachineId: 'machine', brokerPoolId: null, source, allowedModelIds: null,
-            deliveryMode: 'brokered', directMaterialReferences: [],
-        })), brokerReadiness: { unavailable: new Map(), poolSnapshots: new Map(), presenceByAccount: new Map() } };
+            custodianAccountId: 'custodian', brokerMachineId: pooledBrokers ? null : 'machine', brokerPoolId: pooledBrokers ? 'brokers' : null,
+            source, allowedModelIds: null, deliveryMode: 'brokered', directMaterialReferences: [],
+        })), brokerReadiness: { unavailable: new Map(), presenceByAccount: new Map(),
+            poolSnapshots: new Map(pooledBrokers ? [['custodian\u0000brokers', { poolId: 'brokers', revision: 1,
+                members: machineIds.map(machineId => ({ machineId, enabled: true, priorityTier: 0 })),
+                availableMachineIds: new Set(machineIds), machineEndpointIds: new Map(), presenceState: 'known' as const }]] : []) } };
     const requests: DaemonProviderModelProjectionRequestV1[] = [];
     const app: Pick<Fastify, 'forwardRpcForUser'> = { forwardRpcForUser: async ({ params }) => {
-        requests.push(DaemonProviderModelProjectionRequestV1Schema.parse(params));
-        return { ok: true, result: { status: 'error', error: createProviderErrorV1('share_again_required') } };
+        const request = DaemonProviderModelProjectionRequestV1Schema.parse(params);
+        requests.push(request);
+        if (request.machineId === 'other-machine') throw new Error('Broker RPC timed out');
+        return { ok: true, result: { status: 'error', error: createProviderErrorV1(pooledBrokers ? 'provider_catalog_unavailable' : reason),
+            ...(pooledBrokers ? { teamCredentialReadiness: { kind: 'limit_reached', resetsAtUtc } } : {}) } };
     } };
     const catalog = await projectTeamCredentialCatalogModels(app, result, application);
-    expect(requests).toEqual(resources.map(resource => expect.objectContaining({
-        connectedAccountTarget: target, connectedPoolShare: { teamId: resource.teamId, resourceId: resource.id, poolIncarnation: 'incarnation' },
-    })));
-    expect(catalog.resources.map(resource => resource.readiness)).toEqual([
-        { kind: 'source_unavailable', reason: 'share_again_required' },
-        { kind: 'source_unavailable', reason: 'share_again_required' },
-    ]);
+    expect(requests).toEqual(resources.flatMap(resource => (pooledBrokers ? machineIds : ['machine']).map(machineId => expect.objectContaining({
+        machineId, connectedAccountTarget: target,
+        connectedPoolShare: { teamId: resource.teamId, resourceId: resource.id, poolIncarnation: 'incarnation' },
+    }))));
+    expect(catalog.resources.map(resource => resource.readiness)).toEqual(resources.map(() => pooledBrokers
+        ? { kind: 'limit_reached', resetsAtUtc }
+        : { kind: 'source_unavailable', reason }));
 });
 
 it.each(['storage_failure', 'application_mismatch', 'saved_provider_purpose'] as const)('preserves the source RPC failure reason (%s)', async failure => {

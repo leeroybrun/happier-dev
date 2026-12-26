@@ -51,8 +51,12 @@ export function providerBrokerApplicationFailureHeaders(response: ProviderBroker
     return {
         [PROVIDER_BROKER_APPLICATION_ERROR_CODE_HEADER]: response.reasonCode,
         ...(response.reasonCode === 'team_credential_usage_limit' && response.usageLimit ? {
-            [PROVIDER_BROKER_APPLICATION_LIMIT_METRIC_HEADER]: response.usageLimit.metric,
-            [PROVIDER_BROKER_APPLICATION_LIMIT_REMAINING_HEADER]: response.usageLimit.remaining,
+            ...(response.usageLimit.metric === undefined ? {} : {
+                [PROVIDER_BROKER_APPLICATION_LIMIT_METRIC_HEADER]: response.usageLimit.metric,
+            }),
+            ...(response.usageLimit.remaining === undefined ? {} : {
+                [PROVIDER_BROKER_APPLICATION_LIMIT_REMAINING_HEADER]: response.usageLimit.remaining,
+            }),
             [PROVIDER_BROKER_APPLICATION_LIMIT_RESETS_AT_HEADER]: response.usageLimit.resetsAtUtc,
         } : {}),
     };
@@ -66,9 +70,11 @@ export function readTrustedProviderBrokerApplicationFailure(
     if (status < 400) return null;
     const reason = TeamCredentialBrokerApplicationFailureCodeV1Schema.safeParse(headers[PROVIDER_BROKER_APPLICATION_ERROR_CODE_HEADER]);
     if (!reason.success) return null;
+    const metric = headers[PROVIDER_BROKER_APPLICATION_LIMIT_METRIC_HEADER];
+    const remaining = headers[PROVIDER_BROKER_APPLICATION_LIMIT_REMAINING_HEADER];
     const usageLimit = reason.data === 'team_credential_usage_limit' ? TeamCredentialUsageLimitDenialV1Schema.safeParse({
-        metric: headers[PROVIDER_BROKER_APPLICATION_LIMIT_METRIC_HEADER],
-        remaining: headers[PROVIDER_BROKER_APPLICATION_LIMIT_REMAINING_HEADER],
+        ...(metric === undefined ? {} : { metric }),
+        ...(remaining === undefined ? {} : { remaining }),
         resetsAtUtc: headers[PROVIDER_BROKER_APPLICATION_LIMIT_RESETS_AT_HEADER],
     }) : null;
     return { ok: false, reasonCode: reason.data, ...(usageLimit?.success ? { usageLimit: usageLimit.data } : {}) };
@@ -129,9 +135,11 @@ export function providerBrokerApplicationFailureBody(
     const causeSummary = cause ? ` [${cause.phase}: ${cause.errorClass}${cause.errorCode ? ` (${cause.errorCode})` : ''}]` : '';
     const effortRefusal = response.reasonCode === REASONING_EFFORT_NOT_ALLOWED && cause && 'reasoningEffort' in cause
         ? cause.reasoningEffort : undefined;
-    const message = effortRefusal ? presentTeamReasoningEffortRefusal(effortRefusal) : usageLimit
-        ? `Happier refused this request: the shared credential's ${usageLimit.metric} limit is reached `
-            + `(${usageLimit.remaining} remaining, resets ${usageLimit.resetsAtUtc}).`
+    const limitMessage = usageLimit?.metric !== undefined && usageLimit.remaining !== undefined
+        ? `Happier refused this request: the shared credential's ${usageLimit.metric} limit is reached (${usageLimit.remaining} remaining, resets ${usageLimit.resetsAtUtc}).`
+        : `Usage limit reached.${usageLimit ? ` Resets ${usageLimit.resetsAtUtc}.` : ''}`;
+    const message = effortRefusal ? presentTeamReasoningEffortRefusal(effortRefusal)
+        : response.reasonCode === 'team_credential_usage_limit' ? limitMessage
         : `Happier refused this request: ${response.reasonCode}${sourceReason ? ` (${sourceReason})` : ''}${causeSummary}.`;
     return {
         type: 'error',

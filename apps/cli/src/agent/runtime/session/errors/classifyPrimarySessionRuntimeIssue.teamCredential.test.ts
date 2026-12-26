@@ -49,7 +49,7 @@ describe('classifyPrimarySessionRuntimeIssue — Team credential broker refusals
     expect(issue).toMatchObject({
       source: 'team_credential',
       code: 'team_credential',
-      sanitizedPreview: expect.stringContaining('Choose another model'),
+      sanitizedPreview: expect.stringContaining('2026-09-15T00:00:00.000Z'),
     });
     expect(issue.teamCredential).toEqual({
       v: 1,

@@ -168,6 +168,7 @@ type ConnectedAccountCatalogInput = Readonly<{
   resolveSelection: ResolveManagedProviderPurposeBindingIntentSelection;
   pickPoolAccount?: PickPoolAccount;
   poolModel?: ProviderSourceModelCatalogRequest['poolModel'];
+  acquireIfMissing?: ProviderSourceModelCatalogRequest['acquireIfMissing'];
   observeModels?: ObserveConnectedAccountModels;
   readBrokerSelection?: ReadConnectedPoolBrokerSelection;
   readPoolTeamModels?: (target: Parameters<ReadPoolTeamModels>[0]['target'], signal: AbortSignal) => ReturnType<ReadPoolTeamModels>;
@@ -251,7 +252,7 @@ async function readConnectedAccountModelCatalogFromSource(input: Omit<ConnectedA
           account: selection.resolved.account, machineId: input.request.machineId, source: { ...source, selection },
           exactAccount: Boolean(input.pickPoolAccount),
           currentOnly: input.request.refreshPolicy === 'current_only',
-          acquireIfMissing: input.request.sourceCatalog === true && !input.request.forceRefresh,
+          acquireIfMissing: (input.acquireIfMissing === true || input.request.sourceCatalog === true) && !input.request.forceRefresh,
           refresh: input.request.forceRefresh === true, signal,
         }));
       } else if (family.catalogObservation && input.readModelProjection && input.request.agentTargetKey) {
@@ -443,7 +444,18 @@ export async function projectConnectedAccountCatalog(input: ConnectedAccountCata
     currentSelection?: PersonalSessionModelRef;
   }>;
 }>) {
-  const source = await readConnectedAccountModelCatalog(input);
+  const source = await readConnectedAccountModelCatalog(input).catch(error => {
+    if (!(error instanceof ProviderBrokerApplicationFailureError) || error.failure.reasonCode !== 'team_credential_usage_limit') throw error;
+    const { usageLimit } = error.failure;
+    return {
+      groups: [],
+      error: createProviderErrorV1('provider_catalog_unavailable'),
+      isCurrent: async () => false,
+      teamCredentialReadiness: { kind: 'limit_reached' as const,
+        ...(usageLimit?.metric === undefined ? {} : { metric: usageLimit.metric }),
+        ...(usageLimit ? { resetsAtUtc: usageLimit.resetsAtUtc } : {}) },
+    };
+  });
   const groups = source.groups.flatMap(group => {
     // A custom native upstream cannot turn gateway compatibility declarations
     // into account membership. Only the source owner's observation admits rows.

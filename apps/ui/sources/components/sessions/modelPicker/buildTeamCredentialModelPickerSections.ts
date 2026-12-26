@@ -66,7 +66,8 @@ export function teamCredentialUnavailableReason(
         case 'update_required': return t('teams.unavailable.updateRequired');
         case 'policy_denied': return t('teams.credentials.forbidden');
         case 'limit_reached': return [
-            t('teams.credentials.limits.reached'), limitMetricLabel(readiness.metric), formatLimitResetUtc(readiness.resetsAtUtc),
+            t('teams.credentials.limits.reached'), readiness.metric === undefined ? null : limitMetricLabel(readiness.metric),
+            readiness.resetsAtUtc ? formatLimitResetUtc(readiness.resetsAtUtc) : null,
         ].filter((part): part is string => Boolean(part)).join(' · ');
         case 'resource_corrupt': return resourceStateLabel(readiness);
         case 'resource_unavailable': return t('teams.credentials.detail.notFound');
