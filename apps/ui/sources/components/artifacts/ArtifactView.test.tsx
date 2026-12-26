@@ -1438,6 +1438,20 @@ describe('Artifact composed view reads', () => {
         }
     });
 
+    it('explains why a cold Doc is unavailable after the Home refuses to open its content', async () => {
+        await setup('document', undefined, false, request => request.path === '/v1/artifacts/document'
+            ? Response.json({ error: 'artifact_content_unavailable' }, { status: 409 }) : undefined, true);
+        const { t } = await import('@/text');
+        const screen = await renderScreen(<OpenView id="document" />);
+        try {
+            await vi.waitFor(() => expect(screen.findByTestId('artifact:bodyFailed')).not.toBeNull());
+            expect(screen.getTextContent()).toContain(t('artifacts.contentUnavailable'));
+            expect(screen.findByTestId('artifact:bodyFailed-action')).toBeNull();
+        } finally {
+            await screen.unmount();
+        }
+    });
+
     it.each([404, 503])('settles a cold Doc-backed widget definition read without treating HTTP %s as a missing definition', async status => {
         await setup('document', undefined, false, request => request.path === '/v1/artifacts/document'
             ? Response.json({ error: status === 404 ? 'not_found' : 'temporarily_unavailable' }, { status }) : undefined, true);

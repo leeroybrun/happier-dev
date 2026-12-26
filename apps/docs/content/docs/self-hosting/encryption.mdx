@@ -114,6 +114,8 @@ Stop the server first. Then copy the complete data directory, including any `-wa
 
 If `server-storage-keyring.json` is missing after a restore while `server-auth-keyring.json` is there, a light server doesn't start and names the missing file. Put back the file from the same backup and start again. A backup also restores sharing as it was: check access that you removed after the backup was made.
 
+If the storage keyring is lost for good, stop the server, keep a complete backup, and move `server-auth-keyring.json` out of the data directory. On restart the server creates both keyrings and everyone signs in again. Data sealed with the lost key stays unreadable.
+
 New server-sealed values carry the active storage key ID. When you rotate the active key, add the old key to `previous` and retain all keys already listed there. The server has no supported way to re-seal all retained values or verify that a storage key is unused.
 
 New signed auth tokens carry the active `HAPPIER_SERVER_AUTH_KEYRING` key ID. Listed previous signing keys verify existing tokens. Preserve the original `HANDY_MASTER_SECRET` for legacy ciphertext and tokens. Replacing it can make settings, connected-service credentials, Artifacts, OAuth tokens, and legacy auth tokens unusable.

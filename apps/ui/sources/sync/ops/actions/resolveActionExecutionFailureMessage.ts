@@ -574,7 +574,7 @@ function readFailureFallbackMessage(record: Record<string, unknown>, options?: F
     if (code === 'version_mismatch' || code === 'version-mismatch') return t('artifacts.browser.conflict.title');
     if (code === 'artifact_not_found' || code === 'not_found') return t('artifacts.notFound');
     if (code === 'artifact_content_unavailable') {
-        return t((record.status ?? cause?.httpStatus) === 409 ? 'artifacts.contentUnavailable' : 'common.unavailable');
+        return t((record.status ?? cause?.httpStatus) === 503 ? 'common.unavailable' : 'artifacts.contentUnavailable');
     }
     if (code === PRIVATE_BINARY_STORAGE_UNAVAILABLE_CODE_V1) return t('artifacts.storageUnavailable');
     if (code === 'public_share_not_found') return t('shareSheet.publicLink.gone');

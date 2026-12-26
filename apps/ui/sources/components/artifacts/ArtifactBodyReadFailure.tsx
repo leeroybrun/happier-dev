@@ -15,8 +15,10 @@ export function ArtifactBodyReadFailure(props: Readonly<{
     title?: string;
     replacesContent?: boolean;
 }>): React.ReactElement {
-    const refusal = presentArtifactActionFailure(readArtifactActionFailure(props.failure),
-        t('artifacts.browser.loadFailedBody'), { safeToRetry: true });
+    const failure = readArtifactActionFailure(props.failure);
+    const canRetry = failure.code !== 'artifact_content_unavailable' || failure.failureCause?.httpStatus === 503;
+    const refusal = presentArtifactActionFailure(failure,
+        t('artifacts.browser.loadFailedBody'), { safeToRetry: canRetry });
     return <SurfaceStateCard
         testID={props.testID ?? 'artifact:bodyFailed'}
         kind="error"
@@ -24,7 +26,7 @@ export function ArtifactBodyReadFailure(props: Readonly<{
         reason={refusal.reason}
         diagnosticCode={refusal.code}
         diagnosticDetail={formatActionFailureDetails({ code: refusal.code, context: refusal.context })}
-        action={{ label: t('common.retry'), onPress: props.onRetry }}
+        action={canRetry ? { label: t('common.retry'), onPress: props.onRetry } : undefined}
         accessibilitySemantics="alert"
         replacesContent={props.replacesContent}
     />;
