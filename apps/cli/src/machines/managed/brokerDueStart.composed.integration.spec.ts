@@ -795,6 +795,14 @@ async function runOnBrokerComputer(order: 'status first' | 'connect first', cour
         machineActionDirectTargetTransport })(claim);
     } });
   };
+  // Load the App modules before the computer takes a short lease. The App still opens the step's real Session below.
+  const appStepSession = course === 'answers' && order === 'status first' ? await Promise.all([
+    import('../../../../ui/sources/sync/api/session/claimWorkflowStepSession'),
+    import('../../../../ui/sources/sync/encryption/encryption'),
+    import('../../../../ui/sources/sync/domains/server/serverProfiles'),
+    import('../../../../ui/sources/sync/http/accountStoredContentCompatibility'),
+    import('@happier-dev/protocol/account/encryptionKeyFingerprintV1'),
+  ]) : null;
   let computer = startHappier();
   const restart = async () => {
     const before = (await readRun()).state;
@@ -887,15 +895,9 @@ async function runOnBrokerComputer(order: 'status first' | 'connect first', cour
   const early = working.then(async result => { throw new Error(`The Run ended before its task: ${JSON.stringify(result)} ${(await readRun()).errorCode}`); });
   const waiting = await Promise.race([early, vi.waitFor(async () =>
     await db.sessionPendingMessage.findFirstOrThrow({ where: { session: { accountId }, status: 'queued' } }), { timeout: 90_000, interval: 50 })]);
-  if (course === 'answers' && order === 'status first') {
+  if (appStepSession) {
     const [{ claimWorkflowStepSession }, { Encryption }, { setServerProfileIdentityForUrl, upsertServerProfile },
-      { resolveAccountStoredContentCompatibilityHeaders }, { computeAccountEncryptionMigrateKeyFingerprintV1 }] = await Promise.all([
-      import('../../../../ui/sources/sync/api/session/claimWorkflowStepSession'),
-      import('../../../../ui/sources/sync/encryption/encryption'),
-      import('../../../../ui/sources/sync/domains/server/serverProfiles'),
-      import('../../../../ui/sources/sync/http/accountStoredContentCompatibility'),
-      import('@happier-dev/protocol/account/encryptionKeyFingerprintV1'),
-    ]);
+      { resolveAccountStoredContentCompatibilityHeaders }, { computeAccountEncryptionMigrateKeyFingerprintV1 }] = appStepSession;
     const serverUrl = 'https://broker-step-session.test';
     await upsertServerProfile({ serverUrl, name: 'Broker step Session' });
     const profile = await setServerProfileIdentityForUrl(serverUrl, homeId);
