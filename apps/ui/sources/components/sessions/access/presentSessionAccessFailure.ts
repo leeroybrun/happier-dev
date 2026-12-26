@@ -7,7 +7,7 @@ import {
     SessionTeamCredentialBindingRejectionV1Schema,
 } from '@happier-dev/protocol/teams/credentials/sessionBindingRejectionV1';
 import { presentSessionTeamCredentialBindingRejection } from '@/components/sessions/presentation/sessionRuntimeIssuePresentation';
-import { SessionAccessApiError } from '@/sync/api/session/sessionAccessHttpFailure';
+import { HistoricalSessionSharingError, SessionAccessApiError } from '@/sync/api/session/sessionAccessHttpFailure';
 import { readHomeTransportFailure } from '@/sync/http/client';
 import { t } from '@/text';
 import { HappyError } from '@/utils/errors/errors';
@@ -115,6 +115,9 @@ export function presentSessionAccessFailure(
 ): SessionAccessUiError {
     if (options?.outcomeUnknown && !(error instanceof SessionAccessApiError) && !(error instanceof HappyError)) {
         return { code: 'outcome_unknown', message: t('session.access.outcomeUnknown'), retryable: true };
+    }
+    if (error instanceof HistoricalSessionSharingError) {
+        return { code: error.code, message: t('session.access.historicalSessionCannotShare'), retryable: false };
     }
     if (error instanceof SessionAccessApiError) {
         if (SessionTeamCredentialBindingMutationRejectionV1Schema.shape.code.safeParse(error.code).success) {

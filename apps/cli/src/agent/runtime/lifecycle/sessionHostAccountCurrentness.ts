@@ -1,5 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createAccountEncryptionCurrentnessObservation } from '@happier-dev/sync-client';
+import {
+  createAccountEncryptionCurrentnessObservation,
+  projectAccountEncryptionIdentity,
+  sameAccountEncryptionIdentity,
+  type AccountEncryptionIdentity,
+} from '@happier-dev/sync-client';
 import type { AccountEncryptionCurrentnessResponse } from '@happier-dev/protocol/account/encryptionMode';
 
 import { AccountEncryptionCurrentnessUnavailableError } from '@/api/client/accountEncryptionCurrentness';
@@ -22,6 +27,7 @@ type Witness = AccountEncryptionCurrentnessResponse | null;
 type Binding = {
   scope: Scope;
   held: ReturnType<typeof createAccountEncryptionCurrentnessObservation>;
+  custody: { credentials: StoredCredentials };
   release: () => void;
   sessions: number;
 };
@@ -59,6 +65,7 @@ export function createSessionHostAccountCurrentness() {
   type SettingsListener = Parameters<ObserveProtectedSessionLiveSettings>[0];
   type Stream = {
     scope: Scope; signal: AbortSignal; witness: Witness; deliveryPresence?: SessionHostDeliveryPresenceFrame;
+    installedCredentialIdentity?: AccountEncryptionIdentity;
     settings?: SessionHostRequesterSettingsFrame;
     settingsListeners?: Set<SettingsListener>;
   };
@@ -90,9 +97,10 @@ export function createSessionHostAccountCurrentness() {
     const key = JSON.stringify([streamKey(scope), serverId, serverBaseUrl, credentials.token]);
     let binding = bindings.get(key);
     if (!binding) {
+      const custody = { credentials };
       const held = createAccountEncryptionCurrentnessObservation({
         accountId: scope.accountId,
-        accountE2eeCustody: () => readAccountE2eeCustody(credentials),
+        accountE2eeCustody: () => readAccountE2eeCustody(custody.credentials),
         readFresh: async () => { throw new AccountEncryptionCurrentnessUnavailableError(); },
         unavailable: () => new AccountEncryptionCurrentnessUnavailableError(),
       });
@@ -107,8 +115,13 @@ export function createSessionHostAccountCurrentness() {
           // The authenticated stream's Home id matches; its HTTP carrier may be a different local tunnel.
           return installed.deliveryPresence?.presence ?? undefined;
         }) : undefined;
-      binding = { scope, held, release: () => { releasePresence?.(); releaseCurrentness(); }, sessions: 0 };
+      binding = { scope, held, custody, release: () => { releasePresence?.(); releaseCurrentness(); }, sessions: 0 };
       bindings.set(key, binding);
+    } else if ('credentialEpoch' in scope
+      && readAccountE2eeCustody(binding.custody.credentials) !== readAccountE2eeCustody(credentials)) {
+      // A new launch has the refreshed installed custody even while an earlier Session still holds this bearer.
+      binding.custody.credentials = credentials;
+      apply(binding.held, current.witness);
     }
     binding.sessions++;
     let released = false;
@@ -123,6 +136,11 @@ export function createSessionHostAccountCurrentness() {
   }
   return {
     attach,
+    installedCredentialIdentity(account: Account): AccountEncryptionIdentity | undefined {
+      const scope = { ...account, serverId: configuration.activeServerId };
+      const stream = streams.get(streamKey(scope));
+      if (stream && !stream.signal.aborted && matches(stream.scope, scope)) return stream.installedCredentialIdentity;
+    },
     observeRequesterSettings(credentials: StoredCredentials): ObserveProtectedSessionLiveSettings | undefined {
       const scope = resolveRequesterScope(credentials, configuration.activeServerId,
         normalizeServerHttpBaseUrl(resolveServerHttpBaseUrl()));
@@ -175,6 +193,13 @@ export function createSessionHostAccountCurrentness() {
             for (const listener of current.settingsListeners ?? []) listener(witness.settings);
           }
           return;
+        }
+        if ('credentialEpoch' in scope) {
+          const identity = current.installedCredentialIdentity;
+          if (!witness) current.installedCredentialIdentity = undefined;
+          else if (!identity || !sameAccountEncryptionIdentity(identity, witness)) {
+            current.installedCredentialIdentity = projectAccountEncryptionIdentity(witness);
+          }
         }
         current.witness = witness;
         for (const binding of bindings.values()) if (matches(scope, binding.scope)) apply(binding.held, witness);

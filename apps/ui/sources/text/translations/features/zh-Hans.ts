@@ -17050,6 +17050,7 @@ const sessionAccessTranslations = { "zh-Hans": {
         prepared: "加密访问已准备",
         preparedForEveryone: "所有有权访问的人均已就绪",
         recipientRepairRequired: "此人需要修复其账户的加密设置。",
+        historicalSessionCannotShare: "此会话在你关闭加密前已加密，因此无法共享。请在新会话中继续，以便共享。",
         recipientChanged: "共享期间，此人的访问权限或加密密钥已更改。请检查谁有访问权限，然后重试。",
         pending: "加密访问待处理",
         setup: "需要设置加密",

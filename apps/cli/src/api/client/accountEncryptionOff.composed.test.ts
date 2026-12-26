@@ -18,6 +18,7 @@ import { createAuthenticatedTestApp } from '../../../../server/sources/app/api/t
 import { featuresRoutes } from '../../../../server/sources/app/api/routes/features/featuresRoutes';
 import { registerAccountEncryptionRoutes } from '../../../../server/sources/app/api/routes/account/registerAccountEncryptionRoutes';
 import { registerAccountEncryptionMigrateRoutes } from '../../../../server/sources/app/api/routes/account/registerAccountEncryptionMigrateRoutes';
+import { registerProjectAccountRowRoutes } from '../../../../server/sources/app/api/routes/projects/registerProjectAccountRowRoutes';
 import { applyAccountEncryptionTransitionInTx, deriveAccountEncryptionMigrationKeyFingerprints } from '../../../../server/sources/app/encryption/accountEncryptionTransition';
 import { auth } from '../../../../server/sources/app/auth/auth';
 import { getOrCreateServerIdentityId } from '../../../../server/sources/app/serverIdentity/serverIdentity';
@@ -42,6 +43,7 @@ describe('turning encryption off reaches the person\'s own computers', () => {
     featuresRoutes(app);
     registerAccountEncryptionRoutes(app);
     registerAccountEncryptionMigrateRoutes(app);
+    registerProjectAccountRowRoutes(app);
     await app.listen({ host: '127.0.0.1', port: 0 });
     serverUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
     homeId = await getOrCreateServerIdentityId();
@@ -101,6 +103,26 @@ describe('turning encryption off reaches the person\'s own computers', () => {
         await persistence.saveHttpHomeIdentityId({ serverId: 'second-entry', serverUrl: other, homeServerIdentityId: homeId });
       },
       accountId: account.id, custody, readHome, restart, statement,
+      bootForNewSession: async () => {
+        const { prepareDaemonBootstrapContext } = await import('@/daemon/startup/prepareDaemonBootstrapContext');
+        const { createSessionBirthProjectLookup } = await import('@/workspaces/resolveSessionProjectKey');
+        const lock = await persistence.acquireDaemonLock();
+        if (!lock) throw new Error('The previous daemon still has the lock');
+        try {
+          const home = configuration.happyHomeDir;
+          const bootstrap = await prepareDaemonBootstrapContext({
+            daemonLockHandle: lock,
+            initialMachineMetadata: { host: 'fixture', platform: 'linux', happyCliVersion: '0.0.0',
+              homeDir: home, happyHomeDir: home, happyLibDir: home },
+          });
+          await bootstrap.approvalRecovery;
+          const initialCustody = persistence.readAccountE2eeCustody(bootstrap.credentials);
+          const birth = createSessionBirthProjectLookup({ credentials: bootstrap.credentials, machineId: bootstrap.machineId });
+          return { initialCustody, association: await birth.readAssociation(home) };
+        } finally {
+          await persistence.releaseDaemonLock(lock);
+        }
+      },
       confirmByHand: async () => persistence.writeAccountE2eeCustodyForServerId(serverId, token, 'historical'),
       saved: async () => (await persistence.readStoredCredentialCustodyForServerId(serverId))!.encryption,
       /** The person's App asks this computer for something, as a message to an open Session does. */
@@ -145,6 +167,17 @@ describe('turning encryption off reaches the person\'s own computers', () => {
       },
     };
   }
+
+  it('boots after the App turned encryption off and on while the computer was stopped', async () => {
+    await withComputer(async computer => {
+      await computer.turnOff(computer.statement(1_000));
+      expect(await computer.custody()).toBe('active');
+      expect(await computer.bootForNewSession()).toEqual({ initialCustody: 'historical', association: { kind: 'none' } });
+      await computer.turnOn();
+      expect(await computer.custody()).toBe('historical');
+      expect(await computer.bootForNewSession()).toEqual({ initialCustody: 'active', association: { kind: 'none' } });
+    });
+  });
 
   it('goes on by itself after the App turned encryption off, also with the sign-in a running daemon started with', async () => {
     await withComputer(async computer => {

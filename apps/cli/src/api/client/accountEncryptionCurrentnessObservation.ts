@@ -565,6 +565,7 @@ function createObservation(scope: Scope): SharedObservation {
         serverBaseUrl: scope.serverBaseUrl, readToken: () => activeToken });
     let supervisor: ManagedConnectionSupervisor | undefined;
     const connectionWaiters = new Set<(state: ManagedConnectionState) => void>();
+    const witnessSubscriptions = new Set<() => void>();
     const settingsListeners = new Set<(event: RequesterAccountSettingsObservation) => void>();
     const approvalProfileListeners = new Map<(change: ApprovalProfileCatalogInvalidation) => void, () => boolean>();
     const publishApprovalProfiles = (change: ApprovalProfileCatalogInvalidation) => {
@@ -935,7 +936,11 @@ function createObservation(scope: Scope): SharedObservation {
             transport.onConnected(() => { if (isActive()) {
                 const reconnected = hasConnected;
                 hasConnected = true;
-                connected = true; withdrawn = false; invalidate(); currentness.connected({ refresh: false }); publishInventory({ kind: 'connected' });
+                connected = true; withdrawn = false; invalidate();
+                // The user channel does not send an initial witness. A continuing subscriber may
+                // have missed a change while disconnected and has no separate reader to catch up.
+                currentness.connected({ refresh: reconnected && witnessSubscriptions.size > 0 });
+                publishInventory({ kind: 'connected' });
                 publishEnvironmentAccess({ kind: 'reset' });
                 publishSettings({ kind: 'reconnected' }); publishFollow(true); publishSource(null);
                 publishApprovalProfiles({});
@@ -1013,7 +1018,11 @@ function createObservation(scope: Scope): SharedObservation {
     return {
         scope: { accountId: scope.accountId, serverBaseUrl: normalizeServerHttpBaseUrl(scope.serverBaseUrl) },
         references,
-        subscribeWitness: currentness.subscribeWitness,
+        subscribeWitness(listener) {
+            const detach = currentness.subscribeWitness(witness => { listener(witness); });
+            witnessSubscriptions.add(detach);
+            return () => { if (witnessSubscriptions.delete(detach)) detach(); };
+        },
         subscribeAccountSettings(listener) {
             settingsListeners.add(listener);
             if (settingsEvent) listener(settingsEvent);

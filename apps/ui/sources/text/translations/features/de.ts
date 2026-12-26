@@ -17162,6 +17162,7 @@ const sessionAccessTranslations = { "de": {
         prepared: "Verschlüsselter Zugriff vorbereitet",
         preparedForEveryone: "Bereit für alle mit Zugriff",
         recipientRepairRequired: "Diese Person muss die Verschlüsselungseinrichtung ihres Kontos reparieren.",
+        historicalSessionCannotShare: "Diese Sitzung wurde verschlüsselt, bevor du die Verschlüsselung deaktiviert hast. Deshalb kann sie nicht geteilt werden. Setze sie in einer neuen Sitzung fort, um sie zu teilen.",
         recipientChanged: "Der Zugriff oder die Verschlüsselungsschlüssel dieser Person haben sich während des Teilens geändert. Prüfe, wer Zugriff hat, und versuche es erneut.",
         pending: "Verschlüsselter Zugriff ausstehend",
         setup: "Verschlüsselungseinrichtung erforderlich",

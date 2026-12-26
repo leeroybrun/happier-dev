@@ -16,6 +16,8 @@ import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope
 import type { SessionCollaborationAvailability } from '@/hooks/session/useSessionCollaborationAvailability';
 import { runWithServerRequestAuthorityForServerAccountScope } from '@/sync/runtime/orchestration/serverScopedRpc/createServerRequestWithServerScope';
 import { runWithServerAccountScopeRequestGuard } from '@/sync/runtime/orchestration/serverScopedRpc/serverAccountScopeRequestGuard';
+import { createOperationAccountCurrentnessSource } from '@/sync/runtime/orchestration/serverScopedRpc/fetchSessionByIdWithServerScope';
+import { isSessionAccessOwner } from '@/sync/engine/sessions/normalizeSessionAccessProjection';
 import { readSessionSnapshotForAuthority, SessionSnapshotReadError } from '@/sync/runtime/orchestration/serverScopedRpc/readSessionSnapshotForAuthority';
 import { readTransferableSessionKey } from '@/sync/encryption/readTransferableSessionDataKey';
 import { encryptDataKeyForPublicShare } from '@/sync/encryption/publicShareEncryption';
@@ -24,7 +26,7 @@ import { readOwnTransferableSessionKey } from './refreshOwnSessionDataKey';
 import type { ServerAccountRequestAuthority } from '@/sync/runtime/orchestration/serverScopedRpc/createServerRequestWithServerScope';
 import { captureEncryptionGenerationCurrentness } from '@/sync/encryption/encryption';
 import { searchUsersPageByUsername } from '@/sync/api/social/apiFriends';
-import { createSessionAccessApiErrorFromResponse, SessionAccessApiError } from './sessionAccessHttpFailure';
+import { createSessionAccessApiErrorFromResponse, HistoricalSessionSharingError, SessionAccessApiError } from './sessionAccessHttpFailure';
 export { createSessionAccessApiErrorFromResponse, SessionAccessApiError } from './sessionAccessHttpFailure';
 import type { SessionPublicVisualNetworkConsequence } from './sessionPublicVisualNetworkConsequence';
 import { SessionAccessCandidatesInspectRequestV1Schema, SessionAccessCandidatesInspectResponseV1Schema } from '@happier-dev/protocol/sessions/access/sessionAccessOperationsV1';
@@ -148,6 +150,57 @@ async function withdrawFromShareStatement(params: Readonly<{
     params.check();
 }
 
+/** Read the Session and retain the Account mode observed by that same exact Home read. */
+async function readSessionShareSnapshot(params: Readonly<{
+    authority: ServerAccountRequestAuthority;
+    sessionId: string;
+    check(): void;
+    signal?: AbortSignal;
+}>) {
+    const { authority } = params;
+    const credentials = authority.context.credentials;
+    if (!credentials) throw new Error('Session request requires credentials');
+    const accountCurrentnessSource = createOperationAccountCurrentnessSource({
+        credentials, request: authority.request, readTransport: authority.readTransport, serverId: authority.scope.serverId,
+    });
+    try {
+        const snapshot = await readSessionSnapshotForAuthority({
+            authority,
+            sessionId: params.sessionId,
+            // Share preparation owns migration of historical layouts.
+            includeMetadataTupleMutationSnapshot: false,
+            includeTurns: false,
+            includeServedKeyRow: true,
+            signal: params.signal,
+            isCurrent: () => { params.check(); return true; },
+            accountCurrentnessSource,
+        });
+        params.check();
+        return { ...snapshot, accountEncryptionMode: accountCurrentnessSource.peek()?.mode };
+    } catch (error) {
+        if (error instanceof SessionSnapshotReadError && error.errorCode === 'stale_response') {
+            throw new SessionAccessApiError('session_access_stale_scope');
+        }
+        throw error;
+    } finally {
+        accountCurrentnessSource.dispose();
+    }
+}
+
+type MissingShareSessionKey = 'historical' | 'unavailable';
+
+function classifyMissingShareSessionKey(snapshot: Awaited<ReturnType<typeof readSessionShareSnapshot>>): MissingShareSessionKey {
+    return snapshot.accountEncryptionMode === 'plain' && isSessionAccessOwner(snapshot.session.access, snapshot.session.accessLevel)
+        ? 'historical'
+        : 'unavailable';
+}
+
+function shareSessionKeyUnavailable(kind: MissingShareSessionKey, status?: number): SessionAccessApiError {
+    return kind === 'historical'
+        ? new HistoricalSessionSharingError(status)
+        : new SessionAccessApiError('session_data_key_unavailable', status);
+}
+
 async function materializeSessionGrant(params: Readonly<{
     authority: ServerAccountRequestAuthority;
     check(): void;
@@ -156,7 +209,7 @@ async function materializeSessionGrant(params: Readonly<{
     mutation: SessionGrantMutationV1;
 }>): Promise<Readonly<{
     mutation: SessionGrantMutationV1;
-    retainedEnvelopeFallback: boolean;
+    missingSessionKey: MissingShareSessionKey | null;
     checkCurrentness: () => void;
 }>> {
     const encryption = params.authority.context.encryption;
@@ -169,23 +222,7 @@ async function materializeSessionGrant(params: Readonly<{
             throw new SessionAccessApiError('session_access_stale_scope');
         }
     };
-    const snapshot = await readSessionSnapshotForAuthority({
-        authority: params.authority,
-        sessionId: params.sessionId,
-        // The admitted grant migrates historical layouts below. This read must
-        // not start a competing display-maintenance write for the same tuple.
-        includeMetadataTupleMutationSnapshot: false,
-        includeTurns: false,
-        includeServedKeyRow: true,
-        signal: params.signal,
-        isCurrent: () => { checkEncryptionScope(); return true; },
-    }).catch((error: unknown) => {
-        if (error instanceof SessionSnapshotReadError && error.errorCode === 'stale_response') {
-            throw new SessionAccessApiError('session_access_stale_scope');
-        }
-        throw error;
-    });
-    checkEncryptionScope();
+    const snapshot = await readSessionShareSnapshot({ ...params, check: checkEncryptionScope });
     // Sharing a historical tuple first needs its owner/private split. This is
     // preparation of the admitted grant, including generic approval replay;
     // no mounted control may migrate before grant admission. The tuple owner
@@ -197,7 +234,7 @@ async function materializeSessionGrant(params: Readonly<{
         checkEncryptionScope();
     }
     if ((snapshot.session.encryptionMode ?? 'e2ee') === 'plain') {
-        return { mutation: params.mutation, retainedEnvelopeFallback: false, checkCurrentness: checkEncryptionScope };
+        return { mutation: params.mutation, missingSessionKey: null, checkCurrentness: checkEncryptionScope };
     }
     const key = await readOwnTransferableSessionKey({ ...params, check: checkEncryptionScope,
         session: requiresLayoutMigration
@@ -211,11 +248,11 @@ async function materializeSessionGrant(params: Readonly<{
             isCurrent: () => { checkEncryptionScope(); return true; } });
     }
     if (params.mutation.subject.kind !== 'account') {
-        return { mutation: params.mutation, retainedEnvelopeFallback: false, checkCurrentness: checkEncryptionScope };
+        return { mutation: params.mutation, missingSessionKey: null, checkCurrentness: checkEncryptionScope };
     }
     if (!key) {
         // Only Home commit can decide whether a retained tuple can carry this grant.
-        return { mutation: params.mutation, retainedEnvelopeFallback: true, checkCurrentness: checkEncryptionScope };
+        return { mutation: params.mutation, missingSessionKey: classifyMissingShareSessionKey(snapshot), checkCurrentness: checkEncryptionScope };
     }
     const recipientAccountId = params.mutation.subject.accountId;
     const body = PrepareSessionGrantRecipientRequestV1Schema.parse({
@@ -235,7 +272,7 @@ async function materializeSessionGrant(params: Readonly<{
         });
         checkEncryptionScope();
         return { mutation: accountEnvelopeInput ? { ...params.mutation, accountEnvelopeInput } : params.mutation,
-            retainedEnvelopeFallback: false, checkCurrentness: checkEncryptionScope };
+            missingSessionKey: null, checkCurrentness: checkEncryptionScope };
     } catch (error) {
         if (error instanceof SessionRecipientEnvelopeBindingError) throw new SessionAccessApiError(error.code);
         throw error;
@@ -270,20 +307,7 @@ async function materializePublicLinkCreateMaterial(params: Readonly<{
             throw new SessionAccessApiError('session_access_stale_scope');
         }
     };
-    const snapshot = await readSessionSnapshotForAuthority({
-        authority: params.authority,
-        sessionId: params.sessionId,
-        includeTurns: false,
-        includeServedKeyRow: true,
-        includeMetadataTupleMutationSnapshot: false,
-        isCurrent: () => { checkEncryptionScope(); return true; },
-    }).catch((error: unknown) => {
-        if (error instanceof SessionSnapshotReadError && error.errorCode === 'stale_response') {
-            throw new SessionAccessApiError('session_access_stale_scope');
-        }
-        throw error;
-    });
-    checkEncryptionScope();
+    const snapshot = await readSessionShareSnapshot({ ...params, check: checkEncryptionScope });
     // Authority stays with the Home transaction and with the mounted host's own
     // capability check; this leaf adds no second access decision.
     const material = generateStoredContentPublicShareMaterialV1(getRandomBytes);
@@ -294,7 +318,7 @@ async function materializePublicLinkCreateMaterial(params: Readonly<{
         session: snapshot.servedKeyRow ?? null,
     });
     checkEncryptionScope();
-    if (!key) throw new SessionAccessApiError('session_data_key_unavailable');
+    if (!key) throw shareSessionKeyUnavailable(classifyMissingShareSessionKey(snapshot));
     const encryptedDataKey = await encryptDataKeyForPublicShare(key.dataKey, material.secret);
     checkEncryptionScope();
     return { ...material, encryptedDataKey, checkCurrentness: checkEncryptionScope };
@@ -380,7 +404,7 @@ export async function executeSessionAccessHttpAction(params: SessionAccessReques
             let physicalMutation: SessionGrantMutationV1 | null = null;
             let publicLinkMaterial: Readonly<{ lookupId: string; keyDerivation: 'fragment_v1'; encryptedDataKey?: string }> | null = null;
             let issuedPublicLink: Readonly<{ lookupId: string; secret: string }> | null = null;
-            let retainedEnvelopeFallback = false;
+            let missingSessionKey: MissingShareSessionKey | null = null;
             let checkMaterializationCurrentness = check;
             if (actionId === 'session.public_link.create') {
                 const { sessionId } = publicInput as { sessionId: string };
@@ -417,7 +441,7 @@ export async function executeSessionAccessHttpAction(params: SessionAccessReques
                     mutation: SessionGrantMutationV1Schema.parse(grant),
                 });
                 physicalMutation = materialized.mutation;
-                retainedEnvelopeFallback = materialized.retainedEnvelopeFallback;
+                missingSessionKey = materialized.missingSessionKey;
                 checkMaterializationCurrentness = materialized.checkCurrentness;
             }
             // The public Action input remains key-free and bearer-free. Only this
@@ -483,8 +507,8 @@ export async function executeSessionAccessHttpAction(params: SessionAccessReques
                     return spec.outputSchema!.parse({ changed: false });
                 }
                 const responseError = createSessionAccessApiErrorFromResponse(payload, response.status);
-                if (retainedEnvelopeFallback && responseError.code === 'recipient_envelope_required') {
-                    throw new SessionAccessApiError('session_data_key_unavailable', responseError.status);
+                if (missingSessionKey && responseError.code === 'recipient_envelope_required') {
+                    throw shareSessionKeyUnavailable(missingSessionKey, responseError.status);
                 }
                 throw responseError;
             }

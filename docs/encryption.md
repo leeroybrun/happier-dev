@@ -1274,6 +1274,9 @@ Custody becomes historical only through this device or the person's own sealed s
   newer than the last one the device followed (`encryptionOffAtMs` in its saved sign-in),
   the keys become historical through the same writer as below, and work goes on. A
   running daemon then gives way to a fresh one, as it does when the Account key arrives.
+  A daemon starting after the change reads currentness before binding its clients. An
+  existing Account observation with a witness subscriber refreshes on reconnect. A surviving
+  Session host reuses saved credentials only while the admitted encryption identity holds.
   An answer in progress finishes first, and messages wait in the queue. An equal or older
   statement is refused, so an old one can't be used again after encryption came back on.
   If the keys are historical already, for example after a confirmation by hand, only the

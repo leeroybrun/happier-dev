@@ -1,6 +1,10 @@
 import { ApiClient } from '@/api/api';
+import { fetchAccountEncryptionCurrentnessFromServer } from '@/api/client/accountEncryptionCurrentness';
+import { readAccountIdFromToken } from '@/cloud/decodeJwtPayload';
 import type { MachineMetadata } from '@/api/types';
-import { readStoredCredentials, type acquireDaemonLock, type StoredCredentials } from '@/persistence';
+import {
+    readStoredCredentials, readStoredSignInForToken, sameStartedSignIn, type acquireDaemonLock, type StoredCredentials,
+} from '@/persistence';
 import { returnNullOnCliReloginRequired } from '@/auth/returnNullOnCliReloginRequired';
 import { renewStoredCredentialsForActiveHome } from '@/auth/refreshStoredCredentials';
 import { logger } from '@/ui/logger';
@@ -44,11 +48,18 @@ export async function prepareDaemonBootstrapContext(
         ? await renewStoredCredentialsForActiveHome({ selectedCredentials: persistedCredentials }).catch(() => persistedCredentials)
         : null;
     const auth = await authAndPrepareDaemonMachineIfNeeded(currentCredentials);
-    const credentials = auth.credentials;
     const machineId = auth.machineId;
     logger.debug('[DAEMON RUN] Auth and local machine identity preparation complete');
 
-    await params.verifyServerTransport?.({ credentials });
+    await params.verifyServerTransport?.({ credentials: auth.credentials });
+    let credentials = auth.credentials;
+    if (credentials.encryption && readAccountIdFromToken(credentials.token)) {
+        // Settle a switch made while this daemon was stopped before binding its clients.
+        // On an unreachable or older Home the connection-owned observer still owns recovery.
+        await fetchAccountEncryptionCurrentnessFromServer({ token: credentials.token, credentials }).catch(() => undefined);
+        const saved = (await readStoredSignInForToken(credentials.token))?.credentials;
+        if (saved && sameStartedSignIn(credentials, saved)) credentials = saved;
+    }
     const [api, preferredHost] = await Promise.all([
         ApiClient.create(credentials),
         getPreferredHostName(),

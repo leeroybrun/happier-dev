@@ -21,6 +21,14 @@ export class SessionAccessApiError extends Error {
     }
 }
 
+/** The owner can read historical content, but its key is unavailable for sharing. */
+export class HistoricalSessionSharingError extends SessionAccessApiError {
+    constructor(status?: number) {
+        super('session_data_key_unavailable', status);
+        this.name = 'HistoricalSessionSharingError';
+    }
+}
+
 export function createSessionAccessApiErrorFromResponse(payload: unknown, status: number): SessionAccessApiError {
     const refusal = projectSessionAccessGrantCredentialRefusalV1(status, payload);
     if (refusal) return new SessionAccessApiError(refusal.errorCode, status, undefined, refusal.failureCause);

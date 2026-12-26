@@ -17110,6 +17110,7 @@ const sessionAccessTranslations = { "ja": {
         prepared: "暗号化アクセスを準備済み",
         preparedForEveryone: "アクセスできる全員の準備ができています",
         recipientRepairRequired: "この人はアカウントの暗号化設定を修復する必要があります。",
+        historicalSessionCannotShare: "このセッションは暗号化をオフにする前に暗号化されたため、共有できません。共有するには、新しいセッションで続きを行ってください。",
         recipientChanged: "共有中に、この人のアクセス権または暗号化キーが変更されました。アクセスできる人を確認してから、もう一度お試しください。",
         pending: "暗号化アクセスは保留中",
         setup: "暗号化の設定が必要",

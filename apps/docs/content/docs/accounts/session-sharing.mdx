@@ -597,7 +597,10 @@ keys ready.
 
 In 0.3 development builds, Team and Group sharing prepares recipient envelopes using the same per-recipient key sealing rather than creating shared Team or Group keys.
 
-On plaintext-storage deployments, sharing still works as a normal product feature. The difference is the storage mode behind the scenes, not the user-facing sharing model.
+On plaintext-storage deployments, you can share a Session created in plaintext.
+In 0.3 development builds, Sessions you created with encryption stay encrypted
+after you turn Account encryption off. Continue an older encrypted Session in
+a new Session to share it.
 
 A Session's storage mode does not describe how content reaches it. Content sent
 through the external Action API or SDK with an ordinary `hap_v1` API Token is

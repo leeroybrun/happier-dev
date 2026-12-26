@@ -17070,6 +17070,7 @@ const sessionAccessTranslations = { "zh-Hant": {
         prepared: "加密存取已準備",
         preparedForEveryone: "所有具存取權的人均已就緒",
         recipientRepairRequired: "此人需要修復其帳戶的加密設定。",
+        historicalSessionCannotShare: "此工作階段在你關閉加密前已加密，因此無法共用。請在新的工作階段中繼續，即可共用。",
         recipientChanged: "共用期間，此人的存取權或加密金鑰已變更。請檢查誰有存取權，然後再試一次。",
         pending: "加密存取待處理",
         setup: "需要設定加密",

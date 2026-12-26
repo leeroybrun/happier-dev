@@ -176,7 +176,8 @@ A server's word alone never switches a device that holds the Account's encryptio
 keys to plaintext. When you turn encryption off in the current 0.3 development app, the app
 adds a confirmation that only your Account's keys can make. Your own computers and other
 devices check it and continue by themselves. They keep the keys for older encrypted
-history. If you turn encryption on again with the same key, they use it again.
+history. A computer that was off checks when its daemon starts. If you turn
+encryption on again with the same key, they use it again.
 
 Without that confirmation, for example after a change made with an older app, your
 other devices pause Account changes and show **Switched to unencrypted on
@@ -190,7 +191,7 @@ If your Account was never encrypted, the app can ask this once on each device af
 the upgrade from 0.2, because 0.2 kept a key there anyway. The question is **This
 account isn’t encrypted on this Home**. If that's what you expect, choose **Keep keys
 and continue**. Computers you used with 0.2 take this over without a question. If you
-turned encryption on while a computer was off, pair that computer again.
+turned encryption on with a key your computer never received, pair that computer again.
 
 In 0.3 development, the Machines list and the affected Machine’s Overview show
 when its running daemon needs that confirmation, including with Monitoring Off.

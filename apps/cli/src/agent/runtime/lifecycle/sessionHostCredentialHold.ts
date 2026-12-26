@@ -1,3 +1,5 @@
+import type { AccountEncryptionIdentity } from '@happier-dev/sync-client';
+
 import { readAccountIdFromToken, readCredentialEpochFromToken, tokenExpiresSoon } from '@/cloud/decodeJwtPayload';
 import { configuration } from '@/configuration';
 import { readStoredCredentials, type StoredCredentials } from '@/persistence';
@@ -30,32 +32,32 @@ export class SessionHostLaunchAccountChangedError extends Error {
 }
 
 /**
- * The session host's Account credentials, read once per (Home, Account) for the host's lifetime
- * instead of once per Session. Each add carries the Account id and credential epoch its daemon
- * admitted: a held credential is used only when both match; otherwise the credential is read again
- * (in the added Session's scope, as its runner would) and the Session is refused when that read
- * still names another Account or epoch. A host that outlives a sign-out/sign-in therefore never
- * starts a Session under the previous Account. Memory only; never logged or sent anywhere.
+ * The host reuses its installed Account credentials while the daemon's observation holds the same
+ * encryption identity. Each Add names the Account and credential epoch its daemon admitted. When
+ * the host must read again, the saved sign-in must still match that admission. Memory only.
  */
 export function createSessionHostCredentialHold(
+  readInstalledCredentialIdentity: (account: AdmittedAccount) => AccountEncryptionIdentity | undefined,
   read: () => Promise<StoredCredentials | null> = () => readStoredCredentials(),
 ): Readonly<{ resolve(account: AdmittedAccount): Promise<StoredCredentials> }> {
-  const held = new Map<string, Readonly<{ credentials: StoredCredentials; credentialEpoch: number }>>();
+  const held = new Map<string, Readonly<{ credentials: StoredCredentials; credentialEpoch: number; encryptionIdentity: AccountEncryptionIdentity }>>();
   return {
     async resolve(account) {
       const key = `${configuration.privateKeyFile}\u0000${account.accountId}`;
+      const encryptionIdentity = readInstalledCredentialIdentity(account);
       const entry = held.get(key);
       // Each Session gets its own object, as its own read would give it: per-Session custody bound
       // onto one Session's credentials never reaches another.
       // A held token near expiry is read again: the stored sign-in carries its renewal.
-      if (entry && entry.credentialEpoch === account.credentialEpoch && !tokenExpiresSoon(entry.credentials.token)) return { ...entry.credentials };
+      if (entry && entry.encryptionIdentity === encryptionIdentity && entry.credentialEpoch === account.credentialEpoch
+        && !tokenExpiresSoon(entry.credentials.token)) return { ...entry.credentials };
       held.delete(key);
       const credentials = await read();
       const identity = credentials ? readStoredCredentialLaunchIdentity(credentials) : null;
       if (!credentials || identity?.accountId !== account.accountId || identity.credentialEpoch !== account.credentialEpoch) {
         throw new SessionHostLaunchAccountChangedError();
       }
-      held.set(key, { credentials: { ...credentials }, credentialEpoch: account.credentialEpoch });
+      if (encryptionIdentity) held.set(key, { credentials: { ...credentials }, credentialEpoch: account.credentialEpoch, encryptionIdentity });
       return credentials;
     },
   };

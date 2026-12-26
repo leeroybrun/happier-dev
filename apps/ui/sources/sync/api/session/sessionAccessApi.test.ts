@@ -1458,6 +1458,53 @@ describe('Session access exact Account transport', () => {
         expect(bodies[1]).toBe(bodies[0]);
     });
 
+    it.each([
+        ['public link', 'plain'],
+        ['public link', 'e2ee'],
+        ['person', 'plain'],
+        ['person', 'e2ee'],
+    ] as const)('presents a missing key when sharing an owned encrypted Session by %s on a %s Account', async (sharing, accountEncryption) => {
+        const { Modal } = await import('@/modal');
+        vi.spyOn(Modal, 'confirm').mockResolvedValue(true);
+        const env = await setup({ accountEncryption });
+        const { createSessionAccessClient } = await import('./sessionAccessApi');
+        const { presentSessionAccessFailure } = await import('@/components/sessions/access/presentSessionAccessFailure');
+        const { t } = await import('@/text');
+        env.request.mockImplementation(async (url) => {
+            const path = new URL(url).pathname;
+            if (path === '/v1/account/encryption') return Response.json({ mode: accountEncryption, updatedAt: 1 });
+            if (path === '/v2/sessions/same') return Response.json({ session: {
+                id: 'same', createdAt: 1, updatedAt: 2, seq: 0, active: false, activeAt: 2,
+                encryptionMode: 'e2ee', dataEncryptionKey: null, metadataLayoutVersion: 1,
+                metadataVersion: 1, metadata: env.sharedMetadata, ownerMetadata: env.ownerMetadata,
+                agentStateVersion: 1, agentState: null, share: null,
+            } });
+            if (path === '/v2/sessions/access-grants/set') return Response.json({ error: 'recipient_envelope_required' }, { status: 400 });
+            throw new Error(`Unexpected path ${path}`);
+        });
+
+        const client = createSessionAccessClient({
+            scope: { serverId: env.target.id, accountId: 'target-account' },
+            sessionId: 'same',
+            availability: 'available',
+        });
+        const attempt = sharing === 'public link'
+            ? client.createPublicLink({ isConsentRequired: false, networkOff: true })
+            : client.set({
+                subject: { kind: 'account', accountId: 'recipient' },
+                accessLevel: 'view',
+                canApprovePermissions: false,
+            });
+        const error = await attempt.catch((failure: unknown) => failure);
+
+        expect(presentSessionAccessFailure(error, { outcomeUnknown: true })).toMatchObject({
+            code: 'session_data_key_unavailable',
+            message: accountEncryption === 'plain'
+                ? "This session was encrypted before you turned encryption off, so it can't be shared. Continue it in a new session to share it."
+                : t('errors.operationFailed'),
+        });
+    });
+
     it('separates a pre-dispatch cancellation from a lost publication response', async () => {
         const env = await setup();
         const { executeSessionAccessHttpAction, SessionAccessApiError } = await import('./sessionAccessApi');

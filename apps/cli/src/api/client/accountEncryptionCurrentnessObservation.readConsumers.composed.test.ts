@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { setImmediate } from 'node:timers/promises';
 import type { AddressInfo } from 'node:net';
-import { afterEach, expect, it } from 'vitest';
+import axios from 'axios';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createAccountScopedCryptoMaterialSnapshotV1 } from '@happier-dev/protocol/crypto/accountScopedCipher';
 import { convertContentPublicKeyFingerprintToAccountEncryptionMigrateKeyFingerprintV1 } from '@happier-dev/protocol/account/encryptionKeyFingerprintV1';
 import type { AccountEncryptionCurrentnessResponse } from '@happier-dev/protocol/account/encryptionMode';
@@ -41,7 +42,7 @@ async function heldObservationFixture() {
     const token = `header.${Buffer.from(JSON.stringify({ sub: accountId })).toString('base64url')}.signature`;
     const fingerprint = convertContentPublicKeyFingerprintToAccountEncryptionMigrateKeyFingerprintV1(
         createAccountScopedCryptoMaterialSnapshotV1({ accountEncryptionMode: 'e2ee', material: { type: 'legacy', secret } }).contentPublicKeyFingerprint);
-    const currentness: AccountEncryptionCurrentnessResponse = { mode: 'e2ee', version: 1, signingKeyFingerprint: 'signing-current',
+    let currentness: AccountEncryptionCurrentnessResponse = { mode: 'e2ee', version: 1, signingKeyFingerprint: 'signing-current',
         contentKeyFingerprint: fingerprint, updatedAt: 1 };
     const modeReads = { currentness: 0, mode: 0 };
     const sessionId = 'running-terminal-session';
@@ -100,6 +101,10 @@ async function heldObservationFixture() {
         sessionReadsWhileDisconnected: () => sessionReadsWhileDisconnected,
         credentials: { token, encryption: { type: 'legacy' as const, secret } },
         modeReads: () => ({ ...modeReads }),
+        subscribeWitness: holder.subscribeWitness,
+        setCurrentness: (change: Pick<AccountEncryptionCurrentnessResponse, 'version' | 'updatedAt'>) => {
+            currentness = { ...currentness, ...change };
+        },
         async close() {
             await holder.dispose();
             await channel.close();
@@ -123,6 +128,32 @@ it('peeks the held Account encryption mode for its exact bearer without making a
     await fixture.close();
     close = null;
     expect(peekObservedAccountEncryptionCurrentness(scope)).toBeNull();
+});
+
+it('reconciles an installed encryption witness subscriber after reconnect without a Session read or push', async () => {
+    const fixture = await heldObservationFixture();
+    close = fixture.close;
+    const observed: (AccountEncryptionCurrentnessResponse | null)[] = [];
+    const release = fixture.subscribeWitness(witness => { observed.push(witness); });
+    const http = vi.spyOn(axios, 'get');
+    try {
+        expect(observed.at(-1)).toMatchObject({ version: 1, updatedAt: 1 });
+        const before = fixture.modeReads();
+        await fixture.channel.disconnect();
+        expect(observed.at(-1)).toBeNull();
+        fixture.setCurrentness({ version: 2, updatedAt: 2 });
+
+        // The user-scoped connection carries future pushes, but sends no initial witness on reconnect.
+        await fixture.channel.reconnect();
+        await expect.poll(() => observed.at(-1)).toMatchObject({ version: 2, updatedAt: 2 });
+        expect(fixture.modeReads()).toEqual({ currentness: before.currentness + 1, mode: before.mode });
+
+        release();
+        await fixture.channel.disconnect();
+        http.mockClear();
+        await fixture.channel.reconnect();
+        expect(http.mock.calls.map(([url]) => url)).not.toContain(`${fixture.base}/v1/account/encryption/currentness`);
+    } finally { release(); http.mockRestore(); }
 });
 
 it('admits a waiting native terminal follow when the Account channel reconnects', async () => {

@@ -24,9 +24,8 @@ export const handleSessionHostCliCommand: CommandHandler = async (context) => {
     createSessionHostAccountCurrentness,
     logger,
   } = await import('./sessionHostReadiness');
-  // Account credentials read once per (Home, Account) for this host, checked against each add.
-  const credentialHold = createSessionHostCredentialHold();
   const accountCurrentness = createSessionHostAccountCurrentness();
+  const credentialHold = createSessionHostCredentialHold(accountCurrentness.installedCredentialIdentity);
   const homeFeatures = createSessionHostHomeFeatures();
   let stopFreezeWatch: (() => void) | undefined;
   await runWithRunnerHomeTransport(async () => {

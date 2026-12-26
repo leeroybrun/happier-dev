@@ -35,10 +35,11 @@ import { bindHostedSessionActiveRuns, bindHostedSessionLiveWork, onHostedSession
 import { bindHostedSessionStop, registerRunnerTerminationHandlers } from './runnerTerminationHandlers';
 import { startSessionHost, type SessionHost } from './sessionHost';
 import { createSessionHostAccountCurrentness } from './sessionHostAccountCurrentness';
+import { createSessionHostCredentialHold } from './sessionHostCredentialHold';
 import { createSessionHostHomeFeatures, readSessionHostHomeFeatures } from '@/features/sessionHostHomeFeatures';
 import { acquireRequesterAccountEncryptionCurrentness, readAccountEncryptionCurrentnessForRead, readObservedAccountEncryptionCurrentnessWitness } from '@/api/client/accountEncryptionCurrentnessObservation';
 import { readAccountSessionDeliveryMutedScopes } from '@/api/sessionDeliveryMuteTransport';
-import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
+import { resolveServerHttpBaseUrl, runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { Expo } from 'expo-server-sdk';
 import { PushNotificationClient } from '@/api/pushNotifications';
 import { createAccountRunFollowRoutes } from '@/agent/runtime/session/follow/accountRunFollowRoutes';
@@ -48,7 +49,7 @@ import { holdSessionNotificationFacts } from '@/notifications/activity/heldSessi
 import { resolveAccountSettingsScopeKey } from '@/settings/accountSettings/accountSettingsScopeKey';
 import { getActiveAccountSettingsSnapshot, resetActiveAccountSettingsSnapshotForTests,
   setActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
-import { writeCredentialsTokenOnly } from '@/persistence';
+import { readAccountE2eeCustody, writeAccountE2eeCustodyForServerId, writeCredentialsLegacy, writeCredentialsTokenOnly } from '@/persistence';
 import { createSessionNotificationContextFixture } from '@/testkit/backends/sessionFixtures';
 import { createRequesterCurrentnessSocketHarness } from '@/testkit/backends/requesterCurrentnessSocketHarness';
 import { createRequesterAccountSettingsPublication } from '@/settings/accountSettings/requesterAccountSettingsPublication';
@@ -423,6 +424,68 @@ describe('session host', () => {
       const closed = once(home, 'close');
       home.close();
       await closed;
+    }
+  });
+
+  it('uses the successor daemon’s installed custody for a new Add on a warm host', async () => {
+    const currentness = createSessionHostAccountCurrentness();
+    const hold = createSessionHostCredentialHold(currentness.installedCredentialIdentity);
+    const account = { accountId: 'account-mode-switch', credentialEpoch: 0, machineId: 'machine-1' };
+    const scope = { accountId: account.accountId, credentialEpoch: account.credentialEpoch, serverId: configuration.activeServerId };
+    const token = `e30.${Buffer.from(JSON.stringify({ sub: account.accountId, tokenEpoch: 0, session: 'terminal-sign-in' })).toString('base64url')}.signature`;
+    const encrypted = {
+      mode: 'e2ee', version: 1, updatedAt: 1, signingKeyFingerprint: 'signer', contentKeyFingerprint: 'content',
+    } as const;
+    const plain = { mode: 'plain', version: 2, updatedAt: 2, signingKeyFingerprint: null, contentKeyFingerprint: null } as const;
+    const firstStarted = deferred();
+    const finishFirst = deferred();
+    const results = new Map<string, { custody: ReturnType<typeof readAccountE2eeCustody>; mode: 'e2ee' | 'plain' | undefined }>();
+    await writeCredentialsLegacy({ token, secret: new Uint8Array(32).fill(7) });
+    await startHost(async ([key], { account: admitted }) => {
+      if (!admitted) throw new Error('Missing installed Account admission');
+      const credentials = await hold.resolve(admitted);
+      const release = currentness.attach(admitted, credentials);
+      try {
+        const witness = await readObservedAccountEncryptionCurrentnessWitness({ token, serverBaseUrl: resolveServerHttpBaseUrl() });
+        results.set(key, { custody: readAccountE2eeCustody(credentials), mode: witness?.mode });
+      } finally {
+        if (key === 'before-switch') {
+          firstStarted.resolve();
+          await finishFirst.promise;
+        }
+        release?.();
+      }
+    }, process.pid, undefined, currentness.hold);
+    const connect = (witness: AccountEncryptionCurrentnessResponse) => publishLocalSessionHostAccountCurrentness({
+      hostPid: process.pid, scope,
+      subscribe(listener) { listener(witness); return () => {}; },
+    });
+    const addInstalled = (key: string) => addLocalSessionHostSession({ hostPid: process.pid, request: {
+      argv: [key], cwd: testHome, env: {}, trackingKey: key, launch: { account },
+    } });
+    const initial = connect(encrypted);
+    let successor: ReturnType<typeof connect> | undefined;
+    let first: ReturnType<typeof addInstalled> | undefined;
+    try {
+      await expect(initial.admitted).resolves.toBe(true);
+      first = addInstalled('before-switch');
+      await expect(first.admitted).resolves.toBe(true);
+      await Promise.race([firstStarted.promise, first.ended]);
+      expect(results.get('before-switch')).toEqual({ custody: 'active', mode: 'e2ee' });
+
+      expect(await writeAccountE2eeCustodyForServerId(scope.serverId, token, 'historical')).toBe(true);
+      successor = connect(plain);
+      await expect(successor.admitted).resolves.toBe(true);
+      initial.release();
+      const next = addInstalled('after-switch');
+      await expect(next.admitted).resolves.toBe(true);
+      await expect(next.ended).resolves.toMatchObject({ exitCode: 0 });
+      expect(results.get('after-switch')).toEqual({ custody: 'historical', mode: 'plain' });
+    } finally {
+      finishFirst.resolve();
+      initial.release();
+      successor?.release();
+      await first?.ended;
     }
   });
 
