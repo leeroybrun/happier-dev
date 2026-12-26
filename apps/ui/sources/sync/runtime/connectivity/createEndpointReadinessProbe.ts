@@ -88,6 +88,7 @@ export function readEndpointReadinessBlockedResult(
 export function createEndpointReadinessProbe(params: Readonly<{
     endpoint: string;
     token: string | null | (() => string | null) | (() => Promise<string | null>);
+    readToken?: () => string | null;
     signal?: AbortSignal;
     certificateEndpoint?: PreparedHomeCertificateEndpoint;
     purpose?: EndpointReadinessProbePurpose;
@@ -149,7 +150,9 @@ export function createEndpointReadinessProbe(params: Readonly<{
                 // verdict and releases only its own demand, including on abort.
                 // An endpoint probe names its exact address: it is the transport.
                 const leasePromise = acquireServerReachabilitySupervisor({ serverUrl: endpoint, token, runtimeOrigin: endpoint,
-                    certificateEndpoint: params.certificateEndpoint, signal: params.signal });
+                    certificateEndpoint: params.certificateEndpoint, signal: params.signal,
+                    ...(params.readToken ? { readToken: params.readToken } : {}),
+                });
                 release = () => {
                     void leasePromise.then((lease) => lease.release()).catch(() => {});
                 };

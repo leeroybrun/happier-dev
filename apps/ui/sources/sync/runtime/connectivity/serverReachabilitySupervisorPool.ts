@@ -965,7 +965,7 @@ export async function stopServerReachabilitySupervisors(): Promise<void> {
 export async function startServerReachabilitySupervisor(params: Readonly<{
     serverUrl: string;
     token: string | null;
-    /** An applied Account connection lends its current bearer for this existing readiness scope. */
+    /** Reads the current bearer of the sign-in that owns this readiness scope. */
     readToken?: () => string | null;
     /** Verified transport-only origin; ownership/subscriptions remain keyed by serverUrl. */
     runtimeOrigin?: string;
@@ -1051,6 +1051,7 @@ export type ServerReachabilityLease = Readonly<{ release: () => Promise<void> }>
 export async function acquireServerReachabilitySupervisor(params: Readonly<{
     serverUrl: string;
     token: string | null;
+    readToken?: () => string | null;
     runtimeOrigin?: string;
     homeCarrier?: HomeCarrier | null;
     certificateEndpoint?: PreparedHomeCertificateEndpoint;

@@ -124,7 +124,7 @@ import {
     clearMachineRequestReachabilityForScope,
     type MachineReachabilityScope,
 } from '@/sync/domains/machines/reachability/machineReachability';
-import { isHomeCredentialCurrent, publishHomeAccountChange, publishRecoveredHomeCredential, retainsObservedHomeCredential, subscribeHomeCredentialChange } from '@/sync/runtime/orchestration/homeAccountChange';
+import { captureHomeCredentialRecovery, isHomeCredentialCurrent, publishHomeAccountChange, publishRecoveredHomeCredential, retainsObservedHomeCredential, subscribeHomeCredentialChange } from '@/sync/runtime/orchestration/homeAccountChange';
 import { userRequestLeaseOwner } from '@/sync/runtime/connectivity/userRequestLease';
 import { FOREGROUND_SOCKET_VERIFICATION_GRACE_MS, SERVER_PEER_LIVENESS_WINDOW_MS } from '@/sync/runtime/connectivity/serverReachabilityTuning';
 import { withTimeout } from '@/utils/timing/time';
@@ -580,9 +580,12 @@ class ApiSocket {
         const endpoint = this.config.endpoint;
         const config = this.config;
         const token = config.token;
-        // Readiness is shared per Home and sign-in, and can probe before a replacement connection has lent its
-        // own reader. A connection replaced by the same sign-in is not withdrawn: read whichever one is current.
-        const readToken = config.credentials === undefined ? undefined
+        // Readiness leases can outlive the focused socket. Follow the admitted Home sign-in across focus changes.
+        const readCurrentCredentials = config.serverId && config.credentials
+            ? captureHomeCredentialRecovery(config.serverId, config.credentials, true).readCurrentCredentials
+            : undefined;
+        const readToken = readCurrentCredentials ? () => readCurrentCredentials()?.token ?? null
+            : config.credentials === undefined ? undefined
             : () => this.config?.endpoint === endpoint && this.config.token === token ? this.config.credentials?.token ?? null : null;
         const snapshot = getActiveServerSnapshot();
         const serverUrl = canonicalizeServerUrl(endpoint) || endpoint;

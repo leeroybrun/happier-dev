@@ -4,6 +4,7 @@ import { createEndpointReadinessProbe } from '@/sync/runtime/connectivity/create
 import type { ServerReachabilityLease } from '@/sync/runtime/connectivity/serverReachabilitySupervisorPool';
 import { readServerFeaturesCertificateFailure, verifyHomeEndpointIdentity } from '@/sync/api/capabilities/serverFeaturesClient';
 import { resolveHomeClientCertificateOrigin } from '@/sync/domains/server/url/serverUrlCanonical';
+import { captureHomeCredentialRecovery } from '@/sync/runtime/orchestration/homeAccountChange';
 import { throwIfAborted } from '@/utils/runtime/abortSignals';
 import type { PreparedHomeCertificateEndpoint } from '@/sync/runtime/homeClientCertificates/runtime';
 import { HomeClientCertificateTransportError, readHomeClientCertificateFailureCode } from '@/sync/runtime/homeClientCertificates/types';
@@ -53,6 +54,9 @@ export async function probeIrohHomeTunnelOrigin(
         return { ok: false, reason: 'auth-failed' };
     }
 
+    const readCurrentCredentials = token
+        ? captureHomeCredentialRecovery(homeServerIdentityId, token, true).readCurrentCredentials
+        : undefined;
     const identity = await verifyHomeEndpointIdentity({
         canonicalServerUrl: request.canonicalServerUrl,
         runtimeOrigin: url,
@@ -84,7 +88,8 @@ export async function probeIrohHomeTunnelOrigin(
 
     const readiness = await createEndpointReadinessProbe({
         endpoint: url,
-        token,
+        token: readCurrentCredentials?.()?.token ?? token,
+        ...(readCurrentCredentials ? { readToken: () => readCurrentCredentials()?.token ?? null } : {}),
         purpose: 'home_carrier_admission',
         ...(options?.signal ? { signal: options.signal } : {}),
         ...(options?.onReadyLease ? { onReadyLease: options.onReadyLease } : {}),

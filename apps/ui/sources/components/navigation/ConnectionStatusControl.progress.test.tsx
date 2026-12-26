@@ -8,7 +8,10 @@ import { invokeTestInstanceHandler, renderScreen, pressTestInstanceAsync, standa
 import { installBrowserClipboardBoundary } from '@/dev/testkit/harness/browserClipboardBoundary';
 import { createHomeGovernanceHarness, installHomeGovernanceBoundaries } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { loadSyncSingletonForTests } from '@/dev/testkit/harness/syncSingletonLoader';
+import { SelectableRow } from '@/components/ui/lists/SelectableRow';
+import { readServerAuthStatus } from '@/components/settings/server/hooks/useServerAuthStatusByServerId';
 import { storage } from '@/sync/domains/state/storageStore';
+import { t } from '@/text';
 import { getActiveServerSnapshot } from '@/sync/domains/server/serverRuntime';
 import { publishAppliedActiveServerSnapshot, publishAppliedActiveServerRuntimeAvailability } from '@/sync/runtime/orchestration/appliedActiveServerRuntime';
 
@@ -35,6 +38,38 @@ afterEach(async () => {
 });
 
 describe('ConnectionStatusControl retry progress', () => {
+    it('keeps the picker and the current Home open when a saved Home cannot be reached', async () => {
+        const activeUrl = 'https://studio.test';
+        const activeId = await homes.addHome({ name: 'Studio', serverUrl: activeUrl, accountId: 'studio-account' });
+        const targetId = await homes.addHome({
+            name: 'Remote', serverUrl: 'http://remote.test', serverIdentityId: 'srv_remote',
+            accountId: 'remote-account', active: false,
+        });
+        homes.answer(targetId, '/v1/features', { select: () => { throw new TypeError('Failed to fetch'); } });
+        const { TokenStorage } = await import('@/auth/storage/tokenStorage');
+        const connection = await import('@/sync/runtime/orchestration/connectionManager');
+        const credentials = await TokenStorage.getCredentialsForServerUrl(activeUrl, { serverId: activeId });
+        if (!credentials) throw new Error('Expected the saved Studio sign-in');
+        await expect(readServerAuthStatus(targetId)).resolves.toBe('signedIn');
+        try {
+            await connection.restoreConnectionToActiveServer(credentials);
+            const screen = await renderScreen(<InjectedAuthProvider credentials={credentials}>
+                <ConnectionStatusControl variant="page" />
+            </InjectedAuthProvider>);
+            const rows = () => screen.findAllByType(SelectableRow);
+            const targetRow = () => rows().find(row => row.props.title === 'Remote');
+            await vi.waitFor(() => expect(rows().map(row => row.props.title)).toContain('Remote'));
+            await screen.pressByTestIdAsync(targetRow()!.props.testID);
+            expect(connection.getAppliedActiveServerId()).toBe(activeId);
+            expect(targetRow()?.props.subtitle).toEqual(expect.any(String));
+            expect(targetRow()?.props.subtitle).not.toBe(t('accountPopover.signedOut'));
+            await expect(readServerAuthStatus(targetId)).resolves.toBe('signedIn');
+            expect(homes.requestsFor('/v1/features').some(request => request.serverId === targetId)).toBe(true);
+        } finally {
+            await act(async () => { await connection.disconnectActiveServerConnection(); });
+        }
+    });
+
     it('keeps retry feedback on the real Home lifecycle across details, failure and recovery', async () => {
         await homes.reset();
         const homeId = await homes.addHome({ name: 'Studio', serverUrl: 'https://studio.test', accountId: 'studio-account' });

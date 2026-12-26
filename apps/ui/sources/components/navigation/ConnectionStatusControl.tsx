@@ -569,7 +569,9 @@ export const ConnectionStatusControl = React.memo(function ConnectionStatusContr
     ) => {
         setPendingServerId(serverId);
         try {
-            const result = await setActiveServerAndSwitch({ serverId, scope, refreshAuth: auth.refreshFromActiveServer });
+            const result = await setActiveServerAndSwitch({ serverId, scope, refreshAuth: auth.refreshFromActiveServer })
+                // The Home flow owns the failure message. Leave the picker open after rollback.
+                .catch(() => 'blocked' as const);
             if (result !== 'blocked') {
                 setOpen(false);
                 setDetailsExpanded(false);
