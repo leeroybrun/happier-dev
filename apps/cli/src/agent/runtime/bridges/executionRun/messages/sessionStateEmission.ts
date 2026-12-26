@@ -209,6 +209,7 @@ export function createExecutionRunControllerMessageHandler(args: Readonly<{
   let permissionCapability: ExecutionRunPermissionCapability = args.ctrl.backend.permissionCapability ?? 'static';
   let outputTurnEpoch = args.ctrl.turnEpoch;
   let currentMessageId: string | null = null;
+  const committedMessageIds = new Set<string>();
   let hasAnonymousDraft = false;
   let completedAssistantPrefix = '';
   let currentAssistantText = '';
@@ -479,12 +480,18 @@ export function createExecutionRunControllerMessageHandler(args: Readonly<{
     if (outputTurnEpoch !== args.ctrl.turnEpoch) {
       outputTurnEpoch = args.ctrl.turnEpoch;
       currentMessageId = null;
+      committedMessageIds.clear();
       hasAnonymousDraft = false;
       completedAssistantPrefix = '';
       currentAssistantText = '';
       completedStreamPrefix = '';
       messageGapUnstreamed = false;
       streamedSourceLength = undefined;
+    }
+    // A native commit is authoritative even when a pending draft event arrives later.
+    if (msg.messageId) {
+      if (typeof msg.fullText === 'string') committedMessageIds.add(msg.messageId);
+      else if (committedMessageIds.has(msg.messageId)) return;
     }
     // Some native codecs learn the stable message id only at commit. That
     // commit replaces the current anonymous draft; it does not start a row.

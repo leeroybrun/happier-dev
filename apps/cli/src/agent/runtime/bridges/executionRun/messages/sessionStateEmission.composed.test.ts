@@ -428,8 +428,12 @@ describe('createExecutionRunControllerMessageHandler', () => {
     const commentary = 'I will inspect the changes and report.';
     const final = '{"summary":"Reviewed","deliverables":[]}';
     handler({ type: 'model-output', messageId: 'commentary', fullText: commentary });
-    handler({ type: 'model-output', messageId: 'final', textDelta: '{"summary":' });
+    if (ioMode === 'streaming') {
+      handler({ type: 'model-output', messageId: 'final', textDelta: '{"summary":' });
+    }
     handler({ type: 'model-output', messageId: 'final', fullText: final });
+    // The final message can arrive from history before the outstanding text stream event.
+    handler({ type: 'model-output', messageId: 'final', textDelta: ioMode === 'streaming' ? '"Reviewed","deliverables":[]}' : final });
     expect(decodeExecutionRunProfileResult(ctrl.buffer, {
       kind: 'json', schema: { type: 'object', required: ['summary', 'deliverables'], properties: {
         summary: { type: 'string' }, deliverables: { type: 'array', items: { type: 'string' } },
