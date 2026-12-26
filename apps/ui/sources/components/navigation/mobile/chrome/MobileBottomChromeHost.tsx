@@ -37,6 +37,10 @@ import {
 } from '@/components/workspaceCockpit/session/sessionCockpitState';
 import { parseSessionPaneUrlState, serializeSessionPaneUrlState } from '@/components/sessions/panes/url/sessionPaneUrlState';
 
+import {
+    resolveUniversalSearchRoutePresentation,
+    UNIVERSAL_SEARCH_ROUTE,
+} from '@/components/appShell/search/universalSearchRoutePresentation';
 import { PhoneMainAppTabBar } from '@/components/appShell/destinations/PhoneDestinationsMenu';
 import { useCockpitTabBarHeight } from './bars/CockpitTabBar';
 import { keepsPhoneMainTabBar, resolveCurrentAppDestination } from '@/components/appShell/destinations/compactAppDestinationCatalog';
@@ -604,9 +608,14 @@ export const MobileBottomChromeHost = React.memo(function MobileBottomChromeHost
     // The launch curtain and Welcome hide portal content, not its route-owned geometry publisher.
     if (contentHidden) return null;
 
+    // The chrome portal sits above the stack for touch delivery. Yield its visual layer
+    // to the full-screen Search route while retaining the bar's reservation underneath.
+    const searchCoversChrome = pathname === UNIVERSAL_SEARCH_ROUTE
+        && resolveUniversalSearchRoutePresentation({ platformOs: Platform.OS }) !== undefined;
     if (presenter === 'system') {
-        return systemChrome ? <SystemMobileBottomChrome model={systemChrome.systemModel} hidden={resolvedChrome === null} /> : null;
+        return systemChrome ? <SystemMobileBottomChrome model={systemChrome.systemModel} hidden={searchCoversChrome || resolvedChrome === null} /> : null;
     }
+    if (searchCoversChrome) return null;
 
     // `previous` outlives `current` while the bar dissolves on its way out, so the host keeps
     // rendering until BOTH are gone. The published chrome height already dropped to 0 above, so the

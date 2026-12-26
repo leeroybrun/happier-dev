@@ -489,6 +489,21 @@ describe('MobileBottomChromeHost mounted chrome', () => {
         expect(screen.findHostByTestId(`tabbar-tab-${tabId}`)).toBeNull();
         expect(screen.findByType(MainAppTabBar).props.activeTab).toBe('sessions');
     });
+    it('yields the native portal above the navigator while Search covers its tabs', async () => {
+        native.os = 'android';
+        const screen = await renderScreen(<Harness portal />);
+        const height = screen.findHostByTestId('chrome-height')?.props.children;
+        expect(height).toBeGreaterThan(0);
+        expect(screen.findHostByTestId('mobile-bottom-chrome-bar')).not.toBeNull();
+
+        await navigateTo('/search');
+        expect(screen.findHostByTestId('mobile-bottom-chrome-bar')).toBeNull();
+        expect(screen.findHostByTestId('chrome-height')?.props.children).toBe(height);
+
+        await navigateTo('/');
+        expect(screen.findHostByTestId('mobile-bottom-chrome-bar')).not.toBeNull();
+        expect(screen.findHostByTestId('chrome-height')?.props.children).toBe(height);
+    });
     it.each(['ios', 'android', 'web'] as const)('paints Home when directly linked to the composer on %s', async os => {
         native.os = os; route.pathname = '/new';
         const screen = await renderScreen(<Harness />);
