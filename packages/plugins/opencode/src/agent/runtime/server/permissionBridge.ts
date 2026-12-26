@@ -175,6 +175,7 @@ export function buildOpenCodePermissionApprovalRequest(
   const nativeName = resolvedToolName ?? (mcpProjection ? canonicalizeOpenCodeProjectedMcpToolName(ask.permission, mcpProjection, policy) : ask.permission);
   const toolName = resolveListedOpenCodeStyleToolName(directoryCall?.tool ?? nativeName, toolPolicy);
   const toolInput = directoryCall?.input ?? ask.toolInput;
+  const editDiff = ask.permission === 'edit' ? ask.metadata?.diff : undefined;
   // An MCP tool is its own extent. Otherwise it is what OpenCode would keep, when that covers this very request;
   // OpenCode asks again for anything its patterns miss. Its patterns count from the working folder, and a Run of
   // the same Session may work in another one.
@@ -201,6 +202,8 @@ export function buildOpenCodePermissionApprovalRequest(
       // V2 sends no metadata for them, so neither alone shows the command the person is approving.
       input: AgentRuntimeJsonValueSchema.parse({
         ...(nonEmpty(toolInput) ?? nonEmpty(ask.metadata) ?? { patterns: ask.patterns }),
+        // The permission owns the prepared patch; the tool call only carries its operands.
+        ...(typeof editDiff === 'string' ? { diff: editDiff } : {}),
         ...(directoryCall ? { patterns: ask.patterns } : {}),
         // Written last: OpenCode ignores an input field it does not know, so such a field must not name the file.
         // The resources of a file change are the files, so the question and its row can name them.

@@ -51,6 +51,13 @@ describe('OpenCode native tool approval bridge', () => {
     expect(buildOpenCodePermissionApprovalRequest({ ...ASK, permission: 'edit', patterns: ['src/a.ts'], metadata: {},
       toolInput: { path: 'src/a.ts', file_path: 'src/other.ts' } }, '/work/a').subject).toMatchObject({ input: { file_path: 'src/a.ts' } });
   });
+  it('carries the exact prepared Edit patch alongside the correlated call operands', () => {
+    const diff = 'Index: /work/a/src/a.ts\n===================================================================\n--- /work/a/src/a.ts\n+++ /work/a/src/a.ts\n@@ -1,1 +1,1 @@\n-old()\n+new()\n';
+    expect(buildOpenCodePermissionApprovalRequest({ ...ASK, permission: 'edit', patterns: ['src/a.ts'],
+      metadata: { filepath: '/work/a/src/a.ts', diff }, asksForCall: true, toolCallId: 'call',
+      toolInput: { filePath: '/work/a/src/a.ts', oldString: 'old()', newString: 'new()' },
+    }, '/work/a').subject).toMatchObject({ name: 'edit', toolCallId: 'call', input: { file_path: 'src/a.ts', diff } });
+  });
   it('translates native MCP aliases to the exact open-request server key', () => {
     const projection = buildOpenCodeSessionMcpProjection('session-a', {
       'docs.team__prod': { command: '/fixture/mcp' },
