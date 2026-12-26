@@ -466,6 +466,10 @@ and MCP use the same recovery attempt. **Resume when limit resets** applies
 to the current Session. To change your Account preference, use
 **Automatically wait and resume** in Settings.
 
+A Session in a connected pool does not always wait for the reset. It checks again
+as soon as another account in the pool has quota, or when you switch the pool to
+another account yourself.
+
 Happier manages the wait even when the Agent has no separate quota-check command.
 A reported reset or retry-after determines when it can try to continue. When
 Codex or Claude reports several exhausted windows, Happier waits for the last

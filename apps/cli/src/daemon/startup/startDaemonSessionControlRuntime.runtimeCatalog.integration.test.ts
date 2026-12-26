@@ -872,6 +872,7 @@ const pluginReloadStateMock = vi.hoisted(() => ({
     }>,
 }));
 const resolveConnectedServiceSwitchContinuityMock = vi.hoisted(() => vi.fn());
+const resolveConnectedServiceGenerationApplicationScopeMock = vi.hoisted(() => vi.fn());
 const actualSwitchContinuity = vi.hoisted(() => ({ current: null as null | typeof import('@/daemon/connectedServices/catalogHooks').resolveConnectedServiceSwitchContinuity }));
 const simulatorPreviewAdapterStopMock = vi.hoisted(() => vi.fn(async () => {}));
 const createIosSimulatorPlatformAdapterMock = vi.hoisted(() => vi.fn(() => ({
@@ -1227,10 +1228,12 @@ vi.mock('@/daemon/connectedServices/catalogHooks', async (importOriginal) => {
     actualSwitchContinuity.current = actual.resolveConnectedServiceSwitchContinuity;
     resolveConnectedServiceSwitchContinuityMock.mockImplementation(actual.resolveConnectedServiceSwitchContinuity);
     getConnectedServiceRuntimeAuthAdapterMock.mockImplementation(actual.getConnectedServiceRuntimeAuthAdapter);
+    resolveConnectedServiceGenerationApplicationScopeMock.mockImplementation(actual.resolveConnectedServiceGenerationApplicationScope);
     return {
         ...actual,
         resolveConnectedServiceSwitchContinuity: resolveConnectedServiceSwitchContinuityMock,
         getConnectedServiceRuntimeAuthAdapter: getConnectedServiceRuntimeAuthAdapterMock,
+        resolveConnectedServiceGenerationApplicationScope: resolveConnectedServiceGenerationApplicationScopeMock,
     };
 });
 
@@ -8340,6 +8343,7 @@ describe('startDaemonSessionControlRuntime', () => {
         /** The usage-limit wait the Home shows for the Session. */
         readWait: () => string | undefined;
         retryAfterDaemonRestart: () => Promise<unknown>;
+        parkOnUsedUpPool: (resetsAtMs: number) => Promise<void>; switchByHand: (accountId: string) => Promise<unknown>;
         /** The owner asks for another account by the App, the CLI or an Action. */
         switchAccountNow: (failed?: Readonly<{ accountId: string | null }>) => Promise<unknown>;
         /** The Session's process ended; only its saved state is left. */
@@ -8581,7 +8585,32 @@ describe('startDaemonSessionControlRuntime', () => {
                         await new Promise(resolve => setImmediate(resolve));
                     },
                     readWait: () => waits.get('pool-session'),
-                    readRecoveryStatus: () => controlServerInput.runtimeAuthRecoveryScheduler?.readForSession('pool-session')[0]?.status });
+                    readRecoveryStatus: () => controlServerInput.runtimeAuthRecoveryScheduler?.readForSession('pool-session')[0]?.status,
+                    /** Every account was used up when this Session failed, so its recovery waits for the reset. */
+                    parkOnUsedUpPool: async (resetsAtMs) => {
+                        const recoveries = controlServerInput.runtimeAuthRecoveryScheduler;
+                        if (!recoveries?.settleResultByKey) throw new Error('Expected the daemon recovery scheduler');
+                        const failed = { serviceId: 'acme.accounts/keys', profileId: active, groupId: 'two-keys' } as const;
+                        const { attemptId } = await recoveries.beginClassifiedFailure({ sessionId: 'pool-session', switchesThisTurn: 0,
+                            classification: { ...failed, kind: 'usage_limit', limitCategory: 'usage_limit', groupGeneration: generation,
+                                resetsAtMs, retryAfterMs: null, quotaScope: 'account', providerLimitId: 'weekly', action: null, planType: null,
+                                rateLimits: null, source: 'structured_provider_error' } });
+                        await recoveries.settleResultByKey({ sessionId: 'pool-session', ...failed, expectedAttemptId: attemptId,
+                            result: { status: 'no_eligible_member', generation, groupExhausted: true, retryAtMs: resetsAtMs, excluded: [] },
+                            classificationFailureKind: 'usage_limit', classificationResetsAtMs: resetsAtMs });
+                    },
+                    switchByHand: async (accountId) => {
+                        const fromProfileId = active;
+                        active = accountId;
+                        generation += 1;
+                        return await runtime.consumeCommittedAuthGroupGeneration({
+                            committedGeneration: buildConnectedServiceAuthGroupCommittedGenerationFact({ decisionId: `manual:${generation}`,
+                                provenance: 'manual', decisionCommittedTarget: { serviceId: 'acme.accounts/keys', groupId: 'two-keys',
+                                    profileId: accountId, generation, credentialRevision } }),
+                            switchReason: 'manual', executionAuthority: 'fresh_user_action',
+                            sessions: [{ sessionId: 'pool-session', activity: 'live', fromProfileId, applicationOwnerId: 'opencode' }],
+                        });
+                    } });
             } finally {
                 await control.close();
             }
@@ -8867,6 +8896,19 @@ describe('startDaemonSessionControlRuntime', () => {
             expect(readActive()).toBe('second');
             expect(sendSessionMessageMock).not.toHaveBeenCalledWith(expect.objectContaining({
                 pendingAdmissionMode: 'continuation_if_no_queued_user_input' }));
+        });
+    });
+
+    it('checks a Session that waits for a reset as soon as a person moves its pool to another account', async () => {
+        await withSessionOnPool(true, async ({ readRecoveryStatus, parkOnUsedUpPool, switchByHand }) => {
+            handleConnectedServiceRuntimeAuthFailureForSessionMock.mockClear();
+            // The Agent asks for the pool's current key on each request, so it takes the new account at once.
+            resolveConnectedServiceGenerationApplicationScopeMock.mockResolvedValueOnce({ status: 'supported', scope: 'request_time_auth', ownerId: 'opencode' });
+            await parkOnUsedUpPool(Date.now() + 3 * 60 * 60_000);
+            expect(readRecoveryStatus()).toBe('waiting');
+            expect(handleConnectedServiceRuntimeAuthFailureForSessionMock).not.toHaveBeenCalled();
+            expect(await switchByHand('second')).toMatchObject({ acknowledgeable: true });
+            await vi.waitFor(() => expect(handleConnectedServiceRuntimeAuthFailureForSessionMock).toHaveBeenCalledOnce(), { timeout: 5_000 });
         });
     });
 

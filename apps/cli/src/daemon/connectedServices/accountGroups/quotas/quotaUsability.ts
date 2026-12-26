@@ -28,13 +28,28 @@ export function isConnectedServiceAuthGroupRateLimitMeter(meter: ConnectedServic
   return meter.limitCategory === 'rate_limit';
 }
 
-export function connectedServiceAuthGroupMeterHasRemainingQuota(meter: ConnectedServiceAuthGroupQuotaMeterSnapshot): boolean {
-  const remaining = numberOrNull(meter.remainingPct) ?? numberOrNull(meter.remaining);
-  return remaining !== null && remaining > 0;
+/** What is left of this limit, as a percentage or else as a count; `null` without a reading. */
+function readMeterRemaining(meter: ConnectedServiceAuthGroupQuotaMeterSnapshot): number | null {
+  return numberOrNull(meter.remainingPct) ?? numberOrNull(meter.remaining);
+}
+
+/**
+ * Whether these limits prove headroom. A limit without a reliable reading (for example a five-hour
+ * window nobody uses) says nothing: it neither proves headroom nor denies it. At least one limit
+ * needs a reading, and every reading needs quota left.
+ */
+export function connectedServiceAuthGroupMetersProveRemainingQuota(
+  meters: readonly ConnectedServiceAuthGroupQuotaMeterSnapshot[],
+): boolean {
+  const readings = meters.flatMap((meter) => {
+    const remaining = meter.reliable === false ? null : readMeterRemaining(meter);
+    return remaining === null ? [] : [remaining];
+  });
+  return readings.length > 0 && readings.every((remaining) => remaining > 0);
 }
 
 export function isConnectedServiceAuthGroupMeterExhausted(meter: ConnectedServiceAuthGroupQuotaMeterSnapshot): boolean {
-  const remaining = numberOrNull(meter.remainingPct) ?? numberOrNull(meter.remaining);
+  const remaining = readMeterRemaining(meter);
   return remaining !== null && remaining <= 0;
 }
 
@@ -55,4 +70,21 @@ export function resolveConnectedServiceAuthGroupQuotaUsability(
 
 export function isConnectedServiceAuthGroupQuotaSnapshotExhausted(snapshot: ConnectedServiceAuthGroupQuotaSnapshot): boolean {
   return resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'exhausted';
+}
+
+/** Fresh quota that proves a member can serve work: headroom on the usage allowances, or credits. */
+export function connectedServiceAuthGroupSnapshotProvesQuotaUsable(snapshot: ConnectedServiceAuthGroupQuotaSnapshot): boolean {
+  if (snapshot.exhausted || snapshot.planUnavailable) return false;
+  // Spent usage allowances that provider credits still pay prove the member can serve work.
+  if (resolveConnectedServiceAuthGroupQuotaUsability(snapshot) === 'credits_only') return true;
+  const usageMeters = (snapshot.meters ?? []).filter(isConnectedServiceAuthGroupUsageMeter);
+  if (usageMeters.length > 0) return connectedServiceAuthGroupMetersProveRemainingQuota(usageMeters);
+  const remaining = numberOrNull(snapshot.effectiveRemainingPercent);
+  return remaining !== null && remaining > 0;
+}
+
+export function connectedServiceAuthGroupSnapshotProvesRateLimitUsable(snapshot: ConnectedServiceAuthGroupQuotaSnapshot): boolean {
+  return connectedServiceAuthGroupMetersProveRemainingQuota(
+    (snapshot.meters ?? []).filter(isConnectedServiceAuthGroupRateLimitMeter),
+  );
 }

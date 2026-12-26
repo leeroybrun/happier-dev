@@ -123,13 +123,22 @@ export class ConnectedServiceAuthGroupGenerationConsumer {
       committedGeneration: ConnectedServiceAuthGroupCommittedGenerationFact;
       applicationOwnerId: string;
     }>): Promise<ConnectedServiceProviderAdoptedGenerationTarget | null>;
+    /** The Session now runs on this account. A notification: application never waits for its effects. */
+    onRecipientApplied?(input: Readonly<{
+      sessionId: string;
+      target: Readonly<{ serviceId: ConnectedAccountServiceKey; groupId: string; profileId: string }>;
+    }>): void;
   }>) {}
 
   async settleExactRecipientApplication(input: Readonly<{
     sessionId: string;
     providerAdoptedTarget: ConnectedServiceProviderAdoptedGenerationTarget;
   }>): Promise<void | Readonly<{ status: 'cleared' | 'superseded' }>> {
-    return await this.deps.clearAdoptedGeneration(input);
+    const settlement = await this.deps.clearAdoptedGeneration(input);
+    if (settlement?.status !== 'superseded') {
+      this.deps.onRecipientApplied?.({ sessionId: input.sessionId, target: input.providerAdoptedTarget });
+    }
+    return settlement;
   }
 
   async consumeUnavailable(input: Readonly<{
@@ -288,6 +297,10 @@ export class ConnectedServiceAuthGroupGenerationConsumer {
               ? 'unavailable'
               : 'failed',
       };
+    }
+    for (const [sessionId, result] of Object.entries(resultsBySessionId)) {
+      if (result.reconciliationDisposition !== 'converged') continue;
+      this.deps.onRecipientApplied?.({ sessionId, target: input.committedGeneration.decisionCommittedTarget });
     }
     const acknowledgeable = input.sessions.every((session) => {
       if (session.isCurrent?.() === false) return true;

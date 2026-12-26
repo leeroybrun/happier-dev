@@ -55,6 +55,30 @@ export function resolveConnectedServiceAuthGroupFailureRetryAtMs(
 /** Used-up limits that cover only an account's free models; its paid models still answer. */
 const FREE_MODEL_LIMIT_IDS: ReadonlySet<string> = new Set(['openrouter_free_tier_daily']);
 
+/**
+ * The limit that the latest observation names. A provider can report one rejection twice, and only one
+ * report names the limit, in either order. An unnamed observation takes the name from the other report
+ * when both declare the same deadline, which identifies one rejection; otherwise its limit stays unknown.
+ */
+function resolveLastFailureProviderLimitId(input: Readonly<{
+    existing: ConnectedServiceAuthGroupMemberStateV1;
+    existingIsLatest: boolean;
+    reason: string;
+    providerLimitId: string | null;
+    retryAtMs: number | null;
+}>): string | null {
+    const existingLimitId = input.existing.lastFailureProviderLimitId?.trim() || null;
+    const latestLimitId = input.existingIsLatest ? existingLimitId : input.providerLimitId;
+    if (latestLimitId) return latestLimitId;
+    const existingDeadlineMs = input.reason === 'usage_limit'
+        ? input.existing.quotaExhaustedUntilMs
+        : input.existing.rateLimitedUntilMs;
+    const describesSameRejection = input.existing.lastFailureKind === input.reason
+        && input.retryAtMs !== null
+        && input.retryAtMs === existingDeadlineMs;
+    return describesSameRejection ? existingLimitId ?? input.providerLimitId : null;
+}
+
 export function buildConnectedServiceAuthGroupObservedFailureMemberState(
     input: Readonly<{
         existing: ConnectedServiceAuthGroupMemberStateV1;
@@ -86,11 +110,16 @@ export function buildConnectedServiceAuthGroupObservedFailureMemberState(
         state.lastFailureKind = input.reason;
         state.lastObservedAtMs = input.observedAtMs;
         if (input.planType) state.lastObservedPlanType = input.planType;
-        delete state.lastFailureProviderLimitId;
-        if ((input.reason === 'usage_limit' || input.reason === 'rate_limit') && providerLimitId) {
-            state.lastFailureProviderLimitId = providerLimitId;
-        }
     }
+    const lastFailureProviderLimitId = resolveLastFailureProviderLimitId({
+        existing: input.existing,
+        existingIsLatest: newerObservation,
+        reason: input.reason,
+        providerLimitId: input.reason === 'usage_limit' || input.reason === 'rate_limit' ? providerLimitId || null : null,
+        retryAtMs: input.retryAtMs,
+    });
+    delete state.lastFailureProviderLimitId;
+    if (lastFailureProviderLimitId !== null) state.lastFailureProviderLimitId = lastFailureProviderLimitId;
     if (
         input.limitCategory === 'plan_invalid'
         && input.quotaScope === 'model'

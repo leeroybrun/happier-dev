@@ -4,7 +4,16 @@ import { isConnectedServiceQuotaCreditMeter, isConnectedServiceQuotaMeterApplica
 import { isConnectedServiceQuotaObservationFresh } from '@happier-dev/protocol/connect/quotaObservationTime';
 
 import { readCurrentContributionRegistry } from '@/agent/catalog/snapshot';
-import { normalizeConnectedServiceAuthGroupQuotaMeter } from '../accountGroups/quotas/projection';
+import {
+  normalizeConnectedServiceAuthGroupQuotaMeter,
+  projectProviderAccountUsageSnapshotToAuthGroupRuntimeState,
+} from '../accountGroups/quotas/projection';
+import { connectedServiceAuthGroupSnapshotProvesQuotaUsable } from '../accountGroups/quotas/quotaUsability';
+import { projectConnectedServiceAuthGroupQuotaSnapshot } from '../accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
+import type {
+  AccountUsageStoreForAuthGroupSwitchState,
+  ConnectedServiceAuthGroupAccountUsageView,
+} from '../accountGroups/switching/buildConnectedServiceAuthGroupSwitchStateFromAccountUsage';
 
 function allowanceMeters(meters: readonly ConnectedServiceQuotaMeterV1[]) {
   return meters.map(normalizeConnectedServiceAuthGroupQuotaMeter).filter(meter =>
@@ -65,4 +74,23 @@ export function readQuotaRecoveryTrigger(
   });
   if (recovered.length === 0) return null;
   return limit => limit === null || recovered.some(meter => meter.providerLimitId === limit || meter.meterId === limit);
+}
+
+/**
+ * The enabled members of a pool that sign in with the observed account, when that account now has
+ * quota under the limits the pool uses. A Session parked on another member can continue on them.
+ */
+export function listQuotaUsablePoolMembers(input: Readonly<{
+  group: ConnectedServiceAuthGroupAccountUsageView;
+  snapshot: ProviderAccountUsageSnapshotV1;
+  accountUsageStore: AccountUsageStoreForAuthGroupSwitchState;
+}>): string[] {
+  const { group, snapshot } = input;
+  const quotaSnapshot = projectConnectedServiceAuthGroupQuotaSnapshot(
+    projectProviderAccountUsageSnapshotToAuthGroupRuntimeState(snapshot)?.quotaSnapshot ?? null, group.policy,
+  );
+  if (!quotaSnapshot || !connectedServiceAuthGroupSnapshotProvesQuotaUsable(quotaSnapshot)) return [];
+  return group.members.filter(member => member.enabled && input.accountUsageStore.resolveBySource({
+    serviceId: group.serviceId, profileId: member.profileId, bindingKind: 'profile',
+  })?.recordId === snapshot.recordId).map(member => member.profileId);
 }

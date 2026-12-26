@@ -37,6 +37,31 @@ it.each([false, true])('keeps an unidentified usage window blocked across rate r
   })).toEqual({});
 });
 
+it.each([
+  { evidence: 'an idle window without a reading', fiveHour: null, sevenDay: 100, cleared: true },
+  { evidence: 'a spent readable window', fiveHour: 0, sevenDay: 100, cleared: false },
+  { evidence: 'no readable window at all', fiveHour: null, sevenDay: null, cleared: false },
+  { evidence: 'an allowance counted in units', fiveHour: null, sevenDay: { remaining: 12 }, cleared: true },
+  { evidence: 'a spent allowance counted in units', fiveHour: 80, sevenDay: { remaining: 0 }, cleared: false },
+])('judges an unidentified usage block by its readable windows: $evidence', ({ fiveHour, sevenDay, cleared }) => {
+  const meter = (id: string, left: number | null | { remaining: number }) => ({
+    meterId: id, providerLimitId: id, limitCategory: 'usage_limit' as const, resetAtMs: null, reliable: left !== null,
+    ...(typeof left === 'object' && left !== null ? { remainingPct: null, remaining: left.remaining } : { remainingPct: left }),
+  });
+  const usageFailure = { lastFailureKind: 'usage_limit', lastObservedAtMs: 1_000, quotaExhaustedUntilMs: 90_000_000 };
+  // The same readings settle a leftover deadline whose failure kind is no longer known.
+  const leftover = { quotaExhaustedUntilMs: 70_000 };
+  for (const state of [usageFailure, leftover]) {
+    for (const authenticatedProbe of [false, true]) {
+      expect(reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+        state, authenticatedProbe, policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V2, nowMs: 80_000,
+        quotaSnapshot: { capturedAtMs: 80_000, staleAfterMs: 60_000,
+          meters: [meter('five_hour', fiveHour), meter('seven_day', sevenDay)] },
+      })).toEqual(cleared ? {} : state);
+    }
+  }
+});
+
 it.each([false, true])('clears an independent rate deadline while a known usage window is still blocked (authenticated=%s)', authenticatedProbe => {
   const state = {
     lastFailureKind: 'usage_limit',

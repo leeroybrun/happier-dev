@@ -277,7 +277,8 @@ import { COMPOSER_SOURCE_REF_PRIVATE_META_FIELD_V1 } from '@happier-dev/protocol
 import {
   type TerminalHostAdapter,
 } from '@happier-dev/agents';
-import { readQuotaRecoveryProviderBindings, readQuotaRecoveryTrigger } from '../connectedServices/usageLimitRecovery/readQuotaRecoveryTrigger';
+import { listQuotaUsablePoolMembers, readQuotaRecoveryProviderBindings, readQuotaRecoveryTrigger } from '../connectedServices/usageLimitRecovery/readQuotaRecoveryTrigger';
+import { buildQualifiedConnectedAccountAuthGroupAccountUsageView } from '../connectedServices/accountGroups/switching/buildConnectedServiceAuthGroupSwitchStateFromAccountUsage';
 import type { ResolvedContributionRegistry } from '@/plugins/projection/registry/types';
 import { resolveAgentContributionQualifiedId } from '@/plugins/projection/registry/agentRoutingIdentity';
 import {
@@ -2325,13 +2326,34 @@ export async function startDaemonSessionControlRuntime(
       if (!matchesAllowance) return;
       const bindings = readQuotaRecoveryProviderBindings(snapshot.providerId);
       const organization = snapshot.recordKey.quotaScope === 'organization' ? snapshot.recordKey.quotaScopeId ?? null : null;
+      // Every matched Session uses this store's Account, so one read per pool serves them all.
+      const usableMembersByPool = new Map<string, Promise<readonly string[]>>();
+      const readUsablePoolMembers = (serviceId: ConnectedAccountServiceKey, groupId: string, sessionId: string) => {
+        const poolKey = JSON.stringify([serviceId, groupId]);
+        const members = usableMembersByPool.get(poolKey)
+          ?? readQualifiedConnectedServiceAuthGroup({ serviceId, groupId, sessionId }).then(
+            group => group ? listQuotaUsablePoolMembers({
+              group: buildQualifiedConnectedAccountAuthGroupAccountUsageView(group), snapshot, accountUsageStore: store }) : [],
+            error => {
+              logger.warn('[DAEMON RUN] Pool read for an early usage-limit check failed', serializeAxiosErrorForLog(error));
+              return [];
+            });
+        usableMembersByPool.set(poolKey, members);
+        return members;
+      };
       void runtimeAuthRecoveryScheduler.wakeMatchingQuotaRecoveries({
         fetchedAtMs: snapshot.fetchedAtMs,
-        matches: ({ classification: failure }) => {
-          if (!failure.profileId || !matchesAllowance(failure.providerLimitId ?? null)) return false;
+        matches: async ({ classification: failure, sessionId }) => {
+          if (!failure.profileId) return false;
           const service = resolveQualifiedConnectedAccountServiceForIngressServiceId(failure.serviceId);
           if (!service) return false;
           const serviceId = buildQualifiedPluginContributionKey(service);
+          if (failure.groupId && bindings.includesService(serviceId)) {
+            // Another account of the pool can end the wait; the failed account must match exactly, below.
+            const members = await readUsablePoolMembers(serviceId, failure.groupId, sessionId);
+            if (members.length > 0 && !members.includes(failure.profileId)) return true;
+          }
+          if (!matchesAllowance(failure.providerLimitId ?? null)) return false;
           if (failure.groupId) {
             return failure.groupGeneration != null && Boolean(failure.sourceProviderAccountId)
               && snapshot.accountSubject.kind === 'providerSubject'
@@ -11466,6 +11488,11 @@ export async function startDaemonSessionControlRuntime(
       }
     };
     return new ConnectedServiceAuthGroupGenerationConsumer({
+      onRecipientApplied: (applied) => {
+        // A recovery may apply a generation itself, so its wake must run outside this application.
+        void runtimeAuthRecoveryScheduler.wakeAfterPoolSwitch(applied).catch(error =>
+          logger.warn('[DAEMON RUN] Usage-limit check after a pool switch failed', serializeAxiosErrorForLog(error)));
+      },
       enforceGroupUnavailable: async ({ sessionId, serviceId, groupId }) => {
         await assertSessionAccountCurrent(sessionId, accountContext);
         const target = sessionRuntimeRegistry.getBySessionId(sessionId);

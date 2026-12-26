@@ -247,6 +247,23 @@ describe('ConnectedServiceAuthGroupGenerationConsumer', () => {
     expect(result).toMatchObject({ acknowledgeable: true, appliedSessionCount: 0, restartRequestedSessionCount: 0, skippedIdleSessionCount: 3 });
   });
 
+  it.each(['per_session_runtime', 'request_time_auth'] as const)('reports only recipients that now run on the committed account (%s)', async (scope) => {
+    const onRecipientApplied = vi.fn();
+    const consumer = new ConnectedServiceAuthGroupGenerationConsumer({
+      ...perSessionGenerationApplicationDeps,
+      resolveGenerationApplicationScope: async ({ sessionId }) => ({ status: 'supported' as const, scope, ownerId: `test:${sessionId}` }),
+      applyCommittedGeneration: vi.fn(async ({ sessionId }: ApplyInput) => sessionId === 'live'
+        ? { reconciliationDisposition: 'converged' as const, errorCode: null, providerAdoptedTarget }
+        : { reconciliationDisposition: 'failed' as const, errorCode: 'provider_failed' }),
+      clearAdoptedGeneration: vi.fn(async () => {}),
+      onRecipientApplied,
+    });
+    await consumer.consume({ executionAuthority: 'fresh_user_action', committedGeneration: generation, switchReason: 'manual',
+      sessions: [{ sessionId: 'live', activity: 'live' }, { sessionId: 'offline', activity: 'offline' },
+        ...(scope === 'per_session_runtime' ? [{ sessionId: 'refused', activity: 'live' as const }] : [])] });
+    expect(onRecipientApplied.mock.calls).toEqual([[{ sessionId: 'live', target: generation.decisionCommittedTarget }]]);
+  });
+
   it('settles request-time-auth recipients from installed projection without provider apply or restart work', async () => {
     const applyCommittedGeneration = vi.fn();
     const clearAdoptedGeneration = vi.fn();

@@ -1781,24 +1781,62 @@ export class RuntimeAuthRecoveryScheduler implements RuntimeAuthRecoverySchedule
 
   async wakeMatchingQuotaRecoveries(input: Readonly<{
     fetchedAtMs: number;
-    matches: (intent: RuntimeAuthRecoveryIntent) => boolean;
+    matches: (intent: RuntimeAuthRecoveryIntent) => boolean | Promise<boolean>;
     owns: (sessionId: string) => Promise<boolean>;
+  }>): Promise<void> {
+    await this.#wakeUsageLimitWaits({
+      sessionIds: [...this.#recoveryKeysBySessionId.keys()],
+      reason: 'quota_observed',
+      eligible: intent => intent.armedAtMs <= input.fetchedAtMs,
+      owns: input.owns,
+      matches: input.matches,
+    });
+  }
+
+  /**
+   * The Session now runs on another account of its pool, for example because the user switched it.
+   * The wait for the failed account is over, so its recovery decides again now.
+   */
+  async wakeAfterPoolSwitch(input: Readonly<{
+    sessionId: string;
+    target: Readonly<{ serviceId: string; groupId: string; profileId: string }>;
+  }>): Promise<void> {
+    await this.#wakeUsageLimitWaits({
+      sessionIds: [input.sessionId],
+      reason: 'pool_switched',
+      eligible: intent => intent.serviceId === input.target.serviceId
+        && intent.groupId === input.target.groupId && intent.profileId !== input.target.profileId,
+    });
+  }
+
+  /**
+   * Ends usage-limit waits before their deadline. A person who turned continuing off keeps the wait.
+   * Without a deadline the first attempt still runs, so nothing may start it a second time.
+   */
+  async #wakeUsageLimitWaits(input: Readonly<{
+    sessionIds: readonly string[];
+    reason: string;
+    eligible: (intent: RuntimeAuthRecoveryIntent) => boolean;
+    owns?: (sessionId: string) => Promise<boolean>;
+    matches?: (intent: RuntimeAuthRecoveryIntent) => boolean | Promise<boolean>;
   }>): Promise<void> {
     const eligible = (intent: RuntimeAuthRecoveryIntent) => intent.status === 'waiting'
       && intent.classification.kind === 'usage_limit' && intent.resumePromptMode !== 'off'
-      && intent.nextRetryAtMs !== null && intent.armedAtMs <= input.fetchedAtMs && input.matches(intent);
+      && intent.nextRetryAtMs !== null && input.eligible(intent);
     const wakes = [];
-    const sessionIds = [...this.#recoveryKeysBySessionId.keys()];
-    const read = this.#readSessionSnapshot(sessionIds);
-    for (const sessionId of sessionIds) {
+    const read = this.#readSessionSnapshot(input.sessionIds);
+    for (const sessionId of input.sessionIds) {
       const intents = read(sessionId).filter(eligible);
       if (intents.length === 0) continue;
       wakes.push((async () => {
-        if (!await input.owns(sessionId)) return;
-        await Promise.all(intents.map(intent => this.#scheduler.wake({
-          sessionId: this.#keyForIntent(intent), reason: 'quota_observed',
-          expectedCurrent: current => current.attemptId === intent.attemptId && eligible(current),
-        })));
+        if (input.owns && !await input.owns(sessionId)) return;
+        await Promise.all(intents.map(async intent => {
+          if (input.matches && !await input.matches(intent)) return;
+          await this.#scheduler.wake({
+            sessionId: this.#keyForIntent(intent), reason: input.reason,
+            expectedCurrent: current => current.attemptId === intent.attemptId && eligible(current),
+          });
+        }));
       })());
     }
     await Promise.all(wakes);

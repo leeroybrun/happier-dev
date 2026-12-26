@@ -4,7 +4,9 @@ import type { ConnectedServiceQuotaSnapshotV1 } from '@happier-dev/protocol';
 
 import { buildConnectedServiceAuthGroupRuntimeStateFromMeters } from '../quotas/projection';
 import {
-  connectedServiceAuthGroupMeterHasRemainingQuota as meterHasRemainingQuota,
+  connectedServiceAuthGroupMetersProveRemainingQuota as metersProveRemainingQuota,
+  connectedServiceAuthGroupSnapshotProvesQuotaUsable as snapshotProvesQuotaUsable,
+  connectedServiceAuthGroupSnapshotProvesRateLimitUsable as snapshotProvesRateLimitUsable,
   isConnectedServiceAuthGroupRateLimitMeter as isRateLimitMeter,
   isConnectedServiceAuthGroupUsageMeter as isQuotaMeter,
 } from '../quotas/quotaUsability';
@@ -18,48 +20,12 @@ function numberOrNull(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-function snapshotProvesQuotaUsable(
-  snapshot: ConnectedServiceAuthGroupQuotaSnapshot,
-  requireExplicitUsageMeter: boolean,
-): boolean {
-  if (snapshot.exhausted || snapshot.planUnavailable) return false;
-  const quotaMeters = (snapshot.meters ?? []).filter(isQuotaMeter);
-  if (quotaMeters.length > 0) return quotaMeters.every(meterHasRemainingQuota);
-  if (requireExplicitUsageMeter) return false;
-  const remaining = numberOrNull(snapshot.effectiveRemainingPercent);
-  return remaining !== null && remaining > 0;
-}
-
-function snapshotProvesRateLimitUsable(snapshot: ConnectedServiceAuthGroupQuotaSnapshot): boolean {
-  const rateLimitMeters = (snapshot.meters ?? []).filter(isRateLimitMeter);
-  return rateLimitMeters.length > 0 && rateLimitMeters.every(meterHasRemainingQuota);
-}
-
 function snapshotProvesRuntimeUsable(
   snapshot: ConnectedServiceAuthGroupQuotaSnapshot,
 ): boolean {
   if (snapshot.exhausted || snapshot.planUnavailable) return false;
-  const quotaMeters = (snapshot.meters ?? []).filter(isQuotaMeter);
-  if (
-    quotaMeters.length > 0
-    && !quotaMeters.every(meterHasRemainingQuota)
-  ) {
-    return false;
-  }
-  const rateLimitMeters =
-    (snapshot.meters ?? []).filter(isRateLimitMeter);
-  if (
-    rateLimitMeters.length > 0
-    && !rateLimitMeters.every(meterHasRemainingQuota)
-  ) {
-    return false;
-  }
-  if (
-    quotaMeters.length > 0
-    || rateLimitMeters.length > 0
-  ) {
-    return true;
-  }
+  const allowanceMeters = (snapshot.meters ?? []).filter((meter) => isQuotaMeter(meter) || isRateLimitMeter(meter));
+  if (allowanceMeters.length > 0) return metersProveRemainingQuota(allowanceMeters);
   const remaining =
     numberOrNull(snapshot.effectiveRemainingPercent);
   return remaining !== null && remaining > 0;
@@ -116,11 +82,10 @@ export function reconcileMemberRuntimeStateWithFreshQuotaEvidence(params: Readon
     && (!failureLimitId || meter.providerLimitId === failureLimitId));
   // Once the usage observation loses its window, a partial quota snapshot cannot replace its deadline.
   const quotaUsable = lastFailureWasUsage
-    ? !capturedDuringCooldown && !quotaSnapshot.exhausted && matchingQuotaMeters.length > 0
-      && matchingQuotaMeters.every(meter => meter.reliable !== false && meterHasRemainingQuota(meter))
+    ? !capturedDuringCooldown && !quotaSnapshot.exhausted && metersProveRemainingQuota(matchingQuotaMeters)
     : (noFailureKind || (lastFailureWasRate && quotaRetryAtMs !== null))
       && (quotaRetryAtMs === null || quotaSnapshot.capturedAtMs >= quotaRetryAtMs)
-      && snapshotProvesQuotaUsable(quotaSnapshot, false);
+      && snapshotProvesQuotaUsable(quotaSnapshot);
   const rateUsable = (lastFailureWasRate || noFailureKind || (lastFailureWasUsage && hasRateBlocker))
     && snapshotProvesRateLimitUsable(quotaSnapshot);
   if (

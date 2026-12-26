@@ -1286,6 +1286,45 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     }
   });
 
+  it('ends a pool wait only when the Session moved to another account of that pool', async () => {
+    const { RuntimeAuthRecoveryScheduler } = await import('./RuntimeAuthRecoveryScheduler');
+    const checked: string[] = [];
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => 1_000,
+      recover: async ({ sessionId }) => {
+        checked.push(sessionId);
+        return { status: 'no_eligible_member', generation: 12, groupExhausted: true, retryAtMs: 5_000, excluded: [] };
+      },
+    });
+    try {
+      for (const sessionId of ['parked', 'sibling', 'off', 'first-attempt-running', 'owner-switching']) {
+        const classification = usageLimitClassification({ resetsAtMs: 5_000, groupGeneration: 12 });
+        const intake = await scheduler.beginClassifiedFailure({ sessionId, classification,
+          resumePromptMode: sessionId === 'off' ? 'off' : 'standard' });
+        if (sessionId === 'first-attempt-running') continue;
+        await scheduler.settleResultByKey({ sessionId, serviceId: classification.serviceId,
+          profileId: classification.profileId, groupId: classification.groupId, expectedAttemptId: intake.attemptId,
+          result: { status: 'no_eligible_member', generation: 12, groupExhausted: true, retryAtMs: 5_000, excluded: [] },
+          classificationFailureKind: classification.kind, classificationResetsAtMs: 5_000 });
+      }
+      // The owner's own switch request replaces the wait and continues the Session itself.
+      await scheduler.beginClassifiedFailure({ sessionId: 'owner-switching',
+        classification: usageLimitClassification({ resetsAtMs: null, groupGeneration: undefined }) });
+      const switched = { serviceId: 'happier.agent.codex/openai-codex', groupId: 'codex-main', profileId: 'backup' };
+      await scheduler.wakeAfterPoolSwitch({ sessionId: 'parked', target: { ...switched, profileId: 'primary' } });
+      await scheduler.wakeAfterPoolSwitch({ sessionId: 'parked', target: { ...switched, groupId: 'other-pool' } });
+      await scheduler.wakeAfterPoolSwitch({ sessionId: 'off', target: switched });
+      await scheduler.wakeAfterPoolSwitch({ sessionId: 'first-attempt-running', target: switched });
+      await scheduler.wakeAfterPoolSwitch({ sessionId: 'owner-switching', target: switched });
+      expect(checked).toEqual([]);
+      await scheduler.wakeAfterPoolSwitch({ sessionId: 'parked', target: switched });
+      expect(checked).toEqual(['parked']);
+      expect(scheduler.read('sibling')).toMatchObject({ status: 'waiting', nextRetryAtMs: 5_000 });
+    } finally {
+      scheduler.dispose();
+    }
+  });
+
   it('rechecks a transiently unavailable alternative before the exhausted account weekly reset', async () => {
     const { RuntimeAuthRecoveryScheduler } = await loadModule();
     const scheduler = new RuntimeAuthRecoveryScheduler({

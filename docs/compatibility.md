@@ -10793,9 +10793,12 @@ The field adds no selection authority, recovery version or database migration.
 
 Member runtime state adds optional `lastFailureProviderLimitId` so fresh,
 reliable positive quota evidence can be matched to the failed allowance after
-the existing policy cooldown. Absence retains account-level matching; stale
-observations cannot clear the blocker. Predictive soft-switch freshness is
-unchanged.
+the existing policy cooldown. A second report of the same rejection (same failure
+kind and same deadline) without an allowance id keeps the recorded id. Absence
+retains account-level matching: at least one usage allowance must have a reading,
+and every reading must have quota left. An allowance without a reading, such as
+an idle five-hour window, is not evidence in either direction. Stale observations
+cannot clear the blocker. Predictive soft-switch freshness is unchanged.
 
 ### Claude pool native waiting preference (development)
 

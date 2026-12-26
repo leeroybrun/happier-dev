@@ -88,6 +88,32 @@ describe('buildConnectedServiceAuthGroupObservedFailureMemberState', () => {
         }
     });
 
+    it.each([
+        { order: 'the unnamed report last', named: 1_000, unnamed: 1_400, namedFirst: true },
+        { order: 'the unnamed report first', named: 1_400, unnamed: 1_000, namedFirst: false },
+        { order: 'an older named report persisted last', named: 1_000, unnamed: 1_400, namedFirst: false },
+    ])('keeps the failing window when a provider reports one rejection twice, with $order', ({ named, unnamed, namedFirst }) => {
+        const rejection = { reason: 'usage_limit', retryAtMs: 90_000, cooldownMs: 30_000, planType: null };
+        const reports = [
+            { ...rejection, providerLimitId: 'weekly', observedAtMs: named },
+            { ...rejection, providerLimitId: null, observedAtMs: unnamed },
+        ];
+        const [first, second] = namedFirst ? reports : [...reports].reverse();
+        expect(buildConnectedServiceAuthGroupObservedFailureMemberState({ ...second!,
+            existing: buildConnectedServiceAuthGroupObservedFailureMemberState({ ...first!, existing: {} }),
+        })).toMatchObject({ lastFailureKind: 'usage_limit', lastFailureProviderLimitId: 'weekly',
+            lastObservedAtMs: 1_400, quotaExhaustedUntilMs: 90_000 });
+    });
+
+    it('does not borrow the earlier window for an unnamed failure with a different reset', () => {
+        expect(buildConnectedServiceAuthGroupObservedFailureMemberState({
+            existing: { lastFailureKind: 'usage_limit', lastFailureProviderLimitId: 'weekly',
+                lastObservedAtMs: 1_000, quotaExhaustedUntilMs: 90_000 },
+            reason: 'usage_limit', providerLimitId: null, retryAtMs: 95_000,
+            cooldownMs: 30_000, planType: null, observedAtMs: 2_000,
+        })).not.toHaveProperty('lastFailureProviderLimitId');
+    });
+
     it.each([null, 6_000, 100_000_000])('records model entitlement with the provider deadline or configured cooldown (%s)', (retryAtMs) => {
         expect(buildConnectedServiceAuthGroupObservedFailureMemberState({
             existing: {},
