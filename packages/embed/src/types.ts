@@ -1,4 +1,11 @@
-import type { EmbedCredentialInputV1, EmbedCredentialRequestV1, EmbedErrorCodeV1, EmbedStateV1, EmbedStyleV1, EmbedUiOverridesV1 } from '@happier-dev/protocol/embed';
+import type {
+  EmbedCredentialInputV1,
+  EmbedCredentialRequestV1,
+  EmbedErrorCodeV1,
+  EmbedStateV1,
+  EmbedUiOverridesV1,
+} from '@happier-dev/protocol/embed/embedBridgeV1';
+import type { EmbedStyleV1 } from '@happier-dev/protocol/embed/embedStyleV1';
 import type { EmbedColorTokenId } from './themeTokenIds.js';
 
 export type EmbedStyle = Omit<EmbedStyleV1, 'v' | 'colors'> & {
