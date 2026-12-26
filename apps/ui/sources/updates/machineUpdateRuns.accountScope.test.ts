@@ -8,6 +8,8 @@ import type { ActionExecutorDeps } from '@happier-dev/protocol/actions/executor/
 import type { CapabilitiesInvokeRequest } from '@/sync/api/capabilities/capabilitiesProtocol';
 import { installSessionOpsNetworkBoundary } from '@/dev/testkit/harness/sessionOpsNetworkBoundary';
 import { loadSyncSingletonForTests } from '@/dev/testkit/harness/syncSingletonLoader';
+import { createDeferred } from '@/dev/testkit/hooks/createDeferred';
+import { buildAgentCliUpdateItem } from './items/buildMachineUpdateItems';
 import type { UpdateItem } from './items/updateItem';
 
 const boundary = vi.hoisted(() => ({
@@ -92,27 +94,56 @@ describe('machine update account scope at the real RPC credential boundary', () 
         await vi.waitFor(() => expect(getMachineCapabilitiesCacheState('studio', scope.serverId, MACHINE_UPDATE_FACTS_CACHE_SALT, scope.accountId)?.status).toBe('idle'));
     });
 
-    it('re-reads fresh latest-version facts through the capability cache after an agent update on the initiating Account', async () => {
+    it.each(['loaded', 'error'] as const)('keeps an agent update active until the initiating Account’s version read settles (%s)', async (result) => {
         const { getMachineCapabilitiesCacheState } = await import('@/hooks/server/useMachineCapabilitiesCache');
+        const entered = createDeferred<void>();
+        const release = createDeferred<void>();
+        const agent = {
+            agentId: 'claude', title: 'Agent', installed: true, version: '2.1.282', latestVersion: '2.1.283',
+            platform: { supported: true }, update: { supported: true, command: null }, stale: false,
+        };
+        const row = (version: string | null) => buildAgentCliUpdateItem({
+            machineId: 'studio', online: true, agent: { ...agent, version },
+            task: observeMachineUpdateRun(readMachineUpdateRuns(scope), 'studio:agent:claude'),
+        });
         network.setRpcResponder(async (request) => {
             expect(request.serverUrl).toBe(homeUrl);
             expect(request.targetId).toBe('studio');
-            if (request.method === RPC_METHODS.CAPABILITIES_DETECT) return { protocolVersion: 1, results: {} };
-            if (request.method === 'daemon.agents.install.start') return { ok: true, jobId: 'job-refresh' };
-            if (request.method === 'daemon.agents.install.list') return { ok: true, jobs: [] };
-            if (request.method === 'daemon.agents.install.read') return { ok: true, steps: [], progress: [], events: [],
+            if (request.method === RPC_METHODS.CAPABILITIES_DETECT) {
+                entered.resolve();
+                await release.promise;
+                if (result === 'error') throw new Error('Version check failed');
+                return { protocolVersion: 1, results: {
+                    'cli.claude': { ok: true, checkedAt: Date.now(), data: {
+                        available: true, version: '2.1.283', latestVersion: '2.1.283', updateSupported: true,
+                    } },
+                } };
+            }
+            if (request.method === RPC_METHODS.DAEMON_AGENTS_INSTALL_START) return { ok: true, jobId: 'job-refresh' };
+            if (request.method === RPC_METHODS.DAEMON_AGENTS_INSTALL_LIST) return { ok: true, jobs: [] };
+            if (request.method === RPC_METHODS.DAEMON_AGENTS_INSTALL_READ) return { ok: true, steps: [], progress: [], events: [],
                 nextCursor: 0, done: true, outcome: { kind: 'succeeded', version: '2.1.283' } };
             throw new Error('Unexpected update RPC');
         });
-        await runMachineItemUpdate(item('agent-fresh-facts', { kind: 'agent-cli', agentId: 'claude' }), { scope });
-
-        await vi.waitFor(() => expect(getMachineCapabilitiesCacheState('studio', scope.serverId, MACHINE_UPDATE_FACTS_CACHE_SALT, scope.accountId)?.status).toBe('loaded'));
+        const before = row(agent.version);
+        expect(before).toMatchObject({ state: 'available', action: { kind: 'run', verb: 'update' } });
+        const execution = runMachineItemUpdate(before!, { scope });
+        try {
+            await entered.promise;
+            expect(row(agent.version)).toMatchObject({ state: 'running', action: { kind: 'none' } });
+        } finally {
+            release.resolve();
+            await execution;
+            await vi.waitFor(() => expect(getMachineCapabilitiesCacheState('studio', scope.serverId, MACHINE_UPDATE_FACTS_CACHE_SALT, scope.accountId)?.status).toBe(result));
+        }
         const refreshes = network.requests.filter(request => request.method === RPC_METHODS.CAPABILITIES_DETECT);
         expect(refreshes).toEqual([expect.objectContaining({ serverUrl: homeUrl, targetId: 'studio', payload: expect.objectContaining({
             bypassCache: true,
             requests: expect.arrayContaining([{ id: 'cli.claude', params: { includeLatestVersion: true } }]),
         }) })]);
-        expect(observeMachineUpdateRun(readMachineUpdateRuns(scope), 'agent-fresh-facts')).toMatchObject({ running: false, errorMessage: null });
+        await vi.waitFor(() => expect(row(result === 'loaded' ? agent.latestVersion : null)).toMatchObject({
+            state: result === 'loaded' ? 'upToDate' : 'unknown', action: { kind: 'none' },
+        }));
     });
 
     it('lets each Account start an update for the same Machine on the same Home', async () => {

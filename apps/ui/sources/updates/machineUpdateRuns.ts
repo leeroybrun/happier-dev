@@ -395,23 +395,28 @@ export async function startMachineAgentItemUpdate(item: UpdateItem, scope: Serve
         } else job = await startAgentInstallJob(target, 'update', options);
         // The Action returns the real job id immediately. The existing store keeps settlement
         // observable when the row closes, and the batch can wait on that very same admitted job.
-        void (async () => {
+        fireAndForget((async () => {
+            let completed: 'finished' | 'alreadyCurrent' | null = null;
             try {
                 const outcome = await waitForAgentInstallJob(target);
                 if (outcome.kind === 'failed') {
                     setRecord(scope, item.id, { status: 'failed', message: presentAgentInstallJobFailure(outcome).body });
-                } else if (outcome.version !== null && outcome.version === item.currentVersion) {
-                    setRecord(scope, item.id, { status: 'alreadyCurrent' });
                 } else {
-                    setRecord(scope, item.id, { status: 'finished' });
-                    recordUpdateCompleted(scope, item.id);
+                    completed = outcome.version !== null && outcome.version === item.currentVersion ? 'alreadyCurrent' : 'finished';
                 }
             } catch (error) {
                 setRecord(scope, item.id, { status: 'failed', message: presentAgentInstallJobRpcFailure(error).body });
             } finally {
-                refreshMachineUpdateFacts(scope.serverId, target.machineId, { accountScope: scope });
+                try {
+                    await refreshMachineUpdateFacts(scope.serverId, target.machineId, { accountScope: scope });
+                } finally {
+                    if (completed) {
+                        setRecord(scope, item.id, { status: completed });
+                        if (completed === 'finished') recordUpdateCompleted(scope, item.id);
+                    }
+                }
             }
-        })();
+        })(), { tag: 'startMachineAgentItemUpdate.refreshFacts' });
         return job;
     } catch (error) {
         setRecord(scope, item.id, { status: 'failed', message: presentAgentInstallJobRpcFailure(error).body });
