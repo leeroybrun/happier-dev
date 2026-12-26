@@ -21,6 +21,7 @@ import {
     decryptArtifactListItem,
     decryptArtifactListItems,
     fetchAndApplyArtifactsList,
+    openArtifactsWithBodiesFromApi,
     resolveArtifactProvenanceDataKey,
     type ArtifactDataKeyCache,
 } from './syncArtifacts';
@@ -521,6 +522,28 @@ describe('resolveArtifactDataKeys real-boundary account-notice batching and curr
                 isDecrypted: true,
                 title: 'Current Notice 2',
             });
+        } finally {
+            encryption.retireAccountMaterial();
+        }
+    });
+
+    it('opens older content that a page brought along with a new recovery key', async () => {
+        const [currentRoot, predecessorRoot] = [deterministicBytes(61, 32), deterministicBytes(62, 32)];
+        const predecessor = await createXWingDraft11Recipient(deriveAccountXWingSeedV1(predecessorRoot));
+        const encryption = Encryption.createForRotatedAccount({
+            readContentRoot: async () => currentRoot.slice(),
+            readHistory: { readContent: async () => ({ legacyContentKey: new Uint8Array(32), predecessorContentRoots: [predecessorRoot.slice()] }) },
+        });
+        try {
+            const dataKey = deterministicBytes(63, 32);
+            const row = { ...await buildEncryptedArtifact({
+                id: 'older-item', ownerAccountId: 'owner-rot', dataKey, title: 'Older item',
+                envelope: await sealOtherEnvelope({ recipientPublicKey: predecessor.publicKey, purpose: 'artifact', dataKey, seed: 900 }),
+            }), body: await new ArtifactEncryption(dataKey).encryptBody({ body: 'older text' }), bodyVersion: 1 };
+            const opened = await openArtifactsWithBodiesFromApi({ credentials: { token: 'token-rot', secret: 'secret-rot' } as never,
+                serverId: 'home-rot', encryption, artifactDataKeys: new Map(), artifacts: [row as never] });
+            expect(opened).toEqual([{ status: 'fulfilled', value: expect.objectContaining({
+                artifact: expect.objectContaining({ isDecrypted: true, body: 'older text' }) }) }]);
         } finally {
             encryption.retireAccountMaterial();
         }

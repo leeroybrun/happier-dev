@@ -1381,7 +1381,8 @@ async function openArtifactReadBatchFromApi(params: Omit<ArtifactBodyBatchReadPa
     const { encryption, artifactDataKeys, detailReads } = params;
     if (!shouldContinue()) return [];
     const artifacts = detailReads.flatMap(item => item.ok && (!params.ownerOnly || item.artifact.access === 'owner') ? [item.artifact] : []);
-    const workClass = params.workClass ?? 'bulk';
+    // Somebody asked for this content; only an inventory names itself bulk, which leaves out what an earlier recovery key opens.
+    const workClass = params.workClass ?? 'interactive';
     const provenanceKeys = new Map<string, Uint8Array | null>();
     const contentKeys = await resolveArtifactDataKeys({ artifacts, encryption, artifactDataKeys, provenanceKeys, workClass });
     throwIfAborted(params.signal);
