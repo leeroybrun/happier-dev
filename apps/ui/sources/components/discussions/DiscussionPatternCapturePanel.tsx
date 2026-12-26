@@ -661,7 +661,12 @@ function CaptureStepRow(
           selected={step.participant}
           onResolve={picked => {
             setBrowsingParticipants(false);
-            if (picked && 'kind' in picked && props.accountLifetime.isCurrent()) props.onChoose({ participant: picked });
+            if (!picked || !('kind' in picked) || !props.accountLifetime.isCurrent()) return;
+            // Whoever uses the pattern later brings their own Agent and model.
+            if (picked.kind === 'agent') {
+              const { presetEngineFallback: _ownEngine, ...participant } = picked;
+              props.onChoose({ participant });
+            } else props.onChoose({ participant: picked });
           }}
         /> : <>
         {props.reasons.length > 1

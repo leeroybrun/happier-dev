@@ -46,7 +46,7 @@ import type { WorkflowSessionContentPlacementRefusalV1, WorkflowTargetUnavailabl
 import type { ArmedWorkflowCopyV1 } from './armedWorkflowCopyV1.js';
 import type { WorkflowArtifactRevisionV1 } from './workflowIdsV1.js';
 import { readWorkflowContextConsumerV1, readWorkflowSessionContentPlacementRefusalV1, type WorkflowSessionContentPlacementV1 } from './workflowSessionContentPlacementV1.js';
-import { normalizeAuthoredExecutableParticipantSelectionV1 } from '../discussions/executableParticipants.js';
+import { normalizeAuthoredExecutableParticipantSelectionV1, type AuthoredAgentParticipantSelectionV1 } from '../discussions/executableParticipants.js';
 import { mergeSessionStartAutomationsV1, prepareSessionStartV1, projectSessionStartPresetV1, type SessionStartRoutingV1 } from '../sessions/creation/resolveSessionStartV1.js';
 import type { SessionStartConnectedServiceRefusalV1 } from '../sessions/creation/sessionStartConnectedServicesV1.js';
 import type { ManagedSessionDefaultsContext } from '../teams/managedDefaults.js';
@@ -901,7 +901,11 @@ async function materializeWorkflowV1(input: MaterializeWorkflowAcceptedSnapshotV
   };
   const resolveProfileSelection = async (profileId: string | undefined, selection: WorkflowResolvedStepSelectionV1,
     target: WorkflowRunExecutionTargetV1, blockId: string, workflowRoles: WorkflowDefinitionV1['roles'],
-    existingRole?: ResolvedRoleV1, options?: { roleSuppliedEngine?: boolean; completeParticipant?: boolean; agentStep?: boolean; suppressInheritedAutomations?: boolean; secretReferenceOverlay?: SecretReferenceOverlayV1 },
+    existingRole?: ResolvedRoleV1, options?: {
+      roleSuppliedEngine?: boolean; completeParticipant?: boolean; agentStep?: boolean; suppressInheritedAutomations?: boolean;
+      secretReferenceOverlay?: SecretReferenceOverlayV1;
+      presetEngineFallback?: AuthoredAgentParticipantSelectionV1['presetEngineFallback'];
+    },
   ): Promise<WorkflowMaterializationFailure | { ok: true; selection: WorkflowResolvedStepSelectionV1; role?: ResolvedRoleV1;
     configuration?: SessionSpawnNewSelectionV2['configuration'];
     admittedPresetSecretBindingsV1?: AdmittedPresetSecretBindingsV1; initialTriggers?: WorkflowMaterializedLeafV1['initialTriggers'] }> => {
@@ -913,9 +917,17 @@ async function materializeWorkflowV1(input: MaterializeWorkflowAcceptedSnapshotV
     const authoredModel = options?.roleSuppliedEngine ? undefined : readAuthoredSessionModelSelection(selection);
     const needsSessionDefault = options?.completeParticipant && !routing
       && !(preset && getProfileDefaultBackendTarget(preset)) && !role?.engine;
-    const fallbackEngine = needsSessionDefault
-      ? (await readRoleSelection()).defaultEngine : undefined;
-    const parent = fallbackEngine ? { target: readWorkflowStartRouting(fallbackEngine.agentTargetKey) } : undefined;
+    const fallback = options?.presetEngineFallback;
+    const fallbackEngine = fallback ?? (needsSessionDefault ? (await readRoleSelection()).defaultEngine : undefined);
+    const fallbackTarget = fallbackEngine && readWorkflowStartRouting(fallbackEngine.agentTargetKey);
+    if (fallback && !fallbackTarget) return unavailable(blockId);
+    const fallbackConfiguration = fallback?.configuration;
+    const unset = { value: null, updatedAtMs: fallbackConfiguration?.mode.updatedAtMs ?? 0 };
+    const parent = fallbackTarget ? {
+      target: fallbackTarget,
+      modelSelection: fallback?.modelSelection,
+      configuration: fallbackConfiguration && { ...fallbackConfiguration, model: unset, permissionIntent: unset },
+    } : undefined;
     const start = prepareSessionStartV1({
       composer: {
         target: options?.roleSuppliedEngine ? undefined : routing,
@@ -1178,6 +1190,7 @@ async function materializeWorkflowV1(input: MaterializeWorkflowAcceptedSnapshotV
                     ...(reviewSession ? { permissionMode: 'read-only' as const } : {}),
                   }, { kind: 'session' }, leaf.id, definition.roles, role, {
                     completeParticipant: true, suppressInheritedAutomations: reviewSession,
+                    presetEngineFallback: value.presetEngineFallback,
                   });
                   if (!admitted.ok) return admitted;
                   role = admitted.role;

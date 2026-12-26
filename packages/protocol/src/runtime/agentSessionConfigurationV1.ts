@@ -86,6 +86,9 @@ const AgentSessionConfigurationSnapshotCoreV1Schema = lazyZodSchema(() => z.stri
   providerEnvironment: z.optional(AgentSessionProviderEnvironmentV1Schema),
 }));
 
+export const AgentSessionModeAndOptionsV1Schema = lazyZodSchema(() =>
+  z.pick(AgentSessionConfigurationSnapshotCoreV1Schema, { mode: true, options: true }));
+
 export const AgentSessionConfigurationSnapshotV1Schema = lazyZodSchema(() => withStrictJsonInput(AgentSessionConfigurationSnapshotCoreV1Schema.check(z.superRefine(refineContinuationExcludesEnvironment))));
 
 export type AgentSessionConfigurationUpdateV1 = z.infer<

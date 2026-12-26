@@ -202,6 +202,7 @@ type Fixtures = {
   prepareWorkspace?: Parameters<typeof createWorkflowAccountRunActionOwner>[0]['prepareWorkspace'];
   reviewSessionAccess?: (observation: number) => boolean;
   freshSessionId?: string;
+  onFreshSessionStart?: (launch: unknown) => void;
   machineAdmission?: ActionExecutorContext['machineAdmission'];
   observeNativeStart?: (
     ...args: [...Parameters<NonNullable<ActionExecutorDeps['executionRunStart']>>, runId: string]
@@ -553,9 +554,12 @@ function harness(fixtures: Fixtures = {}) {
   }; };
   const freshConversations = createProductionWorkflowConversationOwner({ machineId: workspace.machineId,
     createFreshConversation: async ({ selection, launch }) => {
-      expect(launch).toMatchObject({ agentTarget, permissionMode: 'read-only',
-        configuration: { workspaceWrites: 'deny' }, executionTarget: { serverId: 'home', machineId: 'machine' } });
-      expect(selection.permissionMode).toBe('read-only');
+      if (fixtures.onFreshSessionStart) fixtures.onFreshSessionStart(launch);
+      else {
+        expect(launch).toMatchObject({ agentTarget, permissionMode: 'read-only',
+          configuration: { workspaceWrites: 'deny' }, executionTarget: { serverId: 'home', machineId: 'machine' } });
+        expect(selection.permissionMode).toBe('read-only');
+      }
       return { sessionId: fixtures.freshSessionId!, ...workspace };
     },
     resolveSharedRunConversation: async () => null, resolveProducerConversation: async () => null,
@@ -797,6 +801,32 @@ describe('built-ins through accepted materialization and native leaf adapters', 
       expect(reviewed.text).toContain('EXACT-ANSWER');
       expect(reviewed.text).not.toContain('OTHER-ROLE-ANSWER');
     }
+  });
+  it.each(['Code', 'Fixed Claude'] as const)('starts %s with the resolved model and source', async presetName => {
+    const { DEFAULT_SESSION_PRESET_ID, readBuiltInSessionPreset } = await import('@happier-dev/protocol/profiles/visibilityV1');
+    const code = readBuiltInSessionPreset(DEFAULT_SESSION_PRESET_ID)!;
+    const modelSelection = { v: 2 as const, updatedAt: 1,
+      ref: { source: 'account_provider_connection' as const, agentTargetKey: otherEngine, providerConnectionId: 'private-zai', modelId: 'GLM-4.7' } };
+    const fixedModel = { ...modelSelection, ref: { ...modelSelection.ref, providerConnectionId: 'fixed-source', modelId: 'fixed-model' } };
+    const preset = presetName === 'Code' ? code : { ...code, id: 'fixed-claude', name: presetName, isBuiltIn: false,
+      preferredAgentTargetKey: otherEngine, preferredModelSelection: fixedModel };
+    const configuration = { mode: { value: 'plan', updatedAtMs: 1 }, options: { verbosity: { value: 'low', updatedAtMs: 1 } } };
+    const participant = { kind: 'agent', choice: { kind: 'preset', presetId: preset.id, presetName },
+      placement: { executionTarget: { serverId: 'home', machineId: workspace.machineId },
+        directory: { kind: 'path', path: workspace.directory } },
+      presetEngineFallback: { agentTargetKey: otherEngine, modelSelection, configuration } };
+    const snapshot = await accepted(builtin('fresh-opinions'),
+      { question: 'Compare', participants: [participant, participants[0]!], synthesis: false }, true, false,
+      { effects: { readLaunchProfile: async id => id === preset.id ? preset : null } });
+    const onFreshSessionStart = vi.fn();
+    const h = harness({ freshSessionId: 'code-reviewer', onFreshSessionStart });
+    const outcome = await h.runAccepted(snapshot);
+    expect(onFreshSessionStart, JSON.stringify({ outcome, failures: h.store.list()
+      .filter(row => row.lifecycle === 'failed').map(row => ({ blockId: row.blockId, reason: row.reason, message: row.reasonMessage })) }))
+      .toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        agentTarget: otherAgentTarget, profileId: preset.id, modelSelection: presetName === 'Code' ? modelSelection : fixedModel,
+        configuration: expect.objectContaining({ mode: configuration.mode, options: configuration.options }),
+      }));
   });
   it('runs Fresh opinions independently and skips synthesis when every participant passes', async () => {
     const h = harness({ reply: () => ({ kind: 'pass' }) });

@@ -57,7 +57,7 @@ it('names a Preset without its own Agent by the Agent and model its start takes:
         selectionsByScope: {}, serverId: scope.serverId, backendTarget: codex, selection: { modelSelection: model('used-last') }, updatedAt: 1 }) } }));
     const lifetime = captureActiveServerAccountScopeLifetime()!;
     const hook = await renderHook(() => useParticipantStartAsSources(lifetime, 'review-machine'));
-    const start = () => hook.getCurrent()?.presetStart(DEFAULT_SESSION_PRESET_ID, 'review-machine');
+    const start = () => hook.getCurrent()?.presetStart(DEFAULT_SESSION_PRESET_ID, 'review-machine')?.label;
     const named = (modelId: string) => t('workflows.start.participantModel', { agent: joinHappierFacts('Codex', modelId), machine: 'Review computer' });
     expect(start()).toBe(named('used-last'));
     await act(async () => storage.setState(state => ({ settings: { ...state.settings,

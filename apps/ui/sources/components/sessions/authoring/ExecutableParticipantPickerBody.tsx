@@ -29,7 +29,7 @@ const WORKFLOW_PARTICIPANTS = {
   who: ['role', 'preset', 'newAgent', 'session', 'bot'], machine: 'fixed', folder: 'fixed',
 } as const satisfies ContextualStartAdmissibleSet;
 const NEW_WORKFLOW_PARTICIPANTS = { ...WORKFLOW_PARTICIPANTS, who: ['role', 'preset', 'newAgent'] } as const satisfies ContextualStartAdmissibleSet;
-const WORKFLOW_START_AS = { kinds: ['role', 'preset'] } as const;
+const WORKFLOW_START_AS = { kinds: ['role', 'preset'], includePresetEngineFallback: true } as const;
 const noChange = () => undefined;
 
 function sameParticipant(left: AuthoredExecutableParticipantSelectionV1, right: AuthoredExecutableParticipantSelectionV1): boolean {

@@ -3,6 +3,9 @@ import { lazyZodSchema } from '../lazyZodSchema.js';
 import { ActionSessionAddressV1Schema } from '../actions/sessionTargetV1.js';
 import { SessionSpawnNewSelectionV2BaseSchema, SessionSpawnNewSelectionV2Schema } from '../sessions/creation/sessionSpawnNewSelectionV2.js';
 import { SingleAgentChoiceV1Schema } from '../sessions/authoring/authoredAgentChoiceV1.js';
+import { BackendTargetKeyV2Schema, backendTargetKeysMatch } from '../backends/targets/backendTargetRefV2.js';
+import { SessionModelSelectionSchema } from '../providers/selection/v2.js';
+import { AgentSessionModeAndOptionsV1Schema } from '../runtime/agentSessionConfigurationV1.js';
 
 /** Shared read-only choice. A model has no Session or resource ownership until admission. */
 export const ExecutableSessionParticipantSelectionV1Schema = lazyZodSchema(() =>
@@ -31,7 +34,22 @@ export const AuthoredAgentParticipantSelectionV1Schema = lazyZodSchema(() => z.s
   kind: z.literal('agent'),
   choice: SingleAgentChoiceV1Schema,
   placement: z.pick(SessionSpawnNewSelectionV2BaseSchema, { executionTarget: true, directory: true, terminal: true }),
-}));
+  /** The starting person's engine for choices left open by the saved Preset. */
+  presetEngineFallback: z.optional(z.strictObject({
+    agentTargetKey: BackendTargetKeyV2Schema,
+    modelSelection: z.optional(SessionModelSelectionSchema),
+    configuration: z.optional(AgentSessionModeAndOptionsV1Schema),
+  })),
+}).check(z.superRefine(({ choice, presetEngineFallback }, context) => {
+  if (!presetEngineFallback) return;
+  if (choice.kind !== 'preset') {
+    context.addIssue({ code: 'custom', path: ['presetEngineFallback'], message: 'An engine fallback belongs to a preset choice' });
+  } else if (presetEngineFallback.modelSelection && !backendTargetKeysMatch(
+    presetEngineFallback.agentTargetKey, presetEngineFallback.modelSelection.ref.agentTargetKey,
+  )) {
+    context.addIssue({ code: 'custom', path: ['presetEngineFallback', 'modelSelection'], message: 'The model must belong to the fallback agent' });
+  }
+})));
 export type AuthoredAgentParticipantSelectionV1 = z.infer<typeof AuthoredAgentParticipantSelectionV1Schema>;
 
 export const AuthoredExecutableParticipantSelectionV1Schema = lazyZodSchema(() => z.discriminatedUnion('kind', [

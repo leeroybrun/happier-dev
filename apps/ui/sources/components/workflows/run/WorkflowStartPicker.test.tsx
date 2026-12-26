@@ -1419,6 +1419,98 @@ describe('WorkflowStartPicker plugin workflows', () => {
     expect(reopened.findByType(WorkflowRunComposer).props.values).toEqual(reviewed);
     expect(reopened.findByType(WorkflowRunComposer).props.rawTextValues).toEqual(raw);
   });
+  it.each([
+    { workflow: 'builtin:fresh-opinions' as const, fromDiscussion: true },
+    { workflow: 'builtin:debate' as const, fromDiscussion: true },
+    { workflow: 'builtin:fresh-opinions' as const, fromDiscussion: false },
+  ])('starts $workflow with the model promised by Code (Discussion: $fromDiscussion)', async ({ workflow, fromDiscussion }) => {
+    inlinePlacementPopover.active = true;
+    const { WorkflowStartDetailsBody } = await import('./WorkflowStartDetails');
+    const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
+    const { createMountedCurrentUiContextWrapper } = await import('@/dev/testkit/harness/mountedCurrentUiContext');
+    const { rememberLastUsedBackendSelection } = await import('@/sync/domains/state/newSessionTargetUiState');
+    const { upsertRememberedEngineSelection } = await import('@/sync/domains/session/authoring/rememberedEngineSelections');
+    const { AcpCatalogRecordV1Schema } = await import('@happier-dev/protocol/acp/catalog/catalogRowsV1');
+    const { applyAcpCatalogSnapshot, resetAcpCatalogSnapshotsForTests } = await import('@/sync/store/settings/acpCatalogSnapshot');
+    const { resetAcpCatalogEngineForTests } = await import('@/sync/engine/settings/acpCatalogEngine');
+    const { BUNDLED_AGENT_CONTRIBUTION_IDENTITIES } = await import('@happier-dev/agents/agent-ids');
+    const { buildBackendTargetKeyV2 } = await import('@happier-dev/protocol/backends/targets/backendTargetRefV2');
+    const { DEFAULT_SESSION_PRESET_ID } = await import('@happier-dev/protocol/profiles/visibilityV1');
+    const lifetime = captureActiveServerAccountScopeLifetime()!;
+    resetAcpCatalogEngineForTests();
+    resetAcpCatalogSnapshotsForTests();
+    await publishMachineInventoryForTest(lifetime.scope, [storage.getState().machines['machine-1']!]);
+    storage.setState({ settingsScope: lifetime.scope });
+    const agentTarget = { kind: 'agent', identity: BUNDLED_AGENT_CONTRIBUTION_IDENTITIES.claude } as const;
+    const agentTargetKey = buildBackendTargetKeyV2(agentTarget);
+    const modelSelection = { v: 2 as const, updatedAt: 1,
+      ref: { source: 'account_provider_connection' as const, agentTargetKey, providerConnectionId: 'private-zai', modelId: 'GLM-4.7' } };
+    const modeId = 'plan';
+    const overrides = { v: 1 as const, updatedAt: 1, overrides: { verbosity: { value: 'low', updatedAt: 1 } } };
+    applyAcpCatalogSnapshot(lifetime.scope, { status: 'ready', revision: 1,
+      record: AcpCatalogRecordV1Schema.parse({ v: 1, definitions: [] }) }, true);
+    rememberLastUsedBackendSelection(lifetime.scope, { lastUsedAgent: 'claude', lastUsedBackendTarget: agentTarget });
+    storage.setState(state => ({ authoringMemory: { ...state.authoringMemory,
+      currentRememberedEngineSelectionsByScopeV1: upsertRememberedEngineSelection({
+        selectionsByScope: {}, serverId: lifetime.scope.serverId, backendTarget: agentTarget,
+        selection: { modelSelection, acpSessionModeId: modeId, sessionConfigOptionOverrides: overrides }, updatedAt: 1,
+      }) } }));
+    const request = 'Compare the two options';
+    if (!fromDiscussion) {
+      routeParams.id = workflow;
+      storage.setState(state => ({ authoringMemory: { ...state.authoringMemory,
+        recentMachinePaths: [{ machineId: 'machine-1', path: '/project' }],
+      } }));
+    }
+    const CurrentContext = await createMountedCurrentUiContextWrapper();
+    const screen = await renderScreen(fromDiscussion
+      ? <WorkflowStartDetailsBody accountLifetime={lifetime}
+        source={{ kind: 'catalog', workflow }} project={{ machineId: 'machine-1', directory: '/project' }}
+        retainedDraft={request} onStarted={vi.fn()}
+        prepareOrigin={async () => ({ kind: 'discussion',
+          discussion: { serverId: lifetime.scope.serverId, discussionId: 'discussion-1' },
+          addressingMessageId: 'question' })} />
+      : <SavedWorkflowRoute />, {
+      wrapper: ({ children }) => <CurrentContext>{withPanes({ children })}</CurrentContext>,
+      createNodeMock: () => ({
+        focus: () => {},
+        scrollTo: () => {},
+        measureInWindow: (receive: (x: number, y: number, width: number, height: number) => void) => receive(600, 100, 160, 40),
+      }),
+    });
+    try {
+      if (!fromDiscussion) {
+        await screen.pressByTestIdAsync('workflow-builtin-run-now');
+        await vi.waitFor(() => expect(screen.findAllByType(WorkflowRunComposer)).toHaveLength(1));
+        await act(async () => screen.findByType(WorkflowRunComposer).props.onChangeValues({ question: request }));
+      }
+      await vi.waitFor(() => expect(screen.findByTestId('workflow-run-inputs-participants-chip')).not.toBeNull());
+      await screen.pressByTestIdAsync('workflow-run-inputs-participants-chip');
+      const picker = 'workflow-run-inputs-participants-picker';
+      await vi.waitFor(() => expect(screen.findByTestId(picker)).not.toBeNull());
+      await screen.pressByTestIdAsync(picker);
+      const code = `start-as-row:preset:${DEFAULT_SESSION_PRESET_ID}`;
+      await vi.waitFor(() => expect(screen.getTextContent()).toContain('GLM-4.7'));
+      await screen.pressByTestIdAsync(code);
+      await screen.pressByTestIdAsync('start-as-row:preset:builtin:work');
+      await screen.pressByTestIdAsync('executable-participant-picker-done');
+      await vi.waitFor(() => expect(screen.findHostByTestId('workflow-run-inputs-run')?.props.accessibilityState?.disabled).toBe(false));
+      await screen.pressByTestIdAsync('workflow-run-inputs-run');
+      await vi.waitFor(() => expect(starts()).toHaveLength(1));
+      expect(starts()[0]!.input.inputs?.participants).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'agent', choice: expect.objectContaining({ kind: 'preset', presetId: DEFAULT_SESSION_PRESET_ID }),
+          presetEngineFallback: { agentTargetKey, modelSelection, configuration: {
+            mode: { value: modeId, updatedAtMs: 1 }, options: { verbosity: { value: 'low', updatedAtMs: 1 } },
+          } } }),
+        expect.objectContaining({ kind: 'agent', choice: expect.objectContaining({ kind: 'preset', presetId: 'builtin:work' }) }),
+      ]));
+    } finally {
+      await screen.unmount();
+      rememberLastUsedBackendSelection(lifetime.scope, { lastUsedAgent: null, lastUsedBackendTarget: null });
+      resetAcpCatalogEngineForTests();
+      resetAcpCatalogSnapshotsForTests();
+    }
+  });
   it('opens a reference-only Discussion Start tab without posting or admitting work', async () => {
     const { useDiscussionWorkflowRun } = await import('@/components/discussions/useDiscussionWorkflowRun');
     const { useAppPaneScope } = await import('@/components/appShell/panes/hooks/useAppPaneScope');

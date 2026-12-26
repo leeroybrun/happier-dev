@@ -91,7 +91,8 @@ export function useContextualStartParticipantSourceFromDiscovery(input: Contextu
     }, [input.enabled, input.showWhere, onProject, where.project]);
     const { startAs } = input;
     const startAsSections = useParticipantStartAsSections(startAs?.sources && startAs.placement
-        ? { kinds: startAs.kinds, answersOnly: startAs.answersOnly, sources: startAs.sources, placement: startAs.placement, canStart: startAs.canStart } : undefined,
+        ? { kinds: startAs.kinds, answersOnly: startAs.answersOnly, sources: startAs.sources, placement: startAs.placement, canStart: startAs.canStart,
+            includePresetEngineFallback: startAs.includePresetEngineFallback } : undefined,
     input.query ?? query, input.selected, input.onChoose);
     const sections = React.useMemo(() => [...startAsSections, ...[...(who.peopleSection ? [who.peopleSection] : []), ...[...who.sections]
             .sort((a, b) => Number(a.id !== 'agents-models') - Number(b.id !== 'agents-models')).map(section => ({ ...section,
