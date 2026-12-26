@@ -160,7 +160,7 @@ describe("Account-status Session access effects (SQLite integration)", () => {
         expect(await db.userKVStore.count({ where: {
             accountId: f.target.id,
             value: { not: null },
-        } })).toBe(0);
+        } })).toBe(f.affected.length);
         expect(await db.accountChange.count({ where: {
             accountId: f.target.id,
             kind: "session",
@@ -193,7 +193,7 @@ describe("Account-status Session access effects (SQLite integration)", () => {
         expect(await db.accountChange.count({ where: { accountId: f.target.id, kind: "session" } })).toBe(0);
     });
 
-    it("publishes retained access on reactivation without resurrecting personal state", async () => {
+    it("publishes reactivated access and keeps the private drafts", async () => {
         const f = await fixture();
         await transitionAccountStatus(f.target.id, "suspended");
         const cursorsAfterLoss = new Map((await db.accountChange.findMany({
@@ -220,6 +220,6 @@ describe("Account-status Session access effects (SQLite integration)", () => {
         expect(await db.accountSessionFollow.count({ where: { accountId: f.target.id } })).toBe(0);
         expect(await db.sessionFollowEdge.count()).toBe(0);
         expect(await db.session.count({ where: { responsibleAccountId: f.target.id } })).toBe(0);
-        expect(await db.userKVStore.count({ where: { accountId: f.target.id, value: { not: null } } })).toBe(0);
+        expect(await db.userKVStore.count({ where: { accountId: f.target.id, value: { not: null } } })).toBe(f.affected.length);
     });
 });

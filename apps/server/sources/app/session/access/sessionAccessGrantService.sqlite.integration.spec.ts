@@ -1085,7 +1085,7 @@ describe("Session access grant service (SQLite integration)", () => {
         expect(removal.effects.accountCursors.get(fixture.collaborator.id)?.resolveCursor()).toBeGreaterThan(0);
     });
 
-    it("revokes and tombstones only when the final source is removed", async () => {
+    it("revokes the final access source and retains the private draft", async () => {
         const fixture = await createFixture();
         const draftKey = await writeDraft(fixture.collaborator.id, fixture.session.id);
 
@@ -1105,7 +1105,7 @@ describe("Session access grant service (SQLite integration)", () => {
         expect(removal.ok).toBe(true);
         if (!removal.ok) return;
         expect(removal.effects.revokedAccountIds).toEqual([fixture.collaborator.id]);
-        expect(await readDraftValue(fixture.collaborator.id, draftKey)).toBeNull();
+        expect(await readDraftValue(fixture.collaborator.id, draftKey)).not.toBeNull();
         expect(await inTx(async (tx) => await resolveCurrentSessionRecipientAccountIdsInTx(tx, {
             sessionId: fixture.session.id,
         }))).toEqual([fixture.owner.id]);

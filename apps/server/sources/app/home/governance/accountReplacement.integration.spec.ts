@@ -215,8 +215,10 @@ describe("Provider-reset Account replacement", () => {
         expect(result.status).toBe("replaced");
         expect(await db.session.findUnique({ where: { id: session.id }, select: { responsibleAccountId: true } }))
             .toEqual({ responsibleAccountId: null });
+        // The unsent text stays with the Account that wrote it.
         expect(await db.userKVStore.findUnique({ where: { accountId_key: { accountId: oldAccountId, key } }, select: { value: true } }))
-            .toEqual({ value: null });
+            .toEqual({ value: expect.anything() });
+        expect(await db.userKVStore.count({ where: { accountId: replacementAccountId, key } })).toBe(0);
         const changes = await db.accountChange.findMany({ where: { entityId: session.id, kind: "session" }, select: { accountId: true } });
         expect(changes.map(change => change.accountId)).toEqual(expect.arrayContaining([oldAccountId, replacementAccountId]));
         const ownerWakes = await db.accountChange.findMany({

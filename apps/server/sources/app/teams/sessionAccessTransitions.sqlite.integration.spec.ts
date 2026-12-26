@@ -5,6 +5,7 @@ import { resolveEffectiveSessionAccess } from "@/app/session/access/sessionAcces
 import { createPresentUserSessionAccessAuthentication } from "@/app/session/access/sessionAccessAuthentication.testkit";
 import { inTx } from "@/storage/inTx";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
+import { listSessionDrafts, mutateSessionDraft, readSessionDraft } from "@/app/account/sessionDrafts/sessionDraftService";
 import { sessionDraftPhysicalKey } from "@/app/account/sessionDrafts/sessionDraftPhysicalKey";
 import { admitTeamMemberInTx } from "./memberships/membershipService";
 import {
@@ -41,7 +42,7 @@ describe("Team mutations compose Session access transitions", () => {
     }, 180_000);
     afterAll(async () => { if (harness) await harness.close(); });
 
-    async function fixture() {
+    async function fixture(seedDraft = true) {
         const owner = await db.account.create({ data: { publicKey: crypto.randomUUID(), encryptionMode: "plain" } });
         const member = await db.account.create({ data: { publicKey: crypto.randomUUID(), encryptionMode: "plain", sessionAutoFollowGroup: true } });
         const team = await db.team.create({ data: { name: "Access transitions" } });
@@ -61,7 +62,7 @@ describe("Team mutations compose Session access transitions", () => {
             .toMatchObject({ level: "edit", capabilities: { readTranscript: true } });
         const key = sessionDraftPhysicalKey({ kind: "session", sessionId: session.id });
         if (!key) throw new Error("expected Session draft key");
-        await db.userKVStore.create({ data: { accountId: member.id, key, value: new Uint8Array([1]), version: 1 } });
+        if (seedDraft) await db.userKVStore.create({ data: { accountId: member.id, key, value: new Uint8Array([1]), version: 1 } });
         const memberInput = { teamId: team.id, actorAccountId: owner.id, membershipId: membership.id };
         const groupInput = { teamId: team.id, actorAccountId: owner.id, groupId: group.id };
         const teamInput = { teamId: team.id, actorAccountId: owner.id };
@@ -72,10 +73,10 @@ describe("Team mutations compose Session access transitions", () => {
         expect(await db.session.findUnique({ where: { id: f.session.id }, select: { responsibleAccountId: true } }))
             .toEqual({ responsibleAccountId: retained ? f.member.id : null });
         expect(await db.userKVStore.findUnique({ where: { accountId_key: { accountId: f.member.id, key: f.key } }, select: { value: true } }))
-            .toEqual({ value: retained ? new Uint8Array([1]) : null });
+            .toEqual({ value: new Uint8Array([1]) });
     }
 
-    it("keeps readable state on guest downgrade, then clears it on final native Group loss", async () => {
+    it("keeps the private draft on guest downgrade and final native Group loss", async () => {
         const f = await fixture();
         expect(await inTx(tx => setTeamMemberRoleForActorInTx(tx, { ...f.memberInput, role: "guest" }))).toMatchObject({ ok: true });
         await expectPersonalState(f, true);
@@ -86,6 +87,49 @@ describe("Team mutations compose Session access transitions", () => {
         }));
         await expectPersonalState(f, false);
         expect(await db.accountChange.count({ where: { entityId: f.session.id, kind: "share" } })).toBe(0);
+    });
+
+    it("hides a removed Team member's own draft and restores it on rejoin", async () => {
+        const f = await fixture(false);
+        const address = { kind: "session" as const, sessionId: f.session.id };
+        const authentication = createPresentUserSessionAccessAuthentication();
+        const input = { accountId: f.member.id, address, authentication, epoch: "v2" as const };
+        const mutationId = "00000000-0000-4000-8000-000000000001";
+        const content = { t: "plain" as const, v: {
+            v: 1 as const,
+            address,
+            document: {
+                v: 1 as const,
+                composer: {
+                    text: { mutationId, value: "My unsent message" },
+                    mentions: { mutationId, value: [] },
+                    attachments: { mutationId, value: [] },
+                },
+                target: { kind: "session" as const, routing: {
+                    recipient: { mutationId, value: null },
+                    agentContinuation: { mutationId, value: null },
+                    executionRunDelivery: { mutationId, value: null },
+                } },
+                extensions: {},
+            },
+        } };
+        expect(await mutateSessionDraft({ ...input, expectedRevision: "absent", content })).toMatchObject({ status: "updated" });
+        expect(await readSessionDraft(input)).toMatchObject({ status: "present", record: { content } });
+        expect(await readSessionDraft({ ...input, accountId: f.owner.id })).toEqual({ status: "absent" });
+
+        const removeMember = (membershipId: string) => inTx(tx => removeTeamMemberForActorInTx(tx, {
+            ...f.memberInput, membershipId,
+        }));
+        expect(await removeMember(f.membership.id)).toMatchObject({ ok: true });
+        expect(await readSessionDraft(input)).toEqual({ status: "absent" });
+        const listInput = { accountId: f.member.id, authentication, epoch: "v2" as const };
+        expect(await listSessionDrafts(listInput)).toEqual({ items: [] });
+        expect(await listSessionDrafts({ ...listInput, sessionIds: [f.session.id] })).toEqual({ items: [] });
+
+        expect(await inTx(tx => admitTeamMemberInTx(tx, {
+            teamId: f.team.id, accountId: f.member.id, role: "member", historyAccess: "all_existing",
+        }))).toMatchObject({ ok: true });
+        expect(await readSessionDraft(input)).toMatchObject({ status: "present", record: { content } });
     });
 
     it("clears final-access state on suspension and reactivation restores the lifetime without manufacturing a Follow", async () => {

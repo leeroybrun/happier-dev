@@ -105,7 +105,7 @@ describe("Membership Session access effects (SQLite integration)", () => {
         }] })).toEqual({ ok: false, error: "recipient_changed" });
     });
 
-    it("preserves a readable draft and responsibility on role downgrade, then clears them after final Group loss", async () => {
+    it("keeps the draft and clears responsibility after final Group loss", async () => {
         const f = await fixture();
         await inTx(async tx => {
             const impacts = await captureSessionAccessMembershipImpactsInTx(tx, { accountIds: [f.member.id], changes: [{ kind: "teamRole", teamId: f.team.id }] });
@@ -123,7 +123,7 @@ describe("Membership Session access effects (SQLite integration)", () => {
             await applySessionAccessMembershipImpactsInTx(tx, { impacts: impacts.values() });
         });
         expect(await db.session.findUnique({ where: { id: f.session.id }, select: { responsibleAccountId: true } })).toEqual({ responsibleAccountId: null });
-        expect(await db.userKVStore.findUnique({ where: { accountId_key: { accountId: f.member.id, key: f.key } }, select: { value: true } })).toEqual({ value: null });
+        expect(await db.userKVStore.findUnique({ where: { accountId_key: { accountId: f.member.id, key: f.key } }, select: { value: true } })).toEqual({ value: new Uint8Array([1]) });
         expect(await db.accountChange.count({ where: { entityId: f.session.id, kind: "share" } })).toBe(0);
     });
 

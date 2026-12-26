@@ -4,7 +4,6 @@ import { portableQueryChunks } from "@/storage/portableQueryChunks";
 import { notifySessionHumanPresenceAccessChanged } from "@/app/session/humanPresence/sessionHumanPresenceService";
 import { markAccountProjectionChanges, markSessionAccountsChanged, type AccountChangePublication } from "@/app/changes/markAccountChanged";
 import { acquireSessionAccountCursorLocksInTx, type SessionAccountCursorLockOptions } from "@/app/session/changeTracking/acquireSessionAccountCursorLocksInTx";
-import { tombstoneSessionDraftsForSessionsInTx } from "@/app/account/sessionDrafts/sessionDraftService";
 import { removeRevokedAccountSessionFollowsInTx } from "@/app/session/follow/accountFollowService";
 import { readUnsafeSessionFollowAccessEdgesInTx } from "@/app/session/follow/sessionFollowAccessEdges";
 import { removeUnsafeSessionFollowEdgesInTx } from "@/app/session/follow/sessionFollowEdgeService";
@@ -190,9 +189,7 @@ export async function applySessionAccessTransitionsEffectsInTx(tx: Tx, transitio
             publications.push(...await markAccountProjectionChanges(tx, "share", shareRecipientsBySession));
         }
     }
-    // Only final read-access loss retires the person's own draft; Edit-to-View
-    // keeps it. Draft and Session cursors share the complete transition fence.
-    await tombstoneSessionDraftsForSessionsInTx(tx, revokedBySession);
+    // Unsent text stays its author's own: hidden while they have no access, back when they regain it.
     for (const publication of await markSessionAccountsChanged(tx, changedBySession)) publications.push(publication);
     await removeRevokedAccountSessionFollowsInTx(tx, revokedBySession);
 

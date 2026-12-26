@@ -126,7 +126,7 @@ describe("W69-SERVER-P9 Scale-to-500k SQL N+1, Set-Wise CASE Updates, P2029 Clif
         if (harness) await harness.close();
     });
 
-    it("1. Session access revocation batches draft tombstoning across 15 revoked accounts (15 -> 1 UserKVStore SELECT/UPDATE)", async () => {
+    it("1. Session access revocation leaves private draft storage untouched across 15 revoked Accounts", async () => {
         const owner = await db.account.create({
             data: { publicKey: null, encryptionMode: "plain" },
             select: { id: true },
@@ -168,13 +168,11 @@ describe("W69-SERVER-P9 Scale-to-500k SQL N+1, Set-Wise CASE Updates, P2029 Clif
         const remaining = await db.userKVStore.count({
             where: { key, accountId: { in: viewers.map((v) => v.id) }, value: { not: null } },
         });
-        expect(remaining).toBe(0);
+        expect(remaining).toBe(15);
 
         const summary = captured.summary!;
-        const kvSelects = countTableVerb(summary, "SELECT", "UserKVStore");
-        // Unmodified origin/v0.3 loops tombstoneSessionDraftForLifecycleInTx 15 times (45 UserKVStore SELECTs).
-        // Batching via tombstoneSessionDraftsForLifecycleInTx cuts 28 redundant per-account SELECTs (45 -> 17).
-        expect(kvSelects, `UserKVStore SELECTs should drop from 45 to <= 20 (got ${kvSelects})`).toBeLessThanOrEqual(20);
+        expect(countTableVerb(summary, "SELECT", "UserKVStore")).toBe(0);
+        expect(countTableVerb(summary, "UPDATE", "UserKVStore")).toBe(0);
     });
 
     it("2. Shared artifact folder grant batches AccountChange publication and Automation action-index lookup across 15 artifacts", async () => {
