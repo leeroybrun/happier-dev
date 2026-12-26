@@ -954,6 +954,10 @@ Each profile detail view lets you:
 - inspect the provider plan label when available
 - pin specific meters so the same meters appear as summary badges elsewhere in the UI
 
+In 0.3, if your Home temporarily cannot save a refreshed snapshot, the daemon
+retries saving the same reading with its original timestamp. Selecting **Refresh**
+again requests a new reading.
+
 ### Usage reset credits in 0.3 development
 
 Eligible Claude subscription OAuth accounts can show saved usage resets alongside

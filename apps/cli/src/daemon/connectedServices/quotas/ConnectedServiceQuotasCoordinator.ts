@@ -189,6 +189,17 @@ type ScheduledQuotaRecordTrace = {
   writeResult: 'written' | 'unchanged' | 'refused' | null;
 };
 
+type ScheduledQuotaPublication = Readonly<{
+  profile: QualifiedConnectedAccountProfileV4;
+  basis: Pick<QualifiedConnectedAccountEstablishedInvocationBasis,
+    'credentialRevision' | 'credentialConfigurationRevision' | 'isCurrent'>;
+  snapshot: AcquiredProviderAccountUsageSnapshot;
+  usageIdentity: PluginConnectedAccountDescriptorContributionV2['usageIdentity'] | undefined;
+  scopeKey: string;
+  sourceRecordId: string | undefined;
+  refreshRequestedAt: number | undefined;
+}>;
+
 /**
  * The replacement read starts one refresh interval before the reading's freshness deadline, so a
  * reading is called old only when its replacement is late. A window no longer than one interval
@@ -832,6 +843,7 @@ export class ConnectedServiceQuotasCoordinator {
     basis: string; at: number | null; recordId: string | null; serviceKey: string;
     consentRefused?: boolean;
     summaryBasis?: string;
+    pendingPublication?: ScheduledQuotaPublication;
     credentialRevision: QualifiedConnectedAccountProfileV4['credentialRevision'];
     configurationRevision: QualifiedConnectedAccountProfileV4['configurationRevision'];
     providerAccountId: string | null; providerOrganizationId: string | null;
@@ -3332,6 +3344,7 @@ export class ConnectedServiceQuotasCoordinator {
 
   public disposeInBandQuotaPersistence(): void {
     this.inBandQuotaPersistenceScheduler.dispose();
+    this.qualifiedQuotaScheduleByKey.clear();
     this.runtimeAccountIdentities.clear();
     this.sameAccountFanoutAtByKey.clear();
   }
@@ -4879,10 +4892,11 @@ export class ConnectedServiceQuotasCoordinator {
         const identity = { credentialRevision: profile.credentialRevision, configurationRevision: profile.configurationRevision,
           providerAccountId: profile.providerIdentity?.accountId ?? null,
           providerOrganizationId: profile.providerIdentity?.organizationId ?? null };
-        if (schedule && (schedule.credentialRevision !== identity.credentialRevision
+        const authorityChanged = schedule && (schedule.credentialRevision !== identity.credentialRevision
           || schedule.configurationRevision !== identity.configurationRevision
           || schedule.providerAccountId !== identity.providerAccountId
-          || schedule.providerOrganizationId !== identity.providerOrganizationId)) {
+          || schedule.providerOrganizationId !== identity.providerOrganizationId);
+        if (schedule && authorityChanged) {
           if (schedule.recordId) this.usageDaySummaryAdmission.authorityChanged(schedule.recordId, {
             source: { bindingKind: 'account', ref: profile.ref },
             expectedCredentialRevision: identity.credentialRevision, expectedConfigurationRevision: identity.configurationRevision,
@@ -4894,7 +4908,8 @@ export class ConnectedServiceQuotasCoordinator {
           groupContexts: groupContextsByAccountKey.get(qualifiedAccountQuotaKey(profile.ref)) ?? [],
           groupTargetsBasis: groupTargetsBasis(profile),
           ...(groupContextsInvalidated ? { groupContextsInvalidated: true as const } : {}),
-          summaryBasis: schedule?.summaryBasis };
+          summaryBasis: schedule?.summaryBasis,
+          pendingPublication: authorityChanged ? undefined : schedule?.pendingPublication };
         this.qualifiedQuotaScheduleByKey.set(key, schedule);
       } else if (schedule.groupContextsInvalidated || schedule.groupTargetsBasis !== groupTargetsBasis(profile) || groupContextsInvalidated) {
         const { groupContextsInvalidated: _invalidated, ...current } = schedule;
@@ -4974,6 +4989,7 @@ export class ConnectedServiceQuotasCoordinator {
       let observationIncomplete = false;
       let refreshAdmissionRefused = false;
       let pendingRefresh = false;
+      let pendingPublication = schedule.pendingPublication;
       let idleObservation: Pick<ProviderAccountUsageSnapshotV1, 'staleAfterMs' | 'meters'> | undefined;
       const settleFailure = (now: number, error?: unknown) => this.applyFailureBackoff({
         now, key, error, idleObservation,
@@ -4985,6 +5001,7 @@ export class ConnectedServiceQuotasCoordinator {
         const usageIdentity = await resolveUsageIdentity(profile.ref.service) ?? undefined;
         input.signal?.throwIfAborted();
         if (!storage) {
+          pendingPublication = undefined;
           if (usageIdentity) this.retainQualifiedAccountUsageContext(profile, usageIdentity);
           trace.reason = 'unavailable';
           return;
@@ -4997,6 +5014,24 @@ export class ConnectedServiceQuotasCoordinator {
         const refreshRequestedAt = existing?.metadata.refreshRequestedAt;
         pendingRefresh = refreshRequestedAt !== undefined && refreshRequestedAt > (existing?.metadata.fetchedAt ?? 0);
         idleObservation = existingSnapshot ?? undefined;
+        if (pendingPublication) {
+          const publication = pendingPublication;
+          const sourceRecordId = existing?.sourceResolution.recordId;
+          const sourceChanged = publication.sourceRecordId === undefined
+            ? sourceRecordId !== undefined && sourceRecordId !== publication.snapshot.recordId
+            : sourceRecordId !== publication.sourceRecordId;
+          const latestFetchedAt = Math.max(existingSnapshot?.fetchedAt ?? 0, localSnapshot?.fetchedAt ?? 0,
+            this.accountUsageStore?.resolveRecordId(publication.snapshot.recordId)?.fetchedAtMs ?? 0);
+          if (!accountStatus.consented || !isConnectedServiceCredentialHealthStatusUsable(profile.status)
+            || publication.scopeKey !== this.buildQualifiedQuotaPersistenceKey(profile.ref)
+            || !publication.basis.isCurrent()
+            || sourceChanged
+            || (refreshRequestedAt ?? 0) > (publication.refreshRequestedAt ?? 0)
+            || compareConnectedServiceQuotaObservationRecency({ existingObservedAtMs: publication.snapshot.fetchedAtMs,
+              incomingObservedAtMs: latestFetchedAt, nowMs: input.now }) === 'incoming_newer') {
+            pendingPublication = undefined;
+          }
+        }
         const settleRefreshRefusal = async (code: string) => {
           if (!existing || !existingSnapshot || !pendingRefresh || !profile.credentialRevision) return false;
           refreshAdmissionRefused = true;
@@ -5048,18 +5083,19 @@ export class ConnectedServiceQuotasCoordinator {
         }
         // Register saved Accounts as well as newly settled ones. Home Refresh is
         // source-addressed, so this must not depend on provider acquisition succeeding.
-        const initializedSource = !existingSnapshot
+        const initializedSource = !pendingPublication && !existingSnapshot
           ? await this.initializeQualifiedAccountQuotaSourceForProfile({ profile, usageIdentity, storage, signal: input.signal, stageDaySummaries: stageProfileDaySummaries })
           : null;
         initializedRecordId = initializedSource?.recordId;
-        if (failureState?.nextAllowedAt != null && input.now < failureState.nextAllowedAt && !pendingRefresh) {
+        if (failureState?.nextAllowedAt != null && input.now < failureState.nextAllowedAt
+          && (!pendingRefresh || pendingPublication)) {
           trace.reason = 'backoff';
           input.scheduleAt(failureState.nextAllowedAt);
           return;
         }
         const localProbeAt = localSnapshot ? quotaObservationProbeAt({ fetchedAt: localSnapshot.fetchedAt, refreshIntervalMs: this.quotaPersistenceMinFreshnessMs,
           staleAfterMs: localSnapshot.staleAfterMs, meters: localSnapshot.meters, refreshWhenStale, refreshAtResetForNotifications }) : null;
-        if (localSnapshot && localSnapshot.fetchedAt > 0 && localProbeAt !== null && localProbeAt > input.now
+        if (!pendingPublication && localSnapshot && localSnapshot.fetchedAt > 0 && localProbeAt !== null && localProbeAt > input.now
           && canReuseScheduledQuotaObservation({ ...localSnapshot, now: input.now, refreshWhenStale })
           && (existing?.metadata.refreshRequestedAt === undefined || existing.metadata.refreshRequestedAt <= localSnapshot.fetchedAt)) {
           trace.reason = 'current';
@@ -5075,7 +5111,8 @@ export class ConnectedServiceQuotasCoordinator {
           refreshAtResetForNotifications,
         }) : null;
         if (
-          existing
+          !pendingPublication
+          && existing
           && existingSnapshot
           && existing.metadata.status !== 'error'
           && existing.metadata.fetchedAt > 0
@@ -5119,11 +5156,11 @@ export class ConnectedServiceQuotasCoordinator {
           trace.reason = 'parked';
           return;
         }
-        if (!canProbe) {
-          return;
-        }
-        trace.reason = 'poll';
-        const invocation = await this.invokeQualifiedAccountQuota({
+        let publication = pendingPublication;
+        if (!publication) {
+          if (!canProbe) return;
+          trace.reason = 'poll';
+          const invocation = await this.invokeQualifiedAccountQuota({
             trace,
             accountStatus,
             resolveUsageIdentity,
@@ -5145,48 +5182,77 @@ export class ConnectedServiceQuotasCoordinator {
               || !await settleRefreshRefusal(error.code)) throw error;
             return null;
           });
-        if (refreshAdmissionRefused) return;
-        if (invocation && invocation.basis.isCurrent() && invocation.result === null) {
-          // The optional quota reader for this operation is absent.
-          nextProbeAt = null;
-          return;
-        }
-        if (!invocation?.result || !invocation.basis.isCurrent()) {
-          if (invocation?.result) trace.writeResult = 'refused';
-          observationIncomplete = true;
-          return;
-        }
-        profile = invocation.profile;
-        const incomingSnapshot =
-          normalizeAcquiredProviderAccountUsageSnapshot(buildProviderAccountUsageSnapshotFromPluginConnectedAccountQuota({
-            profile: invocation.profile,
-            quota: invocation.result,
-            staleAfterMs: this.polledQuotaStaleAfterMs,
+          if (refreshAdmissionRefused) return;
+          if (invocation && invocation.basis.isCurrent() && invocation.result === null) {
+            // The optional quota reader for this operation is absent.
+            nextProbeAt = null;
+            return;
+          }
+          if (!invocation?.result || !invocation.basis.isCurrent()) {
+            if (invocation?.result) trace.writeResult = 'refused';
+            observationIncomplete = true;
+            return;
+          }
+          profile = invocation.profile;
+          const incomingSnapshot =
+            normalizeAcquiredProviderAccountUsageSnapshot(buildProviderAccountUsageSnapshotFromPluginConnectedAccountQuota({
+              profile: invocation.profile,
+              quota: invocation.result,
+              staleAfterMs: this.polledQuotaStaleAfterMs,
+              usageIdentity: invocation.usageIdentity,
+            }), { kind: 'acquired', acquiredAtMs: invocation.acquiredAtMs });
+          const subscription = mergeProviderAccountSubscription(
+            existing?.sourceResolution.recordId === incomingSnapshot.recordId
+              ? existingSnapshot?.subscription
+              : undefined,
+            incomingSnapshot.subscription,
+          );
+          const snapshot = {
+            ...incomingSnapshot,
+            ...(subscription ? { subscription } : {}),
+          };
+          const { credentialRevision, credentialConfigurationRevision, isCurrent } = invocation.basis;
+          publication = {
+            profile,
+            snapshot,
+            basis: { credentialRevision, credentialConfigurationRevision, isCurrent },
             usageIdentity: invocation.usageIdentity,
-          }), { kind: 'acquired', acquiredAtMs: invocation.acquiredAtMs });
-        const subscription = mergeProviderAccountSubscription(
-          existing?.sourceResolution.recordId === incomingSnapshot.recordId
-            ? existingSnapshot?.subscription
-            : undefined,
-          incomingSnapshot.subscription,
-        );
-        const snapshot = {
-          ...incomingSnapshot,
-          ...(subscription ? { subscription } : {}),
-        };
+            scopeKey: this.buildQualifiedQuotaPersistenceKey(profile.ref),
+            sourceRecordId: existing?.sourceResolution.recordId ?? initializedRecordId,
+            refreshRequestedAt,
+          };
+        }
+        profile = publication.profile;
+        const { snapshot } = publication;
         recordId = snapshot.recordId;
         const observedProbeAt = quotaObservationProbeAt({ fetchedAt: snapshot.observedAtMs, refreshIntervalMs: this.quotaPersistenceMinFreshnessMs,
           staleAfterMs: snapshot.staleAfterMs, meters: snapshot.meters, refreshWhenStale, refreshAtResetForNotifications });
-        if (observedProbeAt > input.now) nextProbeAt = observedProbeAt;
-        const written = await this.persistQualifiedConnectedAccountQuota({
-          signal: input.signal,
-          storage,
-          profile,
-          snapshot,
-          basis: invocation.basis,
-          stageDaySummaries: stageProfileDaySummaries,
-          trace,
-        });
+        if (observedProbeAt > input.now || (pendingPublication && Number.isFinite(observedProbeAt))) nextProbeAt = observedProbeAt;
+        pendingPublication = undefined;
+        let written: boolean;
+        try {
+          written = await this.persistQualifiedConnectedAccountQuota({
+            signal: input.signal,
+            storage,
+            profile,
+            snapshot,
+            basis: publication.basis,
+            stageDaySummaries: stageProfileDaySummaries,
+            trace,
+          });
+        } catch (error) {
+          if (!(error instanceof InBandQuotaPersistenceRetryError)) throw error;
+          if (!error.retryable
+            || error.reason === 'generation_conflict'
+            || isProviderAccountUsageSourceLinkFailureCode(error.code)) {
+            this.failureStateByBindingKey.delete(key);
+            nextProbeAt = null;
+            return;
+          }
+          // Keep the acquired observation on this schedule and spend the existing backoff on publication.
+          pendingPublication = publication;
+          throw error;
+        }
         if (!written) return;
         const summaryWork = summaryWorkByRecord.get(snapshot.recordId);
         await this.recordQualifiedPolledAccountUsageLocally({
@@ -5197,7 +5263,7 @@ export class ConnectedServiceQuotasCoordinator {
           deferLifecycle: summaryWork ? notify => { summaryWork.settle.push(notify); } : undefined,
           profile,
           explicitRefresh: pendingRefresh,
-          usageIdentity: invocation.usageIdentity,
+          usageIdentity: publication.usageIdentity,
           snapshot,
           // Live observation proof: the polled profile's own provider identity.
           sourceProviderAccountId: profile.providerIdentity?.accountId?.trim() ?? '',
@@ -5222,8 +5288,8 @@ export class ConnectedServiceQuotasCoordinator {
         if (!refreshAdmissionRefused || !health?.due) await settleHealth();
         const settleSchedule = () => {
           captureRecordTrace(recordId ?? initializedRecordId ?? null, trace, profileIndex);
-          // A Refresh arriving during the async probe replaces this schedule.
-          if (this.qualifiedQuotaScheduleByKey.get(key) === schedule) {
+          const currentSchedule = this.qualifiedQuotaScheduleByKey.get(key);
+          if (currentSchedule === schedule) {
             const settledAt = this.now();
             const failure = this.failureStateByBindingKey.get(key);
             if (failure?.nextAllowedAt != null && failure.nextAllowedAt <= settledAt) {
@@ -5236,9 +5302,13 @@ export class ConnectedServiceQuotasCoordinator {
             const quotaDeadline = retry?.nextAllowedAt === null ? retry.nextResetAt : retry?.nextAllowedAt ?? nextProbeAt;
             trace.nextDueDelayMs = quotaDeadline !== null && Number.isFinite(quotaDeadline)
               ? Math.max(0, quotaDeadline - settledAt) : null;
-            this.qualifiedQuotaScheduleByKey.set(key, { ...schedule, at: quotaDeadline, recordId, summaryBasis,
+            this.qualifiedQuotaScheduleByKey.set(key, { ...schedule, at: quotaDeadline, recordId, summaryBasis, pendingPublication,
               consentRefused: !accountStatus.consented });
             if (quotaDeadline !== null) input.scheduleAt(quotaDeadline);
+          } else if (currentSchedule?.basis === schedule.basis && pendingPublication !== schedule.pendingPublication) {
+            // A wake replaced the schedule during the write. Keep its deadline
+            // so the next pass can see any newer Refresh before replaying.
+            this.qualifiedQuotaScheduleByKey.set(key, { ...currentSchedule, pendingPublication });
           }
         };
         if (savedSummary) {

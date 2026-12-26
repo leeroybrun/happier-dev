@@ -13700,6 +13700,13 @@ invalidate unrelated catalogs or Collections. Reconnect and cursor-gap recovery
 still invalidate the affected observations. Negotiated legacy transports retain
 their existing cadence because their producers do not emit this refresh hint.
 
+When a qualified scheduled or manual quota read succeeds and the Home write
+temporarily fails, the daemon keeps the acquired reading on its existing quota
+schedule. The write retry uses the original observation time. A newer Refresh
+marker can request another provider read. A changed Account, sign-in or source,
+a newer accepted reading, a definite Home refusal, and daemon shutdown discard
+the pending publication.
+
 After credential settlement, the daemon checks the established runtime's actual
 quota contribution and initializes an absent PAU source before returning
 `connected`, without calling the provider quota API. An initialization failure

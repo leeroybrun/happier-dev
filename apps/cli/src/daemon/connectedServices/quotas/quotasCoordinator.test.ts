@@ -1,4 +1,5 @@
 import { resolveCliAccountScopedCryptoMaterial } from '@/auth/accountScopedCryptoMaterial';
+import { CONNECTED_SERVICE_ERROR_CODES } from '@happier-dev/protocol/connect/connectedServiceErrors';
 import { admitAccountWritePolicy } from '@happier-dev/protocol/crypto/accountScopedCipher';
 import { computeAccountEncryptionMigrateKeyFingerprintV1 } from '@happier-dev/protocol/account/encryptionKeyFingerprintV1';
 import { AccountEncryptionCurrentnessUnavailableError } from '@/api/client/accountEncryptionCurrentness';
@@ -3924,7 +3925,10 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     await expect(coordinator.tickOnce()).resolves.toEqual({ nextAutomaticRunAfterMs: null });
   });
 
-  it.each(['settlement_init_unconfigured', 'settlement_init_unconfigured_e2ee', 'inventory_init_unconfigured', 'deadline_idle', 'deadline_notice', 'deadline_unknown', 'deadline_active', 'persistence_timeout', 'persistence_unchanged_plain', 'persistence_unchanged_e2ee', 'deadline_no_quota', 'deadline_no_quota_needs_reauth', 'deadline_no_quota_summary_conflict_winner', 'deadline_no_quota_summary_conflict_pending', 'deadline_no_quota_summary_conflict_refresh', 'deadline_no_quota_summary_conflict_refusal', 'deadline_no_quota_recovery', 'deadline_fresh', 'deadline_reset', 'deadline_reset_percentage_only', 'deadline_reset_credit_percentage', 'usage_notice_requester', 'completion_observation_plain', 'completion_observation_clockless', 'completion_observation_no_quota', 'completion_observation_e2ee', 'completion_observation_publication_failed', 'completion_observation_settlement_failed', 'settlement_init_plain', 'settlement_init_e2ee', 'settlement_init_existing', 'settlement_init_no_quota', 'settlement_init_stale', 'settlement_init_failed', 'quota_error', 'quota_error_deferred_request', 'quota_error_deferred_request_e2ee', 'quota_error_cold', 'quota_family', 'unusable_spare', 'enumerated', 'enumerated_no_expiry', 'aggregate', 'aggregate_timeout', 'aggregate_network', 'read_failure', 'not_available', 'nothing_to_reset', 'already_consumed', 'manual_selected', 'manual_next', 'manual_not_available', 'manual_missing', 'manual_codex_alias', 'manual_claude_alias', 'manual_stale_basis', 'manual_persistence_failed', 'discovery_inventory', 'discovery_inventory_e2ee', 'discovery_malformed', 'discovery_unavailable', 'discovery_no_facet', 'automatic_target_then_manual', 'automatic_without_context_then_manual', 'automatic_pending_then_manual', 'automatic_pending_then_target', 'manual_distinct', 'manual_same_selector', 'manual_aggregate_selected', 'manual_known_no_effect_error', 'manual_unknown_error', 'manual_predecessor_error', 'manual_timeout_reconciliation', 'manual_reconcile_redeemed', 'manual_reconcile_absent', 'manual_reconcile_refresh_absent', 'manual_reconcile_refresh_late_unknown', 'manual_reconcile_refresh_available', 'manual_reconcile_refresh_expired', 'manual_configured_late_acknowledgement', 'manual_configured_checked_late_acknowledgement', 'manual_configured_terminal_read_acknowledgement', 'automatic_configured_late_after_inventory', 'manual_late_acknowledgement', 'manual_lost_loopback_acknowledgement', 'manual_reset_after_quota_error', 'manual_reset_after_provider_backoff', 'quota_future', 'quota_refresh_marker', 'quota_all_unavailable', 'quota_profile_separator', 'quota_data_key', 'quota_no_provider_identity', 'quota_timeout_configured', 'quota_timeout_absent', 'quota_stale_basis', 'quota_error_network', 'quota_error_network_reset', 'quota_error_idle_network', 'quota_error_idle_network_reconnect', 'quota_error_idle_network_publish', 'quota_error_native', 'quota_error_refresh_marker', 'quota_inventory_retry'] as const)('schedules a qualified account through the plugin quota leaf and canonical V4 usage writer (%s recovery)', async (recoveryMode) => {
+  it.each(['settlement_init_unconfigured', 'settlement_init_unconfigured_e2ee', 'inventory_init_unconfigured', 'deadline_idle', 'deadline_notice', 'deadline_unknown', 'deadline_active', 'persistence_timeout', 'persistence_timeout_scheduled', 'persistence_timeout_inventory_wake', 'persistence_timeout_new_refresh', 'persistence_timeout_rotated_credential', 'persistence_timeout_account_switch', 'persistence_timeout_newer_reading', 'persistence_refused', 'persistence_refused_superseded', 'persistence_unchanged_plain', 'persistence_unchanged_e2ee', 'deadline_no_quota', 'deadline_no_quota_needs_reauth', 'deadline_no_quota_summary_conflict_winner', 'deadline_no_quota_summary_conflict_pending', 'deadline_no_quota_summary_conflict_refresh', 'deadline_no_quota_summary_conflict_refusal', 'deadline_no_quota_recovery', 'deadline_fresh', 'deadline_reset', 'deadline_reset_percentage_only', 'deadline_reset_credit_percentage', 'usage_notice_requester', 'completion_observation_plain', 'completion_observation_clockless', 'completion_observation_no_quota', 'completion_observation_e2ee', 'completion_observation_publication_failed', 'completion_observation_settlement_failed', 'settlement_init_plain', 'settlement_init_e2ee', 'settlement_init_existing', 'settlement_init_no_quota', 'settlement_init_stale', 'settlement_init_failed', 'quota_error', 'quota_error_deferred_request', 'quota_error_deferred_request_e2ee', 'quota_error_cold', 'quota_family', 'unusable_spare', 'enumerated', 'enumerated_no_expiry', 'aggregate', 'aggregate_timeout', 'aggregate_network', 'read_failure', 'not_available', 'nothing_to_reset', 'already_consumed', 'manual_selected', 'manual_next', 'manual_not_available', 'manual_missing', 'manual_codex_alias', 'manual_claude_alias', 'manual_stale_basis', 'manual_persistence_failed', 'discovery_inventory', 'discovery_inventory_e2ee', 'discovery_malformed', 'discovery_unavailable', 'discovery_no_facet', 'automatic_target_then_manual', 'automatic_without_context_then_manual', 'automatic_pending_then_manual', 'automatic_pending_then_target', 'manual_distinct', 'manual_same_selector', 'manual_aggregate_selected', 'manual_known_no_effect_error', 'manual_unknown_error', 'manual_predecessor_error', 'manual_timeout_reconciliation', 'manual_reconcile_redeemed', 'manual_reconcile_absent', 'manual_reconcile_refresh_absent', 'manual_reconcile_refresh_late_unknown', 'manual_reconcile_refresh_available', 'manual_reconcile_refresh_expired', 'manual_configured_late_acknowledgement', 'manual_configured_checked_late_acknowledgement', 'manual_configured_terminal_read_acknowledgement', 'automatic_configured_late_after_inventory', 'manual_late_acknowledgement', 'manual_lost_loopback_acknowledgement', 'manual_reset_after_quota_error', 'manual_reset_after_provider_backoff', 'quota_future', 'quota_refresh_marker', 'quota_all_unavailable', 'quota_profile_separator', 'quota_data_key', 'quota_no_provider_identity', 'quota_timeout_configured', 'quota_timeout_absent', 'quota_stale_basis', 'quota_error_network', 'quota_error_network_reset', 'quota_error_idle_network', 'quota_error_idle_network_reconnect', 'quota_error_idle_network_publish', 'quota_error_native', 'quota_error_refresh_marker', 'quota_inventory_retry'] as const)('schedules a qualified account through the plugin quota leaf and canonical V4 usage writer (%s recovery)', async (recoveryMode) => {
+    const persistenceTimeout = recoveryMode.startsWith('persistence_timeout');
+    const persistenceRefused = recoveryMode.startsWith('persistence_refused');
+    const persistenceFailure = persistenceTimeout || persistenceRefused;
     const coldNetwork = recoveryMode.startsWith('quota_error_idle_network');
     const networkReconnect = recoveryMode === 'quota_error_idle_network_reconnect';
     let rejectIdleDiagnostic = recoveryMode === 'quota_error_idle_network_publish';
@@ -3984,7 +3988,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     const quotaInvocationMarker = join(pluginRoot, 'quota-invoked');
     const automaticRefusalRelease = join(pluginRoot, 'release-automatic-refusal');
     const acknowledgementRelease = join(pluginRoot, 'release-acknowledgement');
-    const profile: QualifiedConnectedAccountProfileV4 = {
+    let profile: QualifiedConnectedAccountProfileV4 = {
       ref: {
         service,
         accountId: recoveryMode === 'quota_profile_separator' ? 'account:a' : 'account-a',
@@ -4145,6 +4149,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           throw new Error('Connection settlement must not invoke provider quota');` : ''}
           const token = await context.credentials.get('token');
           if (token !== 'novel-token') throw new Error('quota credential unavailable');
+          ${persistenceFailure ? `await (await import('node:fs/promises')).appendFile(${JSON.stringify(quotaInvocationMarker)}, 'invoked\\n');` : ''}
           ${recoveryMode.startsWith('quota_timeout_') || recoveryMode === 'quota_stale_basis' ? `const fs = await import('node:fs/promises');
           await fs.writeFile(${JSON.stringify(quotaInvocationMarker)}, 'invoked');
           while ((${recoveryMode === 'quota_timeout_configured'} || !options?.signal?.aborted) && await fs.readFile(${JSON.stringify(automaticRefusalRelease)}, 'utf8').catch(() => '') !== 'release') {
@@ -4171,7 +4176,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           ${backgroundFreshnessCase ? "if (++quotaReadCount >= 7) throw Object.assign(new Error('Provider read failed'), { quotaFetchErrorCode: 'network' });" : ''}
           return {
             ${recoveryMode === 'discovery_no_facet' || recoveryMode === 'discovery_unavailable' ? "recoveryCredits: { availableCount: 99, credits: [] }, recoveryCreditDetails: { injected: { remainingCount: 99, appliesToProviderLimitIds: [] } }," : ''}
-            observedAtMs: ${inventoryRegistration ? 0 : recoveryMode === 'usage_notice_requester' ? '++quotaReadCount === 1 ? 500000 : 600000' : backgroundFreshnessCase ? `${now} + (quotaReadCount - 1) * ${pollIntervalMs}` : refreshReconcilesDebit ? `${now} + (await (await import('node:fs/promises')).readFile(${JSON.stringify(acknowledgementRelease)}, 'utf8').catch(() => '') === 'refresh' ? ${recoveryMode === 'manual_reconcile_refresh_expired' ? 1_500 : 500} : 0)` : summaryRefusal ? closedDay + 86_400_000 + 60_000 : now},
+            observedAtMs: ${inventoryRegistration || persistenceFailure ? 0 : recoveryMode === 'usage_notice_requester' ? '++quotaReadCount === 1 ? 500000 : 600000' : backgroundFreshnessCase ? `${now} + (quotaReadCount - 1) * ${pollIntervalMs}` : refreshReconcilesDebit ? `${now} + (await (await import('node:fs/promises')).readFile(${JSON.stringify(acknowledgementRelease)}, 'utf8').catch(() => '') === 'refresh' ? ${recoveryMode === 'manual_reconcile_refresh_expired' ? 1_500 : 500} : 0)` : summaryRefusal ? closedDay + 86_400_000 + 60_000 : now},
             ${accountMode === 'e2ee' ? `subscription: ${JSON.stringify(failedSubscription)},` : ''}
             limits: [{
               ${recoveryMode === 'quota_all_unavailable' ? "status: 'unavailable'," : ''}
@@ -4245,7 +4250,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     const credentials: StoredCredentials = {
       token: recoveryMode === 'usage_notice_requester'
         ? `header.${Buffer.from(JSON.stringify({ sub: 'bob' })).toString('base64url')}.signature` : 'happy-token',
-      encryption: recoveryMode === 'usage_notice_requester' || recoveryMode === 'persistence_unchanged_plain' || recoveryMode === 'persistence_timeout' ? null : recoveryMode === 'quota_data_key' ? {
+      encryption: recoveryMode === 'usage_notice_requester' || recoveryMode === 'persistence_unchanged_plain' || persistenceFailure ? null : recoveryMode === 'quota_data_key' ? {
         type: 'dataKey', publicKey: tweetnacl.box.keyPair.fromSecretKey(new Uint8Array(32).fill(7)).publicKey, machineKey: new Uint8Array(32).fill(7),
       } : {
         type: 'legacy',
@@ -4373,6 +4378,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     }) : null;
     let committedSourceWrite: QualifiedProviderAccountUsageWriteArgs['write'] | null = null;
     // An explicit Refresh still publishes a typed failure for a retained reading.
+    let persistenceRefreshRequestedAt = now;
     let manualRefreshRequested = recoveryMode === 'quota_error'
       || recoveryMode.startsWith('quota_error_deferred_request')
       || recoveryMode === 'quota_error_native'
@@ -4410,12 +4416,22 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         }),
       },
       metadata: { fetchedAt: snapshot.fetchedAtMs, staleAfterMs: snapshot.staleAfterMs, status: (coldNetwork ? committed?.status : null) ?? 'ok' as const,
-        ...(manualRefreshRequested || recoveryMode === 'quota_refresh_marker' || recoveryMode === 'quota_error_refresh_marker' ? { refreshRequestedAt: now } : {}),
+        ...(persistenceFailure && recoveryMode !== 'persistence_timeout_scheduled'
+          ? { refreshRequestedAt: persistenceRefreshRequestedAt }
+          : manualRefreshRequested || recoveryMode === 'quota_refresh_marker' || recoveryMode === 'quota_error_refresh_marker' ? { refreshRequestedAt: now } : {}),
       },
     });
     });
     const writeProviderAccountUsage = vi.fn(async (params: Readonly<{ token: string; write: unknown }>) => {
-      if (recoveryMode === 'persistence_timeout' && writeProviderAccountUsage.mock.calls.length === 1) {
+      if (persistenceFailure && writeProviderAccountUsage.mock.calls.length === 1) {
+        if (recoveryMode === 'persistence_refused') throw Object.assign(new Error('Home refused the write'), { response: { status: 403 } });
+        if (recoveryMode === 'persistence_refused_superseded') {
+          throw Object.assign(new Error('Home rejected the superseded reading'), { response: { status: 409, data: {
+            error: CONNECTED_SERVICE_ERROR_CODES.credentialMutationSuperseded,
+            reason: 'credential_revision_mismatch',
+          } } });
+        }
+        if (recoveryMode === 'persistence_timeout_inventory_wake') coordinator.invalidateInventory({ services: [service] });
         now += 35_000;
         throw Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
       }
@@ -5150,15 +5166,48 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         }) }));
         return;
       }
-      if (recoveryMode === 'persistence_timeout') {
-        expect(schedule.nextAutomaticRunAfterMs).toBeGreaterThanOrEqual(24_000);
+      if (persistenceFailure) {
         expect(committedSourceWrite).toBeNull();
+        await expect(readFile(quotaInvocationMarker, 'utf8')).resolves.toBe('invoked\n');
+        if (persistenceRefused) {
+          expect(schedule.nextAutomaticRunAfterMs).toBeNull();
+          expect(writeProviderAccountUsage).toHaveBeenCalledTimes(1);
+          return;
+        }
+        const retrySchedule = recoveryMode === 'persistence_timeout_inventory_wake' ? await coordinator.tickOnce() : schedule;
+        expect(retrySchedule.nextAutomaticRunAfterMs).toBeGreaterThanOrEqual(24_000);
         for (let index = 0; index < 10; index++) await coordinator.tickOnce();
         expect(writeProviderAccountUsage).toHaveBeenCalledTimes(1);
-        now += schedule.nextAutomaticRunAfterMs!;
+        now += retrySchedule.nextAutomaticRunAfterMs!;
+        const freshRequest = recoveryMode === 'persistence_timeout_new_refresh';
+        const rotatedCredential = recoveryMode === 'persistence_timeout_rotated_credential';
+        if (freshRequest) {
+          persistenceRefreshRequestedAt = now;
+          coordinator.invalidateInventory({ quotaRefreshOnly: true, quotaRefreshRecordIds: [previous.recordId] });
+        }
+        if (rotatedCredential) profile = { ...profile, credentialRevision: 'csr_1123456789ABCDEFGHJKMNPQRS' };
+        const switchedAccount = recoveryMode === 'persistence_timeout_account_switch';
+        if (switchedAccount) profile = { ...profile, ref: { ...profile.ref, accountId: 'other-profile' } };
+        if (recoveryMode === 'persistence_timeout_newer_reading') {
+          previous.observedAtMs = now;
+          previous.fetchedAtMs = now;
+        }
         await coordinator.tickOnce();
+        if (recoveryMode === 'persistence_timeout_newer_reading') {
+          expect(writeProviderAccountUsage).toHaveBeenCalledTimes(1);
+          await expect(readFile(quotaInvocationMarker, 'utf8')).resolves.toBe('invoked\n');
+          return;
+        }
         expect(writeProviderAccountUsage).toHaveBeenCalledTimes(2);
-        expect(committedSourceWrite).not.toBeNull();
+        const reread = freshRequest || rotatedCredential || switchedAccount;
+        await expect(readFile(quotaInvocationMarker, 'utf8')).resolves.toBe(reread ? 'invoked\ninvoked\n' : 'invoked\n');
+        const [first, second] = usageWrites();
+        expect(first!.snapshot!.observedAtMs).toBe(1_000_000);
+        expect(second!.snapshot!.observedAtMs).toBe(reread ? now : first!.snapshot!.observedAtMs);
+        expect(committedSourceWrite).toMatchObject({
+          expectedCredentialRevision: profile.credentialRevision,
+          source: { ref: profile.ref, bindingKind: 'account' },
+        });
         return;
       }
       if (backgroundFreshnessCase) {
