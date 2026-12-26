@@ -1,7 +1,7 @@
 import { assertQualifiedConnectedAccountLaunchUsesProduced } from '../materialize/materializeQualifiedConnectedAccountLaunchUses';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import axios from 'axios';
@@ -46,7 +46,26 @@ import { RunOwnAgentV1Schema } from '@happier-dev/protocol/sessions/creation/res
 import { keepSignInsForSessionRuns } from '../sessionGrants/lentConnectedAccounts';
 import { CUSTOM_ACP_AGENT_CONTRIBUTION_IDENTITY_V1 } from '@happier-dev/protocol/agents/executionTargetV1';
 import { resolveExecutionRunPublicBackendId } from '@/agent/runtime/bridges/executionRun/backendTargets';
+import { resolveExecutionRunRequesterHome } from '@/agent/runtime/bridges/executionRun/runtime/connectedServicesEnv';
 import { getResolvedContributionRegistry } from '@/plugins/projection/registry/builtIn/snapshot';
+import { writeProtectedLocalStateFileAtomic } from '@/utils/fs/protectedLocalState';
+
+const fileOpen = vi.hoisted(() => ({
+    before: undefined as ((path: unknown) => Promise<void>) | undefined,
+    after: undefined as ((path: unknown) => Promise<void>) | undefined,
+}));
+vi.mock('node:fs/promises', async importOriginal => {
+    const fs = await importOriginal<typeof import('node:fs/promises')>();
+    return {
+        ...fs,
+        open: async (...args: Parameters<typeof fs.open>) => {
+            await fileOpen.before?.(args[0]);
+            const handle = await fs.open(...args);
+            await fileOpen.after?.(args[0]);
+            return handle;
+        },
+    };
+});
 
 type ResolveAuthForSpawnInput = Parameters<
     CreateExecutionRunConnectedServicesBridgeDeps['resolveAuthForSpawn']
@@ -982,6 +1001,76 @@ describe('createExecutionRunConnectedServicesBridge', () => {
         }
     });
 
+    it('opens the guest Run home while its Session host publishes retained checkpoints', async () => {
+        const directory = await mkdtemp(join(tmpdir(), 'happier-guest-run-checkpoint-'));
+        const originalKey = Object.getOwnPropertyDescriptor(configuration, 'deviceLocalSecretKeyFile')!;
+        const originalHome = Object.getOwnPropertyDescriptor(configuration, 'happyHomeDir')!;
+        Object.defineProperty(configuration, 'happyHomeDir', { ...originalHome, value: directory });
+        Object.defineProperty(configuration, 'deviceLocalSecretKeyFile', { ...originalKey, value: join(directory, 'key.json') });
+        try {
+            const runnerPid = MATERIALIZE_INPUT.runnerPid;
+            const requesterWorkAttributionV1 = { serverId: 'home', accountId: 'guest', machineId: 'machine', installationId: 'installation' };
+            const guest: TrackedSession = {
+                trackingKey: mintSessionTrackingKey(), pid: runnerPid, sessionRunnerPid: runnerPid, processStartTimeMs: 1,
+                startedBy: 'daemon', happySessionId: 'guest-session', requesterWorkAttributionV1,
+            };
+            const state = { runId: 'run_abc', callId: 'call', sidechainId: 'side', sessionId: 'guest-session', depth: 0,
+                intent: 'agent', backendTarget: { kind: 'builtInAgent', agentId: 'claude' }, backendId: 'claude', instructions: 'Inspect',
+                permissionMode: 'read_only', retentionPolicy: 'resumable', runClass: 'bounded', ioMode: 'request_response',
+                status: 'running', startedAtMs: 1, requesterWorkAttributionV1 } as const;
+            await retainExecutionRunState(state);
+            const [entry] = (await readdir(directory, { recursive: true, withFileTypes: true }))
+                .filter(entry => entry.isFile() && entry.name.endsWith('.sealed'));
+            expect(entry).toBeDefined();
+            const retainedPath = join(entry!.parentPath, entry!.name);
+            const firstCheckpoint = await readFile(retainedPath);
+            await retainExecutionRunState({ ...state, summary: 'Session host checkpoint' });
+            const nextCheckpoint = `${retainedPath}.checkpoint`;
+            const laterCheckpoint = `${retainedPath}.later-checkpoint`;
+            await writeProtectedLocalStateFileAtomic(nextCheckpoint, await readFile(retainedPath));
+            await writeProtectedLocalStateFileAtomic(laterCheckpoint, await readFile(retainedPath));
+            // Replace the writer's observed inode so the daemon reads from disk, as it does across processes.
+            await writeProtectedLocalStateFileAtomic(retainedPath, firstCheckpoint);
+            const published: string[] = [];
+            const publishOnce = (checkpoint: string) => async (path: unknown) => {
+                if (path !== retainedPath || published.includes(checkpoint)) return;
+                published.push(checkpoint);
+                await rename(checkpoint, retainedPath);
+            };
+            fileOpen.before = publishOnce(nextCheckpoint);
+            fileOpen.after = publishOnce(laterCheckpoint);
+            const { bridge } = createBridge({
+                captureRunnerIdentity: createExecutionRunConnectedServicesRunnerIdentityCapture({
+                    machineId: 'machine', serverId: 'home', externalActionAccountId: 'owner',
+                    trackedSessionsByKey: new Map([[guest.trackingKey, guest]]), getApiMachineForSessions: () => null, isCurrent: () => true,
+                }),
+                prepareRequesterHome: async () => ({ env: { CLAUDE_CONFIG_DIR: '/guest-home' },
+                    cleanupOnFailure: null, cleanupOnExit: null, targetMaterializedRoot: '/guest-home' }),
+            });
+            const app = createDaemonControlApp({
+                getChildren: () => [], machineId: 'machine', stopSession: async () => ({ status: 'not_found' }),
+                spawnSession: async () => ({ type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.UNEXPECTED, errorMessage: 'unused' }),
+                requestShutdown: () => {}, onHappySessionWebhook: () => {}, controlToken: 'master-token',
+                verifyRunMaterializeToken: provided => isValidConnectedServiceRunMaterializeToken(provided, 'master-token'),
+                materializeConnectedServicesForExecutionRun: bridge.materialize,
+            });
+            try {
+                const response = await app.inject({ method: 'POST', url: '/connected-service-run/materialize',
+                    headers: { 'x-happier-daemon-token': deriveConnectedServiceRunMaterializeToken('master-token') },
+                    payload: { ...MATERIALIZE_INPUT, agentId: 'claude', cwd: directory, activationId: randomUUID(),
+                        requesterHome: true, connectedServices: { v: 2, bindingsByServiceId: {} } } });
+                expect(published).toEqual([nextCheckpoint, laterCheckpoint]);
+                expect(response.json(), response.body).toMatchObject({ ok: true, result: { env: { CLAUDE_CONFIG_DIR: '/guest-home' } } });
+            } finally { await app.close(); }
+        } finally {
+            fileOpen.before = undefined;
+            fileOpen.after = undefined;
+            Object.defineProperty(configuration, 'deviceLocalSecretKeyFile', originalKey);
+            Object.defineProperty(configuration, 'happyHomeDir', originalHome);
+            await rm(directory, { recursive: true, force: true });
+        }
+    });
+
     it('reports unreadable retained Run state as unavailable before materializing credentials', async () => {
         const directory = await mkdtemp(join(tmpdir(), 'happier-run-state-unavailable-'));
         const originalKey = Object.getOwnPropertyDescriptor(configuration, 'deviceLocalSecretKeyFile')!;
@@ -1018,6 +1107,19 @@ describe('createExecutionRunConnectedServicesBridge', () => {
                         actionCause: { phase: 'connected_service.execution_run.retained_state_read' } } });
                 expect(response.body).not.toContain(directory);
                 expect(registerRunTargets).not.toHaveBeenCalled();
+                await expect(resolveExecutionRunRequesterHome({
+                    runId: MATERIALIZE_INPUT.runId, agentId: MATERIALIZE_INPUT.agentId, cwd: directory,
+                    deps: {
+                        runnerPid: MATERIALIZE_INPUT.runnerPid,
+                        release: async () => ({ ok: true }),
+                        requestMaterialization: async request => {
+                            const reply = await app.inject({ method: 'POST', url: '/connected-service-run/materialize',
+                                headers: { 'x-happier-daemon-token': deriveConnectedServiceRunMaterializeToken('master-token') },
+                                payload: { ...request, activationId: randomUUID() } });
+                            return ConnectedServiceRunMaterializationFailureResponseSchema.parse(reply.json());
+                        },
+                    },
+                })).rejects.toMatchObject({ errorCode: result.errorCode, details: { failureCause: result.failureCause } });
             } finally { await app.close(); }
         } finally {
             Object.defineProperty(configuration, 'deviceLocalSecretKeyFile', originalKey);

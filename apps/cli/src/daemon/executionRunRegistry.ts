@@ -349,6 +349,10 @@ async function rememberWrittenRetainedRecord(path: string, record: RetainedExecu
   else writtenRetainedRecords.set(path, { observation, contents: JSON.stringify(record) });
 }
 
+function readSealedRetainedRunState(path: string): Promise<string> {
+  return readProtectedLocalStateFile(path, { atomicSnapshot: true });
+}
+
 async function readRetainedExecutionRunRecordWithStorage(
   runId: string,
   getStorage: () => Promise<DeviceLocalSecretStorage>,
@@ -364,7 +368,7 @@ async function readRetainedExecutionRunRecordWithStorage(
   }
   let ciphertext: string;
   try {
-    ciphertext = await readProtectedLocalStateFile(path);
+    ciphertext = await readSealedRetainedRunState(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
     throw error;
@@ -605,7 +609,7 @@ async function readRetainedExecutionRunProjections<T>(input: Readonly<{
         continue;
       }
       const storage = await getStorage();
-      const ciphertext = await readProtectedLocalStateFile(path);
+      const ciphertext = await readSealedRetainedRunState(path);
       const parsed = createStoredReadSchema(RetainedExecutionRunRecordSchema).safeParse(storage.openJson({
         purpose: 'execution_run_state', ciphertext,
       }));

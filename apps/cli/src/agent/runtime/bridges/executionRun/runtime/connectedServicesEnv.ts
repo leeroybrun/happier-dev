@@ -494,7 +494,9 @@ export async function resolveExecutionRunRequesterHome(params: Readonly<{
             || CONNECTED_SERVICE_RUN_MATERIALIZATION_ERROR_CODES.requesterHomeUnavailable;
         logger.warn('[EXECUTION RUN] requester home unavailable; failing run start closed', { runId: params.runId, agentId: params.agentId, errorCode });
         throw new ExecutionRunConnectedServicesError(response && 'errorMessage' in response && response.errorMessage
-            || REQUESTER_AGENT_HOME_UNAVAILABLE_MESSAGE, errorCode);
+            || REQUESTER_AGENT_HOME_UNAVAILABLE_MESSAGE, errorCode,
+            response && 'uxDiagnostic' in response ? response.uxDiagnostic : undefined,
+            response && 'failureCause' in response ? response.failureCause : undefined);
     }
     const { env, activationId } = response.result;
     return { env, cleanup: async () => {

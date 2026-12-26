@@ -64,6 +64,8 @@ export type ProtectedLocalStateOptions = Readonly<{
   windowsAclBoundary?: WindowsProtectedLocalStateAclBoundary;
   windowsAclBoundarySync?: WindowsProtectedLocalStateAclBoundarySync;
   authority?: ProtectedLocalStateAuthority;
+  /** Read an atomically published snapshot even if publication wins the race to open it. */
+  atomicSnapshot?: boolean;
 }>;
 
 export type ProtectedLocalStateWriteOptions = ProtectedLocalStateOptions & Readonly<{
@@ -527,10 +529,14 @@ function assertProtectedFileReadIdentity(params: Readonly<{
  * filesystems do. Comparing it as a value would reject an unchanged file, so an
  * absent identity component is skipped rather than treated as a mismatch.
  */
-function assertUnchangedOpenIdentity(before: Stats, opened: Stats): void {
+function hasSameOpenIdentity(before: Stats, opened: Stats): boolean {
   const sameDevice = before.dev === 0 || opened.dev === 0 || before.dev === opened.dev;
   const sameInode = before.ino === 0 || opened.ino === 0 || before.ino === opened.ino;
-  if (!sameDevice || !sameInode) {
+  return sameDevice && sameInode;
+}
+
+function assertUnchangedOpenIdentity(before: Stats, opened: Stats): void {
+  if (!hasSameOpenIdentity(before, opened)) {
     throw new Error('Protected local state changed during no-follow open');
   }
 }
@@ -568,7 +574,20 @@ export async function openProtectedLocalStateFileWithStats(
   try {
     const opened = await handle.stat();
     validateStats({ stats: opened, kind: 'file', platform, expectedUid });
-    assertUnchangedOpenIdentity(fileStats, opened);
+    if (mode === 'r' && options.atomicSnapshot && !hasSameOpenIdentity(fileStats, opened)) {
+      // The writer can replace a complete snapshot while we open it, and again right after. The opened
+      // file itself passed the owner and mode check above, so only its directory has to be the same.
+      const currentParent = await lstat(parentPath);
+      assertProtectedFileReadIdentity({ parentStats: currentParent, fileStats: opened, platform, expectedUid });
+      assertUnchangedOpenIdentity(parentStats, currentParent);
+      if (platform === 'win32') {
+        // Its access list is read by path, so there the path must still name the opened file.
+        await resolveWindowsAclBoundary(options).verify({ path: resolvedPath, kind: 'file' });
+        assertUnchangedOpenIdentity(await lstat(resolvedPath), opened);
+      }
+    } else {
+      assertUnchangedOpenIdentity(fileStats, opened);
+    }
     return { handle, stats: opened };
   } catch (error) { await handle.close(); throw error; }
 }
