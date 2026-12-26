@@ -262,6 +262,7 @@ function resolveSessionStartupFailureCause(
     }
     const startup = readAgentStartupFailureCode(code);
     if (startup === 'role_policy_unenforceable') return t('errors.rolePolicyUnenforceable');
+    if (startup === 'codex_continuation_unreachable') return t('workflows.problem.conversationUnavailable');
     if (startup) return t(`session.startFailure.cause.${startup}`);
     const requester = readRequesterSessionRuntimeRefusalCode(code);
     if (requester) return t(`session.startFailure.cause.${requester}`);
