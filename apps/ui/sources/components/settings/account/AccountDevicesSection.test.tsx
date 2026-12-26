@@ -39,6 +39,7 @@ const { Item } = await import('@/components/ui/lists/Item');
 const { ItemGroup } = await import('@/components/ui/lists/ItemGroup');
 const { RoundButton } = await import('@/components/ui/buttons/RoundButton');
 const { Icon } = await import('@/components/ui/icons/Icon');
+const { getMachineDisplayName } = await import('@/utils/sessions/machineDisplayNames');
 const { t } = await import('@/text');
 
 const now = Date.now();
@@ -94,6 +95,22 @@ describe('Account → Devices', () => {
     const blocker = findTestInstanceByTypeWithProps(screen, Item, { testID: 'settings-account-upgrade-blocker:offline-incumbent' });
     expect(blocker?.props.title).toBe('Home workstation');
     expect(blocker?.props.subtitle).toContain('encryption upgrade');
+  });
+
+  it('uses the Machine inventory label when a blocking Machine is unlisted', async () => {
+    const machineId = 'offline-incumbent';
+    const screen = await renderScreen(
+      <AccountDevicesPageList
+        signIns={[]}
+        legacySignIns="possible"
+        upgradeBlockingMachineIds={[machineId]}
+        onSignOutLegacy={vi.fn(async () => {})}
+        onLogout={vi.fn()}
+        onSignOut={vi.fn(async () => {})}
+      />,
+    );
+    const blocker = findTestInstanceByTypeWithProps(screen, Item, { testID: `settings-account-upgrade-blocker:${machineId}` });
+    expect(blocker?.props.title).toBe(getMachineDisplayName({ id: machineId, absence: 'unlisted' }));
   });
 
   it('lets this device repair encrypted access when it has no recorded sign-in', async () => {

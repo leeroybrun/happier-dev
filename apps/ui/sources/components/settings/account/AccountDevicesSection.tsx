@@ -18,8 +18,9 @@ import { useHappyAction } from '@/hooks/ui/useHappyAction';
 import { useEventCallback } from '@/hooks/ui/useEventCallback';
 import type { AccountSettingsScope } from '@/sync/domains/settings/scope/accountSettingsScope';
 import { resolveActionExecutionErrorMessage } from '@/sync/ops/actions/resolveActionExecutionFailureMessage';
-import { useMachineDisplayNamesById } from '@/sync/store/hooks';
+import { useMachineDisplayNamesById, useServerScopedMachineLabel } from '@/sync/store/hooks';
 import { t } from '@/text';
+import { getMachineDisplayName } from '@/utils/sessions/machineDisplayNames';
 
 import { ACCOUNT_SETTINGS } from './accountSettings';
 import { describeAccountSignIn } from './accountSignInPresentation';
@@ -82,6 +83,23 @@ const AccountDeviceRow = React.memo(function AccountDeviceRow(props: Readonly<{
         />
     );
 });
+
+function AccountUpgradeBlockingMachineRow({ id, serverId, name }: Readonly<{
+    id: string;
+    serverId?: string;
+    name?: string;
+}>) {
+    const label = useServerScopedMachineLabel(serverId, serverId ? id : undefined);
+    return (
+        <Item
+            testID={`settings-account-upgrade-blocker:${id}`}
+            title={name ?? label ?? getMachineDisplayName({ id, absence: 'unlisted' })}
+            subtitle={t('settingsAccount.deviceSignIns.encryptionUpgradeWaitingForMachine')}
+            mode="info"
+            showChevron={false}
+        />
+    );
+}
 
 export type AccountDevicesSectionViewProps = Readonly<{
     signIns: SignInList | null;
@@ -149,13 +167,11 @@ const AccountDevicesSegmentView = React.memo(function AccountDevicesSegmentView(
                 />
             ) : null}
             {segment.first ? view.upgradeBlockingMachineIds?.map(id => (
-                <Item
+                <AccountUpgradeBlockingMachineRow
                     key={id}
-                    testID={`settings-account-upgrade-blocker:${id}`}
-                    title={view.machineNames?.[id] ?? id}
-                    subtitle={t('settingsAccount.deviceSignIns.encryptionUpgradeWaitingForMachine')}
-                    mode="info"
-                    showChevron={false}
+                    id={id}
+                    serverId={homeServerIds?.[0]}
+                    name={view.machineNames?.[id]}
                 />
             )) : null}
             {segment.signIns.map(signIn => (
@@ -266,10 +282,7 @@ export function AccountDevicesSection({ scope, addDevice, onRelink, onLogout, he
     const { signIns, legacySignIns, upgradeBlockingMachineIds, loadFailure, ready, refresh, signOut } = useAccountSignIns(scope);
     const serverId = scope?.serverId;
     const homeServerIds = React.useMemo(() => serverId ? [serverId] : undefined, [serverId]);
-    const machineIds = React.useMemo(() => [
-        ...upgradeBlockingMachineIds,
-        ...(signIns ?? EMPTY_SIGN_INS).flatMap(row => row.machineId ? [row.machineId] : []),
-    ], [signIns, upgradeBlockingMachineIds]);
+    const machineIds = React.useMemo(() => (signIns ?? EMPTY_SIGN_INS).map(row => row.machineId ?? undefined), [signIns]);
     const machineNames = useMachineDisplayNamesById(machineIds, { serverId });
     const onSignOutLegacy = React.useCallback(() => signOut(null, t('settingsAccount.deviceSignIns.legacyTitle')), [signOut]);
 
