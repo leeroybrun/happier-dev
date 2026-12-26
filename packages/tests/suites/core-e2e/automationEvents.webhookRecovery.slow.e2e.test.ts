@@ -60,9 +60,11 @@ async function startWebhookPeer(ingress: URL, prepareMachineRenewal: boolean) {
   let challengeTransportError: string | undefined;
   let subscriptionPhase = 'idle';
   let callbackFacts: { https: boolean; exactOrigin: boolean; webhookRoute: boolean } | undefined;
-  async function deliver(subscription: Subscription, payload: unknown, correctlySigned = true) {
-    const webhookId = randomUUID();
-    const timestamp = String(Math.floor(Date.now() / 1000));
+  function deliveryHeaders() {
+    return { webhookId: randomUUID(), timestamp: String(Math.floor(Date.now() / 1000)) };
+  }
+  async function deliver(subscription: Subscription, payload: unknown, correctlySigned = true,
+    { webhookId, timestamp } = deliveryHeaders()) {
     const raw = JSON.stringify(payload);
     const signature = createHmac('sha256', correctlySigned ? subscription.key : Buffer.alloc(32))
       .update(`${webhookId}.${timestamp}.${raw}`).digest('base64');
@@ -158,9 +160,10 @@ async function startWebhookPeer(ingress: URL, prepareMachineRenewal: boolean) {
     renewedSubscription: { subscriptionId: renewedSubscriptionId, expiresAt: renewedExpiry },
     get exactRenewalCallback() { return exactRenewalCallback; },
     observeSubscription: () => ({ subscribeAttempts, subscriptionPhase, callbackFacts, challengeStatus, challengeTransportError }),
-    async send(event: McpEventEnvelopeV1, correctlySigned: boolean) {
+    deliveryHeaders,
+    async send(event: McpEventEnvelopeV1, correctlySigned: boolean, headers?: ReturnType<typeof deliveryHeaders>) {
       assert(subscribed, 'Ordinary Save completes the external subscription first');
-      return await deliver(subscribed, event, correctlySigned);
+      return await deliver(subscribed, event, correctlySigned, headers);
     },
   };
 }
@@ -301,13 +304,28 @@ async function runWebhookRecovery(mode: 'plain' | 'e2ee', name: string) {
     return WorkflowRunListResultV1Schema.parse(output('workflow.run.list',
       await actor.execute('workflow.run.list', { ...historyAddress, includeTriggerDispositions: true })));
   }
+  const queue = async () => {
+    const status = await fetchJson<unknown>(new URL(PLUGIN_WEBHOOK_ACCOUNT_STATUS_HTTP_PATH_V1, fixture.server.baseUrl).href, {
+      method: 'POST', headers: { Authorization: `Bearer ${account.auth.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deadLetterPageSize: 0 }),
+    });
+    expect(status.status).toBe(200);
+    const endpoint = PluginWebhookAccountStatusResultV1Schema.parse(status.data).endpoints.find(
+      item => item.sourceInstanceId === source.sourceInstanceId,
+    );
+    assert(endpoint, 'Account still owns the endpoint for this exact external subscription');
+    expect(endpoint.targetMaterialization.machineId).toBe(machineId);
+    return endpoint.queue;
+  };
   console.info('[webhook-recovery] stop declaring Machine before delivery');
   await machine.daemon.stop();
   expect((await history()).runs).toEqual([]);
   const event = { eventId: randomUUID(), name: eventName, timestamp: new Date().toISOString(), data: { accepted: true } };
   expect((await peer.send(event, false)).status).toBe(401);
   expect((await history()).runs).toEqual([]);
-  expect((await peer.send(event, true)).status).toBe(202);
+  const firstStartedAt = performance.now();
+  expect(await peer.send(event, true)).toEqual({ status: 202, body: '' });
+  console.info('[webhook-recovery] first 202 while Machine stopped', { mode, elapsedMs: Math.round(performance.now() - firstStartedAt) });
   let runId: string;
   if (mode === 'plain') {
     await waitFor(async () => (await history()).runs.length === 1,
@@ -332,19 +350,6 @@ async function runWebhookRecovery(mode: 'plain' | 'e2ee', name: string) {
       return row;
     }
     expect(await readSubscription()).toMatchObject(peer.initialSubscription);
-    const queue = async () => {
-      const status = await fetchJson<unknown>(new URL(PLUGIN_WEBHOOK_ACCOUNT_STATUS_HTTP_PATH_V1, fixture.server.baseUrl).href, {
-        method: 'POST', headers: { Authorization: `Bearer ${account.auth.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deadLetterPageSize: 0 }),
-      });
-      expect(status.status).toBe(200);
-      const endpoint = PluginWebhookAccountStatusResultV1Schema.parse(status.data).endpoints.find(
-        item => item.sourceInstanceId === source.sourceInstanceId,
-      );
-      assert(endpoint, 'Account still owns the endpoint for this exact external subscription');
-      expect(endpoint.targetMaterialization.machineId).toBe(machineId);
-      return endpoint.queue;
-    };
     expect((await queue()).queued).toBe(1);
     expect((await history()).runs).toEqual([]);
     expect((await peer.send(event, true)).status).toBe(202);
@@ -384,17 +389,52 @@ async function runWebhookRecovery(mode: 'plain' | 'e2ee', name: string) {
   await waitFor(async () => (await history()).runs.some(row => row.id === runId && row.state === 'succeeded'),
     { failFast: true, context: 'the admission Run settles on the original Machine' });
   expect((await history()).runs.map(row => row.id)).toEqual([runId]);
-  const readable = WorkflowRunGetResultV1Schema.parse(output('workflow.run.get',
-    await actor.execute('workflow.run.get', { runId })));
-  expect(readable.run).toMatchObject({
-    id: runId,
-    state: 'succeeded',
-    machineId,
-    origin: {
-      kind: 'automation',
-      automationId: historyAddress.automationId,
-      cause: { kind: 'trigger', triggerKind: 'pluginEvent', triggerId, occurredAt: Date.parse(event.timestamp) },
-    },
-  });
-  expect(readable.definition.blocks).toMatchObject([{ id: 'list-projects', kind: 'action', actionId: 'projects.list' }]);
+  async function expectCompletedRun(id: string, occurrence: McpEventEnvelopeV1) {
+    const readable = WorkflowRunGetResultV1Schema.parse(output('workflow.run.get',
+      await actor.execute('workflow.run.get', { runId: id })));
+    expect(readable.run).toMatchObject({
+      id,
+      state: 'succeeded',
+      machineId,
+      origin: {
+        kind: 'automation',
+        automationId: historyAddress.automationId,
+        cause: { kind: 'trigger', triggerKind: 'pluginEvent', triggerId, occurredAt: Date.parse(occurrence.timestamp) },
+      },
+    });
+    expect(readable.definition.blocks).toMatchObject([{ id: 'list-projects', kind: 'action', actionId: 'projects.list' }]);
+  }
+  await expectCompletedRun(runId, event);
+
+  await machine.daemon.stop();
+  const secondEvent = {
+    ...event,
+    eventId: randomUUID(),
+    timestamp: new Date().toISOString(),
+  };
+  const secondDelivery = peer.deliveryHeaders();
+  const secondStartedAt = performance.now();
+  expect(await peer.send(secondEvent, true, secondDelivery)).toEqual({ status: 202, body: '' });
+  console.info('[webhook-recovery] second 202 while Machine stopped', { mode, elapsedMs: Math.round(performance.now() - secondStartedAt) });
+  expect(await peer.send(secondEvent, true, secondDelivery)).toEqual({ status: 202, body: '' });
+  if (mode === 'e2ee') {
+    expect((await queue()).queued).toBe(1);
+    expect((await history()).runs.map(row => row.id)).toEqual([runId]);
+  } else {
+    expect((await history()).runs).toHaveLength(2);
+  }
+
+  await machine.restart();
+  await waitFor(async () => {
+    const rows = (await history()).runs;
+    return rows.some(row => row.id !== runId && row.state === 'succeeded');
+  }, { failFast: true, context: 'a second matching event completes its own Run after the Machine returns' });
+  if (mode === 'e2ee') {
+    expect(await queue()).toMatchObject({ queued: 0, claimed: 0, retrying: 0, deadLetter: 0 });
+  }
+  const { runs } = await history();
+  expect(runs).toHaveLength(2);
+  const secondRun = runs.find(row => row.id !== runId);
+  assert(secondRun);
+  await expectCompletedRun(secondRun.id, secondEvent);
 }
