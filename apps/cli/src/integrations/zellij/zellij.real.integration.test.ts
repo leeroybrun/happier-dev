@@ -1,4 +1,4 @@
-// Terminal integration maintainers run this file on Unix with Zellij on PATH and HAPPIER_CLI_ZELLIJ_INTEGRATION=1.
+// Terminal integration maintainers run this file on Unix with the pinned Zellij unpacked in apps/cli/tools/unpacked and HAPPIER_CLI_ZELLIJ_INTEGRATION=1.
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
