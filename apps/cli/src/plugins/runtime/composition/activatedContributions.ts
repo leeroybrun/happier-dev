@@ -241,6 +241,8 @@ export function projectActivatedAgentContributions(
                 ...(runtime.cliSessionCommand
                     ? projectAgentCliSessionCommandCatalogEntry({
                         agentId: agent.id,
+                        cliSubcommand: agent.catalogEntry.cliSubcommand,
+                        sessionFlags: agent.cliMetadata?.commandPolicy?.sessionFlags,
                         cliSessionCommand: runtime.cliSessionCommand,
                         isCurrent: runtime.isCurrent,
                         ...(resolveAgentPluginSettings

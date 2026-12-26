@@ -108,6 +108,7 @@ export function normalizeAgentCliSessionCommandOptions(
  */
 export function projectAgentCliSessionCommandCatalogEntry(params: Readonly<{
     agentId: CatalogAgentId;
+    cliSubcommand?: string;
     cliSessionCommand?: AgentCliSessionCommandDeclarationV1;
     /** The manifest's own list; the terminal has no Agent runtime to ask. */
     sessionFlags?: readonly string[];
@@ -145,7 +146,7 @@ export function projectAgentCliSessionCommandCatalogEntry(params: Readonly<{
         getCliCommandHandler: createCliSessionCommandHandler(
             cliSessionCommand,
             {
-                cliSubcommand: params.agentId,
+                cliSubcommand: params.cliSubcommand ?? params.agentId,
                 runtimeAuthorityAgentId: params.agentId,
             },
             resolveSessionRuntimePreferences,

@@ -216,6 +216,7 @@ export async function runBackendSessionCliCommand<Extra extends Record<string, u
       const parsed = partitionProviderSessionArgs({
         args: params.context.args,
         providerSubcommand: cliArgumentAgentId ?? params.runtimeAuthorityAgentId,
+        explicitProviderSubcommand: params.isExplicitCliSubcommand,
         agentSessionFlags: params.agentSessionFlags,
         directoryFlags: params.directoryFlags,
         forwardModelFlag: params.forwardModelFlag,

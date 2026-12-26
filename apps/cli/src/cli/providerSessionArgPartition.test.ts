@@ -22,6 +22,14 @@ function encodeNativeForkSourceTestVector(): string {
 }
 
 describe('partitionProviderSessionArgs', () => {
+  it('consumes an explicit public command whose spelling differs from the Agent routing id', () => {
+    expect(partitionProviderSessionArgs({
+      args: ['ohmypi', '--permission-mode', 'yolo'],
+      providerSubcommand: 'ohMyPi',
+      explicitProviderSubcommand: true,
+    })).toMatchObject({ providerArgs: [], permissionMode: 'yolo' });
+  });
+
   it('keeps flag-shaped Claude prompt operands out of Happier session controls', () => {
     const native = ['--system-prompt', '--yolo', '--append-system-prompt', '--help', '--debug-file', '--happy-starting-mode'];
     expect(partitionProviderSessionArgs({ args: ['claude', ...native], providerSubcommand: 'claude' })).toMatchObject({

@@ -8,6 +8,7 @@ import { PLUGIN_MANIFEST as PI_MANIFEST } from '@happier-dev/plugins-pi/manifest
 import { PluginAgentContributionV2Schema } from '@happier-dev/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { projectBuiltInAgents } from '@/plugins/projection/registry/builtIn/agents';
 import { projectManifestAgentContribution } from '@/plugins/projection/registry/projectManifestAgentContribution';
 
 const { spawnSyncSpy } = vi.hoisted(() => ({
@@ -992,10 +993,12 @@ describe('runBackendSessionCliCommand', () => {
 
   it('opens the conversation an Agent chose for its own flag and shows its notice in the terminal', async () => {
     // The terminal's own path: the command built from the manifest, without a plugin runtime.
-    const handler = await projectManifestAgentContribution({
+    const manifestAgent = projectManifestAgentContribution({
       definition: PluginAgentContributionV2Schema.parse(PI_MANIFEST.contributes.agents![0]),
       provenance: 'first_party', source: { kind: 'bundled' }, pluginId: 'happier.agent.pi', sessionRuntimeId: 'pi',
-    } as Parameters<typeof projectManifestAgentContribution>[0]).catalogEntry!.getCliCommandHandler!();
+    } as Parameters<typeof projectManifestAgentContribution>[0]);
+    const [agent] = projectBuiltInAgents({ manifestAgents: [manifestAgent], registrationBindings: [] });
+    const handler = await agent!.catalogEntry!.getCliCommandHandler!();
     vi.spyOn(persistenceModule, 'readStoredCredentials').mockResolvedValue({ token: 'x' } as Credentials);
     vi.spyOn(authModule, 'ensureMachineIdForCredentials').mockResolvedValue({ machineId: 'machine-1' } as any);
     serveSignedInAccount({

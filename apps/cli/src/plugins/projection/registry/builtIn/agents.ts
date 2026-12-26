@@ -79,7 +79,11 @@ export function projectBuiltInAgents(params: Readonly<{
             // Host-owned canonical identity for the bundled implementation.
             // CLI and vendor-resume facts remain exactly as the public manifest
             // projected them. The generic command owner adds behavior only.
-            ...projectAgentCliSessionCommandCatalogEntry({ agentId: canonicalAgentId }),
+            ...projectAgentCliSessionCommandCatalogEntry({
+                agentId: canonicalAgentId,
+                cliSubcommand: manifestContribution.catalogEntry.cliSubcommand,
+                sessionFlags: manifestContribution.cliMetadata?.commandPolicy?.sessionFlags,
+            }),
         });
         const providerRequirements = manifestContribution.richDefinition?.definition.providerRequirements;
         const compatibilityDefinition = compatibilityDefinitionsById.get(canonicalAgentId);

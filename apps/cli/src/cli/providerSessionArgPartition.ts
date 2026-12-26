@@ -80,6 +80,7 @@ export interface ProviderSessionArgPartitionResult {
 export interface ProviderSessionArgPartitionOptions {
   readonly args: readonly string[];
   readonly providerSubcommand?: AgentId | string | null;
+  readonly explicitProviderSubcommand?: boolean;
   /** Declared in the Agent's manifest (`cli.commandPolicy.sessionFlags`). */
   readonly agentSessionFlags?: readonly string[];
   readonly directoryFlags?: readonly string[];
@@ -203,7 +204,8 @@ export function partitionProviderSessionArgs(
   opts: ProviderSessionArgPartitionOptions,
 ): ProviderSessionArgPartitionResult {
   const input =
-    opts.providerSubcommand && opts.args[0] && areSameAgentRoutingIdentity(opts.args[0], opts.providerSubcommand)
+    (opts.explicitProviderSubcommand ??
+      Boolean(opts.providerSubcommand && opts.args[0] && areSameAgentRoutingIdentity(opts.args[0], opts.providerSubcommand)))
       ? opts.args.slice(1)
       : [...opts.args];
   const directoryFlags = new Set<string>(opts.directoryFlags ?? DEFAULT_DIRECTORY_FLAGS);
