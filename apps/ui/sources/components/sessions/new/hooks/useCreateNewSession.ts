@@ -218,7 +218,7 @@ import type { QualifiedConnectedAccountPurposeV1 } from '@happier-dev/protocol/c
 import { readSpawnAttemptCustodyState } from '@/sync/domains/session/spawn/spawnAttemptNonceStore';
 import type { ManagedMachineSelectionDraft, ManagedMachineAcquisitionDraft } from '@/sync/domains/state/newSessionManagedMachineDraft';
 import { isDeferredManagedMachineAuthorPresetDraft, readManagedMachineSelectionReceipt, readManagedMachineSelectionName, managedMachineCreationIntent } from '@/sync/domains/state/newSessionManagedMachineDraft';
-import { getSessionDraftSnapshot } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
+import { flushSessionDraftLocally, getSessionDraftSnapshot } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
 import type { NewSessionPreparedInstructions } from '../modules/newSessionLaunchIntent';
 import { isManagedMachineGone } from '@/components/settings/machines/managed/managedMachineDeleteReview';
 import { managedCreationThrownFailure, matchesManagedCreationRequest, readManagedHomeCreationProgress, runManagedMachineCreation, settleEarlierManagedCreation, usesManagedHomeCreationRow, type ManagedMachineCreationProgress } from '@/components/settings/machines/managed/managedMachineCreation';
@@ -1289,6 +1289,11 @@ export function useCreateNewSession(params: Readonly<{
                         launchUserAttemptId: acquisition.requestId });
                     captureNewSessionDraftLaunchCurrentness({ scope: submitted.draftScope, draftId: submitted.draftId,
                         launchUserAttemptId: acquisition.requestId, configurationUpdatedAtMs });
+                    // Await local custody before admitting work that can outlive this page.
+                    // The repository reports a failed save on the draft. The requested start still proceeds.
+                    await flushSessionDraftLocally({ scope: submitted.draftScope,
+                        address: { kind: 'newSession', draftId: submitted.draftId } }).catch(() => {});
+                    if (!isCurrent()) return;
                 }
                 const result = await runManagedMachineCreation({
                     draft: managedDraft, scope, signal: cancellation.signal, isCurrent, cancelRequested: cancelled.signal,

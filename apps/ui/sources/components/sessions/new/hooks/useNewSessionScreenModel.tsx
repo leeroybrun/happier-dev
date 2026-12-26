@@ -1506,6 +1506,11 @@ export function useNewSessionScreenModel(input?: Readonly<{
     React.useEffect(() => {
         if (managedMachineSelection === null) setManagedMachineAcquisition(null);
     }, [managedMachineSelection]);
+    // Text edits are committed by Composer. Keep the saved setup until this screen can project
+    // the same Home and continuation, so a partially restored setup cannot autosave over them.
+    const restoringManagedDraft = !managedDraftTouchedRef.current && Boolean(persistedDraft?.managedMachineAcquisition)
+        && (!persistedTargetMatches || (!managedMachineAcquisition && (managedMachineSelection !== null
+            || !placementForPersistence.placementExplicit)));
     const selectionOrigin = React.useMemo(() => readDestinationPoolOrigin(executionTarget, managedMachineSelection),
         [executionTarget, managedMachineSelection]);
     const destinationHomeGroups = React.useMemo(() => destinationServerIds.map(serverId => ({
@@ -3662,6 +3667,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
         draftScope,
         draftId,
         launchUserAttemptId,
+        restoringManagedDraft,
     });
     const selectSeededPlacement = React.useCallback((candidate: PluginUiSessionPlacementCandidateV1) => {
         try {

@@ -5,7 +5,7 @@ import { createUnservedHttpReadLedger } from '@/dev/testkit/harness/unservedHttp
 import 'fake-indexeddb/auto';
 import * as React from 'react';
 import { act } from 'react-test-renderer';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDeferred, renderHook, renderScreen } from '@/dev/testkit';
 import { createMachineFixture, createMachineReadBatchResponseFixture, createPlainMachineRowFixture, createPlainSharedMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
 import { createPlainAccountEncryptionCurrentnessFixture } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
@@ -167,6 +167,8 @@ installNewSessionScreenModelCommonModuleMocks({ modal: readPersonDialog, text: r
 const unservedReads = createUnservedHttpReadLedger();
 /** The Home keeps what the person was already told, so one press is asked once. */
 const accountKv = createAccountKvHttpFixture();
+// Use the browser's real asynchronous adapter beneath the pane transport fixture.
+vi.doUnmock('@/sync/domains/state/browserRecordStorage');
 const runtime = installSessionPaneRuntimeTestHarness({
     unservedReads,
     sessionId: 'created-session',
@@ -1178,7 +1180,8 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         { made: 'its controller', reload: 'before its request was answered', later: null },
         { made: 'its controller', reload: 'after the Session started', later: null },
         { made: 'its controller', reload: 'before its request was answered', later: 'Written after Send' },
-        { made: 'the Home', reload: 'while the Home still worked', later: null },
+        { made: 'the Home', reload: 'while the Home still worked', later: null, disk: 'commit' },
+        { made: 'the Home', reload: 'while the Home still worked', later: null, disk: 'abort' },
         { made: 'the Home', reload: 'while the Home still worked', later: null, stopped: 'cancel' },
         { made: 'the Home', reload: 'while the Home still worked', later: null, stopped: 'failure' },
         { made: 'the Home', reload: 'after the Session started', later: 'Written after Send' },
@@ -1187,9 +1190,10 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         { made: 'the Home', reload: 'after the Session started', later: null, deleted: 'while its Session is looked up' },
         { made: 'its controller', reload: 'before its request was answered', later: null, arrived: false },
         { made: 'the Home', reload: 'after the Session started', later: null, arrived: false },
-    ])('settles the draft of a start on a computer made by $made after a reload $reload (newer text: $later, deleted: $deleted, stopped: $stopped, first message arrived: $arrived)', async ({ made, reload, later, deleted, stopped, arrived = true }) => {
+    ])('settles the draft of a start on a computer made by $made after a reload $reload (newer text: $later, deleted: $deleted, stopped: $stopped, first message arrived: $arrived, disk: $disk)', async ({ made, reload, later, deleted, stopped, arrived = true, disk }) => {
         const { readNewSessionDraftFromRepository, writeNewSessionDraftToRepository } = await import('@/components/sessions/composer/newSessionDraftRepositoryAdapter');
-        const { flushSessionDraft, getSessionComposerDraftSnapshot, resetSessionDraftRepositoryForTests, writeNewSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
+        const { flushSessionDraft, flushSessionDraftLocally, getSessionComposerDraftSnapshot, reloadSessionDraftFromLocalPersistence,
+            resetSessionDraftRepositoryForTests, writeNewSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
         const { buildNewSessionAuthoringDraftFromResolvedInputs } = await import('@/components/sessions/authoring/draft/sessionAuthoringDraftAdapters');
         const { writeNewSessionAttachmentDrafts } = await import('../attachments/newSessionAttachmentDraftStore');
         const { resolveNewSessionDraftAttachmentFlowId } = await import('../attachments/newSessionDraftAttachmentFlowId');
@@ -1198,6 +1202,7 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         const { useNewSessionActionOperationReconciliation } = await import('./screenModel/useNewSessionActionOperationReconciliation');
         const { actionOperationStore } = await import('@/sync/domains/actionOperations/actionOperationStore');
         const { publishHomeAccountChange } = await import('@/sync/runtime/orchestration/homeAccountChange');
+        const { listBrowserRecords, openBrowserRecordDatabase } = await import('@/sync/domains/state/browserRecordStorage');
         const scope = { serverId: runtime.serverId, accountId: 'account-a' };
         const draftId = '0d0a6f0e-7f0c-4a7b-9a51-54a3a4a4c001';
         const address = { kind: 'newSession', draftId } as const;
@@ -1216,8 +1221,42 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         const input = { selectedMachineId: null, selectedPath: '/tmp', selectedProfileId: null, selectedSecretId: null, agentType: agentId,
             permissionMode: 'default', acpSessionModeId: null, managedMachineSelection: selection } as const;
         writeNewSessionDraftToRepository({ scope, draftId, materializationIntent: 'userEdit', draft: { ...input, input: 'Submitted work', updatedAt: 1 } });
+        let committed = false;
+        let aborted = false;
+        let durableBeforeAdmission: boolean | undefined;
+        const readStoredDraft = async () => [...(await listBrowserRecords('session-drafts-repository-v1:')).values()]
+            .find(value => value.includes(draftId));
+        if (disk) {
+            await flushSessionDraftLocally({ scope, address });
+            const storedBeforeSend = await readStoredDraft();
+            expect(storedBeforeSend).toContain('Submitted work');
+            expect(storedBeforeSend).not.toContain('"launchCurrentnessCapture"');
+            const database = await openBrowserRecordDatabase();
+            const storePrototype: IDBObjectStore = Object.getPrototypeOf(database.transaction('records').objectStore('records'));
+            const put = storePrototype.put;
+            const storageWrite = vi.spyOn(storePrototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+                if (typeof value === 'string' && value.includes(draftId) && value.includes('"launchCurrentnessCapture"')) {
+                    if (disk === 'abort') {
+                        const request = put.call(this, value, key);
+                        this.transaction.addEventListener('abort', () => { aborted = true; });
+                        this.transaction.abort();
+                        return request;
+                    }
+                    const complete = this.transaction.oncomplete;
+                    this.transaction.oncomplete = function (event) {
+                        committed = true;
+                        complete?.call(this, event);
+                    };
+                }
+                return put.call(this, value, key);
+            });
+            onTestFinished(() => storageWrite.mockRestore());
+        }
         if (home) managedConsentHttp = async (path, init) => {
             if (path === '/v1/machines/managed/controller/admit') {
+                if (disk) {
+                    durableBeforeAdmission = committed;
+                }
                 managedAcquireRequests.push(JSON.parse(String(init?.body)).originalActionEnvelope.input);
                 return await new Promise<Response>(() => {});
             }
@@ -1246,8 +1285,23 @@ describe('useCreateNewSession (projection currentness admission)', () => {
         const requestId = draft()!.managedMachineAcquisition!.requestId;
         expect(managedAcquireRequests[0]).toMatchObject({ agentStart: { initialInput: { text: 'Submitted work' } } });
         await sender.unmount();
-        await flushSessionDraft({ scope, address });
+        if (disk === 'abort') {
+            expect(aborted).toBe(true);
+            expect(durableBeforeAdmission).toBe(false);
+            expect(await readStoredDraft()).not.toContain('"launchCurrentnessCapture"');
+            resetSessionDraftRepositoryForTests();
+            return;
+        }
+        if (disk) {
+            const storedAfterSend = await readStoredDraft();
+            expect(storedAfterSend).toContain(requestId);
+            expect(storedAfterSend).toContain('"launchCurrentnessCapture"');
+            expect(durableBeforeAdmission).toBe(true);
+        } else {
+            await flushSessionDraft({ scope, address });
+        }
         resetSessionDraftRepositoryForTests();
+        if (disk) await reloadSessionDraftFromLocalPersistence({ scope, address });
         managedActionHttp = null;
 
         if (home) managedPresetContent = { content, recipientEnvelope: null };

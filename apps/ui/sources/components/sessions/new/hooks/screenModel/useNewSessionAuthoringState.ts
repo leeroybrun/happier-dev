@@ -122,6 +122,7 @@ export function useNewSessionAuthoringState(params: Readonly<{
     draftScope?: ServerAccountScope | null;
     draftId?: string;
     launchUserAttemptId?: string | null;
+    restoringManagedDraft?: boolean;
     placementCandidates?: readonly PluginUiSessionPlacementCandidateV1[];
     placementProjectQuery?: PluginUiSessionPlacementProjectQueryV1 | null;
     authoringOrigin?: NewSessionDraft['authoringOrigin'];
@@ -430,9 +431,11 @@ export function useNewSessionAuthoringState(params: Readonly<{
         params.windowsRemoteSessionLaunchModeOverride,
     ]);
 
+    const restoringManagedDraftRef = React.useRef(params.restoringManagedDraft);
+    restoringManagedDraftRef.current = params.restoringManagedDraft;
     const persistDraftIfEnabled = React.useCallback((draft: PersistedDraft, materializationIntent?: 'seeded' | 'launchInterrupted') => {
         const scope = draftPersistenceBindingRef.current.readScopeForWrite();
-        if (!scope || !params.draftId) return;
+        if (!scope || !params.draftId || restoringManagedDraftRef.current) return;
         writeNewSessionAuthoringDraftToRepository({
             scope,
             draftId: params.draftId,

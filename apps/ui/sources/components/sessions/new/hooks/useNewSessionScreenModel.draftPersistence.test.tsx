@@ -177,6 +177,7 @@ const clearNewSessionDraftMock = vi.hoisted(() => vi.fn());
 const loadNewSessionDraftMock = vi.hoisted(() => vi.fn(() => JSON.parse(JSON.stringify(persistedDraft))));
 const persistedDraftRevisionState = vi.hoisted(() => ({ value: 1 }));
 const useRealDraftRepository = vi.hoisted(() => ({ value: false }));
+const useRealServerTarget = vi.hoisted(() => ({ value: false }));
 const useRealDraftAutoPersist = vi.hoisted(() => ({ value: false }));
 const runTeamActionMock = vi.hoisted(() => vi.fn(async () => ({
     kind: 'failed' as const,
@@ -818,8 +819,11 @@ vi.mock('@/components/sessions/new/hooks/screenModel/useNewSessionPreflightSessi
     useNewSessionPreflightSessionModesState: () => ({ preflightModes: null, modeOptions: [], probe: { phase: 'idle', refresh: vi.fn() } }),
 }));
 
-vi.mock('@/components/sessions/new/hooks/serverTarget/useNewSessionServerTargetState', () => ({
-    useNewSessionServerTargetState: (args: { request?: unknown }) => {
+vi.mock('@/components/sessions/new/hooks/serverTarget/useNewSessionServerTargetState', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./serverTarget/useNewSessionServerTargetState')>();
+    return {
+    useNewSessionServerTargetState: (args: Parameters<typeof actual.useNewSessionServerTargetState>[0]) => {
+        if (useRealServerTarget.value) return actual.useNewSessionServerTargetState(args);
         targetServerRequestState.requests.push(args.request);
         return {
         serverProfiles: [],
@@ -832,7 +836,8 @@ vi.mock('@/components/sessions/new/hooks/serverTarget/useNewSessionServerTargetS
         showServerPickerChip: targetServerState.allowedTargetServerIds.length > 1 && !!targetServerState.targetServerName,
         };
     },
-}));
+    };
+});
 
 vi.mock('@/hooks/server/useAutomationsSupport', () => ({
     useAutomationsSupport: () => ({ enabled: featureFlags.automationsEnabled }),
@@ -922,6 +927,7 @@ describe('useNewSessionScreenModel (draft hydration)', () => {
     beforeEach(async () => {
         enabledAgentIdsState.value = ['codex', 'claude'];
         useRealDraftRepository.value = false;
+        useRealServerTarget.value = false;
         useRealDraftAutoPersist.value = false;
         resetAcpCatalogEngineForTests();
         resetAcpCatalogSnapshotsForTests();
@@ -1530,6 +1536,84 @@ describe('useNewSessionScreenModel (draft hydration)', () => {
             await cleared.unmount();
         } finally {
             vi.useRealTimers();
+        }
+    });
+
+    it('keeps the submitted computer and typed model when a reopened composer autosaves before its Home is ready', async () => {
+        enabledAgentIdsState.value = ['codex', 'claude', 'opencode'];
+        useRealDraftRepository.value = true;
+        useRealDraftAutoPersist.value = true;
+        useRealServerTarget.value = true;
+        const adapter = await vi.importActual<typeof import('@/components/sessions/composer/newSessionDraftRepositoryAdapter')>(
+            '@/components/sessions/composer/newSessionDraftRepositoryAdapter');
+        const { flushSessionDraftLocally, reloadSessionDraftFromLocalPersistence } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
+        const { createManagedMachineSelectionDraft } = await import('@/components/sessions/new/components/machineSelection/managedMachineSelection');
+        const scope = activeServerAccountScopeState.value;
+        if (!scope) throw new Error('Expected the fixture Account scope');
+        const draftId = 'bc63dd84-3b67-41d0-a6db-03ba93b4a1ef';
+        const address = { kind: 'newSession', draftId } as const;
+        const selection = { kind: 'preset', homeId: scope.serverId, id: 'guest', revision: 1 } as const;
+        const managedMachineSelection = createManagedMachineSelectionDraft({
+            selection,
+            receipt: { launch: { provider: { pluginId: 'happier.machine.lima', localId: 'lima' }, schemaVersion: 1, name: 'Guest', choices: {} },
+                controller: { machineId: 'machine-2', installationId: 'installation' }, optionStatus: 'current', prerequisites: [],
+                billing: { location: 'local', stoppedBilling: 'not-billed' }, retentionCapabilities: { supportedIntents: ['delete'] },
+                retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: false },
+        });
+        const managedMachineAcquisition = { requestId: 'paid-start', selection };
+        const modelSelection = { v: 1, updatedAt: 1, ref: {
+            agentTargetKey: 'agent:happier.agent.opencode/opencode', providerConnectionId: null, modelId: 'opencode/big-pickle',
+        } } as const;
+        adapter.writeNewSessionDraftToRepository({ scope, draftId, draft: {
+            input: 'Submitted work', selectedMachineId: null, targetServerId: scope.serverId, selectedPath: '',
+            selectedProfileId: null, selectedSecretId: null, agentType: 'opencode', permissionMode: 'default',
+            acpSessionModeId: null, placementExplicit: true, managedMachineSelection, managedMachineAcquisition, modelSelection, updatedAt: 1,
+        } });
+        await flushSessionDraftLocally({ scope, address });
+        resetSessionDraftRepositoryForTests();
+        await reloadSessionDraftFromLocalPersistence({ scope, address });
+        expect(adapter.readNewSessionDraftFromRepository({ scope, draftId })).toMatchObject({
+            targetServerId: scope.serverId, managedMachineSelection, managedMachineAcquisition, modelSelection,
+        });
+        const { resolveNewSessionDraftAutoPersistDelayMs } = await import('./useNewSessionDraftAutoPersist');
+        const save = async () => {
+            await act(async () => { await vi.advanceTimersByTimeAsync(resolveNewSessionDraftAutoPersistDelayMs({ platformOS: 'web' })); });
+            await flushSessionDraftLocally({ scope, address });
+        };
+        const { updateEffectiveHomeViewState } = await import('@/sync/domains/server/selection/homeViewSelectionState');
+        const { listServerProfiles } = await import('@/sync/domains/server/serverProfiles');
+        const otherHome = listServerProfiles().find(profile => profile.serverUrl === 'https://server-b');
+        if (!otherHome) throw new Error('Expected the other fixture Home');
+        const selectHome = (id: string | null) => updateEffectiveHomeViewState(current => ({
+            ...current, activeTargetKind: id ? 'server' : null, activeTargetId: id,
+        }), { scope: 'device' });
+        await selectHome(otherHome.id);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const phone = await renderNewSessionScreenModel(() => {}, { draftId });
+            try {
+                const composer = () => {
+                    const model = phone.getCurrent();
+                    if (model.variant !== 'simple') throw new Error('Expected the phone composer');
+                    return model.simpleProps;
+                };
+                expect(composer().targetServerId).not.toBe(scope.serverId);
+                await act(async () => composer().setSessionPrompt('Edited during restore'));
+                await save();
+                expect(adapter.readNewSessionDraftFromRepository({ scope, draftId })).toMatchObject({
+                    input: 'Edited during restore', targetServerId: scope.serverId, managedMachineSelection, managedMachineAcquisition, modelSelection,
+                });
+                await act(async () => { await selectHome(scope.serverId); });
+                await phone.rerender();
+                expect(useCreateNewSessionArgsRef.current).toMatchObject({ managedMachineSelection, managedMachineAcquisition });
+                await save();
+                expect(adapter.readNewSessionDraftFromRepository({ scope, draftId })).toMatchObject({
+                    managedMachineSelection, managedMachineAcquisition, modelSelection,
+                });
+            } finally { await phone.unmount(); }
+        } finally {
+            vi.useRealTimers();
+            await selectHome(null);
         }
     });
 
