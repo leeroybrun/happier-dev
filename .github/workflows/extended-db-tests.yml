@@ -90,6 +90,15 @@ jobs:
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -141,6 +150,18 @@ jobs:
           HAPPIER_E2E_PROVIDER_SKIP_SERVER_GENERATE: "1"
           DATABASE_URL: postgresql://happier:happier@127.0.0.1:${{ job.services.postgres.ports[5432] }}/happier?sslmode=disable
         run: pnpm run test:e2e:core:fast -- --no-file-parallelism --maxWorkers=1
+
+      - name: Run disposable PostgreSQL and Redis journeys
+        env:
+          HAPPIER_E2E_DB_PROVIDER: postgres
+          HAPPIER_DB_CONTRACT_CONTAINER_ID: ${{ job.services.postgres.id }}
+          HAPPIER_DB_CONTRACT_TEMPLATE_URL: postgresql://happier:happier@127.0.0.1:${{ job.services.postgres.ports[5432] }}/happier?sslmode=disable
+          HAPPIER_E2E_DISPOSABLE_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}
+        run: >-
+          pnpm --dir packages/tests exec node scripts/run-vitest-with-heartbeat.mjs --config vitest.core.slow.config.ts
+          suites/core-e2e/cloudSubscriberCapacity.postgres.slow.e2e.test.ts
+          suites/core-e2e/serverLight.homeIsolation.slow.e2e.test.ts
+          suites/core-e2e/serverRole.brokerGrowth.postgres.redis.slow.e2e.test.ts
 
       - name: Upload e2e diagnostics (on failure)
         if: failure()
