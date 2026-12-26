@@ -14,7 +14,7 @@ import { deriveTriageDetailMountInstanceKey } from './mountKey.js';
 import type { TriageTaskFieldChoicesV1, TriageTaskFieldsV1 } from '@happier-dev/triage-protocol/v1';
 
 /** Transient values from the exact read; never part of a retained list row. */
-export type TriageExactEntryReadV1 = Readonly<{ taskFields?: TriageTaskFieldsV1; taskFieldChoices?: TriageTaskFieldChoicesV1; detailData?: JsonValue }>;
+export type TriageExactEntryReadV1 = Readonly<{ taskFields?: TriageTaskFieldsV1; taskVersion?: number; taskFieldChoices?: TriageTaskFieldChoicesV1; detailData?: JsonValue }>;
 
 type TriagePostMutationHostV1 = Readonly<{
   executeAction(
@@ -128,7 +128,9 @@ export async function reobserveTriagePostMutationRow(
     ...result.observation,
   };
   if (signal?.aborted) return null;
+  const taskVersion = observation.outcome.kind === 'present' ? observation.outcome.snapshot.version : undefined;
   onExactRead?.({ ...(result.taskFields === undefined ? {} : { taskFields: result.taskFields }),
+    ...(taskVersion === undefined ? {} : { taskVersion }),
     ...(result.taskFieldChoices === undefined ? {} : { taskFieldChoices: result.taskFieldChoices }),
     ...(result.detailData === undefined ? {} : { detailData: result.detailData }) }, observation);
   const published = publishObservation?.(observation, keepViewerFacts);

@@ -11,11 +11,17 @@ export type TaskWritePresentationResult = TriageTaskWriteResultV1 & Readonly<{
   effectAttempted?: boolean;
 }>;
 
+export function isTaskVersionConflict(result: TriageTaskWriteResultV1 | null): boolean {
+  return result?.kind === 'refused' && result.reason === 'task_version_conflict';
+}
+
 /** One presentation for task writes, including releases outside a React translation scope. */
 export function taskWriteMessage(text: PluginTranslate, result: TaskWritePresentationResult,
   context?: TaskWriteMessageContext): string {
   let headline: string;
-  if (result.kind === 'uncertain' && context?.sourceName !== undefined) {
+  if (isTaskVersionConflict(result)) {
+    headline = text('plugins.triage.tasks.write.versionConflict', 'This task changed while you were editing.');
+  } else if (result.kind === 'uncertain' && context?.sourceName !== undefined) {
     if (context.target != null) headline = text('plugins.triage.tasks.write.uncertainMove',
       '{source} may have moved this task to {target}. Check it before moving it again.', { source: context.sourceName, target: context.target });
     else headline = context.operation === 'create' ? text('plugins.triage.tasks.write.uncertainCreate',

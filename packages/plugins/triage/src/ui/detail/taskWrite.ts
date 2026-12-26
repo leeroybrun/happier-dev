@@ -17,6 +17,7 @@ import { TriageSetTaskOriginReviewResultV1Schema } from '../../actions/taskRevie
 import { TriageSetTaskOriginErrorResultV1Schema } from '../../actions/taskOriginProtocol.js';
 import type { TriageCreateTaskActionInputV1 } from '../../actions/tasksProtocol.js';
 import { triageTaskWriteInvocationFailureV1 } from '../../actions/taskWriteFailure.js';
+import { isTaskVersionConflict } from '../taskWriteMessage.js';
 
 type TaskAction = typeof TRIAGE_TASKS_CREATE_ACTION_LOCAL_ID_V1 | typeof TRIAGE_TASKS_EDIT_ACTION_LOCAL_ID_V1
   | typeof TRIAGE_TASKS_TRANSITION_ACTION_LOCAL_ID_V1;
@@ -34,12 +35,13 @@ function hostTaskExecution(execution: PluginUiActionControlExecution): TaskExecu
 type TaskAddress = Readonly<{ entryRef: TriageEntryRefV1; sourceInstanceId: string }>;
 type TaskWriteAddress = TaskAddress | Readonly<{ draftId: string }>;
 type TaskLinkFailure = ReturnType<typeof triageTaskWriteInvocationFailureV1>;
+export type TaskEditRead = Readonly<{ fields: TriageTaskFieldsV1; version?: number }>;
 type TaskWriteSnapshot = Readonly<{
   result: TriageTaskWriteResultV1 | null;
   busy: boolean;
   checking: boolean;
   /** A fresh edit read permits replacement without claiming the preceding write succeeded. */
-  rebaseFields: Readonly<Partial<TriageTaskFieldsV1>> | null;
+  rebase: TaskEditRead | null;
   progress: string | null;
   sessionLink: 'linked' | 'failed' | 'unknown' | null;
   sessionLinkFailure: TaskLinkFailure | null;
@@ -52,7 +54,7 @@ type TaskWriteSnapshot = Readonly<{
   originReview: TriageCreateTaskActionInputV1['originReview'] | null;
   createdEntryRef: TriageEntryRefV1 | null;
 }>;
-const IDLE: TaskWriteSnapshot = Object.freeze({ result: null, busy: false, checking: false, rebaseFields: null, progress: null, sessionLink: null, sessionLinkFailure: null, linkSessionId: null, originErrorLink: null, originErrorLinkFailure: null, originError: null, reviewLink: null, reviewLinkFailure: null, originReview: null, createdEntryRef: null });
+const IDLE: TaskWriteSnapshot = Object.freeze({ result: null, busy: false, checking: false, rebase: null, progress: null, sessionLink: null, sessionLinkFailure: null, linkSessionId: null, originErrorLink: null, originErrorLinkFailure: null, originError: null, reviewLink: null, reviewLinkFailure: null, originReview: null, createdEntryRef: null });
 
 /** This is the mounted commit's state, shared by entry rather than by its row or detail renderer. */
 function createTaskWriteOperation() {
@@ -81,9 +83,9 @@ function createTaskWriteOperation() {
     },
     prepare(action: TaskAction, input: JsonValue, transition?: Readonly<{ label: string; state?: TriageEntryStateV1 }>) {
       if (retired || snapshot.busy || snapshot.checking
-        || (snapshot.result?.kind === 'uncertain' && (action !== TRIAGE_TASKS_EDIT_ACTION_LOCAL_ID_V1 || snapshot.rebaseFields === null))) return null;
+        || (snapshot.result?.kind === 'uncertain' && (action !== TRIAGE_TASKS_EDIT_ACTION_LOCAL_ID_V1 || snapshot.rebase === null))) return null;
       intent = { action, input, ...(transition?.state === undefined ? {} : { state: transition.state }) };
-      publish({ ...snapshot, result: null, busy: true, checking: false, rebaseFields: null, progress: transition?.label ?? null });
+      publish({ ...snapshot, result: null, busy: true, checking: false, rebase: null, progress: transition?.label ?? null });
       return { input };
     },
     settle(host: Pick<PluginUiHostApi, 'diagnostic'>, onApplied: () => Promise<void>, execution: TaskExecution) {
@@ -128,8 +130,8 @@ function createTaskWriteOperation() {
       }
       if (retired) return;
       active = null;
-      if (result.kind !== 'uncertain') intent = null;
-      publish({ result, busy: false, checking: false, rebaseFields: null,
+      if (result.kind !== 'uncertain' && !isTaskVersionConflict(result)) intent = null;
+      publish({ result, busy: false, checking: false, rebase: null,
         progress: result.kind === 'uncertain' ? snapshot.progress : null, sessionLink, linkSessionId,
         sessionLinkFailure, originErrorLink, originErrorLinkFailure, originError, reviewLink, reviewLinkFailure, originReview, createdEntryRef });
       // A slow aggregate refresh never holds the confirmed write or its UI hostage.
@@ -188,7 +190,8 @@ function createTaskWriteOperation() {
       return originErrorLink === 'linked';
     },
     async checkAgain(host: Pick<PluginUiHostApi, 'executeAction'>, signal?: AbortSignal) {
-      if (retired || snapshot.busy || snapshot.checking || snapshot.result?.kind !== 'uncertain' || intent === null) return false;
+      const conflict = isTaskVersionConflict(snapshot.result);
+      if (retired || snapshot.busy || snapshot.checking || (snapshot.result?.kind !== 'uncertain' && !conflict) || intent === null) return false;
       // A lost create response supplies no safe identity to find or retry. Keep its draft held.
       if (intent.action === TRIAGE_TASKS_CREATE_ACTION_LOCAL_ID_V1) return false;
       const edit = intent.action === TRIAGE_TASKS_EDIT_ACTION_LOCAL_ID_V1
@@ -219,16 +222,16 @@ function createTaskWriteOperation() {
           // A state-only reread cannot prove that native required inputs were applied.
           : transition?.success && (transition.data.fieldValues?.length ?? 0) === 0 && intent.state !== undefined && Object.entries(intent.state).every(([field, value]) =>
             pluginJsonValuesEqual(outcome.snapshot.state[field as keyof TriageEntryStateV1], value));
-        if (!matches) {
+        if (conflict || !matches) {
           if (edit?.success && result.taskFields !== undefined) {
-            publish({ ...snapshot, rebaseFields: result.taskFields, checking: false });
+            publish({ ...snapshot, rebase: { fields: result.taskFields, version: outcome.snapshot.version }, checking: false });
           }
           return false;
         }
         const { entryRef } = address;
         publish({ ...snapshot, result: { kind: 'applied', observation: { ...outcome,
           localRef: { kindId: entryRef.kindId, collisionScope: entryRef.collisionScope, entryId: entryRef.entryId } } },
-          busy: false, checking: false, rebaseFields: null, progress: null });
+          busy: false, checking: false, rebase: null, progress: null });
         intent = null;
         return true;
       } catch { return false; }
@@ -323,8 +326,7 @@ export function useTriageTaskCommit(onApplied: () => Promise<void>, address?: Ta
           { v: 1, entryRef: address.entryRef })).status === 'applied';
       } catch { /* Read failure cannot resolve the preceding write. */ }
       if (resolved) void Promise.resolve().then(onApplied).catch(() => {});
-      // The editor may discard its submitted draft after a fresh rebase without reporting that write applied.
-      return resolved || (operation()?.snapshot().rebaseFields ?? null) !== null;
+      return { applied: resolved, rebase: operation()?.snapshot().rebase ?? null };
     },
   };
 }

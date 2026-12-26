@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Banner, Button, Row, Stack, Status, usePluginHostApi, usePluginTranslation } from '@happier-dev/plugin-ui';
 import { ActionFailureDetails } from '../ActionFailureDetails.js';
-import { taskWriteMessage, taskSourceLinkLabel, type TaskWriteMessageContext, type TaskWritePresentationResult } from '../taskWriteMessage.js';
+import { isTaskVersionConflict, taskWriteMessage, taskSourceLinkLabel, type TaskWriteMessageContext, type TaskWritePresentationResult } from '../taskWriteMessage.js';
 
 export function TaskWriteFailureDetails({ result }: Readonly<{
   result: Exclude<TaskWritePresentationResult, { kind: 'applied' }> | null;
@@ -34,7 +34,7 @@ export function TaskWriteNotice({ result, checking, onCheckAgain, sourceUrl, ses
   return <Stack gap="small">
     <Banner tone="warning" title={taskWriteMessage(text, { ...result, message: undefined }, context)} />
     <TaskWriteFailureDetails result={result} />
-    {result.kind !== 'uncertain' ? null : <Row gap="small" wrap>
+    {result.kind !== 'uncertain' && !isTaskVersionConflict(result) ? null : <Row gap="small" wrap>
       {onCheckAgain === undefined ? null : <Button variant="secondary" size="small" busy={checking} disabled={checking}
         title={text('plugins.triage.tasks.write.checkAgain', 'Check again')} onPress={() => { void onCheckAgain(); }} />}
       {sourceUrl === undefined ? null : <Button variant="secondary" size="small"

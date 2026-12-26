@@ -767,6 +767,7 @@ async function mountEditor(options: Readonly<{ readOnly?: boolean; uncertain?: b
   taskFieldChoices?: TriageTaskFieldChoicesV1;
   rereadFails?: boolean;
   recoveryValues?: TriageTaskFieldsV1;
+  version?: number;
   snapshotCapabilities?: TriageTaskCapabilitiesV1;
   /** Mount the detail as the PRs & Issues page does: a tabbed source's report story and the action row's ⋯. */
   storyPlacement?: true;
@@ -782,6 +783,7 @@ async function mountEditor(options: Readonly<{ readOnly?: boolean; uncertain?: b
   const base = testkitObservation();
   if (base.outcome.kind !== 'present') throw new Error('Expected a present fixture');
   const observation = { ...base, outcome: { ...base.outcome, snapshot: { ...base.outcome.snapshot,
+    ...(options.version === undefined ? {} : { version: options.version }),
     ...(options.truncated ? { projectionTruncated: true as const } : {}),
     ...(options.assigneeLabel === undefined ? {} : { assigneeLabel: options.assigneeLabel }),
     ...(options.snapshotCapabilities === undefined ? {} : { taskCapabilities: options.snapshotCapabilities }),
@@ -804,11 +806,15 @@ async function mountEditor(options: Readonly<{ readOnly?: boolean; uncertain?: b
   const scope = createTriageEphemeralSharedScopeFixture();
   const lanes = Object.freeze([]);
   const initialValues = options.values ?? { title: row.content!.outcome.snapshot.title, body: 'Full body\n\nOriginal Markdown.  \n' };
+  let sourceValues = initialValues;
+  let sourceVersion = options.version;
+  let refresh!: () => Promise<void>;
   await act(async () => {
     fixture = await createPluginUiTestkit({ identity: { instanceId: 'task-edit', mountNonce: `edit-${mounted.length}` },
       authorPlugin: { id: 'happier.triage', version: '0.0.0' },
       surface: defineUiSurface(() => {
         const detail = useTriagePostMutationRow(row, lanes);
+        refresh = detail.completePostMutation;
         const [relationWindow, setWindow] = React.useState<Readonly<{ rows: readonly ReturnType<typeof foldTriageListWindow>['rows'][number][]; loading: boolean }>>({
           rows: [row, ...(options.relationRows ?? [])],
           loading: options.relationRowsLoading === true,
@@ -816,7 +822,7 @@ async function mountEditor(options: Readonly<{ readOnly?: boolean; uncertain?: b
         setRelationWindow = setWindow;
         const scoped = <TriageEditTaskScope row={detail.row ?? row} instance={source.configuredInstance} disabled={false}
           {...(options.reading ? { reading: true } : {})}
-          taskFields={detail.exactRead?.taskFields} taskFieldChoices={detail.exactRead?.taskFieldChoices} onApplied={async () => {
+          taskFields={detail.exactRead?.taskFields} taskVersion={detail.exactRead?.taskVersion} taskFieldChoices={detail.exactRead?.taskFieldChoices} onApplied={async () => {
             rereads++;
             if (options.rereadFails) throw new Error('Refresh unavailable');
             await detail.completePostMutation();
@@ -848,8 +854,10 @@ async function mountEditor(options: Readonly<{ readOnly?: boolean; uncertain?: b
             reads++;
             if (options.readFailed) throw new Error('Source unavailable');
             const { entryRef: _entryRef, ...projected } = observation;
-            return { kind: 'observed', entryRef, observation: toTriageWireObservation(projected),
-              taskFields: reads > 1 ? options.recoveryValues ?? initialValues : initialValues,
+            return { kind: 'observed', entryRef, observation: toTriageWireObservation({ ...projected,
+              outcome: { ...projected.outcome, snapshot: { ...projected.outcome.snapshot,
+                ...(sourceVersion === undefined ? {} : { version: sourceVersion }) } } }),
+              taskFields: reads > 1 ? options.recoveryValues ?? sourceValues : sourceValues,
               ...((input as { includeTaskFieldChoices?: true }).includeTaskFieldChoices === true && options.taskFieldChoices !== undefined
                 ? { taskFieldChoices: options.taskFieldChoices } : {}) };
           }
@@ -861,7 +869,15 @@ async function mountEditor(options: Readonly<{ readOnly?: boolean; uncertain?: b
           if (action === 'tasks/transition-v1') transitioned.push(input);
           else {
             expect(action).toBe('tasks/edit-v1');
-            saved.push(TriageEditTaskActionInputV1Schema.parse(input));
+            const edit = TriageEditTaskActionInputV1Schema.parse(input);
+            saved.push(edit);
+            if (edit.expectedVersion !== undefined && edit.expectedVersion !== sourceVersion) {
+              return { kind: 'refused', reason: 'task_version_conflict' };
+            }
+            if (sourceVersion !== undefined) {
+              sourceValues = { ...sourceValues, ...edit.fields };
+              sourceVersion++;
+            }
           }
           if (options.refuse) return { kind: 'refused', reason: 'unsupportedField' };
           return options.uncertain ? { kind: 'uncertain' } : { kind: 'applied', observation: {
@@ -879,7 +895,12 @@ async function mountEditor(options: Readonly<{ readOnly?: boolean; uncertain?: b
     await act(async () => { setRelationWindow({ rows: [row, ...rows], loading }); });
   };
   return { fixture, saved, transitioned, colored, opened, notifications, sourceUrl: observation.outcome.locator.webUrl,
-    rereads: () => rereads, reads: () => reads, entryRef, settleRelationRows };
+    rereads: () => rereads, reads: () => reads, entryRef, settleRelationRows, sourceValues: () => sourceValues,
+    async changeNotesOnOtherDevice(body: string) {
+      sourceValues = { ...sourceValues, body };
+      sourceVersion = (sourceVersion ?? 0) + 1;
+      await act(async () => { await refresh(); });
+    } };
 }
 
 // N17 stays true with delta check 29: a tabbed story's properties are its action row's pills, from first paint and
@@ -1054,6 +1075,35 @@ it('edits an Account task while no Machine is reachable', async () => {
   expect(rereads()).toBe(1);
 });
 
+it.each(['title', 'body'] as const)('protects a stale %s draft after another device saves notes', async (field) => {
+  const { fixture, saved, sourceValues, changeNotesOnOtherDevice } = await mountEditor({ version: 0,
+    values: { title: 'Original title', body: 'Original notes' } });
+  await act(async () => { await fixture.press(await fixture.getByRole('button', { name: 'Edit title and notes' })); });
+  const selector = field === 'title' ? 'input[aria-label="Title"]' : 'textarea[aria-label="Notes"]';
+  const edit = () => document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+  const draft = field === 'title' ? 'Phone title' : 'Phone notes';
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(edit()), 'value')!.set!.call(edit(), draft);
+    edit().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await changeNotesOnOtherDevice('Laptop notes');
+  const save = async () => { await act(async () => { await fixture.press(await fixture.getByRole('button', { name: 'Save changes' })); }); };
+  await save();
+  expect(saved.map(({ expectedVersion, fields }) => ({ expectedVersion, fields })))
+    .toEqual([{ expectedVersion: 0, fields: { [field]: draft } }]);
+  expect(sourceValues()).toEqual({ title: 'Original title', body: 'Laptop notes' });
+  expect(edit().value).toBe(draft);
+  expect(document.body.textContent).toContain('This task changed while you were editing');
+  await act(async () => { await fixture.press(await fixture.getByRole('button', { name: 'Check again' })); });
+  expect(saved).toHaveLength(1);
+  expect(edit().value).toBe(draft);
+  if (field === 'title') expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Notes"]')?.value).toBe('Laptop notes');
+  else expect(document.body.textContent).toContain('Laptop notes');
+  await save();
+  expect(saved.at(-1)).toMatchObject({ expectedVersion: 1, fields: { [field]: draft } });
+  expect(sourceValues()).toEqual({ title: 'Original title', body: 'Laptop notes', [field]: draft });
+});
+
 it('edits the full body independently of truncated display facts and sends only the changed field', async () => {
   const { fixture, saved } = await mountEditor({ truncated: true });
   await act(async () => { await fixture.press(await fixture.getByRole('button', { name: 'Edit title and notes' })); });
@@ -1066,6 +1116,7 @@ it('edits the full body independently of truncated display facts and sends only 
   expect(saved).toEqual([]);
   await act(async () => { await fixture.press(await fixture.getByRole('button', { name: 'Save changes' })); });
   expect(saved[0]?.fields).toEqual({ body: 'Updated body\n\nKeep whitespace.  \n' });
+  expect(saved[0]).not.toHaveProperty('expectedVersion');
 });
 
 it('does not open an edit form with fabricated values when the full read fails', async () => {
