@@ -740,8 +740,8 @@ it.each(cases)('%s host carries the designed Create/Send review through the publ
                 ...(receiver && installationId ? { externalActionMachineRequestPrivateKey: receiver.installationPrivateKey,
                     externalActionMachineInstallationId: installationId } : {}),
                 actionsSettingsProvider: { getActionsSettings: () => normalizeActionsSettingsV1(
-                    admitted?.accountSettingsContext.settings.actionsSettingsV1),
-                    getAccountSettings: () => admitted?.accountSettingsContext.settings ?? null },
+                    admitted?.accountSettingsContext?.settings.actionsSettingsV1),
+                    getAccountSettings: () => admitted?.accountSettingsContext?.settings ?? null },
             }); };
             receiver = await createExternalActionAccountHttpBoundary({ serverUrl, serverIdentityId: homeId, accountId,
                 machineId: 'account-receiver', actionId: 'action.invoke', tokenEpoch: 0,
