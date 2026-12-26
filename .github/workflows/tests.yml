@@ -1990,7 +1990,9 @@ jobs:
         id: ui-script-tests
         if: matrix.part == 1
         continue-on-error: true
-        run: node apps/ui/scripts/runNodeScriptTests.mjs
+        run: |
+          node --conditions=happier-source --import ./packages/cli-common/registerSourceRuntime.mjs apps/ui/scripts/prepareUiBrowserBundles.mjs --test-assets
+          node apps/ui/scripts/runNodeScriptTests.mjs
 
       - name: Run unit tests
         id: unit-tests
@@ -2034,13 +2036,17 @@ jobs:
           args: --frozen-lockfile
 
       - name: Generate the App files the tests import
+        env:
+          HAPPIER_UI_VENDOR_WEB_ASSETS: "1"
         run: node --conditions=happier-source --import ./packages/cli-common/registerSourceRuntime.mjs apps/ui/scripts/prepareUiBrowserBundles.mjs --test-assets
 
       - name: Prepare Chromium for the real layout tests
         uses: ./.github/actions/install-ci-chromium
 
       - name: Run integration tests
-        run: pnpm --filter @happier-dev/app run test:integration
+        run: |
+          chromium_path="$(node -p 'require("playwright").chromium.executablePath()')"
+          HAPPIER_TEST_CHROMIUM_PATH="$chromium_path" pnpm --filter @happier-dev/app run test:integration
 
   ui:
     if: ${{ (!(!inputs.select_jobs_explicitly && ((github.event_name == 'workflow_dispatch' && github.ref_name == 'v0.3') || (github.event_name == 'push' && startsWith(github.ref_name, 'hotfix/'))))) && (always() && (!inputs.select_jobs_explicitly || inputs.run_ui)) }}
