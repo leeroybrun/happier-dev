@@ -237,7 +237,8 @@ export async function registerOpenCodeMcpServers(params: Readonly<{
           directory: params.directory,
           name: registration.projectedName,
           config: registration.config,
-          ...(registration.originalName === 'happier' ? { exposeNativeTools: true } : {}),
+          // Happier already decides which tools are loaded directly and which use discovery.
+          exposeNativeTools: true,
         });
         if (registrationStatus.status !== 'connected') {
           const detail = 'error' in registrationStatus ? `: ${registrationStatus.error}` : '';

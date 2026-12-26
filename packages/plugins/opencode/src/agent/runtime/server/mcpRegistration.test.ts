@@ -42,7 +42,7 @@ function projection(mcpServers: unknown) {
 }
 
 describe('registerOpenCodeMcpServers', () => {
-  it('exposes Happier tools directly on V2 while preserving the other servers’ native mode', async () => {
+  it('exposes named tools from the Happier bridge and selected MCP servers on V2', async () => {
     const harness = createRegistrationHarness();
     const mcpProjection = projection({ happier: { command: '/fixture' }, docs: { command: '/docs' } });
     const configs = new Map<string, { codemode?: boolean }>();
@@ -60,7 +60,7 @@ describe('registerOpenCodeMcpServers', () => {
     });
     expect(result.requiredHappier.status).toBe('ready');
     expect(configs.get(projected('happier'))?.codemode).toBe(false);
-    expect(configs.get(projected('docs'))?.codemode).toBeUndefined();
+    expect(configs.get(projected('docs'))?.codemode).toBe(false);
   });
 
   it.each([400, 429, 503])('retains sanitized V2 HTTP %s refusal through transport and registration', async (status) => {
