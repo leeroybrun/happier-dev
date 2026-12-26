@@ -29,7 +29,7 @@ export async function activateConnectedServiceQuotaAutomationAfterProviderAccoun
   createCoordinator: () => TCoordinator;
   onCoordinatorReady?: (coordinator: TCoordinator) => void;
   startLoop: (coordinator: TCoordinator) => TLoopHandle;
-  onHydrationTimeout?: (error: unknown) => void;
+  onHydrationRetry?: (error: unknown) => void;
   onActivationError: (error: unknown) => void;
 }>): Promise<
   | Readonly<{ status: 'disabled' }>
@@ -54,10 +54,13 @@ export async function activateConnectedServiceQuotaAutomationAfterProviderAccoun
     let hydration: Awaited<ReturnType<typeof input.hydrate>> | undefined;
     let inventoryChange = Promise.withResolvers<void>();
     const unsubscribe = input.subscribeInventoryChanges?.(coordinator, () => inventoryChange.resolve());
-    const waitForChange = async (conflictRetryMs?: number) => {
-      const fallback = conflictRetryMs === undefined ? undefined : setTimeout(inventoryChange.resolve, conflictRetryMs);
+    const waitForChange = async (retryMs?: number, retryAfterMs?: number) => {
+      // A server-directed delay applies even if the Machine reconnects sooner.
+      const wake = retryAfterMs ? Promise.withResolvers<void>() : inventoryChange;
+      const delayMs = retryAfterMs || retryMs;
+      const fallback = delayMs === undefined ? undefined : setTimeout(wake.resolve, delayMs);
       try {
-        await raceWithAbort(inventoryChange.promise, input.signal);
+        await raceWithAbort(wake.promise, input.signal);
       } finally {
         clearTimeout(fallback);
       }
@@ -80,12 +83,17 @@ export async function activateConnectedServiceQuotaAutomationAfterProviderAccoun
             && (unsubscribe || input.retryIntervalMs !== undefined)) {
             // A source link can settle without an inventory push. Use the quota loop's cadence.
             await waitForChange(input.retryIntervalMs);
-          } else if (unsubscribe && classifyServerEndpointError(error, { allowMessageHeuristics: false }).kind === 'timeout') {
-            input.onHydrationTimeout?.(error);
-            await waitForChange();
-          } else {
+            continue;
+          }
+          const failure = classifyServerEndpointError(error, { allowMessageHeuristics: false });
+          // A timeout already waited for Home. Other failures can return immediately
+          // while the Machine connection stays online, so reuse the quota cadence.
+          const retryMs = failure.kind === 'timeout' ? undefined : input.retryIntervalMs;
+          if (!failure.retryable || (!unsubscribe && retryMs === undefined && !failure.retryAfterMs)) {
             throw error;
           }
+          input.onHydrationRetry?.(error);
+          await waitForChange(retryMs, failure.retryAfterMs);
         }
       }
     } finally {

@@ -3794,7 +3794,9 @@ export class ConnectedServiceQuotasCoordinator {
     const profiles = await runtime.listScheduledAccounts(undefined, signal);
     signal?.throwIfAborted();
     const qualified = profiles.filter(profile => this.shouldRunQualifiedQuotaOperation(profile, 'quota_read'));
-    const consent = await Promise.all(qualified.map(profile => this.resolveQualifiedAccountStatusConsent(profile, signal)));
+    const consent = await Promise.all(qualified.map(profile =>
+      this.resolveQualifiedAccountStatusConsent(profile, signal, { requirePoolMembershipRead: true }),
+    ));
     return qualified.filter((_, index) => consent[index]!.consented).map(profile => profile.ref);
   }
 
@@ -3807,6 +3809,7 @@ export class ConnectedServiceQuotasCoordinator {
   private async resolveQualifiedAccountStatusConsent(
     profile: QualifiedConnectedAccountProfileV4,
     signal?: AbortSignal,
+    options?: Readonly<{ requirePoolMembershipRead: boolean }>,
   ): Promise<Readonly<{ gated: boolean; consented: boolean }>> {
     signal?.throwIfAborted();
     const runtime = this.qualifiedConnectedAccountRuntime;
@@ -3845,10 +3848,10 @@ export class ConnectedServiceQuotasCoordinator {
         signal,
         result: runtime.listGroups({ service: profile.ref.service, signal }).then(groups =>
           new Set(groups.flatMap(group => readConnectedAccountUsageConsentPoolMembers(group.members))),
-        ).catch(() => {
+        ).catch(error => {
           signal?.throwIfAborted();
-          logger.infoFile('[ConnectedServices] Pool membership unavailable; keeping the last known members', { serviceId: serviceKey });
-          return facts.membership;
+          logger.infoFile('[ConnectedServices] Pool membership read failed', { serviceId: serviceKey });
+          throw error;
         }),
       };
       facts.pendingMembership = read;
@@ -3856,6 +3859,10 @@ export class ConnectedServiceQuotasCoordinator {
         members = await read.result;
         signal?.throwIfAborted();
         facts.membership = members;
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (options?.requirePoolMembershipRead) throw error;
+        members = facts.membership;
       } finally {
         if (facts.pendingMembership === read) facts.pendingMembership = undefined;
       }

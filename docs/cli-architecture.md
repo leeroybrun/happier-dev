@@ -857,8 +857,11 @@ against an already-adopted successor returns superseded without authoring,
 including when the report omits its generation. Only an admitted scheduler
 recovery can continue that interrupted work on the current group.
 
-The daemon starts quota hydration once at startup. A Home read timeout leaves
-that activation pending until Machine reconnect or a live inventory change.
+The daemon starts quota hydration at startup. A Home read timeout leaves
+activation pending until Machine reconnect or a live inventory change. Other
+transient Home failures can also retry on the existing quota cadence. A Home
+retry delay takes precedence over these wakes. Sign-in refusals and unreadable
+account or pool inventory end startup activation.
 Requester background hydration starts when the requester's bound Session has a
 live quota target. Bound credential refresh continues while quota hydrates.
 In-band work and manual recovery keep their own admission.

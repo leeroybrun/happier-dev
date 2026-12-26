@@ -1,3 +1,4 @@
+import { ConnectedServiceAuthGroupPolicyV2Schema } from '@happier-dev/protocol';
 import { accountSettingsParse } from '@happier-dev/protocol/account/settings/accountSettings';
 import { QualifiedConnectedAccountProfileV4Schema } from '@happier-dev/protocol/connect/qualified-connected-account-projections';
 import { FeaturesResponseSchema } from '@happier-dev/protocol/features/payload/featuresResponseSchema';
@@ -10,6 +11,7 @@ import axios, { AxiosError } from 'axios';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiClient } from '@/api/api';
 import { fetchAccountEncryptionCurrentness } from '@/api/client/accountEncryptionCurrentness';
+import { listQualifiedConnectedAccountsV4 } from '@/api/client/qualifiedConnectedAccountApi';
 import { createBuiltInQualifiedRefreshHarness } from '../connectedServices/refresh/ConnectedServiceRefreshCoordinator.qualifiedRefresh.testkit';
 import { ConnectedServiceRefreshCoordinator } from '../connectedServices/refresh/ConnectedServiceRefreshCoordinator';
 import { ConnectedServiceQuotasCoordinator, type QualifiedConnectedAccountQuotaRuntime } from '../connectedServices/quotas/ConnectedServiceQuotasCoordinator';
@@ -317,6 +319,131 @@ it('keeps bound credential refresh runnable while quota hydration waits for reco
     await runtime.connectedServiceQuotaRuntime?.disposeInBandQuotaPersistence();
     vi.unstubAllGlobals();
     resetServerFeaturesClientForTests();
+    await qualified.dispose();
+  }
+});
+
+
+it.each([
+  { endpoint: 'accounts', failure: 503, recovery: 'reconnect' },
+  { endpoint: 'groups', failure: 503, recovery: 'cadence' },
+  { endpoint: 'groups', failure: 503, recovery: 'retry-after' },
+  { endpoint: 'accounts', failure: 'unreachable', recovery: 'reconnect' },
+  { endpoint: 'accounts', failure: 401, recovery: 'terminal' },
+  { endpoint: 'groups', failure: 503, recovery: 'reconnect', poolConsent: true },
+  { endpoint: 'groups', failure: 'unreadable', recovery: 'terminal', poolConsent: true },
+] as const)('settles quota startup after Home $endpoint returns $failure ($recovery)', async (scenario) => {
+  const { endpoint, failure, recovery } = scenario;
+  const poolConsent = 'poolConsent' in scenario;
+  const qualified = await createBuiltInQualifiedRefreshHarness();
+  const credentials = { token: 'quota-startup-home-fixture', encryption: null };
+  const api = await ApiClient.create(credentials);
+  const lifetime = new AbortController();
+  const cadenceMs = 60_000;
+  const retryAfterSeconds = 120;
+  const service = qualified.account.service;
+  const profile = QualifiedConnectedAccountProfileV4Schema.parse({
+    ref: qualified.account, status: 'connected', authenticationModeId: 'oauth',
+    revisionSemantics: 'revisioned', credentialRevision: qualified.firstRevision,
+    configurationReady: true, configurationRevision: null,
+  });
+  const inventory = { service, accounts: [profile] };
+  const group = {
+    v: 1, ref: { service, groupId: 'work' }, incarnation: 'fixture-group',
+    displayName: 'Work', activeConnectedAccountId: qualified.account.accountId,
+    generation: 1, runtimeStateRevision: 0, state: {},
+    policy: ConnectedServiceAuthGroupPolicyV2Schema.parse({}), createdAt: 1, updatedAt: 1,
+    members: [{ v: 1, connectedAccountId: qualified.account.accountId,
+      priority: 1, enabled: true, state: {}, createdAt: 1, updatedAt: 1 }],
+  };
+  const failedPath = `/v4/connect/qualified/${endpoint}`;
+  let failedReads = 0;
+  let sourceReads = 0;
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(JSON.stringify(FeaturesResponseSchema.parse({
+    features: { connectedServices: { enabled: true, quotas: { enabled: true } } }, capabilities: {},
+  })))));
+  resetServerFeaturesClientForTests();
+  vi.spyOn(axios, 'get').mockImplementation(async url => {
+    const path = new URL(String(url)).pathname;
+    if (path === failedPath && failedReads++ === 0) {
+      if (failure === 'unreachable') throw new AxiosError('Home unreachable', 'ECONNREFUSED');
+      if (failure === 'unreadable') return { status: 200, data: {} };
+      const error = new AxiosError('Home request failed');
+      Object.assign(error, { response: { status: failure, data: {},
+        headers: recovery === 'retry-after' ? { 'retry-after': String(retryAfterSeconds) } : {},
+      } });
+      throw error;
+    }
+    if (path === '/v4/connect/qualified/accounts') return { status: 200, data: inventory };
+    if (path === '/v4/connect/qualified/groups') return { status: 200, data: { groups: [group] } };
+    if (path === '/v4/connect/qualified/provider-account-usage/sources/resolve') {
+      sourceReads++;
+      return { status: 404, data: null };
+    }
+    throw new Error(`Unexpected Home read: ${path}`);
+  });
+  const runtime = await startDaemonConnectedServiceRuntime({
+    api, credentials, machineId: 'machine', machineIdProvider: () => 'machine',
+    runtimeId: 'quota-startup-home', activeServerDir: '/fixture/active', happyHomeDir: '/fixture/home',
+    processEnv: { HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED: 'false',
+      HAPPIER_CONNECTED_SERVICES_QUOTAS_TICK_MS: String(cadenceMs) },
+    trackedSessionsByKey: new Map(),
+    providerAccountUsageStore: createProviderAccountUsageStore(),
+    connectedServiceRuntimeQuotaSnapshots: new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore(),
+    connectedServiceAuthGroupPreTurnSwitchCoordinator: {
+      credentialHealthSwitchLeases: new InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry(),
+      switchBeforeTurn: async () => ({ status: 'session_not_found' }),
+      applyCommittedGeneration: async () => ({ reconciliationDisposition: 'failed', errorCode: 'session_not_found' }),
+      applyCredentialUpdate: async () => ({ status: 'failed', errorCode: 'session_not_found' }),
+    },
+    logger: { debug() {}, info() {}, warn() {} },
+    qualifiedConnectedAccountEstablishedRuntimeOwner: qualified.establishedRuntimeOwner,
+    resolveQualifiedConnectedAccountPeerClass: () => 'advertised_v4',
+    ...(poolConsent ? {
+      resolveConnectedAccountStatusConsent: async () => ({ service, agents: [], consent: { notice: 'Read usage for pool members.' } }),
+    } : {}),
+    listScheduledQualifiedConnectedAccounts: async (_service, signal) =>
+      (await listQualifiedConnectedAccountsV4({ token: credentials.token, service, signal })).accounts,
+    quotaStartupSignal: lifetime.signal,
+    nativeAccountSettingsReady: Promise.resolve(true),
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failedReads).toBe(1);
+    expect(runtime.connectedServiceQuotasCoordinator).toBeNull();
+
+    if (recovery === 'cadence') {
+      await vi.advanceTimersByTimeAsync(cadenceMs - 1);
+      expect(failedReads).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+    } else {
+      runtime.setDaemonServerWorkOnline(false);
+      runtime.setDaemonServerWorkOnline(true);
+      if (recovery === 'retry-after') {
+        await vi.advanceTimersByTimeAsync(retryAfterSeconds * 1_000 - 1);
+        expect(failedReads).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+      }
+    }
+
+    if (recovery === 'terminal') {
+      expect(await runtime.quotaAutomationStatus).toEqual({ status: 'unavailable', reason: 'usage_hydration_failed' });
+      await vi.advanceTimersByTimeAsync(cadenceMs);
+      expect(failedReads).toBe(1);
+      return;
+    }
+    expect(await runtime.quotaAutomationStatus).toBeNull();
+    expect(runtime.connectedServiceQuotasCoordinator).toBe(runtime.connectedServiceQuotaRuntime);
+    expect(sourceReads).toBeGreaterThan(0);
+  } finally {
+    lifetime.abort();
+    await runtime.connectedServiceQuotasLoopHandle?.stop();
+    await runtime.connectedServiceQuotaRuntime?.disposeInBandQuotaPersistence();
+    vi.unstubAllGlobals();
+    resetServerFeaturesClientForTests();
+    vi.useRealTimers();
     await qualified.dispose();
   }
 });

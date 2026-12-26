@@ -1084,8 +1084,8 @@ export async function startDaemonConnectedServiceRuntime(
       }),
       onCoordinatorReady: coordinator => { connectedServiceQuotaRuntime = coordinator; },
       startLoop: (coordinator) => restoreQuotaInBackground ? null : startQuotaLoop(coordinator),
-      onHydrationTimeout: (error) => {
-        params.logger.warn('[DAEMON RUN] Connected-service quota automation waiting for a startup hydration wake after a Home timeout',
+      onHydrationRetry: (error) => {
+        params.logger.warn('[DAEMON RUN] Connected-service quota startup will retry after a transient Home failure',
           serializeAxiosErrorForLog(error));
       },
       onActivationError: (error) => {
