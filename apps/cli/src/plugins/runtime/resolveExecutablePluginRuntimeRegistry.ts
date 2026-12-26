@@ -61,7 +61,7 @@ import type { ActionExecutorContext } from '@happier-dev/protocol/actions/execut
 import { readPluginInvocationRequester, readRequesterAccountActionContext, readRequesterAccountActionTransportContext, resolvePluginInvocationSecretCustody } from '@/daemon/sessionEncryption/requesterAccountActionContext';
 import { createPluginTokenSessionReadPorts } from '@/session/services/pluginTokenSessionReads';
 import type { RpcActionExecutorContext } from '@/rpc/handlers/_actionDispatchAdapter';
-import { readRetainedVerifiedExternalActionRequester } from '@/daemon/agentIsolation/verifiedExternalActionRequester';
+import { readRetainedVerifiedExternalActionRequester, retainVerifiedExternalActionRequester } from '@/daemon/agentIsolation/verifiedExternalActionRequester';
 import {
     createPluginRuntimeOccurrenceId,
     type PluginRuntimeOccurrenceId,
@@ -173,7 +173,7 @@ import { readContributedProviderCatalogParserIds, readContributedProviderUsagePa
 import type { DaemonMcpServersDetectWarningV1, HostSemanticEventV1 } from '@happier-dev/protocol';
 import type { HostStructuredMessageDescriptorV1 } from './invocation/services/structuredMessageDescriptor';
 import type { CurrentMachineExecutionOriginContext } from '@/api/machine/resolveCurrentMachineExecutionOriginContext';
-import type { ExternalActionHomeBinding } from '@/api/externalActionExecutionAuthorization';
+import { projectExternalActionRequesterHttpAuthorization, type ExternalActionHomeBinding } from '@/api/externalActionExecutionAuthorization';
 import { selectHostRequesterWorkspaceIdentity } from '@/daemon/agentIsolation/agentIsolationLaunchPolicy';
 
 import {
@@ -1573,8 +1573,20 @@ export async function resolveExecutablePluginRuntimeRegistry(
                     && isSelectedDeploymentDatabaseReadV1(authorization.binding.deploymentReadAdmission)
                     && binding.pluginId === DATABASE_PLUGIN_ID_V1 && binding.resourceId === DATABASE_CONNECTION_RESOURCE_ID_V1
                     && readRetainedVerifiedExternalActionRequester(authorization)) {
+                    // Follows share this producer, so the admitted root lives as long as it does, not as long as the first follow.
+                    const http = authorization.requesterHttpProjection;
+                    const installation = readInstallationIdentityIfExistsSync();
+                    if (!http || !installation) return undefined;
+                    const isCurrent = async () => !binding.signal.aborted
+                        && readInstallationIdentityIfExistsSync()?.installationId === installation.installationId;
+                    const retained = await projectExternalActionRequesterHttpAuthorization({ authorization, rootAdmitted: true,
+                        serverId: http.serverId, serverIdentityId: http.serverIdentityId, serverHttpBaseUrl: http.serverHttpBaseUrl,
+                        target: authorization.binding.target, installationId: installation.installationId,
+                        privateKey: installation.privateKey, isCurrent, signal: binding.signal });
+                    if (!retained) return undefined;
                     const services = createProjectionPluginServices({ pluginId: binding.pluginId, signal: binding.signal,
-                        approvalContext: { ...approvalContext, signal: binding.signal } });
+                        approvalContext: { ...approvalContext, signal: binding.signal, externalActionExecutionAuthorization:
+                            retainVerifiedExternalActionRequester({ authorization: retained, isCurrent }) } });
                     if (services?.availability('deploymentDatabases').status !== 'available') return undefined;
                     return Object.freeze({ requesterAccount: { accountId: binding.requesterAccountId },
                         deploymentDatabases: services.deploymentDatabases });
