@@ -1325,6 +1325,12 @@ describe('the Session Info page Automations section', () => {
     if (saved) expect(attempts()[1]?.workflowDefinitionId).toBe(saved.definitionId);
     expect(rows[0]?.triggers).toMatchObject([{ kind: 'sessionLifecycle', events: ['parentTurnCompleted'],
       policy: { kind: 'currentTurn', sourceTurnId: 'turn-b' } }]);
+    if (saved) {
+      const stored = rows[0]!;
+      const rowId = `subject-triggers:${stored.id}:${stored.triggers[0]!.id}`;
+      await vi.waitFor(() => expect(screen.findByTestId(rowId)?.props.accessibilityLabel)
+        .toContain('automations.pluralEditor.lifecyclePolicy.currentTurn'));
+    }
   });
 
   describe('when the session Machine is offline', () => {

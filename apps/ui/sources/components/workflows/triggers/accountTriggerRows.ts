@@ -79,6 +79,8 @@ export function projectAccountTriggerRows(params: Readonly<{
             const selected = setsById.get(attachment.automationId);
             const set = selected?.set;
             const trigger = selected?.triggers.get(attachment.triggerId);
+            // The editable Session trigger carries its turn policy, which the list-safe summary omits.
+            const summary = trigger?.kind === 'sessionLifecycle' ? trigger : attachment.summary;
             const legacy = set ? describeLegacyTriggerSet(trigger ? { ...set, triggers: [trigger] } : set, params.resolveMachineTitle) : null;
             const target = set ? set.health === 'available' ? set.target : undefined
                 : attachment.workflowDefinitionId ? { kind: 'workflow' as const, ref: attachment.workflowDefinitionId } : undefined;
@@ -88,7 +90,7 @@ export function projectAccountTriggerRows(params: Readonly<{
                 automationId: attachment.automationId,
                 triggerId: attachment.triggerId,
                 // The row says Off in its own state place (`off`), so the sentence never repeats it ("Off · Off").
-                title: formatTriggerSetSummary([attachment.summary], OFF_SAID_BY_ROW),
+                title: formatTriggerSetSummary([summary], OFF_SAID_BY_ROW),
                 glyph: resolveTriggerEventGroup(attachment.summary).glyph,
                 subtitle: legacy ? `${legacy.title}\n${legacy.qualifier}`
                     : ownStepsUnread ? t('workflows.triggers.then.runWorkflow')
