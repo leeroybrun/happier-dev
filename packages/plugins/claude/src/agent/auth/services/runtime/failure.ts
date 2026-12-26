@@ -204,9 +204,9 @@ function readClaudeNativeErrorText(record: Record<string, unknown>): readonly un
 type ClaudeSignInFailure = Pick<ClaudeSessionRuntimeIssue, 'code' | 'source' | 'sanitizedPreview'>
   & Readonly<{ failureCause: NonNullable<ClaudeSessionRuntimeIssue['failureCause']> }>;
 
-const CLAUDE_OAUTH_REVOCATION = /^(?:(?:Please run \/login · )?API Error: 401 )?OAuth(?: access)? token (?:has been (?:revoked|expired)|has expired)\.?(?: Re-authenticate to continue\.)?$/u;
-const CLAUDE_SIGN_IN_SENTENCE = /^(?:Not logged in|Please run \/login|Invalid API key)\.?(?:$| · )/u;
-const CLAUDE_API_UNAUTHORIZED = /^(?:Please run \/login · )?API Error: 401\b/u;
+const CLAUDE_OAUTH_REVOCATION = /^(?:(?:Please run \/login \u00b7 )?API Error: 401 )?OAuth(?: access)? token (?:has been (?:revoked|expired)|has expired)\.?(?: Re-authenticate to continue\.)?$/u;
+const CLAUDE_SIGN_IN_SENTENCE = /^(?:Not logged in|Please run \/login|Invalid API key)\.?(?:$| \u00b7 )/u;
+const CLAUDE_API_UNAUTHORIZED = /^(?:Please run \/login \u00b7 )?API Error: 401\b/u;
 
 /** Project Claude's own sign-in evidence and the refusals that take precedence over it. */
 export function readClaudeSignInFailure(
