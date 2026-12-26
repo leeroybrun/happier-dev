@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-use super::{FirstContent, Handoff, Settlement};
+use super::{Candidate, FirstContent, Handoff, Settlement};
 use crate::{
     desktop_panel,
     desktop_window::MAIN_WINDOW_LABEL,
@@ -13,10 +13,6 @@ use crate::{
 };
 
 const OVERLAY: &str = "first_open_overlay";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Candidate { Overlay, InApp }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]

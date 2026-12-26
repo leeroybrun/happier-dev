@@ -5,6 +5,13 @@ mod presentation;
 #[cfg(desktop)]
 pub(crate) use presentation::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Candidate {
+    Overlay,
+    InApp,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Handoff {
     Preparing { play: bool, subscribed: bool, ready: bool },

@@ -20,5 +20,9 @@ pub mod menu_bar {
 pub mod update_relaunch;
 #[path = "../../../src/desktop_startup.rs"]
 pub mod desktop_startup;
+#[path = "../../../src/desktop_window.rs"]
+pub mod desktop_window;
+#[path = "../../../src/first_open.rs"]
+pub mod first_open;
 #[path = "../../../src/web_runtime_config.rs"]
 pub mod web_runtime_config;

@@ -36,7 +36,7 @@ test('apps/ui package.json exposes shared stack-owned Tauri dev entrypoints', as
   const scripts = pkg?.scripts ?? {};
 
   assert.equal(scripts['typecheck'], '../stack/bin/hstack-exec --script=typecheck:local');
-  assert.equal(scripts['typecheck:local'], 'node ../../scripts/workspaces/runTypeScriptCli.mjs -p tsconfig.json --noEmit');
+  assert.equal(scripts['typecheck:local'], 'pnpm --silent run typecheck:source:finite');
   assert.equal(scripts['tauri:dev'], 'pnpm --silent run ensure:workspace:built && node ../stack/scripts/tauri_dev.mjs');
   assert.equal(scripts['ui:tauri'], 'pnpm --silent run ensure:workspace:built && node ../stack/scripts/tauri_dev.mjs');
   assert.equal(scripts['tauri:qa'], 'pnpm --silent run ensure:workspace:built && node ./scripts/tauriMcpQa.mjs');
