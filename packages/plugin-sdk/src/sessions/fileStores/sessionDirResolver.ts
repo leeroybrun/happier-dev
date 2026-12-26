@@ -2,6 +2,7 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { SessionFileStoreProductDescriptorV1 } from './productDescriptor.js';
 import type { SessionFileStoreRootDescriptorV1 } from './sessionRootDescriptor.js';
@@ -37,6 +38,13 @@ export type SessionFileStoreResolutionV1 = Readonly<{
 
 function readNonEmpty(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+function resolveConfiguredSessionDir(
+  value: string,
+  input: Parameters<typeof resolveConfiguredPath>[1],
+): string {
+  return value.startsWith('file://') ? fileURLToPath(value) : resolveConfiguredPath(value, input);
 }
 
 /**
@@ -101,7 +109,7 @@ async function readSettingsSessionDir(params: Readonly<{
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
       const sessionDir = readNonEmpty((parsed as Record<string, unknown>).sessionDir);
       if (!sessionDir) continue;
-      return resolveConfiguredPath(sessionDir, { homeDir: params.homeDir, cwd: params.cwd, relativeTo: filePath });
+      return resolveConfiguredSessionDir(sessionDir, { homeDir: params.homeDir, cwd: params.cwd, relativeTo: filePath });
     } catch {
       // Invalid or missing settings do not make discovery fail.
     }
@@ -126,7 +134,7 @@ function readSettingsSessionDirSync(params: Readonly<{
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
       const sessionDir = readNonEmpty((parsed as Record<string, unknown>).sessionDir);
       if (!sessionDir) continue;
-      return resolveConfiguredPath(sessionDir, { homeDir: params.homeDir, cwd: params.cwd, relativeTo: filePath });
+      return resolveConfiguredSessionDir(sessionDir, { homeDir: params.homeDir, cwd: params.cwd, relativeTo: filePath });
     } catch {
       // Invalid or missing settings do not make discovery fail.
     }
@@ -166,7 +174,7 @@ export async function resolveSessionFileStoreDirs(
   if (legacySessionDir) {
     return {
       agentDir: defaultDir,
-      sessionsRoot: await canonicalizePath(resolveConfiguredPath(legacySessionDir, input)),
+      sessionsRoot: await canonicalizePath(resolveConfiguredSessionDir(legacySessionDir, input)),
       resolvedFrom: 'legacySessionDirEnv',
     };
   }
@@ -211,7 +219,7 @@ export function resolveSessionFileStoreDirsSync(
   if (legacySessionDir) {
     return {
       agentDir: defaultDir,
-      sessionsRoot: canonicalizePathSync(resolveConfiguredPath(legacySessionDir, input)),
+      sessionsRoot: canonicalizePathSync(resolveConfiguredSessionDir(legacySessionDir, input)),
       resolvedFrom: 'legacySessionDirEnv',
     };
   }

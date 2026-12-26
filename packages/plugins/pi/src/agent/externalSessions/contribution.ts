@@ -1118,15 +1118,23 @@ export async function findNewestPiSessionInFolder(params: Readonly<{
   const source = resolvePiExternalSessionSource({ source: { kind: 'piAgentDir' }, env, cwd })!;
   const shared = usesCustomPiSessionRoot(source);
   const directory = shared ? source.sessionsRoot : join(source.sessionsRoot, formatPiSessionDirectoryForCwd(cwd));
-  const rows = await listPiSessionActivity({
-    source: { ...source, sessionsRoot: directory },
-    signal: new AbortController().signal,
+  const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
+    if (isMissingFile(error)) return [];
+    throw error;
   });
-  const newestFirst = rows
-    .filter((row) => dirname(row.filePath) === directory)
-    .sort((left, right) => right.updatedAtMs - left.updatedAtMs);
-  for (const row of newestFirst) {
-    const candidate = await inspectPiCandidateFile({ filePath: row.filePath, updatedAtMs: row.updatedAtMs });
+  const files = await mapWithConcurrency(entries.filter(isPiSessionFileEntry), PI_IO_CONCURRENCY, async (entry) => {
+    const filePath = join(directory, entry.name);
+    try {
+      return { filePath, mtimeMs: (await stat(filePath)).mtimeMs };
+    } catch (error) {
+      if (isMissingFile(error)) return null;
+      throw error;
+    }
+  });
+  // Pi's stable mtime sort keeps directory enumeration order on ties.
+  const newestFirst = files.filter((file) => file !== null).sort((left, right) => right.mtimeMs - left.mtimeMs);
+  for (const { filePath, mtimeMs } of newestFirst) {
+    const candidate = await inspectPiCandidateFile({ filePath, updatedAtMs: mtimeMs });
     if (!candidate) continue;
     if (shared && (!candidate.cwd || canonicalizePathSync(candidate.cwd) !== canonicalizePathSync(cwd))) continue;
     return { directory, sessionId: candidate.remoteSessionId };

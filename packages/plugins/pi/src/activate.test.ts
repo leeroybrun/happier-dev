@@ -1,9 +1,10 @@
 import { openFiniteConversationFixture } from '../../../plugin-sdk/src/testing/finiteConversationFixture.js';
 import type { AgentConversationOpener } from '@happier-dev/plugin-sdk/agents/runtime';
 import { openFiniteAgentConversation } from '../../../plugin-sdk/src/testing/agentExecutionRunContract.test-support.js';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import type {
   AgentExecutionRunRuntimeContextV1,
@@ -1354,8 +1355,8 @@ describe('activate', () => {
       cwd: string;
       agentDir: string;
       flatDir: string;
-      write(dir: string, id: string, hour: number, cwd?: string): Promise<void>;
-      start(agentArgs: readonly string[], options?: Readonly<{ resume?: string; environment?: Record<string, string> }>): Promise<unknown>;
+      write(dir: string, id: string, hour: number, cwd?: string): Promise<string>;
+      start(agentArgs: readonly string[], options?: Readonly<{ resume?: string; environment?: NodeJS.ProcessEnv }>): Promise<unknown>;
     }>) => Promise<void>): Promise<void> {
       const root = await realpath(await mkdtemp(join(tmpdir(), 'happier-pi-continue-')));
       const activation = await createPluginTestkit({ manifest: PLUGIN_MANIFEST, module: { activate } });
@@ -1365,12 +1366,16 @@ describe('activate', () => {
         await mkdir(cwd);
         const buildSessionOptions = activation.registration('agents', 'pi')!.cliSessionCommand!.buildSessionOptions!;
         await run({
-          cwd, agentDir, flatDir: join(root, 'flat'),
+          cwd, agentDir, flatDir: join(root, 'sessions with spaces'),
           async write(dir, id, hour, sessionCwd = cwd) {
             const timestamp = `2026-01-01T${String(hour).padStart(2, '0')}:00:00.000Z`;
             await mkdir(dir, { recursive: true });
-            await writeFile(join(dir, `${timestamp.replace(/[:.]/g, '-')}_${id}.jsonl`),
+            const file = join(dir, `${timestamp.replace(/[:.]/g, '-')}_${id}.jsonl`);
+            await writeFile(file,
               `${JSON.stringify({ type: 'session', version: 3, id, timestamp, cwd: sessionCwd })}\n`);
+            const time = new Date(timestamp);
+            await utimes(file, time, time);
+            return file;
           },
           async start(agentArgs, options = {}) {
             const result = await buildSessionOptions({
@@ -1421,6 +1426,48 @@ describe('activate', () => {
         await write(flatDir, 'elsewhere', 12, `${cwd}-other`);
         await expect(start(['--continue'], { environment: { PI_CODING_AGENT_SESSION_DIR: flatDir } }))
           .resolves.toEqual({ resume: 'here', startNotice: undefined });
+      });
+    });
+
+    it.each(['environment', 'settings'] as const)('opens a percent-encoded session directory from %s', async (source) => {
+      await withPiFolders(async ({ cwd, flatDir, write, start }) => {
+        await write(flatDir, 'here', 8);
+        const url = pathToFileURL(flatDir).href;
+        const environment: NodeJS.ProcessEnv = { PI_CODING_AGENT_SESSION_DIR: url };
+        if (source === 'settings') {
+          await mkdir(join(cwd, '.pi'));
+          await writeFile(join(cwd, '.pi', 'settings.json'), JSON.stringify({ sessionDir: url }));
+          environment.PI_CODING_AGENT_DIR = undefined;
+          delete environment.PI_CODING_AGENT_SESSION_DIR;
+        }
+        await expect(start(['--continue'], { environment })).resolves.toEqual({ resume: 'here', startNotice: undefined });
+      });
+    });
+
+    it('continues a restored conversation whose file is newer than its records', async () => {
+      await withPiFolders(async ({ flatDir, write, start }) => {
+        const restored = await write(flatDir, 'restored_older', 8);
+        await write(flatDir, 'newer_records', 10);
+        const restoredAt = new Date('2026-01-02T00:00:00Z');
+        await utimes(restored, restoredAt, restoredAt);
+        await expect(start(['--continue'], { environment: { PI_CODING_AGENT_SESSION_DIR: flatDir } }))
+          .resolves.toEqual({ resume: 'restored_older', startNotice: undefined });
+      });
+    });
+
+    it('keeps native directory order when session files have equal modification times', async () => {
+      await withPiFolders(async ({ flatDir, write, start }) => {
+        const left = await write(flatDir, 'left', 8);
+        const right = await write(flatDir, 'right', 8);
+        const [first, second] = await readdir(flatDir);
+        const laterRecord = { type: 'message', timestamp: '2026-01-02T00:00:00Z' };
+        const secondPath = join(flatDir, second!);
+        await writeFile(secondPath, `${await readFile(secondPath, 'utf8')}${JSON.stringify(laterRecord)}\n`);
+        const sameTime = new Date('2026-01-03T00:00:00Z');
+        await utimes(left, sameTime, sameTime);
+        await utimes(right, sameTime, sameTime);
+        await expect(start(['--continue'], { environment: { PI_CODING_AGENT_SESSION_DIR: flatDir } }))
+          .resolves.toEqual({ resume: first === '2026-01-01T08-00-00-000Z_left.jsonl' ? 'left' : 'right', startNotice: undefined });
       });
     });
   });
