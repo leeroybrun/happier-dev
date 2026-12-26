@@ -5,10 +5,14 @@ import { countClaudeCliOptionValues } from '../cli/flagArity';
 import { findConnectedServiceChildSelection } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
 import { CLAUDE_DEFAULT_CLEANUP_PERIOD_DAYS, readClaudeCleanupPeriodDays } from '../settings/claudeSessionRetentionSettings';
 import { readSessionClaudeEndpointEnv } from '../auth/claudeProfileEndpoint';
+import { resolveClaudeMemoryProjectId } from './path';
 import { resolveConfiguredClaudeConfigDir } from './resolveConfiguredClaudeConfigDir';
 
 export const CLAUDE_AUTO_CONTINUE_AT_USAGE_LIMIT_ENV_KEY = 'HAPPIER_CLAUDE_AUTO_CONTINUE_AT_USAGE_LIMIT';
 export const CLAUDE_NATIVE_CONFIG_DIR_ENV_KEY = 'HAPPIER_CLAUDE_NATIVE_CONFIG_DIR';
+
+/** Claude variables that already move its memory. */
+const CLAUDE_MEMORY_LOCATION_ENV_KEYS = ['CLAUDE_COWORK_MEMORY_PATH_OVERRIDE', 'CLAUDE_CODE_REMOTE_MEMORY_DIR', 'CLAUDE_CODE_PROJECT_DIR_NAME'];
 
 function readHomeCleanupPeriodDays(home: string): Readonly<{ days: number | undefined }> | null {
     try {
@@ -22,17 +26,58 @@ function readHomeCleanupPeriodDays(home: string): Readonly<{ days: number | unde
     }
 }
 
-function resolveSharedNativeTranscriptRetention(env: NodeJS.ProcessEnv, proposedDays: number | undefined): number | undefined {
+/** The native `projects` folder that a connected account's home links to, if it does. */
+function resolveSharedNativeProjects(env: NodeJS.ProcessEnv): Readonly<{ nativeHome: string; activeHome: string; projectsPath: string }> | null {
     const nativeHome = env[CLAUDE_NATIVE_CONFIG_DIR_ENV_KEY]?.trim();
-    if (!nativeHome) return undefined;
+    if (!nativeHome) return null;
     const activeHome = resolveConfiguredClaudeConfigDir({ env });
     try {
-        if (realpathSync(activeHome) === realpathSync(nativeHome)) return undefined;
-        if (realpathSync(join(activeHome, 'projects')) !== realpathSync(join(nativeHome, 'projects'))) return undefined;
+        if (realpathSync(activeHome) === realpathSync(nativeHome)) return null;
+        const projectsPath = realpathSync(join(nativeHome, 'projects'));
+        return realpathSync(join(activeHome, 'projects')) === projectsPath ? { nativeHome, activeHome, projectsPath } : null;
     } catch {
-        // No shared store has been established, so its retention must not be inferred.
+        // No shared store has been established, so nothing about it may be inferred.
+        return null;
+    }
+}
+
+function selectsMemoryDirectory(settingsPath: string): boolean {
+    let raw: string;
+    try {
+        raw = readFileSync(settingsPath, 'utf8');
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+    }
+    return raw.includes('"autoMemoryDirectory"');
+}
+
+/**
+ * Claude asks before every memory edit when its memory path passes through the `projects` link of a
+ * connected account, and no allow rule prevents that. Name the same folder by its real path instead.
+ */
+function resolveSharedNativeMemoryDirectory(env: NodeJS.ProcessEnv, cwd: string | undefined): string | undefined {
+    if (!cwd || CLAUDE_MEMORY_LOCATION_ENV_KEYS.some((key) => env[key])) return undefined;
+    const shared = resolveSharedNativeProjects(env);
+    if (!shared) return undefined;
+    const settingsPaths = [
+        join(shared.activeHome, 'settings.json'),
+        join(cwd, '.claude', 'settings.json'),
+        join(cwd, '.claude', 'settings.local.json'),
+    ];
+    if (settingsPaths.some(selectsMemoryDirectory)) return undefined;
+    try {
+        const projectId = resolveClaudeMemoryProjectId(cwd);
+        return projectId ? join(shared.projectsPath, projectId, 'memory') : undefined;
+    } catch {
+        // Without a certain folder name Claude keeps its own path, which only costs the prompt.
         return undefined;
     }
+}
+
+function resolveSharedNativeTranscriptRetention(env: NodeJS.ProcessEnv, proposedDays: number | undefined): number | undefined {
+    const shared = resolveSharedNativeProjects(env);
+    if (!shared) return undefined;
+    const { nativeHome, activeHome } = shared;
     try {
         if (realpathSync(join(activeHome, 'settings.json')) === realpathSync(join(nativeHome, 'settings.json'))) return undefined;
     } catch { /* A missing settings file is a distinct settings source. */ }
@@ -182,8 +227,13 @@ export function resolveClaudeLaunchSettingsOverlayArg(params: Readonly<{
 
     const sharedNativeRetention = resolveSharedNativeTranscriptRetention(env, readClaudeCleanupPeriodDays(merged.cleanupPeriodDays));
     if (sharedNativeRetention !== undefined) merged.cleanupPeriodDays = sharedNativeRetention;
-    if (!endpointEnv && !settingsPath && Object.keys(launchSettings).length === 0 && sharedNativeRetention === undefined) return userSettingsValue;
-    if (!endpointEnv && Object.keys(launchSettings).length === 0 && userSettingsValue === undefined && sharedNativeRetention === undefined) return params.settingsPath;
+    // Without a private overlay file, adding a key would put the person's settings file on the command line.
+    const canAddMemoryDirectory = merged.autoMemoryDirectory === undefined && (userSettingsValue === undefined || settingsPath !== undefined);
+    const sharedNativeMemory = canAddMemoryDirectory ? resolveSharedNativeMemoryDirectory(env, params.cwd) : undefined;
+    if (sharedNativeMemory !== undefined) merged.autoMemoryDirectory = sharedNativeMemory;
+    const sharesNativeStore = sharedNativeRetention !== undefined || sharedNativeMemory !== undefined;
+    if (!endpointEnv && !settingsPath && Object.keys(launchSettings).length === 0 && !sharesNativeStore) return userSettingsValue;
+    if (!endpointEnv && Object.keys(launchSettings).length === 0 && userSettingsValue === undefined && !sharesNativeStore) return params.settingsPath;
 
     const overlayPath = settingsPath ? settingsPath.replace(/\.json$/, '.overlay.json')
         : endpointEnv ? params.overlayPath : undefined;
