@@ -33,7 +33,7 @@ export type SessionUsageLimitRecoveryState =
     & Partial<SessionUsageLimitRecoveryV1>;
 
 /** Someone the Session is shared with. */
-export type UsageLimitRecoveryGuest = Readonly<{ mayUseComputer: boolean; sessionActive: boolean }>;
+export type UsageLimitRecoveryGuest = Readonly<{ maySteer: boolean; mayUseComputer: boolean; sessionActive: boolean }>;
 
 export type UsageLimitRecoverySettings = Readonly<{
     v: 1;
@@ -273,14 +273,16 @@ function isExhaustedGroupRecoveryForIssue(
 }
 
 /**
- * The account, the choice to wait and the owner's settings stay the owner's. A guest who may use the Session's
- * computer steers its running wait there; a stopped Session's wait is in the owner's own part.
+ * The account, the choice to wait and the owner's settings stay the owner's. A guest who may steer the running
+ * Session cancels its wait there; checking the limit also needs its computer. A stopped Session's wait is in the
+ * owner's own part.
  */
 function mayViewerAct(guest: UsageLimitRecoveryGuest | undefined, kind: SessionUsageLimitRecoveryActionKind | null): boolean {
     if (!guest) return true;
+    if (kind === 'cancel') return guest.maySteer && guest.sessionActive;
     if (!guest.mayUseComputer) return false;
     return kind === 'resume_now'
-        || (guest.sessionActive && (kind === 'cancel' || kind === 'check_now' || kind === 'retry_temporary_throttle'));
+        || (guest.sessionActive && (kind === 'check_now' || kind === 'retry_temporary_throttle'));
 }
 
 function resolvePrimaryAction(params: Readonly<{

@@ -2162,8 +2162,8 @@ export function useSessionComposerController({
     );
     const guestMayUseSessionComputer = hasWriteAccess && readSharedSessionMachineId(session) !== null;
     const usageLimitRecoveryGuest = React.useMemo(() => guestWithoutOwnerMetadata
-        ? { mayUseComputer: guestMayUseSessionComputer, sessionActive: session.active === true } : undefined,
-    [guestMayUseSessionComputer, guestWithoutOwnerMetadata, session.active]);
+        ? { maySteer: hasWriteAccess, mayUseComputer: guestMayUseSessionComputer, sessionActive: session.active === true } : undefined,
+    [guestMayUseSessionComputer, guestWithoutOwnerMetadata, hasWriteAccess, session.active]);
     const staleSessionRunnerMachineId = sessionRunnerRuntimeStatusMachineId;
     const staleSessionRunnerMetadata = React.useMemo(() => {
         const targetMachineId = typeof staleSessionRunnerMachineId === 'string'

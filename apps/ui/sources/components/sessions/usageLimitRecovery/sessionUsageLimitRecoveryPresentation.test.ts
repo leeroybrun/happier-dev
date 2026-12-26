@@ -115,20 +115,28 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
         const buttons = (presentation: ReturnType<typeof present>) => [presentation?.banner.mode,
             ...presentation?.banner.secondaryActions.map(action => action.kind) ?? []];
 
-        it('says that the Session waits and until when, with no button without the computer', () => {
-            const presentation = present({ guest: { mayUseComputer: false, sessionActive: true } });
+        it('says that the Session waits and until when, with no button for someone who only watches', () => {
+            const presentation = present({ guest: { maySteer: false, mayUseComputer: false, sessionActive: true } });
             expect(presentation).toMatchObject({ waiting: true, banner: {
                 title: 'session.usageLimitRecovery.banner.waitingTitle', resetAtMs: 9_000 } });
             expect(presentation?.banner).not.toHaveProperty('actionLabel');
             expect(buttons(presentation)).toEqual([null]);
         });
 
+        it('offers only Cancel wait to a guest who may steer the running Session without its computer', () => {
+            const guest = { maySteer: true, mayUseComputer: false, sessionActive: true };
+            const presentation = present({ guest, machineReachable: false });
+            expect(buttons(presentation)).toEqual(['cancel']);
+            expect(presentation?.banner.actionsDisabled).toBeFalsy();
+            expect(buttons(present({ guest: { ...guest, sessionActive: false } }))).toEqual([null]);
+        });
+
         it('offers Cancel wait and Check now to a guest who may use the computer, naming that exact wait', () => {
-            const presentation = present({ guest: { mayUseComputer: true, sessionActive: true } });
+            const presentation = present({ guest: { maySteer: true, mayUseComputer: true, sessionActive: true } });
             expect(buttons(presentation)).toEqual(['cancel', 'check_now']);
             expect(presentation).toMatchObject({ issueFingerprint: wait.issueFingerprint, armedAtMs: 10, runtimeAuthRecoveryAttemptId: 'attempt-1' });
             // A stopped Session's wait belongs to the owner's own part, which the guest's request can't open.
-            expect(buttons(present({ guest: { mayUseComputer: true, sessionActive: false } }))).toEqual([null]);
+            expect(buttons(present({ guest: { maySteer: true, mayUseComputer: true, sessionActive: false } }))).toEqual([null]);
         });
 
         it("offers its owner no wait on a computer that can't keep one, and still lets them go on after the reset", () => {
@@ -146,7 +154,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
 
         it('never offers to start a wait or to change the account', () => {
             for (const lastRuntimeIssue of [usageLimitIssue, switchAccountUsageLimitIssue]) {
-                const presentation = present({ lastRuntimeIssue, recoveryState: null, guest: { mayUseComputer: true, sessionActive: true } });
+                const presentation = present({ lastRuntimeIssue, recoveryState: null, guest: { maySteer: true, mayUseComputer: true, sessionActive: true } });
                 expect(presentation).toMatchObject({ waiting: false });
                 expect(buttons(presentation)).toEqual([null]);
             }
@@ -154,12 +162,12 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
 
         it('keeps Resume now, once the limit has reset, for a guest who may use the computer', () => {
             const reset = { hasInterruptedWorkToResume: true, nowMs: 10_000 };
-            expect(buttons(present({ ...reset, guest: { mayUseComputer: true, sessionActive: false } }))).toEqual(['resume_now']);
-            expect(buttons(present({ ...reset, guest: { mayUseComputer: false, sessionActive: false } }))).toEqual([null]);
+            expect(buttons(present({ ...reset, guest: { maySteer: true, mayUseComputer: true, sessionActive: false } }))).toEqual(['resume_now']);
+            expect(buttons(present({ ...reset, guest: { maySteer: true, mayUseComputer: false, sessionActive: false } }))).toEqual([null]);
         });
 
         it('says what the owner can do where the guest has nothing to press', () => {
-            const guest = { mayUseComputer: false, sessionActive: false } as const;
+            const guest = { maySteer: true, mayUseComputer: false, sessionActive: false } as const;
             const body = (overrides: Parameters<typeof present>[0]) => present({ recoveryState: null, guest, ...overrides })?.banner.body;
             for (const lastRuntimeIssue of [usageLimitIssue, switchAccountUsageLimitIssue]) {
                 expect(body({ lastRuntimeIssue })).toBe('session.usageLimitRecovery.banner.ownerBody');
@@ -176,10 +184,10 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
         it('shows an automatic retry without claiming that the owner’s computer is offline', () => {
             const retry = { ...wait, issueFingerprint: 'temporary-throttle:attempt', attemptCount: 2 } as const;
             const input = { lastRuntimeIssue: temporaryThrottleIssue, recoveryState: retry, machineReachable: false } as const;
-            const reader = present({ ...input, guest: { mayUseComputer: false, sessionActive: true } });
+            const reader = present({ ...input, guest: { maySteer: false, mayUseComputer: false, sessionActive: true } });
             expect(reader?.banner).toMatchObject({ mode: null, body: 'session.usageLimitRecovery.overloadWaiting',
                 temporaryThrottle: { kind: 'rate_limit', nextCheckAtMs: 9_500, attemptCount: 2 } });
-            expect(buttons(present({ ...input, machineReachable: true, guest: { mayUseComputer: true, sessionActive: true } })))
+            expect(buttons(present({ ...input, machineReachable: true, guest: { maySteer: true, mayUseComputer: true, sessionActive: true } })))
                 .toEqual(['cancel', 'retry_temporary_throttle']);
         });
     });
@@ -828,7 +836,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
         ['a cancelled wait', usageLimitIssue, 'cancelled'],
         ['a cancelled wait beside another account', switchAccountUsageLimitIssue, 'cancelled'],
     ] as const)('says that the limit has lifted and lets a running Session go on after %s', (_name, lastRuntimeIssue, status) => {
-        const present = (nowMs: number, guest?: { mayUseComputer: boolean; sessionActive: boolean }) => buildSessionUsageLimitRecoveryPresentation({
+        const present = (nowMs: number, guest?: { maySteer: boolean; mayUseComputer: boolean; sessionActive: boolean }) => buildSessionUsageLimitRecoveryPresentation({
             featureEnabled: true, lastRuntimeIssue, latestTurnStatus: 'failed', checkNowSupported: true, guest,
             recoveryState: status && readSessionUsageLimitRecoveryFromMetadata({ sessionUsageLimitRecoveryV1: {
                 v: 1, status, issueFingerprint: buildUsageLimitIssueFingerprint(lastRuntimeIssue), armedAtMs: 1,
@@ -849,7 +857,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
             statusBadge: { label: 'session.usageLimitRecovery.status.resumeReady' },
         });
         expect(present(1_700_000_060_000)?.banner.secondaryActions.map(action => action.kind)).toEqual(['remember']);
-        expect(present(1_700_000_060_000, { mayUseComputer: true, sessionActive: true })?.banner).toMatchObject({
+        expect(present(1_700_000_060_000, { maySteer: true, mayUseComputer: true, sessionActive: true })?.banner).toMatchObject({
             mode: null, body: 'session.usageLimitRecovery.banner.ownerReadyBody',
         });
     });

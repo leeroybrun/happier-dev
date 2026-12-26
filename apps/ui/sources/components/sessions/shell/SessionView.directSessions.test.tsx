@@ -3912,7 +3912,7 @@ describe('SessionView (direct sessions)', () => {
     expect(sessionUsageLimitWaitResumeEnableSpy).toHaveBeenCalledWith('s1', expect.objectContaining({ issueFingerprint: recovery.issueFingerprint }), expect.anything());
   });
 
-  it.each([true, false])('shows a guest the running wait, and its buttons only with the computer: %s', async mayUseComputer => {
+  it.each([true, false])('lets a guest who can steer cancel the running wait, and check it only with the computer: %s', async mayUseComputer => {
     installCodexAgentProjection({ capabilities: { sessions: { open: ['resume'], delivery: ['newTurn'], cancel: true } } });
     featureEnabledState['sessions.usageLimitRecovery'] = true;
     settingByKeyState.current.usageLimitRecoverySettingsV1 = { v: 1, mode: 'ask', resumePromptMode: 'custom' };
@@ -3938,15 +3938,14 @@ describe('SessionView (direct sessions)', () => {
     for (const ownerOnly of ['enable', 'remember', 'switch-account', 'switchAccountNow']) {
       expect(screen.findByTestId(`session-usageLimit-recovery-${ownerOnly}`)).toBeNull();
     }
-    if (!mayUseComputer) {
-      expect(screen.findByTestId('session-usageLimit-recovery-cancel')).toBeNull();
+    if (mayUseComputer) {
+      await pressTestInstanceAsync(screen.findByTestId('session-usageLimit-recovery-checkNow'));
+      await settleDirectSessionView();
+      // The wait's own resume choice applies, never the guest's.
+      expect(sessionUsageLimitCheckNowSpy).toHaveBeenCalledWith('s1', expect.not.objectContaining({ resumePromptMode: 'custom' }));
+    } else {
       expect(screen.findByTestId('session-usageLimit-recovery-checkNow')).toBeNull();
-      return;
     }
-    await pressTestInstanceAsync(screen.findByTestId('session-usageLimit-recovery-checkNow'));
-    await settleDirectSessionView();
-    // The wait's own resume choice applies, never the guest's.
-    expect(sessionUsageLimitCheckNowSpy).toHaveBeenCalledWith('s1', expect.not.objectContaining({ resumePromptMode: 'custom' }));
     await pressTestInstanceAsync(screen.findByTestId('session-usageLimit-recovery-cancel'));
     await settleDirectSessionView();
     expect(sessionUsageLimitWaitResumeCancelSpy).toHaveBeenCalledWith('s1', expect.objectContaining({
