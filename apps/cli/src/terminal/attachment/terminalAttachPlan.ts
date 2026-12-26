@@ -8,6 +8,11 @@ import { join } from 'node:path';
 
 export type TerminalAttachRefusalCode = 'unmanaged_terminal' | 'windows_hidden';
 
+export const UNMANAGED_TERMINAL_ATTACH_REFUSAL = {
+  reasonCode: 'unmanaged_terminal',
+  reason: 'Happier cannot reattach to this session because it has no managed terminal target.',
+} as const;
+
 export type TerminalAttachPlan =
   | { type: 'not-attachable'; reason: string; reasonCode?: TerminalAttachRefusalCode }
   /** The Agent runs in its Session holder's terminal: attached by Session id through the runner. */
@@ -67,8 +72,7 @@ export function createTerminalAttachPlan(params: {
     }
     return {
       type: 'not-attachable',
-      reasonCode: 'unmanaged_terminal',
-      reason: 'Happier cannot reattach to this session because it has no managed terminal target.',
+      ...UNMANAGED_TERMINAL_ATTACH_REFUSAL,
     };
   }
 

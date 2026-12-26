@@ -8,7 +8,12 @@ import { createSessionOwnerMetadataV1 } from '@happier-dev/protocol/sessions/met
 import type { StoredCredentials } from '@/persistence';
 import type { AccountEncryptionCurrentnessResponse } from '@happier-dev/protocol';
 import type { TerminalAttachmentInfo } from '@/terminal/attachment/terminalAttachmentInfo';
-import { createTerminalAttachPlan, type TerminalAttachPlan, type TerminalAttachRefusalCode } from '@/terminal/attachment/terminalAttachPlan';
+import {
+  createTerminalAttachPlan,
+  UNMANAGED_TERMINAL_ATTACH_REFUSAL,
+  type TerminalAttachPlan,
+  type TerminalAttachRefusalCode,
+} from '@/terminal/attachment/terminalAttachPlan';
 import type { Metadata } from '@/api/types';
 import {
   currentCustodyOpensSessionKey,
@@ -379,6 +384,10 @@ export async function evaluateCliSessionAttachEligibility(
       reason: 'Session belongs to another machine and cannot be attached from this computer.',
       metadata,
     };
+  }
+
+  if (!recordedTerminal && metadata.startedBy === 'terminal') {
+    return { eligible: false, agentId, metadata, ...UNMANAGED_TERMINAL_ATTACH_REFUSAL };
   }
 
   if (!terminalRuntimeOps) {

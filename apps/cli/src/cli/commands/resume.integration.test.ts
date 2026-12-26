@@ -288,11 +288,14 @@ describe('happier resume --background (integration)', () => {
   const signedIn = { readCredentialsFn: async () => ({ credentialProvenance: 'stored_session' as const, encryption: null,
     token: `e30.${Buffer.from(JSON.stringify(present)).toString('base64url')}.sig` }) };
 
-  it('explains why an active Session started in a user-owned tmux pane cannot be reattached', async () => {
+  it.each([
+    { state: 'a plain terminal record', terminal: { mode: 'plain' } },
+    { state: 'no terminal record', terminal: undefined },
+  ])('explains why an active Session in a user-owned tmux pane cannot be reattached with $state', async ({ terminal }) => {
     const sessionId = 'sess_unmanaged_tmux';
     const home = await startSessionCommandHome(mockIo, {
       sessionId, mode: 'plain', active: true,
-      metadata: { flavor: 'opencode', terminal: { mode: 'plain' }, startedBy: 'terminal' },
+      metadata: { flavor: 'opencode', ...(terminal ? { terminal } : {}), startedBy: 'terminal' },
       answer: () => { throw new Error('an unmanaged terminal cannot be attached through the Machine'); },
     });
     vi.stubEnv('TMUX', '/tmp/tmux-1000/qa,123,0');
