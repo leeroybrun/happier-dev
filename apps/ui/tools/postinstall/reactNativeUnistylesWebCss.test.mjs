@@ -53,7 +53,7 @@ function createCssState(t, { ssr = '' } = {}) {
 
 function styleRules(container, media = '') {
     if (typeof container === 'function') container = container();
-    return Array.from(container.cssRules).flatMap(rule => rule.cssRules
+    return Array.from(container.cssRules).flatMap(rule => typeof rule.selectorText !== 'string' && rule.cssRules
         ? styleRules(rule, rule.conditionText === 'all' ? media : rule.conditionText)
         : [{ rule, media }]);
 }
@@ -136,16 +136,17 @@ test('SSR hydration, theme recreation and reset keep the authoritative maps and 
 // Upgrade regression: 3.5.3 emits zero-specificity child selectors for pointerEvents.
 test('pointer-event child rules stay valid and are removed with their owning style', (t) => {
     const { css, sheet } = createCssState(t);
+    const childSelector = /^:where\(\.overlay\)\s*>\s*\*$/;
     css.add('retained', { color: 'red' });
     const retained = styleRules(sheet).find(({ rule }) => rule.selectorText === '.retained').rule;
     css.add('overlay', { pointerEvents: 'box-none' });
     let rules = styleRules(sheet);
     assert.equal(rules.find(({ rule }) => rule.selectorText === '.overlay').rule.style.getPropertyValue('pointer-events'), 'none');
-    assert.equal(rules.find(({ rule }) => rule.selectorText === ':where(.overlay)>*').rule.style.getPropertyValue('pointer-events'), 'auto');
+    assert.equal(rules.find(({ rule }) => childSelector.test(rule.selectorText)).rule.style.getPropertyValue('pointer-events'), 'auto');
     css.add('overlay', { pointerEvents: 'box-only' });
     rules = styleRules(sheet);
     assert.equal(rules.find(({ rule }) => rule.selectorText === '.overlay').rule.style.getPropertyValue('pointer-events'), 'auto');
-    assert.equal(rules.find(({ rule }) => rule.selectorText === ':where(.overlay)>*').rule.style.getPropertyValue('pointer-events'), 'none');
+    assert.equal(rules.find(({ rule }) => childSelector.test(rule.selectorText)).rule.style.getPropertyValue('pointer-events'), 'none');
     css.remove('overlay');
     rules = styleRules(sheet);
     assert.equal(rules.some(({ rule }) => rule.selectorText.includes('overlay')), false);
