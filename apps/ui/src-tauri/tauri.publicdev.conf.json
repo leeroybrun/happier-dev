@@ -27,6 +27,8 @@
         "native-overlay",
         "capture",
         "capture-selection",
+        "first-open",
+        "first-open-main",
         "pet_overlay",
         "mcp-dev"
       ]

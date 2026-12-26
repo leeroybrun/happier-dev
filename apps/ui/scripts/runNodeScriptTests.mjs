@@ -22,10 +22,9 @@ const exclude = [
   'apps/ui/scripts/studioHostedMetro.test.mjs',
   'apps/ui/scripts/syncLazyMetroGraph.test.mjs',
   'apps/ui/scripts/webCliCommonBoundary.test.mjs',
-  // Build-input, native package and QA fixtures disagree with current source or host tools.
+  // Build-input and native package fixtures disagree with current source or host tools.
   'apps/ui/scripts/ensureWorkspacePackagesBuilt.test.mjs',
   'apps/ui/scripts/nativeModulesPackageContract.test.mjs',
-  'apps/ui/scripts/tauri_mcp_bridge.test.mjs',
 ];
 
 const files = globSync(patterns, { cwd: repoRoot, exclude }).sort();
