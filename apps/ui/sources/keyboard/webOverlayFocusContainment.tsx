@@ -187,7 +187,8 @@ export function useWebOverlayFocusContainment(options: WebOverlayFocusContainmen
 
             event.preventDefault();
             event.stopPropagation();
-            focusElement(shouldWrapBackward ? lastFocusableElement : firstFocusableElement);
+            // Match normal Tab navigation, including revealing a control in a scrollable modal body.
+            focusElement(shouldWrapBackward ? lastFocusableElement : firstFocusableElement, false);
         };
 
         const container = options.containerRef.current;
@@ -295,10 +296,10 @@ function canFocus(target: FocusReturnTarget): target is HTMLElement {
     return typeof target.focus === 'function' && target.isConnected !== false;
 }
 
-function focusElement(target: FocusReturnTarget): boolean {
+function focusElement(target: FocusReturnTarget, preventScroll = true): boolean {
     if (!canFocus(target)) return false;
     try {
-        target.focus({ preventScroll: true });
+        target.focus({ preventScroll });
         return true;
     } catch {
         try {

@@ -189,6 +189,20 @@ it('opens Search with legacy gates off while honoring individual command opt-out
         })));
         await vi.waitFor(() => expect(host()?.textContent).toContain('Rename'));
         const ambientInput = host()!.querySelector('input')!;
+        const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+        try {
+            await act(async () => ambientInput.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'Tab', code: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
+            })));
+            expect(host()?.contains(document.activeElement)).toBe(true);
+            expect(document.activeElement?.closest('[aria-hidden="true"]')).toBeNull();
+            // JSDOM cannot scroll. The browser's default focus scrolling must be allowed
+            // when the modal wraps to a control at the end of the results scroll area.
+            expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+        } finally {
+            focus.mockRestore();
+        }
+        await act(async () => ambientInput.focus());
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(ambientInput, 'rename');
             ambientInput.dispatchEvent(new Event('input', { bubbles: true }));

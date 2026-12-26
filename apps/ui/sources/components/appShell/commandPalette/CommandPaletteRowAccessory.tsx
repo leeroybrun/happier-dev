@@ -52,11 +52,12 @@ export const CommandPaletteRowAccessory = React.memo(function CommandPaletteRowA
     const renderTrigger = React.useCallback(({ toggle }: Readonly<{ toggle: () => void }>) => (
         <IconButton variant="plain" iconName="dots-three"
             testID={`command-palette:actions:${commandId}`}
+            tabIndex={reached ? undefined : -1}
             accessibilityLabel={t('commandPalette.commandActions')} onPress={toggle} />
-    ), [commandId]);
+    ), [commandId, reached]);
     return <View style={stylesheet.row}>
         {shortcut ? <KeyboardShortcutHint label={shortcut} /> : null}
-        <View style={reached ? stylesheet.visible : stylesheet.hidden}>
+        <View aria-hidden={!reached} style={reached ? stylesheet.visible : stylesheet.hidden}>
         <DropdownMenu open={open} onOpenChange={setOpen} items={items} selectedId={null}
             onSelect={handleSelect}
             placement="bottom" matchTriggerWidth={false}
