@@ -73,6 +73,10 @@ describe('VoiceSettingsScreen Codex settings composition', () => {
       expect(getVoiceSessionSnapshot()).toBe(attempt);
       await act(async () => { replaceExternalVoiceProviderProjectionAuthority(null, projection, new Map()); });
       expect(screen.findByTestId('settings.voice.conversations.rootSessionPolicy')).toBeNull();
+
+      await act(async () => { removeExternalVoiceProviderRegistration(projection); });
+      expect(screen.findByTestId('settings.voice.conversations.rootSessionPolicy')).not.toBeNull();
+      expect(readLocalConversationVoiceSettings(account.persistedSettings.voice).agent.rootSessionPolicy).toBe('new');
       expect(account.persistedSettings.voice.providerId).toBe(providerId);
       expect(account.settingsWrites).toHaveLength(1);
     } finally {

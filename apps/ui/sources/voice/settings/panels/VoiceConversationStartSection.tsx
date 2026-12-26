@@ -5,12 +5,15 @@ import { DropdownMenu } from '@/components/ui/forms/dropdown/DropdownMenu';
 import { ItemGroup } from '@/components/ui/lists/ItemGroup';
 import { readLocalConversationVoiceSettings, type VoiceSettings } from '@/sync/domains/settings/voiceSettings';
 import { t } from '@/text';
+import { createDefaultVoiceProviderRegistry } from '@/voice/registry/defaultRegistry';
+import { useVoiceProviderRegistryRevision } from '@/voice/registry/useVoiceProviderRegistryRevision';
 import { canVoiceAdapterStartNewConversation, resolveVoiceAdapterSurfaceCapabilities } from '@/voice/session/voiceAdapterRegistry';
 import { updateVoiceLocalConversationSetting } from '@/voice/settings/voiceSettingBinding';
 import { VOICE_CONVERSATIONS_SETTINGS } from '@/voice/settings/voiceSettingsDeclarations';
 import { useVoiceSettingsSearchPrerequisite } from '@/voice/settings/VoiceSettingsSearchPrerequisite';
 
 const SETTING = VOICE_CONVERSATIONS_SETTINGS.settings.rootSessionPolicy;
+const voiceProviderRegistry = createDefaultVoiceProviderRegistry();
 
 /**
  * Conversations → When you start Voice: continue the last conversation or start a new one each time.
@@ -25,9 +28,10 @@ export function VoiceConversationStartSection(props: Readonly<{
   const [open, setOpen] = React.useState(false);
   const { voice, setVoice } = props;
   const searchPrerequisite = useVoiceSettingsSearchPrerequisite();
+  const registryRevision = useVoiceProviderRegistryRevision(voiceProviderRegistry);
   const capabilities = React.useMemo(
     () => (voice.providerId ? resolveVoiceAdapterSurfaceCapabilities(voice.providerId, voice) : null),
-    [voice],
+    [voice, registryRevision],
   );
   if (!canVoiceAdapterStartNewConversation(capabilities, 'global')) {
     const reason = voice.providerId === 'local_conversation'
