@@ -72,7 +72,8 @@ import {
 import { daemonControlPostJson } from '../../src/testkit/daemon/controlServerClient';
 import { fakeClaudeFixturePath, readFakeClaudeLogEvents } from '../../src/testkit/fakeClaude';
 import { createRunDirs } from '../../src/testkit/runDir';
-import { fetchSessionV2 } from '../../src/testkit/sessions';
+import { fetchMessagesSince, fetchSessionV2 } from '../../src/testkit/sessions';
+import { listPendingQueueV2 } from '../../src/testkit/pendingQueueV2';
 import { sleep, waitFor } from '../../src/testkit/timing';
 
 const run = createRunDirs({
@@ -267,6 +268,7 @@ async function spawnConnectedClaudeGroupSessionWhenEligible(params: Readonly<{
   sessionId: string;
   groupId: string;
   profileId: string;
+  modelId?: string;
 }>): Promise<string> {
   let resolvedSessionId: string | null = null;
   await waitFor(async () => {
@@ -351,6 +353,81 @@ describe('core e2e: connected-service provider-outcome recovery', () => {
     tokenServer = null;
     proxy = null;
   }, 60_000);
+
+  it.each([
+    { boundary: 'with no visible answer yet', emitsPartialAnswer: false },
+    { boundary: 'with a partial answer', emitsPartialAnswer: true },
+  ])('continues accepted input on the replacement pool account $boundary', async ({ emitsPartialAnswer }) => {
+    const groupId = `claude-pool-continuation-${randomUUID()}`;
+    const serviceId = CLAUDE_SUBSCRIPTION_SERVICE_ID;
+    tokenServer = await startConnectedServiceRecoveryTokenServer({
+      respond: ({ path }) => answerClaudeVendor(path, 'a', {
+        access: 'pool-continuation-account-a', refresh: 'pool-continuation-refresh-a',
+      }),
+    });
+    const testDir = run.testDir(groupId);
+    claudeFixture = await startConnectedServicesClaudeDaemon({
+      testDir,
+      testName: 'claude-pool-continuation',
+      tokenUrl: tokenServer.tokenUrl,
+      fakeClaudePath: fakeClaudeFixturePath(),
+      fakeClaudeLogPath: resolve(testDir, 'fake-claude.jsonl'),
+      fakeClaudeScenario: 'usage-limit-on-pool-account',
+      accountSettings: { claudeUnifiedTerminalEnabled: false },
+      serverExtraEnv: { HAPPIER_API_RATE_LIMITS_ENABLED: '0' },
+    });
+    const current = claudeFixture;
+    for (const profileId of ['a', 'b']) {
+      await createConnectedServiceProfile({
+        fixture: current, serviceId, profileId, providerEmail: `claude-${profileId}@example.test`,
+        providerAccountId: `acct-claude-${profileId}`, providerOrganizationId: `org-claude-${profileId}`,
+        accessToken: `pool-continuation-account-${profileId}`, refreshToken: `pool-continuation-refresh-${profileId}`,
+        idToken: null, scope: CLAUDE_CODE_E2E_OAUTH_SCOPE, tokenType: 'Bearer',
+      });
+    }
+    const group = {
+      serverBaseUrl: current.serverBaseUrl, authToken: current.auth.token, legacyServiceId: serviceId, groupId,
+    };
+    await createQualifiedConnectedAccountGroupWhenReadable({
+      ...group, activeConnectedAccountId: 'a', memberConnectedAccountIds: ['a', 'b'], preTurnProbeMode: 'never',
+    });
+    const modelId = 'claude-sonnet-4-6';
+    const sessionId = await spawnConnectedClaudeGroupSessionWhenEligible({
+      fixture: current, sessionId: randomUUID(), groupId, profileId: 'a', modelId,
+    });
+    const events = () => readFakeClaudeLogEvents(current.fakeClaudeLogPath);
+    const query = { baseUrl: current.serverBaseUrl, token: current.auth.token, sessionId };
+    const readSession = () => fetchSessionV2(query.baseUrl, query.token, sessionId);
+    await sendUserMessage({ fixture: current, sessionId, text: 'pool continuation ash' });
+    const providerInputs = async () => (await events()).filter(event => event.type === 'sdk_pool_input');
+    await waitFor(async () => (await providerInputs()).some(event => event.account === 'a' && event.input === 'pool continuation ash')
+      && (await readSession()).latestTurnStatus === 'completed',
+    { timeoutMs: 60_000, context: 'account A answers the control turn' });
+
+    const localId = randomUUID();
+    const text = emitsPartialAnswer ? 'pool continuation birch after partial output' : 'pool continuation birch';
+    await sendUserMessage({ fixture: current, sessionId, localId, text, requestedAction: { v: 1, kind: 'enqueue' } });
+    await waitFor(async () => (await fetchQualifiedConnectedAccountGroup(group)).activeConnectedAccountId === 'b',
+      { timeoutMs: 60_000, context: 'the real provider refusal moves the pool to B' });
+
+    await waitFor(async () => (await providerInputs()).some(event => event.account === 'b')
+      && (await readSession()).latestTurnStatus === 'completed',
+    { timeoutMs: 60_000, context: 'replacement claims the durable input and answers' });
+
+    const history = await providerInputs();
+    const refusal = history.find(event => event.account === 'a' && event.refused === true);
+    expect(refusal).toMatchObject({ input: text, model: modelId });
+    const answers = history.filter(event => event.account === 'b');
+    expect(answers).toMatchObject([{
+      input: 'Continue where you left off',
+      model: modelId,
+    }]);
+    expect(answers[0]?.invocationId).not.toBe(refusal?.invocationId);
+    const transcript = await fetchMessagesSince({ ...query, afterSeq: 0 });
+    expect(transcript.filter(row => row.localId === localId)).toHaveLength(1);
+    expect(transcript.filter(row => row.localId?.startsWith('connected-service-continuation:'))).toHaveLength(1);
+    expect((await listPendingQueueV2(query)).data.pending).toEqual([]);
+  }, 360_000);
 
   // FAILURE CLASS: exact Claude group 401 recovery lifecycle — the daemon must
   // persist a durable runtime-auth recovery intent before it refreshes the active

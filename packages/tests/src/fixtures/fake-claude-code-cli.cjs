@@ -683,7 +683,7 @@ async function runSdkStreamUntilEof() {
     const sessionActionMarker = 'SESSION_MCP_ACTION_JSON:';
     const sessionActionIndex = promptText.indexOf(sessionActionMarker);
     // The real CLI finishes SessionStart before it takes the first message.
-    if (scenario === 'auth-refused-while-stale-token' || scenario === 'usage-limit-once'
+    if (scenario === 'auth-refused-while-stale-token' || scenario === 'usage-limit-once' || scenario === 'usage-limit-on-pool-account'
         || echoesAndDrivesSessionMcp) await sessionStartReported;
     let promptBlocked = false;
     for (const callbackId of userPromptSubmitCallbackIds) {
@@ -802,6 +802,29 @@ async function runSdkStreamUntilEof() {
         await new Promise((resolveWait) => setTimeout(resolveWait, Math.min(20, remainingMs)));
       }
       safeAppendJsonl(logPath, { type: 'sdk_continuation_accepted', invocationId, sessionId, ts: Date.now() });
+    }
+
+    if (scenario === 'usage-limit-on-pool-account') {
+      const accessToken = readNativeOauthAccessToken();
+      const account = accessToken === 'pool-continuation-account-a' ? 'a'
+        : accessToken === 'pool-continuation-account-b' ? 'b' : 'unexpected';
+      const input = submittedPrompt.trimEnd().split('\n').at(-1);
+      const refused = account === 'a' && input?.startsWith('pool continuation birch');
+      safeAppendJsonl(logPath, { type: 'sdk_pool_input', input, refused, account, model: sdkModel, invocationId, ts: now });
+      if (refused) {
+        if (input === 'pool continuation birch after partial output') {
+          emitSdk(createAssistantMessage([{ type: 'text', text: 'I started work on birch.' }]));
+        }
+        emitSdk({
+          type: 'rate_limit_event',
+          rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: (now + 3600000) / 1000, utilization: 1 },
+          uuid: randomUUID(),
+          session_id: sessionId,
+        });
+        emitSdk({ ...createResultSuccess(), subtype: 'error_during_execution', is_error: true,
+          errors: ['Usage limit reached'], result: 'Usage limit reached' });
+        continue;
+      }
     }
 
     // Refuses the sign-in it was started with; a renewed one is accepted.

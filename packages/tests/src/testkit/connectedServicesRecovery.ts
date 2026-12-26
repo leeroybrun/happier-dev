@@ -868,6 +868,7 @@ export async function spawnConnectedClaudeGroupSession(params: Readonly<{
   groupId: string;
   profileId: string;
   initialPrompt?: string;
+  modelId?: string;
 }>): Promise<string> {
   return await spawnConnectedClaudeSession(params);
 }
@@ -878,6 +879,7 @@ export async function spawnConnectedClaudeSession(params: Readonly<{
   groupId?: string;
   profileId: string;
   initialPrompt?: string;
+  modelId?: string;
 }>): Promise<string> {
   const serviceKey = ConnectedAccountServiceKeyIngressSchema.parse(CLAUDE_SUBSCRIPTION_SERVICE_ID);
   const response = await daemonControlPostJson<{ success?: boolean; sessionId?: unknown; error?: string }>({
@@ -891,6 +893,7 @@ export async function spawnConnectedClaudeSession(params: Readonly<{
       sessionId: params.sessionId,
       terminal: { mode: 'plain' },
       ...(params.initialPrompt ? { initialPrompt: params.initialPrompt } : {}),
+      ...(params.modelId ? { modelId: params.modelId } : {}),
       environmentVariables: {
         CI: '1',
         HAPPIER_VARIANT: 'dev',

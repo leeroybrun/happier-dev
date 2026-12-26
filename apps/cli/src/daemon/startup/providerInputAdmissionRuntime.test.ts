@@ -4,6 +4,7 @@ import axios from 'axios';
 import { createAccountEncryptionCurrentnessFixture, createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import { bindApiSessionSocketMock, createApiSessionSocketStub } from '@/testkit/backends/apiSessionSocketHarness';
 import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
+import { buildSessionRunnerUnavailableRefusal, isRpcMethodNotAvailableError } from '@happier-dev/protocol/rpcErrors';
 import { createSessionLiveWorkProducer } from '@/daemon/lifecycle/sessionLiveWorkProducer';
 import {
   callSessionProviderInputAdmission,
@@ -114,6 +115,47 @@ describe('provider input admission daemon composition', () => {
         reason: 'group_unavailable',
       },
     }]);
+  });
+
+  it('clears admission on the replacement runner after its method becomes available', async () => {
+    serveSession('plain');
+    const changes = createSessionLiveWorkProducer({ readSessions: () => [],
+      readActivity: async () => ({ session: 'unknown', input: 'unknown' }) });
+    let ready = false;
+    let refused = () => {};
+    bindApiSessionSocketMock(io, createApiSessionSocketStub({
+      emitWithAck: () => {
+        if (ready) return { ok: true, result: { status: 'cleared' } };
+        refused();
+        return { ok: true, result: buildSessionRunnerUnavailableRefusal() };
+      },
+    }));
+    const requestAdmission = () => callSessionProviderInputAdmission({
+      credentials: { token: 'token-only', encryption: null },
+      sessionId: 'session-plain-123',
+      action: 'clear',
+      serviceId: 'claude-subscription',
+      groupId: 'pool',
+      epochId: 'generation-2',
+    });
+    await expect(requestAdmission()).rejects.toMatchObject({
+      rpcErrorCode: buildSessionRunnerUnavailableRefusal().errorCode,
+      failureCause: buildSessionRunnerUnavailableRefusal().failureCause,
+      effectAttempted: false,
+    });
+
+    const firstReply = new Promise<void>(resolve => { refused = resolve; });
+    const admission = requestProviderInputAdmissionWhenReady({
+      requestAdmission,
+      isMethodUnavailable: isRpcMethodNotAvailableError,
+      readiness: { read: () => ready, subscribeChanges: listener => changes.subscribe(listener, 'session-plain-123') },
+    });
+    const result = expect(admission).resolves.toEqual({ status: 'admitted', value: { status: 'cleared' } });
+    await firstReply;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    ready = true;
+    changes.notifySessionChanged('session-plain-123');
+    await result;
   });
 
   it('preserves typed material-unavailable failure for a retained E2EE Session', async () => {

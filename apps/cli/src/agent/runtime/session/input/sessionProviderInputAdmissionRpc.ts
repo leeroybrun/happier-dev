@@ -3,7 +3,7 @@ import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager';
 import { randomUUID } from 'node:crypto';
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 import { ACTION_IDS, isExecutionRunStartActionIdV1 } from '@happier-dev/protocol/actions/actionIds';
-import { RPC_ERROR_CODES, readRpcErrorCode } from '@happier-dev/protocol/rpcErrors';
+import { RPC_ERROR_CODES, readMachineRpcFailureReply, readRpcErrorCode } from '@happier-dev/protocol/rpcErrors';
 import { withExecutionRunStartFailureDetails } from '@happier-dev/protocol/execution/runs/responseSchemas';
 import { z } from 'zod/mini';
 
@@ -296,6 +296,8 @@ export async function requestSessionProviderInputAdmission(params: Readonly<{
 }> & AdmissionRequest): Promise<Readonly<{ status: 'enforced' | 'cleared' | 'not_matched' }>> {
   const request = admissionRequestSchema.parse(params);
   const raw = await params.callRpc(SESSION_RPC_METHODS.SESSION_PROVIDER_INPUT_ADMISSION, request);
+  const refusal = readMachineRpcFailureReply(raw);
+  if (refusal) throw refusal;
   const result = z.object({ status: z.enum(['enforced', 'cleared', 'not_matched']) }).parse(raw);
   if (request.action === 'enforce' && result.status !== 'enforced') {
     throw new Error('provider_input_admission_not_enforced');
