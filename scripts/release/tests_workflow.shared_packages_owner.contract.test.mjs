@@ -46,7 +46,23 @@ test('root scripts own the shared workspace unit lane consumed by CI', async () 
     sharedJob?.['timeout-minutes'] >= 45,
     'the complete shared-package sweep measured 18m27s locally, so its hosted budget must include setup and runner variance',
   );
-  assert.match(commands, /pnpm run test:shared-packages --mode ci/);
+  const parts = sharedJob.strategy.matrix.part;
+  const steps = sharedJob.steps;
+  assert.ok(parts.length > 1);
+  assert.deepEqual(parts, Array.from({ length: parts.length }, (_, index) => index + 1));
+  assert.equal(sharedJob.strategy['fail-fast'], false);
+  assert.equal(sharedJob.name, 'Shared Package Unit Tests / part ${{ matrix.part }}/' + parts.length);
+  assert.ok(steps.some((step) =>
+    step.run === 'pnpm run test:shared-packages --mode ci --part=${{ matrix.part }}/' + parts.length));
+  for (const step of steps.slice(1)) assert.match(step.if ?? '', /^\$\{\{ !cancelled\(\)(?: && .*?)? \}\}$/);
+  for (const command of [
+    'pnpm run check:public-sdk:finite',
+    'pnpm --filter @happier-dev/tests run test:plugin-platform:source',
+  ]) {
+    const matches = steps.filter((step) => step.run === command);
+    assert.equal(matches.length, 1, command);
+    assert.equal(matches[0].if, '${{ !cancelled() && matrix.part == 1 }}', command);
+  }
   assert.equal(packageJson.scripts['test:shared-packages'], 'apps/stack/bin/hstack-exec --script=test:shared-packages:local');
   assert.equal(sharedScript, 'node --experimental-strip-types scripts/testing/runSharedPackageTests.ts');
   for (const workspace of [

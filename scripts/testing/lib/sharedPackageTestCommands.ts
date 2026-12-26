@@ -1,10 +1,19 @@
+import { partitionByWeight } from '../weightedPartition.mjs';
 import type { CommandSuiteEntry } from './runCommandSuite.ts';
 
 export type SharedPackageTestMode = 'local' | 'ci';
 
+export interface SharedPackageTestPart {
+  index: number;
+  count: number;
+}
+
 export interface SharedPackageTestCommand extends CommandSuiteEntry {
   /** The command remains mandatory in CI, whose workflow provisions its external prerequisite. */
   requiresCiProvisioning?: true;
+  ciSeconds?: number;
+  /** A test and its prerequisite build must run on the same runner. */
+  ciGroup?: string;
 }
 
 /**
@@ -28,29 +37,30 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   { id: 'agents', args: ['--filter', '@happier-dev/agents', '--silent', 'run', 'test'] },
   { id: 'cli-common', args: ['--filter', '@happier-dev/cli-common', '--silent', 'run', 'test'] },
   { id: 'release-runtime', args: ['--filter', '@happier-dev/release-runtime', '--silent', 'run', 'test'] },
-  { id: 'analytics', args: ['--filter', '@happier-dev/analytics', '--silent', 'run', 'test'] },
-  { id: 'brand', args: ['--filter', '@happier-dev/brand', '--silent', 'run', 'test'] },
-  { id: 'database-protocol', args: ['--filter', '@happier-dev/database-protocol', '--silent', 'run', 'test'] },
+  { id: 'analytics', ciSeconds: 2, args: ['--filter', '@happier-dev/analytics', '--silent', 'run', 'test'] },
+  { id: 'brand', ciSeconds: 6, args: ['--filter', '@happier-dev/brand', '--silent', 'run', 'test'] },
+  { id: 'database-protocol', ciSeconds: 13, args: ['--filter', '@happier-dev/database-protocol', '--silent', 'run', 'test'] },
   {
     id: 'databases',
+    ciSeconds: 35,
     args: ['--filter', '@happier-dev/databases', '--silent', 'run', 'test'],
     requiresCiProvisioning: true,
   },
-  { id: 'deployment-protocol', args: ['--filter', '@happier-dev/deployment-protocol', '--silent', 'run', 'test'] },
-  { id: 'deployments', args: ['--filter', '@happier-dev/deployments', '--silent', 'run', 'test'] },
-  { id: 'forge-ci', args: ['--filter', '@happier-dev/forge-ci', '--silent', 'run', 'test'] },
-  { id: 'sync-client', args: ['--filter', '@happier-dev/sync-client', '--silent', 'run', 'test'] },
-  { id: 'voice-realtime-bridge', args: ['--filter', '@happier-dev/voice-realtime-bridge', '--silent', 'run', 'test'] },
-  { id: 'voice-visual', args: ['--filter', '@happier-dev/voice-visual', '--silent', 'run', 'test'] },
+  { id: 'deployment-protocol', ciSeconds: 8, args: ['--filter', '@happier-dev/deployment-protocol', '--silent', 'run', 'test'] },
+  { id: 'deployments', ciSeconds: 45, args: ['--filter', '@happier-dev/deployments', '--silent', 'run', 'test'] },
+  { id: 'forge-ci', ciSeconds: 56, args: ['--filter', '@happier-dev/forge-ci', '--silent', 'run', 'test'] },
+  { id: 'sync-client', ciSeconds: 69, args: ['--filter', '@happier-dev/sync-client', '--silent', 'run', 'test'] },
+  { id: 'voice-realtime-bridge', ciSeconds: 15, args: ['--filter', '@happier-dev/voice-realtime-bridge', '--silent', 'run', 'test'] },
+  { id: 'voice-visual', ciSeconds: 4, args: ['--filter', '@happier-dev/voice-visual', '--silent', 'run', 'test'] },
   { id: 'support', args: ['--filter', '@happier-dev/support', '--silent', 'run', 'test'] },
   { id: 'connection-supervisor', args: ['--filter', '@happier-dev/connection-supervisor', '--silent', 'run', 'test'] },
   { id: 'session-core', args: ['--filter', '@happier-dev/session-core', '--silent', 'run', 'test'] },
   { id: 'bootstrap', args: ['--filter', '@happier-dev/bootstrap', '--silent', 'run', 'test:unit:local'] },
-  { id: 'bootstrap:scripts', args: ['--filter', '@happier-dev/bootstrap', '--silent', 'run', 'test:scripts:local'] },
-  { id: 'channels-protocol:build', args: ['--filter', '@happier-dev/channels-protocol', '--silent', 'run', 'build'] },
-  { id: 'channels-protocol:test', args: ['--filter', '@happier-dev/channels-protocol', '--silent', 'run', 'test'] },
-  { id: 'email-transports-protocol:build', args: ['--filter', '@happier-dev/email-transports-protocol', '--silent', 'run', 'build'] },
-  { id: 'email-transports-protocol:test', args: ['--filter', '@happier-dev/email-transports-protocol', '--silent', 'run', 'test'] },
+  { id: 'bootstrap:scripts', ciSeconds: 3, args: ['--filter', '@happier-dev/bootstrap', '--silent', 'run', 'test:scripts:local'] },
+  { id: 'channels-protocol:build', ciGroup: 'channels-protocol', args: ['--filter', '@happier-dev/channels-protocol', '--silent', 'run', 'build'] },
+  { id: 'channels-protocol:test', ciGroup: 'channels-protocol', args: ['--filter', '@happier-dev/channels-protocol', '--silent', 'run', 'test'] },
+  { id: 'email-transports-protocol:build', ciGroup: 'email-transports-protocol', args: ['--filter', '@happier-dev/email-transports-protocol', '--silent', 'run', 'build'] },
+  { id: 'email-transports-protocol:test', ciGroup: 'email-transports-protocol', args: ['--filter', '@happier-dev/email-transports-protocol', '--silent', 'run', 'test'] },
   { id: 'triage-protocol', args: ['--filter', '@happier-dev/triage-protocol', '--silent', 'run', 'test'] },
   { id: 'triage-sources', args: ['--filter', '@happier-dev/triage-sources', '--silent', 'run', 'test'] },
   { id: 'ssh-native', args: ['--filter', '@happier-dev/ssh-native', '--silent', 'run', 'test'] },
@@ -65,7 +75,7 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
     args: ['--filter', '@happier-dev/website', '--silent', 'run', 'test'],
     requiresCiProvisioning: true,
   },
-  { id: 'test-harness', args: ['--filter', '@happier-dev/tests', '--silent', 'run', 'test:scripts:self'] },
+  { id: 'test-harness', ciSeconds: 27, args: ['--filter', '@happier-dev/tests', '--silent', 'run', 'test:scripts:self'] },
   {
     id: 'test-harness:live-fixtures',
     args: ['--filter', '@happier-dev/tests', '--silent', 'run', 'test:testkit:self'],
@@ -74,12 +84,14 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   { id: 'relay-server', args: ['--dir', 'packages/relay-server', '--silent', 'run', 'test'] },
   {
     id: 'plugin-ui:browser',
+    ciSeconds: 24,
     requiresCiProvisioning: true,
     // Paging loses its reading anchor and ordered Collection loses focus after a host DOM move.
     args: ['exec', 'node', '--test', '--test-concurrency=1', 'packages/plugin-ui/scripts/!(collectionPaging|orderedCollection).browser.test.mjs'],
   },
   {
     id: 'repository-tooling',
+    ciSeconds: 75,
     args: [
       'exec', 'node', '--test', '--test-concurrency=2',
       'scripts/pipeline/checks/lib/**/*.test.mjs',
@@ -90,6 +102,7 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   },
   {
     id: 'test-tooling',
+    ciSeconds: 43,
     // These scripts check Node's own module resolution and require the unmodified loader.
     args: [
       'exec', 'node', '--experimental-strip-types', '--test', '--test-concurrency=1',
@@ -99,6 +112,7 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   },
   {
     id: 'test-tooling:source',
+    ciSeconds: 312,
     // The full UI parity and compiler partition tests need the broader UI validation lane.
     // The library Action parity suite already imports the keyboard reachability suite.
     args: [
@@ -114,6 +128,7 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
   },
   {
     id: 'repository-migrations',
+    ciSeconds: 20,
     // The provider inventory still refers to retired managed-account declarations.
     args: [
       'exec', 'node', '--conditions=happier-source', '--import', './packages/cli-common/registerSourceRuntime.mjs', '--test',
@@ -125,7 +140,29 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
 
 export function selectSharedPackageTestCommands(
   mode: SharedPackageTestMode,
+  part?: SharedPackageTestPart,
 ): readonly SharedPackageTestCommand[] {
-  if (mode === 'ci') return SHARED_PACKAGE_TEST_COMMANDS;
-  return SHARED_PACKAGE_TEST_COMMANDS.filter((command) => !('requiresCiProvisioning' in command));
+  const commands: readonly SharedPackageTestCommand[] = SHARED_PACKAGE_TEST_COMMANDS;
+  if (mode === 'local') return commands.filter((command) => !command.requiresCiProvisioning);
+  if (!part) return commands;
+
+  const secondsByGroup = new Map<string, number>();
+  for (const command of commands) {
+    if (command.id === 'protocol') continue;
+    const group = command.ciGroup ?? command.id;
+    // Use the S30 timings where available and their rounded median for new commands.
+    secondsByGroup.set(group, (secondsByGroup.get(group) ?? 0) + (command.ciSeconds ?? 20));
+  }
+  const partitions = partitionByWeight({
+    items: secondsByGroup.keys(),
+    partitionCount: part.count,
+    weightOf: (group: string) => secondsByGroup.get(group)!,
+  });
+  const selectedGroups = new Set(partitions[part.index - 1]);
+  return commands.flatMap((command) => {
+    if (command.id === 'protocol') {
+      return [{ ...command, args: [...command.args, `--shard=${part.index}/${part.count}`] }];
+    }
+    return selectedGroups.has(command.ciGroup ?? command.id) ? [command] : [];
+  });
 }

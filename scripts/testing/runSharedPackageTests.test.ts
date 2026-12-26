@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  parseSharedPackageTestMode,
+  parseSharedPackageTestArgs,
   SHARED_PACKAGE_TEST_COMMANDS,
   runSharedPackageTests,
 } from './runSharedPackageTests.ts';
@@ -51,20 +51,48 @@ test('local selection omits only commands whose prerequisites are provisioned by
     SHARED_PACKAGE_TEST_COMMANDS
       .map(({ id }) => id)
       .filter((id) => !localExecuted.includes(id)),
-    ['privacy-kit:bun', 'databases', 'website', 'plugin-ui:browser'],
+    SHARED_PACKAGE_TEST_COMMANDS.filter((command) => 'requiresCiProvisioning' in command).map(({ id }) => id),
   );
 });
 
-test('the CLI requires an explicit, valid mode when an argument is supplied', () => {
-  assert.equal(parseSharedPackageTestMode([]), 'local');
-  assert.equal(parseSharedPackageTestMode(['--mode', 'local']), 'local');
-  assert.equal(parseSharedPackageTestMode(['--mode', 'ci']), 'ci');
-  assert.throws(
-    () => parseSharedPackageTestMode(['--mode', 'full']),
-    /Usage: runSharedPackageTests\.ts \[--mode local\|ci\]/u,
-  );
-  assert.throws(
-    () => parseSharedPackageTestMode(['--unknown']),
-    /Usage: runSharedPackageTests\.ts \[--mode local\|ci\]/u,
-  );
+test('each CI part runs one distinct Protocol shard and collectively covers every other command once', async () => {
+  const partCount = 5;
+  const nonProtocolCommands: string[] = [];
+  for (let part = 1; part <= partCount; part += 1) {
+    const executed: string[] = [];
+    await runSharedPackageTests({
+      ...parseSharedPackageTestArgs(['--mode', 'ci', `--part=${part}/${partCount}`]),
+      runCommand: async ({ id, args }) => {
+        executed.push(id);
+        if (id === 'protocol') {
+          assert.deepEqual(args.slice(-1), [`--shard=${part}/${partCount}`]);
+        } else {
+          nonProtocolCommands.push(id);
+        }
+      },
+    });
+    assert.equal(executed.filter((id) => id === 'protocol').length, 1);
+    for (const id of executed.filter((id) => id.endsWith(':build'))) {
+      assert.ok(executed.indexOf(id) < executed.indexOf(id.replace(/:build$/u, ':test')), id);
+    }
+  }
+  assert.deepEqual(nonProtocolCommands.sort(),
+    SHARED_PACKAGE_TEST_COMMANDS.map(({ id }) => id).filter((id) => id !== 'protocol').sort());
+});
+
+test('the CLI rejects invalid parts and preserves the unpartitioned modes', () => {
+  assert.deepEqual(parseSharedPackageTestArgs([]), { mode: 'local' });
+  assert.deepEqual(parseSharedPackageTestArgs(['--mode', 'local']), { mode: 'local' });
+  assert.deepEqual(parseSharedPackageTestArgs(['--mode', 'ci']), { mode: 'ci' });
+  for (const args of [
+    ['--mode', 'full'],
+    ['--unknown'],
+    ['--mode', 'local', '--part=1/5'],
+    ['--mode', 'ci', '--part=0/5'],
+    ['--mode', 'ci', '--part=6/5'],
+    ['--mode', 'ci', '--part=1/0'],
+    ['--mode', 'ci', '--part=1'],
+  ]) {
+    assert.throws(() => parseSharedPackageTestArgs(args), /Usage: runSharedPackageTests/u);
+  }
 });

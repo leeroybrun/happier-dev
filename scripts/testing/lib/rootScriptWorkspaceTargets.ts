@@ -1,4 +1,4 @@
-import { parseSharedPackageTestMode, selectSharedPackageTestCommands } from '../runSharedPackageTests.ts';
+import { parseSharedPackageTestArgs, selectSharedPackageTestCommands } from '../runSharedPackageTests.ts';
 
 /**
  * Derives which workspaces a root script actually executes.
@@ -52,10 +52,11 @@ export function scanPnpmInvocations(commandText: string): PnpmInvocationScan {
   const tokens = tokenize(commandText);
   for (let index = 0; index < tokens.length; index += 1) {
     if (tokens[index] === 'scripts/testing/runSharedPackageTests.ts') {
-      const mode = parseSharedPackageTestMode(tokens[index + 1] === '--mode'
-        ? ['--mode', tokens[index + 2] ?? '']
+      const end = tokens[index + 3]?.startsWith('--part=') ? index + 4 : index + 3;
+      const { mode, part } = parseSharedPackageTestArgs(tokens[index + 1] === '--mode'
+        ? tokens.slice(index + 1, end)
         : []);
-      for (const command of selectSharedPackageTestCommands(mode)) {
+      for (const command of selectSharedPackageTestCommands(mode, part)) {
         const scan = scanPnpmInvocations(['pnpm', ...command.args].join(' '));
         workspaceTargets.push(...scan.workspaceTargets);
         rootScriptRefs.push(...scan.rootScriptRefs);
