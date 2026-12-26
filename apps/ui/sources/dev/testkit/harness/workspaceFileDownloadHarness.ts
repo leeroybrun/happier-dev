@@ -161,7 +161,7 @@ export async function createWorkspaceFileDownloadHarness(options: Readonly<{
     let transferCount = 0;
     let failChunk = false;
     let deferredChunk: DeferredChunkBoundary | null = null;
-    let deferredUploadChunk: DeferredChunkBoundary | null = null;
+    let deferredUploadChunk: (DeferredChunkBoundary & { index: number }) | null = null;
     let deferredUploadPreparation: DeferredChunkBoundary | null = null;
     let deferredDownloadPreparation: DeferredChunkBoundary | null = null;
     let nextUploadFinalizeResponse: { body: unknown; status: number } | null = null;
@@ -219,14 +219,17 @@ export async function createWorkspaceFileDownloadHarness(options: Readonly<{
                 return json({ success: true, finalized: { success: true, path: upload.input.path,
                     sizeBytes: upload.bytes.byteLength }, sha256: hasher.digestManifestHash().slice('sha256:'.length) });
             }
-            const deferred = deferredUploadChunk;
-            deferredUploadChunk = null;
-            if (deferred) { deferred.enter(); await deferred.wait; }
+            const sequence = Number(importMatch[3]);
+            const deferred = deferredUploadChunk?.index === sequence ? deferredUploadChunk : null;
             try {
+                if (deferred) {
+                    deferredUploadChunk = null;
+                    deferred.enter();
+                    await deferred.wait;
+                }
                 if (upload.aborted) return json({ success: false, error: 'Upload is no longer available' }, 404);
                 if (!body || typeof body !== 'object' || !('payloadBase64' in body)
                     || typeof body.payloadBase64 !== 'string') throw new Error('Invalid encrypted import chunk');
-                const sequence = Number(importMatch[3]);
                 let reader = finiteUploads.get(upload.uploadId);
                 if (!reader) {
                     if (!('encryptedDataKeyEnvelopeBase64' in body)
@@ -454,7 +457,7 @@ export async function createWorkspaceFileDownloadHarness(options: Readonly<{
             nextUploadFinalizeResponse = { status: 500, body: { success: false,
                 error: 'Finalize recovery is required', errorCode: 'TRANSFER_FINALIZE_RECOVERY_REQUIRED', keepSession: true } };
         },
-        deferNextUploadChunk() {
+        deferNextUploadChunk(index = 0) {
             let enter!: () => void;
             let release!: () => void;
             let fail!: (error: unknown) => void;
@@ -462,7 +465,7 @@ export async function createWorkspaceFileDownloadHarness(options: Readonly<{
             const entered = new Promise<void>((resolve) => { enter = resolve; });
             const wait = new Promise<void>((resolve, reject) => { release = resolve; fail = reject; });
             const settled = new Promise<void>((resolve) => { settle = resolve; });
-            deferredUploadChunk = { enter, wait, settle };
+            deferredUploadChunk = { index, enter, wait, settle };
             return { entered, release, fail, settled };
         },
         deferNextChunk() {

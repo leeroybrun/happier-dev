@@ -6,6 +6,7 @@ import { renderScreen } from '@/dev/testkit';
 import { installRepositoryTreeCommonModuleMocks } from './repositoryTreeTestHelpers';
 
 installRepositoryTreeCommonModuleMocks({
+    text: async () => (await import('@/dev/testkit/mocks/text')).createTextModuleMock(),
     reactNative: async () => {
         const { createReactNativeNativeMock } = await import('@/dev/testkit/mocks/reactNative');
         return createReactNativeNativeMock({ platformOS: 'ios' });
@@ -142,6 +143,12 @@ describe('RepositoryTreeTransferStatusBar', () => {
             expect(words(screen), reason).toContain(key);
             expect(words(screen), reason).not.toContain('409');
         }
+        const tooLarge = await render({
+            status: 'error', error: 'File exceeds upload size limit', reason: 'tooLarge',
+            details: { reason: 'upload_size_limit', maxBytes: 52_428_800 },
+        });
+        expect(words(tooLarge)).toMatch(/tooLargeWithLimit\(limit=52\.4\sMB\)/);
+
         const other = await render({ status: 'error', error: 'signal is aborted without reason', reason: 'other' });
         expect(words(other)).not.toContain('signal is aborted');
         await act(async () => { other.pressByTestId('repository-tree-upload-failure-dismiss'); });

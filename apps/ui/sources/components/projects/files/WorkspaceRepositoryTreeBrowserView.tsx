@@ -534,14 +534,14 @@ export const WorkspaceRepositoryTreeBrowserView = React.memo((props: WorkspaceRe
         onRequestDownload: workspaceScope.workspace ? undefined : handleRequestDownload,
     });
 
-    const startWebUploads = React.useCallback(async (files: readonly File[], destinationDir: string) => {
+    const startWebUploads = React.useCallback(async (files: readonly File[], destinationDir: string, isCurrent: () => boolean) => {
         const entries: WorkspaceUploadEntry[] = files.map((file) => ({
             kind: 'web',
             file,
             relativePath: file.webkitRelativePath || file.name,
         }));
         // A failed batch settles on the transfer surface in words; no dialog carries its error text.
-        await transfers.startUploads({ entries, destinationDir });
+        await transfers.startUploads({ entries, destinationDir, isCurrent });
     }, [transfers]);
 
     const startNativeUploads = React.useCallback(async (destinationDir: string, isCurrent: () => boolean) => {
@@ -559,7 +559,7 @@ export const WorkspaceRepositoryTreeBrowserView = React.memo((props: WorkspaceRe
             relativePath: p.name,
         }));
         // A failed batch settles on the transfer surface in words; no dialog carries its error text.
-        await transfers.startUploads({ entries, destinationDir });
+        await transfers.startUploads({ entries, destinationDir, isCurrent });
         return 'requested' as const;
     }, [transfers]);
 
@@ -625,6 +625,7 @@ export const WorkspaceRepositoryTreeBrowserView = React.memo((props: WorkspaceRe
         onFilesDropped: async (event: WebFileDragEvent) => {
             const dataTransfer = event?.dataTransfer;
             if (!dataTransfer) return;
+            const isCurrent = captureCurrentUploadAcquisition();
             const destinationDir = readRepositoryFileDropTarget(event)?.destinationDir ?? folderPage?.path ?? '';
             // The browser supplies the concrete DataTransfer at this external boundary.
             const dropped = await readWebDroppedEntries(dataTransfer as DataTransfer);
@@ -633,7 +634,7 @@ export const WorkspaceRepositoryTreeBrowserView = React.memo((props: WorkspaceRe
                 file: entry.file,
                 relativePath: entry.relativePath,
             }));
-            await transfers.startUploads({ entries, destinationDir });
+            await transfers.startUploads({ entries, destinationDir, isCurrent });
         },
     });
 
@@ -927,7 +928,7 @@ export const WorkspaceRepositoryTreeBrowserView = React.memo((props: WorkspaceRe
                             pickedUploadSelectionRef.current = null;
                             const files = Array.from(e.target.files ?? []);
                             if (files.length > 0 && selection?.isCurrent()) {
-                                void startWebUploads(files, selection.destinationDir);
+                                void startWebUploads(files, selection.destinationDir, selection.isCurrent);
                             }
                             e.target.value = '';
                         }}
@@ -943,7 +944,7 @@ export const WorkspaceRepositoryTreeBrowserView = React.memo((props: WorkspaceRe
                             pickedUploadSelectionRef.current = null;
                             const files = Array.from(e.target.files ?? []);
                             if (files.length > 0 && selection?.isCurrent()) {
-                                void startWebUploads(files, selection.destinationDir);
+                                void startWebUploads(files, selection.destinationDir, selection.isCurrent);
                             }
                             e.target.value = '';
                         },

@@ -45,6 +45,12 @@ export type UploadConflictResolutionRequest = Readonly<{
     signal?: AbortSignal | null;
 }>;
 
+type WorkspaceUploadInput = Readonly<{
+    entries: readonly WorkspaceUploadEntry[];
+    destinationDir: string;
+    isCurrent?: () => boolean;
+}>;
+
 export type WorkspaceUploadState =
     | Readonly<{ status: 'idle' }>
     | Readonly<{
@@ -57,7 +63,7 @@ export type WorkspaceUploadState =
     | Readonly<{ status: 'done'; totalFiles: number; totalBytes: number }>
     | Readonly<{ status: 'canceled' }>
     /** `reason` is why it ended, in the surface's words; `error` is the transport's text and is never shown. */
-    | Readonly<{ status: 'error' } & WorkspaceUploadFailure>;
+    | Readonly<{ status: 'error'; retry?: () => Promise<WorkspaceTransferResult> } & WorkspaceUploadFailure>;
 
 type WorkspaceUploadFailure = Readonly<{
     error: string;
@@ -444,7 +450,7 @@ export function useWorkspaceFileTransfers(params: Readonly<{
 }>): Readonly<{
     uploadState: WorkspaceUploadState;
     downloadState: WorkspaceDownloadState;
-    startUploads: (input: Readonly<{ entries: readonly WorkspaceUploadEntry[]; destinationDir: string }>) => Promise<WorkspaceTransferResult>;
+    startUploads: (input: WorkspaceUploadInput) => Promise<WorkspaceTransferResult>;
     cancelUploads: () => void;
     /** Clears a settled upload failure from the surface that shows it. */
     dismissUploadFailure: () => void;
@@ -495,7 +501,7 @@ export function useWorkspaceFileTransfers(params: Readonly<{
         if (operation?.cancelable) operation.controller.abort();
     }, []);
 
-    const startUploads = React.useCallback(async (input: Readonly<{ entries: readonly WorkspaceUploadEntry[]; destinationDir: string }>): Promise<WorkspaceTransferResult> => {
+    const startUploads = React.useCallback(async function startUploads(input: WorkspaceUploadInput): Promise<WorkspaceTransferResult> {
         if (uploadAbortRef.current) {
             return { ok: false, error: 'Uploads already in progress' };
         }
@@ -679,7 +685,18 @@ export function useWorkspaceFileTransfers(params: Readonly<{
 
             if (uploadAbortReasonRef.current === 'error') {
                 const failure = uploadFailure ?? { error: 'Upload failed', reason: 'other' as const };
-                setCurrentUploadState({ status: 'error', ...failure });
+                // Keep the selected file on this notice so a manual retry can run normal conflict checks again.
+                // A batch may have committed sibling files before this failure.
+                const retry = failure.reason === 'carrierInterrupted' && input.entries.length === 1
+                    ? async () => {
+                        if (!mountedRef.current || input.isCurrent?.() === false) {
+                            dismissUploadFailure();
+                            return uploadCanceledResult();
+                        }
+                        return await startUploads(input);
+                    }
+                    : undefined;
+                setCurrentUploadState({ status: 'error', ...failure, ...(retry ? { retry } : {}) });
                 return { ok: false, error: failure.error };
             }
 
@@ -706,7 +723,7 @@ export function useWorkspaceFileTransfers(params: Readonly<{
                 uploadAbortReasonRef.current = null;
             }
         }
-    }, [maxConcurrentUploads, onAfterUploadSuccess, onResolveUploadConflicts, stableWorkspaceScope]);
+    }, [dismissUploadFailure, maxConcurrentUploads, onAfterUploadSuccess, onResolveUploadConflicts, stableWorkspaceScope]);
 
     const startDownload = React.useCallback(async (input: WorkspaceFileDownloadInput): Promise<WorkspaceTransferResult> => {
         if (downloadOperationRef.current) {

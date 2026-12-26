@@ -1,5 +1,5 @@
 import { isActionApprovalDeclinedErrorCode } from '@happier-dev/protocol/actions/actionExecutionResult';
-import { RPC_ERROR_CODES } from '@happier-dev/protocol/rpc';
+import { readRpcErrorCode, RPC_ERROR_CODES } from '@happier-dev/protocol/rpcErrors';
 import { CredentialRequestRedirectError } from '@happier-dev/cli-common/homeTarget';
 import { isMachineStoppedAnsweringError, MACHINE_RPC_TIMEOUT_ERROR_CODE } from '@/sync/runtime/orchestration/serverScopedRpc/machineRpcTimeoutError';
 import {
@@ -17,7 +17,7 @@ export function readTransferFailureCode(error: unknown): string | undefined {
     if (error && typeof error === 'object' && typeof (error as { errorCode?: unknown }).errorCode === 'string') {
         return (error as { errorCode: string }).errorCode;
     }
-    return isMachineStoppedAnsweringError(error) ? MACHINE_RPC_TIMEOUT_ERROR_CODE : undefined;
+    return readRpcErrorCode(error) ?? (isMachineStoppedAnsweringError(error) ? MACHINE_RPC_TIMEOUT_ERROR_CODE : undefined);
 }
 
 /**

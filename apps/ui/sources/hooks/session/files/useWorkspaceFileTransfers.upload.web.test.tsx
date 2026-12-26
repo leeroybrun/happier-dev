@@ -189,6 +189,30 @@ describe('useWorkspaceFileTransfers upload pipeline', () => {
         expect(hook.getCurrent().uploadState).toEqual({ status: 'error', error: 'Upload source reader exploded', reason: 'other' });
     });
 
+    it('can retry the whole browser file once after the connection cuts out between chunks', async () => {
+        const bytes = new Uint8Array(140 * 1024).fill(7);
+        const chunk = harness.deferNextUploadChunk(1);
+        const hook = await renderTransfers();
+        await act(async () => {
+            const pending = hook.getCurrent().startUploads(uploadInput(new File([bytes], 'hello.txt')));
+            await chunk.entered;
+            expect(harness.uploads[0].bytes.byteLength).toBe(64 * 1024);
+            chunk.fail(new Error('socket has been disconnected'));
+            await expect(pending).resolves.toMatchObject({ ok: false });
+        });
+        expect(harness.uploads[0]).toMatchObject({ aborted: true, finalized: false });
+        const failure = hook.getCurrent().uploadState;
+        expect(failure).toMatchObject({ status: 'error', reason: 'carrierInterrupted', retry: expect.any(Function) });
+        const retry = failure.status === 'error' ? failure.retry : undefined;
+        if (!retry) throw new Error('Missing retry for interrupted upload');
+        await act(async () => {
+            await expect(retry()).resolves.toEqual({ ok: true });
+        });
+        expect(harness.uploads.filter(upload => upload.finalized)).toEqual([
+            expect.objectContaining({ bytes, finalizeAttempts: 1, aborted: false }),
+        ]);
+    });
+
     it('words a machine that stops answering as unreachable, never as the transport\'s own abort text', async () => {
         // An abort nothing the person did caused (the transport's own deadline, a retired scope): its text is the browser's, not ours.
         const chunk = harness.deferNextUploadChunk();
