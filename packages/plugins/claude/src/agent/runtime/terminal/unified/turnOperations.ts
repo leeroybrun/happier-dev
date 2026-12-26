@@ -4063,7 +4063,7 @@ export function createClaudeUnifiedTerminalTurnOperations(
         && (state.turnInFlight || state.terminalOriginTurnInFlight);
     },
     canInterruptForPendingInput() {
-      return nativeResumeTurnBarrier?.isActive() !== true;
+      return nativeResumeTurnBarrier?.isProvisional() !== true;
     },
     async steerPrompt(prompt: string, options?: ClaudeUnifiedPromptDeliveryMeta) {
       await runInFlightSteerPrompt(prompt, options);

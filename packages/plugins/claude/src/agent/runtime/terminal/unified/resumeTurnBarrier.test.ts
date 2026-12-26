@@ -43,7 +43,7 @@ describe('createClaudeUnifiedResumeTurnBarrier', () => {
 
     expect(barrier.observeStartupBlocked()).toBe(true);
     expect(cancel).toHaveBeenCalledWith('startup_blocked');
-    expect(barrier.isActive()).toBe(false);
+    expect(barrier.isProvisional()).toBe(false);
   });
 
   it('does not release a resume barrier as startup-blocked after SessionStart', () => {
@@ -60,7 +60,7 @@ describe('createClaudeUnifiedResumeTurnBarrier', () => {
 
     expect(barrier.observeStartupBlocked()).toBe(false);
     expect(cancel).not.toHaveBeenCalled();
-    expect(barrier.isActive()).toBe(true);
+    expect(barrier.isProvisional()).toBe(true);
   });
 
   it('retains a confirmed native continuation and deduplicates replayed evidence', async () => {

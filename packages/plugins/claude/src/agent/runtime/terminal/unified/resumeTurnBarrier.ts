@@ -16,7 +16,6 @@ export function createClaudeUnifiedResumeTurnBarrier(params: Readonly<{
   observePromptStart(): boolean;
   observeTerminal(): void;
   dispose(): void;
-  isActive(): boolean;
   isProvisional(): boolean;
 }> {
   let state: 'none' | 'provisional' | 'confirmed' = 'none';
@@ -101,7 +100,6 @@ export function createClaudeUnifiedResumeTurnBarrier(params: Readonly<{
     },
     observeTerminal,
     dispose: observeTerminal,
-    isActive: () => state !== 'none',
     isProvisional: () => state === 'provisional',
   };
 }

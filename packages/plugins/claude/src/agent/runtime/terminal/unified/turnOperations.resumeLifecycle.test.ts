@@ -62,7 +62,7 @@ describe('Claude unified native-resume lifecycle integration', () => {
     }
   });
 
-  it('retains the provisional resume turn when the provider transcript accepts resume-summary compaction', async () => {
+  it('waits during resume startup and interrupts confirmed resume-summary compaction before sending', async () => {
     vi.useFakeTimers();
     type TranscriptLineHandler = (input: Readonly<{
       line: string;
@@ -92,7 +92,8 @@ describe('Claude unified native-resume lifecycle integration', () => {
         },
       },
     });
-    const envelope = expectRuntimeEnvelope(createClaudeUnifiedTerminalTurnOperations({
+    const operations = createClaudeUnifiedTerminalTurnOperations({
+      nativeOperationsOnly: true,
       ctx,
       directory: '/tmp/claude-project',
       happierSessionId: 'happy-session-resume-summary-compact',
@@ -103,12 +104,12 @@ describe('Claude unified native-resume lifecycle integration', () => {
         kind: 'resume_native',
         providerSessionId: 'claude-resume-summary-compact',
       },
-    }));
+    });
     const runtimeEvents: Array<{ kind?: string }> = [];
-    envelope.operations.subscribeRuntimeEvents((event) => runtimeEvents.push(event));
+    operations.subscribeRuntimeEvents((event) => runtimeEvents.push(event));
 
     try {
-      await envelope.operations.startProviderSession();
+      await operations.startProviderSession();
       const hookRequest = vi.mocked(ctx.agentRuntime.sessionHooks.startServer).mock.calls[0]?.[0];
       if (!hookRequest?.onSessionHook) throw new Error('session hook server was not started');
       await hookRequest.onSessionHook('claude-resume-summary-compact', {
@@ -120,6 +121,7 @@ describe('Claude unified native-resume lifecycle integration', () => {
       if (!transcriptLineHandler) throw new Error('provider transcript follow was not bound');
 
       await vi.advanceTimersByTimeAsync(799);
+      expect(operations.canInterruptForPendingInput()).toBe(false);
       await transcriptLineHandler({
         line: JSON.stringify({
           type: 'user',
@@ -136,8 +138,18 @@ describe('Claude unified native-resume lifecycle integration', () => {
 
       expect(runtimeEvents.filter((event) => event.kind === 'turn-start')).toHaveLength(1);
       expect(runtimeEvents.filter((event) => event.kind === 'turn-cancelled')).toHaveLength(0);
+
+      if (operations.canInterruptForPendingInput()) {
+        await operations.cancelTurn();
+        await operations.sendTurnPrompt('replacement prompt', { localId: 'replacement' });
+      }
+
+      const { interruptTurn, injectUserPrompt } = terminalHost.service;
+      expect(interruptTurn).toHaveBeenCalledTimes(1);
+      expect(injectUserPrompt).toHaveBeenCalledTimes(1);
+      expect(interruptTurn).toHaveBeenCalledBefore(injectUserPrompt);
     } finally {
-      await envelope.operations.resetOrDisposeRuntime().catch(() => undefined);
+      await operations.resetOrDisposeRuntime().catch(() => undefined);
     }
   });
 
