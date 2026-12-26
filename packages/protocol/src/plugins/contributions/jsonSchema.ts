@@ -555,7 +555,8 @@ function tryParseValidPluginJsonSchemaV2(root: unknown): PluginJsonSchemaV2 | ty
     for (let i = 0; i < keys.length; i += 1) {
       const key = keys[i]!;
       const val = record[key];
-      if (val === undefined) continue;
+      // The full grammar decides: it keeps known optional members and refuses unknown keys.
+      if (val === undefined) return SCHEMA_FAST_INVALID;
       switch (key) {
         case '$schema':
           if (val !== 'http://json-schema.org/draft-07/schema#') return SCHEMA_FAST_INVALID;
