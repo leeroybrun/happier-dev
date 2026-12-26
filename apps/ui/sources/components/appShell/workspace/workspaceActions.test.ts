@@ -302,6 +302,32 @@ describe('workspace Action intent adapter', () => {
         expect(Object.keys(state.groups)).toHaveLength(2);
     });
 
+    it.each(['splitRight', 'newTab'] as const)('opens a Search session file in %s and keeps the originating chat', (mode) => {
+        const chat = { kind: 'session' as const, params: { id: 'session-a', serverId: 'home-a' } };
+        let state = createWorkspaceState({ id: 'chat', target: chat, pinned: false, preview: false });
+        const catalog = resolveCompactAppDestinations({ pages: [], builtins: {
+            externalSessions: false, inbox: true, workflows: false, friends: false,
+        } });
+        let id = 0;
+        const navigation = createWorkspaceNavigationAdapter({ getState: () => state, getCatalog: () => catalog,
+            dispatch: action => { state = reduceWorkspaceState(state, action); },
+            transport: { commit: () => {} }, createId: () => `new:${++id}`, onChange: () => {} });
+        navigation.initialize('/session/session-a?serverId=home-a');
+        const execute = createWorkspaceActionAdapter({ getState: () => state, navigation,
+            readCanvas: () => ({ readSplitMeasurement: () => ({ availableSizePx: 1200, minimumExistingSizePx: 420 }), resizeSplit: () => false }),
+            createId: () => `new:${++id}` });
+        const path = 'su-équinoxe.txt';
+
+        expect(execute('workspace.tabs.open', { mode, file: { target: { kind: 'session', sessionId: 'session-a', serverId: 'home-a' }, path } })).toEqual({ ok: true });
+
+        const activeTab = state.tabs[state.groups[state.focusedGroupId].activeTabId];
+        expect(parseSessionPaneUrlState(activeTab.target.params)?.details).toMatchObject({ kind: 'file', path });
+        expect(activeTab.target.params).toMatchObject({ id: 'session-a', serverId: 'home-a' });
+        expect(activeTab.id).not.toBe('chat');
+        expect(state.tabs.chat.target).toEqual(chat);
+        if (mode === 'splitRight') expect(state.groups['group:1'].tabIds).toEqual(['chat']);
+    });
+
     it('opens kept destinations before current anchors and uses the same anchored reorder owner', () => {
         let state = createWorkspaceState({ id: 'a', target: { kind: 'session', params: { id: 'a', serverId: 'home-a' } }, pinned: false, preview: false });
         state = reduceWorkspaceState(state, { type: 'openTab', groupId: 'group:1', tab: createWorkspaceEmptyTab('anchor') });

@@ -222,12 +222,16 @@ export function createWorkspaceNavigationAdapter(input: WorkspaceNavigationAdapt
         if (!target.params.workspacePathname) delete params.workspacePathname;
         return { ...target, params };
     };
-    const findOpenDestination = (target: DestinationRef, state = input.getState(), groupId?: string, tabId?: string): WorkspaceOpenDestination | null => {
+    const findOpenDestination = (target: DestinationRef, state = input.getState(), groupId?: string, tabId?: string,
+        mode: WorkspaceOpenOptions['mode'] = 'preview'): WorkspaceOpenDestination | null => {
         const catalog = input.getCatalog();
         const scope = input.getScope?.();
         const singleton = isWorkspaceSingletonDestination(catalog, target);
         const navigationIdentity = workspaceDestinationNavigationIdentity(target, catalog, scope);
-        const identity = sessionIdentity(target);
+        const details = mode !== 'preview' && target.kind === 'session' ? parseSessionPaneUrlState(target.params)?.details : undefined;
+        // A kept file placed in its own tab or split needs a tab at that exact address.
+        const addressedSessionFile = details?.kind === 'file' && details.openAs === 'pinned';
+        const identity = !addressedSessionFile && sessionIdentity(target);
         const tab = Object.values(state.tabs).find(tab => {
             if (tabId && tab.id !== tabId) return false;
             if (groupId && !state.groups[groupId]?.tabIds.includes(tab.id)) return false;
@@ -471,7 +475,7 @@ export function createWorkspaceNavigationAdapter(input: WorkspaceNavigationAdapt
                     ? findOpenDestination(target, state, openingGroupId, sourceTab.id) : null)
                     ?? (presentationPreview ? findOpenDestination(target, state, options.groupId,
                     options.tabId ?? state.groups[openingGroupId].activeTabId) : null)
-                    ?? findOpenDestination(target, state, options.reuseExisting ? undefined : options.groupId) : null;
+                    ?? findOpenDestination(target, state, options.reuseExisting ? undefined : options.groupId, undefined, mode) : null;
             const direction = mode === 'splitLeft' ? 'left' : mode === 'splitRight' ? 'right'
                 : mode === 'splitUp' ? 'up' : mode === 'splitDown' ? 'down' : null;
             if (direction) {
