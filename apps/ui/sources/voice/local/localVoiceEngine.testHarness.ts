@@ -17,7 +17,8 @@ import { createExternalActionAccountHttpBoundary } from '@/dev/testkit/harness/e
 import { ExecutionRunStartRequestSchema } from '@happier-dev/protocol/execution/runs/startRequest';
 import { ActionExecuteFailureSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { SESSION_MESSAGE_SEND_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
-import { SessionSendMessageInputSchema } from '@happier-dev/protocol/actions/actionSpecs';
+import { getActionSpec, SessionSendMessageInputSchema } from '@happier-dev/protocol/actions/actionSpecs';
+import { actionSpecToActionDefinitionV1 } from '@happier-dev/protocol/actions/actionCatalog';
 import { SessionMessageSendResultV1Schema } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
 import { StrictSessionStoredMessageContentEnvelopeSchema } from '@happier-dev/protocol/sessions/messages/sessionStoredMessageContent';
 import { RawRecordSchema } from '@happier-dev/session-core/raw';
@@ -529,6 +530,7 @@ export async function warmLocalVoiceEngineHarnessGraph() {
 }
 
 export let localVoiceHomeId = '';
+export const localVoiceSessionSend = vi.fn<(input: ReturnType<typeof SessionSendMessageInputSchema.parse>) => void>();
 export const localVoicePendingEnqueue = vi.fn<(request: Readonly<{ sessionId: string; body: Record<string, unknown> }>) => Promise<Response>>();
 function receiveLocalVoicePendingInput(request: Parameters<typeof localVoicePendingEnqueue>[0]) {
     const response = localVoicePendingEnqueue(request);
@@ -739,11 +741,19 @@ async function createLocalVoiceAccountHarness() {
                 });
             const runGet = await createRunReadBoundary('execution.run.get');
             const runList = await createRunReadBoundary('execution.run.list');
+            const sessionSendSchema = await createExternalActionAccountHttpBoundary({
+                serverUrl: 'https://local-voice-actions.example.test', serverIdentityId,
+                accountId: 'account-a', machineId: 'machine-1', actionId: 'action.spec.get', tokenEpoch: 0,
+                execute: () => ({ actionSpec: actionSpecToActionDefinitionV1(getActionSpec(SESSION_MESSAGE_SEND_ACTION_ID_V1), {
+                    surface: 'ui', includeOutputSchema: false,
+                }) }),
+            });
             const sessionSend = await createExternalActionAccountHttpBoundary({
                 serverUrl: 'https://local-voice-actions.example.test', serverIdentityId,
                 accountId: 'account-a', machineId: 'machine-1', actionId: SESSION_MESSAGE_SEND_ACTION_ID_V1, tokenEpoch: 0,
                 async execute(input, { requestId }) {
                     const send = SessionSendMessageInputSchema.parse(input);
+                    localVoiceSessionSend(send);
                     if (!('message' in send) || typeof send.sessionId !== 'string') throw new Error('Expected Voice text with an exact target');
                     const localId = send.localId ?? `action-request:${requestId}`;
                     // The external daemon receives the original Action and places its authored text in Home Pending.
@@ -803,7 +813,8 @@ async function createLocalVoiceAccountHarness() {
                     if (path.startsWith('/v1/actions/')) {
                         const response = await runStart.handle(input, init) ?? await runEnsure.handle(input, init)
                             ?? await runGet.handle(input, init) ?? await runList.handle(input, init)
-                            ?? await spawn.handle(input, init) ?? await sessionSend.handle(input, init);
+                            ?? await spawn.handle(input, init) ?? await sessionSend.handle(input, init)
+                            ?? await sessionSendSchema.handle(input, init);
                         if (response) return response;
                     }
                     if (path === '/v1/account/profile') return request.accountId
@@ -1037,6 +1048,7 @@ export function registerLocalVoiceEngineHarnessHooks(options?: Readonly<{
         vi.doUnmock('@/voice/input/DeviceSttController');
         vi.doUnmock('@/voice/input/SherpaStreamingSttController');
         vi.doUnmock('@/voice/runtime/mic/NativeMicSession');
+        localVoiceSessionSend.mockClear();
         localVoicePendingEnqueue.mockReset();
         localVoicePendingEnqueue.mockImplementation(async request => acknowledgeLocalVoicePendingEnqueue(request));
         sessionRpcWithServerScope.mockReset();

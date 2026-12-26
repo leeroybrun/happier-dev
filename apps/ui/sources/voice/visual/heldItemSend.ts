@@ -8,6 +8,7 @@ import type { AttachmentDraft } from '@/components/sessions/attachments/attachme
 import { readAttachmentsUploadConfig } from '@/components/sessions/attachments/useAttachmentsUploadConfig';
 import { readPrivateEntryMediaSignal } from '@/components/ui/forms/privateEntry';
 import { flattenAnnotatedImage } from '@/components/ui/media/annotation/flattenImage';
+import { omitCoveredWords } from '@/components/ui/media/annotation/imageMarkDisclosure';
 import { randomUUID } from '@/platform/randomUUID';
 import { isFinishedComputerCapture, openComputerRecording, readComputerRecordings } from '@/sync/domains/computer/computerRecording';
 import { captureLazyActionAccountContext } from '@/sync/ops/actions/actionAccountContext';
@@ -17,6 +18,18 @@ import { t } from '@/text';
 import { findLast } from '@/utils/findLast';
 
 type SendOptions = NonNullable<Parameters<typeof createFrontDoorActionExecute>[1]>;
+
+/** A file the person can see in the call is an ordinary attachment for this message only. */
+export function createHeldAttachmentSubmission(
+    sessionId: string, message: string, source: AttachmentDraft['source'], isCurrent: () => boolean, reviewLabel?: string,
+): NonNullable<SendOptions['sessionMessageComposerSubmission']> {
+    return {
+        sourceComposerRef: { kind: 'session', sessionId }, isCurrent, reviewLabel,
+        legacyAttachments: { drafts: [{ id: randomUUID(), source, status: 'pending' }],
+            config: readAttachmentsUploadConfig(), originalMessage: message,
+            onUploadedDraftCheckpoint: () => {}, onUploadedDraftCheckpointStale: () => {} },
+    };
+}
 type HeldFile = Readonly<{ ok: true; source: AttachmentDraft['source'];
     /** What the person reads on the card before they send it. */
     label: string;
@@ -29,6 +42,13 @@ const unavailable = { ok: false, errorCode: 'target_unavailable', error: 'target
 const noMarkedPicture = { ...unavailable, details: { ...unavailable.details,
     explanation: "I haven't sent anything, because no picture is marked. If you mean the last recording, say so and I'll send that." } } as const;
 
+export function renderHeldComputerAttachment(
+    held: NonNullable<ReturnType<VoiceVisualComputerBinding['marks']['read']>>, uri: string,
+) {
+    const document = omitCoveredWords({ ...held.person, marks: [...held.person.marks, ...held.voice.marks] });
+    return flattenAnnotatedImage({ uri, ...held.picture.image }, document, { opaqueRedaction: true });
+}
+
 /** The still as the person sees it: cropped, their marks drawn in, covers opaque. */
 async function readHeldPicture(share: VoiceVisualComputerBinding): Promise<HeldFile | ActionExecuteFailure> {
     const privateEntry = readPrivateEntryMediaSignal();
@@ -36,9 +56,8 @@ async function readHeldPicture(share: VoiceVisualComputerBinding): Promise<HeldF
     const uri = held?.picture.uri;
     if (privateEntry.aborted) return unavailable;
     if (!held || !uri) return noMarkedPicture;
-    const marks = [...held.person.marks, ...held.voice.marks];
-    if (!marks.length && !held.person.crop) return noMarkedPicture;
-    const image = await flattenAnnotatedImage({ uri, ...held.picture.image }, { ...held.person, marks }, { opaqueRedaction: true });
+    if (!held.person.marks.length && !held.voice.marks.length && !held.person.crop) return noMarkedPicture;
+    const image = await renderHeldComputerAttachment(held, uri);
     if (!image.ok) return unavailable;
     // The marks of the question leave the screen once it is answered; this picture has them. Only what the person covers meanwhile counts.
     const covers = (picture: typeof held) => JSON.stringify([picture.person.crop, picture.person.marks.filter(mark => mark.kind === 'blur')]);
@@ -107,12 +126,7 @@ export async function prepareHeldItemSend(input: Readonly<{
             input.onSending();
             return deliver(args);
         },
-        sessionMessageComposerSubmission: {
-            sourceComposerRef: { kind: 'session', sessionId: input.sessionId }, isCurrent, reviewLabel: held.label,
-            legacyAttachments: { drafts: [{ id: randomUUID(), source: held.source, status: 'pending' }],
-                config: readAttachmentsUploadConfig(), originalMessage: input.message,
-                onUploadedDraftCheckpoint: () => {}, onUploadedDraftCheckpointStale: () => {} },
-        },
+        sessionMessageComposerSubmission: createHeldAttachmentSubmission(input.sessionId, input.message, held.source, isCurrent, held.label),
         hostActionApprovalLifetime: { actionId: 'session.message.send', signal, surface: 'voice' },
     } };
 }

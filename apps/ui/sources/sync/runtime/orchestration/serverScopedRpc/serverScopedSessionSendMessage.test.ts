@@ -682,7 +682,7 @@ describe('sendSessionMessageWithServerScope', () => {
     }
   });
 
-  it('loads scoped E2EE material and sends through the selected semantic Home carrier', async () => {
+  it('loads scoped E2EE material and seals attachment metadata with the words for the selected Home', async () => {
     const session = buildSession({
       sessionId: 's1',
       overrides: { serverId: 'server-1', encryptionMode: 'e2ee' },
@@ -756,10 +756,13 @@ describe('sendSessionMessageWithServerScope', () => {
       })),
     });
 
+    const attachment = { kind: 'image', name: 'private-picture.png', path: 'uploads/private-picture.png', mimeType: 'image/png' };
+    const attachmentMetadata = { kind: 'attachments.v1', payload: { attachments: [attachment] } };
     await expect(sendSessionMessageWithServerScope({
       sessionId: 's1',
       serverId: 'server-1',
       message: 'through Home B',
+      metaOverrides: { happier: attachmentMetadata },
       messageLocalId: 'iroh-message-1',
       providerDeliveryIntent: 'first_turn',
     })).resolves.toMatchObject({ ok: true });
@@ -769,7 +772,9 @@ describe('sendSessionMessageWithServerScope', () => {
     // What travels is sealed for this Session: only its key opens the text.
     const body = JSON.parse(String(write?.[1].body)) as { ciphertext: string };
     expect(JSON.stringify(body)).not.toContain('through Home B');
-    expect(await ownerSession.decryptRaw(body.ciphertext)).toMatchObject({ content: { text: 'through Home B' } });
+    expect(JSON.stringify(body)).not.toContain(attachment.name);
+    expect(await ownerSession.decryptRaw(body.ciphertext)).toMatchObject({ content: { text: 'through Home B' },
+      meta: { happier: attachmentMetadata } });
     // Everything for this Home went through its carrier, nothing to its address.
     expect(runtimeFetchMock.mock.calls.filter(([request]) => request.url.startsWith('http://127.0.0.1:3010'))).toEqual([]);
     expect(release).toHaveBeenCalledTimes(1);

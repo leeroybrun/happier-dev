@@ -435,14 +435,29 @@ export function getVoiceSessionAttemptId(): string | null {
 
 /** The call this Account can show something to. What it shares belongs to the call, whichever Session Voice works with. */
 export function getGlobalVoiceVisualAttemptId(scope: ServerAccountScope | null): string | null {
-  // An Agent in its own Session has no tools to look at what the person shares, whether it runs the call or
-  // local Voice only brings it the person's words.
   const { adapterId, sessionId } = lastAttemptSnapshot;
   const adapter = adapterId ? getVoiceAdapterRegistry().get(adapterId) : null;
   if (adapter?.conversationTargeting === 'bound_conversation'
-    || (adapter?.engineKind === 'local' && sessionId !== VOICE_AGENT_GLOBAL_SESSION_ID)) return null;
+    || (adapter?.engineKind === 'local' && sessionId !== VOICE_AGENT_GLOBAL_SESSION_ID
+      && !getLocalVoiceVisualSessionAddress())) return null;
   return !scope || lastAttemptSnapshot.status !== 'connected' || activeAttemptLifetime?.signal.aborted
     || !areServerAccountScopesEqual(activeAttemptConversationContext?.accountScope, scope) ? null : activeAttemptId;
+}
+
+/** A direct Local call sends to the qualified Session selected when the call started. */
+export function getLocalVoiceVisualSessionAddress(): SessionAddress | null {
+  const { adapterId, sessionId, status } = lastAttemptSnapshot;
+  const target = activeAttemptConversationContext?.targetSessionAddress;
+  const adapter = adapterId ? getVoiceAdapterRegistry().get(adapterId) : null;
+  return status === 'connected' && !activeAttemptLifetime?.signal.aborted
+    && adapter?.engineKind === 'local' && adapter.conversationTargeting !== 'bound_conversation'
+    && sessionId !== VOICE_AGENT_GLOBAL_SESSION_ID && target?.sessionId === sessionId ? target : null;
+}
+
+export function readMountedLocalVoiceVisualFeature() {
+  const address = getLocalVoiceVisualSessionAddress();
+  const scope = activeAttemptConversationContext?.accountScope;
+  return address && scope && registeredVisualFeature ? { address, scope, registration: registeredVisualFeature } : null;
 }
 
 /** Whether this call takes pictures of what the person shares. Without that, Voice still reads its text through tools. */

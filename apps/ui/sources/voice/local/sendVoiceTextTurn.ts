@@ -35,6 +35,7 @@ import { resolveSessionAddressFromLocalState } from '@/sync/domains/session/reso
 import { registerSessionRealtimeTranscriptConsumer } from '@/sync/runtime/sessionRealtimeTranscriptConsumers';
 import { publishVoiceConversationFirstHumanTitle } from '@/voice/persistence/voiceConversationTitle';
 import { fireAndForget } from '@/utils/system/fireAndForget';
+import { prepareLocalVoiceSessionPicture } from './localVoiceSessionPicture';
 
 type VoicePlaybackControllerLike = Readonly<{
   registerStopper: VoicePlaybackStopperRegistrar;
@@ -622,7 +623,11 @@ async function dispatchVoiceTextTurn(
     const directAddress = currentToolSessionAddress?.sessionId === sessionId
       ? currentToolSessionAddress
       : resolveSessionAddressFromLocalState(storage.getState(), sessionId);
-    const submission = await sync.submitMessage(sessionId, userText, undefined, undefined, {
+    const preparingPicture = directAddress && prepareLocalVoiceSessionPicture(directAddress, params.signal);
+    const picture = preparingPicture ? await preparingPicture : null;
+    const withPicture = picture ? await picture.send(userText) : null;
+    if (!withPicture) throwIfAborted();
+    const submission = withPicture ?? await sync.submitMessage(sessionId, userText, undefined, undefined, {
       ...(directAddress ? { serverId: directAddress.serverId } : {}),
       callerSurface: 'voice_turn',
       forceImmediate: true,

@@ -1,10 +1,14 @@
+import 'fake-indexeddb/auto';
 import { readLocalConversationVoiceSettings, readLocalDirectVoiceSettings } from '@/sync/domains/settings/voiceSettings';
 import { afterAll } from 'vitest';
 import { warmLocalVoiceEngineHarnessGraph } from './localVoiceEngine.testHarness';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readStoredSessionMessages } from '@happier-dev/session-core/messages';
+import { RPC_METHODS } from '@happier-dev/protocol/rpc';
+import { SessionAttachmentUploadInitRequestV1Schema } from '@happier-dev/protocol/transfers/sessions/sessionAttachmentUploadInitRequestV1';
 import { buildSessionTurnsProjectionV1 } from '@happier-dev/protocol/sessions/turns/sessionTurnV1';
 import { createDeferred, createSessionMessagesFixture, waitForTestEvent } from '@/dev/testkit';
+import { installImageAnnotationCanvasBoundary } from '@/dev/testkit/mocks/imageAnnotationCanvas';
 
 import {
     audioStreamStart,
@@ -21,6 +25,8 @@ import {
     speechRecStop,
     speechRecRequestPermissionsAsync,
     localVoicePendingEnqueue,
+    localVoiceSessionSend,
+    sessionRpcWithServerScope,
     localVoiceSpeechTranscription,
     nativeMicRequestPermissionsAsync,
     localVoiceHomeId,
@@ -867,6 +873,144 @@ describe('local voice engine device STT (experimental)', () => {
             expect(expoSpeechSpeak).not.toHaveBeenCalled();
         } finally {
             await engine.stopLocalVoiceSession();
+        }
+    }, 180_000);
+
+    it.each(['draft', 'send', 'refused', 'unknown support', 'capture failed', 'no held picture', 'nothing shared'] as const)(
+        'delivers direct Session speech with Computer sharing: %s', async (scenario) => {
+        const raster = installImageAnnotationCanvasBoundary({ width: 40, height: 30,
+            pixels: new Uint8ClampedArray(40 * 30 * 4), decodeFailed: scenario === 'capture failed' });
+        const { createTransferRecipientKeyPair, decryptEncryptedTransferChunkEnvelope } = await import(
+            '@/sync/domains/transfers/runtime/transferRuntime/plumbing/transferChunkEncryption');
+        const recipient = createTransferRecipientKeyPair();
+        const uploadTargets: string[] = [];
+        const transferred: number[] = [];
+        const answerSessionRpc = sessionRpcWithServerScope.getMockImplementation()!;
+        sessionRpcWithServerScope.mockImplementation(async request => {
+            if (request.method === RPC_METHODS.DAEMON_TRANSFER_UPLOAD_INIT) {
+                const input = SessionAttachmentUploadInitRequestV1Schema.parse(request.payload);
+                expect(input.fileName).toBe('Screenshot.png');
+                uploadTargets.push(request.sessionId);
+                return { success: true, uploadId: 'uploaded-picture', chunkSizeBytes: 64,
+                    recipientPublicKeyBase64: recipient.recipientPublicKeyBase64 };
+            }
+            if (request.method === RPC_METHODS.DAEMON_TRANSFER_UPLOAD_CHUNK) {
+                const chunk = request.payload as { uploadId: string; index: number; payloadBase64: string; encryptedDataKeyEnvelopeBase64: string };
+                transferred.push(...await decryptEncryptedTransferChunkEnvelope({ transferId: chunk.uploadId, sequence: chunk.index,
+                    payloadBase64: chunk.payloadBase64, encryptedDataKeyEnvelopeBase64: chunk.encryptedDataKeyEnvelopeBase64,
+                    recipientSecretKeySeed: recipient.recipientSecretKeySeed }));
+                return { success: true };
+            }
+            if (request.method === RPC_METHODS.DAEMON_TRANSFER_UPLOAD_FINALIZE) {
+                return { success: true, path: 'picture.png', sizeBytes: transferred.length, sha256: 'a'.repeat(64),
+                    attachmentHandle: { v: 1, sessionId: request.sessionId, id: 'uploaded-picture' } };
+            }
+            return answerSessionRpc(request);
+        });
+        const { Modal } = await import('@/modal');
+        const notice = vi.spyOn(Modal, 'alert');
+        speechRecStop.mockImplementation(() => emitSpeechRecEvent('end'));
+        const storage = await getStorage();
+        const voice = storage.getState().settings.voice;
+        const config = readLocalConversationVoiceSettings(voice);
+        storage.__setState({ settings: { ...storage.getState().settings, voice: { ...voice, providerId: 'local_conversation', providers: {
+            ...voice.providers, local_conversation: { schemaVersion: 1, config: { ...config,
+                conversationMode: 'direct_session', transcriptDelivery: scenario === 'draft' ? 'composer' : 'send',
+                stt: { ...config.stt, provider: 'device' }, tts: { ...config.tts, autoSpeakReplies: false },
+                handsFree: { ...config.handsFree, enabled: false } } },
+        } } } });
+        const session = storage.getState().sessions.s1!;
+        storage.__setState({ sessions: { s1: { ...session,
+            metadata: { ...session.metadata!, imageInputSupported: scenario === 'refused' ? false
+                : scenario === 'unknown support' ? undefined : true },
+        } } });
+        const engine = await loadLocalVoiceEngineWithCompatState();
+        const { createVoiceSessionLifecycleController } = await import('@/voice/session/voiceSessionLifecycleController');
+        const { getGlobalVoiceVisualAttemptId, getRegisteredVoiceVisualFeature, setVoiceSessionSnapshot } = await import('@/voice/session/voiceSessionStore');
+        const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
+        const { getSessionComposerDraftSnapshot } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
+        const { getAttachmentDraftsSnapshotForKey, retainAttachmentDraftsForKey } = await import('@/components/sessions/attachments/attachmentDraftMemoryStore');
+        const { resolveSessionAttachmentDraftScope, sessionAttachmentDraftKey } = await import('@/components/sessions/attachments/sessionAttachmentDraftStore');
+        const lifetime = captureActiveServerAccountScopeLifetime()!;
+        const scope = lifetime.scope;
+        if (scenario === 'no held picture') {
+            const settings = storage.getState().settings;
+            storage.__setState({ settingsScope: scope, settings: { ...settings, voice: { ...settings.voice,
+                visual: { ...settings.voice.visual, observationMode: 'live_watch' } } } });
+        }
+        const address = { serverId: scope.serverId, sessionId: 's1' };
+        const key = sessionAttachmentDraftKey(resolveSessionAttachmentDraftScope({ ...scope, sessionId: address.sessionId }));
+        const originalDraft = getSessionComposerDraftSnapshot(scope, { kind: 'session', sessionId: address.sessionId });
+        const releaseDraft = retainAttachmentDraftsForKey(key);
+        const lifetimeSignal = new AbortController();
+        const lifecycle = createVoiceSessionLifecycleController();
+        lifecycle.setConfiguredProviderId('local_conversation');
+        const unsubscribe = lifecycle.subscribe(() => setVoiceSessionSnapshot(lifecycle.getSnapshot(), null, {
+            accountScope: scope, targetSessionAddress: lifecycle.getAttemptTargetSessionAddress(), conversationScope: null,
+        }));
+        try {
+            await lifecycle.toggle(address);
+            expect(lifecycle.getSnapshot()).toMatchObject({ status: 'connected', sessionId: address.sessionId });
+            if (scenario !== 'nothing shared') {
+                const attemptId = getGlobalVoiceVisualAttemptId(scope);
+                expect(attemptId).toBeTruthy();
+                const visual = await getRegisteredVoiceVisualFeature(attemptId);
+                if (!visual?.available) throw new Error('Expected the installed visual feature');
+                const share = await visual.reviewComputerShare({
+                    source: { machineId: 'other-machine', target: { kind: 'display', displayId: 'display' }, provider: 'cua' },
+                    access: 'see', processingDestination: 's1',
+                }, { sourceId: 'other-session-display', signal: lifetimeSignal.signal, accountLifetime: lifetime }).share();
+                if (!('marks' in share)) throw new Error('Expected the reviewed Computer share');
+                const picture = { id: 'held', image: { width: 40, height: 30, scale: 1 }, uri: 'data:image/png;base64,AQID' };
+                if (scenario !== 'no held picture') {
+                    share.marks.present(picture);
+                    share.marks.update(picture, 'person', [
+                        { id: 'box', kind: 'rectangle', color: 'red', size: 'm', rect: { x: 0, y: 0, width: 1, height: 1 } },
+                        { id: 'cover', kind: 'blur', rect: { x: 100, y: 100, width: 100, height: 100 }, size: 's' },
+                    ]);
+                }
+            }
+            emitSpeechRecEvent('result', { isFinal: true, results: [{ transcript: 'check this picture', confidence: 0.9 }] });
+            setPlatformOs('web');
+            await engine.commitLocalVoiceInput(address.sessionId);
+            const draft = getSessionComposerDraftSnapshot(scope, { kind: 'session', sessionId: address.sessionId });
+            if (scenario === 'draft') {
+                expect(draft?.composer.text.value).toContain('check this picture');
+                expect(getAttachmentDraftsSnapshotForKey(key)).toMatchObject([
+                    { source: { kind: 'memory', bytes: new Uint8Array([9, 8, 7]) } },
+                ]);
+                expect(uploadTargets).toEqual([]);
+                expect(localVoicePendingEnqueue).not.toHaveBeenCalled();
+            } else {
+                expect(draft).toEqual(originalDraft);
+                expect(localVoicePendingEnqueue).toHaveBeenCalledTimes(1);
+                expect(localVoicePendingEnqueue.mock.calls[0]?.[0]).toMatchObject({ sessionId: 's1',
+                    body: { content: { v: { content: { text: 'check this picture' } } } } });
+                if (scenario === 'send' || scenario === 'unknown support') {
+                    expect(uploadTargets).toEqual(['s1']);
+                    expect(transferred).toEqual([9, 8, 7]);
+                    expect(localVoiceSessionSend.mock.calls[0]?.[0]).toMatchObject({ sessionId: 's1', message: 'check this picture',
+                        structuredInput: { sessionAttachments: [{ sessionId: 's1', id: 'uploaded-picture' }] } });
+                } else {
+                    expect(uploadTargets).toEqual([]);
+                }
+            }
+            if (scenario === 'draft' || scenario === 'send' || scenario === 'unknown support') {
+                expect(raster.events).toContain('vectorStroke');
+                expect(raster.events).toContain('opaqueFill');
+            } else {
+                expect(raster.encodeCount()).toBe(0);
+            }
+            expect(notice).toHaveBeenCalledTimes(
+                scenario === 'capture failed' || scenario === 'no held picture' ? 1 : 0,
+            );
+        } finally {
+            lifetimeSignal.abort();
+            unsubscribe();
+            await engine.stopLocalVoiceSession();
+            releaseDraft();
+            notice.mockRestore();
+            vi.unstubAllGlobals();
         }
     }, 180_000);
 

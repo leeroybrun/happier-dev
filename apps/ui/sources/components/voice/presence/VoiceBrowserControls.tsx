@@ -24,7 +24,7 @@ import { resolveActionExecutionFailureMessage } from '@/sync/ops/actions/resolve
 import { t } from '@/text';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import {
-    canVoiceSeePictures, getGlobalVoiceVisualAttemptId, getRegisteredVoiceVisualFeature, subscribeToVoiceSessionSnapshot,
+    canVoiceSeePictures, getGlobalVoiceVisualAttemptId, getLocalVoiceVisualSessionAddress, getRegisteredVoiceVisualFeature, subscribeToVoiceSessionSnapshot,
 } from '@/voice/session/voiceSessionStore';
 import { readVoiceVisualPreferences } from '@/voice/visual/readVoiceVisualPreferences';
 import type { VoiceVisualAccess, VoiceVisualFeatureRegistration, VoiceVisualSelection } from '@/voice/visual/registerVoiceVisualFeature';
@@ -32,6 +32,7 @@ import { useSharedBrowserView } from '@/voice/visual/sharedBrowserView';
 import { resolveVoiceRunWatchMessage } from '@/voice/visual/resolveVoiceRunWatchMessage';
 import { resolveComputerRegionWatchMessage } from '@/voice/visual/resolveComputerRegionWatchMessage';
 import { resolveVoiceBrowserWatchMessage } from '@/voice/visual/resolveVoiceBrowserWatchMessage';
+import { readLocalVoicePictureDestination } from '@/voice/local/localVoiceSessionPicture';
 
 type Feature = Extract<VoiceVisualFeatureRegistration, { available: true }>;
 type Choice = Readonly<{ item: DropdownMenuItem; share(): Promise<void> }>;
@@ -128,7 +129,8 @@ function AttemptVisualControls({ attemptId, scope, canUseBrowserTools, processor
     if (summonShare === 'front_window' || summonShare === 'whole_display') {
         return <ComputerSummon serverId={scope?.serverId ?? null} />;
     }
-    return canUseBrowserTools ? <BrowserSharing {...mounted} attemptId={attemptId} processor={processor} /> : null;
+    return canUseBrowserTools || getLocalVoiceVisualSessionAddress()
+        ? <BrowserSharing {...mounted} attemptId={attemptId} processor={processor} canUseBrowserTools={canUseBrowserTools} /> : null;
 }
 
 /** Global Voice hands Computer selection to the Machine page's existing picker and share disclosure. */
@@ -158,8 +160,8 @@ function ComputerSummon({ serverId }: Readonly<{ serverId: string | null }>) {
     />;
 }
 
-function BrowserSharing({ feature, signal, attemptId, processor }: Readonly<{
-    feature: Feature; signal: AbortSignal; attemptId: string; processor: string;
+function BrowserSharing({ feature, signal, attemptId, processor, canUseBrowserTools }: Readonly<{
+    feature: Feature; signal: AbortSignal; attemptId: string; processor: string; canUseBrowserTools: boolean;
 }>) {
     const [selection, setSelection] = React.useState(() => feature.readVoiceVisualSelection(attemptId));
     const [choices, setChoices] = React.useState<ReadonlyMap<string, Choice>>(EMPTY_CHOICES);
@@ -180,11 +182,13 @@ function BrowserSharing({ feature, signal, attemptId, processor }: Readonly<{
             setChoices(EMPTY_CHOICES);
             return;
         }
-        const preferred = readVoiceVisualPreferences(accountLifetime.scope).defaultAccess;
+        const sessionAddress = getLocalVoiceVisualSessionAddress();
+        const session = sessionAddress && readLocalVoicePictureDestination(sessionAddress);
+        const preferred = session ? 'see' : readVoiceVisualPreferences(accountLifetime.scope).defaultAccess;
         const nextChoices = new Map<string, Choice>();
         for (const { row, read, machineId } of listRegisteredManagedBrowserViews(accountLifetime.scope)) {
             const picker = feature.mountVoiceBrowserPicker({
-                accountLifetime, machineId, processingDestination: processor,
+                accountLifetime, machineId, processingDestination: session?.title ?? processor,
                 listViews: () => [row], readView: read,
             }, signal);
             if (!picker) continue;
@@ -203,11 +207,15 @@ function BrowserSharing({ feature, signal, attemptId, processor }: Readonly<{
                         // The same question as sharing a window: it starts with looking, and the person can also let Voice use the tab.
                         const question = t('computerUse.picker.voiceShareTitle', { source: title });
                         const destination = review.disclosure.processingDestination;
-                        const details = canVoiceSeePictures() ? t('voicePresence.browser.shareDetails', { processor: destination })
+                        const details = session
+                            ? t(session.acceptsPictures ? 'computerUse.picker.voiceShareScreenshots' : 'common.imageInputUnsupported', { agent: destination })
+                            : canVoiceSeePictures() ? t('voicePresence.browser.shareDetails', { processor: destination })
                             : t('computerUse.picker.voiceShareTextOnly', { agent: destination });
                         const use = t('computerUse.picker.voiceShareUse');
                         const dialog = { signal, confirmText: t('voicePresence.browser.chooseTab') };
-                        const { confirmed, checked } = preferred === 'see'
+                        const { confirmed, checked } = session
+                            ? { confirmed: await Modal.confirm(question, details, dialog), checked: false }
+                            : preferred === 'see'
                             ? await Modal.confirm(question, details, { ...dialog, toggle: { label: sharedAccessLabel('use'), description: use } })
                             : { confirmed: await Modal.confirm(question, `${details}\n\n${use}`, dialog), checked: false };
                         if (signal.aborted || !confirmed) return;
@@ -269,7 +277,7 @@ function BrowserSharing({ feature, signal, attemptId, processor }: Readonly<{
                 title={t('computerUse.picker.stopSharing')} onPress={() => feature.stopSharing(selection)} />}
         </View>
         {shareUnavailable && <Text variant="meta">{t('voicePresence.browser.shareUnavailable')}</Text>}
-        {selection && <BrowserConditionWatch key={JSON.stringify([selection.target, selection.access])}
+        {selection && canUseBrowserTools && <BrowserConditionWatch key={JSON.stringify([selection.target, selection.access])}
             feature={feature} selection={selection} />}
     </View>;
 }

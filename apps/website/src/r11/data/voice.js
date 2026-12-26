@@ -1022,6 +1022,10 @@ export default {
           'Yes. Point Local voice\'s OpenAI-compatible speech-to-text and text-to-speech endpoints at Whisper.cpp, Faster-Whisper, Piper, Speaches, or any compatible server. Google Gemini transcription and Google Cloud voices work with your own key. Built-in neural packs are Kokoro TTS, streaming Sherpa Zipformer STT, and 25-language batch Parakeet v3.',
         ],
         [
+          'Can I show a coding agent what I’m talking about?',
+          'Yes. In a Local Voice call to a session, share a Computer window or a Browser tab. If the session accepts pictures, the picture goes with your words in one message. Choose to draft first if you want to review the words and picture together before sending.',
+        ],
+        [
           'Can I summon Voice without opening a coding Session?',
           'Yes. Start Global Voice by shortcut, hold-to-talk, hands-free or text from anywhere in Happier. Ask for a brief, handle a named request, or reveal the right Session and return to it later. Where desktop global shortcuts are supported, assign a Voice shortcut to hold to talk in the background with a supported service or to start and end Voice on Wayland.',
         ],

@@ -12,6 +12,8 @@ import type { SessionAddress } from '@/sync/domains/session/sessionAddress';
 import { captureActiveServerAccountScopeCurrentness } from '@/sync/domains/scope/activeServerAccountScope';
 import { getActiveServerSnapshot } from '@/sync/domains/server/serverRuntime';
 import { resolveServerIdForSessionIdFromLocalState } from '@/sync/domains/session/resolveSessionAddressFromLocalState';
+import { prepareLocalVoiceSessionPicture } from './localVoiceSessionPicture';
+import { getLocalVoiceVisualSessionAddress } from '@/voice/session/voiceSessionStore';
 import { type Settings } from '@/sync/domains/settings/settings';
 import { voiceSettingsParse } from '@/sync/domains/settings/voiceSettings';
 import { isRpcMethodNotAvailableError, isRpcMethodNotFoundError, type RpcErrorCarrier } from '@/sync/runtime/rpcErrors';
@@ -1226,12 +1228,16 @@ async function deliverTranscriptToComposer(
   if (!captureAttempt.toComposer) return false;
   const sessionId = captureAttempt.controlSessionId;
   try {
-    const { appendSessionDraftText } = await import('@/components/sessions/composer/sessionDraftAppendAction');
-    await appendSessionDraftText({
-      sessionId,
-      serverId: resolveServerIdForSessionIdFromLocalState(storage.getState(), sessionId) ?? getActiveServerSnapshot().serverId,
-      text,
-    });
+    const directAddress = getLocalVoiceVisualSessionAddress();
+    const serverId = (directAddress?.sessionId === sessionId ? directAddress.serverId : null)
+      ?? resolveServerIdForSessionIdFromLocalState(storage.getState(), sessionId) ?? getActiveServerSnapshot().serverId;
+    const preparingPicture = prepareLocalVoiceSessionPicture({ sessionId, serverId }, admission.captureAbortController.signal);
+    const picture = preparingPicture ? await preparingPicture : null;
+    if (!picture || !await picture.stage(text)) {
+      if (!isCaptureAttemptCurrent(admission, captureAttempt)) return true;
+      const { appendSessionDraftText } = await import('@/components/sessions/composer/sessionDraftAppendAction');
+      await appendSessionDraftText({ sessionId, serverId, text });
+    }
   } catch (error) {
     await surfaceLocalVoiceTurnFailure(sessionId, error, admission, captureAttempt);
     throw error;

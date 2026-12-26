@@ -320,6 +320,33 @@ describe.runIf(existsSync(new URL('../../../../../packages/voice-visual', import
         }
     });
 
+    it('takes the covered Browser view for a Session attachment', async () => {
+        const { feature, selection, attempt } = await mountedBrowser('see');
+        const { stopControl, readView } = await mountBrowserControl(selection);
+        const { adapter, stopAnnotation } = await mountBrowserDraft(selection, readView);
+        const { installImageAnnotationCanvasBoundary } = await import('@/dev/testkit/mocks/imageAnnotationCanvas');
+        const canvas = installImageAnnotationCanvasBoundary();
+        try {
+            await adapter.applyOperations?.({ operations: [
+                { kind: 'crop.set', rect: { x: 0, y: 0, width: 1, height: 1 } },
+                { kind: 'mark.add', mark: { id: 'hidden', kind: 'blur', rect: { x: 0, y: 0, width: 1, height: 1 }, size: 's' } },
+            ] });
+            const attachment = feature.readSharedObservation('Browser', 'session_attachment');
+            expect(await attachment?.readImage(attempt.signal)).toEqual({
+                kind: 'image', mimeType: 'image/png', bytes: new Uint8Array([9, 8, 7]),
+            });
+            expect(canvas.outputs[0]).toHaveLength(4);
+            expect(canvas.events).toContain('opaqueFill');
+            expect(machineRpc).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllGlobals();
+            stopAnnotation();
+            stopControl();
+            attempt.abort();
+            machineRpc.mockReset();
+        }
+    });
+
     it('never requests fresh Browser pixels while the shared view has a concealed draft', async () => {
         const { feature, selection, attempt } = await mountedBrowser('see');
         const { stopControl, readView } = await mountBrowserControl(selection);
