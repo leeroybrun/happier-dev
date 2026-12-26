@@ -1537,6 +1537,57 @@ it("reads the encrypted guest's Session for database discovery on its computer",
     .toMatchObject({ ok: false, errorCode: 'session_not_found' });
 }, 180_000);
 
+it("keeps the Home and computer for an encrypted guest's database catalogue Ask", async () => {
+  const fixture = await openHome();
+  const { home, serverId, features } = fixture;
+  const guest = await addGuest(fixture, 'e2ee', 'admin');
+  const key = randomBytes(32);
+  const { sessionId, createExecutor } = await openSessionActions(fixture, guest, {
+    key, serve: calls => calls.registerHandler('abort', async () => null),
+    beforeBootstrap: sessionId => startSessionHere(fixture, guest, true, undefined, { sessionId, key }),
+  });
+  const runtime = await createAdmittedPluginRuntimeFixture({ controller: pluginReloadController,
+    runtimeOptions: { pluginIds: [DATABASE_PLUGIN_ID_V1], resolveCurrentMachineId: () => home.machineId,
+      resolveCurrentMachineExecutionOriginContext: async () => ({ machineId: home.machineId, serverIdentityId: home.serverId }) } });
+  fixture.cleanups.push(() => runtime.dispose());
+  const device = await openGuestDevice(fixture, guest, createExecutor);
+  await device.sendAnyRequest();
+  const credentials = device.credentials;
+  await runWithServerHttpBaseUrl(home.baseUrl, async () => {
+    const executor = createCliActionExecutorFromCredentials({ credentials, externalActionClient: true,
+      serverId, serverApiUrl: home.baseUrl, serverIdentityId: home.serverId,
+      readCredentials: async () => credentials, resolveServerFeaturesSnapshot: () => features });
+    const asked = await executor.execute(ACTION_INVOKE_ACTION_ID_V1, {
+      action: { pluginId: DATABASE_PLUGIN_ID_V1, localId: databaseActionLocalIdV1(DATABASE_TARGETS_LIST_ACTION_ID_V1) },
+      input: { scope: { kind: 'catalog' } },
+    }, { surface: 'cli', authority: 'present_user', serverId, serverIdentityId: home.serverId,
+      runtimeAccountId: guest.accountId, actionCaller: { kind: 'host' }, actionRequestId: randomUUID(),
+      defaultSessionId: sessionId, externalActionTarget: { kind: 'machine', machineId: home.machineId } });
+    expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, result: { kind: 'approval_request_created' } });
+    const { artifactId } = ActionApprovalRequestCreatedResultSchema.parse(asked.ok ? asked.result : null);
+    const { createCliApprovalsArtifactStore } = await import('@/session/actions/approvals/artifactStore');
+    const ask = await createCliApprovalsArtifactStore({ credentials, serverId, serverIdentityId: home.serverId,
+      serverHttpBaseUrl: home.baseUrl }).targetActionApprovalsGet({ artifactId });
+    expect(ask).toMatchObject({ status: 'open', replayPlacement: { machineId: home.machineId },
+      executionOriginV1: { serverIdentityId: home.serverId, accountId: guest.accountId, machineId: home.machineId,
+        originalActionEnvelope: { v: 2 },
+        externalActionExecutionAuthorization: { invocationTransportKey: { installationId: home.installationId } } } });
+    expect(ask?.executionOriginV1?.externalActionExecutionAuthorization?.requesterAccountContext).toBeUndefined();
+
+    const [actionId, requestId, target] = ['approval.request.decide' as const, randomUUID(),
+      { kind: 'machine' as const, machineId: home.machineId }];
+    const input = { artifactId, decision: 'approve', serverIdentityId: home.serverId, originServerId: serverId };
+    const invocation = projectExternalActionRequesterInvocationV1({ actionId,
+      account: { accountId: guest.accountId, serverId: home.serverId }, target,
+      context: { surface: 'ui', actionCaller: { kind: 'host' }, authority: 'present_user' },
+      requesterPolicy: { requestId, input, settings: { v: 1, actions: {} }, settingsVersion: 1, settingsWithheld: true } });
+    if (!invocation || 'ok' in invocation) throw new Error('The App sent no yes');
+    const decided = await dispatchOriginalAccountAction({ actionId, input, requestId, target, credentials,
+      serverHttpBaseUrl: home.baseUrl, serverIdentityId: home.serverId, authority: 'present_user', invocation });
+    expect(decided, JSON.stringify(decided)).toMatchObject({ ok: false, errorCode: 'requester_account_material_unavailable' });
+  });
+}, 180_000);
+
 // Last in this file: afterwards the process no longer finds the bundled plugins, which other tests here need.
 it("asks an encrypted guest when their Agent's call needs what they saved in a plugin, and runs it with what their App sends with the yes", async () => {
   const { fixture, guest, run, bootstrap, createExecutor } = await openGuestJourney('e2ee', undefined, 'admin');

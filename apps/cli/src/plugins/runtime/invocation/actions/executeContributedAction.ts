@@ -911,8 +911,10 @@ export async function executeContributedAction(params: Readonly<{
         if (!liveOnly && authorization && binding && 'authentication' in binding
           && (binding.authentication.kind === 'account' || binding.authentication.kind === 'terminal')
           && !binding.sessionActionOrigin && !binding.workflowActionOrigin
-          && !isOriginalOwnAccountActionCustody(binding) && !authorization.requesterAccountContext) {
-          // Live admission deliberately strips the incoming credential box.
+          && !isOriginalOwnAccountActionCustody(binding) && !authorization.requesterAccountContext
+          && !authorization.invocationTransportKey) {
+          // An encrypted invocation with its own transport key already owns replay.
+          // Live admission otherwise deliberately strips the incoming credential box.
           // Durable replay must retain the same admitted source, not borrow
           // the later approval decider's Account. Its private owner alone can
           // reseal that exact root for this installation.
