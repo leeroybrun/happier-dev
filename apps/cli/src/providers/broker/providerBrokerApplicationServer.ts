@@ -240,7 +240,12 @@ export async function startProviderBrokerApplicationServer(input: Readonly<{
     const contextsByRemotePort = new Map<number, ApplicationStreamContext>();
     const proxies = new Set<FirstBytesLocalCapabilityProxy>();
     const streamLifetimes = new Set<Pick<ProviderBrokerApplicationStreamLifetime, 'close' | 'retire'>>();
-    const app = fastify({ logger: false });
+    const app = fastify({
+        logger: false,
+        // A retiring private consumer has already aborted its request lifetime.
+        // Close its sockets too, including replacements opened by a client after abort.
+        ...(input.localConsumer ? { forceCloseConnections: true } : {}),
+    });
     // This private, authenticated carrier carries complete requests. Fastify's
     // string/buffer parsers impose an unrelated default body cap, so consume
     // its cancellable payload stream and retain its secure JSON decoder.

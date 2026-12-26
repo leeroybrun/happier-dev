@@ -1,6 +1,10 @@
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { FeaturesResponseSchema } from '@happier-dev/protocol';
+import { createStreamingSpeechTextChunker } from '@happier-dev/protocol/voice/speechText';
 import { expect, it } from 'vitest';
+import { bindBackgroundTaskBrokerRequest, bindBackgroundTaskGeneration } from '@/providers/broker/backgroundTaskRequest';
 import { setActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { createAttachedManagedRunFixture } from './startDaemonSessionControlRuntime.accountManagedRun.testkit';
 
@@ -81,4 +85,81 @@ it('admits exact Account Run proofs, recovers only captured proofs after transpo
     await expect(dispatch({ kind: 'provider_managed.binding.read', requestId: 'no-fallback', ...secondProof }))
       .resolves.toMatchObject({ ok: false, error: { code: 'provider_endpoint_unavailable' } });
   } finally { await fixture.cleanup(); }
+});
+
+it('delivers speech before a brokered Account response ends and aborts upstream on Stop', { timeout: 60_000 }, async () => {
+  const upstreamClosed = Promise.withResolvers<void>();
+  let upstreamRequests = 0;
+  const upstream = createServer((_request, response) => {
+    upstreamRequests++;
+    response.on('close', upstreamClosed.resolve);
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write('data: {"type":"response.output_text.delta","delta":"Ready. Next."}\n\n');
+  });
+  await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const address = upstream.address();
+  let fixture: Awaited<ReturnType<typeof createAttachedManagedRunFixture>> | undefined;
+  let snapshotId: string | undefined;
+  try {
+    if (!address || typeof address === 'string') throw new Error('Expected upstream address');
+    fixture = await createAttachedManagedRunFixture({
+      issuedRequester: true,
+      upstreamUrl: `http://127.0.0.1:${address.port}`,
+      resolveRunAuthority: request => ({ status: 'current', executionRunId: request.executionRunId,
+        occurrenceId: request.expectedOccurrenceId!, parentSessionId: 'parent-session', intent: 'voice_agent',
+        runtimeState: 'idle', teamCredentialProviderModel: null }),
+      browserStartup: { resolveServerFeaturesSnapshot: () => ({ status: 'ready', features: FeaturesResponseSchema.parse({
+        features: { providers: { enabled: true } },
+      }) }) },
+    });
+    const backendTarget = { kind: 'backend', backendId: fixture.fixture.agentId } as const;
+    const acquired = await fixture.dispatch({ kind: 'execution_run.snapshot.acquire_v1', backendTarget });
+    if (!acquired.ok || acquired.result.kind !== 'execution_run.snapshot') throw new Error('Expected Run snapshot');
+    snapshotId = acquired.result.snapshotId;
+    const prepared = await fixture.dispatchRequest({ v: 1,
+      context: { token: 'a'.repeat(43), sessionId: 'parent-session', executionRunSnapshotId: snapshotId },
+      operation: { kind: 'execution_run.provider.prepare_v1', backgroundTaskDirect: 'voice_auto', backendTarget,
+        selection: { agentTargetKey: fixture.fixture.agentTargetKey, providerConnectionId: 'run-gateway', modelId: 'example' },
+        agentId: fixture.fixture.agentId, runId: fixture.proof.executionRunId,
+        controllerOccurrenceId: fixture.proof.executionRunOccurrenceId,
+        expectedAccountSettingsScopeKey: fixture.proof.expectedAccountSettingsScopeKey },
+    });
+    if (!prepared.ok || prepared.result.kind !== 'execution_run.provider.prepared'
+      || !prepared.result.ok || !prepared.result.voiceStreamingEndpoint) throw new Error(JSON.stringify(prepared));
+    const endpoint = prepared.result.voiceStreamingEndpoint;
+    const request = bindBackgroundTaskBrokerRequest(endpoint);
+    const refused = await request(endpoint.route.path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'outside-the-run' }),
+    });
+    expect(await refused.json()).toMatchObject({ error: { code: 'model_not_allowed' } });
+    expect(upstreamRequests).toBe(0);
+
+    const send = bindBackgroundTaskGeneration({ ...endpoint, request }).createStreaming?.([]);
+    if (!send) throw new Error('Expected a streaming Voice sender');
+    const controller = new AbortController();
+    const chunker = createStreamingSpeechTextChunker();
+    const speech = Promise.withResolvers<string>();
+    const pending = send({ text: 'Start', signal: controller.signal, onTextDelta: delta => {
+      for (const sentence of chunker.push(delta)) speech.resolve(sentence);
+    } }).then(value => ({ value }), error => ({ error }));
+    try {
+      await expect(Promise.race([speech.promise, pending])).resolves.toBe('Ready.');
+      expect(upstreamRequests).toBe(1);
+    } finally {
+      controller.abort();
+    }
+    await expect(pending).resolves.toMatchObject({ error: { name: 'AbortError' } });
+    await upstreamClosed.promise;
+  } finally {
+    upstream.closeAllConnections();
+    await new Promise<void>(resolve => upstream.close(() => resolve()));
+    try {
+      if (snapshotId) {
+        await expect(fixture!.dispatch({ kind: 'execution_run.snapshot.release_v1', snapshotId }))
+          .resolves.toMatchObject({ ok: true, result: { kind: 'execution_run.snapshot.released' } });
+      }
+    } finally {
+      await fixture?.cleanup();
+    }
+  }
 });

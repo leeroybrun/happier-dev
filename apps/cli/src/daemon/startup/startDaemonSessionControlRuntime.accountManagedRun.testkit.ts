@@ -142,6 +142,7 @@ export type AttachedManagedRunFixture = Readonly<{
  * consumer delivery tests. No source projection, runtime owner or token is
  * fabricated by this fixture. */
 export async function createAttachedManagedRunFixture(input: Readonly<{ directory?: string; issuedRequester?: boolean; coldProviderCatalog?: boolean; includeBundledDeclarations?: boolean;
+  upstreamUrl?: string;
   retainRetiringRunner?: boolean;
   materializationFiles?: NonNullable<Parameters<typeof createManagedRunLaunchFixture>[0]>['materializationFiles'];
   materializeInNativeHome?: true;
@@ -171,6 +172,7 @@ export async function createAttachedManagedRunFixture(input: Readonly<{ director
   env.patch({ HAPPIER_HOME_DIR: join(directory, 'home') });
   reloadConfiguration();
   const fixture = await createManagedRunLaunchFixture({ directory, controller: pluginReloadController, physicalGateway: true,
+    ...(input.upstreamUrl ? { upstreamUrl: input.upstreamUrl } : {}),
     ...(input.materializationFiles ? { materializationFiles: input.materializationFiles } : {}),
     ...(input.materializeInNativeHome ? { materializeInNativeHome: true } : {}),
     ...(input.includeBundledDeclarations ? { includeBundledDeclarations: true } : {}),
