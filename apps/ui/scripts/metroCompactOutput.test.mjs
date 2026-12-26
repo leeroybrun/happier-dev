@@ -34,7 +34,7 @@ test('Metro emits compact development modules with working code and source maps 
         const after = actual.output[0].data;
         assert.ok(Buffer.byteLength(after.code) < Buffer.byteLength(before.code),
             `${platform} development output must omit formatting without a minifier pass`);
-        assert.ok(after.map.length > 0, 'debugging keeps source mappings');
+        assert.ok(after.map.mappings.length > 0, 'debugging keeps source mappings');
         const context = vm.createContext({ __DEV__: true });
         context.__d = factory => factory(context, undefined, undefined, undefined, { exports: {} }, {}, []);
         vm.runInContext(after.code, context);

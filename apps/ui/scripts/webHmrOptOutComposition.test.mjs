@@ -8,15 +8,13 @@ const require = createRequire(import.meta.url);
 
 test('the opted-out web client ignores source updates and reload commands while manual reload remains available', async t => {
     const { build } = require('esbuild');
-    const { dirname, resolve } = require('node:path');
     const uiRoot = require('node:url').fileURLToPath(new URL('../', import.meta.url));
-    const expoRoot = dirname(require.resolve('expo/package.json'));
     const result = await build({
         stdin: {
             contents: [
                 'export * from "./sources/dev/webHmrOptOut/expoAsyncRequireSetupShim";',
                 'export * from "./sources/dev/webHmrOptOut/expoMessageSocketShim";',
-                `export { default as HMRClient } from ${JSON.stringify(resolve(expoRoot, 'src/async-require/hmr.ts'))};`,
+                'export { default as HMRClient } from "expo/src/async-require/hmr";',
             ].join('\n'),
             resolveDir: uiRoot,
             sourcefile: 'web-hmr-client-fixture.ts',
@@ -29,10 +27,19 @@ test('the opted-out web client ignores source updates and reload commands while 
         let reloads = 0;
         const sockets = [];
         const values = new Map();
+        const windowEvents = new EventTarget();
         // Browser DOM, network sockets and DeviceEventEmitter are system
         // boundaries. Expo setup/dispatch, Metro injection and our guard stay real.
         const sandbox = {
-            module: { exports: {} }, URL, queueMicrotask, console,
+            module: { exports: {} }, URL, queueMicrotask,
+            console: { ...console },
+            addEventListener: windowEvents.addEventListener.bind(windowEvents),
+            setInterval(callback, ms) {
+                const id = setInterval(callback, ms);
+                t.after(() => clearInterval(id));
+                return id;
+            },
+            clearInterval,
             require(id) {
                 if (id === 'react-native') return { DeviceEventEmitter: { emit() {} } };
                 return require(id);

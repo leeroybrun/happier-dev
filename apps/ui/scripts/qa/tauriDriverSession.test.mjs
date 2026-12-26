@@ -574,20 +574,15 @@ test('tauri targeted driver-session start reuses the connected app on the reques
     ]);
 });
 
-test('tauri targeted driver-session start skips stale apps and keeps scanning until the requested port is connected', async () => {
+test('tauri targeted driver-session start keeps scanning past a generic app for the named stack', async () => {
     const cliJsonCalls = [];
     const attempts = [];
 
     const result = await startTargetedDriverSession({
         candidatePorts: [9225, 9224],
+        env: { HAPPIER_STACK_STACK: 'activity-surfaces-qa' },
         runCliJson: async (args) => {
             cliJsonCalls.push(args);
-            if (args[0] === 'driver-session' && args[1] === 'stop') {
-                return { ok: true };
-            }
-            if (args[0] === 'driver-session' && args[1] === 'start' && args[3] === '9225') {
-                return { ok: true };
-            }
             if (args[0] === 'driver-session' && args[1] === 'status' && args[3] === '9225') {
                 return {
                     text: JSON.stringify({
@@ -597,9 +592,6 @@ test('tauri targeted driver-session start skips stale apps and keeps scanning un
                         app: 'Happier (dev)',
                     }),
                 };
-            }
-            if (args[0] === 'driver-session' && args[1] === 'start' && args[3] === '9224') {
-                return { ok: true };
             }
             if (args[0] === 'driver-session' && args[1] === 'status' && args[3] === '9224') {
                 return {
@@ -634,13 +626,6 @@ test('tauri targeted driver-session start skips stale apps and keeps scanning un
     assert.equal(result.resolvedAppIdentifier, 'com.happier.stack.activity-surfaces-qa');
     assert.equal(result.driverSessionStatusResponse.text.includes('activity-surfaces-qa'), true);
     assert.deepEqual(attempts, [
-        {
-            ok: false,
-            port: 9225,
-            reason: 'connected-different-app',
-            connectedAppIdentifier: 'dev.happier.app.publicdev',
-            connectedIdentifier: 'dev.happier.app.publicdev',
-        },
         {
             ok: true,
             port: 9224,
