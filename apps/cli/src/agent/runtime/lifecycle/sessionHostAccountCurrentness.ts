@@ -140,6 +140,7 @@ export function createSessionHostAccountCurrentness() {
       const scope = { ...account, serverId: configuration.activeServerId };
       const stream = streams.get(streamKey(scope));
       if (stream && !stream.signal.aborted && matches(stream.scope, scope)) return stream.installedCredentialIdentity;
+      return undefined;
     },
     observeRequesterSettings(credentials: StoredCredentials): ObserveProtectedSessionLiveSettings | undefined {
       const scope = resolveRequesterScope(credentials, configuration.activeServerId,
