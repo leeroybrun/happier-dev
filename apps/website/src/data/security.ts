@@ -202,7 +202,7 @@ export const SECURITY_INVISIBLE: ReadonlyArray<SecurityLedgerEntry> = [
     {
         id: 'metadata',
         title: 'Where the session is running',
-        body: 'The project path, your hostname, your home directory and the CLI version are session metadata, and metadata is encrypted with the same session key before the session is created. They are fields inside a sealed blob, not columns the server can sort on.',
+        body: 'In an encrypted account, the project path, your hostname and your home directory are sealed before the session is created. They are fields inside a sealed blob, not columns the server can sort on.',
     },
     {
         id: 'credentials',
@@ -262,7 +262,7 @@ export const SECURITY_STORAGE: ReadonlyArray<string> = [
     // `optional` alone: encryptionFeature.ts requires plaintextStorageEnabled &&
     // storagePolicy === 'optional' && allowAccountOptOut, and the last defaults false.
     'A server operator has two other settings available. One can allow an account to choose, so encrypted and plaintext sessions coexist on the same relay; it takes both the optional policy and the opt-out allowance, and the allowance is off unless the operator turns it on. The other requires plaintext, for organisations that manage encryption at the infrastructure layer and need the server able to read and process session content. That last one is a real trade and it is worth saying without softening: on a plaintext session the server can read the transcript. That is the point of the setting.',
-    'The mode is fixed per session at creation, so one session is never half of each, and changing an account’s mode changes what happens to new sessions rather than reaching back into old ones. Nothing is retroactively decrypted, and nothing is retroactively encrypted either.',
+    'A session’s transcript keeps the mode it was created in, so one transcript is never half of each. When you change your account’s mode, new sessions use the new one, and the private details of existing sessions, such as the folder, are rewritten in it.',
     'Messages added to an existing Session after an ordinary upgrade use that Session’s existing key. Copies of a key sealed with X25519 alone keep that protection.',
 ];
 

@@ -184,7 +184,7 @@ export const FAQ_ITEMS: ReadonlyArray<FaqItem> = [
         id: 'others',
         q: 'Can anyone else see my sessions?',
         a: [
-            'Not unless you hand them the link. In the default end-to-end encrypted mode the relay holds ciphertext it has no key for; what it can see is the routing metadata — account ids, timestamps, message sizes — and nothing of what you or the agent said.',
+            'Not unless you share it. In the default end-to-end encrypted mode the relay holds ciphertext it has no key for; what it can see is the routing metadata — account ids, timestamps, message sizes — and nothing of what you or the agent said. If you create a public link, whoever opens it trusts the Home that hosts it to deliver the page.',
             'Sharing is a deliberate act with three shapes: share a session with a friend as view-only, share it as can-edit so they can type into the same transcript, or publish a read-only public link. Nothing is shared because a session exists, and shared sessions show up in their own group in the list rather than blending into yours.',
         ],
     },

@@ -68,6 +68,8 @@ link. An older genuine version of an item can be shown again.
 These limits are known and accepted for 0.3. Feature pages describe their own
 details; this list is the overview.
 
+- **Bots that receive chat messages by webhook trust the Home to check the sender**,
+  while a computer that polls gets the sender directly from the chat service.
 - **Team membership comes from the Home.** An owner's sealed share record names
   the people and Teams they chose. Who belongs to a named Team is the Home's
   answer. The same is true for the current keys of a person who was named.
