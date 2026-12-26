@@ -1,17 +1,16 @@
 import { adoptParsedNativeJsonValueForTransport } from '@happier-dev/protocol/json/strictJsonValue';
 import { createExternalActionHeaderRefusalError } from '@/api/externalActionHeaderRefusal';
 import type { Readable } from 'node:stream';
-import { StringDecoder } from 'node:string_decoder';
 import { MetadataSchema, AgentStateSchema } from '@happier-dev/session-core/state';
 import { readSessionAccessProjectionRoleV1 } from '@happier-dev/protocol/sessions/access/sessionEffectiveAccessV1';
-import { createUsageHistoryEvidenceAdmission, parseUsageHistoryHttpErrorBody, readUsageHistoryHttpFailure } from '@happier-dev/protocol/usage/usageHistoryRead';
+import { createUsageHistoryEvidenceAdmission, parseUsageHistoryHttpErrorBody, readUsageHistoryHttpFailure, type UsageHistoryEvidenceRead } from '@happier-dev/protocol/usage/usageHistoryRead';
 import { readStoredSessionMessageDeliveryResolutionV1, SessionMessageAcceptedDeliveryFactsV1StoredSchema } from '@happier-dev/protocol/sessions/messages/sessionMessageDeliveryResolutionV1';
 import { resolveAgentExecutionTargetFromSessionMetadata } from '@happier-dev/agents/runtime/identity/resolveAgentIdFromSessionMetadata';
 import { readAcpConfiguredBackendV1FromMetadata } from '@happier-dev/protocol/sessions/metadata/acpConfiguredBackendV1';
 import { normalizeBundledAgentRoutingId } from '@happier-dev/agents/runtime/identity/routing';
 import { projectSessionUsageWorkEvidence, projectUsageQueryWorkEvidence, readUsageAccountingSessionMembership, selectUsageQueryWorkEvidenceSessionIds, usageQueryNeedsSessionCandidates, hasUsageActivitySessionPopulation,
     type OpenedUsageMessage, type OpenedUsageSession } from '@happier-dev/protocol/usage/usageWorkEvidence';
-import { USAGE_SESSION_EVIDENCE_PATH, UsageSessionEvidenceRequestSchema, UsageSessionEvidenceResponseSchema, createUsageSessionEvidenceStreamDecoder,
+import { USAGE_SESSION_EVIDENCE_PATH, UsageSessionEvidenceRequestSchema, UsageSessionEvidenceResponseSchema,
     type UsageSessionEvidenceRequest, type UsageSessionEvidenceResponse } from '@happier-dev/protocol/usage/usageSessionEvidence';
 import { collectUsageWorkSources, resolveUsageWorkSessionTarget } from '@happier-dev/protocol/usage/usageWorkSources';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
@@ -31,6 +30,7 @@ import { readSessionAgentState } from '@/session/actions/cliActionDeps/sessionSt
 import { callExactMachineRpc } from '@/session/transport/rpc/machineRpc';
 import { classifyServerEndpointError } from '@/api/client/classifyServerEndpointError';
 import { createHttpStatusError, HttpStatusError, readHttpStatus } from '@/api/client/httpStatusError';
+import { readCliUsageEvidenceStream } from './readCliUsageEvidenceStream';
 
 /** Protected transport adapter; deterministic membership, phases and SCM joins are shared. */
 export async function readCliUsageDetail(input: Readonly<{
@@ -120,6 +120,16 @@ export async function readCliUsageDetail(input: Readonly<{
         return failures.find(failure => failure.updateRequired !== undefined) ?? failures[0];
     };
     if (admitted && plans.length) {
+        const readFailure = (error: unknown): WorkReadFailure => {
+            const requirement = OperationUpdateRequiredV1Schema.safeParse(
+                error !== null && typeof error === 'object' && 'details' in error ? error.details : undefined);
+            const code = error instanceof HttpStatusError && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+            const httpStatus = readHttpStatus(error) ?? undefined;
+            return requirement.success
+                ? { errorCode: 'update_required', updateRequired: requirement.data }
+                : { errorCode: code ?? (httpStatus === undefined ? classifyServerEndpointError(error).kind
+                    : readUsageHistoryHttpFailure(httpStatus).errorCode), httpStatus };
+        };
         try {
             input.signal?.throwIfAborted();
             const request = UsageSessionEvidenceRequestSchema.parse({ nowMs: input.nowMs,
@@ -133,7 +143,7 @@ export async function readCliUsageDetail(input: Readonly<{
                 ...(input.signal ? { signal: input.signal } : {}), timeout: configuration.sessionControlHttpTimeoutMs,
                 validateStatus: () => true, responseType: 'stream',
             });
-            let value: UsageSessionEvidenceResponse;
+            let value: UsageHistoryEvidenceRead;
             try {
                 input.signal?.throwIfAborted();
                 if (response.status !== 200) {
@@ -149,31 +159,23 @@ export async function readCliUsageDetail(input: Readonly<{
                     const error = createHttpStatusError(response.status, 'Usage Session evidence unavailable', errorCode);
                     throw updateRequired ? Object.assign(error, { details: updateRequired }) : error;
                 }
-                const admission = createUsageHistoryEvidenceAdmission(request,
-                    () => createHttpStatusError(502, 'Invalid Usage Session evidence', 'invalid_response'));
-                const utf8 = new StringDecoder('utf8');
+                const invalid = () => createHttpStatusError(502, 'Invalid Usage Session evidence', 'invalid_response');
+                const admission = createUsageHistoryEvidenceAdmission(request, invalid);
                 const ndjson = String(response.headers['content-type'] ?? '').toLowerCase().includes('application/x-ndjson');
-                const streamed: UsageSessionEvidenceResponse = { requests: [], results: [] };
-                const decoder = ndjson ? createUsageSessionEvidenceStreamDecoder({
-                    onRequests: requests => { admission.selection(requests); streamed.requests = requests; },
-                    onResult: row => { admission.row(row); streamed.results.push(row); },
-                }) : undefined;
-                const json: string[] = [];
-                for await (const value of response.data) {
-                    const chunk: unknown = value;
-                    if (!Buffer.isBuffer(chunk)) throw new Error('Invalid Usage evidence response stream');
-                    const text = utf8.write(chunk);
-                    if (decoder) decoder.write(text); else json.push(text);
-                }
-                const last = utf8.end();
-                if (decoder) { decoder.write(last); decoder.finish(); value = streamed; }
-                else {
-                    json.push(last);
-                    value = UsageSessionEvidenceResponseSchema.parse(JSON.parse(json.join('')));
+                if (ndjson) {
+                    const streamed: UsageSessionEvidenceResponse = { requests: [], results: [] };
+                    const interruption = await readCliUsageEvidenceStream({ body: response.data, admission, invalid, signal: input.signal,
+                        onRequests: requests => { admission.selection(requests); streamed.requests = requests; },
+                        consume: row => { streamed.results.push(row); } });
+                    value = { ...streamed, interruption };
+                } else {
+                    let json = '';
+                    for await (const chunk of response.data.setEncoding('utf8')) json += chunk;
+                    value = UsageSessionEvidenceResponseSchema.parse(JSON.parse(json));
                     admission.selection(value.requests);
                     for (const row of value.results) admission.row(row);
+                    admission.finish();
                 }
-                admission.finish();
                 input.signal?.throwIfAborted();
             } finally { response.data.destroy(); }
             value.requests.forEach((selection, index) => {
@@ -189,16 +191,16 @@ export async function readCliUsageDetail(input: Readonly<{
             });
             for (const [key, idSet] of idSetsByQuery) idsByQuery.set(key, [...idSet]);
             parts = value.results;
+            if (value.interruption) {
+                const failure = readFailure(value.interruption.error);
+                for (const id of value.interruption.sessionIds) {
+                    activityFailures.set(id, failure);
+                    workTargetFailures.set(id, failure);
+                }
+            }
         } catch (error) {
             input.signal?.throwIfAborted();
-            const requirement = OperationUpdateRequiredV1Schema.safeParse(
-                error !== null && typeof error === 'object' && 'details' in error ? error.details : undefined);
-            const code = error instanceof HttpStatusError && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
-            const httpStatus = readHttpStatus(error) ?? undefined;
-            requestFailure = requirement.success
-                ? { errorCode: 'update_required', updateRequired: requirement.data }
-                : { errorCode: code ?? (httpStatus === undefined ? classifyServerEndpointError(error).kind
-                    : readUsageHistoryHttpFailure(httpStatus).errorCode), httpStatus };
+            requestFailure = readFailure(error);
         }
     }
     const intervalSessionIds = new Set([...idsByQuery.values()].flat());

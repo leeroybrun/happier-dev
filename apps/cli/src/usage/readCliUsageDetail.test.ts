@@ -77,6 +77,35 @@ function twoSessionAccounting(sessionIds: string[]) {
 }
 
 describe('CLI Usage Session evidence demand', () => {
+    it.each(['eof', 'disconnect'] as const)('keeps already read Sessions after an evidence %s', async ending => {
+        const ids = ['read-session', 'unread-session'];
+        const [id] = ids;
+        const query = normalizeUsageQuery({ period: { startMs: 100, endMs: 200 }, session: ids,
+            includeWorkEvidence: false, includeTranscriptEvidence: false, includeCoach: false });
+        const session = createSessionRecordFixture({ id, encryptionMode: 'plain', share: null,
+            metadata: JSON.stringify({ path: '/repo', agent: 'claude' }) });
+        vi.spyOn(axios, 'post').mockImplementation(async (_url, request) => {
+            const requests = UsageSessionEvidenceRequestSchema.parse(request).requests.map(demand => ({ query: demand.query, sessionIds: ids }));
+            const row = { sessionId: id, detail: { status: 200, body: { session } }, turns: { status: 200,
+                body: { v: 1, sessionId: id, updatedAt: 180, turns: [{ turnId: 'turn', agentId: 'claude',
+                    status: 'completed', startedAt: 120, terminalAt: 180, updatedAt: 180 }] } } };
+            async function* frames() {
+                yield Buffer.from(`${JSON.stringify({ requests })}\n${JSON.stringify(row)}\n`);
+                if (ending === 'disconnect') throw Object.assign(new Error('socket disconnected'), { code: 'ECONNRESET' });
+            }
+            return { status: 200, headers: { 'content-type': 'application/x-ndjson' }, data: Readable.from(frames()) };
+        });
+        const result = await readCliUsageDetail({ queries: [query],
+            accounting: [{ query, value: twoSessionAccounting(ids), status: 'available' }],
+            credentials: { token: 'token', encryption: null }, serverId: 'home', serverHttpBaseUrl: 'http://usage-batch.test',
+            accountEncryptionMode: 'plain', allowPrivateRead: true, nowMs: 200, resolveHeaders: () => ({ Authorization: 'Bearer token' }),
+        });
+        expect(result.sessions.map(row => row.id)).toEqual([id]);
+        expect(result.howYouWork[0]?.sessionCoverage).toMatchObject({ selected: 2, admitted: 1 });
+        expect(result.howYouWorkProgress.values().next().value?.sources).toContainEqual(
+            expect.objectContaining({ source: 'how_you_work:sessions', status: 'partial' }));
+    });
+
     it.each([
         { name: 'mapped checkout', active: true, legacy: false },
         { name: 'Home offline', active: false, legacy: false },

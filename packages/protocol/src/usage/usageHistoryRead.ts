@@ -267,6 +267,8 @@ export function publishUsageHistoryOperationProgress(state: UsageHistoryReadStat
 }
 
 type EvidenceRow = UsageSessionEvidenceResponse['results'][number];
+export type UsageHistoryEvidenceInterruption = Readonly<{ sessionIds: readonly string[]; error: unknown }>;
+export type UsageHistoryEvidenceRead = UsageSessionEvidenceResponse & Readonly<{ interruption?: UsageHistoryEvidenceInterruption }>;
 type HistorySummary<T> = Readonly<{ value: T }> | Readonly<{ error: unknown }>;
 
 /** Open a projected selection only against the request that admitted it. */
@@ -277,7 +279,7 @@ export function createUsageHistoryEvidenceAdmission(
     return {
         selection(selections: UsageSessionEvidenceResponse['requests']): void {
             if (remaining || selections.length !== request.requests.length) throw invalid();
-            remaining = new Map();
+            const selected = new Map<string, boolean>();
             for (const [index, selection] of selections.entries()) {
                 const demand = request.requests[index]!;
                 const ids = new Set(selection.sessionIds);
@@ -286,9 +288,10 @@ export function createUsageHistoryEvidenceAdmission(
                     throw invalid();
                 }
                 for (const id of ids) {
-                    if (demand.query.includeSessionEvidence || !remaining.has(id)) remaining.set(id, demand.query.includeSessionEvidence);
+                    if (demand.query.includeSessionEvidence || !selected.has(id)) selected.set(id, demand.query.includeSessionEvidence);
                 }
             }
+            remaining = selected;
         },
         row(row: EvidenceRow): void {
             if (!remaining) throw invalid();
@@ -298,6 +301,10 @@ export function createUsageHistoryEvidenceAdmission(
                 || row.detail?.status === 200 && (row.detail.body.session.id !== row.sessionId || needsTurns && !row.turns)
                 || row.turns?.status === 200 && row.turns.body.sessionId !== row.sessionId) throw invalid();
             remaining.delete(row.sessionId);
+        },
+        interrupted(error: unknown): UsageHistoryEvidenceInterruption | undefined {
+            if (!remaining) throw error;
+            if (remaining.size > 0) return { sessionIds: [...remaining.keys()], error };
         },
         finish(): void {
             if (!remaining || remaining.size) throw invalid();
@@ -329,7 +336,7 @@ export type OpenedUsageHistorySummaries<T> = Readonly<{
 
 /** A missing compact input borrows the ordinary Session snapshot for the same admitted id. */
 export async function openUsageHistorySummaries<T>(input: Readonly<{
-    read(consume: (row: EvidenceRow) => Promise<void>, fallbackIds?: readonly string[]): Promise<UsageSessionEvidenceResponse>;
+    read(consume: (row: EvidenceRow) => Promise<void>, fallbackIds?: readonly string[]): Promise<UsageHistoryEvidenceRead>;
     prepareRow?(row: EvidenceRow): Promise<void>;
     openCompact(row: EvidenceRow): Promise<T | null>;
     openDetail(row: EvidenceRow): Promise<T>;
@@ -346,8 +353,13 @@ export async function openUsageHistorySummaries<T>(input: Readonly<{
             inputs.set(row.sessionId, { error });
         }
     };
+    const recordInterruption = (result: UsageHistoryEvidenceRead) => {
+        if (!result.interruption) return;
+        for (const id of result.interruption.sessionIds) inputs.set(id, { error: result.interruption.error });
+    };
     const body = await input.read(open);
-    if (missing.length) await input.read(open, missing);
+    recordInterruption(body);
+    if (missing.length) recordInterruption(await input.read(open, missing));
     return { body, inputs };
 }
 
@@ -417,7 +429,7 @@ export async function readUsageHistorySelection<T extends UsageHistorySummaryAva
     history: UsageHistoryEntry;
     signal: AbortSignal;
     readSummary(query: UsageQuery, ids?: readonly string[]): Promise<OpenedUsageHistorySummaries<T>>;
-    readTranscripts(query: UsageQuery, ids: readonly string[], consume: (row: EvidenceRow) => Promise<void>): Promise<void>;
+    readTranscripts(query: UsageQuery, ids: readonly string[], consume: (row: EvidenceRow) => Promise<void>): Promise<UsageHistoryEvidenceInterruption | void>;
     convert(row: EvidenceRow): Promise<boolean>;
     failureCode(error: unknown): string;
 }>) {
@@ -454,7 +466,7 @@ export async function readUsageHistorySelection<T extends UsageHistorySummaryAva
     history.coverage(selected, readsUnconvertedTranscriptsOnOpen(query) ? 0 : unfinished.length);
     if (!unfinished.length) return;
     const transcriptQuery = normalizeUsageQuery({ ...query, includeTranscriptEvidence: true });
-    await input.readTranscripts(transcriptQuery, unfinished, async row => {
+    const interruption = await input.readTranscripts(transcriptQuery, unfinished, async row => {
         signal.throwIfAborted();
         try {
             if (await input.convert(row)) history.converted(row.sessionId);
@@ -463,4 +475,7 @@ export async function readUsageHistorySelection<T extends UsageHistorySummaryAva
             history.failed(input.failureCode(error), row.sessionId);
         }
     });
+    if (interruption) {
+        for (const id of interruption.sessionIds) history.failed(input.failureCode(interruption.error), id);
+    }
 }

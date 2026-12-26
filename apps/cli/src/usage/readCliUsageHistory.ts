@@ -1,4 +1,3 @@
-import { StringDecoder } from 'node:string_decoder';
 import type { Readable } from 'node:stream';
 import { AgentStateSchema, MetadataSchema } from '@happier-dev/session-core/state';
 import { fetchSessionMessagesPage } from '@happier-dev/sync-client';
@@ -10,10 +9,10 @@ import { readSessionAccessProjectionRoleV1 } from '@happier-dev/protocol/session
 import { readStoredSessionMessageDeliveryResolutionV1, SessionMessageAcceptedDeliveryFactsV1StoredSchema } from '@happier-dev/protocol/sessions/messages/sessionMessageDeliveryResolutionV1';
 import { createUsageHistoryEvidenceAdmission, openCurrentUsageHistoryRecords, openUsageHistorySummaries,
     persistUsageHistoryFacts, projectUsageHistoryTranscript, publishUsageHistoryOperationProgress, readUsageHistorySelection,
-    parseUsageHistoryHttpErrorBody, readUsageHistoryHttpFailure, readUsageHistoryTranscript, UsageHistoryEntry, type UsageHistorySummaryAvailability } from '@happier-dev/protocol/usage/usageHistoryRead';
+    parseUsageHistoryHttpErrorBody, readUsageHistoryHttpFailure, readUsageHistoryTranscript, UsageHistoryEntry, type UsageHistorySummaryAvailability, type UsageHistoryEvidenceRead } from '@happier-dev/protocol/usage/usageHistoryRead';
 import { readUsageHomeHttpFailure } from '@happier-dev/protocol/usage/usageHomeHttpFailure';
 import { getUsageSessionFactKinds } from '@happier-dev/protocol/usage/usageSessionFactKinds';
-import { createUsageSessionEvidenceStreamDecoder, USAGE_SESSION_EVIDENCE_PATH, USAGE_SESSION_EVIDENCE_STREAM_ACCEPT, UsageSessionEvidenceRequestSchema,
+import { USAGE_SESSION_EVIDENCE_PATH, USAGE_SESSION_EVIDENCE_STREAM_ACCEPT, UsageSessionEvidenceRequestSchema,
     UsageSessionEvidenceResponseSchema, type UsageSessionEvidenceResponse } from '@happier-dev/protocol/usage/usageSessionEvidence';
 import { resolveAgentExecutionTargetFromSessionMetadata } from '@happier-dev/agents/runtime/identity/resolveAgentIdFromSessionMetadata';
 import { readAcpConfiguredBackendV1FromMetadata } from '@happier-dev/protocol/sessions/metadata/acpConfiguredBackendV1';
@@ -28,6 +27,8 @@ import { readSessionAgentState } from '@/session/actions/cliActionDeps/sessionSt
 import { openSessionStoredContent, resolveCredentialSessionContentCrypto, sealSessionStoredContent,
     tryDecryptSessionOwnerMetadataView } from '@/session/transport/encryption/sessionEncryptionContext';
 import { upsertSessionSystemRecordV1 } from '@/session/transport/http/sessionSystemRecordsHttp';
+
+import { readCliUsageEvidenceStream } from './readCliUsageEvidenceStream';
 
 type EvidenceRow = UsageSessionEvidenceResponse['results'][number];
 type ReadPartFailure = Exclude<NonNullable<EvidenceRow['detail']>, { status: 200 }>;
@@ -145,7 +146,7 @@ async function readCliUsageHistory(
         return snapshot;
     });
     type Consume = (row: EvidenceRow) => Promise<void>;
-    const readEvidence = async (selection: typeof query, ids: readonly string[] | undefined, compact: boolean, consume: Consume) => {
+    const readEvidence = async (selection: typeof query, ids: readonly string[] | undefined, compact: boolean, consume: Consume): Promise<UsageHistoryEvidenceRead> => {
         signal.throwIfAborted();
         const request = UsageSessionEvidenceRequestSchema.parse({ nowMs, requests: [{ query: selection, sessionIds: ids }],
             ...(compact ? { readWorkFacts: true, workFactKinds: getUsageSessionFactKinds(selection) } : {}) });
@@ -167,27 +168,14 @@ async function readCliUsageHistory(
                 admission.row(row);
                 await consume(row);
             };
-            const text = new StringDecoder('utf8');
             const ndjson = response.status === 200 && String(response.headers['content-type'] ?? '').includes('application/x-ndjson');
             if (ndjson) {
-                const pending: EvidenceRow[] = [];
-                const decoder = createUsageSessionEvidenceStreamDecoder({ onRequests: acceptHeader, onResult: row => pending.push(row) });
-                const consumeChunk = async (chunk: string) => {
-                    try { decoder.write(chunk); }
-                    finally {
-                        for (const row of pending) await acceptRow(row);
-                        pending.length = 0;
-                    }
-                };
-                for await (const chunk of response.data) await consumeChunk(text.write(chunk));
-                await consumeChunk(text.end());
-                decoder.finish();
-                for (const row of pending) await acceptRow(row);
+                const interruption = await readCliUsageEvidenceStream({ body: response.data, admission, invalid: invalidEvidence,
+                    signal, onRequests: acceptHeader, consume });
+                return { ...result, interruption };
             } else {
-                const chunks: string[] = [];
-                for await (const chunk of response.data) chunks.push(text.write(chunk));
-                chunks.push(text.end());
-                const body = chunks.join('');
+                let body = '';
+                for await (const chunk of response.data.setEncoding('utf8')) body += chunk;
                 if (response.status !== 200) {
                     signal.throwIfAborted();
                     const raw = parseUsageHistoryHttpErrorBody(body);
@@ -221,7 +209,7 @@ async function readCliUsageHistory(
             },
             openDetail: async row => ({ session: (await openDetails(row)).session, completeMessageCoverage: false }),
         }),
-        readTranscripts: async (transcript, ids, consume) => { await readEvidence(transcript, ids, false, consume); },
+        readTranscripts: async (transcript, ids, consume) => (await readEvidence(transcript, ids, false, consume)).interruption,
         convert: async row => {
             const { session, crypto } = await openDetails(row);
             if (session.active) return false;

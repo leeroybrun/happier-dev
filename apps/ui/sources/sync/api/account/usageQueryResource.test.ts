@@ -989,16 +989,18 @@ describe('usage query captured Resource adapter', () => {
     }
   });
 
-  it.each(['stream', 'buffered', 'truncated', 'packed', 'packed-buffered', 'packed-truncated'] as const)('reads %s projected Usage records across chunk boundaries and admits only a complete cohort', async transport => {
+  it.each(['stream', 'buffered', 'truncated', 'packed', 'packed-buffered', 'packed-truncated'] as const)('keeps complete %s projected Usage records across chunk boundaries', async transport => {
     const ids = ['stream-a', 'stream-b'];
     const turnId = 'turn-🚀';
     const packed = transport.startsWith('packed');
-    let truncate = transport.endsWith('truncated');
+    const truncate = transport.endsWith('truncated');
     const captured = await context(request => {
       if (request.path === '/v2/usage/query') return Response.json(value);
       if (request.path !== USAGE_SESSION_EVIDENCE_PATH) return undefined;
       const input = UsageSessionEvidenceRequestSchema.parse(request.body);
-      const results: UsageSessionEvidenceResponse['results'] = ids.map(id => ({ sessionId: id,
+      const selected = input.requests[0]!.sessionIds ?? ids;
+      const cutShort = truncate && selected.length > 1;
+      const results: UsageSessionEvidenceResponse['results'] = selected.map(id => ({ sessionId: id,
         detail: { status: 200, body: { session: createPlainSessionCurrentProjectionRecordFixture({ id, seq: 1 }) } },
         turns: { status: 200, body: { v: 1, sessionId: id, updatedAt: 900, turns: [
           { turnId, agentId: 'codex', status: 'completed', startedAt: 100, terminalAt: 400, updatedAt: 900 },
@@ -1006,12 +1008,12 @@ describe('usage query captured Resource adapter', () => {
           inputId: `input-${id}`, workId: JSON.stringify([id, turnId]), acceptedAtMs: 200, deliveryKind: 'steer', turnId,
         }] }, messagesComplete: true } : {}),
       }));
-      const requests = input.requests.map(demand => ({ query: demand.query, sessionIds: ids }));
+      const requests = input.requests.map(demand => ({ query: demand.query, sessionIds: selected }));
       const frames = packed ? [...usageSessionEvidence.projectPackedUsageWorkEvidenceStream({ requests, results })] : [];
       const bytes = packed
-        ? Uint8Array.from((truncate ? frames.slice(0, -1) : frames).flatMap(frame => [...frame]))
+        ? Uint8Array.from((cutShort ? frames.slice(0, -1) : frames).flatMap(frame => [...frame]))
         : new TextEncoder().encode([JSON.stringify({ requests }),
-          ...results.slice(0, truncate ? 1 : 2).map(result => JSON.stringify(result))].join('\r\n'));
+          ...(cutShort ? results.slice(0, 1) : results).map(result => JSON.stringify(result))].join('\r\n'));
       let offset = 0;
       const response = new Response(new ReadableStream<Uint8Array>({ pull(controller) {
         if (offset === bytes.length) { controller.close(); return; }
@@ -1022,22 +1024,18 @@ describe('usage query captured Resource adapter', () => {
       return response;
     });
     const input = { queries: [normalizeUsageQuery({ period: { startMs: 0, endMs: 1000 }, includeWorkEvidence: false })] };
-    let reading = readUiUsageQueryBatch(captured, input);
-    if (truncate) {
-      await expect(reading).rejects.toThrow();
-      truncate = false;
-      reading = readUiUsageQueryBatch(captured, input);
-    }
-    const batch = await reading;
-    expect(batch.results[0]?.howYouWork?.intervals?.agentTimeMs).toBe(600);
-    expect(batch.results[0]?.howYouWork?.intervals?.lanes.map(lane => lane.workId).sort()).toEqual(ids.map(id => JSON.stringify([id, turnId])));
-    expect(batch.results[0]?.howYouWork?.inputs).toMatchObject({ acceptedCount: 2, steeringCount: 2 });
+    const batch = await readUiUsageQueryBatch(captured, input);
+    const arrived = truncate ? ids.slice(0, 1) : ids;
+    expect(batch.results[0]?.howYouWork?.sessionCoverage).toMatchObject({ selected: 2, admitted: arrived.length });
+    expect(batch.results[0]?.howYouWork?.intervals?.agentTimeMs).toBe(300 * arrived.length);
+    expect(batch.results[0]?.howYouWork?.intervals?.lanes.map(lane => lane.workId).sort()).toEqual(arrived.map(id => JSON.stringify([id, turnId])));
+    expect(batch.results[0]?.howYouWork?.inputs).toMatchObject({ acceptedCount: arrived.length, steeringCount: arrived.length });
     expect(home!.requests.filter(request => request.path === USAGE_SESSION_EVIDENCE_PATH)
       .every(request => request.headers.get('Accept') === (UsageSessionEvidenceRequestSchema.parse(request.body).readWorkFacts
         ? usageSessionEvidence.USAGE_WORK_EVIDENCE_PACKED_ACCEPT : 'application/x-ndjson'))).toBe(true);
     expect(home!.requests.filter(request => request.path === USAGE_SESSION_EVIDENCE_PATH)
       .flatMap(request => UsageSessionEvidenceRequestSchema.parse(request.body).requests)
-      .filter(demand => demand.sessionIds === undefined)).toHaveLength(transport.endsWith('truncated') ? 2 : 1);
+      .filter(demand => demand.sessionIds === undefined)).toHaveLength(1);
   });
 
   it('does not cancel completed Usage evidence after EOF', async () => {

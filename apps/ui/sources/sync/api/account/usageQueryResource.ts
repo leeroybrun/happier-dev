@@ -44,7 +44,7 @@ import { areServerAccountScopesEqual, type ServerAccountScope, type ServerAccoun
 import { getServerProfileById, areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
 import { readProjectAccountWorkspaceRefs } from '@/sync/domains/workspaces/projectAccountRows';
 import { getStorage } from '@/sync/domains/state/storage';
-import { createServerFetchAtEndpoint, type ServerFetch } from '@/sync/http/client';
+import { createServerFetchAtEndpoint, ServerFetchReadTimeoutError, type ServerFetch } from '@/sync/http/client';
 import { bindCurrentAccountEncryptionObservation, captureAccountEncryptionObservationForHome } from '@/sync/http/accountEncryptionObservationBinding';
 import { resolveServerScopedTransport } from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerScopedTransport';
 import { subscribeHomeAccountChange, type HomeAccountChangeEvent } from '@/sync/runtime/orchestration/homeAccountChange';
@@ -112,7 +112,7 @@ import { createUiCoachSuppressionPort } from './usageCoachSuppressions';
 import type { UsageHistoryReadState } from '@happier-dev/protocol/usage/usageSessionEvidence';
 import { canReadUnconvertedSessionHistory, createUsageHistoryEvidenceAdmission, discoverUsageHistorySelection,
     readsUnconvertedTranscriptsOnOpen,
-    openUsageHistorySummaries, projectUsageHistoryTranscript, readUsageHistoryTranscript, UsageHistoryEntry } from '@happier-dev/protocol/usage/usageHistoryRead';
+    openUsageHistorySummaries, projectUsageHistoryTranscript, readUsageHistoryTranscript, UsageHistoryEntry, type UsageHistoryEvidenceRead, type UsageHistoryEvidenceInterruption } from '@happier-dev/protocol/usage/usageHistoryRead';
 import { readUsageHistoryFailure, UsageHistoryResponseHttpError } from './usageHistoryReadState';
 import { canRetryUsageCoverageFailure, createUsageHomeHttpReadError, usagePageReadFamily } from './usageReadFailure';
 import type { UsageCoachSuppressionStateV1 } from '@happier-dev/protocol/usage/coach/coachActions';
@@ -963,7 +963,8 @@ async function readSessionInputPhase(ids: readonly string[], readTranscript: boo
         );
         if (read instanceof Promise) pending.push(read.catch(error => {
             const admitted = demandSignal?.aborted ? null : onFailure(sessionId, error);
-            if (!(error instanceof SessionPartsHttpError) && readUsageHistoryFailure(error).retryable) throw error;
+            if (!(error instanceof SessionPartsHttpError || error instanceof UsageSessionEvidenceInterruptedError)
+                && readUsageHistoryFailure(error).retryable) throw error;
             return admitted;
         }).then(accept));
         else accept(read);
@@ -1008,6 +1009,16 @@ class SessionEvidenceBatchReadError extends RetryableServerResponseError {
     }
 }
 
+/** The selection arrived. Only its still-outstanding Sessions share this cause. */
+class UsageSessionEvidenceInterruptedError extends Error {
+    readonly errorCode: string;
+
+    constructor(cause: unknown) {
+        super('Usage Session evidence stream ended before this Session', { cause });
+        this.errorCode = cause instanceof ServerFetchReadTimeoutError ? 'timeout' : readUsageHistoryFailure(cause).errorCode;
+    }
+}
+
 function sessionEvidenceBatchReadError(error: unknown): unknown {
     return error instanceof Error && 'httpStatus' in error && typeof error.httpStatus === 'number' && error.httpStatus >= 500
         ? new SessionEvidenceBatchReadError(error.httpStatus, readUsageHistoryFailure(error).errorCode) : error;
@@ -1047,7 +1058,7 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
     const readProjected = async (query: UsageQuery, sessionIds: readonly string[] | undefined,
         phaseSignal: AbortSignal | undefined,
         consumeResult: (row: UsageSessionEvidenceResponse['results'][number]) => Promise<void>,
-        candidateSessionIds?: readonly string[], factKinds?: ReturnType<typeof getUsageSessionFactKinds>): Promise<UsageSessionEvidenceResponse> => {
+        candidateSessionIds?: readonly string[], factKinds?: ReturnType<typeof getUsageSessionFactKinds>): Promise<UsageHistoryEvidenceRead> => {
         const currentness = await readAccountCurrentnessSource();
         const input = UsageSessionEvidenceRequestSchema.parse({ nowMs, ...(factKinds ? {
             readWorkFacts: true, workFactKinds: factKinds,
@@ -1058,7 +1069,13 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
             ...(finishedFacts && factKinds ? { [SESSION_SYSTEM_RECORDS_PROTOCOL_HTTP_HEADER]: SESSION_SYSTEM_RECORDS_PROTOCOL_V1_HTTP_HEADER_VALUE } : {}) },
             body: JSON.stringify(input), signal: phaseSignal };
         const observeAdmission = sessionInputs.beginDetailAdmission(origin);
-        const consume = async (response: Response) => {
+        const body: UsageSessionEvidenceResponse = { requests: [], results: [] };
+        const admission = createUsageHistoryEvidenceAdmission(input, () => new SessionPartsInvalidResponseError());
+        const interrupted = (cause: unknown) => admission.interrupted(new UsageSessionEvidenceInterruptedError(cause));
+        const opening = new Set<Promise<void>>();
+        let openingFailure: { error: unknown } | undefined;
+        let transportInterrupted = false;
+        const consume = async (response: Response): Promise<UsageHistoryEvidenceRead> => {
             requireCurrent(context, phaseSignal);
             currentness.assertCurrent();
             if (!response.ok) {
@@ -1066,8 +1083,6 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
                 requireCurrent(context, phaseSignal);
                 throw new UsageHistoryResponseHttpError(response.status, payload, 'request');
             }
-            let body: UsageSessionEvidenceResponse = { requests: [], results: [] };
-            const admission = createUsageHistoryEvidenceAdmission(input, () => new SessionPartsInvalidResponseError());
             const admitSelection = (requests: UsageSessionEvidenceResponse['requests']) => {
                 admission.selection(requests);
                 body.requests = requests;
@@ -1078,8 +1093,6 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
                     observeAdmission(row.sessionId, new SessionPartsHttpError(row.detail.status, row.detail.body));
                 } else if (row.detail?.status === 200 || row.workFacts) observeAdmission(row.sessionId, true);
             };
-            const opening = new Set<Promise<void>>();
-            let openingFailure: { error: unknown } | undefined;
             const queueRow = async (row: UsageSessionEvidenceResponse['results'][number]) => {
                 if (openingFailure) throw openingFailure.error;
                 const task = schedule(() => {
@@ -1091,7 +1104,7 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
                 // hydration owner has queued work. Single-row chunks can overlap.
                 if (schedule.hasWaitingTasks()) await Promise.race(opening);
             };
-            const readStream = async (packed: boolean) => {
+            const readStream = async (packed: boolean): Promise<UsageHistoryEvidenceInterruption | undefined> => {
                 const pending: UsageSessionEvidenceResponse['results'] = [];
                 const receiver = {
                     onRequests: admitSelection,
@@ -1129,7 +1142,15 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
                     let failure: ReturnType<typeof readUsageHistoryFailure> | undefined;
                     try {
                         while (true) {
-                            const chunk = await reader.read();
+                            const chunk = await reader.read().catch(error => {
+                                requireCurrent(context, phaseSignal);
+                                return { error };
+                            });
+                            if (transportInterrupted) return;
+                            if ('error' in chunk) {
+                                failure = readUsageHistoryFailure(chunk.error);
+                                return interrupted(chunk.error);
+                            }
                             receivedBytes += chunk.value?.byteLength ?? 0;
                             reachedEof = chunk.done;
                             requireCurrent(context, phaseSignal);
@@ -1153,13 +1174,20 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
                         reader.releaseLock();
                     }
                 }
-                try { (packedDecoder ?? textDecoder)?.finish(); } catch { throw new SessionPartsInvalidResponseError(); }
-                await consumePending();
+                try { (packedDecoder ?? textDecoder)?.finish(); }
+                catch {
+                    const error = new SessionPartsInvalidResponseError();
+                    const interruption = interrupted(error);
+                    if (interruption) return interruption;
+                    throw error;
+                } finally { await consumePending(); }
+                return interrupted(new SessionPartsInvalidResponseError());
             };
+            let interruption: UsageHistoryEvidenceInterruption | undefined;
             try {
                 const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim();
                 if (mediaType === USAGE_WORK_EVIDENCE_PACKED_MEDIA_TYPE || mediaType === 'application/x-ndjson') {
-                    await readStream(mediaType === USAGE_WORK_EVIDENCE_PACKED_MEDIA_TYPE);
+                    interruption = await readStream(mediaType === USAGE_WORK_EVIDENCE_PACKED_MEDIA_TYPE);
                 }
                 else {
                     const payload: unknown = await response.json().catch(() => null);
@@ -1170,21 +1198,34 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
                         admitRow(row);
                         await queueRow(row);
                     }
+                    admission.finish();
                 }
             } finally {
                 // A failed tail must leave the preceding admitted rows available.
                 await Promise.all(opening);
             }
             if (openingFailure) throw openingFailure.error;
-            admission.finish();
             requireCurrent(context, phaseSignal);
             currentness.assertCurrent();
-            return body;
+            return { ...body, interruption };
         };
         // The Resource already captured this Home authority at admission.
         // Projected phases borrow its transport and finite identity source.
-        return context.readTransport ? await context.readTransport.read(USAGE_SESSION_EVIDENCE_PATH, init, undefined, consume)
-            : await consume(await context.request(USAGE_SESSION_EVIDENCE_PATH, init));
+        try {
+            return context.readTransport ? await context.readTransport.read(USAGE_SESSION_EVIDENCE_PATH, init, undefined, consume)
+                : await consume(await context.request(USAGE_SESSION_EVIDENCE_PATH, init));
+        } catch (error) {
+            requireCurrent(context, phaseSignal);
+            currentness.assertCurrent();
+            if (!(error instanceof ServerFetchReadTimeoutError)) throw error;
+            transportInterrupted = true;
+            const interruption = interrupted(error);
+            await Promise.all(opening);
+            requireCurrent(context, phaseSignal);
+            currentness.assertCurrent();
+            if (openingFailure) throw openingFailure.error;
+            return { ...body, interruption };
+        }
     };
     const readSummary = async (query: UsageQuery, sessionIds: readonly string[] | undefined, ownerSignal?: AbortSignal,
         candidateSessionIds?: readonly string[], priorWork?: ReadonlyMap<string, SessionInputEvidence | null>) => {
@@ -1276,6 +1317,10 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
             const [coachResult, fullResult] = await Promise.allSettled([coach, full]);
             if (coachResult.status === 'rejected') throw coachResult.reason;
             if (fullResult.status === 'rejected') throw fullResult.reason;
+            const coachInterruption = coachResult.value?.interruption;
+            if (coachInterruption) {
+                for (const id of coachInterruption.sessionIds) extended.set(id, { error: coachInterruption.error });
+            }
             if (fullResult.value) {
                 for (const [id, input] of fullResult.value.inputs) extended.set(id, input);
             }
@@ -1677,7 +1722,10 @@ async function readHowYouWorkEvidence(context: UsageQueryAccountContext, query: 
         const readPhase = async (phaseQuery: UsageQuery, ids: readonly string[]) => {
             if (ids.length === 0) return;
             try {
-                await readProjected(phaseQuery, ids, ownerSignal, row => open(row.sessionId, row));
+                const { interruption } = await readProjected(phaseQuery, ids, ownerSignal, row => open(row.sessionId, row));
+                if (interruption) {
+                    for (const id of interruption.sessionIds) completed.set(id, { error: interruption.error });
+                }
             } catch (error) {
                 requireCurrent(context, ownerSignal);
                 const streamFailure = sessionEvidenceBatchReadError(error);
