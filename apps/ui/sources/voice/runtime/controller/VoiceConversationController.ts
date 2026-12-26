@@ -272,7 +272,7 @@ export type VoiceToolFollowUp = Readonly<{
   noteTold(): void;
 }>;
 
-type ResponseInput = { origin: SpokenActionTurnOrigin; audioItemId?: string; personTurnSeq?: number; hasToolCalls?: boolean; stopped?: boolean; followUp?: VoiceToolFollowUp;
+type ResponseInput = { origin: SpokenActionTurnOrigin; audioItemId?: string; speechTurnSeq?: number; personTurnSeq?: number; hasToolCalls?: boolean; stopped?: boolean; followUp?: VoiceToolFollowUp;
   /** Only for a service that doesn't name its replies: see releaseAnsweredTurn. */
   toolsRunning?: number; answered?: boolean; contextAdded?: boolean };
 
@@ -328,34 +328,13 @@ type Attempt = {
   silentSince: number | null;
   decisionLedger: VoiceSpokenDecisionLedger;
   unregisterDecisionLedger: () => void;
-  currentResponseInterrupted: boolean;
   pendingReadoutForReply: ReadonlySet<string> | null;
   replyIdForReadout: string | null;
-  replyFinishedForReadout: boolean;
-  outputStoppedForReadout: boolean;
-  /** Since when the person speaks over the reply that reads a question out. Whether that cut it shows when the reply ends. */
-  speechOverReadoutAtMs: number | null;
 };
 
 function invalidatePendingReadout(attempt: Attempt): void {
-  attempt.currentResponseInterrupted = true;
   attempt.pendingReadoutForReply = null;
-  attempt.replyFinishedForReadout = false;
-  attempt.outputStoppedForReadout = false;
-  attempt.speechOverReadoutAtMs = null;
-}
-
-function maybeMarkPendingReadoutComplete(attempt: Attempt): void {
-  if (
-    attempt.currentResponseInterrupted
-    || !attempt.replyFinishedForReadout
-    || !attempt.outputStoppedForReadout
-    || !attempt.pendingReadoutForReply?.size
-  ) {
-    return;
-  }
-  attempt.decisionLedger.markObservedRequestsReadOut(attempt.pendingReadoutForReply);
-  attempt.pendingReadoutForReply = null;
+  attempt.replyIdForReadout = null;
 }
 
 function readResponseStop(attempt: Attempt, responseId: string): AbortController {
@@ -883,7 +862,7 @@ export function createVoiceConversationController(
     connectionId = attempt.connectionSequence,
   ): Promise<void> => {
     if (!connection) return;
-    let speech: Readonly<{ privacy: AbortSignal; itemId?: string }> | undefined;
+    let speech: Readonly<{ privacy: AbortSignal; itemId?: string; personTurnSeq?: number }> | undefined;
     const privateAudioItems = new Set<string>();
     try {
       for await (const control of connection.controlEvents(attempt.abortController.signal)) {
@@ -908,7 +887,11 @@ export function createVoiceConversationController(
           const privacy = readPrivateEntryMediaSignal();
           if (event.type === 'input_speech_started') {
             if (speech?.privacy.aborted && speech.itemId) privateAudioItems.add(speech.itemId);
-            speech = { privacy, ...(event.itemId ? { itemId: event.itemId } : {}) };
+            speech = {
+              privacy,
+              itemId: event.itemId,
+              personTurnSeq: privacy.aborted ? undefined : attempt.decisionLedger.beginPersonTurn(),
+            };
           }
           const userTranscript = event.type === 'transcript' && event.event.role === 'user' ? event.event : null;
           if (userTranscript || event.type === 'input_speech_started' || event.type === 'input_speech_stopped'
@@ -953,7 +936,11 @@ export function createVoiceConversationController(
           if (event.type === 'input_audio_committed') {
             // Hold to talk may end without a detected stop.
             attempt.silentSince ??= Date.now();
-            const input: ResponseInput = { origin: 'synthetic', audioItemId: event.itemId };
+            const input: ResponseInput = {
+              origin: 'synthetic',
+              audioItemId: event.itemId,
+              speechTurnSeq: !speech?.itemId || speech.itemId === event.itemId ? speech?.personTurnSeq : undefined,
+            };
             recordResponseInput(attempt, input, true);
             continue;
           }
@@ -961,7 +948,8 @@ export function createVoiceConversationController(
             if (event.itemId === undefined) {
               // The SDK's finished mic callback has no independent response
               // identity. A later host input replaces this conservative fallback.
-              const personTurnSeq = attempt.decisionLedger.beginPersonTurn();
+              const personTurnSeq = speech?.personTurnSeq ?? attempt.decisionLedger.beginPersonTurn();
+              speech = undefined;
               deps.onPersonTurnAdmitted?.(attempt.decisionLedger, personTurnSeq);
               const input: ResponseInput = { origin: 'person', personTurnSeq };
               recordResponseInput(attempt, input, true);
@@ -983,27 +971,17 @@ export function createVoiceConversationController(
               if (input) {
                 input.origin = 'person';
                 if (input.personTurnSeq === undefined) {
-                  input.personTurnSeq = attempt.decisionLedger.beginPersonTurn();
+                  input.personTurnSeq = input.speechTurnSeq ?? attempt.decisionLedger.beginPersonTurn();
                   deps.onPersonTurnAdmitted?.(attempt.decisionLedger, input.personTurnSeq);
                 }
               }
             }
             continue;
           }
-          if (event.type === 'input_speech_started') {
-            // A reply that is still made, or whose provider cuts it by itself, ends here. A finished one plays on until the speech is taken for an interruption.
-            if (deps.clientRequestsResponses && attempt.replyFinishedForReadout && attempt.pendingReadoutForReply?.size) attempt.speechOverReadoutAtMs ??= Date.now();
-            else invalidatePendingReadout(attempt);
-          }
           if (event.type === 'input_speech_stopped') attempt.silentSince = Date.now();
           if (event.type === 'input_speech_started' || event.type === 'assistant_output_started') attempt.silentSince = null;
           // The end of words that the person spoke over: the silence begins only here.
           if (event.type === 'assistant_output_stopped' && attempt.silentSince !== null) attempt.silentSince = Date.now();
-          if (event.type === 'assistant_output_started') {
-            if (attempt.pendingReadoutForReply && (event.responseId === undefined || event.responseId === attempt.replyIdForReadout)) {
-              attempt.decisionLedger.markReadoutBegun(attempt.pendingReadoutForReply);
-            }
-          }
           // A provider that answers by itself owes its reply from here, before it commits the audio.
           if (event.type === 'input_speech_stopped' && !deps.clientRequestsResponses) attempt.replyAwaited = true;
           if ((event.type === 'assistant_output_started' || event.type === 'assistant_output_stopped') && attempt.replySign !== 'response') {
@@ -1026,17 +1004,12 @@ export function createVoiceConversationController(
             continue;
           }
           if (event.type === 'assistant_output_started' && event.responseId) attempt.responseInputs.get(event.responseId)?.followUp?.noteTold();
-          // The word said before a tool call can end after the question began. Only the question's own end counts.
-          if (event.type === 'assistant_output_stopped'
-            && (event.responseId === undefined || event.responseId === attempt.replyIdForReadout)) {
-            const overAt = attempt.speechOverReadoutAtMs;
-            // It ended before the speech could cut it, so the person began in its last moment and heard what was asked.
-            if (overAt !== null && Date.now() - overAt >= VOICE_RUNTIME_CONFIG_DEFAULTS.turnTaking.endpointHysteresis.confirmMs) {
+          if (event.type === 'assistant_output_started') {
+            if (attempt.replySign !== 'response') {
+              attempt.decisionLedger.markReadoutBegun();
+            } else if (attempt.pendingReadoutForReply && (event.responseId === undefined || event.responseId === attempt.replyIdForReadout)) {
+              attempt.decisionLedger.markReadoutBegun(attempt.pendingReadoutForReply);
               invalidatePendingReadout(attempt);
-            } else {
-              attempt.outputStoppedForReadout = true;
-              attempt.speechOverReadoutAtMs = null;
-              maybeMarkPendingReadoutComplete(attempt);
             }
           }
           if (event.type === 'response_created') {
@@ -1049,13 +1022,9 @@ export function createVoiceConversationController(
               attempt.responseRequested = !deps.clientRequestsResponses;
             }
             if (isStopped(attempt, event.responseId)) continue;
-            attempt.currentResponseInterrupted = false;
             attempt.responseRequested = !deps.clientRequestsResponses;
             attempt.pendingReadoutForReply = attempt.decisionLedger.snapshotPendingReadout();
             attempt.replyIdForReadout = event.responseId;
-            attempt.replyFinishedForReadout = false;
-            attempt.outputStoppedForReadout = false;
-            attempt.speechOverReadoutAtMs = null;
             if (!attempt.responseInputs.has(event.responseId)) {
               attempt.responseInputs.set(event.responseId, attempt.pendingResponseInput ?? { origin: unattendedTurnOrigin(attempt) });
               attempt.pendingResponseInput = null;
@@ -1073,11 +1042,9 @@ export function createVoiceConversationController(
             // It may have been text alone, gone on to another tool, or failed: it is not asked for again.
             input?.followUp?.noteTold();
             if (attempt.activeToolResponseIds.has(event.responseId)) {
-              attempt.pendingReadoutForReply = null;
-            } else {
-              attempt.replyFinishedForReadout = true;
-              if (!isAnswering()) attempt.silentSince = null;
-              maybeMarkPendingReadoutComplete(attempt);
+              if (attempt.replyIdForReadout === event.responseId) invalidatePendingReadout(attempt);
+            } else if (!isAnswering()) {
+              attempt.silentSince = null;
             }
             continue;
           }
@@ -1255,12 +1222,8 @@ export function createVoiceConversationController(
         return ledger;
       })(),
       unregisterDecisionLedger: () => {},
-      currentResponseInterrupted: false,
       pendingReadoutForReply: null,
       replyIdForReadout: null,
-      replyFinishedForReadout: false,
-      outputStoppedForReadout: false,
-      speechOverReadoutAtMs: null,
     };
     attempt.unregisterDecisionLedger = registerActiveVoiceDecisionLedger(attempt.decisionLedger);
     const claiming = claimAttemptOwnership(attempt);

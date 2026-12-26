@@ -5,6 +5,7 @@ import { fireAndForget } from '@/utils/system/fireAndForget';
 import { createAttemptGuard } from '@/utils/timing/attemptGuard';
 import { storage } from '@/sync/domains/state/storage';
 import { t } from '@/text';
+import { resolveSpokenPermissionDecision } from '@/sync/domains/permissions/resolveSpokenPermissionDecision';
 import { presentVoiceUsageLimitMessage } from '@/voice/runtime/machine/voiceMachineErrorCopy';
 import { classifyVoiceMachineError, createVoiceMachineError, VoiceMachineFailure } from '@/voice/runtime/machine/voiceMachineError';
 import type { SessionAddress } from '@/sync/domains/session/sessionAddress';
@@ -23,7 +24,7 @@ import {
 } from '@/voice/runtime/input/recordedAudioTranscriptionController';
 import { VOICE_AGENT_GLOBAL_SESSION_ID } from '@/voice/agent/voiceAgentGlobalSessionId';
 import { voiceAgentSessions } from '@/voice/agent/voiceAgentSessions';
-import { beginLocalVoiceSpokenDecisionLedger } from '@/sync/ops/actions/voiceActionApprovalAuthority';
+import { beginLocalVoiceSpokenDecisionLedger, readLocalVoiceSpokenDecisionLedger } from '@/sync/ops/actions/voiceActionApprovalAuthority';
 import { VoiceRunStopUnconfirmedError } from '@/voice/runtime/execution/voiceRunStopReconciliation';
 import { speakAssistantText } from '@/voice/output/speakAssistantText';
 import { localVoiceTtsController } from '@/voice/backends/tts/localVoiceTtsController';
@@ -137,6 +138,7 @@ type LocalVoiceCaptureAdmission = {
   captureAttempt: LocalVoiceCaptureAttempt;
   captureAbortController: AbortController;
   inputEnabled: boolean;
+  speechTurnSeq?: number;
   currentUiContext?: VoiceCurrentUiToolPort;
   currentUiContextRetirementController?: AbortController;
   currentUiContextAutomaticUpdateProjector?: CurrentUiContextAutomaticUpdateProjector;
@@ -168,12 +170,15 @@ const localVoiceCaptureOwner = createLocalVoiceCaptureOwner({
   onSpeechCandidateStart: ({ controlSessionId }) => {
     const admission = readCaptureAdmission(controlSessionId);
     if (!admission || isPrivateEntryOpen()) return;
+    admission.speechTurnSeq ??= readLocalVoiceSpokenDecisionLedger(voiceAgentSessions)?.beginPersonTurn();
     bargeInController.onUserSpeechCandidate({
       sessionId: controlSessionId,
       bargeInEnabled: isVoiceBargeInEnabled(admission.captureAttempt.settings),
     });
   },
   onSpeechCandidateFalseAlarm: ({ controlSessionId }) => {
+    const admission = readCaptureAdmission(controlSessionId);
+    if (admission) admission.speechTurnSeq = undefined;
     bargeInController.cancelUserSpeechCandidate({ sessionId: controlSessionId });
   },
   onPartialTranscript: ({ controlSessionId, transcript }) => {
@@ -774,6 +779,7 @@ async function discardAndRestartEndpointCapture(
   provider: EndpointDrivenCaptureProvider,
 ): Promise<void> {
   // Capture owns one utterance per endpoint. Discard these words without moving the pending turn.
+  admission.speechTurnSeq = undefined;
   await localVoiceCaptureOwner.stopEndpointDrivenCapture({
     adaptiveConfig: resolveAdaptiveInterruptionConfig(), provider, sessionId: captureAttempt.controlSessionId,
   });
@@ -806,6 +812,8 @@ function handleRuntimeOwnedEndpointSignal(signal: TurnEndpointSignal): boolean {
           confidence: signal.confidence,
           speakingElapsedMs: resolveBargeInSpeakingElapsedMs(signal.detectedAt),
           bargeInEnabled: isVoiceBargeInEnabled(settings),
+          answersPresentedRequest: !!resolveSpokenPermissionDecision(signal.transcript ?? '', { yes: t('common.yes'), no: t('common.no') })
+            && readLocalVoiceSpokenDecisionLedger(voiceAgentSessions)?.canAnswerPresentedRequest(admission.speechTurnSeq),
           onTakeOver: () => !captureAttempt.toComposer && !activeNativePermissionInput?.canAccept()
             ? takeOverSharedWork(admission, captureAttempt) : Promise.resolve(false),
         });
@@ -957,9 +965,8 @@ async function readNativeTurnMessage(
   text: string,
   listen: boolean,
   isPromptCurrent: () => boolean,
-  onReady: () => void,
+  onStarted: () => void,
   playbackEpoch = playbackController.captureEpoch(),
-  onHeard?: () => void,
 ): Promise<void> {
   const sessionId = captureAttempt.controlSessionId;
   const isCurrent = () => isPromptCurrent() && isCaptureAttemptCurrent(admission, captureAttempt);
@@ -975,9 +982,8 @@ async function readNativeTurnMessage(
   if (!isCurrent() || !playbackController.isEpochCurrent(playbackEpoch)) return;
   const { config } = resolveLocalVoiceAdapterSettings(captureAttempt.settings);
   if (config?.tts?.autoSpeakReplies === false) return;
-  // Stop duplex recognition during readout, so its own speech cannot
-  // interrupt the native model turn.
-  if (localVoiceCaptureOwner.isCaptureActive(sessionId)) {
+  const duplex = listen && isEndpointDrivenCaptureProvider(captureAttempt.provider) && isVoiceBargeInEnabled(captureAttempt.settings);
+  if (!duplex && localVoiceCaptureOwner.isCaptureActive(sessionId)) {
     await localVoiceCaptureOwner.stopSession(sessionId);
     if (!isCurrent() || !playbackController.isEpochCurrent(playbackEpoch)) return;
   }
@@ -990,13 +996,13 @@ async function readNativeTurnMessage(
       networkTimeoutMs: resolveVoiceNetworkTimeoutMs(config?.networkTimeoutMs, 15_000),
       registerPlaybackStopper: stopper => registerPlaybackStopper(() => { interrupted = true; stopper(); }),
       onSpeaking: () => {
-        if (!isCurrent()) return;
+        if (!isCurrent() || spoken) return;
         spoken = true;
+        onStarted();
         noteTtsStarted(text, assistantEntryId);
         voiceConversationRuntimeMachine.transitionToSpeaking({ controlSessionId: sessionId });
       },
     });
-    if (spoken && !interrupted && isCurrent()) onHeard?.();
   } catch (error) {
     if (!isCurrent() || interrupted) return;
     // Only speech failed. Keep the native turn and its pending request alive
@@ -1008,7 +1014,10 @@ async function readNativeTurnMessage(
   if (!isCurrent() || interrupted) return;
   voiceConversationRuntimeMachine.transitionToThinking({ controlSessionId: sessionId });
   if (!listen || !spoken || !isCaptureInputEnabled(admission, captureAttempt)) return;
-  onReady();
+  if (localVoiceCaptureOwner.isCaptureActive(sessionId)) {
+    voiceConversationRuntimeMachine.transitionToListening({ controlSessionId: sessionId });
+    return;
+  }
   await voiceConversationRuntimeMachine.rearmListening({
     controlSessionId: sessionId,
     startListening: signal => startCaptureForAdmission(admission, captureAttempt, signal),
@@ -1045,7 +1054,7 @@ function startNativePermissionInput(admission: LocalVoiceCaptureAdmission, captu
     signal: admission.captureAbortController.signal,
     readVoiceAgentHandle: () => voiceAgentSessions.readVoiceAgentHandle(sessionId),
     isConversationTurnPending: () => activeTurnAbortSessionId === sessionId,
-    readOut: (text, listen, isCurrent, onReady) => readNativeTurnMessage(admission, captureAttempt, text, listen, isCurrent, onReady),
+    readOut: (text, listen, isCurrent, onStarted) => readNativeTurnMessage(admission, captureAttempt, text, listen, isCurrent, onStarted),
     commitTranscript: (text, localId) => voiceAgentSessions.commitUserTranscript(sessionId, text, localId),
     onResponding: () => voiceConversationRuntimeMachine.transitionToThinking({ controlSessionId: sessionId }),
     onResponseSettled: async result => {
@@ -1399,7 +1408,9 @@ async function stopSttAndSend(
   }
   const privacy = readPrivateEntryMediaSignal();
   const dispatch = prepareVoiceTextTurn({ sessionId, playbackController, voiceAgentSessions });
-  const permissionResponse = activeNativePermissionInput?.captureResponse();
+  const speechTurnSeq = admission.speechTurnSeq;
+  admission.speechTurnSeq = undefined;
+  const permissionResponse = activeNativePermissionInput?.captureResponse(speechTurnSeq);
   voiceConversationRuntimeMachine.transitionToTranscribing({ controlSessionId: sessionId });
 
   const endpointDecision = await localVoiceCaptureOwner.stopEndpointDrivenCapture({
@@ -1459,6 +1470,7 @@ async function stopSttAndSend(
     dispatch({
       settings: captureAttempt.settings,
       userText: endpointDecision.transcript,
+      speechTurnSeq,
       onTtsStarted: noteTtsStarted,
       onAssistantFinalAvailable: noteAssistantFinalAvailable,
       onTtsStopped: noteTtsStopped,
@@ -1559,8 +1571,8 @@ export function announceLocalVoiceAgentAssistantText(sessionId: string, text: st
     if (shouldSpeak?.() === false || exact?.signal.aborted) return;
     if (await activeNativePermissionInput?.waitForPendingReadout()) return;
     await readNativeTurnMessage(admission, admission.captureAttempt, text, true,
-      () => !exact || !exact.signal.aborted && shouldSpeak?.() !== false, () => {},
-      waited ? playbackController.captureEpoch() : requestedEpoch, exact?.heard);
+      () => !exact || !exact.signal.aborted && shouldSpeak?.() !== false, exact?.heard ?? (() => {}),
+      waited ? playbackController.captureEpoch() : requestedEpoch);
   });
   announcementTail = announcement.catch(() => {});
   fireAndForget(announcement, { tag: 'voice.nativeSession.announce' });

@@ -62,6 +62,8 @@ export type VoiceBargeInSignal = Readonly<{
     confidence?: number | null;
     /** Defaults to enabled; pass false to short-circuit (settings-driven). */
     bargeInEnabled?: boolean;
+    /** A short spoken decision for a request already presented to this person. */
+    answersPresentedRequest?: boolean;
     /** A directed command for the shared controls, after rejecting playback echo. */
     onTakeOver?: () => Promise<boolean>;
 }>;
@@ -214,9 +216,8 @@ export function createVoiceBargeInController(deps: VoiceBargeInControllerDeps): 
                 return 'taken_over';
             }
             const stopOnly = control === 'stop' || control === 'stop_speaking';
-            // Directed stops bypass the protected head after echo rejection.
-            // Ordinary speech still uses the protected head and backchannel rules.
-            const backchannel = stopOnly || control === 'stop_then_request' ? null : resolveBackchannelDecision({
+            // Directed stops and answers to a presented request skip the short-utterance filter after echo rejection.
+            const backchannel = stopOnly || control === 'stop_then_request' || signal.answersPresentedRequest ? null : resolveBackchannelDecision({
                 config: adaptiveConfig,
                 transcript: signal.transcript,
                 durationMs: signal.durationMs,

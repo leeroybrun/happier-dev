@@ -86,6 +86,24 @@ describe('voiceBargeInController', () => {
         expect(counters.backchannelSuppressed).toBe(1);
     });
 
+    it('submits a Yes to a presented question during playback', async () => {
+        let now = 10_000;
+        const { machine, controller } = createHarness(() => now);
+        await driveToSpeaking(machine, 's1');
+        controller.onTtsStarted('Should I open the folder?');
+        now += 450;
+
+        await expect(controller.handleUserSpeechDuringPlayback({
+            sessionId: 's1',
+            source: 'native_vad',
+            transcript: 'Yes',
+            speakingElapsedMs: 450,
+            durationMs: 150,
+            answersPresentedRequest: true,
+        })).resolves.toBe('submit');
+        expect(machine.getSnapshot()).toMatchObject({ state: 'listening' });
+    });
+
     it('does NOT barge-in inside the protected-head window even for substantive speech', async () => {
         const { machine, resolveInterruptionCandidate, controller, telemetry } = createHarness();
         await driveToSpeaking(machine, 's1');

@@ -386,7 +386,7 @@ describe('sendVoiceTextTurn native-session transcript ownership', () => {
         const ledger = readLocalVoiceSpokenDecisionLedger(voiceAgentSessions)!;
         ledger.beginPersonTurn();
         ledger.recordRequestObserved(`approval:${artifactId}`);
-        ledger.markObservedRequestsReadOut();
+        ledger.markReadoutBegun();
       }
       setVoiceSessionSnapshot({ adapterId: 'local_conversation', sessionId: VOICE_AGENT_GLOBAL_SESSION_ID,
         status: 'connected', mode: 'listening', canStop: true });

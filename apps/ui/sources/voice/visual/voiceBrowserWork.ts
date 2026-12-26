@@ -6,7 +6,7 @@ import {
 import type { VoiceVisualSelection } from '@happier-dev/protocol/voice/voiceVisualFeatureContract';
 
 import { t } from '@/text';
-import { describeReviewedForm, summarizeReviewedForm } from './voiceReviewedForm';
+import { summarizeReviewedForm } from './voiceReviewedForm';
 import { randomUUID } from '@/platform/randomUUID';
 import { recordActiveVoiceSpokenRequestObserved, reserveActiveVoiceSpokenRequestReadout, type VoiceApprovalAsk, type VoiceApprovalGuidance } from '@/sync/ops/actions/voiceActionApprovalAuthority';
 import { resolveActionExecutionFailureMessage } from '@/sync/ops/actions/resolveActionExecutionFailureMessage';
@@ -60,8 +60,8 @@ export type VoiceBrowserWork = Readonly<{
     handBack(): Promise<void>;
     /** Settle one review with an admitted decision. `by` says who is told the outcome or asked again. */
     decide(reviewId: string, decision: 'approve' | 'reject', by: 'voice' | 'tap'): Promise<VoiceBrowserActionResult>;
-    /** The question of the form under review, for an answer that came before it was asked: only where it goes, when the person heard it begin and the card shows them the rest. */
-    askAgain(begun: boolean): VoiceBrowserActionResult | null;
+    /** The question of the form under review, for an answer that came before it was asked. */
+    askAgain(): VoiceBrowserActionResult | null;
     /** The form under review as an open request, for a read of the requests that wait. */
     readRequest(): Readonly<{ artifactId: string; status: 'open'; actionId: 'browser.automation.click'; summary: string; voiceApprovalGuidance: VoiceApprovalGuidance }> | null;
 }>;
@@ -210,7 +210,7 @@ export function createVoiceBrowserWork(host: Readonly<{
         return delivery === 'reply' ? handReviewToVoice(review) : { ok: true, result: null };
     }
 
-    /** Voice reads this review out; the ledger admits a yes only in a later turn, once that read-out completed. */
+    /** Voice reads this review out; the ledger admits a yes only in a later turn, once that read-out begins. */
     function handReviewToVoice(open: Pick<NonNullable<VoiceBrowserWorkState['review']>, 'id' | 'form' | 'changed'>): VoiceBrowserActionResult {
         recordActiveVoiceSpokenRequestObserved(`approval:${open.id}`, { created: true });
         patch({ review: { ...open, spoken: true } });
@@ -412,18 +412,9 @@ export function createVoiceBrowserWork(host: Readonly<{
             return review && { artifactId: review.id, status: 'open', actionId: 'browser.automation.click',
                 summary: summarizeReviewedForm(review.form), voiceApprovalGuidance: host.readApprovalGuidance() };
         },
-        askAgain(begun) {
+        askAgain() {
             const review = state?.phase === 'review' ? state.review : null;
-            if (!review) return null;
-            if (!begun || !host.present()) return handReviewToVoice(review);
-            const [destination] = describeReviewedForm(review.form);
-            return {
-                ok: true,
-                result: { kind: 'approval_request_created', artifactId: review.id, actionId: 'browser.automation.click' },
-                voiceApprovalGuidance: host.readApprovalGuidance(),
-                voiceApprovalQuestion: `${[...(review.changed ? [t('voicePresence.browserWork.changed')] : []), t('voicePresence.browserWork.ready'),
-                    `${destination.label}: ${destination.value}`].join('. ')}.`,
-            };
+            return review ? handReviewToVoice(review) : null;
         },
     };
 

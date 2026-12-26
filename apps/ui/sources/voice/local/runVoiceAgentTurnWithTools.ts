@@ -145,6 +145,7 @@ export async function runVoiceAgentTurnWithTools(params: Readonly<{
   context?: string;
   turnOrigin?: SpokenActionTurnOrigin;
   continuesPersonTurn?: boolean;
+  speechTurnSeq?: number;
   durableLocalId: string;
   currentToolSessionId?: string | null;
   currentToolSessionAddress?: SessionAddress | null;
@@ -186,7 +187,7 @@ export async function runVoiceAgentTurnWithTools(params: Readonly<{
   const resumedTurnSeq = params.continuesPersonTurn ? decisionLedger.currentPersonTurnSeq() || undefined : undefined;
   // A reply that goes on after a tap may look at what the person shared, but the host opened it: it is not the person's own yes.
   const effectiveTurnOrigin: SpokenActionTurnOrigin = params.turnOrigin ?? 'person';
-  const personTurnSeq = resumedTurnSeq ?? (effectiveTurnOrigin === 'person' ? decisionLedger.beginPersonTurn() : undefined);
+  const personTurnSeq = resumedTurnSeq ?? (effectiveTurnOrigin === 'person' ? params.speechTurnSeq ?? decisionLedger.beginPersonTurn() : undefined);
   if (personTurnSeq !== undefined) {
     await admitVoiceVisualTurn(decisionLedger, personTurnSeq,
       params.voiceAgentSessions.readVoiceAgentHandle?.(params.sessionId)?.accountLifetime.scope ?? storage.getState().profileScope);

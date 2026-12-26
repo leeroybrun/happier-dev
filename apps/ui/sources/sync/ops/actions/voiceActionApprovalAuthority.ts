@@ -22,20 +22,17 @@ export type VoiceSpokenDecisionLedger = Readonly<{
   /** Host-only: advances only when a new person utterance/text turn enters this conversation. */
   beginPersonTurn(): number;
   currentPersonTurnSeq(): number;
-  /** Records a request observed by Voice at the current turn; still unanswerable until read-out completes. */
+  /** Records a request observed by Voice at the current turn; still unanswerable until playback begins. */
   recordRequestObserved(requestKey: string, options?: Readonly<{ created?: boolean }>): void;
   /** Reserves the read-out for host playback, outside ordinary model replies. */
   reserveReadout(requestKey: string): () => void;
   /** Host-only: captures which pending requests exist when a spoken reply starts. */
   snapshotPendingReadout(): ReadonlySet<string>;
   /** Host-only: the spoken reply that reads these out can be heard now. */
-  markReadoutBegun(keys: ReadonlySet<string>): void;
-  /** Whether the person heard this question at least begin, so that a short one can stand for it. */
-  hasReadoutBegun(requestKey: string): boolean;
-  /** Whether the person heard another question of this family, but not this one: their answer was for the other. */
+  markReadoutBegun(keys?: ReadonlySet<string>): void;
+  hasObservedRequest(requestKey: string): boolean;
   heardOnlyAnother(requestKey: string, family: string): boolean;
-  /** Host-only: called only when the spoken reply finishes audio playback without interruption. */
-  markObservedRequestsReadOut(keys?: ReadonlySet<string>): void;
+  canAnswerPresentedRequest: (personTurnSeq: number | undefined) => boolean;
   canDecide(requestKey: string, turnOrigin: VoiceSpokenTurnOrigin | undefined, personTurnSeq: number | undefined): boolean;
   consumeDecision(requestKey: string, turnOrigin: VoiceSpokenTurnOrigin | undefined, personTurnSeq: number | undefined): boolean;
 }>;
@@ -44,7 +41,6 @@ export function createVoiceSpokenDecisionLedger(): VoiceSpokenDecisionLedger {
   let currentTurnSeq = 0;
   const pendingReadout = new Map<string, 'reply' | (() => void)>();
   const presentedAtTurn = new Map<string, number>();
-  const begun = new Set<string>();
   /** Read out before a newer request came: a yes now is for the newer one, until this one is asked again. */
   const superseded = new Set<string>();
   const consumedTurns = new Set<number>();
@@ -53,7 +49,7 @@ export function createVoiceSpokenDecisionLedger(): VoiceSpokenDecisionLedger {
     presentedAtTurn.clear();
   };
 
-  const heard = (requestKey: string) => begun.has(requestKey) || presentedAtTurn.has(requestKey) || superseded.has(requestKey);
+  const hasObservedRequest = (requestKey: string) => pendingReadout.has(requestKey) || presentedAtTurn.has(requestKey) || superseded.has(requestKey);
 
   const canDecide = (
     requestKey: string,
@@ -83,7 +79,6 @@ export function createVoiceSpokenDecisionLedger(): VoiceSpokenDecisionLedger {
       // Re-reading an already-presented request in list/get must not reset it;
       // only an unknown request or a newly created one starts as pending read-out.
       if (options?.created) {
-        begun.delete(requestKey);
         presentedAtTurn.delete(requestKey);
         supersedeReadOut();
         pendingReadout.set(requestKey, 'reply');
@@ -92,7 +87,6 @@ export function createVoiceSpokenDecisionLedger(): VoiceSpokenDecisionLedger {
       }
     },
     reserveReadout(requestKey) {
-      begun.delete(requestKey);
       presentedAtTurn.delete(requestKey);
       superseded.delete(requestKey);
       const heard = () => {
@@ -107,13 +101,10 @@ export function createVoiceSpokenDecisionLedger(): VoiceSpokenDecisionLedger {
     snapshotPendingReadout() {
       return new Set([...pendingReadout.keys()].filter(key => pendingReadout.get(key) === 'reply'));
     },
+    hasObservedRequest,
+    heardOnlyAnother: (requestKey, family) => !presentedAtTurn.has(requestKey) && !superseded.has(requestKey)
+      && [...presentedAtTurn.keys(), ...superseded].some(key => key.startsWith(family)),
     markReadoutBegun(keys) {
-      for (const key of keys) if (typeof pendingReadout.get(key) !== 'function') begun.add(key);
-    },
-    hasReadoutBegun: requestKey => begun.has(requestKey),
-    heardOnlyAnother: (requestKey, family) => !heard(requestKey)
-      && [...begun, ...presentedAtTurn.keys(), ...superseded].some(key => key.startsWith(family)),
-    markObservedRequestsReadOut(keys) {
       if (pendingReadout.size === 0) return;
       const targets = [...(keys ?? pendingReadout.keys())].filter(key => pendingReadout.get(key) === 'reply');
       if (targets.length === 0) return;
@@ -122,6 +113,12 @@ export function createVoiceSpokenDecisionLedger(): VoiceSpokenDecisionLedger {
         presentedAtTurn.set(key, currentTurnSeq);
         pendingReadout.delete(key);
       }
+    },
+    canAnswerPresentedRequest: personTurnSeq => {
+      for (const key of presentedAtTurn.keys()) {
+        if (canDecide(key, 'person', personTurnSeq)) return true;
+      }
+      return false;
     },
     canDecide,
     consumeDecision(requestKey, turnOrigin, personTurnSeq) {

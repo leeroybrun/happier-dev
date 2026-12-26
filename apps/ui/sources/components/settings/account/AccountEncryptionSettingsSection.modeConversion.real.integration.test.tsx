@@ -1247,7 +1247,7 @@ it.each([
                 const inApp = { surface: 'ui', serverId: scope.serverId } as const;
                 const decision = { artifactId, decision: 'approve' };
                 // The person heard the whole question and says yes in their next turn. That is still not a press.
-                decisionLedger.markObservedRequestsReadOut();
+                decisionLedger.markReadoutBegun();
                 const answer = JSON.parse(await tools.action_execute!({ actionId: 'approval.request.decide', input: decision },
                     { serverId: scope.serverId, effectId: randomUUID(), turnOrigin: 'person', personTurnSeq: decisionLedger.beginPersonTurn() }));
                 expect({ answer, migrations }).toMatchObject({ answer: { ok: false, errorCode: 'present_user_required' }, migrations: [] });

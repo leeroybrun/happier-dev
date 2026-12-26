@@ -232,25 +232,18 @@ async function startCall(privacy: Partial<typeof settingsDefaults.voice.privacy>
             await goesOn;
             return result!;
         },
-        /** Voice says its reply; the person may speak over it, or only in its last moment. The word before the tool call may end only now. */
-        async reads({ over = false, wordEnds = false, lastMoment = false } = {}) {
+        /** Emits the event order around playback, with an optional speech onset. */
+        async reads({ over = false, before = false, wordEnds = false, lastMoment = false } = {}) {
             const wordId = `reply-${reply}`;
             const responseId = `reply-${++reply}`;
             deliver({ type: 'response_created', responseId });
+            if (before) deliver({ type: 'input_speech_started' });
             deliver({ type: 'assistant_output_started', responseId });
-            await new Promise(resolve => setTimeout(resolve, 0));
-            const beganAt = Date.now();
             deliver({ type: 'response_finished', responseId });
-            if ((over || lastMoment) && !wordEnds) deliver({ type: 'input_speech_started' });
-            if (wordEnds) {
-                deliver({ type: 'assistant_output_stopped', responseId: wordId });
-                if (over) deliver({ type: 'input_speech_started' });
-            }
-            await new Promise(resolve => setTimeout(resolve, 0));
-            const later = over ? vi.spyOn(Date, 'now').mockReturnValue(beganAt + VOICE_RUNTIME_CONFIG_DEFAULTS.turnTaking.endpointHysteresis.confirmMs + 1_000) : null;
+            if (wordEnds) deliver({ type: 'assistant_output_stopped', responseId: wordId });
+            if (over || lastMoment) deliver({ type: 'input_speech_started' });
             deliver({ type: 'assistant_output_stopped', responseId });
             await new Promise(resolve => setTimeout(resolve, 0));
-            later?.mockRestore();
         },
         tap: (artifactId: string) => createDefaultActionExecutor().execute('approval.request.decide', { artifactId, decision: 'approve' },
             { surface: 'ui', authority: 'present_user', serverId }),
@@ -408,33 +401,18 @@ describe('What Voice asks aloud before it does something', () => {
         expect(asked.summary).not.toContain(t('voiceSurface.approvalDetailsOnScreen'));
     });
 
-    it('answers a yes that came over the question with one short question, asks the same request again and then does exactly that', async () => {
+    it('executes the same request on a yes spoken while the question is playing', async () => {
         await begin();
         showCard();
         const asked = await asksForSetting(1100);
         const { artifactId } = asked.output.result ?? asked.output;
         expect(asked.summary).toContain('1.1 s');
-        await call.reads({ over: true });
-        call.personSpeaks();
-        const early = await says(artifactId);
-        const short = early.summary;
-        expect(short).toMatch(/Yes or no\?$/);
-        expect(short.length).toBeLessThan(asked.summary.length);
-        expect(asked.summary.startsWith(short.replace(/ Yes or no\?$/, ''))).toBe(true);
-        expect(short).not.toContain('1.1 s');
-        expect(call.requests()).toMatchObject([{ id: artifactId, status: 'open' }]);
-        // Talked over again, it is still only the short one.
-        await call.reads({ over: true });
-        call.personSpeaks();
-        expect(await says(artifactId)).toMatchObject({ status: 'success', summary: short });
-        expect(call.saved()).toBe(0);
-
-        // The model asks for the same thing again, as it did live, with its fields in another order.
+        // The model asks for the same thing again with its fields in another order.
         const again = await call.calls('action_execute', { input: { value: 1100, anchor: SETTING }, actionId: 'settings.set' });
         expect((again.output.result ?? again.output).artifactId).toBe(artifactId);
-        expect(again.summary).toBe(short);
+        expect(again.summary).toBe(asked.summary);
         expect(call.requests()).toHaveLength(1);
-        await call.reads();
+        await call.reads({ over: true });
         call.personSpeaks();
         call.speakExactWords();
         expect(await says(artifactId)).toMatchObject({ status: 'success' });
@@ -449,11 +427,11 @@ describe('What Voice asks aloud before it does something', () => {
         expect(call.told).toEqual([]);
     });
 
-    it('reads everything again when no card shows the rest, or when nothing was read yet', async () => {
+    it('reprompts with the full question when speech precedes its playback or no audio played', async () => {
         await begin();
         const asked = await asksForSetting(1100);
         const { artifactId } = asked.output.result ?? asked.output;
-        await call.reads({ over: true });
+        await call.reads({ before: true });
         call.personSpeaks();
         expect(await says(artifactId)).toMatchObject({ status: 'success', summary: asked.summary });
 
@@ -491,17 +469,17 @@ describe('What Voice asks aloud before it does something', () => {
         await vi.waitFor(() => expect(call.waiting()).toEqual([]));
     });
 
-    it('hears no yes over the question when the word it said before asking ends only then', async () => {
+    it('requires onset after the question even when an earlier word stops later', async () => {
         await begin();
         const asked = await call.calls('action_execute', { actionId: 'settings.set', input: { anchor: SETTING, value: 1100 } }, { word: true });
         const { artifactId } = asked.output.result ?? asked.output;
-        await call.reads({ wordEnds: true, over: true });
+        await call.reads({ wordEnds: true, before: true });
         call.personSpeaks();
         expect(await says(artifactId)).toMatchObject({ status: 'success', summary: asked.summary });
         expect(call.saved()).toBe(0);
 
-        // Asked again to its end, the yes counts, also when a word came first.
-        await call.reads({ wordEnds: true });
+        // The reprompt can be answered as soon as its own playback starts.
+        await call.reads({ wordEnds: true, over: true });
         call.personSpeaks();
         expect(await says(artifactId)).toMatchObject({ status: 'success' });
         expect(call.saved()).toBe(1);
@@ -513,7 +491,7 @@ describe('What Voice asks aloud before it does something', () => {
         await call.reads();
         call.personSpeaks();
         const second = await asksForSetting(1200);
-        await call.reads({ over: true });
+        await call.reads({ before: true });
         call.personSpeaks();
         const id = (asked: Record<string, any>) => (asked.output.result ?? asked.output).artifactId;
         expect(id(second)).not.toBe(id(first));
@@ -603,12 +581,12 @@ describe('What Voice asks aloud before it does something', () => {
             expect(asked, JSON.stringify(asked)).toMatchObject({ output: { result: { kind: 'approval_request_created' } } });
             for (const fact of facts) expect(asked.summary).toContain(fact);
             expect(git_('status', '--porcelain')).toContain('login.txt');
-            // Asked again after an early yes, it is short and still says it.
+            // A yes before playback receives the same question in full.
             showCard();
-            await call.reads({ over: true });
+            await call.reads({ before: true });
             call.personSpeaks();
-            const short = (await says(idOf(asked))).summary;
-            for (const fact of facts) expect(short).toContain(fact);
+            const reprompt = (await says(idOf(asked))).summary;
+            for (const fact of facts) expect(reprompt).toContain(fact);
             // Without a new turn of the person there is no yes.
             await says(idOf(asked));
             expect(call.requests()).toMatchObject([{ status: 'open' }]);
@@ -630,11 +608,11 @@ describe('What Voice asks aloud before it does something', () => {
             expect(chosen.summary, JSON.stringify(chosen)).toContain('2 files');
             for (const path of paths) for (const said of [asked, chosen]) expect(said.summary).not.toContain(path.split('/').at(-1));
             showCard();
-            await call.reads({ over: true });
+            await call.reads({ before: true });
             call.personSpeaks();
-            const short = (await says(idOf(asked))).summary;
-            for (const fact of ['4 files', 'can’t be undone']) expect(short).toContain(fact);
-            expect(short).not.toContain(t('voiceSurface.approvalDetailsOnScreen'));
+            const reprompt = (await says(idOf(asked))).summary;
+            for (const fact of ['4 files', 'can’t be undone']) expect(reprompt).toContain(fact);
+            expect(reprompt).toContain(t('voiceSurface.approvalDetailsOnScreen'));
             expect(git_('status', '--porcelain')).not.toBe('');
             await call.reads();
             call.personSpeaks();

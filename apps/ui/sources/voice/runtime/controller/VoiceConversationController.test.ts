@@ -2817,7 +2817,7 @@ describe('VoiceConversationController', () => {
     }
   });
 
-  it('enforces spoken read-out completion via real controller events (barge-in, mid-reply arrival, and audio end)', async () => {
+  it('binds a spoken decision to the question playing when the person started talking', async () => {
     const fixture = createConnectionFixture('sdk_handle');
     const machine = createMachineFixture();
     let capturedLedger: import('@/sync/ops/actions/voiceActionApprovalAuthority').VoiceSpokenDecisionLedger | null = null;
@@ -2865,14 +2865,16 @@ describe('VoiceConversationController', () => {
       await new Promise(resolve => setTimeout(resolve, 10));
     };
 
-    // 1. Request observed before reply; person interrupts mid-reply (input_speech_started) -> NOT marked even if response_finished + assistant_output_stopped arrive.
+    // Speech starts first. Its late transcript must not count for the question.
     await emitAndFlush({ type: 'input_transcript_finished' });
     recordActiveVoiceSpokenRequestObserved('approval:req-barge');
     await emitAndFlush({ type: 'response_created', responseId: 'r-barge' });
-    await emitAndFlush({ type: 'input_speech_started' });
+    await emitAndFlush({ type: 'input_speech_started', itemId: 'early-yes' });
+    await emitAndFlush({ type: 'assistant_output_started', responseId: 'r-barge' });
     await emitAndFlush({ type: 'response_finished', responseId: 'r-barge' });
     await emitAndFlush({ type: 'assistant_output_stopped' });
-    await emitAndFlush({ type: 'input_transcript_finished' });
+    await emitAndFlush({ type: 'input_audio_committed', itemId: 'early-yes' });
+    await emitAndFlush({ type: 'input_transcript_finished', itemId: 'early-yes' });
     expect(ledger.canDecide('approval:req-barge', 'person', ledger.currentPersonTurnSeq())).toBe(false);
 
     // 2. Request observed MID-REPLY (after response_created) -> earlier reply finishing does NOT mark it.
@@ -2883,14 +2885,17 @@ describe('VoiceConversationController', () => {
     await emitAndFlush({ type: 'input_transcript_finished' });
     expect(ledger.canDecide('approval:req-mid', 'person', ledger.currentPersonTurnSeq())).toBe(false);
 
-    // 3. Normal reply starting AFTER req-mid was observed: refused after response_finished until assistant_output_stopped arrives.
+    // Visit K: audio starts and generation ends while playback continues.
+    // The person starts a Yes during playback, and transcription arrives later.
     await emitAndFlush({ type: 'response_created', responseId: 'r-normal' });
+    await emitAndFlush({ type: 'assistant_output_started', responseId: 'r-normal' });
     await emitAndFlush({ type: 'response_finished', responseId: 'r-normal' });
-    expect(ledger.canDecide('approval:req-mid', 'person', ledger.currentPersonTurnSeq() + 1)).toBe(false);
+    await emitAndFlush({ type: 'input_speech_started', itemId: 'during-yes' });
     await emitAndFlush({ type: 'assistant_output_stopped' });
+    await emitAndFlush({ type: 'input_audio_committed', itemId: 'during-yes' });
+    await emitAndFlush({ type: 'input_transcript_finished', itemId: 'during-yes' });
 
-    // Next person turn arrives; re-reading via approval.request.get does NOT reset it; decision succeeds once!
-    await emitAndFlush({ type: 'input_transcript_finished' });
+    // An approval lookup preserves the presentation and this turn may spend it once.
     recordVoiceSpokenDecisionRequestsFromResult(ledger, 'approval.request.get', {
       ok: true,
       result: { artifactId: 'req-mid', request: { status: 'open' } },

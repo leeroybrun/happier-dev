@@ -2837,7 +2837,7 @@ describe('voice tool handlers', () => {
     const ledger = createVoiceSpokenDecisionLedger();
     const requestTurn = ledger.beginPersonTurn();
     ledger.recordRequestObserved(requestKey);
-    ledger.markObservedRequestsReadOut();
+    ledger.markReadoutBegun();
     return { ledger, requestTurn, replyTurn: ledger.beginPersonTurn() };
   }
 
@@ -2987,12 +2987,12 @@ describe('voice tool handlers', () => {
     expect(stale).toMatchObject({ ok: false, errorCode: 'spoken_decision_required' });
     expect(JSON.stringify(stale)).toContain('Send the draft?');
     expect(daemonRpc).not.toHaveBeenCalled();
-    spoken.ledger.markObservedRequestsReadOut();
+    spoken.ledger.markReadoutBegun();
     expect(await answer('Send the draft?', spoken.ledger.beginPersonTurn())).toMatchObject({ ok: true });
 
     show('next', 'Send the draft?');
     spoken.ledger.recordRequestObserved('user_action:s1:next');
-    spoken.ledger.markObservedRequestsReadOut();
+    spoken.ledger.markReadoutBegun();
     expect(await answer('Send the draft?', spoken.ledger.beginPersonTurn())).toMatchObject({ ok: true });
     expect(daemonRpc.mock.calls.map(([request]) => request.payload)).toEqual([
       expect.objectContaining({ id: 'new' }),

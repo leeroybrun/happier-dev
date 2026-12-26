@@ -154,6 +154,8 @@ export type VoiceOutputPlayback = Readonly<{
 export type VoiceHostTextPlayback = (input: Readonly<{
     text: string;
     signal: AbortSignal;
+    /** The first audible output of this exact utterance, when the provider can identify it. */
+    onStarted?: () => void;
 }>) => Promise<
     | Readonly<{ status: 'completed' | 'cancelled' }>
     | Readonly<{ status: 'unavailable'; code: 'host_text_playback_unavailable' }>

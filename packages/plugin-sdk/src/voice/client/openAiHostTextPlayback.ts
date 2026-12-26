@@ -21,13 +21,14 @@ export function createOpenAiHostTextPlayback(input: Readonly<{
     responseId: string | null;
     heardText: string | null;
     hasAudio: boolean;
+    onStarted?: () => void;
     draining: boolean;
     playback: VoiceOutputPlayback;
     finish(result: PlaybackResult): void;
     signal: AbortSignal;
   } | null = null;
   const cancel = () => pending?.finish({ status: 'cancelled' });
-  const play: VoiceHostTextPlayback = async ({ text, signal }) => {
+  const play: VoiceHostTextPlayback = async ({ text, signal, onStarted }) => {
     if (signal.aborted) return { status: 'cancelled' };
     if (pending) return unavailable();
     const playback = input.capture();
@@ -35,7 +36,7 @@ export function createOpenAiHostTextPlayback(input: Readonly<{
     return await new Promise<PlaybackResult>(resolve => {
       const current = { text, itemId: `voice-host-summary-${++utteranceSequence}`,
         responseId: null as string | null, heardText: null as string | null,
-        hasAudio: false, draining: false, signal, playback,
+        hasAudio: false, draining: false, signal, playback, onStarted,
         finish(result: PlaybackResult) {
           if (pending !== current) return;
           pending = null;
@@ -71,8 +72,11 @@ export function createOpenAiHostTextPlayback(input: Readonly<{
     // Transcript equality alone cannot distinguish the host's forced utterance
     // from model speech. A server that does not echo this native item ID cannot
     // establish the binding and falls back to Ask.
-    if (type === 'response.output_audio.delta' && event.item_id === current.itemId
-      && typeof event.delta === 'string' && event.delta) current.hasAudio = true;
+    if (!current.hasAudio && type === 'response.output_audio.delta' && event.item_id === current.itemId
+      && typeof event.delta === 'string' && event.delta) {
+      current.hasAudio = true;
+      current.onStarted?.();
+    }
     if (type === 'response.output_audio_transcript.done' && event.item_id === current.itemId) {
       current.heardText = typeof event.transcript === 'string' ? event.transcript : null;
     }

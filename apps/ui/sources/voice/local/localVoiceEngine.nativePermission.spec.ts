@@ -51,7 +51,7 @@ const run120Choices = buildCodexPermissionChoices('16367ecb-d8ca-463b-8155-cf0fd
 describe('native Voice permission input', () => {
   registerLocalVoiceEngineHarnessHooks();
 
-  it('admits a standalone question only after native speech finishes', async () => {
+  it('admits an answer once native playback of the standalone question starts', async () => {
     const storage = await getStorage();
     const { settings } = storage.getState();
     const config = readLocalConversationVoiceSettings(settings.voice);
@@ -83,20 +83,19 @@ describe('native Voice permission input', () => {
       const heard = reserveActiveVoiceSpokenRequestReadout(requestKey);
       const completed = createDeferred<void>();
       const question = 'Ready to send to after@example.test. Yes or no?';
+      const tooEarly = ledger.beginPersonTurn();
       await sendLocalVoiceAgentTextUpdate(controlSessionId, Object.assign(
         () => ({ text: question, continuesPersonTurn: false }),
         { exact: { signal: new AbortController().signal, heard() { heard(); completed.resolve(); } } },
       ));
       await playback.started;
       expect(expoSpeechSpeak).toHaveBeenLastCalledWith(question, expect.any(Object));
-      const tooEarly = ledger.beginPersonTurn();
-      expect(ledger.canDecide(requestKey, 'person', tooEarly)).toBe(false);
-      playback();
       await completed.promise;
       expect(ledger.canDecide(requestKey, 'person', tooEarly)).toBe(false);
       const answer = ledger.beginPersonTurn();
       expect(ledger.consumeDecision(requestKey, 'person', answer)).toBe(true);
       expect(ledger.consumeDecision(requestKey, 'person', answer)).toBe(false);
+      playback();
     } finally { playback(); await lifecycle.stop(controlSessionId); }
   });
 

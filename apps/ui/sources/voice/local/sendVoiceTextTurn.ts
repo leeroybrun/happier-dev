@@ -64,6 +64,7 @@ export async function sendVoiceTextTurn(params: {
   turnOrigin?: import('@/voice/tools/executeSpokenAction').SpokenActionTurnOrigin;
   /** The host's words go on with what the person last asked for and may look at what they shared then. */
   continuesPersonTurn?: boolean;
+  speechTurnSeq?: number;
   playbackController: VoicePlaybackControllerLike;
   voiceAgentSessions: VoiceAgentSessionsLike;
   signal?: AbortSignal;
@@ -292,6 +293,10 @@ async function dispatchVoiceTextTurn(
         chunk.prepared ??= prepareAssistantSpeech({
           sessionId, text: chunk.text, settings, networkTimeoutMs, registerPlaybackStopper,
           onSpeaking: () => {
+            if (pendingReadoutAtStreamStart) {
+              decisionLedger.markReadoutBegun(pendingReadoutAtStreamStart);
+              pendingReadoutAtStreamStart = null;
+            }
             seedReplyTtsGuard(chunk.text);
             voiceConversationRuntimeMachine.transitionToSpeaking({ controlSessionId: sessionId });
           },
@@ -376,8 +381,7 @@ async function dispatchVoiceTextTurn(
         if (params.signal?.aborted || canonicalTurnCancelled || streamingPlaybackError !== null) return;
         const trimmed = chunkText.trim();
         if (!trimmed) return;
-        pendingReadoutAtStreamStart ??= decisionLedger.snapshotPendingReadout();
-        decisionLedger.markReadoutBegun(pendingReadoutAtStreamStart);
+        if (queuedChunkCount === 0) pendingReadoutAtStreamStart = decisionLedger.snapshotPendingReadout();
         queuedChunkCount += 1;
         pendingChunks.push(trimmed);
         // Emit eagerly (no terminal marker) so audio starts as deltas stream;
@@ -395,7 +399,6 @@ async function dispatchVoiceTextTurn(
           // Nothing was ever enqueued (no speakable text): nothing to await.
           return;
         }
-        const pendingAtEnd = pendingReadoutAtStreamStart ?? decisionLedger.snapshotPendingReadout();
         // If an interrupt already advanced the playback epoch (barge-in/abort),
         // abort the queue handle directly so `done` resolves instead of draining
         // no-op chunks. Mirrors the old chain's epoch short-circuit.
@@ -416,9 +419,6 @@ async function dispatchVoiceTextTurn(
           await handle.done;
           if (streamingPlaybackError !== null) {
             throw streamingPlaybackError;
-          }
-          if (!params.signal?.aborted && params.playbackController.isEpochCurrent(playbackEpoch) && pendingAtEnd.size > 0) {
-            decisionLedger.markObservedRequestsReadOut(pendingAtEnd);
           }
         } finally {
           pendingReadoutAtStreamStart = null;
@@ -510,9 +510,6 @@ async function dispatchVoiceTextTurn(
             voiceConversationRuntimeMachine.transitionToSpeaking({ controlSessionId: sessionId });
           },
         });
-        if (!params.signal?.aborted && params.playbackController.isEpochCurrent(playbackEpoch) && pendingAtSpeakStart.size > 0) {
-          decisionLedger.markObservedRequestsReadOut(pendingAtSpeakStart);
-        }
       };
 
       await runVoiceAgentTurnWithTools({
@@ -520,6 +517,7 @@ async function dispatchVoiceTextTurn(
         userText,
         ...(params.context ? { context: params.context } : {}),
         turnOrigin: params.turnOrigin,
+        speechTurnSeq: params.speechTurnSeq,
         ...(params.continuesPersonTurn ? { continuesPersonTurn: true } : {}),
         durableLocalId: params.durableDispatch!.localId,
         currentToolSessionAddress,

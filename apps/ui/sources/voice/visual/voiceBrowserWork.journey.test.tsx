@@ -220,7 +220,7 @@ async function shareDraft(custodian?: Readonly<{ accountId: string; displayName:
         askToSend: () => call('browser.automation.click', { timeoutMs: 2_000,
             payload: { reviewedClick: { locator: '#send', field: { locator: '#to', value: 'whatever Voice thinks' } } } }),
         answer: (artifactId: string, decision: 'approve' | 'reject' = 'approve') => call('approval.request.decide', { artifactId, decision }),
-        readOut: () => ledger.markObservedRequestsReadOut(),
+        readOut: () => ledger.markReadoutBegun(),
         /** The person hears the question begin and talks over it. */
         startsReading: () => ledger.markReadoutBegun(ledger.snapshotPendingReadout()),
         personSpeaks,
@@ -419,7 +419,7 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
         expect(await draft.tool('approval_request_get', { artifactId })).toMatchObject({ errorCode: 'approval_not_found' });
     });
 
-    it('asks a form again in one short question that says where it goes, and takes a no at once', async () => {
+    it('repeats the form question after early speech and accepts a yes after playback starts', async () => {
         allowSpokenApproval(true);
         const { tool, sent, work } = draft;
         const hideCard = registerVoiceGlancePresentation(() => {});
@@ -429,14 +429,14 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
                 input: { payload: { reviewedClick: { locator: '#send', field: { locator: '#to', value: 'nora@example.test' } } } } })).output.result.artifactId;
             const decide = (artifactId: string, decision: string) => tool('approval_request_decide', { artifactId, decision });
             const first = await send();
-            for (let early = 0; early < 2; early++) {
-                draft.startsReading();
-                await draft.personSpeaks();
-                await decide(first, 'approve');
-                expect(draft.asksAloud()).toBe(`${t('voicePresence.browserWork.ready')}. ${t('voicePresence.browserWork.destination')}: mail.example.test/send. ${t('voiceSurface.approvalAnswerRequired')}`);
-            }
+            const question = draft.asksAloud();
+            expect(question).toContain('mail.example.test/send');
+            await draft.personSpeaks();
+            draft.startsReading();
+            await decide(first, 'approve');
+            expect(draft.asksAloud()).toBe(question);
             expect(sent).toEqual([]);
-            draft.readOut();
+            draft.startsReading();
             await draft.personSpeaks();
             await decide(first, 'approve');
             expect(sent).toEqual(['nora@example.test']);

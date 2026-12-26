@@ -6,7 +6,7 @@ import { subscribeRegisteredStorageState } from '@/sync/domains/state/storageSta
 import { readStoredSessionMessagesForAddress } from '@/sync/domains/messages/readStoredSessionMessagesForAddress';
 import { listPendingSessionRequests, type SessionPendingRequest } from '@/sync/domains/session/pending/listPendingSessionRequests';
 import { createFrontDoorActionExecute, requireActionSuccess } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
-import { mayVoiceApproveBySpokenConsent } from '@/sync/ops/actions/voiceActionApprovalAuthority';
+import { mayVoiceApproveBySpokenConsent, readLocalVoiceSpokenDecisionLedger } from '@/sync/ops/actions/voiceActionApprovalAuthority';
 import { getSessionPermissionChoiceKind, resolveSessionPermissionChoices, selectSessionPermissionChoiceForDecision } from '@/sync/ops/sessionPermissionChoices';
 import { resolveSpokenPermissionDecision } from '@/sync/domains/permissions/resolveSpokenPermissionDecision';
 import { resolveVoiceContextSessionFromState } from '@/voice/context/resolveVoiceContextSession';
@@ -25,7 +25,7 @@ export type NativeVoicePermissionInput = Readonly<{
   beginTurn(): void;
   waitForPendingReadout(): Promise<boolean>;
   resumeReadout(): Promise<boolean>;
-  captureResponse(): ((text: string) => Promise<boolean>) | null;
+  captureResponse(speechTurnSeq?: number): ((text: string) => Promise<boolean>) | null;
   waitForResponseSettlement(): Promise<NativePermissionDecision | null>;
   dispose(): void;
 }>;
@@ -38,11 +38,12 @@ export function createNativeVoicePermissionInput(params: Readonly<{
   signal: AbortSignal;
   readVoiceAgentHandle: () => VoiceAgentHandle | undefined;
   isConversationTurnPending: () => boolean;
-  readOut: (text: string, listen: boolean, isCurrent: () => boolean, onReady: () => void) => Promise<void>;
+  readOut: (text: string, listen: boolean, isCurrent: () => boolean, onStarted: () => void) => Promise<void>;
   commitTranscript: (text: string, localId: string) => Promise<void>;
   onResponding: () => void;
   onResponseSettled: (result: Readonly<{ ok: true; decision: NativePermissionDecision }> | Readonly<{ ok: false; error: unknown }>) => Promise<void>;
 }>): NativeVoicePermissionInput {
+  const ledger = readLocalVoiceSpokenDecisionLedger(params)!;
   const execute = createFrontDoorActionExecute(undefined, {
     admittedVoiceBinding: {
       readInvocation: () => params.readVoiceAgentHandle()?.actionInvocation,
@@ -74,9 +75,10 @@ export function createNativeVoicePermissionInput(params: Readonly<{
   const readPrompt = (selected: NativePermissionPrompt, text: string, listen: boolean): Promise<void> => {
     selected.ready = false;
     selected.needsReadout = true;
+    const played = listen ? ledger.reserveReadout(requestKey(selected.address, selected.request.id)) : null;
     const presentation = params.readOut(text, listen,
       () => !disposed && !params.signal.aborted && prompt === selected,
-      () => { selected.ready = listen; selected.needsReadout = false; }).finally(() => {
+      () => { played?.(); selected.ready = listen; selected.needsReadout = false; }).finally(() => {
       if (reading === presentation) reading = null;
       if (!disposed) observe();
     });
@@ -170,9 +172,11 @@ export function createNativeVoicePermissionInput(params: Readonly<{
       await presentPrompt(prompt);
       return prompt !== null;
     },
-    captureResponse() {
+    captureResponse(speechTurnSeq) {
       const selected = prompt;
       if (disposed || params.signal.aborted || !selected?.ready) return null;
+      const key = requestKey(selected.address, selected.request.id);
+      if (!ledger.consumeDecision(key, 'person', speechTurnSeq ?? ledger.beginPersonTurn())) return null;
       selected.ready = false;
       return async (text: string): Promise<boolean> => {
         const decision = resolveSpokenPermissionDecision(text, { yes: t('common.yes'), no: t('common.no') });

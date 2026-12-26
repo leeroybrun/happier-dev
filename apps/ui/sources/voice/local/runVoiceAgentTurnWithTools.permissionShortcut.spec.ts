@@ -70,7 +70,7 @@ async function prepareActualAgent(replies: ReadonlyArray<Readonly<{
 function readOutPermission(ledger: VoiceSpokenDecisionLedger, requestId: string) {
   ledger.beginPersonTurn();
   ledger.recordRequestObserved(`permission:s1:${requestId}`);
-  ledger.markObservedRequestsReadOut();
+  ledger.markReadoutBegun();
 }
 
 function expectOnlyOrdinaryTurnRpc() {

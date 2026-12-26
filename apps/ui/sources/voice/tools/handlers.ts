@@ -1,3 +1,4 @@
+import { buildAgentRequestSemanticSummary } from '@happier-dev/protocol/activity/agentRequestSummary';
 import type { ActionExecuteResult } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { CurrentUiContextCommandInvokeInputSchema, CurrentUiContextReadInputSchema, getActionSpec, isVoiceSdkSafeActionSpec, listVoiceToolActionSpecs } from '@happier-dev/protocol/actions/actionSpecs';
 import { SETTINGS_LIST_ACTION_ID_V1 } from '@happier-dev/protocol/actions/settingsDeclarationActionIdsV1';
@@ -754,7 +755,7 @@ export function createVoiceToolHandlers(
         if (title && res.ok) res = { ...res, result: { ...asPlainObject(res.result), title } };
       } else if (!heldItem?.success && waitingRequests && actionRequestId) {
         res = await waitingRequests.follow({ actionId, input: actionInput, signal: ctx?.signal, stopSignal: ctx?.stopSignal,
-          cardKey: actionRequestId, once: artifactId => resolveDecisionLedger().hasReadoutBegun(`approval:${artifactId}`), run: async ({ signal, ask, onSending }) => {
+          cardKey: actionRequestId, once: true, run: async ({ signal, ask, onSending }) => {
             const result = await invoke(undefined, signal);
             if (result.voiceApprovalGuidance === undefined || !isVoiceActionApprovalPending(result.ok ? result.result : null)) return result;
             const [{ settleAskedAction }, { resolveDefaultActionInvocationServerId }, { readSpokenApprovalQuestion }] = await Promise.all([
@@ -870,7 +871,7 @@ export function createVoiceToolHandlers(
     context?: VoiceToolInvocationContext,
   ): Promise<string> => {
     const spec = getActionSpec('session.user_action.answer');
-    const parsed = spec.inputSchema.safeParse(parameters ?? {});
+    const parsed = (spec.surfaceBindings?.voice?.inputSchema ?? spec.inputSchema).safeParse(parameters ?? {});
     if (!parsed.success) return jsonError('invalid_parameters', 'invalid_parameters');
 
     const data = asPlainObject(parsed.data);
@@ -880,6 +881,8 @@ export function createVoiceToolHandlers(
     const resolved = await resolveSessionIdOrError(sessionIdParam);
     if (!resolved.ok) return jsonError('session_not_selected', resolved.error);
     const ledger = resolveDecisionLedger();
+    const notAnswered = 'Nothing was answered. Do not say that you answered the question.';
+    const gone = `${notAnswered} That question is no longer waiting for an answer. Tell the person in your own words that the question is gone.`;
     const readQuestion = (sessionId: string, request: SessionPendingRequest | null) => {
       if (!request || context?.turnOrigin !== 'person') return null;
       const key = resolveVoiceSpokenDecisionRequestKey(SESSION_USER_ACTION_ANSWER_ACTION_ID_V1, { sessionId, requestId: request.id });
@@ -898,12 +901,20 @@ export function createVoiceToolHandlers(
         const replacement = selectPendingRequestId(sessionId, session, 'user_action', undefined);
         if (replacement.ok) {
           const question = readQuestion(sessionId, resolvePendingRequestRecord(sessionId, session, 'user_action', replacement.requestId));
-          if (question) return jsonError('spoken_decision_required', 'spoken_decision_required', { sessionId, details: question });
+          if (question) return jsonError('spoken_decision_required', 'spoken_decision_required', { sessionId, details: { nextStep: `${gone} ${question.nextStep}` } });
         }
       }
-      return jsonError(selected.errorCode, selected.errorCode, { sessionId, ...(selected.payload ?? {}) });
+      return jsonError(selected.errorCode, selected.errorCode, { sessionId, ...(selected.payload ?? {}),
+        details: { nextStep: selected.errorCode === 'permission_request_not_found' ? gone : notAnswered } });
     }
     const sessionId = selected.sessionId;
+    const requestId = selected.requestId;
+    if (context?.turnOrigin && context.turnOrigin !== 'person' && data.disposition !== 'pass_up') {
+      return jsonError('present_user_required', 'present_user_required', { sessionId, requestId,
+        details: { nextStep: `${notAnswered} Wait for the person to give their answer.` } });
+    }
+    const session = storage.getState().sessions[sessionId] ?? null;
+    const requestRecord = resolvePendingRequestRecord(sessionId, session, 'user_action', requestId);
     const answers = Array.isArray(data.answers)
       ? data.answers
           .map((entry) => asPlainObject(entry))
@@ -918,15 +929,21 @@ export function createVoiceToolHandlers(
                 ? [entry!.answer]
                 : [],
           }))
-          .filter((entry) => entry.question.length > 0 && entry.values.length > 0)
+          .filter((entry) => entry.values.length > 0)
       : [];
     const decision = typeof data.decision === 'string' ? data.decision : null;
     const disposition = data.disposition === 'pass_up' ? data.disposition : undefined;
     const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
     const hasUpdatedPermissions = Object.prototype.hasOwnProperty.call(data, 'updatedPermissions');
-    const requestId = selected.requestId;
-    const session = ((storage.getState() as any)?.sessions ?? {})?.[sessionId] ?? null;
-    const requestRecord = resolvePendingRequestRecord(sessionId, session, 'user_action', requestId);
+    if (answers.length === 1 && !answers[0]!.question) {
+      const questions = requestRecord ? buildAgentRequestSemanticSummary({
+        kind: 'user_action', toolName: requestRecord.tool, toolInput: requestRecord.arguments,
+      }).questions : [];
+      const soleQuestion = questions.length === 1 ? questions[0]?.question : undefined;
+      if (!soleQuestion) return jsonError('invalid_parameters', 'invalid_parameters', { sessionId, requestId,
+        details: { nextStep: `${notAnswered} Specify which question the person answered.` } });
+      answers[0]!.question = soleQuestion;
+    }
     const directDecision =
       decision === 'approve'
         ? 'allow'
@@ -946,7 +963,9 @@ export function createVoiceToolHandlers(
     // The question the person heard was replaced: their answer isn't for the new one, which is read out now.
     if (context?.turnOrigin === 'person' && !disposition && answers.length > 0
       && ledger.heardOnlyAnother(`user_action:${sessionId}:${requestId}`, `user_action:${sessionId}:`)) {
-      return jsonError('spoken_decision_required', 'spoken_decision_required', { sessionId, requestId, details: readQuestion(sessionId, requestRecord) ?? undefined });
+      const question = readQuestion(sessionId, requestRecord);
+      return jsonError('spoken_decision_required', 'spoken_decision_required', { sessionId, requestId,
+        details: { nextStep: question ? `${notAnswered} ${question.nextStep}` : notAnswered } });
     }
 
     const targetServerId = resolvePreferredServerIdForSessionId(sessionId);
@@ -978,7 +997,11 @@ export function createVoiceToolHandlers(
       { ledger, personTurnSeq: context?.personTurnSeq },
     );
     const question = !res.ok && res.errorCode === 'spoken_decision_required' ? readQuestion(sessionId, requestRecord) : null;
-    return serializeVoiceActionExecuteResult('session.user_action.answer', !res.ok && question ? { ...res, details: question } : res, {
+    return serializeVoiceActionExecuteResult('session.user_action.answer', !res.ok ? {
+      ...res,
+      details: { ...asPlainObject(res.details), nextStep: question ? `${notAnswered} ${question.nextStep}`
+        : res.errorCode === 'permission_request_not_found' ? gone : notAnswered },
+    } : res, {
       failurePayload: { sessionId, requestId },
       executedPayload: { status: 'done', sessionId, requestId },
     });

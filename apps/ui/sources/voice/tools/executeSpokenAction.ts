@@ -1,4 +1,4 @@
-import { ACTION_INVOKE_ACTION_ID_V1, APPROVAL_REQUEST_DECIDE_ACTION_ID_V1, APPROVAL_REQUEST_GET_ACTION_ID_V1, APPROVAL_REQUEST_LIST_ACTION_ID_V1, SESSION_MESSAGE_SEND_ACTION_ID_V1, type ActionId } from '@happier-dev/protocol/actions/actionIds';
+import { ACTION_INVOKE_ACTION_ID_V1, APPROVAL_REQUEST_DECIDE_ACTION_ID_V1, APPROVAL_REQUEST_GET_ACTION_ID_V1, APPROVAL_REQUEST_LIST_ACTION_ID_V1, SESSION_MESSAGE_SEND_ACTION_ID_V1, SESSION_USER_ACTION_ANSWER_ACTION_ID_V1, type ActionId } from '@happier-dev/protocol/actions/actionIds';
 import { mayStartAgentOrChangeWorkflowV1 } from '@happier-dev/protocol/actions/agentStartActions';
 import type { ActionExecuteResult } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { readRecord } from '@happier-dev/protocol/inputs/inputRecords';
@@ -108,15 +108,15 @@ async function decideWaitingRequest(input: unknown): Promise<ActionExecuteResult
   return taken && !taken.ok ? taken : { ok: true, result: { artifactId, status: 'canceled' } };
 }
 
-/** The answer came before the question was heard to its end. The request is still open, so it is asked again. */
-async function askOpenRequestAgain(input: unknown, begun: boolean): Promise<(ActionExecuteResult & VoiceApprovalAsk) | null> {
+/** The person began to answer before the question was heard. The request is still open, so it is asked again. */
+async function askOpenRequestAgain(input: unknown): Promise<(ActionExecuteResult & VoiceApprovalAsk) | null> {
   const { artifactId } = readRecord(input);
   const feature = await getRegisteredVoiceVisualFeature();
-  return isVoiceBrowserReviewId(artifactId) ? feature?.available ? feature.browserWork.askAgain(begun) : null
-    : feature?.waitingRequests.askAgain(artifactId, begun) ?? null;
+  return isVoiceBrowserReviewId(artifactId) ? feature?.available ? feature.browserWork.askAgain() : null
+    : feature?.waitingRequests.readAsked(artifactId) ?? null;
 }
 
-/** Consume shared admission facts; the live carrier owns only read-back completion. */
+/** Consume shared admission facts; the live carrier owns only playback start. */
 export async function executeSpokenAction(
   execute: FrontDoorActionExecute,
   actionId: ActionId,
@@ -135,16 +135,19 @@ export async function executeSpokenAction(
     return { ok: false, errorCode: 'voice_tool_requires_user_input', error: 'voice_tool_requires_user_input',
       details: { nextStep: 'Nothing was done, because the person did not ask for it now. If it fits what they wanted, ask them, for example "Shall I tell it to run the tests?", and call this again only after they say yes. Otherwise leave it.' } };
   }
-  if (isVoiceSpokenDecisionAction(actionId, input)) {
+  const decisionKey = resolveVoiceSpokenDecisionRequestKey(actionId, input);
+  const answeringReadQuestion = actionId === SESSION_USER_ACTION_ANSWER_ACTION_ID_V1
+    && Array.isArray(readRecord(input).answers)
+    && !!decisionKey && decisionTurn?.ledger.hasObservedRequest(decisionKey) === true;
+  if (isVoiceSpokenDecisionAction(actionId, input) || answeringReadQuestion) {
     const waiting = actionId === APPROVAL_REQUEST_DECIDE_ACTION_ID_V1 && turnOrigin === 'person' ? await decideWaitingRequest(input) : null;
     if (waiting) return waiting;
-    const decisionKey = resolveVoiceSpokenDecisionRequestKey(actionId, input);
     const admitted = !!decisionKey && !!decisionTurn?.ledger.consumeDecision(decisionKey, turnOrigin, decisionTurn.personTurnSeq);
     const saidNo = !!decisionKey && actionId === APPROVAL_REQUEST_DECIDE_ACTION_ID_V1 && turnOrigin === 'person' && isNo(readRecord(input).decision);
     if (!admitted && !saidNo) {
       // The person is speaking but hasn't answered this request yet: Voice should ask, not send them to tap.
       const mayAsk = decisionKey && decisionTurn && turnOrigin === 'person';
-      const asked = mayAsk && actionId === APPROVAL_REQUEST_DECIDE_ACTION_ID_V1 ? await askOpenRequestAgain(input, decisionTurn.ledger.hasReadoutBegun(decisionKey)) : null;
+      const asked = mayAsk && actionId === APPROVAL_REQUEST_DECIDE_ACTION_ID_V1 ? await askOpenRequestAgain(input) : null;
       if (asked) return asked;
       const errorCode = mayAsk ? 'spoken_decision_required' : 'present_user_required';
       return { ok: false, errorCode, error: errorCode };
@@ -174,7 +177,7 @@ export async function executeSpokenAction(
     return recordResult(await prepared.invocation.run());
   }
   if (operation.irreversible || operation.safety === 'danger') {
-    // The question of an open request was read out in full before its answer could count.
+    // The question of an open request began playing before its answer could count.
     if (actionId === APPROVAL_REQUEST_DECIDE_ACTION_ID_V1 || !playHostText) return recordResult(await prepared.invocation.run());
     const [{ readSpokenReadBack }, { resolveDefaultActionInvocationServerId }] = await Promise.all([
       import('@/voice/context/spokenApprovalQuestion'), import('@/sync/ops/actions/defaultActionExecutor'),

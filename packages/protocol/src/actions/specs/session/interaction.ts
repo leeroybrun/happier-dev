@@ -36,7 +36,7 @@ export const SessionPermissionRespondInputSchema = lazyZodSchema(() => z.looseOb
   nativeChoice: z.optional(NativePermissionChoiceAnswerV1Schema),
 }).check(z.refine((value) => value.decision !== undefined || value.nativeChoice !== undefined, 'A permission answer is required')));
 
-export const SessionUserActionAnswerItemSchema = lazyZodSchema(() => z.strictObject({
+const userActionAnswerItemShape = () => ({
   question: z.string().check(z.minLength(1), z.refine((value) => value.trim().length > 0, {
     message: 'question must not be blank',
   })),
@@ -46,14 +46,20 @@ export const SessionUserActionAnswerItemSchema = lazyZodSchema(() => z.strictObj
   // Compatibility for clients through the released 0.2.2 preview. Remove `answer`
   // after that preview leaves the supported mixed-version window.
   answer: z.optional(z.string().check(z.minLength(1))),
-}).check(z.superRefine((value, ctx) => {
+});
+function validateUserActionAnswerItem(
+  value: { answer?: string; values?: readonly string[]; freeText?: string; note?: string },
+  ctx: z.core.$RefinementCtx,
+): void {
   if (value.answer !== undefined && value.values !== undefined) {
     ctx.addIssue({ code: "custom", message: 'answer and values cannot both be provided' });
   }
   if (value.answer === undefined && value.values === undefined && value.freeText === undefined && value.note === undefined) {
     ctx.addIssue({ code: "custom", message: 'answer or values is required' });
   }
-})));
+}
+export const SessionUserActionAnswerItemSchema = lazyZodSchema(() =>
+  z.strictObject(userActionAnswerItemShape()).check(z.superRefine(validateUserActionAnswerItem)));
 
 export function validateSessionUserActionAnswer(
   value: Readonly<{
@@ -137,6 +143,27 @@ export const SessionUserActionAnswerInputSchema = lazyZodSchema(() => z.strictOb
   turnId: SessionPermissionRespondInputSchema.shape.turnId,
   requestCreatedAt: z.optional(SessionQuestionRequestCreatedAtSchema),
 }).check(z.superRefine(validateSessionUserActionAnswer)));
+
+const SessionUserActionAnswerVoiceInputSchema = lazyZodSchema(() => {
+  const shape = userActionAnswerItemShape();
+  const item = z.strictObject({ ...shape, question: z.optional(shape.question) })
+    .check(z.superRefine(validateUserActionAnswerItem));
+  return z.strictObject({
+    ...SessionUserActionAnswerInputSchema.shape,
+    answers: z.optional(z.array(item).check(z.minLength(1))),
+  }).check(z.superRefine((value, ctx) => {
+    if (value.answers && value.answers.length > 1 && value.answers.some(answer => answer.question === undefined)) {
+      ctx.addIssue({ code: 'custom', message: 'question is required with multiple answers', path: ['answers'] });
+      return;
+    }
+    // The host binds an omitted label to the sole question of the selected request.
+    // The placeholder lets the shared validator check the remaining answer fields before lookup.
+    validateSessionUserActionAnswer({
+      ...value,
+      answers: value.answers?.map(answer => ({ ...answer, question: answer.question ?? '1' })),
+    }, ctx);
+  }));
+});
 
 export const SessionUserActionAnswerPluginInputSchema = lazyZodSchema(() => z.strictObject({
   sessionId: z.optional(SessionTargetV1Schema),
@@ -534,6 +561,7 @@ function createSessionInteractionActionSpecs() {
       },
     },
     surfaceBindings: {
+      voice: { inputSchema: SessionUserActionAnswerVoiceInputSchema },
       plugin: {
         inputSchema: SessionUserActionAnswerPluginInputSchema,
         bindInput: bindPluginSessionInteractionInput,
