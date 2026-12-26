@@ -1,4 +1,4 @@
-import { readGitHubReleaseAssets } from '@happier-dev/release-runtime';
+import { readGitHubReleaseAssets } from '@happier-dev/release-runtime/github';
 
 import { resolvePypiWheelAssetHostCompatibility } from './pypiWheelAsset/platform.js';
 import { readRuntimeGitHubReleaseTag } from './releaseChannel.js';
