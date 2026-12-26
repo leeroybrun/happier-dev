@@ -6,6 +6,7 @@ import {
 import { isDeepStrictEqual } from 'node:util';
 
 import { configuration } from '@/configuration';
+import { resolveSessionMaterializationKey } from '@/daemon/connectedServices/materialization/identity';
 import { resolveServerProfileHomeIdentityId } from '@/server/serverProfiles';
 import { resolveExternalSessionSourceSurface } from '@/session/actions/externalSessions/providerOpsResolution';
 import { ExternalSessionProviderFailureError } from '@/session/external/providerOps';
@@ -75,7 +76,10 @@ export async function validateExternalMachineSource(params: Readonly<{
     remoteSessionId: string;
   }>;
   /** The Session's own running Agent named this source, so no caller chose it. Never taken from a request. */
-  recordedByAgent?: Readonly<{ materialization?: ConnectedServiceMaterializationIdentityV1 }>;
+  recordedByAgent?: Readonly<{
+    materialization?: ConnectedServiceMaterializationIdentityV1;
+    nativeStoreScope?: Readonly<{ accountId: string; sessionId: string }>;
+  }>;
 }>): Promise<ValidatedExternalMachineSourceResult> {
   const { agentId, source, env } = params;
   const retained = params.retainedNative ? await readRetainedNativeExternalSession({
@@ -88,10 +92,16 @@ export async function validateExternalMachineSource(params: Readonly<{
   const retainedNativeMaterialization = retainedNativeSession
     ? readConnectedServiceMaterializationIdentityV1FromMetadata(retainedNativeSession.inspected.metadata)
     : params.recordedByAgent?.materialization;
+  const scope = params.recordedByAgent?.nativeStoreScope;
+  const materializationKey = scope
+    ? resolveSessionMaterializationKey(retainedNativeMaterialization ?? null, scope.sessionId)
+    : retainedNativeMaterialization?.id;
   const resolved = await resolveExternalSessionSourceSurface(agentId, retainedNativeSession?.source ?? source, {
     activeServerDir: configuration.activeServerDir,
     ...(recorded ? { recordedNativeSource: true as const } : {}),
-    ...(retainedNativeMaterialization ? { retainedNativeMaterialization } : {}),
+    ...(materializationKey ? { retainedNativeMaterialization: {
+      key: materializationKey, ...(scope ? { scopeAccountId: scope.accountId } : {}),
+    } } : {}),
     ...(params.cloudRead ? { cloudRead: params.cloudRead } : {}),
   });
   if (!resolved.ok) {

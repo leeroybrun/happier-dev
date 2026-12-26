@@ -15087,7 +15087,16 @@ export async function startDaemonSessionControlRuntime(
               startedAsAnotherUser: request.operation.agentRunsAsAnotherUser === true, agentIsolation: params.agentIsolation, signal: context.signal })) return { ok: false as const, error: {
               code: 'own_conversation_unavailable', message: 'This Session\u2019s Agent runs as a separate user on this computer' } };
             const { readOwnConversation } = await import('../agentRuntime/readOwnConversation');
-            return await readOwnConversation(request.operation, context.signal);
+            // Scoped starts use a Session home in the installed Account's isolated namespace.
+            // A requester sign-in attached later does not change the home the Agent launched with.
+            const scopeAccountId = trackedSession.scopedSessionRequester
+              ? ownerAccountId ?? 'unknown'
+              : trackedSession.requesterSessionRuntimeContext?.bootstrap.attribution.accountId
+                ?? (requester?.accountId !== ownerAccountId ? requester?.accountId : undefined);
+            return await readOwnConversation(request.operation, {
+              signal: context.signal,
+              ...(scopeAccountId ? { nativeStoreScope: { accountId: scopeAccountId, sessionId } } : {}),
+            });
           }
           if (request.operation.kind === 'agent_start.policy.read') {
             const unavailable = { ok: false as const, error: { code: 'requester_agent_start_policy_unavailable',

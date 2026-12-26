@@ -7,8 +7,14 @@ import {
 type OwnConversationOperation = Extract<AgentRuntimeDaemonServiceOperationV1, { kind: 'own_conversation.page' | 'own_conversation.read_after' }>;
 
 /** A running Session reads the conversation its own Agent keeps on this computer. */
-export async function readOwnConversation(operation: OwnConversationOperation, signal?: AbortSignal): Promise<AgentRuntimeDaemonServiceResponseV1> {
-  const recordedByAgent = operation.materialization ? { materialization: operation.materialization } : {};
+export async function readOwnConversation(
+  operation: OwnConversationOperation,
+  { signal, nativeStoreScope }: Readonly<{
+    signal?: AbortSignal;
+    nativeStoreScope?: Readonly<{ accountId: string; sessionId: string }>;
+  }> = {},
+): Promise<AgentRuntimeDaemonServiceResponseV1> {
+  const recordedByAgent = { materialization: operation.materialization, nativeStoreScope };
   if (operation.kind === 'own_conversation.page') {
     return { ok: true, result: { kind: 'own_conversation.page',
       answer: await executeExternalSessionTranscriptPageAction(operation.request, { recordedByAgent, ...(signal ? { signal } : {}) }) } };

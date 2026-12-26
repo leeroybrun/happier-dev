@@ -1,7 +1,6 @@
 import { realpath } from 'node:fs/promises';
 
 import type {
-    ConnectedServiceMaterializationIdentityV1,
     ExternalSessionsAgentId,
     ExternalSessionsSource,
     PluginSourceCustodyV1,
@@ -14,6 +13,7 @@ import { readRegistryCatalogHook } from '@/agent/catalog/runtimeEntry';
 import type { AgentCatalogEntry } from '@/agent/catalog/types';
 import { configuration } from '@/configuration';
 import { resolveConnectedServicesMaterializationBaseDir } from '@/daemon/connectedServices/materialize/resolveConnectedServicesMaterializationBaseDir';
+import { resolveRequesterSessionRuntimeDirectories } from '@/daemon/sessionEncryption/requesterSessionRuntimeDirectories';
 import { resolveConnectedServiceMaterializedRootDir } from '@/daemon/connectedServices/materialize/resolveConnectedServiceMaterializedRootDir';
 import { readExistingConnectedServiceStateSharingManifest } from '@/daemon/connectedServices/stateSharing/connectedServiceStateSharingManifest';
 import type { RetainedExternalSessionNativeHome } from '@/session/external/agentExternalSessionsInvocation';
@@ -84,16 +84,23 @@ export async function resolveExternalSessionSurfaceOps(agentId: ExternalSessions
 async function resolveRetainedNativeHome(
     agentId: ExternalSessionsAgentId,
     entry: AgentCatalogEntry | null | undefined,
-    materialization: ConnectedServiceMaterializationIdentityV1,
+    materializationKey: string,
+    scopeAccountId?: string,
 ): Promise<RetainedExternalSessionNativeHome | undefined> {
     const descriptor = await entry?.getConnectedServiceStateSharingDescriptor?.();
     const nativeHome = descriptor?.providerSupportStatus === 'supported' ? descriptor.nativeHome : undefined;
     if (!nativeHome) return undefined;
-    const baseDir = resolveConnectedServicesMaterializationBaseDir(configuration.happyHomeDir);
-    const selected = resolveConnectedServiceMaterializedRootDir({ baseDir, agentId, materializationKey: materialization.id });
     try {
-        const root = await realpath(selected);
-        if (!isCanonicalAbsolutePathInsideRoot(await realpath(baseDir), root)) {
+        const storeRoot = await realpath(resolveConnectedServicesMaterializationBaseDir(configuration.happyHomeDir));
+        const baseDir = scopeAccountId ? resolveRequesterSessionRuntimeDirectories({
+            activeServerDir: configuration.activeServerDir,
+            connectedServicesMaterializationBaseDir: storeRoot,
+            attribution: { accountId: scopeAccountId },
+        }).connectedServicesMaterializationBaseDir : storeRoot;
+        const root = await realpath(resolveConnectedServiceMaterializedRootDir({
+            baseDir, agentId, materializationKey,
+        }));
+        if (!isCanonicalAbsolutePathInsideRoot(baseDir, root)) {
             throw new Error('Retained native store is outside the materialization directory');
         }
         if (await readExistingConnectedServiceStateSharingManifest(root)) {
@@ -102,6 +109,7 @@ async function resolveRetainedNativeHome(
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+    if (scopeAccountId) throw new Error('Session native store is unavailable');
     return undefined;
 }
 
@@ -112,7 +120,10 @@ export async function resolveExternalSessionSourceSurface(
         activeServerDir?: string | null;
         cloudRead?: ExternalSessionCloudReadScope;
         recordedNativeSource?: true;
-        retainedNativeMaterialization?: ConnectedServiceMaterializationIdentityV1;
+        retainedNativeMaterialization?: Readonly<{
+            key: string;
+            scopeAccountId?: string;
+        }>;
         accountSettingsSource?: AgentPluginAccountSettingsSource;
     }> = {},
 ): Promise<
@@ -187,7 +198,9 @@ export async function resolveExternalSessionSourceSurface(
         try {
             const nativeHome = !cloudSource && options.retainedNativeMaterialization
                 && runtimeRegistryLease.registry.agentRuntimesByAgentId.get(agentId)?.bindExternalSessionsNativeHome
-                ? await resolveRetainedNativeHome(agentId, catalogEntry, options.retainedNativeMaterialization)
+                ? await resolveRetainedNativeHome(
+                    agentId, catalogEntry, options.retainedNativeMaterialization.key, options.retainedNativeMaterialization.scopeAccountId,
+                )
                 : undefined;
             providerOps = await resolveExternalSessionSurfaceOpsAfterDemand(
                 agentId,
