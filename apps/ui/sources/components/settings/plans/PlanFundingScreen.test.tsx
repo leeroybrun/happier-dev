@@ -297,7 +297,7 @@ describe('PlanFundingScreen', () => {
         ],
       });
     const retry = screen
-      .findByTestId('plan-funding-services-error')
+      .findByTestId('plan-funding-services-error')!
       .findAll(
         (node) =>
           node.props.title !== undefined &&
