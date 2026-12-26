@@ -142,6 +142,11 @@ beforeEach(async () => {
     translate = t;
     const hosted = { ...acceptHostedVoiceProcessing(voiceSettingsParse(account.persistedAccountSettings.voiceSettingsV1)),
         providerId: HAPPIER_HOSTED_VOICE_PROVIDER_ID };
+    const { storage } = await import('@/sync/domains/state/storage');
+    const { resetServerFeaturesClientForTests } = await import('@/sync/api/capabilities/serverFeaturesClient');
+    storage.getState().deleteSession(account.historySessionId);
+    account.sessionHttp.replaceSession(account.historySessionId);
+    resetServerFeaturesClientForTests();
     await account.configureVoice(hosted);
     function Scene() {
         const setup = useVoiceSetupBlock({ layout: 'wide' });
