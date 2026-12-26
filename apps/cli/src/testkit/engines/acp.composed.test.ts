@@ -1,4 +1,4 @@
-import { withCustomAcpEngine, withGeminiEngine, withKiloEngine } from './acp';
+import { withCustomAcpEngine, withDroidEngine, withGeminiEngine, withKiloEngine } from './acp';
 import { expect, it, vi } from 'vitest';
 import { describeEngine } from './engineContract';
 import { openSession, startRun } from './host';
@@ -100,6 +100,27 @@ it('keeps the ACP sign-in refusal reason and code in a failed background Run', a
         } },
       });
       expect(run.shown()).not.toContain(secret);
+      expect(engine.vendor.prompts).toEqual([]);
+    } finally {
+      await run.dispose();
+    }
+  });
+});
+
+it('settles a Droid Run when the recorded sign-in refusal prevents opening its conversation', async () => {
+  await withDroidEngine(async engine => {
+    // Droid 1.40.0, session/new after initialize with FACTORY_API_KEY=invalid.
+    engine.vendor.refuseStart(
+      'Authentication required: Authentication failed. Please log in using /login or set a valid FACTORY_API_KEY environment variable.',
+      -32000,
+    );
+    const run = await startRun(engine, 'First message');
+    try {
+      expect((await run.outcome()).status).toBe('failed');
+      expect(run.readRun()?.error?.runtimeIssueV1).toMatchObject({
+        source: 'auth_error', code: 'provider_endpoint_auth_required',
+        failureCause: { phase: 'authentication', failureReason: 'authentication_required', providerErrorCode: -32000 },
+      });
       expect(engine.vendor.prompts).toEqual([]);
     } finally {
       await run.dispose();

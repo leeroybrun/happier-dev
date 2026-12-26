@@ -2401,6 +2401,7 @@ export function useCreateNewSession(params: Readonly<{
             const presentedFirstTurn = createPresentedFirstTurnSettlement({
                 draftId: current.draftId ?? null,
                 sharedConnection: current.sharedModelConnection,
+                startupAgentId: staticAgentId ?? current.agentType,
                 readCanonicalOperation: () => readManualSessionSpawnOperation(executionAccountScope, launchAttempt.attemptId),
                 write: (presented, settlement) => {
                     if (presented.firstTurnLocalId) settleNewSessionFirstTurnLaunch({
@@ -3000,7 +3001,8 @@ export function useCreateNewSession(params: Readonly<{
                         href => current.router.push(href), launchDialogs.alert,
                         requestId)) {
                         const failure = projectSessionSpawnNewRefusalFailureV1(spawnFailure);
-                        showStartFailure({ ...startFailureTitle(failure.errorCode), reason: resolveSessionSpawnNewResultFailureMessage(spawnFailure, undefined, 'details', current.sharedModelConnection),
+                        showStartFailure({ ...startFailureTitle(failure.errorCode),
+                            reason: resolveSessionSpawnNewResultFailureMessage(spawnFailure, undefined, 'details', current.sharedModelConnection, staticAgentId ?? current.agentType),
                             code: failure.errorCode, failureCause: failure.failureCause,
                             context: spawnFailureContext,
                             requestId,

@@ -209,13 +209,14 @@ export function resolveSessionSpawnNewResultFailureMessage(
     codePlacement: SessionSpawnFailureCodePlacement = 'inline',
     /** The shared connection this start chose; the refusal itself names none. */
     sharedConnection?: SharedConnectionName | null,
+    startupAgentId?: string,
 ): string {
     const refusal = sharedConnection && result.type === 'error' && result.code === 'spawn_failed' && !result.providerError
         ? result.launchError : undefined;
     const shared = !sharedConnection || !refusal ? null
         : refusal.code === 'provider_secret_unavailable' ? describeSharedUnreadableKey(sharedConnection)
         : describeSharedModelRefusal(refusal.code, refusal.failureCause, sharedConnection.sharedBy, sharedConnection.brokered === true);
-    const message = shared ?? resolveSessionSpawnNewResultFailureBody(result, codePlacement);
+    const message = shared ?? resolveSessionSpawnNewResultFailureBody(result, codePlacement, startupAgentId);
     return requestId && codePlacement === 'inline' ? `${message}\n\n${t('session.startFailure.requestId', { id: requestId })}` : message;
 }
 
@@ -357,6 +358,7 @@ export function resolveSessionSpawnErrorDetailFailureMessage(detail: SpawnSessio
 function resolveSessionSpawnNewResultFailureBody(
     result: Exclude<SessionSpawnNewResultV1, Readonly<{ type: 'success' }>>,
     codePlacement: SessionSpawnFailureCodePlacement,
+    startupAgentId?: string,
 ): string {
     if (result.type === 'error') {
         const { errorCode, failureCause } = projectSessionSpawnNewRefusalFailureV1(result);
@@ -440,7 +442,7 @@ function resolveSessionSpawnNewResultFailureBody(
         // Prefer localized recovery; otherwise retain the launch owner's redacted explanation.
         const cause = result.code === 'spawn_failed' ? result.launchError?.code : undefined;
         const message = presentSessionStartupFailureCauseFromRedactedText(
-            cause, undefined, safeCause, codePlacement === 'unknown-only' ? undefined : launchMessage,
+            cause, undefined, safeCause, codePlacement === 'unknown-only' ? undefined : launchMessage, startupAgentId,
         );
         const presented = presentSessionStartupFailureRecovery([cause])?.message ?? (message !== null && cause !== undefined
             ? codePlacement === 'unknown-only' ? message : withCode({ message, code: cause })

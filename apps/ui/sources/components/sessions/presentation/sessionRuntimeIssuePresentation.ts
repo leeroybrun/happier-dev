@@ -10,6 +10,7 @@ import {
     type SessionWorkspaceFailureCodeV1,
     readAgentStartupFailureCode,
     readRequesterSessionRuntimeRefusalCode,
+    readSessionRuntimeIssueNativeAuthAgentId,
     readSessionPreparationFailureCode,
     isAgentIsolationLaunchMaterialFailureCode,
     type SessionRuntimeIssueV1,
@@ -160,11 +161,7 @@ function resolveSessionStartupFailureCause(
     if (code === 'home_refused_session_request') return t('session.startFailure.cause.home_refused_session_request');
     if (code === 'agent_startup_model_reconciliation_failed'
         && failureCause?.failureReason === 'model_selection_required') return t('session.startFailure.modelSelectionRequired');
-    const nativeAuth = presentSessionAgentAuthRequired(issue);
-    if (nativeAuth) return nativeAuth.message;
-    // A refused start carries no issue; its reason says the Agent's own sign-in was refused, not a Provider key.
-    const agentAvailability = readSessionAgentAvailabilityFailure(!issue && code === 'provider_endpoint_auth_required'
-        && failureCause?.failureReason === 'authentication_required' ? SPAWN_SESSION_ERROR_CODES.AGENT_SIGNED_OUT : code);
+    const agentAvailability = readSessionAgentAvailabilityFailure(code);
     if (agentAvailability) return describeAgentReadinessCause({
         title: t('newSession.wizardSection.agent'), state: agentAvailability,
     });
@@ -336,7 +333,14 @@ export function presentSessionStartupFailureCauseFromRedactedText(
     issue?: SessionRuntimeIssueV1,
     failureCause = issue?.failureCause,
     executionRunMessage?: string,
+    startupAgentId?: string,
 ): string | null {
+    // A refused start carries the typed cause and the launcher already knows the selected Agent.
+    const nativeStartupAuth = !issue && code === 'provider_endpoint_auth_required'
+        && failureCause?.failureReason === 'authentication_required';
+    const nativeAuth = presentSessionAgentAuthRequired(issue ?? (nativeStartupAuth
+        ? { code, source: 'auth_error', agentId: startupAgentId } : null));
+    if (nativeAuth) return nativeAuth.message;
     if (failureCause?.code === 'usage_limit') {
         const title = t('session.usageLimitRecovery.banner.title');
         return failureCause.resetAtMs === undefined ? title : `${title}. ${t('connectedServicesPool.startUnavailableRetryAfter', {
@@ -350,7 +354,8 @@ export function presentSessionStartupFailureCauseFromRedactedText(
     const targetRefusal = code === 'machine_target_not_current'
         ? presentMachineTargetNotCurrentReason(executionRunMessage) : null;
     if (targetRefusal) return targetRefusal;
-    const message = resolveSessionStartupFailureCause(code, issue, failureCause);
+    const message = resolveSessionStartupFailureCause(
+        nativeStartupAuth ? SPAWN_SESSION_ERROR_CODES.AGENT_SIGNED_OUT : code, issue, failureCause);
     if (executionRunMessage !== undefined) {
         const phaseSentence = message ?? (failureCause ? t(`session.startFailure.phase.${failureCause.phase}`) : null);
         const raw = failureCause?.providerErrorMessage ?? (message ? undefined : executionRunMessage);
@@ -403,6 +408,7 @@ export function readLegacyExecutionRunFailureMessage(code: string, error: unknow
 }
 
 function readExecutionRunIssueReason(presented: Parameters<typeof readUnexplainedTurnReason>[0], issue: SessionRuntimeIssueV1): string | null {
+    if (readSessionRuntimeIssueNativeAuthAgentId(issue)) return null;
     if (issue.source === 'auth_error' && issue.failureCause?.phase === 'authentication'
         && issue.failureCause.providerErrorMessage) {
         return redactBugReportSensitiveText(issue.failureCause.providerErrorMessage).trim() || null;

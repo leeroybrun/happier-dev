@@ -76,16 +76,23 @@ it('localizes a message stopped before the Agent read it in the Session transcri
     }
 });
 
-it('shows the signed-out Agent’s own reason on a failed Run', async () => {
+it('gives a Droid Session and Run the same sign-in recovery when opening the conversation was refused', async () => {
     await useLanguage('en');
-    const reason = 'Use the company account selected in your browser.';
-    const runtimeIssueV1 = issue({ code: 'provider_endpoint_auth_required', agentId: 'gemini', source: 'auth_error',
-        sanitizedPreview: 'Authentication failed',
-        failureCause: { phase: 'authentication', failureReason: 'authentication_required', providerErrorCode: -32000,
-            providerErrorMessage: reason } });
+    const failureCause = { phase: 'authentication', failureReason: 'authentication_required', providerErrorCode: -32000 } as const;
+    const runtimeIssueV1 = issue({ code: 'provider_endpoint_auth_required', agentId: 'droid', source: 'auth_error',
+        sanitizedPreview: 'Sign in to Factory Droid or choose a Factory Droid account.',
+        failureCause: { ...failureCause, providerErrorMessage: 'Authentication required:' } });
+    const spawn = { type: 'error', code: 'spawn_failed', retryable: false, launchError: {
+        kind: 'launch_error', code: 'provider_endpoint_auth_required',
+        message: 'Agent native Session construction failed: -32000', failureCause,
+    } } as const;
     const run = { code: 'execution_run_failed', runtimeIssueV1 };
-    expect(presentExecutionRunFailure(run)?.message).toContain(reason);
-    expect(presentExecutionRunFailureSummary(run).summary).toContain(reason);
+    const recovery = t('session.agentAuthRequired.message', { agent: 'Factory Droid' });
+    expect([
+        resolveSessionSpawnNewResultFailureMessage(spawn, undefined, 'details', undefined, 'droid'),
+        presentExecutionRunFailure(run)?.message,
+        presentExecutionRunFailureSummary(run).summary,
+    ]).toEqual([recovery, recovery, recovery]);
 });
 
 it('shows a background Run its known start refusal, and the closed line only without one', async () => {

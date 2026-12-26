@@ -22,7 +22,7 @@ export type SessionAgentAuthRequiredPresentation = Readonly<{
  * its own code. The Agent's name comes from the Agent catalog, never from the Agent id.
  */
 export function presentSessionAgentAuthRequired(
-    issue: SessionRuntimeIssueV1 | null | undefined,
+    issue: Pick<SessionRuntimeIssueV1, 'code' | 'source' | 'agentId'> | null | undefined,
 ): SessionAgentAuthRequiredPresentation | null {
     const agentId = readSessionRuntimeIssueNativeAuthAgentId(issue);
     if (!agentId) return null;

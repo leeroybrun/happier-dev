@@ -23,6 +23,7 @@ export function createPresentedFirstTurnSettlement(params: Readonly<{
     draftId: string | null;
     /** The shared connection this launch chose, for a refusal that is about it. */
     sharedConnection?: SharedConnectionName | null;
+    startupAgentId?: string;
     readCanonicalOperation: () => Pick<ActionOperationSnapshotV1, 'state' | 'error' | 'result'> | null;
     write: (presented: PresentedFirstTurn, settlement: PresentedFirstTurnSettlement) => void;
 }>) {
@@ -32,7 +33,9 @@ export function createPresentedFirstTurnSettlement(params: Readonly<{
 
     const resolveFailureMessage = (result: SessionSpawnNewResultV1 | SessionSpawnNewActionResultV1 | null,
         operation: ReturnType<typeof params.readCanonicalOperation>): string | null => {
-        if (result?.type === 'error') return resolveSessionSpawnNewResultFailureMessage(result, undefined, undefined, params.sharedConnection);
+        if (result?.type === 'error') {
+            return resolveSessionSpawnNewResultFailureMessage(result, undefined, undefined, params.sharedConnection, params.startupAgentId);
+        }
         if (lastResult?.ok) return null;
         const known = operation?.state === 'failed' || operation?.state === 'cancelled';
         if (lastResult && known) return resolveSessionSpawnNewActionFailureMessage(lastResult);
