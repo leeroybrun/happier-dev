@@ -7,7 +7,7 @@ import { ConnectedServiceUxDiagnosticV1Schema } from '@happier-dev/protocol/conn
 import { RPC_METHODS, SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { renderScreen, standardCleanup } from '@/dev/testkit';
 import { createMachineFixture, createPlainMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
-import { createSessionFixture, createPlainSessionByIdResponseFixture } from '@/dev/testkit/fixtures/sessionFixtures';
+import { createSessionFixture, createSessionViewerFixture, createPlainSessionByIdResponseFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import { createEmptyAccountBootstrapHttpResponse } from '@/dev/testkit/fixtures/accountBootstrapHttpBoundary';
 import { createHomeGovernanceHarness, installHomeGovernanceBoundaries, waitForHomeGovernance } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { configureConnectedServerSocketBoundary, installDisconnectedServerSocketBoundary, restoreServerAccountForTest } from '@/dev/testkit/harness/serverAccountConnectionHarness';
@@ -81,6 +81,53 @@ it('binds the recovery Action to the existing Session RPC adapter for an agent',
         expect(await createDefaultActionExecutor().execute('session.usageLimit.waitResume.enable', { sessionId: session.id }, {
             surface: 'agent', serverId, authority: 'account_automation', actionCaller: { kind: 'host' }, defaultSessionId: session.id,
         })).toMatchObject({ ok: false, errorCode: 'rate_limited', details: reply });
+    } finally {
+        await serverScopedRpcSocketPool.stopAll(); resetScopedMachineTransportCacheForTests();
+        installDisconnectedServerSocketBoundary(); await home.reset(); bridge.dispose();
+    }
+});
+
+it.each([false, true])('cancels a shared Session wait without a Machine grant (temporary throttle: %s)', async (temporaryThrottle) => {
+    const bridge = await loadSyncSingletonForTests();
+    const home = createHomeGovernanceHarness();
+    const serverUrl = 'https://shared-wait.test';
+    const serverId = await home.addHome({ name: 'Shared wait', serverUrl, accountId: 'steering-guest' });
+    installHomeGovernanceBoundaries({ ...home, request: createSessionReadBatchFetchBoundary(home.request) });
+    const issueFingerprint = temporaryThrottle ? 'temporary-throttle:retry-attempt' : 'usage-limit:provider:turn:1:no-reset';
+    const armedAtMs = 1_700_000_000_000;
+    const session = createSessionFixture({
+        id: 'shared-wait-session', serverId, active: true, accessLevel: 'edit', viewer: createSessionViewerFixture(),
+        metadata: { path: '/shared', host: 'Session owner' },
+        ...(temporaryThrottle ? { lastRuntimeIssue: {
+            v: 1, scope: 'primary_session', status: 'failed', code: 'provider_temporary_throttle', source: 'agent_status_error',
+            occurredAt: armedAtMs, provider: 'codex', temporaryThrottle: { v: 1, recoverability: 'retry', retryAfterMs: 12_000 },
+        } } : {}),
+    });
+    const sessionResponse = { body: createPlainSessionByIdResponseFixture(session) };
+    home.answer(serverId, `/v2/sessions/${session.id}`, sessionResponse);
+    home.answer(serverId, `/v2/sessions/${session.id}?accessProjectionVersion=1`, sessionResponse);
+    home.answer(serverId, '/v1/machines', { body: [] });
+    storage.getState().applySessions([session]);
+    const calls: unknown[] = [];
+    const reply = { ok: true, status: 'cancelled', sessionId: session.id };
+    installDisconnectedServerSocketBoundary(socket => {
+        configureConnectedServerSocketBoundary(socket);
+        vi.spyOn(socket, 'emitWithAck').mockImplementation(async (event, payload: unknown) => {
+            if (event !== 'rpc-call') return { v: 1, ok: true, admittedSessionIds: [] };
+            calls.push(payload);
+            return { ok: true, result: reply };
+        });
+    });
+    try {
+        const input = { sessionId: session.id, issueFingerprint, armedAtMs };
+        const result = await createDefaultActionExecutor().execute('session.usageLimit.waitResume.cancel', input, {
+            surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' }, serverId, defaultSessionId: session.id,
+        });
+        expect(result).toMatchObject({ ok: true, result: reply });
+        expect(calls).toEqual([expect.objectContaining({
+            method: `${session.id}:${SESSION_RPC_METHODS.SESSION_USAGE_LIMIT_WAIT_RESUME_CANCEL}`,
+            params: input,
+        })]);
     } finally {
         await serverScopedRpcSocketPool.stopAll(); resetScopedMachineTransportCacheForTests();
         installDisconnectedServerSocketBoundary(); await home.reset(); bridge.dispose();

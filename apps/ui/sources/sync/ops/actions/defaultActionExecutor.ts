@@ -1147,17 +1147,20 @@ function deferActionPort<T>(create: () => T): () => T {
     const response = ActionExecuteResultSchema.safeParse(raw);
     return response.success ? response.data : { ok: false, errorCode: 'invalid_action_output', error: 'invalid_action_output' };
   };
-  const usageLimitRecoveryOptions = (sessionId: string, serverId: string | null | undefined, signal?: AbortSignal) => {
+  const usageLimitRecoveryOptions = (actionId: ActionId, sessionId: string, serverId: string | null | undefined, signal?: AbortSignal) => {
     const session = storage.getState().sessions[sessionId];
     const throttle = session && (!serverId || areServerProfileIdentifiersEquivalent(session.serverId, serverId))
       ? session.lastRuntimeIssue?.temporaryThrottle : undefined;
-    return { serverId, signal, machineOnly: throttle?.v === 1 && throttle.recoverability === 'retry',
+    // A live Session can cancel its own daemon retry using the person's Session access.
+    const machineOnly = actionId !== SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1.waitResumeCancel
+      && throttle?.v === 1 && throttle.recoverability === 'retry';
+    return { serverId, signal, machineOnly,
       refreshMachineTargets: () => sync.refreshMachinesThrottled({ staleMs: 0, force: true }) };
   };
-  const runUsageLimitRecovery = (sessionId: string, serverId: string | null | undefined,
+  const runUsageLimitRecovery = (actionId: ActionId, sessionId: string, serverId: string | null | undefined,
     operation: (options: ReturnType<typeof usageLimitRecoveryOptions>) => Promise<SessionUsageLimitRecoveryOperationResult>) =>
     withAccountLifetime(accountContext?.invocationSignal, async signal => {
-      const result = await operation(usageLimitRecoveryOptions(sessionId, serverId, signal));
+      const result = await operation(usageLimitRecoveryOptions(actionId, sessionId, serverId, signal));
       // The shared Action failure envelope retains the typed repair/status facts as details.
       return result.ok ? result : { ...result, details: result };
     });
@@ -3894,19 +3897,19 @@ function deferActionPort<T>(create: () => T): () => T {
     sessionGoalClear: async ({ sessionId, serverId, signal }) => await withAccountLifetime(signal,
       lifetime => sessionGoalClear(sessionId, { serverId, signal: lifetime })),
     sessionUsageLimitWaitResumeEnable: async ({ sessionId, serverId, ...input }) =>
-      runUsageLimitRecovery(sessionId, serverId, options => sessionUsageLimitWaitResumeEnable(sessionId, input, options)),
+      runUsageLimitRecovery(SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1.waitResumeEnable, sessionId, serverId, options => sessionUsageLimitWaitResumeEnable(sessionId, input, options)),
     sessionUsageLimitWaitResumeCancel: async ({ sessionId, serverId, ...input }) =>
-      runUsageLimitRecovery(sessionId, serverId, options => sessionUsageLimitWaitResumeCancel(sessionId, input, options)),
+      runUsageLimitRecovery(SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1.waitResumeCancel, sessionId, serverId, options => sessionUsageLimitWaitResumeCancel(sessionId, input, options)),
     sessionUsageLimitCheckNow: async ({ sessionId, serverId, agentId, resumePromptMode }) =>
-      runUsageLimitRecovery(sessionId, serverId, options => sessionUsageLimitCheckNow(sessionId, {
+      runUsageLimitRecovery(SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1.checkNow, sessionId, serverId, options => sessionUsageLimitCheckNow(sessionId, {
         provider: agentId, resumePromptMode, ...options,
       })),
     sessionUsageLimitSwitchAccountNow: async ({ sessionId, serverId, agentId }) =>
-      runUsageLimitRecovery(sessionId, serverId, options => sessionUsageLimitSwitchAccountNow(sessionId, {
+      runUsageLimitRecovery(SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1.switchAccountNow, sessionId, serverId, options => sessionUsageLimitSwitchAccountNow(sessionId, {
         provider: agentId, ...options,
       })),
     sessionUsageLimitConsumeResetCredit: async ({ sessionId, serverId, agentId, issueFingerprint }) =>
-      runUsageLimitRecovery(sessionId, serverId, options => sessionUsageLimitConsumeResetCredit(sessionId, {
+      runUsageLimitRecovery(SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1.consumeResetCredit, sessionId, serverId, options => sessionUsageLimitConsumeResetCredit(sessionId, {
         provider: agentId, issueFingerprint, ...options,
       })),
     sessionOpen: async ({ sessionId, serverId, presentation, intent, resumeRequest, approvedNewDirectoryCreation, actionRequestId, tabId, destination, signal }, context) => {
@@ -7008,7 +7011,7 @@ function deferActionPort<T>(create: () => T): () => T {
     const sessionId = resolveSessionIdFromInput(input, context);
     const session = sessionId ? storage.getState().sessions[sessionId] : undefined;
     if (!usageLimit) return hasRuntimeSessionGoalControls(session ?? { active: false });
-    return session?.active !== false && !(sessionId && usageLimitRecoveryOptions(sessionId, context.serverId).machineOnly);
+    return session?.active !== false && !(sessionId && usageLimitRecoveryOptions(actionId, sessionId, context.serverId).machineOnly);
   };
 
   const resolveMachineAdmissionContext = async (actionId: ActionId, input: unknown, context: ActionExecutorContext):
