@@ -14,6 +14,8 @@ const {
   maybeReexecToRuntimeMock,
   parseCliArgsMock,
   loggerFatalMock,
+  loggerDebugMock,
+  handleSessionHostCliCommandMock,
   joinWindowsCustodyMock,
   ensureWindowsUtf8CodePageMock,
 } = vi.hoisted(() => ({
@@ -24,6 +26,8 @@ const {
   maybeReexecToRuntimeMock: vi.fn(async () => undefined),
   parseCliArgsMock: vi.fn((argv: string[]) => ({ args: argv, terminalRuntime: { mode: 'tmux' } })),
   loggerFatalMock: vi.fn(),
+  loggerDebugMock: vi.fn(),
+  handleSessionHostCliCommandMock: vi.fn(async () => undefined),
   joinWindowsCustodyMock: vi.fn(async () => null),
   ensureWindowsUtf8CodePageMock: vi.fn(),
 }));
@@ -58,7 +62,7 @@ vi.mock('@/ui/logger', () => {
   loadedHeavyModules.add('logger');
   return {
     logger: {
-      debug: vi.fn(),
+      debug: loggerDebugMock,
       fatal: loggerFatalMock,
     },
   };
@@ -107,6 +111,10 @@ vi.mock('@/cli/dispatch', () => {
   };
 });
 
+vi.mock('@/cli/commands/sessionHost', () => ({
+  handleSessionHostCliCommand: handleSessionHostCliCommandMock,
+}));
+
 const cliEntryUrl = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', 'index.ts')).href;
 
 describe('CLI bootstrap fast-path import deferral', () => {
@@ -127,6 +135,10 @@ describe('CLI bootstrap fast-path import deferral', () => {
     maybeReexecToRuntimeMock.mockReset().mockResolvedValue(undefined);
     parseCliArgsMock.mockReset().mockImplementation((argv: string[]) => ({ args: argv, terminalRuntime: { mode: 'tmux' } }));
     loggerFatalMock.mockReset();
+    loggerDebugMock.mockClear();
+    handleSessionHostCliCommandMock.mockClear();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
     joinWindowsCustodyMock.mockReset().mockResolvedValue(null);
     ensureWindowsUtf8CodePageMock.mockReset();
     vi.resetModules();
@@ -235,5 +247,26 @@ describe('CLI bootstrap fast-path import deferral', () => {
     } finally {
       output.restore();
     }
+  });
+
+  it('logs only the command name for the direct Session host', async () => {
+    vi.stubEnv('DEBUG', '1');
+    vi.stubEnv('HAPPIER_TOKEN', undefined);
+    vi.stubEnv('HAPPIER_CLI_API_TOKEN_HANDOFF_V1', undefined);
+    const tty = Object.getOwnPropertyDescriptor(process.stderr, 'isTTY');
+    Object.defineProperty(process.stderr, 'isTTY', { configurable: true, value: false });
+    process.argv = ['node', '/fixture/private-path/index.mjs', 'session-host'];
+
+    const { runCliBootstrap } = await import('./bootstrap');
+    try {
+      await runCliBootstrap(cliEntryUrl);
+    } finally {
+      if (tty) Object.defineProperty(process.stderr, 'isTTY', tty);
+      else Reflect.deleteProperty(process.stderr, 'isTTY');
+    }
+
+    expect(handleSessionHostCliCommandMock).toHaveBeenCalledOnce();
+    expect(loggerDebugMock.mock.calls.flat().join(' ')).not.toContain('private-path');
+    expect(loggerDebugMock.mock.calls.flat().join(' ')).toMatch(/Starting happy CLI.*session-host/);
   });
 });

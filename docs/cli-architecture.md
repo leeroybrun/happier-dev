@@ -1226,12 +1226,14 @@ the response's completeness fact, including genuinely partial answers.
 
 `apps/cli/src/cli/dispatch.ts` decides what an argument vector means. `--json`,
 `--server-id`, `--machine-id` and `--request-id` written before a known command
-move behind it, so `happier --json auth status` runs `auth status --json`. When
-the first argument names no command, the root falls through to the default Agent
-launch, which starts a long-lived Session runner. That fall-through runs only for
-an interactive terminal, an explicit `--started-by`, or a hosted Session start. A
-`--json` request or a script naming no command gets `cli_dispatch`
-`unknown_command` and exit 1. On 2026-11-18 one-shot calls such as
+move behind it, so `happier --json auth status` runs `auth status --json`. After
+command lookup, a lone unknown word such as `happier sessoin` gets the existing
+unknown-command error and exit 1. In a terminal, bare `happier`, a quoted
+multiword prompt, and flag-first input can still launch the default Agent and
+start a long-lived Session runner. Explicit `--started-by` and hosted Session
+starts can also use the default Agent. A `--json` request that falls through
+gets a `cli_dispatch` envelope with `unknown_command` and exit 1. A script needs
+to name a command or explicitly start a Session. On 2026-11-18 one-shot calls such as
 `--json auth status` and `info --json` started Session runners and stayed alive
 for hours on a QA host.
 

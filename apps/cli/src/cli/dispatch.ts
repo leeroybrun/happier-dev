@@ -80,11 +80,11 @@ function hasEphemeralServerSelectionPrefixArgs(args: readonly string[]): boolean
   return false;
 }
 
-function debugCliStart(rawArgv: readonly string[]): void {
+function debugCliStart(command: string | undefined): void {
   if (!sessionProcessEnvironment().DEBUG) return;
   void import('@/ui/logger')
     .then(({ logger }) => {
-      logger.debug('Starting happy CLI with args: ', rawArgv);
+      logger.debug(`Starting happy CLI: ${command ?? 'no named command'}`);
     })
     .catch(() => undefined);
 }
@@ -416,11 +416,6 @@ async function dispatchSelectedCli(params: Parameters<typeof dispatchCli>[0]): P
     if (await tryPrintFamilyHelp(args)) return;
   }
 
-  // If --version is passed - do not log, its likely daemon inquiring about our version
-  if (!globalOptionArgs.includes('--version')) {
-    debugCliStart(rawArgv);
-  }
-
   // Check if first argument is a subcommand
   const subcommand = args[0];
   const runnerBootstrapFilePath = readStartedByArg(globalOptionArgs).value === 'daemon'
@@ -445,6 +440,11 @@ async function dispatchSelectedCli(params: Parameters<typeof dispatchCli>[0]): P
       : await ensureMergedAgentCommandRegistryLoaded({ commandRoot: subcommand });
     mergedCommandRegistryForSubcommand = true;
     commandDescriptor = findCommandDispatchDescriptor(subcommand);
+  }
+
+  // Log the resolved command name only. An unresolved first argument may be a prompt.
+  if (!globalOptionArgs.includes('--version')) {
+    debugCliStart(commandDescriptor?.command);
   }
 
   applyCommandDaemonAutostartDefaultPolicy({
@@ -617,8 +617,10 @@ async function dispatchSelectedCli(params: Parameters<typeof dispatchCli>[0]): P
       return;
     }
     const interactiveTerminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+    const isSingleUnknownWord = args.length === 1 && subcommand !== undefined
+      && !subcommand.startsWith('-') && /^\S+$/u.test(subcommand.trim());
     if (!isHelpOrVersionRequest && (wantsJson(globalOptionArgs)
-      || (!interactiveTerminal && !readStartedByArg(globalOptionArgs).present && !sessionStart))) {
+      || ((isSingleUnknownWord || !interactiveTerminal) && !readStartedByArg(globalOptionArgs).present && !sessionStart))) {
       await refuseImplicitAgentLaunch(globalOptionArgs, subcommand);
       return;
     }

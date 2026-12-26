@@ -260,7 +260,7 @@ export async function runCliBootstrap(entrypointUrl: string): Promise<void> {
         applyDaemonAutostartEnvForInvocation({ args: normalizedArgv, env: process.env });
         if (process.env.DEBUG) {
           const { logger } = await import('@/ui/logger');
-          logger.debug('Starting happy CLI with args: ', process.argv);
+          logger.debug('Starting happy CLI: session-host');
         }
         await handleSessionHostCliCommand({ args: normalizedArgv, rawArgv: process.argv, terminalRuntime: null });
         return;
