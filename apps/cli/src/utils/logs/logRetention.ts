@@ -129,7 +129,7 @@ export function createLogRetentionOwner(input: Readonly<{
       const ageMs = days === null ? null : days * 86_400_000;
       const measure = async (paths: readonly string[]) => {
         const { measureNativeDisk } = await import('@/storage/measure/nativeDiskMeasure');
-        const measured = await measureNativeDisk({ paths: [...paths] });
+        const measured = await measureNativeDisk({ paths: [...paths], lowPower: true });
         return new Map(measured.perPath.map(item => [item.path, item.exclusiveBytes]));
       };
       async function prune(

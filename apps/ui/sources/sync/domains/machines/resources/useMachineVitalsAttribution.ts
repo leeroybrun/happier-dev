@@ -15,7 +15,7 @@ export type MachineVitalsAttributionState = Readonly<{
 /** Overview supplies its existing sample; the process and storage owners supply attribution. */
 export function useMachineVitalsAttribution(input: MachineStorageHookInput & Readonly<{ sample: MachineVitalsSampleV1 | null }>): MachineVitalsAttributionState {
     const processes = useMachineProcesses({ machineId: input.machineId, serverId: input.serverId, scope: 'happier', view: 'owners', enabled: input.enabled, online: input.online });
-    const storage = useMachineStorageSummary(input);
+    const storage = useMachineStorageSummary({ ...input, readOnce: true });
     return React.useMemo(() => {
         const totals = processes.answer?.totals;
         if (!totals) return { processes, storage, happier: null, everythingElse: null };

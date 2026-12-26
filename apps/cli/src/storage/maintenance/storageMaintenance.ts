@@ -131,7 +131,7 @@ export function createStorageMaintenance(deps: StorageMaintenanceDeps) {
       let measured = new Map<string, number>();
       if (dueRecordings.length) {
         const { measureNativeDisk } = await import('../measure/nativeDiskMeasure');
-        const result = await measureNativeDisk({ paths: dueRecordings.map(recording => recording.path) });
+        const result = await measureNativeDisk({ paths: dueRecordings.map(recording => recording.path), lowPower: true });
         measured = new Map(result.perPath.map(path => [path.path, path.exclusiveBytes]));
       }
       await beforeEffect();

@@ -219,8 +219,8 @@ export function createTrashStore(deps: TrashStoreDeps) {
         const reason = await deps.classifyRestorePath(path);
         if (reason) throw Object.assign(new Error('Restore destination forbidden'), { code: reason.code });
     }
-    async function measure(record: Record) {
-        const measured = await measureNativeDisk({ paths: [record.payloadPath], measureSharedExtents: true });
+    async function measure(record: Record, lowPower = false) {
+        const measured = await measureNativeDisk({ paths: [record.payloadPath], measureSharedExtents: true, lowPower });
         const value = measured.perPath[0]!;
         record.manifest.entry.size = { allocatedBytes: value.allocatedBytes, freesBytes: value.exclusiveBytes,
             sharedBytes: value.sharedBytes, sharedExtentsUnmeasured: value.sharedExtentsUnmeasured, atLeast: value.atLeast,
@@ -446,7 +446,7 @@ export function createTrashStore(deps: TrashStoreDeps) {
                         };
                         await assertEligible();
                         await assertStoragePathIdentity(payloadIdentityPath(record), record.manifest.identity);
-                        const bytes = await measure(record);
+                        const bytes = await measure(record, input.scheduled);
                         record.manifest.phase = 'emptying'; record.manifest.emptyAttribution = deps.attributionFor(input.actorAccountId); await save(record);
                         const beforeEffect = async () => {
                             await assertStoragePathIdentity(payloadIdentityPath(record), record.manifest.identity);
@@ -554,7 +554,7 @@ export function createTrashStore(deps: TrashStoreDeps) {
                             await adapter.retire({ payloadPath: record.payloadPath, beforeEffect });
                             await beforeEffect();
                         }
-                        await measure(record); await input.beforeEffect?.(); record.manifest.phase = 'moved'; await save(record); changed = true;
+                        await measure(record, true); await input.beforeEffect?.(); record.manifest.phase = 'moved'; await save(record); changed = true;
                     }
                     const hadMovedReceipt = record.manifest.movedReceiptRecorded;
                     await receipt(record, 'trash_moved', 0, input.beforeEffect);

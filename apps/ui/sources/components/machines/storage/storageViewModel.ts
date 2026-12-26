@@ -51,7 +51,7 @@ export function selectStorageTabView(input: Readonly<{
 }>): StorageTabView {
     if (input.status === 'not_reported') return { kind: 'not_reported' };
     if (input.summary) {
-        return { kind: 'ready', summary: input.summary, offline: input.offline, stale: input.status === 'error' && !input.offline,
+        return { kind: 'ready', summary: input.summary, offline: input.offline, stale: !input.offline && (input.status === 'error' || input.summary.measurement?.status === 'ready' && input.summary.measurement.stale === true),
             policyUnavailable: input.status === 'policy_unavailable', recipient: input.recipient };
     }
     if (input.offline) return { kind: 'offline_empty' };

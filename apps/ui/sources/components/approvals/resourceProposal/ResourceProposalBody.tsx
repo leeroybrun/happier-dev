@@ -417,6 +417,7 @@ const ProposalVolume = React.memo(function ProposalVolume(
   }>,
 ) {
   const storage = useMachineStorageSummary({
+    readOnce: true,
     machineId: props.machineId,
     serverId: props.serverId,
   });

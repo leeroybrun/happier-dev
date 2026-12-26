@@ -142,6 +142,7 @@ function failureUpdate(failure: MachineStorageFailure) {
 
 export function createMachineStorageStore(clients: MachineStorageClients) {
     const agentSessionDemands = new Map<string, number>();
+    const storageOpenDemands = new Map<string, { count: number; opening: boolean }>();
     const categoryDemands = new Map<string, { input: CategoryReadInput; count: number }>();
     const daemonVersions = new Map<string, number | null | undefined>();
     const pileDemands = new Map<string, { input: MachineStorageKey; count: number }>();
@@ -238,8 +239,11 @@ export function createMachineStorageStore(clients: MachineStorageClients) {
         },
         watch: async ({ input, state, watchClient, signal }) => {
             const agentSessions = state.summary?.agentSessionsAvailable === true && agentSessionDemands.has(machineKey(input));
-            const result = await watchClient({ ...input, sinceRevision: state.summary?.revision, signal, ...(agentSessions ? { agentSessions: true } : {}) });
+            const storageOpen = state.summary?.storageOpenAvailable === true ? storageOpenDemands.get(machineKey(input)) : undefined;
+            const result = await watchClient({ ...input, sinceRevision: storageOpen?.opening ? undefined : state.summary?.revision, signal,
+                ...(agentSessions ? { agentSessions: true } : {}), ...(storageOpen ? { storageOpen: true } : {}) });
             if (signal?.aborted) return { status: 'unavailable' };
+            if (storageOpen && result.ok) storageOpen.opening = false;
             if (!result.ok) {
                 summaries.publish(input, failureUpdate(result));
                 return { status: 'unavailable' };
@@ -250,13 +254,16 @@ export function createMachineStorageStore(clients: MachineStorageClients) {
             return { status: 'changed', snapshot: { kind: 'summary', summary: overlaySummary(input, result.value.summary) } };
         },
     });
+    const storagePageRead = (input: MachineStorageKey) =>
+        storageOpenDemands.has(machineKey(input)) && summaries.getState(input).summary?.storageOpenAvailable
+            ? { storageOpen: true as const } : {};
     const categories = createSharedSubscriptionStore<CategoryReadInput, MachineStorageCategoryState, MachineStorageCategoryListResultV1, MachineStorageClients['categoryClient']>({
         emptyState: EMPTY_CATEGORY, createState: () => EMPTY_CATEGORY,
         normalizeInput: input => ({ ...input, serverId: input.serverId ?? null, expectedAccountId: input.expectedAccountId ?? null }),
         storeKey: categoryKey, defaultSnapshotClient: clients.categoryClient, retainState: true,
         refresh: async ({ input, state, snapshotClient, signal }): Promise<MachineStorageCategoryState> => {
             const { allPages, ...request } = input;
-            const result = await readStorageCategoryPages({ ...request, signal }, snapshotClient, allPages === true);
+            const result = await readStorageCategoryPages({ ...request, ...storagePageRead(input), signal }, snapshotClient, allPages === true);
             if (signal?.aborted) return state;
             const current = categories.getState(input);
             if (!result.ok) {
@@ -292,7 +299,7 @@ export function createMachineStorageStore(clients: MachineStorageClients) {
         normalizeInput: input => ({ ...input, serverId: input.serverId ?? null, expectedAccountId: input.expectedAccountId ?? null }),
         storeKey: machineKey, defaultSnapshotClient: pileClient, retainState: true,
         refresh: async ({ input, state, snapshotClient, signal }): Promise<MachineStoragePileState> => {
-            const response = await snapshotClient({ ...input, signal });
+            const response = await snapshotClient({ ...input, ...storagePageRead(input), signal });
             if (signal?.aborted) return state;
             const current = piles.getState(input);
             if (!response.ok) return retainDeep(current, { ...current, status: failureStatus(response.reason), failure: response });
@@ -349,7 +356,7 @@ export function createMachineStorageStore(clients: MachineStorageClients) {
             const preparation = preparedQuickest.get(machine);
             const prepared = preparation?.key === itemsKey(input) ? preparation : undefined;
             if (prepared) retirePreparedQuickest(machine);
-            const response = await (prepared?.read ?? snapshotClient({ ...input, signal }));
+            const response = await (prepared?.read ?? snapshotClient({ ...input, ...storagePageRead(input), signal }));
             if (signal?.aborted) return state;
             const current = itemLists.getState(input);
             if (!response.ok) {
@@ -485,6 +492,18 @@ export function createMachineStorageStore(clients: MachineStorageClients) {
     return {
         getState: (input: MachineStorageKey) => summaries.getState(input), observe: summaries.observe, getCategory: categories.getState, observeCategory: categories.observe,
         demand(input: MachineStorageKey, listener: () => void = () => {}) { return summaries.subscribe(input, listener); },
+        demandStorageOpen(input: MachineStorageKey) {
+            const key = machineKey(input);
+            const demand = storageOpenDemands.get(key) ?? { count: 0, opening: true };
+            storageOpenDemands.set(key, demand);
+            if (++demand.count === 1 && summaries.getState(input).summary?.storageOpenAvailable) summaries.renewWatch(input);
+            const release = summaries.subscribe(input, () => {});
+            return () => {
+                if (--demand.count === 0) storageOpenDemands.delete(key);
+                release();
+                if (demand.count === 0 && summaries.getState(input).summary?.storageOpenAvailable) summaries.renewWatch(input);
+            };
+        },
         demandAgentSessions(input: MachineStorageKey) {
             const key = machineKey(input);
             const previous = agentSessionDemands.get(key) ?? 0;
@@ -505,7 +524,7 @@ export function createMachineStorageStore(clients: MachineStorageClients) {
             const releaseCategory = demandCategoryRead(input, listener);
             return () => { releaseCategory(); releaseSummary(); };
         },
-        read: summaries.read, readCategory: categories.read,
+        read: summaries.read, readOnce: summaries.readOnce, readCategory: categories.read,
         getTrashInventory: (input: MachineStorageKey) => categories.getState(trashInventoryInput(input)),
         observeTrashInventory: (input: MachineStorageKey, listener: () => void) => categories.observe(trashInventoryInput(input), listener),
         isTrashInventoryRefreshing: (input: MachineStorageKey) => categories.isRefreshing(trashInventoryInput(input)),

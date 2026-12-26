@@ -15,7 +15,6 @@ import { createScmHostingProviderRegistry } from '../hostingProviders/registry';
 import { createStorageCategoryCatalog } from '@/storage/categoryCatalog';
 import { createStorageService } from '@/storage/storageService';
 import { createStoragePolicyFixture } from '@/storage/storagePolicy.testkit';
-import { watcherCount } from '@/daemon/lifecycle/parkWatch';
 import { registerDaemonStorageRpcHandlers } from '@/rpc/handlers/storage';
 import type { RpcHandlerContext, RpcHandlerMap } from '@/api/rpc/types';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
@@ -69,7 +68,7 @@ afterEach(async () => {
 });
 
 describe('registered worktree mutation activity', () => {
-    it.each(['refresh', 'watch', 'watch followed by immediate return', 're-armed watch'] as const)('retires the in-flight Git pipeline when the last Storage %s reader cancels', async lastReader => {
+    it.each(['refresh', 'watch', 'watch followed by immediate return', 'overlapping watch'] as const)('retires the in-flight Git pipeline when the last Storage %s reader cancels', async lastReader => {
         const f = await fixture();
         await writeFile(join(f.first, 'file'), 'feature part one');
         git(f.first, 'commit', '-am', 'feature part one');
@@ -165,11 +164,12 @@ describe('registered worktree mutation activity', () => {
                 });
                 const watch = (signal: AbortSignal, sinceRevision: number) => runWithWorkspaceSource(source, () =>
                     handlers.get(RPC_METHODS.DAEMON_STORAGE_WATCH)!(
-                        { machineId: target.machineId, sinceRevision }, { ...context, signal }));
+                        { machineId: target.machineId, sinceRevision, storageOpen: true }, { ...context, signal }));
                 for (const watcher of watchControllers.slice(0, 2)) {
                     watches.push(watch(watcher.signal, first.revision).catch((error: unknown) => error));
                 }
-                await vi.waitFor(() => expect(watcherCount()).toBe(2));
+                // Admission joins the real producer before this turn of the event loop ends.
+                await new Promise<void>(resolve => setImmediate(resolve));
                 expect((await service.summary()).measurement).toEqual({ status: 'measuring', hasMeasured: false });
                 watchControllers[0]!.abort();
                 await watches[0];
@@ -177,17 +177,15 @@ describe('registered worktree mutation activity', () => {
                 controller.abort();
                 await expect.poll(() => settled, { timeout: 4_000 }).toBe(true);
                 expect(children.size).toBeGreaterThanOrEqual(2);
-                if (lastReader === 're-armed watch') {
-                    service.invalidate();
-                    const reply = MachineStorageWatchResultV1Schema.parse(await watches[1]);
-                    if (!reply.changed) throw new Error('Expected the watch to answer while the Git pipeline was still running');
-                    expect(reply.summary.measurement?.status).toBe('measuring');
+                if (lastReader === 'overlapping watch') {
+                    const overlapping = watch(watchControllers[2]!.signal, first.revision);
+                    watches.push(overlapping.catch((error: unknown) => error));
+                    await new Promise<void>(resolve => setImmediate(resolve));
+                    watchControllers[1]!.abort();
+                    await watches[1];
                     expect(children.size).toBeGreaterThanOrEqual(2);
-                    const rearmed = watch(watchControllers[2]!.signal, reply.summary.revision);
-                    watches.push(rearmed.catch((error: unknown) => error));
-                    await vi.waitFor(() => expect(watcherCount()).toBe(1));
                     watchControllers[2]!.abort();
-                    await expect(rearmed).rejects.toMatchObject({ rpcErrorCode: 'RPC_FORBIDDEN' });
+                    await expect(overlapping).rejects.toMatchObject({ rpcErrorCode: 'RPC_FORBIDDEN' });
                 }
                 if (lastReader === 'watch followed by immediate return') retiring = new Set(children);
                 watchControllers[1]!.abort();

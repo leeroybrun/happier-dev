@@ -42,6 +42,7 @@ import { usePreferredLanguage } from '@/text/usePreferredLanguage';
 import { useDeviceType } from '@/utils/platform/responsive';
 import { formatPathRelativeToHome } from '@/utils/sessions/formatPathRelativeToHome';
 
+import { useStorageOpenDemand } from '@/sync/domains/machines/storage/useMachineStorage';
 import { copyStoragePath } from './copyStoragePath';
 import { formatStorageDay } from './storageCategoryText';
 import {
@@ -71,6 +72,7 @@ import { HAPPIER_PAGE_METRICS } from '@happier-dev/plugin-ui/presentation/pageMe
 export type StorageReviewSheetInput = Readonly<{
   /** The Home the machine is reached through; a holding session stops through the same Home. */
   serverId: string;
+  machineId: string;
   machineName: string;
   homeDir: string | undefined;
   summary: StorageSummary;
@@ -116,6 +118,7 @@ async function stopStorageHolders(
  * button that says it can't be undone. Unticking narrows the Action's operands; its policy owns confirmation.
  */
 function StorageReviewSheet(props: ReviewProps) {
+  useStorageOpenDemand(props);
   // The body keeps the card's edge inset (the header's and footer's), and its sections add no second page inset.
   return (
     <ListPresentationProvider value="page" pageInsets="contained">

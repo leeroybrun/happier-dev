@@ -283,6 +283,7 @@ const MachineOverviewDiskTile = React.memo(function MachineOverviewDiskTile(prop
   online: boolean | null;
 }>) {
   const storage = useMachineStorageSummary({
+    readOnce: true,
     serverId: props.serverId,
     machineId: props.machineId,
     online: props.online,

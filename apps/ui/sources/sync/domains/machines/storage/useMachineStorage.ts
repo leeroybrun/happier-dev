@@ -34,6 +34,13 @@ export function useMachineStorageDemand(key: MachineStorageKey, enabled: boolean
     }, [enabled, key]);
 }
 
+export function useStorageOpenDemand(input: MachineStorageHookInput): void {
+    const { key, enabled } = useMachineStorageTarget(input);
+    React.useLayoutEffect(() => {
+        if (enabled) return machineStorageStore.demandStorageOpen(key);
+    }, [enabled, key]);
+}
+
 export function useAgentSessionsStorageDemand(input: MachineStorageHookInput): void {
     const { key, enabled } = useMachineStorageTarget(input);
     React.useLayoutEffect(() => {

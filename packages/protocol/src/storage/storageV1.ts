@@ -249,12 +249,13 @@ export const HappierStorageSummaryV1Schema = lazyZodSchema(() => z.object({
   // Missing on older producers. A cold measuring result contains no measured rows;
   // with hasMeasured=true the last figures remain usable while sizing settles.
   measurement: z.optional(z.discriminatedUnion('status', [
-    z.object({ status: z.literal('ready') }),
+    z.object({ status: z.literal('ready'), stale: z.optional(z.literal(true)) }),
     z.object({ status: z.literal('measuring'), hasMeasured: z.boolean() }),
     z.object({ status: z.literal('failed'), hasMeasured: z.boolean(), error: z.string() }),
   ])),
   docker: z.optional(MachineStorageDockerSummaryV1Schema),
   agentSessionsAvailable: z.optional(z.literal(true)),
+  storageOpenAvailable: z.optional(z.literal(true)),
   incomplete: z.optional(z.array(StorageReadIssueV1Schema)),
   // The watch cursor includes scan progress; detail readers use their producer's content revision.
   pileRevision: z.optional(revision()), itemsRevision: z.optional(revision()),
@@ -292,7 +293,7 @@ export const MachineStoragePathCapacityGetInputV1Schema = lazyZodSchema(() => z.
 }));
 export type MachineStoragePathCapacityGetInputV1 = z.infer<typeof MachineStoragePathCapacityGetInputV1Schema>;
 export const MachineStorageCategoryListInputV1Schema = lazyZodSchema(() => z.strictObject({
-  ...target(), categoryId: HappierStorageCategoryIdV1Schema, cursor: z.optional(z.string().check(z.minLength(1))),
+  ...target(), storageOpen: z.optional(z.literal(true)), categoryId: HappierStorageCategoryIdV1Schema, cursor: z.optional(z.string().check(z.minLength(1))),
 }));
 export type MachineStorageCategoryListInputV1 = z.infer<typeof MachineStorageCategoryListInputV1Schema>;
 export const StorageCategoryGroupV1Schema = lazyZodSchema(() => z.strictObject({
@@ -311,7 +312,7 @@ export const MachineStorageSizeRefreshInputV1Schema = lazyZodSchema(() => z.stri
 }));
 export type MachineStorageSizeRefreshInputV1 = z.infer<typeof MachineStorageSizeRefreshInputV1Schema>;
 export const MachineStorageWatchInputV1Schema = lazyZodSchema(() => z.strictObject({
-  ...target(), sinceRevision: z.optional(revision()), agentSessions: z.optional(z.literal(true)),
+  ...target(), sinceRevision: z.optional(revision()), agentSessions: z.optional(z.literal(true)), storageOpen: z.optional(z.literal(true)),
 }));
 export type MachineStorageWatchInputV1 = z.infer<typeof MachineStorageWatchInputV1Schema>;
 export const MachineStorageWatchResultV1Schema = lazyZodSchema(() => z.discriminatedUnion('changed', [
@@ -375,7 +376,9 @@ export type TrashEntryV1 = z.infer<typeof TrashEntryV1Schema>;
 export const TrashEntryStoredV1Schema = lazyZodSchema(() => (<T extends z.ZodMiniObject>(schema: T) => z.core.clone(schema, { ...schema._zod.def, catchall: undefined }) as z.ZodMiniObject<T['shape'], z.core.$strip>)(z.extend(TrashEntryV1Schema, { movedBy: (<T extends z.ZodMiniObject>(schema: T) => z.core.clone(schema, { ...schema._zod.def, catchall: undefined }) as z.ZodMiniObject<T['shape'], z.core.$strip>)(StorageActorV1Schema) })));
 
 const checkedItem = () => z.strictObject({ ref: PileItemRefV1Schema, expect: z.string().check(z.minLength(1)) });
-export const MachineStoragePileGetInputV1Schema = MachineStorageSummaryGetInputV1Schema;
+export const MachineStoragePileGetInputV1Schema = lazyZodSchema(() => z.strictObject({
+  ...target(), storageOpen: z.optional(z.literal(true)),
+}));
 export type MachineStoragePileGetInputV1 = z.infer<typeof MachineStoragePileGetInputV1Schema>;
 export const MachineStoragePileSetInputV1Schema = lazyZodSchema(() => z.strictObject({
   ...target(), add: z.optional(z.array(StorageItemRefV1Schema)), remove: z.optional(z.array(z.string().check(z.minLength(1)))), clear: z.optional(z.literal(true)),
@@ -417,11 +420,11 @@ export const TrashEmptyResultV1Schema = lazyZodSchema(() => z.strictObject({
 }));
 export type TrashEmptyResultV1 = z.infer<typeof TrashEmptyResultV1Schema>;
 export const MachineStorageWorktreesListInputV1Schema = lazyZodSchema(() => z.strictObject({
-  ...target(), projectId: z.optional(z.string().check(z.minLength(1))), filter: z.optional(StorageItemV1Schema.shape.verdict),
+  ...target(), storageOpen: z.optional(z.literal(true)), projectId: z.optional(z.string().check(z.minLength(1))), filter: z.optional(StorageItemV1Schema.shape.verdict),
 }));
 export type MachineStorageWorktreesListInputV1 = z.infer<typeof MachineStorageWorktreesListInputV1Schema>;
 export const MachineStorageSuggestionsListInputV1Schema = lazyZodSchema(() => z.strictObject({
-  ...target(), group: z.optional(z.enum(['can-be-rebuilt', 'old-and-unused', 'outside-happier'])), quickestForVolume: z.optional(z.string().check(z.minLength(1))),
+  ...target(), storageOpen: z.optional(z.literal(true)), group: z.optional(z.enum(['can-be-rebuilt', 'old-and-unused', 'outside-happier'])), quickestForVolume: z.optional(z.string().check(z.minLength(1))),
 }));
 export type MachineStorageSuggestionsListInputV1 = z.infer<typeof MachineStorageSuggestionsListInputV1Schema>;
 export const MachineStorageItemsListResultV1Schema = lazyZodSchema(() => z.strictObject({

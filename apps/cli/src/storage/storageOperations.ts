@@ -15,7 +15,7 @@ import { storagePathsEqual as canonicalAbsolutePathsEqual, storagePathContains,
 import type { StorageOperationActor, StorageServiceDeps } from './storageService';
 import type { createStorageCategoryCatalog, StorageCategoryItem } from './categoryCatalog';
 import { foldStorageDescendantVerdicts, publicStorageItem } from './categoryCatalog';
-import { createPileStore } from './pileStore';
+import { createPileStore, minimalPileUnion } from './pileStore';
 import { PileFactError, reviewPile, type PileReviewDeps } from './reviewPile';
 import { applyPile } from './applyPile';
 import { measureNativeDisk } from './measure/nativeDiskMeasure';
@@ -90,7 +90,8 @@ function classifiedItemVerdict(item: StorageCleanupItem, classification: Storage
 
 /** The lazy service composes the catalog, pile and Trash owners; Actions do not own cleanup policy. */
 export function createStorageOperations(input: Readonly<{
-    deps: StorageServiceDeps; catalog: Catalog; readSizedItems(signal?: AbortSignal): Promise<readonly SizedItem[]>;
+    deps: StorageServiceDeps; catalog: Catalog; readSizedItems(): readonly SizedItem[];
+    measureForAction(signal?: AbortSignal): Promise<HappierStorageSummaryV1>;
     readIncomplete(): readonly StorageReadIssueV1[];
     /** The service's policy owner; throws `policy_unavailable` rather than defaulting. */
     readPolicy(): MachineStoragePolicyV1;
@@ -297,7 +298,7 @@ export function createStorageOperations(input: Readonly<{
             },
         };
     }
-    async function pileProjection(actor: StorageOperationActor, readSnapshot?: Awaited<ReturnType<typeof protectionSnapshot>>, includeVolumeFrees = false) {
+    async function pileProjection(actor: StorageOperationActor, readSnapshot?: Awaited<ReturnType<typeof protectionSnapshot>>, sized = input.readSizedItems()) {
         const state = await pile.get(actor.accountId, () => assertEffectActor(actor));
         // Custody observed when this projection began; a ref dropped as unauthorized is only
         // "another Account's" while that custody still holds.
@@ -325,41 +326,25 @@ export function createStorageOperations(input: Readonly<{
                 droppedUnauthorized = true;
             }
         }
-        const volumeFrees = new Map<string, number>();
-        const dependencies = visible.length ? await reviewDeps(actor, snapshot) : undefined;
-        const review = dependencies ? await reviewPile(visible, { ...dependencies, measure: async request => {
-            if (!includeVolumeFrees) return dependencies.measure(request);
-            // Reuse review's physical walk for each volume's selected union. Per-item
-            // exclusivity omits links shared by two selected roots on the same disk.
-            const volumes = [...deps.readVolumes()].sort((left, right) => right.mount.length - left.mount.length);
-            const paths = new Map<string, string[]>();
-            for (const path of request.paths) {
-                const volume = volumes.find(volume => contains(volume.mount, path));
-                if (!volume) continue;
-                const members = paths.get(volume.id) ?? []; members.push(path); paths.set(volume.id, members);
-            }
-            const measured = await dependencies.measure({ ...request, unions: [...(request.unions ?? []),
-                ...[...paths].map(([id, paths]) => ({ id: `pile:${id}`, paths }))] });
-            for (const id of paths.keys()) {
-                const union = measured.unions?.find(union => union.id === `pile:${id}`);
-                if (union) volumeFrees.set(id, union.totalExclusiveBytes);
-            }
-            return measured;
-        } }) : null;
         await assertActor(actor);
-        // Native review can await OS/SCM facts while current Session custody changes.
-        // Never disclose the earlier projection after its private scope proof expired.
         if (droppedUnauthorized && startingSessionIds
             && [...startingSessionIds].some(sessionId => !actor.sessionIds?.has(sessionId))
             || bindings.some(item => !isStorageItemVisible(item, actor))) {
             throw Object.assign(new Error('Storage item is not owned by this Account'), { code: 'unauthorized' });
         }
+        // Preview only: per-root exclusivity is conservative for links across selected
+        // roots. Review/apply still measure the exact selected union on demand.
+        const byId = new Map(sized.map(item => [item.itemId, item]));
+        const measured = minimalPileUnion(visible, ref => ref.path).flatMap(ref => {
+            const item = byId.get(ref.itemId);
+            return item && canonicalAbsolutePathsEqual(item.path, ref.path) && isStorageItemVisible(item, actor) ? [item] : [];
+        });
         const result: MachineStoragePileResultV1 = { revision: input.revision(), items: visible,
-            summary: { count: visible.length, freesBytes: review?.totalFreesBytes ?? 0,
+            summary: { count: visible.length, freesBytes: measured.reduce((sum, item) => sum + item.size.freesBytes, 0),
                 // Missing refs have no current Session scope proof; their paths stay custodian-only.
                 droppedSinceLastView: actor.sessionIds === undefined ? state.droppedSinceLastView : [] } };
         const contentRevision = detailRevision(actor, 'pile', { items: result.items, summary: result.summary });
-        return { result: { ...result, revision: contentRevision }, review, volumeFrees, contentRevision };
+        return { result: { ...result, revision: contentRevision }, measured, contentRevision };
     }
     async function pileResult(actor: StorageOperationActor, snapshot?: Awaited<ReturnType<typeof protectionSnapshot>>) {
         return (await pileProjection(actor, snapshot)).result;
@@ -368,7 +353,7 @@ export function createStorageOperations(input: Readonly<{
         snapshot?: Awaited<ReturnType<typeof protectionSnapshot>>) {
         const readCompletedScan = deps.readCompletedStorageScan;
         return createStorageSuggestions({
-            readCatalogItems: async () => (suppliedItems ?? await input.readSizedItems())
+            readCatalogItems: async () => (suppliedItems ?? input.readSizedItems())
                 .filter(item => isStorageItemVisible(item, actor)).map(publicStorageItem),
             readProtectionFacts: async () => (snapshot ?? await protectionSnapshot([], suppliedItems)).facts,
             now: deps.nowMs, suggestUnusedAfterDays: () => policy().suggestUnusedAfterDays,
@@ -586,9 +571,9 @@ export function createStorageOperations(input: Readonly<{
                     } });
             return result;
         },
-        async worktreesList(request: MachineStorageWorktreesListInputV1, { actor, signal }: ActorOptions) {
+        async worktreesList(request: MachineStorageWorktreesListInputV1, { actor }: ActorOptions) {
             await assertActor(actor);
-            const current = worktreeItems(await input.readSizedItems(signal), actor).filter(item => (!request.projectId || item.projectIds?.includes(request.projectId))
+            const current = worktreeItems(input.readSizedItems(), actor).filter(item => (!request.projectId || item.projectIds?.includes(request.projectId))
                 && (!request.filter || item.verdict === request.filter));
             const incomplete = input.readIncomplete().filter(issue => issue.categoryId === 'worktrees');
             await assertActor(actor); return { revision: input.revision(), items: current.map(publicStorageItem),
@@ -600,7 +585,7 @@ export function createStorageOperations(input: Readonly<{
             const incomplete = input.readIncomplete();
             return { revision: input.revision(), ...result, ...(incomplete.length ? { incomplete: [...incomplete] } : {}) };
         },
-        async suggestionsDecline(request: MachineStorageSuggestionsDeclineInputV1, { actor }: ActorOptions) {
+        async suggestionsDecline(request: MachineStorageSuggestionsDeclineInputV1, { actor, signal }: ActorOptions) {
             policy();
             await assertActor(actor);
             const review = await reviewDeps(actor);
@@ -613,8 +598,11 @@ export function createStorageOperations(input: Readonly<{
             const declined = reviewed.items.filter(item => request.items.some(chosen => chosen.ref.itemId === item.ref.itemId
                 && chosen.expect === item.expect)).map(item => ({ ref: item.ref, size: item.size,
                 lastChangedAt: changedAt.get(item.ref.path) }));
-            await pile.decline(actor.accountId, declined, () => assertEffectActor(actor));
-            if (declined.length > 0) input.invalidate();
+            if (declined.length > 0) {
+                input.invalidate();
+                await input.measureForAction(signal);
+                await pile.decline(actor.accountId, declined, () => assertEffectActor(actor));
+            }
             await assertActor(actor);
             return { revision: input.revision(), declinedCount: (await suggestions({ ...actor, kind: 'agent' })).declinedCount };
         },
@@ -650,12 +638,14 @@ export function createStorageOperations(input: Readonly<{
             policy();
             await assertActor(actor);
             const snapshot = suggestions.length ? await protectionSnapshot([], candidates) : undefined;
-            const projection = await timeWebLatencyPhase('storage.summary.pile-projection', () => pileProjection(actor, snapshot, true));
+            const projection = await timeWebLatencyPhase('storage.summary.pile-projection', () => pileProjection(actor, snapshot, candidates));
             const volumes = deps.readVolumes();
-            const byVolume = new Map<string, number>();
-            for (const item of projection.review?.items ?? []) {
-                const volume = volumes.filter(volume => contains(volume.mount, item.ref.path)).sort((a, b) => b.mount.length - a.mount.length)[0];
-                if (volume) byVolume.set(volume.id, (byVolume.get(volume.id) ?? 0) + item.size.allocatedBytes);
+            const byVolume = new Map<string, { bytes: number; frees: number }>();
+            for (const item of projection.measured) {
+                const volume = volumes.filter(volume => contains(volume.mount, item.path)).sort((a, b) => b.mount.length - a.mount.length)[0];
+                if (!volume) continue;
+                const size = byVolume.get(volume.id) ?? { bytes: 0, frees: 0 };
+                byVolume.set(volume.id, { bytes: size.bytes + item.size.allocatedBytes, frees: size.frees + item.size.freesBytes });
             }
             const catalogItemsById = new Map(candidates.map(item => [item.itemId, item]));
             const visible = (item: StorageItemV1) => {
@@ -685,8 +675,8 @@ export function createStorageOperations(input: Readonly<{
                 volumes: current.volumes.map(volume => {
                     const { canGoBytes, ...sharedVolume } = volume;
                     return { ...sharedVolume, ...(actor.sessionIds === undefined && canGoBytes !== undefined ? { canGoBytes } : {}),
-                        pileBytes: byVolume.get(volume.volume.volumeId) ?? 0,
-                        pileFreesBytes: projection.volumeFrees.get(volume.volume.volumeId) ?? 0 };
+                        pileBytes: byVolume.get(volume.volume.volumeId)?.bytes ?? 0,
+                        pileFreesBytes: byVolume.get(volume.volume.volumeId)?.frees ?? 0 };
                 }) };
         },
         dispose() { disposed = true; lifecycle.abort(); unsubscribeTrash?.(); detailPublications.clear(); },

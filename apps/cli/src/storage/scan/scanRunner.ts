@@ -37,7 +37,7 @@ export function createStorageScanRunner(deps: Readonly<{ index: StorageScanIndex
             if (enabled === undefined) return;
             await deps.index.initialize(volumes, enabled, new Set(runs.keys()), () => !disposed);
         }); },
-        start(input: Readonly<{ target: DiskScanStateV1['target']; resume?: boolean }>, options: Readonly<{ beforeEffect?: () => Promise<void>; relistOnly?: boolean }> = {}) { return admit(async () => {
+        start(input: Readonly<{ target: DiskScanStateV1['target']; resume?: boolean }>, options: Readonly<{ beforeEffect?: () => Promise<void>; relistOnly?: boolean; lowPower?: boolean }> = {}) { return admit(async () => {
             if (!await deps.readEnabled()) throw Object.assign(new Error('Whole-disk scan disabled'), { code: 'disabled' });
             if (disposed) throw Object.assign(new Error('Scan runner closed'), { code: 'closed' });
             if (admitting || runs.size) throw Object.assign(new Error('Scan running'), { code: 'scan_running' });
@@ -69,7 +69,7 @@ export function createStorageScanRunner(deps: Readonly<{ index: StorageScanIndex
                 } });
             const run: { native?: NativeDiskScan; done: Promise<void>; volumeId: string; cancelled: boolean; skipped: Set<string> } =
                 { done: Promise.resolve(), volumeId: volume.id, cancelled: false, skipped: new Set(input.resume ? deps.index.skippedPaths(volume.id) : []) };
-            const lowPower = await deps.readLowPower?.();
+            const lowPower = options.lowPower ?? await deps.readLowPower?.();
             const scanHints = await deps.readScanHints?.(root);
             const throwIfCancelled = () => {
                 if (run.cancelled || disposed) throw Object.assign(new Error('Scan cancelled'), { name: 'AbortError' });
@@ -147,7 +147,7 @@ export function createStorageScanRunner(deps: Readonly<{ index: StorageScanIndex
                     try {
                         const previous = deps.index.states().find(state => deps.index.volumeId(state.scanId) === id);
                         const resume = previous?.status === 'interrupted' && 'volumeId' in previous.target;
-                        const state = await api.start({ target: { volumeId: id }, resume }, { beforeEffect: async () => {
+                        const state = await api.start({ target: { volumeId: id }, resume }, { lowPower: true, beforeEffect: async () => {
                             if (disposed || !pendingVolumes.has(id)) throw Object.assign(new Error('Scheduled work retired'), { code: 'scheduled_scan_blocked' });
                             await deps.beforeScheduledEffect?.();
                             if (disposed || !pendingVolumes.has(id)) throw Object.assign(new Error('Scheduled work retired'), { code: 'scheduled_scan_blocked' });

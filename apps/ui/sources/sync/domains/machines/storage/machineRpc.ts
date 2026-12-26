@@ -28,16 +28,17 @@ export type MachineStorageKey = Readonly<{ machineId: string; serverId?: string 
 export type MachineStorageReadInput = MachineStorageKey & Readonly<{
     signal?: AbortSignal;
 }>;
-export type MachineStorageCategoryInput = MachineStorageReadInput & Readonly<{ categoryId: HappierStorageCategoryIdV1; cursor?: string }>;
+export type MachineStorageListInput = MachineStorageReadInput & Readonly<{ storageOpen?: true }>;
+export type MachineStorageCategoryInput = MachineStorageListInput & Readonly<{ categoryId: HappierStorageCategoryIdV1; cursor?: string }>;
 export type MachineStorageRefreshInput = MachineStorageReadInput & Readonly<{ categoryId?: HappierStorageCategoryIdV1 }>;
-export type MachineStorageWatchInput = MachineStorageReadInput & Readonly<{ sinceRevision?: number; agentSessions?: true }>;
+export type MachineStorageWatchInput = MachineStorageReadInput & Readonly<{ sinceRevision?: number; agentSessions?: true; storageOpen?: true }>;
 type ScopedInput<T> = MachineStorageReadInput & Omit<T, 'machineId' | 'serverId'>;
 export type MachineStoragePileSetInput = ScopedInput<MachineStoragePileSetInputV1>;
 export type MachineStorageScanInput = ScopedInput<MachineStorageScanGetInputV1>;
 export type MachineStorageScanStartInput = ScopedInput<MachineStorageScanStartInputV1>;
 export type MachineStorageScanCancelInput = ScopedInput<MachineStorageScanCancelInputV1>;
 export type MachineStorageScanSkipInput = ScopedInput<MachineStorageScanSkipInputV1>;
-export type MachineStorageItemsInput = MachineStorageReadInput & Readonly<{
+export type MachineStorageItemsInput = MachineStorageListInput & Readonly<{
     list: 'worktrees' | 'suggestions';
     projectId?: string;
     filter?: MachineStorageWorktreesListInputV1['filter'];
@@ -146,13 +147,13 @@ export function fetchMachineStoragePathCapacityViaAction(input: MachineStorageRe
     return result(input, () => execute(input, 'machines.storage.path.capacity.get', { path: input.path }), raw => StoragePathCapacityV1Schema.safeParse(raw));
 }
 export function fetchMachineStorageCategoryViaAction(input: MachineStorageCategoryInput): Promise<MachineStorageResult<MachineStorageCategoryListResultV1>> {
-    return result(input, () => execute(input, 'machines.storage.category.list', { categoryId: input.categoryId, ...(input.cursor ? { cursor: input.cursor } : {}) }), raw => MachineStorageCategoryListResultV1Schema.safeParse(raw));
+    return result(input, () => execute(input, 'machines.storage.category.list', { categoryId: input.categoryId, ...(input.cursor ? { cursor: input.cursor } : {}), ...(input.storageOpen ? { storageOpen: true } : {}) }), raw => MachineStorageCategoryListResultV1Schema.safeParse(raw));
 }
 export function refreshMachineStorageSizeViaAction(input: MachineStorageRefreshInput): Promise<MachineStorageResult<HappierStorageSummaryV1>> {
     return result(input, () => execute(input, 'machines.storage.size.refresh', input.categoryId ? { categoryId: input.categoryId } : {}), raw => HappierStorageSummaryV1Schema.safeParse(raw));
 }
-export function fetchMachineStoragePileViaAction(input: MachineStorageReadInput) {
-    return result(input, () => execute(input, 'machines.storage.pile.get'), raw => MachineStoragePileResultV1Schema.safeParse(raw));
+export function fetchMachineStoragePileViaAction(input: MachineStorageListInput) {
+    return result(input, () => execute(input, 'machines.storage.pile.get', input.storageOpen ? { storageOpen: true } : {}), raw => MachineStoragePileResultV1Schema.safeParse(raw));
 }
 /** Runtime scope and cancellation fields never enter the strict Action input. */
 function fields<T extends MachineStorageReadInput>(input: T) {
@@ -216,7 +217,7 @@ export function removeMachineStorageProtectedFolderViaAction(input: ScopedInput<
 export function watchMachineStorageViaMachineRpc(input: MachineStorageWatchInput): Promise<MachineStorageResult<MachineStorageWatchResultV1>> {
     const payload = MachineStorageWatchInputV1Schema.parse({ machineId: input.machineId,
         ...(input.serverId ? { serverId: input.serverId } : {}), ...(input.sinceRevision === undefined ? {} : { sinceRevision: input.sinceRevision }),
-        ...(input.agentSessions ? { agentSessions: true } : {}) });
+        ...(input.agentSessions ? { agentSessions: true } : {}), ...(input.storageOpen ? { storageOpen: true } : {}) });
     return result(input, () => machineRpcWithServerScope({ machineId: input.machineId, serverId: input.serverId,
         ...(input.expectedAccountId ? { accountId: input.expectedAccountId } : {}), method: RPC_METHODS.DAEMON_STORAGE_WATCH,
         payload, ...(input.signal ? { signal: input.signal } : {}) }), raw => MachineStorageWatchResultV1Schema.safeParse(raw));

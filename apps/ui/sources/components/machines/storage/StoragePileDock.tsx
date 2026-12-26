@@ -78,6 +78,7 @@ export const StoragePileDock = React.memo(function StoragePileDock(
   const review = React.useCallback(() => {
     if (items.length === 0) return;
     showStorageReviewSheet({
+      machineId: props.machineId,
       serverId: props.serverId,
       machineName: props.machineName,
       homeDir,
@@ -90,7 +91,7 @@ export const StoragePileDock = React.memo(function StoragePileDock(
       onChecking: setChecking,
       onPreviewFreesBytes: setPreviewFreesBytes,
     });
-  }, [cleanup, homeDir, items, policy, nearlyFullThreshold, props.capacityKey, props.machineName, props.serverId, props.summary]);
+  }, [cleanup, homeDir, items, policy, nearlyFullThreshold, props.capacityKey, props.machineId, props.machineName, props.serverId, props.summary]);
   const date = emptiesAt ? formatStorageDay(emptiesAt) : null;
   const dropped = props.summary.pile.droppedSinceLastView.length;
   const note =

@@ -516,7 +516,7 @@ function titleOf(path: string): string {
 function ProposalAfterBar(
   props: Readonly<{ target: MachineWidgetTarget; bytes: number }>,
 ) {
-  const storage = useMachineStorageSummary(props.target);
+  const storage = useMachineStorageSummary({ ...props.target, readOnce: true });
   const headline = storage.summary
     ? selectStorageHeadlineVolume(storage.summary)
     : null;

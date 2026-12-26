@@ -28,7 +28,7 @@ import { createLinuxVitalsFixture } from '@/daemon/vitals/readers/linux.testkit'
 import { watcherCount } from '@/daemon/lifecycle/parkWatch';
 import { createMinuteHistoryStore } from '@/daemon/vitals/history/minuteHistoryStore';
 import { STORAGE_CHART_MAX_DRAWABLE_NODES,
-    DiskScanStateV1Schema, type DiskScanStateV1, HappierStorageSummaryV1Schema, MachineStorageScanGetResultV1Schema, MachineStoragePileResultV1Schema,
+    DiskScanStateV1Schema, type DiskScanStateV1, HappierStorageSummaryV1Schema, MachineStorageWatchResultV1Schema, MachineStorageScanGetResultV1Schema, MachineStoragePileResultV1Schema,
     StoragePathCapacityV1Schema,
     MachineStorageTrashMoveInputV1Schema, MachineStorageDeleteNowInputV1Schema, PileReviewV1Schema, PileApplyResultV1Schema,
     MachineStorageCategoryListResultV1Schema, TrashEntryV1Schema, TrashRestoreResultV1Schema } from '@happier-dev/protocol/storage/storageV1';
@@ -152,6 +152,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             await writeClip();
             retained = true;
             service.invalidate();
+            await service.refresh();
             expect((await service.categoryList('recordings', { actor: requester })).items).toMatchObject([{ path: recordingPath }]);
             expect.soft((await service.categoryList('recordings', { actor: custodian })).items).toEqual([]);
             const scan = await startScan();
@@ -170,7 +171,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
 
             await rm(recordingPath);
             retained = false;
-            service.invalidate();
+            await service.refresh();
             expect((await service.categoryList('recordings', { actor: requester })).items).toEqual([]);
             const afterDiscard = await page();
             expect.soft(afterDiscard.coverage.map(entry => entry.path)).toEqual([recordRoot]);
@@ -492,6 +493,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
         const getSummary = async () => HappierStorageSummaryV1Schema.parse(await invoke(RPC_METHODS.DAEMON_STORAGE_SUMMARY_GET));
         const service = await routes.getService(identity);
         try {
+            await service.refresh();
             const item = (await service.categoryList('temporary')).items.find(item => item.path === source)!;
             await invoke(RPC_METHODS.DAEMON_STORAGE_PILE_SET, { add: [{ itemId: item.itemId, path: source }] });
             const scan = DiskScanStateV1Schema.parse(await invoke(RPC_METHODS.DAEMON_STORAGE_SCAN_START, {
@@ -523,8 +525,11 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
                 expect(scoped.pileRevision).not.toBe(collected.pileRevision);
                 expect((await getSummary()).pileRevision).toBe(collected.pileRevision);
                 await writeFile(join(source, 'sample'), Buffer.alloc(32768, 1));
+                const retained = await getSummary();
+                expect(retained.pile).toEqual(collected.pile);
+                expect(retained.pileRevision).toBe(collected.pileRevision);
+                await service.refresh();
                 const grown = await getSummary();
-                expect(grown.revision).toBe(collected.revision);
                 expect(grown.pile.freesBytes).toBeGreaterThan(collected.pile.freesBytes);
                 expect(grown.pileRevision).not.toBe(collected.pileRevision);
                 published.mockClear();
@@ -593,6 +598,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
         const measurements = () => vi.mocked(childProcess.spawn).mock.calls.filter(([, args]) => args?.[0] === 'disk-measure').length;
         let service = open();
         const check = async () => {
+            await service.refresh();
             const item = (await service.categoryList('temporary')).items.find(item => item.path === source)!;
             expect(item.verdict).toBe('safe');
             expect((await service.suggestionsList({ machineId: 'machine' }, { actor })).items.some(item => item.path === source)).toBe(true);
@@ -647,14 +653,13 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             expect(together.totalFreesBytes).toBeGreaterThan(together.items.reduce((sum, item) => sum + item.size.freesBytes, 0));
             await service.refresh();
             const measuredBeforePileProjection = measurements();
-            expect((await service.summary({ actor })).volumes[0]?.pileFreesBytes).toBe(together.totalFreesBytes);
-            // Per-volume union attribution reuses the one pile measurement,
-            // including links between selected roots; it adds no second walk.
-            expect(measurements() - measuredBeforePileProjection).toBe(1);
+            expect((await service.summary({ actor })).volumes[0]?.pileFreesBytes)
+                .toBe(together.items.reduce((sum, item) => sum + item.size.freesBytes, 0));
+            expect(measurements() - measuredBeforePileProjection).toBe(0);
         } finally { service.dispose(); }
     });
 
-    it('shares one measurement across overlapping Storage summary and refresh RPCs', async () => {
+    it('keeps startup and Vitals summary reads idle while showing explicit refresh progress', async () => {
         const home = join(scratch, 'protected-log-inventory');
         await mkdir(join(home, 'logs'), { recursive: true });
         for (let index = 0; index < 650; index++) await writeFile(join(home, 'logs', `${index}.log`), 'fixture');
@@ -687,13 +692,16 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             const before = measurements();
             const readSummary = async () => HappierStorageSummaryV1Schema.parse(
                 await handlers.get(RPC_METHODS.DAEMON_STORAGE_SUMMARY_GET)!(request, context));
-            expect((await readSummary()).measurement).toEqual({ status: 'measuring', hasMeasured: false });
+            const cold = await readSummary();
+            expect(cold.sizedAt).toBe(0);
+            expect(cold.measurement).toBeUndefined();
+            expect(measurements()).toBe(before);
+            refresh = handlers.get(RPC_METHODS.DAEMON_STORAGE_SIZE_REFRESH)!(request, context);
             await entered.promise;
             const [during, capacity] = await Promise.all([readSummary(),
                 handlers.get(RPC_METHODS.DAEMON_STORAGE_PATH_CAPACITY_GET)!({ ...request, path: home }, context)]);
             expect(during.measurement).toEqual({ status: 'measuring', hasMeasured: false });
             expect(StoragePathCapacityV1Schema.parse(capacity)).toMatchObject({ status: 'known', path: home });
-            refresh = handlers.get(RPC_METHODS.DAEMON_STORAGE_SIZE_REFRESH)!(request, context);
             release.resolve();
             const summary = HappierStorageSummaryV1Schema.parse(await refresh);
             expect(summary.categories.find(category => category.categoryId === 'logs')?.count).toBe(650);
@@ -703,6 +711,117 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             await refresh?.catch(() => {});
             resolvePath.mockImplementation(realFs.realpath);
             routes.dispose();
+        }
+    }, 60_000);
+
+    it('lets a tile keep its last measurement and owns sizing for the lifetime of an open Storage watch', async () => {
+        const home = join(scratch, 'watch-sizing');
+        const logs = join(home, 'logs');
+        await mkdir(logs, { recursive: true });
+        await writeFile(join(logs, 'first.log'), 'fixture');
+        const identity = { serverId: 'home', machineId: 'machine', installationId: 'install', custodianAccountId: 'owner' };
+        let sessionChanged = () => {};
+        const routes = createDaemonStorageRoutes({ target: () => identity, readOwnSessionIds: () => new Set(),
+            deps: async () => ({ resourcesPolicy: await createStoragePolicyFixture(), homeDir: scratch, readVolumes: () => [],
+                subscribeChanges: listener => { sessionChanged = listener; return () => {}; },
+                catalog: { happyHomeDir: home, activeServerDir: home, tempRoot: join(scratch, 'no-watch-temp'),
+                    readProjects: () => ({ status: 'ready', projects: [] }), readInUsePaths: () => ({ reliable: true, paths: [] }) } }) });
+        const handlers: RpcHandlerMap = new Map();
+        registerDaemonStorageRpcHandlers({ registerHandler: (method, handler) => { handlers.set(method, handler); } }, routes);
+        const context: RpcHandlerContext = { signal: new AbortController().signal,
+            machineAdmission: { ...identity, actorAccountId: 'owner', role: 'manage', encryptionMode: 'plain' },
+            verifyMachineAdmissionCurrent: async () => true,
+        };
+        const target = { machineId: identity.machineId };
+        const watch = async (input: { sinceRevision?: number; storageOpen?: true }, signal?: AbortSignal) =>
+            MachineStorageWatchResultV1Schema.parse(await handlers.get(RPC_METHODS.DAEMON_STORAGE_WATCH)!({ ...target, ...input }, { ...context, signal: signal ?? context.signal }));
+        const requests: { paths: string[]; lowPower: boolean }[] = [];
+        let held = Promise.withResolvers<ReturnType<typeof childProcess.spawn>>();
+        let holdNativeInput = true;
+        let writeHeldRequest = () => {};
+        const actualChildProcess = await vi.importActual<typeof childProcess>('node:child_process');
+        const nativeSpawn = vi.mocked(childProcess.spawn).mockImplementation(((...args: unknown[]) => {
+            const child = Reflect.apply(actualChildProcess.spawn, undefined, args) as ReturnType<typeof childProcess.spawn>;
+            if (Array.isArray(args[1]) && args[1][0] === 'disk-measure' && child.stdin) {
+                const write = child.stdin.write.bind(child.stdin);
+                vi.spyOn(child.stdin, 'write').mockImplementation((chunk, ...rest) => {
+                    requests.push(JSON.parse(String(chunk)));
+                    if (holdNativeInput) {
+                        writeHeldRequest = () => { write(chunk); end(); };
+                        held.resolve(child);
+                        return true;
+                    }
+                    return Reflect.apply(write, null, [chunk, ...rest]);
+                });
+                const end = child.stdin.end.bind(child.stdin);
+                vi.spyOn(child.stdin, 'end').mockImplementation((...args) => holdNativeInput ? child.stdin! : Reflect.apply(end, null, args));
+            }
+            return child;
+        }) as typeof childProcess.spawn);
+        const controller = new AbortController();
+        let closing: Promise<unknown> | undefined;
+        let bootstrapping: ReturnType<typeof watch> | undefined;
+        try {
+            await routes.getService(identity);
+            bootstrapping = watch({}, controller.signal);
+            const weakChild = await Promise.race([held.promise, bootstrapping.then(() => { throw new Error('No cold native walk'); })]);
+            const weakClosed = once(weakChild, 'close');
+            holdNativeInput = false;
+            const foreground = await watch({ storageOpen: true }, controller.signal);
+            await weakClosed;
+            const first = await bootstrapping;
+            expect(foreground).toEqual(first);
+            expect(weakChild.signalCode).not.toBeNull();
+            if (!first.changed) throw new Error('Expected the cold watch to publish sizing');
+            expect(requests).toHaveLength(2);
+            expect(requests[0]).toMatchObject({ lowPower: true, paths: expect.arrayContaining([join(logs, 'first.log')]) });
+            expect(requests[1]?.lowPower).toBe(false);
+
+            await writeFile(join(logs, 'second.log'), 'fixture');
+            sessionChanged();
+            const tile = await watch({ sinceRevision: first.summary.revision });
+            expect(tile).toMatchObject({ changed: true, summary: { sizedAt: first.summary.sizedAt,
+                measurement: { status: 'ready', stale: true }, categories: first.summary.categories } });
+            const category = await handlers.get(RPC_METHODS.DAEMON_STORAGE_CATEGORY_LIST)!({ ...target, categoryId: 'logs' }, context);
+            expect(MachineStorageCategoryListResultV1Schema.parse(category).items.map(item => item.path)).toEqual([join(logs, 'first.log')]);
+            expect(requests).toHaveLength(2);
+
+            held = Promise.withResolvers<ReturnType<typeof childProcess.spawn>>();
+            holdNativeInput = true;
+            const opening = watch({ storageOpen: true }, controller.signal);
+            await Promise.race([held.promise, opening.then(() => { throw new Error('No foreground walk'); })]);
+            sessionChanged(); // a Session arrived during the foreground walk
+            const detail = handlers.get(RPC_METHODS.DAEMON_STORAGE_CATEGORY_LIST)!({ ...target, categoryId: 'logs', storageOpen: true }, context);
+            await new Promise<void>(resolve => setImmediate(resolve));
+            holdNativeInput = false;
+            writeHeldRequest();
+            const opened = await opening;
+            if (!opened.changed) throw new Error('Expected Storage to publish sizing');
+            expect(MachineStorageCategoryListResultV1Schema.parse(await detail).items.map(item => item.path))
+                .toEqual(expect.arrayContaining([join(logs, 'first.log'), join(logs, 'second.log')]));
+            expect(opened.summary.categories.find(category => category.categoryId === 'logs')?.count).toBe(2);
+            expect(requests.map(request => request.lowPower === true)).toEqual([true, false, false]);
+            // Replaying the previous cursor exercises the ordinary rearm without a timing assertion.
+            const rearm = await watch({ storageOpen: true, sinceRevision: opened.summary.revision - 1 });
+            expect(rearm).toMatchObject({ changed: true, summary: { sizedAt: opened.summary.sizedAt } });
+            expect(requests).toHaveLength(3);
+
+            held = Promise.withResolvers<ReturnType<typeof childProcess.spawn>>();
+            holdNativeInput = true;
+            closing = watch({ storageOpen: true }, controller.signal).catch(error => error);
+            const child = await Promise.race([held.promise, closing.then(() => { throw new Error('No walk reached native stdin'); })]);
+            const closed = once(child, 'close');
+            controller.abort();
+            await closing;
+            await closed;
+            expect(child.signalCode).not.toBeNull();
+            expect(requests).toHaveLength(4);
+        } finally {
+            controller.abort();
+            await closing;
+            await bootstrapping?.catch(() => undefined);
+            routes.dispose();
+            nativeSpawn.mockImplementation(actualChildProcess.spawn);
         }
     }, 60_000);
 
@@ -1039,12 +1158,9 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             await handlers.get(RPC_METHODS.DAEMON_STORAGE_PILE_SET)!({ machineId: 'machine', clear: true }, context);
             const beforeOwnerEvent = enumerations();
             service.invalidate();
-            expect(await handlers.get(RPC_METHODS.DAEMON_STORAGE_WATCH)!({ machineId: 'machine', sinceRevision: 0 }, context))
+            expect(await handlers.get(RPC_METHODS.DAEMON_STORAGE_WATCH)!({ machineId: 'machine', storageOpen: true }, context))
                 .toMatchObject({ changed: true, summary: { suggestionsTop: [] } });
-            // Watch can return the retained view while the new measurement is still starting.
-            await vi.waitFor(() => {
-                expect(enumerations() - beforeOwnerEvent, 'a real holder/sizing event observes the now-held item once').toBe(1);
-            });
+            expect(enumerations() - beforeOwnerEvent, 'Storage observes the now-held item').toBeGreaterThan(0);
             const beforeApprovedApply = enumerations();
             const approvedKeep = PileApplyResultV1Schema.parse(await handlers.get(RPC_METHODS.DAEMON_STORAGE_DELETE_NOW)!(
                 { machineId: 'machine', items: heldReview.items.map(item => ({ ref: item.ref, expect: item.expect })) }, context));
@@ -1133,6 +1249,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             readVolumes: () => [{ id: 'fixture', label: 'Fixture', mount: scratch, totalBytes: 1_000_000, availableBytes: 500_000 }],
         });
         try {
+            await service.refresh();
             const item = (await service.categoryList('caches')).items.find(item => item.path === root)!;
             expect(item).toMatchObject({ title: 'Fixture agent · removed agent', reason: { code: 'in_use' } });
             const scan = await service.scanStart({ machineId: 'machine', target: { folderPath: join(home, 'tools') } }, { actor });
@@ -1313,6 +1430,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
                 readProjects: () => ({ status: 'ready', projects: [] }), readTrackedSessions: () => sessions },
             readVolumes: () => [{ id: 'fixture-volume', label: 'Fixture', mount: scratch, totalBytes: 1_000_000, availableBytes: 500_000 }] });
         try {
+            await service.refresh();
             const category = await service.categoryList('sessionFolders');
             const id = (sessionId: string) => category.items.find(item => item.path.endsWith(`/${sessionId}`))!.itemId;
             expect(category.groups).toEqual([{ id: 'stopped', olderThanDays: 7, itemIds: [id('old')] },
@@ -1324,6 +1442,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             expect(logs.groups).toEqual([{ id: 'old', olderThanDays: 30, itemIds: [logs.items.find(item => item.path === oldLog)!.itemId] },
                 { id: 'recent', itemIds: [logs.items.find(item => item.path === recentLog)!.itemId] }]);
             await policy.setStorage({ logRetentionDays: null });
+            await service.refresh();
             expect((await service.categoryList('logs')).groups).toEqual([{ id: 'recent',
                 itemIds: expect.arrayContaining(logs.items.map(item => item.itemId)) }]);
         } finally { service.dispose(); }
@@ -1902,6 +2021,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             readWorktrees: () => [{ path: firstPath, repositoryRoot: firstRoot }, { path: secondPath, repositoryRoot: secondRoot }] },
             readVolumes: () => [{ id: 'projects', label: 'Projects', mount: scratch, totalBytes: 1_000_000, availableBytes: 500_000 }] });
         try {
+            await service.refresh();
             const page = await service.worktreesList({ machineId: 'machine', projectId: 'first' }, { actor });
             expect(page.items.map(item => item.path)).toEqual([firstPath]);
             expect(page.items[0]).not.toHaveProperty('projectIds');
@@ -1999,6 +2119,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
         } satisfies StorageServiceDeps;
         const service = createStorageService(serviceDeps);
         try {
+            await service.refresh();
             const category = await service.categoryList('caches');
             const protectedItem = category.items.find(item => item.path === protectedCache)!;
             expect(protectedItem).toMatchObject({ verdict: 'keep', collectable: true, reason: { code: 'user_protected' },
@@ -2054,7 +2175,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             const observedAt = Date.now();
             const cold = createStorageService({ ...serviceDeps, nowMs: () => observedAt });
             try {
-                await expect(cold.categoryList('caches')).rejects.toMatchObject({ code: 'ENOTDIR' });
+                await expect(cold.refresh()).rejects.toMatchObject({ code: 'ENOTDIR' });
                 const receipt = MachineStorageCategoryListResultV1Schema.parse(await cold.categoryList('trash'));
                 expect(receipt).toMatchObject({ categoryId: 'trash', items: [], trashEntries: [], sizedAt: observedAt });
                 expect(receipt.revision).toBe(cold.revision());
@@ -2081,6 +2202,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             readInUsePaths: () => ({ reliable: true, paths: [] }) }, homeDir: scratch, machineId: 'machine', activityLog,
             readVolumes: () => [{ id: 'fixture', label: 'Fixture', mount: scratch, totalBytes: 1_000_000, availableBytes: 500_000 }] });
         try {
+            await service.refresh();
             const item = (await service.categoryList('caches')).items.find(item => item.path === cache)!;
             const ref = { itemId: item.itemId, path: cache, identity: { dev: 'fake', ino: 'fake', kind: 'directory' as const },
                 collectedAt: 0, collectedBy: { accountId: 'owner', kind: 'person' as const } };
@@ -2116,6 +2238,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
         const reads = () => opened.mock.calls.filter(([path, flags]) => String(path).startsWith(`${join(server, 'storage', 'piles')}/`)
             && (flags === 'r' || typeof flags === 'number' && (flags & (fsConstants.O_WRONLY | fsConstants.O_RDWR)) === 0)).length;
         try {
+            await service.refresh();
             const offered = (await service.suggestionsList({ machineId: 'machine' }, { actor })).items.filter(item => paths.includes(item.path));
             expect(offered).toHaveLength(paths.length);
             const beforeDecline = await service.summary({ actor: agent });
@@ -2166,6 +2289,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             readInUsePaths: () => ({ reliable: true, paths: [] }) }, activityLog, machineId: 'machine', homeDir: scratch,
             readVolumes: () => [{ id: 'fixture', label: 'Fixture', mount: scratch, totalBytes: 1_000_000, availableBytes: 500_000 }] });
         try {
+            await service.refresh();
             const cached = (await service.categoryList('caches')).items.find(item => item.path === cache)!;
             const forged = { itemId: cached.itemId, path: cache, identity: { dev: 'fake', ino: 'fake', kind: 'directory' as const },
                 collectedAt: 0, collectedBy: { accountId: 'owner', kind: 'person' as const } };
@@ -2217,7 +2341,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
                 .toEqual([join(repo, 'dist')]);
             expect(listed.items.find(item => item.path === join(repo, 'dist')))
                 .toMatchObject({ itemId: join(repo, 'dist'), verdict: 'caution', reason: { detail: { cloudSynced: true } }, evidence: expect.arrayContaining(['scm_ignored']) });
-            const measured = await service.summary();
+            const measured = await service.refresh();
             expect(measured.suggestionsTop).toContainEqual(expect.objectContaining({ path: join(repo, 'dist') }));
             expect(measured.suggestionsTop).toContainEqual(expect.objectContaining({ path: join(repo, 'empty'),
                 evidence: expect.arrayContaining(['empty_folder_relisted']) }));
@@ -2354,6 +2478,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             readVolumes: () => [{ id: 'fixture', label: 'Fixture', mount: scratch, totalBytes: 1_000_000, availableBytes: 500_000 }],
         });
         try {
+            await service.refresh();
             const cached = (await service.categoryList('caches')).items.find(item => item.path === cache)!;
             assertCurrentCalls = 0;
             const reviewed = await service.itemsCheck([{ itemId: cached.itemId, path: cached.path }], { actor });

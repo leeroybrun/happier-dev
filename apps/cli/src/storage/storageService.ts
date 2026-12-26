@@ -113,6 +113,7 @@ export function createStorageService(deps: StorageServiceDeps) {
     const controllers = new Set<AbortController>();
     let disposed = false;
     let dirty = true;
+    let dirtyOnOpen = false;
     let revision = 0;
     let cached: HappierStorageSummaryV1 | null = null;
     let scanOwner: Promise<Readonly<{ runner: StorageScanRunner; index: StorageScanIndex }>> | undefined;
@@ -132,7 +133,7 @@ export function createStorageService(deps: StorageServiceDeps) {
     // Same event-invalidated observation as sizes; only its presentation window
     // crosses summary RPC/watch. Keep all rows for fresh actor filtering/backfill.
     let suggestions: readonly StorageItemV1[] = [];
-    type Operation = { controller: AbortController; readers: number; background: boolean; done: Promise<HappierStorageSummaryV1> };
+    type Operation = { controller: AbortController; readers: number; lowPower: boolean; done: Promise<HappierStorageSummaryV1> };
     let pending: Operation | null = null;
     let measurementError: string | undefined;
     const abortError = () => Object.assign(new Error('Storage request cancelled'), { name: 'AbortError' });
@@ -156,7 +157,12 @@ export function createStorageService(deps: StorageServiceDeps) {
             deps.maintenance?.onError(error);
         });
     };
-    const unsubscribe = deps.subscribeChanges?.(() => { invalidate(); reconcileScans(); });
+    const unsubscribe = deps.subscribeChanges?.(() => {
+        // Session and other ambient changes during a walk wait for the next Storage entry.
+        if (pending) dirtyOnOpen = true;
+        else invalidate();
+        reconcileScans();
+    });
     // Policy edges change availability, protection and retention verdicts.
     const unsubscribePolicy = subscribePolicy(() => { invalidate(); reconcileScans(); });
     const unsubscribeWorktrees = scmWorktreeMutationActivity.subscribe(invalidate);
@@ -255,7 +261,7 @@ export function createStorageService(deps: StorageServiceDeps) {
     }), emptySize());
     const canGo = (item: StorageItemV1) => item.collectable && (item.verdict === 'safe' || item.verdict === 'caution');
 
-    async function measure(signal: AbortSignal, measuredRevision: number): Promise<HappierStorageSummaryV1> {
+    async function measure(signal: AbortSignal, measuredRevision: number, lowPower: boolean): Promise<HappierStorageSummaryV1> {
         const cleanupVolumes = new Map((await timeWebLatencyPhase('storage.summary.prepare', () => operations.prepareRead()))
             .map(volume => [volume.volumeId, volume.cleanup]));
         // Catalog, protection and recognition describe this same sizing operation.
@@ -285,7 +291,7 @@ export function createStorageService(deps: StorageServiceDeps) {
         ];
         const paths = [...new Set(projected.map(item => item.path))];
         const measured = paths.length || unions.some(union => union.paths.length) ? await timeWebLatencyPhase('storage.summary.measure-native', async () =>
-            measureNativeDisk({ paths, unions, excludedPaths: await readPrivateCapturePaths(deps.catalog.happyHomeDir) }, { signal }))
+            measureNativeDisk({ paths, unions, lowPower, excludedPaths: await readPrivateCapturePaths(deps.catalog.happyHomeDir) }, { signal }))
             : { v: 1 as const, perPath: [], totalAllocatedBytes: 0, totalExclusiveBytes: 0 };
         assertActive(signal);
         const byPath = new Map(measured.perPath.map(path => [path.path, path]));
@@ -390,19 +396,23 @@ export function createStorageService(deps: StorageServiceDeps) {
         return result;
     }
 
-    function begin(background = false): Operation {
-        if (pending && !pending.controller.signal.aborted) return pending;
+    function begin(lowPower = false): Operation {
+        if (pending && !pending.controller.signal.aborted) {
+            if (lowPower || !pending.lowPower) return pending;
+            pending.controller.abort();
+        }
         const retiring = pending?.done;
         const controller = new AbortController();
         controllers.add(controller);
         dirty = false;
+        dirtyOnOpen = false;
         measurementError = undefined;
         const measuredRevision = ++revision;
         const start = () => {
             assertActive(controller.signal);
-            return measure(controller.signal, measuredRevision);
+            return measure(controller.signal, measuredRevision, lowPower);
         };
-        const operation: Operation = { controller, readers: 0, background,
+        const operation: Operation = { controller, readers: 0, lowPower,
             done: (retiring ? retiring.then(start, start) : start()).catch(error => {
                 if (pending === operation) {
                     if (controller.signal.aborted) dirty = true;
@@ -420,16 +430,13 @@ export function createStorageService(deps: StorageServiceDeps) {
             }),
         };
         pending = operation;
-        // A watch can park without awaiting the measurement's settlement.
-        void operation.done.catch(() => {});
         return operation;
     }
     function retain(operation: Operation) {
         operation.readers += 1;
-        return (background = false): Promise<void> | undefined => {
+        return (): Promise<void> | undefined => {
             operation.readers -= 1;
-            if (background) operation.background = true;
-            if (operation.readers > 0 || operation.background || pending !== operation) return;
+            if (operation.readers > 0 || pending !== operation) return;
             operation.controller.abort();
             return operation.done.then(() => {}, () => {});
         };
@@ -455,26 +462,26 @@ export function createStorageService(deps: StorageServiceDeps) {
             if (signal?.aborted) onAbort();
         });
     }
-    async function readMeasured(signal?: AbortSignal): Promise<void> {
-        if (!cached || dirty || pending || measurementError !== undefined) await join(begin(), signal);
-    }
-    function retainWatchMeasurement(signal?: AbortSignal) {
+    async function waitForWatchMeasurement(storageOpen: boolean, opening: boolean, signal?: AbortSignal): Promise<boolean> {
         assertActive(signal);
         requirePolicy();
-        if (!dirty && !pending) return undefined;
-        const operation = begin();
-        // A parked watch holds demand until cancellation or a revision reply.
-        operation.background = false;
-        return retain(operation);
+        const shouldMeasure = storageOpen ? dirty || pending !== null || (opening && (dirtyOnOpen || !cached))
+            : !cached && measurementError === undefined;
+        if (!shouldMeasure) return false;
+        let operation = begin(!storageOpen);
+        for (;;) {
+            try { await join(operation, signal); return true; }
+            catch {
+                assertActive(signal);
+                // A stronger reader can replace a low-power walk; wait for its result.
+                if (!pending || pending === operation) return true;
+                operation = pending;
+            }
+        }
     }
-    async function summary(options: Readonly<{ signal?: AbortSignal; actor?: StorageOperationActor; context?: ActionExecutorContext; passive?: boolean }> = {}): Promise<HappierStorageSummaryV1> {
+    async function summary(options: Readonly<{ signal?: AbortSignal; actor?: StorageOperationActor; context?: ActionExecutorContext }> = {}): Promise<HappierStorageSummaryV1> {
         assertActive(options.signal);
         requirePolicy();
-        if (!options.passive && dirty && !pending) {
-            // A standalone summary warms one measurement. It cannot restore
-            // background demand after a watch has taken over that operation.
-            begin(true);
-        }
         // Explicit demand may read Docker or initialize scan state. Capture the
         // measurement and its cursor together after those asynchronous reads.
         if (options.context && options.actor) {
@@ -493,11 +500,12 @@ export function createStorageService(deps: StorageServiceDeps) {
             trash: { count: 0, allocatedBytes: 0 },
             wholeDisk: { enabled: readWholeDiskEnabled() === true, scans: [] },
         };
-        const measurement: NonNullable<HappierStorageSummaryV1['measurement']> = pending || dirty
+        const measurement: HappierStorageSummaryV1['measurement'] = pending
             ? { status: 'measuring', hasMeasured: cached !== null }
             : measurementError !== undefined ? { status: 'failed', hasMeasured: cached !== null, error: measurementError }
-                : { status: 'ready' };
-        const current = { ...measured, measurement, ...(docker ? { docker } : {}),
+                : cached ? { status: 'ready', ...(dirty || dirtyOnOpen ? { stale: true as const } : {}) }
+                    : undefined;
+        const current = { ...measured, measurement, storageOpenAvailable: true as const, ...(docker ? { docker } : {}),
             ...(deps.localHistory ? { agentSessionsAvailable: true as const } : {}), revision, wholeDisk: {
             enabled: readWholeDiskEnabled() === true,
             scans: scanStates,
@@ -534,7 +542,8 @@ export function createStorageService(deps: StorageServiceDeps) {
         readIndexedStorageItem: deps.readIndexedStorageItem ?? (async ref => (await scans()).index.readNode(ref.itemId) ?? null) }, catalog, revision: () => revision, invalidate,
         pileChanged: () => { if (!disposed) { revision += 1; notify(); } },
         setTrashRoots: paths => { currentTrashRoots = paths; },
-        readSizedItems: async signal => { await readMeasured(signal); return items; },
+        readSizedItems: () => items,
+        measureForAction: signal => join(begin(), signal),
         readIncomplete: () => cached?.incomplete ?? [],
     });
     const protectedFolders = createStorageProtectedFolders({ resourcesPolicy: deps.resourcesPolicy,
@@ -650,7 +659,13 @@ export function createStorageService(deps: StorageServiceDeps) {
         },
         async initializeScans() { await scans(); },
         summary,
-        retainWatchMeasurement,
+        waitForWatchMeasurement,
+        async waitForActiveMeasurement(signal?: AbortSignal) {
+            assertActive(signal);
+            // Pages can wait for sizing that a watch already owns. A list never admits a walk.
+            if (pending && !pending.lowPower) await pending.done.catch(() => {});
+            assertActive(signal);
+        },
         async categoryList(categoryId: HappierStorageCategoryIdV1, options: Readonly<{
             actor?: StorageOperationActor; signal?: AbortSignal; cursor?: string; sessionIds?: ReadonlySet<string>;
             assertCurrent?: () => Promise<void>;
@@ -673,7 +688,6 @@ export function createStorageService(deps: StorageServiceDeps) {
                         path: entry.originalPath, title: entry.title, size: entry.size, lastChangedAt: entry.movedAt,
                         evidence: ['trash_entry'], verdict: 'safe', reason: { code: 'old' }, collectable: false })) };
             }
-            await readMeasured(options.signal);
             // Capture the measurement and its service revision together after the
             // caller lifetime check. Category detail has no scan or capacity view.
             await options.assertCurrent?.();

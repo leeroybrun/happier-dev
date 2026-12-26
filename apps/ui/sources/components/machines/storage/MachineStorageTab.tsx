@@ -34,7 +34,7 @@ import { useMachineStorageCleanup } from '@/sync/domains/machines/storage/useMac
 import { useMachineStorageItems } from '@/sync/domains/machines/storage/useMachineStorageItems';
 import { useMachineStorageScan } from '@/sync/domains/machines/storage/useMachineStorageScan';
 import { useMachineStorageSummary } from '@/sync/domains/machines/storage/useMachineStorageSummary';
-import { useAgentSessionsStorageDemand } from '@/sync/domains/machines/storage/useMachineStorage';
+import { useAgentSessionsStorageDemand, useStorageOpenDemand } from '@/sync/domains/machines/storage/useMachineStorage';
 import { useLocalHistoryDue, useLocalHistoryTotals, useMachineKeptReviewDate, useMachineLocalHistory } from '@/sync/domains/machines/storage/useMachineLocalHistory';
 import { useMachineField, useServerScopedMachine } from '@/sync/store/hooks';
 import { t } from '@/text';
@@ -131,6 +131,7 @@ export const MachineStorageTab = React.memo(function MachineStorageTab(
   };
   const agentSessions = params.page === 'agentSessions' || (params.page === 'category' && params.categoryId === 'agentSessions');
   const localHistoryShown = agentSessions || (!params.page && !params.prepare && params.view !== 'disk');
+  useStorageOpenDemand(page);
   useAgentSessionsStorageDemand({ machineId: props.machineId, serverId: props.serverId, enabled: managesLocalHistory && localHistoryShown });
   if (!agentSessions && params.page === 'category' && params.categoryId)
     return <StorageCategoryPage {...page} categoryId={params.categoryId} />;

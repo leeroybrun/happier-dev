@@ -52,7 +52,7 @@ const failed = { ok: false, errorCode: 'request_failed', error: 'Request failed'
 const stores: MachineStorageStore[] = [];
 function harness() {
     boundary.reply.mockReset(); boundary.rpc.mockReset();
-    const watches: { input: Pick<MachineStorageWatchInput, 'signal'>; answer: ReturnType<typeof createDeferred<MachineStorageWatchResultV1>> }[] = [];
+    const watches: { input: Pick<MachineStorageWatchInput, 'signal'> & { payload: unknown }; answer: ReturnType<typeof createDeferred<MachineStorageWatchResultV1>> }[] = [];
     const responses = {
         summary: vi.fn<(input: unknown) => Promise<unknown>>(async () => success(summary())),
         category: vi.fn<(input: unknown) => Promise<unknown>>(async () => success(category())),
@@ -87,6 +87,29 @@ function harness() {
 }
 
 describe('machine storage subscription owner', () => {
+    it('keeps the tile subscribed when the last Storage view closes and cancels its stronger watch', async () => {
+        const { store, responses, watches } = harness();
+        const report = { ...summary(), storageOpenAvailable: true as const };
+        responses.summary.mockResolvedValue({ ok: true, result: report });
+        const releaseTile = store.demand(key);
+        try {
+            await vi.waitFor(() => expect(watches).toHaveLength(1));
+            expect(watches[0]?.input.payload).toMatchObject({ sinceRevision: report.revision });
+            expect(watches[0]?.input.payload).not.toHaveProperty('storageOpen');
+            const releaseStorage = store.demandStorageOpen(key);
+            try {
+                await vi.waitFor(() => expect(watches).toHaveLength(2));
+                expect(watches[0]?.input.signal?.aborted).toBe(true);
+                expect(watches[1]?.input.payload).toMatchObject({ storageOpen: true });
+                expect(watches[1]?.input.payload).not.toHaveProperty('sinceRevision');
+            } finally { releaseStorage(); }
+            await vi.waitFor(() => expect(watches).toHaveLength(3));
+            expect(watches[1]?.input.signal?.aborted).toBe(true);
+            expect(watches[2]?.input.payload).not.toHaveProperty('storageOpen');
+            expect(store.getState(key).summary).toMatchObject({ sizedAt: report.sizedAt });
+        } finally { releaseTile(); }
+    });
+
     it('S5-03 lets a scan summary refresh the demanded scan exactly once', async () => {
         let revision = 1;
         const scan = DiskScanStateV1Schema.parse({ scanId: 'scan', target: { folderPath: '/scan' },

@@ -247,7 +247,7 @@ describe('one due-time storage maintenance owner with real retained files', () =
       await f.setPolicy({ logRetentionDays: 1 }); await service.initialize();
       expect(f.logPasses - beforeStorage.maintenance).toBe(1);
       await expect(fs.lstat(oldLog)).rejects.toMatchObject({ code: 'ENOENT' });
-      await service.categoryList('caches');
+      await service.refresh();
       expect(sizingPasses() - beforeStorage.sizing, 'measure the pruned log and refresh Storage sizing').toBe(2);
       expect(f.errors).toEqual([]);
     } finally { off(); service.dispose(); f.resourcesPolicy.stop(); f.maintenance.stop(); }
@@ -320,6 +320,7 @@ describe('one due-time storage maintenance owner with real retained files', () =
       await expect(service.trashRestore({ machineId: 'machine', entryIds: [] }, { actor })).resolves.toMatchObject({ outcomes: [] });
       await expect(service.trashEmpty({ machineId: 'machine', entryIds: [] }, { actor })).resolves.toMatchObject({ outcomes: [] });
       await policy.reload();
+      await service.refresh();
       const listed = await service.categoryList('logs', { actor });
       const item = listed.items.find(item => item.path === oldLog)!;
       expect(item.verdict).toBe('keep');
@@ -444,7 +445,7 @@ describe('one due-time storage maintenance owner with real retained files', () =
       const beforeVolume = f.logPasses;
       await tick(); await maintenance.requestPass();
       expect(f.logPasses - beforeVolume - 1, 'a newly mounted volume must reach maintenance').toBe(1);
-      await service.categoryList('caches');
+      await service.refresh();
       const afterVolume = HappierStorageSummaryV1Schema.parse(await service.summary());
       expect(afterVolume.volumes).toHaveLength(2);
       expect(afterVolume.sizedAt).toBeGreaterThan(initial.sizedAt);

@@ -171,6 +171,7 @@ describe('lazy storage Machine RPC', () => {
         };
         try {
             expect(reads).toBe(0);
+            await (await routes.getService(identity)).refresh();
             const initial = await list('sessionFolders');
             expect(initial.map(item => item.path)).toEqual(expect.arrayContaining([former, current, unattributed]));
             expect(initial.filter(item => 'retainedFor' in item)).toEqual([expect.objectContaining({ path: former, retainedFor: 'former_access' })]);
@@ -220,7 +221,7 @@ describe('lazy storage Machine RPC', () => {
             expect(resumed).toMatchObject({ ok: true, directory: former });
             expect(await readFile(payload, 'utf8')).toBe('kept after withdrawal');
             await allocate(formerRoot, 'another-former-session');
-            (await routes.getService(identity)).invalidate();
+            await (await routes.getService(identity)).refresh();
             const regranted = await list('sessionFolders');
             expect(regranted).toHaveLength(initial.length + 1);
             expect(regranted.some(item => 'retainedFor' in item)).toBe(false);
@@ -539,7 +540,7 @@ describe('lazy storage Machine RPC', () => {
                 happyHomeDir: lazyFixtureDirectory, activeServerDir: join(lazyFixtureDirectory, 'server'),
                 tempRoot: join(lazyFixtureDirectory, 'tmp'),
                 async readInUsePaths() {
-                    if (++inventories === 1) {
+                    if (++inventories === 2) {
                         entered.resolve();
                         await release.promise;
                     }
@@ -549,9 +550,11 @@ describe('lazy storage Machine RPC', () => {
             readVolumes: () => [],
         }) });
         const controller = new AbortController();
+        let refresh: Promise<unknown> | undefined;
         try {
             const service = await routes.getService(identity);
-            const warm = await service.summary();
+            const warm = await service.refresh();
+            refresh = service.refresh().catch(() => undefined);
             await entered.promise;
             const watch = handlers.get(RPC_METHODS.DAEMON_STORAGE_WATCH)!({ machineId: identity.machineId, sinceRevision: warm.revision },
                 { ...context('viewer', 'use'), signal: controller.signal });
@@ -559,12 +562,13 @@ describe('lazy storage Machine RPC', () => {
             const observed = watch.then((value: unknown) => { reply = value; }, () => {});
             service.invalidate();
             await vi.waitFor(() => expect(reply).toMatchObject({
-                changed: true, summary: { measurement: { status: 'measuring', hasMeasured: false } },
+                changed: true, summary: { measurement: { status: 'measuring', hasMeasured: true } },
             }));
             await observed;
         } finally {
             controller.abort();
             release.resolve();
+            await refresh;
             routes.dispose();
         }
     });
@@ -804,6 +808,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
         const listTrash = async (account = 'recipient', role: 'use' | 'manage' = 'use') =>
             MachineStorageCategoryListResultV1Schema.parse(await invoke(RPC_METHODS.DAEMON_STORAGE_CATEGORY_LIST, { categoryId: 'trash' }, account, role));
         const move = async (account: string, emptyAfter = false) => {
+            await (await routes.getService(identity)).refresh();
             const folders = MachineStorageCategoryListResultV1Schema.parse(await invoke(RPC_METHODS.DAEMON_STORAGE_CATEGORY_LIST,
                 { categoryId: 'sessionFolders' }, account));
             const pile = MachineStoragePileResultV1Schema.parse(await invoke(RPC_METHODS.DAEMON_STORAGE_PILE_SET,
@@ -913,16 +918,20 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
         await writeFile(join(own.directory, 'own.txt'), 'owned attachment');
         await writeFile(join(foreign.directory, 'foreign.txt'), 'private foreign attachment');
         let ownSessionIds = new Set(['own-session']);
-        let revokeDuringLivenessRead = false;
+        let revokeAfterAdmission = false;
         let ownScopeReads = 0;
         const { handlers, routes } = setup({ deps: async () => ({ resourcesPolicy: await createStoragePolicyFixture(),
             catalog: { happyHomeDir: home, activeServerDir: server,
-            managedSessionDirectories: directories, tempRoot: join(scratch, 'absent-temp'), readInUsePaths: async () => {
-                if (revokeDuringLivenessRead) ownSessionIds = new Set();
-                return { reliable: true, paths: [] };
-            } }, readVolumes: () => [] }),
-            readOwnSessionIds: actor => { ownScopeReads++; return actor === 'recipient' ? ownSessionIds : new Set<string>(); } });
+            managedSessionDirectories: directories, tempRoot: join(scratch, 'absent-temp'), readInUsePaths: () => ({ reliable: true, paths: [] })
+            }, readVolumes: () => [] }),
+            readOwnSessionIds: actor => {
+                ownScopeReads++;
+                const admitted = actor === 'recipient' ? ownSessionIds : new Set<string>();
+                if (revokeAfterAdmission) ownSessionIds = new Set();
+                return admitted;
+            } });
         try {
+            await (await routes.getService(identity)).refresh();
             const list = handlers.get(RPC_METHODS.DAEMON_STORAGE_CATEGORY_LIST)!;
             const output = await list({ machineId: 'machine', categoryId: 'sessionFolders' }, context('recipient', 'use'));
             expect(MachineStorageCategoryListResultV1Schema.parse(output)).toEqual(output);
@@ -932,7 +941,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
             expect(await list({ machineId: 'machine', categoryId: 'sessionFolders' }, context('unproven', 'use'))).toMatchObject({ items: [] });
             expect(await list({ machineId: 'machine', categoryId: 'sessionFolders' }, context()))
                 .toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ path: own.directory }), expect.objectContaining({ path: foreign.directory })]) });
-            revokeDuringLivenessRead = true;
+            revokeAfterAdmission = true;
             (await routes.getService(identity)).invalidate();
             const before = ownScopeReads;
             const admitted = await list({ machineId: 'machine', categoryId: 'sessionFolders' }, context('recipient', 'use'));

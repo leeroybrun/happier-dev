@@ -106,6 +106,11 @@ it('demands the inotify observation only while More from is open and keeps ordin
             range: MachineVitalsHistoryGetInputV1Schema.parse(payload).range,
             bucketMs: 60_000, points: [], today: { rxBytes: 0, txBytes: 0 },
         };
+        if (method === RPC_METHODS.DAEMON_STORAGE_SUMMARY_GET) return {
+            revision: 0, sizedAt: 0, volumes: [], categories: [],
+            suggestionsTop: [], pile: { count: 0, freesBytes: 0, droppedSinceLastView: [] },
+            trash: { count: 0, allocatedBytes: 0 }, wholeDisk: { enabled: false, scans: [] },
+        };
         throw new Error(`Unexpected Vitals RPC ${method}`);
     });
     const key = { serverId, machineId: machine.id, expectedAccountId: 'owner', view: 'overview' as const };
@@ -117,6 +122,8 @@ it('demands the inotify observation only while More from is open and keeps ordin
         expect(watches.some(watch => watch.view === 'overview_details')).toBe(false);
         expect(screen.findByTestId('machine-vitals-more')).toBeNull();
         expect(screen.findByTestId('machine-vitals-more-toggle')).not.toBeNull();
+        await waitForHomeGovernance(() => expect(boundary.rpc.mock.calls.filter(([rpc]) =>
+            rpc.method === RPC_METHODS.DAEMON_STORAGE_SUMMARY_GET)).toHaveLength(1));
         await screen.pressByTestIdAsync('machine-vitals-more-toggle');
         await waitForHomeGovernance(() => expect(watches.at(-1)?.view).toBe('overview_details'));
         await waitForHomeGovernance(() => expect(screen.findByTestId('machine-vitals-limits')?.props.accessibilityLabel).toContain('≈128'));
@@ -127,6 +134,8 @@ it('demands the inotify observation only while More from is open and keeps ordin
         await waitForHomeGovernance(() => expect(watches.at(-1)).toMatchObject({ view: 'overview', signal: { aborted: false } }));
         expect(screen.findByTestId('machine-vitals-more')).toBeNull();
         expect(screen.findByTestId('machine-vitals-sheet')).not.toBeNull();
+        const storageCalls = boundary.rpc.mock.calls.map(([rpc]) => rpc.method).filter(method => method.startsWith('daemon.storage.'));
+        expect(storageCalls).toEqual([RPC_METHODS.DAEMON_STORAGE_SUMMARY_GET]);
     } finally { await screen.unmount(); }
 });
 
