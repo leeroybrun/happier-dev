@@ -48,7 +48,7 @@ export function registerSessionDraftRoutes(app: Fastify): void {
         preHandler: app.authenticate,
         schema: {
             params: z.object({ sessionId: z.string() }),
-            response: { 200: SessionDraftPresenceResponseSchema },
+            response: { 200: SessionDraftPresenceResponseSchema, 403: z.strictObject({ error: z.literal("credential_scope_denied") }) },
         },
     }, async (request, reply) => {
         const present = await hasSessionBoundDraft({
