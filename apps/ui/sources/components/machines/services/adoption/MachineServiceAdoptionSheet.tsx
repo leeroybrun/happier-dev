@@ -124,8 +124,8 @@ function AdoptionBody(props: Props & Partial<Pick<CustomModalInjectedProps, 'set
       bindings,
     }), { tag: 'MachineServiceAdoption.apply' });
   };
-  const openEnvironment = state.kind === 'adopted' && project.selection && 'projectSourceId' in project.selection
-    ? buildDeploymentEnvironmentHref({ serverId: props.serverId, projectSourceId: project.selection.projectSourceId,
+  const openEnvironment = state.kind === 'adopted' && state.projectSourceId
+    ? buildDeploymentEnvironmentHref({ serverId: props.serverId, projectSourceId: state.projectSourceId,
       environmentId: state.environmentId }) : null;
   const pickSecret = async (variable: Variable) => {
     const lifetime = props.lifetime;

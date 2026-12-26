@@ -29,7 +29,7 @@ type Host = Readonly<{
     prepareCreate(request: Readonly<{ input: ReturnType<typeof DeploymentEnvironmentCreateIntentInputV1Schema.parse>;
         context: ActionExecutorContext; nativeOrigin: DeploymentNativeComposeOriginV1 }>):
         Promise<Readonly<{ input: DeploymentEnvironmentCreateInputV1; preview: unknown }>
-            | Readonly<{ existingNative: Readonly<{ environmentId: string; revision: number; targetLinkId: string }> }>
+            | Readonly<{ existingNative: Readonly<{ environmentId: string; projectSourceId?: string; revision: number; targetLinkId: string }> }>
             | ActionExecuteFailure>;
     readEnvironment(request: Parameters<typeof readDeploymentEnvironmentForHost>[0]): ReturnType<typeof readDeploymentEnvironmentForHost>;
     readOperation?: Parameters<typeof createDaemonDeploymentActionDeps>[0]['readOperation'];
@@ -156,7 +156,8 @@ export async function prepareServiceAdoptionForHost(request: Parameters<NonNulla
                         if (!result.data.ok) return partial(failure(result.data.error));
                         revision = result.data.revision;
                     }
-                    return { ok: true, result: MachineServiceAdoptResultV1Schema.parse({ kind: 'adopted', environmentId, revision, targetLinkId }) };
+                    return { ok: true, result: MachineServiceAdoptResultV1Schema.parse({ kind: 'adopted', environmentId,
+                        projectSourceId: current.environment.projectSourceId ?? undefined, revision, targetLinkId }) };
                 } catch (error) {
                     return partial(projectDeploymentFailure(context.signal?.aborted ? 'cancelled' : normalizeActionExecutorThrownError(error).errorCode, error));
                 }

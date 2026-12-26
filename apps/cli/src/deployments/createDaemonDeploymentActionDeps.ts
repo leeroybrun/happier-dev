@@ -1286,7 +1286,7 @@ export function createDaemonDeploymentActionDeps(host: Readonly<{
     type CreatePreparation = Awaited<ReturnType<NonNullable<ActionExecutorDeps['prepareDeploymentEnvironmentCreate']>>>;
     type NativeCreatePreparation = Readonly<{ input: import('@happier-dev/protocol').DeploymentEnvironmentCreateInputV1;
         preview: import('@happier-dev/protocol/json/strictJsonValue').JsonValue }> | ActionExecuteFailure | Readonly<{ existingNative: Readonly<{
-        environmentId: string; revision: number; targetLinkId: string;
+        environmentId: string; projectSourceId?: string; revision: number; targetLinkId: string;
     }> }>;
     type CreatePreparationRequest = Readonly<{
         input: DeploymentEnvironmentCreateIntentInputV1; context: ActionExecutorContext;
@@ -1401,6 +1401,7 @@ export function createDaemonDeploymentActionDeps(host: Readonly<{
                     }),
                 });
                 if (existing) return { existingNative: { environmentId: existing.environment.id,
+                    projectSourceId: existing.environment.projectSourceId ?? undefined,
                     revision: existing.environment.revision, targetLinkId: existing.targetLink.id } };
             }
             if (defaults.values.controllerMachineId === undefined) return {

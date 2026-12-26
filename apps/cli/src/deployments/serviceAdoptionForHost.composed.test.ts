@@ -360,7 +360,7 @@ else process.exit(23);
                 .resolves.toMatchObject({ ok: false, errorCode: 'needs_repository' });
             phase = 'same request continuation';
             const result = await executor.execute('machines.services.adopt', apply, context);
-            expect(result).toMatchObject({ ok: true, result: { kind: 'adopted', environmentId: 'adopted-environment', targetLinkId: 'native-target' } });
+            expect(result).toMatchObject({ ok: true, result: { kind: 'adopted', environmentId: 'adopted-environment', projectSourceId: 'source', targetLinkId: 'native-target' } });
             expect(await executor.execute('machines.services.adopt', apply, context)).toEqual(result);
             phase = 'new request existing native link';
             expect(await executor.execute('machines.services.adopt', { ...apply, requestKey: 'adopt-existing' }, context)).toEqual(result);

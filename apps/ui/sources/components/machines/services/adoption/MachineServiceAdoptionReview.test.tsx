@@ -77,7 +77,7 @@ it('offers adoption only for a watched Compose project at a known generation', (
 
 it('says what changes and what does not, and adopts once every captured variable is bound', async () => {
   adoptionTransport.mockImplementation(async ({ payload }: { payload: { mode: string } }) =>
-    payload.mode === 'review' ? review : { kind: 'adopted', environmentId: 'env-1', revision: 2, targetLinkId: 'link-1' });
+    payload.mode === 'review' ? review : { kind: 'adopted', environmentId: 'env-1', projectSourceId: 'new-source', revision: 2, targetLinkId: 'link-1' });
   const onClose = vi.fn();
   const screen = await renderScreen(<MachineServiceAdoptionReview serverId={serverId} machineId={machineId}
     machineName="shop-prod" service={row()} onClose={onClose} execute={createFrontDoorActionExecute()} />);
@@ -96,6 +96,8 @@ it('says what changes and what does not, and adopts once every captured variable
   await vi.waitFor(() => expect(screen.findHostByTestId('machine-service-adopt.confirm')!.props.accessibilityState?.disabled).toBe(false));
   await screen.pressByTestIdAsync('machine-service-adopt.confirm');
   await vi.waitFor(() => expect(screen.findHostByTestId('machine-service-adopt.adopted')).not.toBeNull());
+  // The first deploy hands it over, so the page to deploy from is one press away, also for the default new Project.
+  expect(screen.findHostByTestId('machine-service-adopt.open')).not.toBeNull();
   expect(adoptCalls()).toHaveLength(2);
   expect(adoptCalls()[1]!.payload).toMatchObject({ mode: 'apply', bindingsConfirmed: true, reviewedDigest: review.reviewedDigest,
     destination: { name: 'analytics', protection: 'nonProduction', purpose: 'standard', deployerMode: 'managers',

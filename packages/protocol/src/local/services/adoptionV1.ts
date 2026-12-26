@@ -34,7 +34,7 @@ export const MachineServiceAdoptResultV1Schema = lazyZodSchema(() => z.discrimin
     document: z.string(), variables: z.array(MachineServiceAdoptionVariableV1Schema), services: z.array(id()),
     profiles: z.array(id()), availableProfiles: z.array(id()),
   }),
-  z.strictObject({ kind: z.literal('adopted'), environmentId: id(), revision: z.number().check(z.int(), z.nonnegative()), targetLinkId: id() }),
+  z.strictObject({ kind: z.literal('adopted'), environmentId: id(), projectSourceId: z.optional(id()), revision: z.number().check(z.int(), z.nonnegative()), targetLinkId: id() }),
   z.strictObject({ kind: z.literal('partial'), environmentId: z.optional(id()), revision: z.optional(z.number().check(z.int(), z.nonnegative())),
     targetLinkId: z.optional(id()), errorCode: id(), preparedCreate: DeploymentEnvironmentCreateInputV1Schema,
   }),
