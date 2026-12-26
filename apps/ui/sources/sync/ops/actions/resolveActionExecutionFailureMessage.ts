@@ -560,6 +560,8 @@ function readFailureFallbackMessage(record: Record<string, unknown>, options?: F
     if (code === 'plugin_settings_unknown_key' || code === 'plugin_settings_target_not_current') return t('settings.writeContextChanged');
     // A Settings write sets a value, so repeating it after no answer is safe.
     if (code === 'account_settings_mutation_outcome_unknown') return t('errors.tryAgain');
+    // The computer was taking over the Account's new state, for example after encryption was switched, and started nothing.
+    if (code === 'requester_account_context_unavailable' && record.effectAttempted === false) return t('errors.tryAgain');
     if (code === 'setting_not_bound' || code === 'action_account_scope_changed'
         || code === 'account_settings_mutation_conflict') return t('settings.writeContextChanged');
     if (code === 'mcp_catalog_conflict' || code === 'acp_catalog_conflict' || code === 'revision_conflict'

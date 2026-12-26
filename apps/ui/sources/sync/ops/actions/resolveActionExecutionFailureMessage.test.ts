@@ -771,6 +771,11 @@ describe('Action failure presentation', () => {
         expect(resolveActionExecutionErrorMessage(unsettled, 'Fallback')).toBe(t('errors.tryAgain'));
         expect(resolveActionExecutionFailureMessage(unsettled, 'Fallback')).toBe(t('errors.tryAgain'));
     });
+    it('asks for another try when a computer was still taking over the Account and nothing started', () => {
+        const refused = { ok: false, errorCode: 'requester_account_context_unavailable', error: 'requester_account_context_retired' };
+        expect(resolveActionExecutionErrorMessage({ ...refused, effectAttempted: false }, 'Fallback')).toBe(t('errors.tryAgain'));
+        expect(resolveActionExecutionErrorMessage(refused, 'Fallback')).toBe('Fallback');
+    });
     it('names a typed busy-server refusal through thrown and returned adapters', () => {
         const refused = { ok: false, errorCode: 'database_transaction_conflict_exhausted', error: 'private transport detail' };
         for (const result of [refused, { ok: true, result: refused }, { ok: true, result: { results: [refused] } }]) {
