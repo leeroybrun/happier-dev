@@ -529,6 +529,59 @@ describe('Team › Seats', () => {
 });
 
 describe('Team seat review sheet', () => {
+  it('updates the open review after a lost billing reply and clears it when the Home settles the seat', async () => {
+    const serverId = await home({ viewRoster: true, manageMembers: true, manageOwners: true });
+    const fullPlan = seats({ freeSeats: 0, paidSeats: 3, activeMemberCount: 3, activeGuestCount: 0 });
+    harness.answer(serverId, SEATS_PATH, { body: fullPlan });
+    harness.answer(serverId, DECIDE_PATH, { status: 502, body: { error: 'provider_unavailable' } });
+    const onClose = vi.fn();
+    const setChrome = vi.fn();
+    const { TeamSection } = await import('../TeamSection');
+    const { publishHomeAccountChange } = await import('@/sync/runtime/orchestration/homeAccountChange');
+    const { TEAMS_ACCOUNT_CHANGE_ENTITY_ID_V1 } = await import('@happier-dev/protocol/changes');
+    const screen = await renderScreen(
+      <>
+        <TeamSeatsScreen serverId={serverId} teamId="team-1" />
+        <TeamSection serverId={serverId} teamId="team-1" title="Seats">
+          {(context) => (
+            <TeamSeatReviewSheet
+              context={context}
+              subject={{ kind: 'request', requestId: 'seat-1', requestedRole: 'member', name: 'Jun', accountId: 'account-jun', avatarUrl: null, askedAt: '2026-12-05T09:00:00.000Z', status: 'pending_approval' }}
+              seats={fullPlan}
+              onClose={onClose}
+              setChrome={setChrome}
+            />
+          )}
+        </TeamSection>
+      </>,
+    );
+    await vi.waitFor(() => expect(ids(screen)).toContain('team-seats-review:seat-1'));
+    const chrome = () => setChrome.mock.calls.at(-1)?.[0] as { footer: React.ReactElement; subtitle?: string };
+    const footer = await renderScreen(chrome().footer);
+    harness.answer(serverId, SEATS_PATH, { body: {
+      ...fullPlan,
+      pendingRequests: fullPlan.pendingRequests.map((item) => ({ ...item, status: 'pending_confirmation' })),
+    } });
+    await footer.pressByTestIdAsync('team-seat-review-confirm');
+    await vi.waitFor(() => expect(chrome().subtitle).toBe('teams.billing.requestAdding'));
+    const retryFooter = await renderScreen(chrome().footer);
+    expect(retryFooter.getTextContent()).toContain('common.retry');
+    expect(onClose).not.toHaveBeenCalled();
+
+    harness.answer(serverId, SEATS_PATH, { body: {
+      ...fullPlan, paidSeats: 4, activeMemberCount: 4, pendingRequests: [],
+    } });
+    await act(async () => publishHomeAccountChange(serverId, [TEAMS_ACCOUNT_CHANGE_ENTITY_ID_V1]));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(ids(screen)).not.toContain('team-seats-review:seat-1');
+    expect(screen.findByTestId('team-seats-sub')?.props.children).toContain('$96');
+    expect(harness.requestsFor(DECIDE_PATH)).toHaveLength(1);
+    expect(harness.requestsFor(SEATS_PATH)).toHaveLength(3);
+    await retryFooter.unmount();
+    await footer.unmount();
+    await screen.unmount();
+  });
+
   it.each([
     { button: 'confirm', decision: 'approve', status: 'confirmed' },
     { button: 'decline', decision: 'reject', status: 'cancelled' },

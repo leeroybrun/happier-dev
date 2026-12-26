@@ -15,7 +15,7 @@ import { ModalCardFooterActions } from '@/modal/components/card/ModalCardFooterA
 import { useIsBottomSheet } from '@/modal/components/card/sheetDragDismiss';
 import type { HomeDomainFailure } from '@/sync/api/home/homeServerActionTransport';
 import { supportsHostedCheckout } from '@/sync/domains/purchases/purchaseFlow';
-import { decideTeamSeatRequest } from '@/sync/ops/teams/teamSeatOperations';
+import { decideTeamSeatRequest, readTeamSeats } from '@/sync/ops/teams/teamSeatOperations';
 import { isTeamActionApprovalPendingError } from '@/sync/ops/teams/teamActionClient';
 import { reactivateTeamMember, setTeamMemberRole } from '@/sync/ops/teams/teamMemberOperations';
 import { getPreferredLanguage, t } from '@/text';
@@ -25,6 +25,7 @@ import { teamRoleDescription, teamRoleLabel } from '../teamLabels';
 import { teamMutationFailureLabel } from '../teamMutationPresentation';
 import type { TeamSectionContext } from '../teamSectionContext';
 import { readTeamSeatCost, TeamSeatReceipt } from './TeamSeatReceipt';
+import { useTeamPlanRead } from './useTeamPlanRead';
 
 type SeatedRole = Exclude<TeamRoleV1, 'guest'>;
 
@@ -111,13 +112,25 @@ export function TeamSeatReviewSheet(
     (subject.kind === 'guest' ? subject.role : undefined) ?? 'member',
   );
   const [phase, setPhase] = React.useState<Phase>({ kind: 'choose' });
-  const [message, setMessage] = React.useState<string | null>(null);
+  const [failure, setFailure] = React.useState<HomeDomainFailure<string> | null>(null);
   const cost = readTeamSeatCost(props.seats, locale);
   const { seats, monthlyIncrease, renewsAgain } = cost;
   const request = subject.kind === 'request';
-  const recovering = request && subject.status === 'pending_confirmation';
+  const { value: currentSeats, reload: reloadSeats } = useTeamPlanRead(context, readTeamSeats, request);
+  const currentRequest = request
+    ? currentSeats?.pendingRequests.find((item) => item.id === subject.requestId)
+    : undefined;
+  const recovering = request && (currentRequest?.status ?? subject.status) === 'pending_confirmation';
+  const reviewEnded = request && currentSeats !== null && !currentRequest;
+  const message = failure && !(recovering && failure.code === 'provider_unavailable')
+    ? teamMutationFailureLabel(failure, 'seat')
+    : null;
   const suspended = subject.kind === 'suspended';
   const charges = subject.kind !== 'guest' || role !== 'guest';
+
+  React.useEffect(() => {
+    if (reviewEnded && (phase.kind === 'choose' || phase.kind === 'adding')) onClose();
+  }, [onClose, phase.kind, reviewEnded]);
 
   const finish = React.useCallback(
     (status: 'confirmed' | 'pending_confirmation' | 'cancelled') => {
@@ -137,7 +150,7 @@ export function TeamSeatReviewSheet(
   // The Home's refusal stays beside the choice in the Team's own failure words; declining the approval says nothing.
   const refused = React.useCallback((failure: HomeDomainFailure<string>) => {
     setPhase({ kind: 'choose' });
-    setMessage(teamMutationFailureLabel(failure, 'seat'));
+    setFailure(failure);
   }, []);
 
   const decide = React.useCallback(
@@ -151,14 +164,15 @@ export function TeamSeatReviewSheet(
       if (outcome.kind === 'succeeded') return finish(outcome.value);
       if (outcome.kind === 'approvalPending') return onClose();
       refused(outcome.failure);
+      if (outcome.failure.code === 'provider_unavailable') reloadSeats();
     },
-    [context.address, context.scope, finish, onClose, refused],
+    [context.address, context.scope, finish, onClose, refused, reloadSeats],
   );
 
   const confirm = React.useCallback(async () => {
-    if (phase.kind !== 'choose') return;
+    if (phase.kind !== 'choose' || reviewEnded) return;
     if (!charges) return onClose();
-    setMessage(null);
+    setFailure(null);
     setPhase({ kind: 'busy' });
     if (subject.kind === 'request') return decide(subject.requestId, 'approve');
     // Giving a seat is the guest's new role, or the suspended person's return; a hosted Team queues it, and this
@@ -187,16 +201,17 @@ export function TeamSeatReviewSheet(
     onClose,
     phase.kind,
     refused,
+    reviewEnded,
     role,
     subject,
   ]);
 
   const decline = React.useCallback(async () => {
-    if (subject.kind !== 'request' || phase.kind !== 'choose') return onClose();
-    setMessage(null);
+    if (subject.kind !== 'request' || phase.kind !== 'choose' || reviewEnded) return onClose();
+    setFailure(null);
     setPhase({ kind: 'busy' });
     await decide(subject.requestId, 'reject');
-  }, [decide, onClose, phase.kind, subject]);
+  }, [decide, onClose, phase.kind, reviewEnded, subject]);
 
   const settled =
     phase.kind === 'adding' ||
