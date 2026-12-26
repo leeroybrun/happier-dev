@@ -8,6 +8,11 @@ import { Encryption } from '@/sync/encryption/encryption';
 import { createUiAccountKvCipher } from '@/sync/encryption/accountKvCipher';
 import { createEncryptionFromAuthCredentials } from '@/auth/encryption/createEncryptionFromAuthCredentials';
 import { admitAccountWritePolicy } from '@happier-dev/protocol/crypto/accountScopedCipher';
+import { createAccountKvCipher } from '@happier-dev/protocol/crypto/accountKvCipher';
+import { executeItemShareActionV1 } from '@happier-dev/protocol/actions/executor/itemShares';
+import { admitItemRecipientsV1, buildItemSharesKvKeyV1, createItemShareStoreV1, emptyItemSharesV1,
+    itemShareAudienceOfV1, setItemShareAudiencesV1 } from '@happier-dev/protocol/teams/itemShareRecordV1';
+import { createSessionDataKeyCipher as createCliSessionDataKeyCipher } from '../../../../../../apps/cli/src/api/encryption';
 import { deriveAccountContentRootV2, deriveAccountXWingSeedV1 } from '@happier-dev/protocol/crypto/keyDerivation';
 import { createXWingDraft11Recipient } from '@happier-dev/protocol/crypto/xWingDraft11';
 import { encodeBase64 } from '@/encryption/base64';
@@ -73,6 +78,7 @@ describe('Account KV JSON transport', () => {
             currentness: { ...currentness, mode: 'e2ee' as const, signingKeyFingerprint: 'current-signing',
                 contentKeyFingerprint: convertContentPublicKeyFingerprintToAccountEncryptionMigrateKeyFingerprintV1(material.contentPublicKeyFingerprint) },
             encryption,
+            secret,
         };
     }
 
@@ -152,6 +158,66 @@ describe('Account KV JSON transport', () => {
         };
         const transport = createAccountKvJsonTransport({ key, credentials, request, encryption: null, shouldContinue: () => true });
         await expect(transport.read()).rejects.toMatchObject({ code: 'account_kv_unavailable' });
+    });
+
+    it('withdraws a CLI-sealed Document share when the App cannot read its record, then shares again', async () => {
+        const account = await encryptedAccount();
+        const boundary = await observedKvBoundary(account.credentials, account.currentness);
+        try {
+            const artifactId = 'document';
+            const friend = { kind: 'account', accountId: 'friend' } as const;
+            const other = { kind: 'account', accountId: 'other' } as const;
+            const recordKey = buildItemSharesKvKeyV1('artifact');
+            const cliCipher = createAccountKvCipher({
+                mode: 'e2ee', material: { type: 'legacy', secret: account.secret },
+                dataKeyCipher: createCliSessionDataKeyCipher,
+                writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }),
+            });
+            const initial = setItemShareAudiencesV1(emptyItemSharesV1('artifact'), [{ id: artifactId, audience: itemShareAudienceOfV1([friend]) }]);
+            await boundary.seed(recordKey, await cliCipher.seal(initial));
+            let readUnavailable = false;
+            const request: ServerFetch = (path, init, options) => readUnavailable && path === '/v1/kv/bulk'
+                ? Promise.resolve(json({ error: 'unavailable' }, 503)) : boundary.request(path, init, options);
+            const transport = createAccountKvJsonTransport({ key: recordKey, credentials: account.credentials,
+                request, encryption: account.encryption, shouldContinue: () => true });
+            const store = createItemShareStoreV1('artifact', transport);
+            expect(admitItemRecipientsV1(await store.read(), artifactId)(friend.accountId)).toBe(true);
+
+            const openRecord = async () => ({ mode: 'e2ee' as const, accountId: 'Account-A', store });
+            const grant = { artifactId, principal: friend };
+            const addAccess = vi.fn(async () => ({ changed: true }));
+            readUnavailable = true;
+            await expect(transport.read()).rejects.toMatchObject({ name: 'AccountKvReadUnavailableError', code: 'account_kv_unavailable' });
+            await expect(executeItemShareActionV1({ actionId: 'artifact.access.grants.set',
+                input: { ...grant, accessLevel: 'view' }, openRecord, callHome: addAccess,
+            })).resolves.toMatchObject({ errorCode: 'share_record_unavailable' });
+            expect(addAccess).not.toHaveBeenCalled();
+            await expect(executeItemShareActionV1({ actionId: 'artifact.access.grants.remove', input: grant, openRecord,
+                callHome: async shares => {
+                    expect(shares).toMatchObject({ unread: true });
+                    const admit = admitItemRecipientsV1(shares ?? null, artifactId);
+                    expect(admit(friend.accountId)).toBe(false);
+                    expect(admit(other.accountId)).toBe(false);
+                    return { changed: true };
+                },
+            })).resolves.toEqual({ changed: true });
+            const retained = boundary.kv.read(recordKey);
+            expect(retained?.version).toBe(0);
+
+            // The outage ends while the Home answers, so the record follows the withdrawal.
+            await expect(executeItemShareActionV1({ actionId: 'artifact.access.grants.remove', input: grant, openRecord,
+                callHome: async () => { readUnavailable = false; return { changed: true }; },
+            })).resolves.toEqual({ changed: true });
+            expect(admitItemRecipientsV1(await store.read(), artifactId)(friend.accountId)).toBe(false);
+
+            await expect(executeItemShareActionV1({ actionId: 'artifact.access.grants.set',
+                input: { artifactId, principal: other, accessLevel: 'view' }, openRecord, callHome: addAccess,
+            })).resolves.toEqual({ changed: true });
+            const written = boundary.kv.read(recordKey);
+            if (!written) throw new Error('Expected the App to save the share record');
+            await expect(cliCipher.open(written.value)).resolves.toEqual({ value: setItemShareAudiencesV1(initial,
+                [{ id: artifactId, audience: itemShareAudienceOfV1([other]) }]) });
+        } finally { await boundary.close(); }
     });
 
     it('borrows one owned identity for repeated current-format KV reads while readable writes ask the Home first', async () => {

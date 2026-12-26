@@ -201,8 +201,9 @@ chosen Accounts, Teams and Groups. The kinds so far are `saved_secret`,
 - **Writing.** The Action executor writes the entry when the owner creates, promotes or
   shares a secret: it removes people before the Home is asked and adds them after the Home
   accepted. A clear refusal restores the previous entry. After an unknown outcome only what
-  both versions allow stays. While the record is damaged nobody can be added; ending a share
-  with everybody still works.
+  both versions allow stays. If the record is damaged or its read fails with a confirmed outage,
+  an owner can still end a share through the Home. The unread record admits nobody.
+  Once the Home accepted, the entry is narrowed too if the record can be read again.
 - **Account conversion.** A Plain Account keeps no document. When it becomes encrypted, the
   records of Saved Secrets and of Team credentials start empty. The `task` record starts with the
   grants of each shared Task, which the Task inventory carries (`audience`), and the `discussion`

@@ -1,5 +1,5 @@
 import { isActionOutcomeUnknownErrorCodeV1, parseActionExecuteFailure, type ActionExecuteFailure } from '../actions/actionExecutionResult.js';
-import { AccountKvCipherError } from '../crypto/accountKvCipher.js';
+import { AccountKvCipherError, AccountKvReadUnavailableError } from '../crypto/accountKvCipher.js';
 import { sameStrictJsonValue } from '../json/strictJsonValue.js';
 import { editItemShareV1, emptyItemSharesV1, itemShareAudienceOfV1, ItemSharesUnreadableError, restoreItemSharesV1, type ItemShareAudienceV1,
   type ItemShareKindV1, type ItemSharesV1, type ItemShareStoreV1, type PressedItemSharesV1 } from './itemShareRecordV1.js';
@@ -43,7 +43,8 @@ export const itemShareRecordUnavailableV1 = (): ActionExecuteFailure => ({ ok: f
 
 const followRefused = (error: string): ActionExecuteFailure => ({ ...itemShareRecordUnavailableV1(), error });
 
-const isDamagedRecord = (error: unknown) => error instanceof ItemSharesUnreadableError
+const isUnreadableRecord = (error: unknown) => error instanceof ItemSharesUnreadableError
+  || error instanceof AccountKvReadUnavailableError
   || error instanceof AccountKvCipherError && error.code === 'account_kv_content_unreadable';
 
 /**
@@ -82,8 +83,13 @@ export async function pressItemShareV1<Result>(shares: ItemShareEditV1 & Readonl
     if (!shares.preview && !sameStrictJsonValue(previous, narrowed)) await store.edit(narrow);
   } catch (error) {
     // This device can't read the record, so it admits nobody here, and ending a share needs nothing from it. An entry
-    // another device can still read stays; then the Home alone keeps the share ended.
-    if (isDamagedRecord(error) && !shares.adds) return await input.callHome(unrecorded);
+    // another device can still read stays; then the Home alone keeps the share ended. After a short outage the entry
+    // follows the person's removal.
+    if (isUnreadableRecord(error) && !shares.adds) {
+      const result = await input.callHome(unrecorded);
+      if (!shares.preview && !input.readFailure?.(result)) await store.edit(narrow).catch(() => undefined);
+      return result;
+    }
     return itemShareRecordUnavailableV1();
   }
   if (shares.preview) return await input.callHome(widen(narrowed, []));
