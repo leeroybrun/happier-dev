@@ -63,7 +63,7 @@ import { deriveWorkspaceSyncEndpointId } from '@/workspaces/sync/transport/works
 import { computeWorkspaceSyncRootFingerprint } from '@/workspaces/sync/workspaceSyncTargetBootstrap';
 
 const socketIo = vi.hoisted(() => vi.fn());
-const executionBoundary = vi.hoisted(() => ({ member: true, returnPromotionFailureRoot: '',
+const executionBoundary = vi.hoisted(() => ({ member: true, denyWorkspacePromotion: false,
   recovery: undefined as undefined | { pending: boolean; root: string; calls: number } }));
 vi.mock('socket.io-client', () => ({ io: socketIo }));
 vi.mock('node:fs', async original => {
@@ -83,13 +83,7 @@ vi.mock('node:fs/promises', async original => {
   const filesystem = workspaceCheckoutFilesystemBoundary(actual);
   return { ...filesystem, readFile: (path: unknown, ...args: unknown[]) =>
     readRequesterWorkspaceSyncAccountFile(workspaceCheckoutNativeBoundary.accountLookups, path, args[0])
-      ?? filesystem.readFile(path, ...args), rename: (...args: Parameters<typeof actual.rename>) => {
-    if (executionBoundary.returnPromotionFailureRoot && workspaceCheckoutNativeBoundary.identity.getStore() === 'member'
-      && String(args[1]).startsWith(executionBoundary.returnPromotionFailureRoot + '/')) {
-      throw Object.assign(new Error('Native return promotion denied'), { code: 'EACCES' });
-    }
-    return filesystem.rename(...args);
-  } };
+      ?? filesystem.readFile(path, ...args) };
 });
 vi.mock('../../../../../packages/cli-common/src/process/execFileWithDeadline', async original => {
   const actual = await original<typeof import('../../../../../packages/cli-common/src/process/execFileWithDeadline')>();
@@ -176,11 +170,12 @@ async function startRetainedReturnGuest(setup: Awaited<ReturnType<typeof createR
 }
 
 // Native and HTTP boundaries stay installed until every fixture's onTestFinished cleanup settles.
-beforeEach(() => { native.reset(); vi.restoreAllMocks(); executionBoundary.recovery = undefined; executionBoundary.returnPromotionFailureRoot = ''; });
+beforeEach(() => { native.reset(); vi.restoreAllMocks(); executionBoundary.recovery = undefined; executionBoundary.denyWorkspacePromotion = false; });
 
 it.skipIf(process.platform !== 'linux')('captures only a retained Session into the requester member and releases SOURCE custody after failed TARGET preparation', async () => {
   executionBoundary.member = true;
-  const setup = await createRequesterWorkspaceSyncFixture({ role: 'use', socketIo });
+  const setup = await createRequesterWorkspaceSyncFixture({ role: 'use', socketIo,
+    realMemberProcess: { denyWorkspacePromotion: () => executionBoundary.denyWorkspacePromotion } });
   const { sessionId, agent, context, baseline } = await startRetainedReturnGuest(setup);
   const captured = await setup.fixture.parent.workspaceSync.captureSessionWorkspaceReturn!({ sessionId }, context);
   expect(captured.workspace.rootPath.startsWith(setup.member.workspaceRoot + '/')).toBe(true);
@@ -208,17 +203,17 @@ it.skipIf(process.platform !== 'linux')('captures only a retained Session into t
   // A real member filesystem refusal after bytes arrived must roll back the
   // materializer's stage and release the existing capture, before publication.
   const rootsBeforeFailure = await native.identity.run('member', () => readdir(setup.member.workspaceRoot));
-  executionBoundary.returnPromotionFailureRoot = setup.member.workspaceRoot;
+  executionBoundary.denyWorkspacePromotion = true;
   await expect(setup.fixture.parent.workspaceSync.captureSessionWorkspaceReturn!({ sessionId }, context))
     .rejects.toMatchObject({ code: 'EACCES' });
-  executionBoundary.returnPromotionFailureRoot = '';
+  executionBoundary.denyWorkspacePromotion = false;
   expect(setup.fixture.parent.handoffAdapter.listPrivateExecutions?.().filter(value => value.execution.onSourceRootReleased)).toEqual([]);
   expect(await native.identity.run('member', () => readdir(setup.member.workspaceRoot))).toEqual(rootsBeforeFailure);
 }, 240_000); // The existing native composition lane's budget covers two worker preparations.
 
 it.skipIf(process.platform !== 'linux')('copies on a retained Project after returning the Session', async () => {
   executionBoundary.member = true;
-  const setup = await createRequesterWorkspaceSyncFixture({ role: 'use', socketIo,
+  const setup = await createRequesterWorkspaceSyncFixture({ role: 'use', socketIo, realMemberProcess: {},
     remoteTarget: true, targetCustodianAccountId: 'member-a', workerCleanCopy: true, originalActionHomeHttp: true });
   const { sessionId, context } = await startRetainedReturnGuest(setup);
   const captured = await setup.fixture.parent.workspaceSync.captureSessionWorkspaceReturn!({ sessionId }, context);
@@ -234,7 +229,7 @@ it.skipIf(process.platform !== 'linux')('copies on a retained Project after retu
 
   const invocation = await setup.prepareInvocation({ ...setup.request, operationId: 'member-sync-after-return' });
   const result = await setup.executeNativeRelationshipAction(invocation);
-  expect(result).toMatchObject({ ok: true, result: { created: true } });
+  expect(result, JSON.stringify(result)).toMatchObject({ ok: true, result: { created: true } });
   const persisted = await readProjectAccountRows({ credentials: setup.credentials,
     serverId: setup.installed.homeServerIdentityId, selection: { kinds: ['workspace-ref', 'relationship-graph'] } });
   expect(persisted.relationships).toEqual([expect.objectContaining({

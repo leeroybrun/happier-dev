@@ -128,6 +128,7 @@ export async function createRequesterWorkspaceSyncFixture(options: Readonly<{
   /** A Manage requester on a separate-users Machine (Use always gets one). */
   separateUsers?: true;
   sourceCustodianAccountId?: string;
+  realMemberProcess?: Readonly<{ denyWorkspacePromotion?: () => boolean }>;
   installedCredentials?: StoredCredentials;
   requesterCredentials?: StoredCredentials;
   socketIo: Parameters<typeof composeBindChildSourcePhaseTestRuntime>[0]['socketIo'];
@@ -165,6 +166,11 @@ export async function createRequesterWorkspaceSyncFixture(options: Readonly<{
   prepareActiveServerDirectory?: Parameters<typeof composeBindChildSourcePhaseTestRuntime>[0]['prepareActiveServerDirectory'];
 }>) {
   const { role, socketIo } = options;
+  // Close the native children after their owning daemons release the remote handles.
+  const memberWorkerCleanups: Array<() => Promise<void>> = [];
+  if (options.realMemberProcess) onTestFinished(async () => {
+    await Promise.all(memberWorkerCleanups.map(cleanup => cleanup()));
+  });
   let recoveredTargetClient: ApiMachineClient | null | undefined;
   const sourceCustodianAccountId = options.sourceCustodianAccountId ?? 'requester';
   const accountMode = options.accountMode ?? 'plain';
@@ -275,6 +281,15 @@ export async function createRequesterWorkspaceSyncFixture(options: Readonly<{
     await runWorkspaceEffectWorker([], { input, output, signal: new AbortController().signal,
       currentDirectory: () => member.workspaceRoot });
   };
+  if (options.realMemberProcess) {
+    native.memberProcess = {
+      expectedIdentity: { username: member.username, agentUid: 2401, agentGid: 2401, home: member.home },
+      gitTrace: join(installed.directory, 'member-git.log'),
+      workspaceRoot: member.workspaceRoot,
+      registerCleanup: cleanup => { memberWorkerCleanups.push(cleanup); },
+      ...options.realMemberProcess,
+    };
+  }
   const rows: ProjectAccountRowV1[] = [];
   const custodianRows: ProjectAccountRowV1[] = sourceCustodianAccountId === 'member-a' ? rows : [];
   const targetPrivateRef = { id: 'target-custodian-private-ref', serverId: installed.homeServerIdentityId, machineId: 'target-parent',

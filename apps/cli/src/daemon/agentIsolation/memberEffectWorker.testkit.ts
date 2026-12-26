@@ -30,12 +30,24 @@ void (async () => {
     const swap = (value, from, to) => typeof value === 'string' && (value === from || value.startsWith(from + '/')) ? to + value.slice(from.length) : value;
     if (frame.args[0] === 'workspace-effect' && workspaceRoot && workspaceBacking) {
       const promises = require('node:fs/promises');
-      for (const name of ['readFile', 'stat', 'lstat', 'readdir', 'open', 'access']) {
+      const toBacking = path => swap(swap(path, frame.nativeIdentity.home, backing), workspaceRoot, workspaceBacking);
+      const toLogical = path => swap(swap(path, backing, frame.nativeIdentity.home), workspaceBacking, workspaceRoot);
+      for (const name of ['readFile', 'stat', 'lstat', 'readdir', 'open', 'access', 'mkdir', 'rm', 'chmod', 'writeFile', 'unlink', 'mkdtemp']) {
         const original = promises[name];
-        promises[name] = (path, ...rest) => original(swap(path, workspaceRoot, workspaceBacking), ...rest);
+        promises[name] = (path, ...rest) => original(toBacking(path), ...rest);
+      }
+      for (const name of ['link', 'copyFile', 'cp', 'rename']) {
+        const original = promises[name];
+        promises[name] = (from, to, ...rest) => {
+          const destination = swap(to, workspaceRoot, workspaceBacking);
+          if (name === 'rename' && destination !== to && process.env.HAPPIER_TEST_MEMBER_DENY_WORKSPACE_RENAME === '1') {
+            throw Object.assign(new Error('Native return promotion denied'), { code: 'EACCES' });
+          }
+          return original(toBacking(from), toBacking(to), ...rest);
+        };
       }
       const realpath = promises.realpath;
-      promises.realpath = async (path, ...rest) => swap(await realpath(swap(path, workspaceRoot, workspaceBacking), ...rest), workspaceBacking, workspaceRoot);
+      promises.realpath = async (path, ...rest) => toLogical(await realpath(toBacking(path), ...rest));
       require('node:module').syncBuiltinESMExports();
     }
     for (const key of Object.keys(process.env)) if (!key.startsWith('HAPPIER_TEST_') && key !== 'TSX_TSCONFIG_PATH') delete process.env[key];
@@ -118,7 +130,7 @@ export function spawnMemberEffectWorker(
     options: SpawnOptions | undefined;
     backing: string;
     /** Logical member workspace root and its disposable backing, for member workspace reads. */
-    workspace?: Readonly<{ root: string; backing: string }>;
+    workspace?: Readonly<{ root: string; backing: string; denyPromotion?: boolean }>;
     checkout?: MemberCheckoutWorkerObservation;
   }>,
 ): ChildProcessWithoutNullStreams {
@@ -140,7 +152,9 @@ export function spawnMemberEffectWorker(
         TSX_TSCONFIG_PATH: resolve(cliRoot, 'tsconfig.runtime.json'),
         HAPPIER_TEST_MEMBER_BACKING: input.backing,
         ...(input.workspace ? { HAPPIER_TEST_MEMBER_WORKSPACE_ROOT: input.workspace.root,
-          HAPPIER_TEST_MEMBER_WORKSPACE_BACKING: input.workspace.backing } : {}),
+          HAPPIER_TEST_MEMBER_WORKSPACE_BACKING: input.workspace.backing,
+          ...(input.workspace.denyPromotion ? { HAPPIER_TEST_MEMBER_DENY_WORKSPACE_RENAME: '1' } : {}),
+        } : {}),
         ...(input.checkout ? { HAPPIER_TEST_WORKSPACE_CHECKOUT: JSON.stringify(input.checkout) } : {}),
         HAPPIER_TEST_CLI_ENTRY: entry('src/index.ts'),
         HAPPIER_TEST_FRAME_ENTRY: entry(

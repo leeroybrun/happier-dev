@@ -16,7 +16,11 @@ export const workspaceCheckoutNativeBoundary = {
   mounts: [] as Mount[],
   accountLookups: new Map<string, string>(),
   launch: undefined as undefined | ((input: Readable, output: Writable) => Promise<void>),
-  memberProcess: undefined as (MemberCheckoutWorkerObservation & { workspaceRoot: string }) | undefined,
+  memberProcess: undefined as (MemberCheckoutWorkerObservation & {
+    workspaceRoot: string;
+    denyWorkspacePromotion?: () => boolean;
+    registerCleanup?: (cleanup: () => Promise<void>) => void;
+  }) | undefined,
   childFailure: undefined as unknown,
   phases: [] as string[],
   runAsUsers: [] as string[],
@@ -96,12 +100,13 @@ export function spawnWorkspaceCheckoutNativeBoundary(spawnChild: typeof spawn, o
     const workspace = boundary.mounts.find(mount => mount.path === checkout.workspaceRoot);
     if (!home) throw new Error('Missing native member home');
     const child = spawnMemberEffectWorker({ actualSpawn: spawnChild, options, backing: home.backing, checkout,
-      ...(workspace ? { workspace: { root: workspace.path, backing: workspace.backing } } : {}) });
+      ...(workspace ? { workspace: { root: workspace.path, backing: workspace.backing,
+        denyPromotion: checkout.denyWorkspacePromotion?.() } } : {}) });
     const closed = new Promise<void>(resolve => child.once('close', () => {
       boundary.phases.push('native_worker_ended', 'native_closed');
       resolve();
     }));
-    onTestFinished(async () => {
+    (checkout.registerCleanup ?? onTestFinished)(async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       await closed;
     });
