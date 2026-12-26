@@ -110,6 +110,10 @@ HAPPIER_FEATURE_ENCRYPTION__PLAIN_ACCOUNT_ARTIFACTS_AT_REST=none|server_sealed
 
 Back up the database, exact matching `HANDY_MASTER_SECRET`, storage keyring, and auth signing keyring as one recovery set. For light flavor, preserve `handy-master-secret.txt`, `server-storage-keyring.json`, and `server-auth-keyring.json` inside `HAPPIER_SERVER_LIGHT_DATA_DIR`. Restoring sealed database values with a different or missing storage key leaves them unavailable.
 
+Stop the server first. Then copy the complete data directory, including any `-wal` file beside the SQLite database, the deployment configuration including its public URL, and uploaded files in local or object storage. Files that people attach to Sessions are on each computer, under the Project's `.happier/uploads` folder, and need their own backup.
+
+If `server-storage-keyring.json` is missing after a restore while `server-auth-keyring.json` is there, a light server doesn't start and names the missing file. Put back the file from the same backup and start again. A backup also restores sharing as it was: check access that you removed after the backup was made.
+
 New server-sealed values carry the active storage key ID. When you rotate the active key, add the old key to `previous` and retain all keys already listed there. The server has no supported way to re-seal all retained values or verify that a storage key is unused.
 
 New signed auth tokens carry the active `HAPPIER_SERVER_AUTH_KEYRING` key ID. Listed previous signing keys verify existing tokens. Preserve the original `HANDY_MASTER_SECRET` for legacy ciphertext and tokens. Replacing it can make settings, connected-service credentials, Artifacts, OAuth tokens, and legacy auth tokens unusable.

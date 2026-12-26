@@ -52,6 +52,24 @@ describe("light env helpers", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+  it('does not replace the storage keyring of a Home that has run before', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'happier-missing-storage-keyring-'));
+    try {
+      await ensureStorageSealingKeyring({}, { dataDir: dir });
+      await ensureAuthSigningKeyring({}, { dataDir: dir });
+      const keyringPath = join(dir, 'server-storage-keyring.json');
+      const original = await readFile(keyringPath, 'utf8');
+      await rm(keyringPath);
+      const env: NodeJS.ProcessEnv = {};
+      await expect(ensureStorageSealingKeyring(env, { dataDir: dir })).rejects.toThrow(keyringPath);
+      await expect(stat(keyringPath)).rejects.toMatchObject({ code: 'ENOENT' });
+      await writeFile(keyringPath, original);
+      await ensureStorageSealingKeyring(env, { dataDir: dir });
+      expect(env.HAPPIER_SERVER_STORAGE_KEYRING).toBe(original);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   it("applyLightDefaultEnv fills defaults without overriding explicit values", () => {
     const env: NodeJS.ProcessEnv = {
       PORT: "4000",

@@ -124,7 +124,9 @@ compromised live server or an operator/process that can access both data and key
 
 Backups that may contain server-sealed values need the exact matching storage keyring
 and `HANDY_MASTER_SECRET` for legacy rows. Light-flavor backups preserve
-`server-storage-keyring.json` and `handy-master-secret.txt`. New ciphertext carries
+`server-storage-keyring.json` and `handy-master-secret.txt`. A light Home that finds its
+auth keyring but not its storage keyring doesn't start, so an incomplete restore never
+gets a second storage key. New ciphertext carries
 the active storage key ID. The server has no supported sweep to re-seal retained
 values or verify that a previous key is unused. Keep every previous storage key
 in the keyring and preserve the original `HANDY_MASTER_SECRET` for legacy sealed

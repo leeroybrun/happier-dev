@@ -179,6 +179,7 @@ export async function ensureHandyMasterSecret(env: LightEnv, opts?: { dataDir?: 
 }
 
 const storageKeyringFileName = 'server-storage-keyring.json';
+const authKeyringFileName = 'server-auth-keyring.json';
 
 async function readLightServerKeyringFile(secretPath: string): Promise<string | undefined> {
     try {
@@ -206,10 +207,18 @@ async function ensureLightServerKeyring(
     const dataDir = opts?.dataDir ?? resolveLightDataDir(env, { homedir: opts?.homedir });
     await mkdir(dataDir, { recursive: true });
     const secretPath = join(dataDir, fileName);
+    // A first start writes the storage keyring before the auth keyring, so only an incomplete restore has the auth file alone.
+    const authKeyringPath = join(dataDir, authKeyringFileName);
+    const hasRunBefore = fileName === storageKeyringFileName && await readLightServerKeyringFile(authKeyringPath) !== undefined;
     const existing = await readLightServerKeyringFile(secretPath);
     if (existing !== undefined) {
         env[name] = existing;
         return;
+    }
+    if (hasRunBefore) {
+        throw new Error(`The storage keyring of this Home is missing: ${secretPath}. Put back the file from the same backup as the database, then start again. `
+            + 'Without it, stored values such as Documents and settings of Accounts without end-to-end encryption can\'t be read. '
+            + `If the file is lost for good, move ${authKeyringPath} away too: the Home then starts with new keys, those values stay unreadable and everyone signs in again.`);
     }
     const generated = JSON.stringify({ active: {
         id: randomBytes(12).toString('hex'), secret: randomBytes(32).toString('base64url'),
@@ -231,7 +240,7 @@ export async function ensureStorageSealingKeyring(env: LightEnv, opts?: { dataDi
 }
 
 export async function ensureAuthSigningKeyring(env: LightEnv, opts?: { dataDir?: string; homedir?: string }): Promise<void> {
-    await ensureLightServerKeyring(env, 'HAPPIER_SERVER_AUTH_KEYRING', 'server-auth-keyring.json', opts);
+    await ensureLightServerKeyring(env, 'HAPPIER_SERVER_AUTH_KEYRING', authKeyringFileName, opts);
 }
 
 /** Loads the already-restored canonical secret without creating replacement
