@@ -354,19 +354,20 @@ export function isUnqualifiedSharedAgentIsolationStatus(status: HostAgentIsolati
         && !status.setup && !status.prerequisite && !status.probeFailure;
 }
 
-/** The present custodian's terminal uses their person placement. Anyone else's
- * terminal is placed only by a read policy: an unread one throws the same
+/** The present custodian uses person placement except when opening the Shell of
+ * their own Session recorded as a native member. An unread policy throws the same
  * retryable refusal Session launch returns, never a guessed placement.
  * Owner ruling 2026-11-27: a Manage grantee who is not the custodian gets their
  * own terminal as their member user where the policy places Agents as member
  * users, and keeps the person placement otherwise. */
 export function resolveHostRequesterTerminalPlacementForHost(input: Readonly<{
     identity: HostRequesterExecutionIdentity;
+    ownSessionRunsAsMember?: boolean;
     readPolicy: () => (Pick<HostAgentIsolationLaunchSnapshot, 'enabled' | 'memberProvisioning'>
         & Partial<Pick<HostAgentIsolationLaunchSnapshot, 'status'>>) | undefined;
     platform?: NodeJS.Platform;
 }>): 'person' | 'daemon' | 'sharedAgent' | 'member' | undefined {
-    if (input.identity.kind === 'owner_person' && !input.identity.machineManager) return 'person';
+    if (input.identity.kind === 'owner_person' && !input.identity.machineManager && !input.ownSessionRunsAsMember) return 'person';
     if (input.identity.kind === 'unknown') return undefined;
     const snapshot = input.readPolicy();
     if (snapshot?.status && isHostAgentIsolationPolicyUnread({ status: snapshot.status }))

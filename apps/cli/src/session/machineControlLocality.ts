@@ -18,7 +18,8 @@ import { readAccountEncryptionModeOnce } from '@/api/client/accountEncryptionMod
 import { createHttpStatusError } from '@/api/client/httpStatusError';
 import { readAccountIdFromToken } from '@/cloud/decodeJwtPayload';
 import { readSessionMachineAccessKeyBinding } from '@/api/session/ensureSessionMachineAccessKeyBinding';
-import { listSessionMarkers, readRequesterSessionPlacement } from '@/daemon/sessionRegistry';
+import { readOwnSessionMemberPlacement, readRequesterSessionPlacement } from '@/daemon/sessionRegistry';
+import type { RequesterWorkAttributionV1 } from '@/daemon/lifecycle/requesterWorkAttribution';
 import { rethrowRequesterHomeReadFailure } from '@/daemon/sessionEncryption/requesterCurrentness';
 import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { fetchSessionById } from '@/session/transport/http/sessionsHttp';
@@ -140,7 +141,8 @@ export function requiresManagedSessionWorkspace(metadata: unknown): boolean {
 export async function readOwnSessionMachineWorkspace(input: Readonly<{
   credentials: StoredCredentials; serverHttpBaseUrl: string; sessionId: string; machineId: string;
   currentMachineHost: string; currentMachineHomeDir: string; candidatePath?: string; signal?: AbortSignal;
-}>): Promise<Readonly<{ rootPath: string; requestedPath?: string }> & RetainedSessionWorkspace | null> {
+  memberRequester?: RequesterWorkAttributionV1;
+}>): Promise<Readonly<{ rootPath: string; requestedPath?: string; ownSessionRunsAsMember?: true }> & RetainedSessionWorkspace | null> {
   const session = await fetchSessionById({ reason: 'session-control', token: input.credentials.token, serverUrl: input.serverHttpBaseUrl,
     sessionId: input.sessionId, signal: input.signal, accessProjectionVersion: 1 });
   if (!session || session.id !== input.sessionId || session.effectiveAccess?.level !== 'owner') return null;
@@ -162,13 +164,14 @@ export async function readOwnSessionMachineWorkspace(input: Readonly<{
     const accountId = readAccountIdFromToken(input.credentials.token);
     if (!here || !accountId) return null;
     // This Machine's own record says whom the Session ran for and whether it lives in a managed target.
-    const placement = await readRequesterSessionPlacement(input.sessionId, accountId);
+    const placement = await readRequesterSessionPlacement(input.sessionId, accountId, input.memberRequester);
     // No live record names this Session, so its process has ended; resuming it writes a new one.
-    if (!placement && !(await listSessionMarkers()).some(marker => marker.happySessionId === input.sessionId)) {
+    if (placement === undefined) {
       throw new PluginError({ code: 'session_not_running', retryable: false, message: 'This Session is not running on this Machine.' });
     }
     return placement ? { rootPath: input.candidatePath, requestedPath: input.candidatePath,
-      ...(placement.requiresManagedTarget ? { requiresManagedTarget: true as const } : {}) } : null;
+      ...(placement.requiresManagedTarget ? { requiresManagedTarget: true as const } : {}),
+      ...(placement.ownSessionRunsAsMember ? { ownSessionRunsAsMember: true as const } : {}) } : null;
   }
   const locality = await runWithServerHttpBaseUrl(input.serverHttpBaseUrl, () => resolveMachineControlLocalityProof({
     sessionMachineId: metadata.machineId, currentMachineId: input.machineId,
@@ -183,8 +186,12 @@ export async function readOwnSessionMachineWorkspace(input: Readonly<{
     : resolveSessionMachineWorkspacePath({ metadata, currentMachineId: input.machineId, candidatePath: input.candidatePath });
   if (input.candidatePath !== undefined && !requestedPath) return null;
   const inPlace = readSessionCreationCorrespondence(metadata)?.recipe.inPlaceWorkspace;
+  const requiresManagedTarget = requiresManagedSessionWorkspace(metadata);
+  const ownSessionRunsAsMember = !requiresManagedTarget && input.memberRequester
+    && await readOwnSessionMemberPlacement(input.sessionId, input.memberRequester);
   return { rootPath, ...(requestedPath ? { requestedPath } : {}),
     ...(inPlace ? { workspace: IN_PLACE_WORKSPACE_SCHEMA.parse(inPlace),
       ...(inPlace.agent ? { agent: inPlace.agent } : {}) } : {}),
-    ...(requiresManagedSessionWorkspace(metadata) ? { requiresManagedTarget: true as const } : {}) };
+    ...(requiresManagedTarget ? { requiresManagedTarget: true as const } : {}),
+    ...(ownSessionRunsAsMember ? { ownSessionRunsAsMember: true as const } : {}) };
 }

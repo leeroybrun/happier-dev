@@ -8,7 +8,7 @@ import type { SessionHeldAgentV1 } from '@/subprocess/supervision/sessionHolder'
 import { logger } from '@/ui/logger';
 import { createHash, randomUUID } from 'node:crypto';
 import { hashProcessCommand, processIdentityMatches } from '@happier-dev/cli-common/processInstance';
-import { mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import * as z from 'zod/mini';
@@ -194,12 +194,20 @@ type StoredDaemonSessionMarker = Omit<z.infer<typeof DaemonSessionMarkerSchema>,
 /** A Session marker as read: the file name is the Session's tracking key and is never stored in the body. */
 export type DaemonSessionMarker = StoredDaemonSessionMarker & Readonly<{ trackingKey: SessionTrackingKey }>;
 
+function projectSessionMemberPlacement(marker: StoredDaemonSessionMarker): RequesterWorkAttributionV1 | undefined {
+  const custody = marker.commandSecretCustody;
+  if (custody?.kind !== 'member' || custody.accountId !== custody.requesterIdentity.requester.accountId) return undefined;
+  const { homeServerIdentityId, requester: { accountId, machineId, installationId } } = custody.requesterIdentity;
+  return { serverId: homeServerIdentityId, accountId, machineId, installationId };
+}
+
 /** A scoped Session without a runner. The person can't lend this Machine a sign-in, so only this record can reopen it. */
 const StoppedScopedSessionSchema = lazyZodSchema(() => z.strictObject({
   v: z.literal(1),
   sessionId: z.string().check(z.minLength(1)),
   scopedSessionRequester: ScopedSessionRequesterSchema,
   respawn: SessionRunnerRespawnDescriptorV1Schema,
+  memberPlacement: z.optional(RequesterWorkAttributionV1Schema),
   /** The Agent's own conversation id. */
   conversationId: z.optional(z.string().check(z.minLength(1))),
   /** The person stopped it, so a message of their Agent waits for them. */
@@ -207,11 +215,22 @@ const StoppedScopedSessionSchema = lazyZodSchema(() => z.strictObject({
 }));
 export type StoppedScopedSession = z.infer<typeof StoppedScopedSessionSchema>;
 
+const StoppedSessionRecordSchema = lazyZodSchema(() => z.union([
+  StoppedScopedSessionSchema,
+  z.strictObject({
+    v: z.literal(2),
+    sessionId: z.string().check(z.minLength(1)),
+    memberPlacement: RequesterWorkAttributionV1Schema,
+  }),
+]));
+const StoppedSessionRecordStoredReadSchema = createStoredReadSchema(StoppedSessionRecordSchema);
+type StoppedSessionRecord = z.infer<typeof StoppedSessionRecordSchema>;
+
 function stoppedScopedSessionsDir(): string {
   return join(configuration.happyHomeDir, 'tmp', resolveReleaseRingScopedBasename('daemon-scoped-sessions', configuration.publicReleaseRing));
 }
 
-function stoppedScopedSessionPath(sessionId: string): string {
+function stoppedSessionRecordPath(sessionId: string): string {
   return join(stoppedScopedSessionsDir(), `${createHash('sha256').update(sessionId).digest('hex')}.json`);
 }
 
@@ -219,29 +238,50 @@ function readStoppedScopedSessionFromMarker(marker: StoredDaemonSessionMarker): 
   if (!marker.scopedSessionRequester?.start || !marker.respawn) return null;
   const conversationId = marker.agentRuntimeDaemonServiceSessionOpenAttestation?.providerSessionId
     ?? marker.respawn.vendorResumeId ?? marker.respawn.resume;
+  const memberPlacement = projectSessionMemberPlacement(marker);
   return StoppedScopedSessionSchema.parse({ v: 1, sessionId: marker.happySessionId,
-    scopedSessionRequester: marker.scopedSessionRequester,
+    scopedSessionRequester: marker.scopedSessionRequester, ...(memberPlacement ? { memberPlacement } : {}),
     respawn: writeSessionRunnerRespawnDescriptorForPersistence(marker.respawn), ...(conversationId ? { conversationId } : {}),
     ...(marker.personStoppedAt === undefined ? {} : { personStoppedAt: marker.personStoppedAt }) });
 }
 
-async function keepStoppedScopedSession(marker: StoredDaemonSessionMarker): Promise<void> {
-  const stopped = readStoppedScopedSessionFromMarker(marker);
-  if (!stopped) return;
-  const path = stoppedScopedSessionPath(marker.happySessionId);
-  await mkdir(dirname(path), { recursive: true });
-  await writeJsonAtomic(path, stopped);
+async function keepStoppedSessionRecord(marker: StoredDaemonSessionMarker): Promise<void> {
+  const scoped = readStoppedScopedSessionFromMarker(marker);
+  const memberPlacement = projectSessionMemberPlacement(marker);
+  const stopped = scoped ?? (memberPlacement && { v: 2 as const, sessionId: marker.happySessionId, memberPlacement });
+  const path = stoppedSessionRecordPath(marker.happySessionId);
+  if (stopped) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeJsonAtomic(path, stopped);
+    return;
+  }
+  // An ordinary runner replaced the member. Keep an existing scoped start intact.
+  if (process.platform !== 'linux') return;
+  const previous = await readStoppedSessionRecordFile(path);
+  if (previous && !('scopedSessionRequester' in previous)) await unlink(path);
+}
+
+async function parseStoppedSessionRecordFile(path: string): Promise<StoppedSessionRecord | null> {
+  try {
+    return StoppedSessionRecordStoredReadSchema.parse(JSON.parse(await readFile(path, 'utf-8')));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function readStoppedSessionRecordFile(path: string): Promise<StoppedSessionRecord | null> {
+  try {
+    return await parseStoppedSessionRecordFile(path);
+  } catch (error) {
+    logger.warn('[sessionRegistry] A stopped Session record is unreadable', { path, error });
+    return null;
+  }
 }
 
 async function readStoppedScopedSessionFile(path: string): Promise<StoppedScopedSession | null> {
-  try {
-    const parsed = createStoredReadSchema(StoppedScopedSessionSchema).safeParse(JSON.parse(await readFile(path, 'utf-8')));
-    if (parsed.success) return parsed.data;
-    logger.warn('[sessionRegistry] A stopped scoped Session record is unreadable', { path });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') logger.warn('[sessionRegistry] A stopped scoped Session record is unreadable', { path, error });
-  }
-  return null;
+  const record = await readStoppedSessionRecordFile(path);
+  return record && 'scopedSessionRequester' in record ? record : null;
 }
 
 /** What this Machine keeps of each scoped Session to run it again. A runner's marker is newer than the record of an earlier one. */
@@ -292,10 +332,10 @@ export async function readKeptScopedSession(sessionId: string): Promise<StoppedS
  * A start replaces the record by a marker and a stop the marker by a record, so the record is looked for on both sides.
  */
 export async function keepsNoScopedSession(sessionId: string): Promise<boolean> {
-  const isRecorded = () => stat(stoppedScopedSessionPath(sessionId)).then(() => true, (error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return false;
-    throw error;
-  });
+  const isRecorded = async () => {
+    const record = await parseStoppedSessionRecordFile(stoppedSessionRecordPath(sessionId));
+    return record !== null && 'scopedSessionRequester' in record;
+  };
   return !await isRecorded()
     && !(await listSessionMarkers({ requireComplete: true })).some(({ happySessionId }) => happySessionId === sessionId)
     && !await isRecorded();
@@ -313,7 +353,7 @@ export async function keepScopedSessionStoppedByPerson(sessionId: string): Promi
       await writeSessionMarkerUnlocked({ ...rest, personStoppedAt });
     });
   }
-  const path = stoppedScopedSessionPath(sessionId);
+  const path = stoppedSessionRecordPath(sessionId);
   const stopped = await readStoppedScopedSessionFile(path);
   if (stopped) await writeJsonAtomic(path, { ...stopped, personStoppedAt });
 }
@@ -331,26 +371,49 @@ export async function forgetStoppedScopedSession(sessionId: string): Promise<voi
       await writeSessionMarkerUnlocked({ ...rest, scopedSessionRequester: { attribution, homeServerIdentityId } });
     });
   }
-  await unlink(stoppedScopedSessionPath(sessionId)).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
+  await unlink(stoppedSessionRecordPath(sessionId)).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
 }
 
 /** Whom a scoped Session runs for, with or without a runner; null for every other Session. */
 export async function readScopedSessionRequester(sessionId: string): Promise<StoppedScopedSession['scopedSessionRequester'] | null> {
   const marker = (await listSessionMarkers()).find(marker => marker.happySessionId === sessionId && marker.scopedSessionRequester?.start);
-  return marker?.scopedSessionRequester ?? (await readStoppedScopedSessionFile(stoppedScopedSessionPath(sessionId)))?.scopedSessionRequester ?? null;
+  return marker?.scopedSessionRequester ?? (await readStoppedScopedSessionFile(stoppedSessionRecordPath(sessionId)))?.scopedSessionRequester ?? null;
 }
 
 /**
  * Where this Session last ran here, for the person it ran for; null for everybody else, this Machine's owner included.
- * Only a recorded start without a managed target says that it ran on the Machine itself; a marker, that it still runs.
+ * With no matching placement, undefined means no live marker; null means a live marker belongs to another requester.
  */
-export async function readRequesterSessionPlacement(sessionId: string, accountId: string): Promise<Readonly<{ requiresManagedTarget: boolean; running: boolean }> | null> {
-  const marker = (await listSessionMarkers()).filter(marker => marker.happySessionId === sessionId)
+export async function readRequesterSessionPlacement(sessionId: string, accountId: string, memberRequester?: RequesterWorkAttributionV1):
+  Promise<Readonly<{ requiresManagedTarget: boolean; running: boolean; ownSessionRunsAsMember?: true }> | null | undefined> {
+  const marker = await readLatestSessionMarker(sessionId);
+  const stopped = marker ? null : await readStoppedScopedSessionFile(stoppedSessionRecordPath(sessionId));
+  const record = marker ?? stopped;
+  const requester = marker?.requesterWorkAttributionV1 ?? stopped?.scopedSessionRequester.attribution;
+  if (!record || requester?.accountId !== accountId) return marker ? null : undefined;
+  const requiresManagedTarget = !record.respawn || record.respawn.managedTargetPlacement !== undefined;
+  const ownSessionRunsAsMember = !requiresManagedTarget && memberRequester
+    && matchesSessionMemberPlacement(marker ? projectSessionMemberPlacement(marker) : stopped?.memberPlacement, memberRequester);
+  return { requiresManagedTarget, running: marker !== undefined, ...(ownSessionRunsAsMember ? { ownSessionRunsAsMember: true } : {}) };
+}
+
+async function readLatestSessionMarker(sessionId: string): Promise<DaemonSessionMarker | undefined> {
+  return (await listSessionMarkers()).filter(marker => marker.happySessionId === sessionId)
     .sort((left, right) => left.updatedAt - right.updatedAt).at(-1);
-  const record = marker ?? await readStoppedScopedSessionFile(stoppedScopedSessionPath(sessionId));
-  const requester = marker?.requesterWorkAttributionV1 ?? record?.scopedSessionRequester?.attribution;
-  if (!record || requester?.accountId !== accountId) return null;
-  return { requiresManagedTarget: !record.respawn || record.respawn.managedTargetPlacement !== undefined, running: marker !== undefined };
+}
+
+/** Read the Session's admitted native placement. A current runner supersedes an earlier stopped record. */
+export async function readOwnSessionMemberPlacement(sessionId: string, requester: RequesterWorkAttributionV1): Promise<boolean> {
+  const marker = await readLatestSessionMarker(sessionId);
+  const recorded = marker ? projectSessionMemberPlacement(marker)
+    : (await readStoppedSessionRecordFile(stoppedSessionRecordPath(sessionId)))?.memberPlacement;
+  return matchesSessionMemberPlacement(recorded, requester);
+}
+
+function matchesSessionMemberPlacement(recorded: RequesterWorkAttributionV1 | undefined, requester: RequesterWorkAttributionV1): boolean {
+  return recorded?.serverId === requester.serverId
+    && recorded.accountId === requester.accountId && recorded.machineId === requester.machineId
+    && recorded.installationId === requester.installationId;
 }
 
 function sessionMarkerFileName(trackingKey: SessionTrackingKey): string {
@@ -861,7 +924,7 @@ async function writeSessionMarkerUnlocked(
       }
     : payload);
   // The marker now stands for the running Session.
-  if (payload.scopedSessionRequester) await unlink(stoppedScopedSessionPath(payload.happySessionId)).catch(() => {});
+  if (payload.scopedSessionRequester) await unlink(stoppedSessionRecordPath(payload.happySessionId)).catch(() => {});
 }
 
 export async function writeSessionMarker(
@@ -1275,8 +1338,8 @@ async function removeSessionMarkerUnlocked(
           return removed;
         }
       }
-      if (marker) await keepStoppedScopedSession(marker).catch((error: unknown) => {
-        logger.warn('[sessionRegistry] A stopped scoped Session was not recorded; it cannot be reopened', error);
+      if (marker) await keepStoppedSessionRecord(marker).catch((error: unknown) => {
+        logger.warn('[sessionRegistry] A stopped Session record could not be updated', error);
       });
       await unlink(filePath);
       removed = true;

@@ -39,8 +39,13 @@ import { createPlainProjectAccountRefRow, projectAccountRowsReadHttpResponse } f
 import { materializeWorkspaceRefForMachineRoot } from '@/workspaces/workspaceRefsV1';
 import { readAccountIdFromToken } from '@/cloud/decodeJwtPayload';
 import { configuration } from '@/configuration';
+import { resolveReleaseRingScopedBasename } from '@/cli/runtime/publicReleaseChannel';
 import { seedTestServerProfile } from '@/testkit/serverProfiles';
 import { createSessionNotificationContextFixture } from '@/testkit/backends/sessionFixtures';
+import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
+import { createForegroundPurposeOwnerFixture } from '@/daemon/agentRuntime/prepareForegroundAdmission.connectedServices.testkit';
+import { createActionPurposeBindingAdmission } from '@/daemon/connectedServices/purposeBindings/teamDirectMaterialAdmission';
+import { materializeSessionConnectedAccountProcessEnvironment } from '@/daemon/connectedServices/materialize/processConnectedAccountEnvironment';
 import { admitAccountWritePolicy } from '@happier-dev/protocol/crypto/accountScopedCipher';
 import { computeAccountEncryptionMigrateKeyFingerprintV1 } from '@happier-dev/protocol/account/encryptionKeyFingerprintV1';
 import { writeStoredCredentialsForServerId } from '@/persistence';
@@ -76,8 +81,8 @@ function closedFailureReason(value: unknown, field: string) {
 type NativeHome = { path: string; workspaceRoot: string; backing: string; workspaceBacking: string; uid: number };
 const nativeOs: { home: NativeHome | undefined; sharedHome: string | undefined; memberEffectErrors: string[];
   /** Another person's checkout: every in-process (daemon-user) filesystem call under it is recorded. */
-  ownerRoots: string[]; ownerDaemonReads: string[] } = vi.hoisted(() => ({ home: undefined, sharedHome: undefined, memberEffectErrors: [],
-  ownerRoots: [], ownerDaemonReads: [] }));
+  ownerRoots: string[]; ownerDaemonReads: string[]; markerDirectoryReads: number } = vi.hoisted(() => ({ home: undefined, sharedHome: undefined, memberEffectErrors: [],
+  ownerRoots: [], ownerDaemonReads: [], markerDirectoryReads: 0 }));
 // Native ownership and path mapping are OS boundaries. No requester selector,
 // Account runtime, native preparation, finalizer, PTY manager or RPC is mocked.
 vi.mock('node:fs/promises', async original => {
@@ -106,8 +111,12 @@ vi.mock('node:fs/promises', async original => {
     },
     stat: ((...args: Parameters<typeof actual.stat>) => Reflect.apply(actual.stat, actual,
       [pathFor(args[0]), ...args.slice(1)])) as typeof actual.stat,
-    readdir: ((...args: Parameters<typeof actual.readdir>) => Reflect.apply(actual.readdir, actual,
-      [pathFor(args[0]), ...args.slice(1)])) as typeof actual.readdir,
+    readdir: ((...args: Parameters<typeof actual.readdir>) => {
+      const markerDirectory = join(configuration.happyHomeDir, 'tmp',
+        resolveReleaseRingScopedBasename('daemon-sessions', configuration.publicReleaseRing));
+      if (args[0] === markerDirectory) nativeOs.markerDirectoryReads++;
+      return Reflect.apply(actual.readdir, actual, [pathFor(args[0]), ...args.slice(1)]);
+    }) as typeof actual.readdir,
     open: ((...args: Parameters<typeof actual.open>) => Reflect.apply(actual.open, actual,
       [pathFor(args[0]), ...args.slice(1)])) as typeof actual.open,
     // Preserve Node's overloaded encoding contract at this genuine fs boundary.
@@ -206,7 +215,7 @@ class NativePty implements PtyProcess {
   waitForSettlement() { return this.settled; }
 }
 
-async function fixture(options: Readonly<{ cold?: true; finite?: true; setup?: true; nativePackageScript?: true; requesterAsk?: true; ownerAgent?: true; accountId?: 'member-a' | 'requester'; isolationEnabled?: boolean; legacy?: true; acceptedWorkspace?: false; policyUnread?: true;
+async function fixture(options: Readonly<{ cold?: true; finite?: true; setup?: true; nativePackageScript?: true; requesterAsk?: true; ownerAgent?: true; accountId?: 'member-a' | 'requester'; isolationEnabled?: boolean; legacy?: true; acceptedWorkspace?: false; policyUnread?: true; installedAccountSignIn?: true;
   /** The guest's Account is encrypted: this computer gets their sign-in and never their key. */
   encryptedGuest?: true }> = {}) {
   const accountId = options.accountId ?? 'member-a';
@@ -258,7 +267,9 @@ async function fixture(options: Readonly<{ cold?: true; finite?: true; setup?: t
       if (ready.kind !== 'ready') throw new Error('Reviewed member native preparation refused');
       return ready;
     } };
+  const claims = { sub: 'requester', provenance: { v: 1, kind: 'account', authority: 'present_user' } };
   const f = await createInstalledFilesystemMachineFixture({ agentIsolation, ...(accountSettings ? { accountSettings } : {}),
+    ...(options.installedAccountSignIn ? { credentials: { token: `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`, encryption: null } } : {}),
     ...(accountId === 'requester' ? { boundSessionId: 'owner-agent' } : {}),
     createProjectFiniteRuntime: (...args) => { if (!finite) throw new Error('Installed finite producer not ready'); return finite(...args); } });
   await seedTestServerProfile({ id: f.serverId, homeId: f.homeServerIdentityId, serverUrl: f.serverHttpBaseUrl });
@@ -436,7 +447,7 @@ child.on('close', code => { process.exitCode = code ?? 1; });
       ...(requesterAccountId === accountId ? { callerInputAuthorization: authorization } : {}),
       machineAdmission: { actorAccountId: requesterAccountId, custodianAccountId: 'requester', machineId: f.machineId,
         installationId: f.installation.installationId, role, encryptionMode: 'plain' }, verifyMachineAdmissionCurrent: async () => f.isHomeCurrent() } });
-  const invokeInstalledTerminal = (method: string, input: unknown, actorAccountId = accountId,
+  const invokeInstalledTerminal = (method: string, input: unknown, actorAccountId: string = accountId,
     role: 'manage' | 'use' = accountId === 'requester' ? 'manage' : 'use') => f.invoke(method, input,
     { actorAccountId, role });
   let localAgent: RpcLocalActionContext | undefined;
@@ -706,6 +717,88 @@ describe.skipIf(process.platform !== 'linux')('installed host-composed member te
       'member-a', agent, undefined, 'use')).toMatchObject({ ok: true });
     expect(f.processes[1]!.writes).toEqual(['use-project\n']);
   });
+
+  it.each([RPC_METHODS.DAEMON_TERMINAL_ENSURE, RPC_METHODS.DAEMON_TERMINAL_RESTART].flatMap(method =>
+    ['running', 'stopped', 'keyless'].map(state => ({ method, state }))))(
+    'opens the custodian $state Session Shell as the recorded native member through $method', async ({ method, state }) => {
+      const f = await fixture({ accountId: 'requester', acceptedWorkspace: false, installedAccountSignIn: true });
+      const { owner } = createForegroundPurposeOwnerFixture({ consumer: { pluginId: 'example.terminal', localId: 'shell' },
+        service: { pluginId: 'example.terminal', localId: 'account' }, purpose: 'cli',
+        materializeAccount: async () => { throw new Error('No connected account expected'); } });
+      const runtime = { ...owner, owner };
+      f.machine.registerConnectedAccountPurposeBindingRuntime({ ...runtime,
+        admitActionPurposeBindings: createActionPurposeBindingAdmission({ activatePurposeBindings: owner.activatePurposeBindings }),
+        listActionFormConnectedAccountOptions: async () => { throw new Error('No account selection expected'); },
+        materializeSessionProcessEnvironment: input => materializeSessionConnectedAccountProcessEnvironment({ ...input, runtime, declarations: [] }),
+      });
+      const sessionId = 'custodian-separated-session';
+      const cwd = f.member.workspaceRoot;
+      const get = vi.mocked(axios.get).getMockImplementation()!;
+      vi.mocked(axios.get).mockImplementation(async (url, options) => {
+        const path = new URL(String(url)).pathname;
+        if (state === 'keyless') {
+          if (path === '/v1/account/encryption') return { status: 200, data: { mode: 'e2ee', updatedAt: 1 } };
+          if (path === `/v1/access-keys/${sessionId}/${f.machineId}`) {
+            return { status: 200, data: { accessKey: { machineEnvelope: null } } };
+          }
+        }
+        if (path === `/v2/sessions/${sessionId}`) {
+          const session = createSessionNotificationContextFixture(sessionId);
+          return { status: 200, data: { session: state === 'keyless' ? { ...session, encryptionMode: 'e2ee' }
+            : { ...session, encryptionMode: 'plain', metadata: JSON.stringify(createTestMetadata({ machineId: f.machineId, path: cwd })) } } };
+        }
+        return get(url, options);
+      });
+      const trackingKey = legacyPidSessionTrackingKey(51_900);
+      const requester = { serverId: f.homeServerIdentityId, accountId: f.accountId, machineId: f.machineId,
+        installationId: f.installation.installationId };
+      await writeSessionMarker({ trackingKey, pid: 51_900, happySessionId: sessionId, startedBy: 'daemon', cwd,
+        requesterWorkAttributionV1: requester, respawn: { version: 1, directory: cwd },
+        commandSecretCustody: { kind: 'member', accountId: f.accountId, stateRoot: f.member.home, requesterIdentity: {
+          kind: 'isolated', separationRequired: false, homeServerIdentityId: f.homeServerIdentityId, requester,
+        } } });
+      if (state === 'stopped') await removeSessionMarker(trackingKey);
+      const request = { terminalKey: `session:${sessionId}`, sessionId, cwd };
+      expect(await f.invokeInstalledTerminal(method, request, 'member-b', 'use')).toMatchObject({ ok: false });
+      expect(f.processes).toEqual([]);
+      const before = nativeOs.markerDirectoryReads;
+      const opened = await f.invokeInstalledTerminal(method, request);
+      expect(nativeOs.markerDirectoryReads - before).toBe(1);
+      expect(opened, typeof opened === 'object' && opened ? String(Reflect.get(opened, 'errorCode')) : undefined)
+        .toMatchObject({ ok: true, terminalId: expect.any(String) });
+      expect(f.processes[0]?.params.args).toEqual(['-n', '-u', f.member.username, '--', '/opt/happier/cli/current/happier', 'agent-launch']);
+      expect(f.processes[0]?.frames[0]?.cwd).toBe(cwd);
+      if (method === RPC_METHODS.DAEMON_TERMINAL_ENSURE) {
+        const terminalId = String(Reflect.get(Object(opened), 'terminalId'));
+        expect(await f.invokeInstalledTerminal(method, request)).toMatchObject({ ok: true, terminalId });
+        expect(f.processes).toHaveLength(1);
+        expect(await f.invokeInstalledTerminal(RPC_METHODS.DAEMON_TERMINAL_INPUT, { terminalId, data: 'own-shell\n' }))
+          .toMatchObject({ ok: true });
+        expect(await f.invokeInstalledTerminal(RPC_METHODS.DAEMON_TERMINAL_RESIZE, { terminalId, cols: 91, rows: 27 }))
+          .toMatchObject({ ok: true });
+        expect(f.processes[0]?.writes).toEqual(['own-shell\n']);
+        expect(f.processes[0]?.dimensions.at(-1)).toEqual({ cols: 91, rows: 27 });
+        const output = TerminalStreamReadResponseSchema.parse(await f.invokeInstalledTerminal(RPC_METHODS.DAEMON_TERMINAL_STREAM_READ_BYTES,
+          { terminalId, byteOffset: 0 }));
+        if (!output.ok) throw new Error('Custodian Session Shell output refused');
+        expect(Buffer.concat(output.frames.filter((frame): frame is TerminalStreamBytesFrame => frame.t === 'bytes')
+          .map(frame => Buffer.from(decodeTerminalStreamBytesFrame(frame)))).toString()).toContain('ran:own-shell');
+        expect(await f.invokeInstalledTerminal(RPC_METHODS.DAEMON_TERMINAL_CLOSE, { terminalId })).toMatchObject({ ok: true });
+        expect(await f.invokeInstalledTerminal(method, request)).toMatchObject({ ok: true, terminalId: expect.any(String) });
+        expect(await f.invokeInstalledTerminal(RPC_METHODS.DAEMON_TERMINAL_RESTART, request)).toMatchObject({ ok: true });
+        expect(f.processes).toHaveLength(3);
+        expect(f.processes.every(pty => pty.params.file === 'sudo' && pty.params.args[2] === f.member.username)).toBe(true);
+        if (state === 'stopped') {
+          // A later runner using the daemon user supersedes the retained member.
+          await writeSessionMarker({ trackingKey, pid: 51_900, happySessionId: sessionId, startedBy: 'daemon', cwd });
+          expect(await f.invokeInstalledTerminal(RPC_METHODS.DAEMON_TERMINAL_RESTART, request)).toMatchObject({ ok: true });
+          expect(f.processes.at(-1)?.params.args).toEqual(['-l']);
+          await removeSessionMarker(trackingKey);
+          expect(await f.invokeInstalledTerminal(RPC_METHODS.DAEMON_TERMINAL_RESTART, request)).toMatchObject({ ok: true });
+          expect(f.processes.at(-1)?.params.args).toEqual(['-l']);
+        }
+      }
+    });
 
   it.each([RPC_METHODS.DAEMON_TERMINAL_ENSURE, RPC_METHODS.DAEMON_TERMINAL_RESTART].flatMap(method => (['use', 'manage'] as const)
     .flatMap(role => [true, false].map(isolationEnabled => ({ method, role, isolationEnabled })))))(

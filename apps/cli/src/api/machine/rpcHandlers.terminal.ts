@@ -17,6 +17,7 @@ import { requireAgentIsolationMaterialNativeIdentity, type AgentLaunchOperationM
 import { hostname } from 'node:os';
 import { logger } from '@/ui/logger';
 import { readOwnSessionMachineWorkspace } from '@/session/machineControlLocality';
+import type { RequesterWorkAttributionV1 } from '@/daemon/lifecycle/requesterWorkAttribution';
 import { projectRequesterHomeReadFailure } from '@/daemon/sessionEncryption/requesterCurrentness';
 
 import type { RpcHandlerContext, RpcHandlerRegistrar } from '../rpc/types';
@@ -282,18 +283,19 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
       && identity.requester.accountId === context?.machineAdmission?.custodianAccountId
       ? undefined : params.deps?.agentIsolation;
 
-  const resolveTerminalPlacement = (identity: HostRequesterExecutionIdentity, context?: RpcHandlerContext) =>
+  const resolveTerminalPlacement = (identity: HostRequesterExecutionIdentity, context?: RpcHandlerContext, ownSessionRunsAsMember?: boolean) =>
     resolveHostRequesterTerminalPlacementForHost({
       identity,
+      ownSessionRunsAsMember,
       readPolicy: () => resolveTerminalAgentIsolation(identity, context)?.read(),
       platform: params.deps?.platform,
     });
 
   // The placement owner refuses an unread isolation policy with Session launch's typed cause.
   // The terminal then runs as the identity its placement selects.
-  const placeTerminal = (identity: Exclude<HostRequesterExecutionIdentity, { kind: 'unknown' }>, context?: RpcHandlerContext) => {
+  const placeTerminal = (identity: Exclude<HostRequesterExecutionIdentity, { kind: 'unknown' }>, context?: RpcHandlerContext, ownSessionRunsAsMember?: boolean) => {
     try {
-      const placement = resolveTerminalPlacement(identity, context);
+      const placement = resolveTerminalPlacement(identity, context, ownSessionRunsAsMember);
       return { ok: true as const, placement, identity: resolveHostRequesterTerminalIdentityForHost(identity, placement) };
     } catch (error) { if (!isPluginError(error)) throw error; return { ok: false as const, error }; }
   };
@@ -369,8 +371,9 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
       && context.authorization.sessionId === params.deps.requiredSessionId;
   };
 
-  const resolveOwnSessionCustody = async (sessionId: string, cwdInput: string | undefined, context: RpcHandlerContext)
-    : Promise<Readonly<{ ok: true; cwd: string; custody: TerminalPtyCustody }> | DaemonTerminalError> => {
+  const resolveOwnSessionCustody = async (sessionId: string, cwdInput: string | undefined, context: RpcHandlerContext,
+    memberRequester?: RequesterWorkAttributionV1)
+    : Promise<Readonly<{ ok: true; cwd: string; custody: TerminalPtyCustody; ownSessionRunsAsMember?: true }> | DaemonTerminalError> => {
     const admission = context.machineAdmission;
     if (!admission || context.signal.aborted) return err('terminal_forbidden');
     const runtime = await params.deps?.accountReadRuntime?.(context);
@@ -381,7 +384,7 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
       if (runtime.isCurrent && !await runtime.isCurrent()) return err('terminal_forbidden');
       const request = { sessionId, machineId: admission.machineId, signal: context.signal,
         currentMachineHost: hostname(), currentMachineHomeDir: resolveHomeDirFromEnvironment(env, params.deps?.platform),
-        ...(cwdInput === undefined ? {} : { candidatePath: cwdInput }) };
+        ...(cwdInput === undefined ? {} : { candidatePath: cwdInput }), ...(memberRequester ? { memberRequester } : {}) };
       const workspace = runtime.accountAuthorization
         ? await runtime.accountAuthorization.requesterAccountProjection?.readOwnSessionWorkspace?.(request)
         : await readOwnSessionMachineWorkspace({ ...request, credentials: runtime.credentials, serverHttpBaseUrl: runtime.serverHttpBaseUrl });
@@ -393,7 +396,8 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
         if (!requested.ok || normalizeWorkspaceRootPathV1(requested.cwd) !== normalizeWorkspaceRootPathV1(root.cwd)) return err('terminal_cwd_denied');
       }
       if (context.signal.aborted) return err('terminal_forbidden');
-      return { ok: true, cwd: root.cwd, custody: { kind: 'session', serverId: runtime.serverId,
+      return { ok: true, cwd: root.cwd, ...(workspace.ownSessionRunsAsMember ? { ownSessionRunsAsMember: true } : {}),
+        custody: { kind: 'session', serverId: runtime.serverId,
         requesterAccountId: admission.actorAccountId, machineId: admission.machineId, installationId: admission.installationId,
         sessionId, rootPath: root.cwd, ...(workspace.requiresManagedTarget ? { requiresManagedTarget: true as const } : {}) } };
     } catch (error) {
@@ -496,6 +500,19 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
         projectKey: projectWorkspaceRefV1(accepted.ref).projectKey, rootPath: acceptedCwd.cwd,
       } };
     } catch { return err('terminal_forbidden'); }
+  };
+
+  const placeRequestedTerminal = async (identity: Exclude<HostRequesterExecutionIdentity, { kind: 'unknown' }>,
+    request: Parameters<typeof resolveTerminalCustody>[0], context?: RpcHandlerContext) => {
+    // Machine Shell retains person placement. A custodian opening a Shell in
+    // their own Session can use the member that actually started that Session.
+    const cwd = (params.deps?.platform ?? process.platform) === 'linux'
+      && identity.kind === 'owner_person' && !identity.machineManager && request.sessionId && !request.workspace && !request.launch
+      && !params.deps?.requiredSessionId && context?.machineAdmission
+      ? await resolveOwnSessionCustody(request.sessionId, request.cwd, context, identity.requester) : undefined;
+    if (cwd && !cwd.ok) return cwd;
+    const placed = placeTerminal(identity, context, cwd?.ownSessionRunsAsMember);
+    return placed.ok ? { ...placed, cwd } : { ok: false as const, ...normalizeActionExecutorThrownError(placed.error) };
   };
 
   /** Open-ended viewers end on Machine access loss; other reads end at their next admission. */
@@ -955,8 +972,8 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
       const cwd = resolveCwd(parsed.data.cwd);
       return cwd.ok ? await runPackageScript(cwd.cwd, { ...parsed.data, launch: parsed.data.launch }, admittedIdentity, context, false) : cwd;
     }
-    const placed = placeTerminal(admittedIdentity, context);
-    if (!placed.ok) return { ok: false as const, ...normalizeActionExecutorThrownError(placed.error) };
+    const placed = await placeRequestedTerminal(admittedIdentity, parsed.data, context);
+    if (!placed.ok) return placed;
     const { placement, identity: requesterIdentity } = placed;
     if (parsed.data.launch?.kind === 'service_shell') {
       // Service-native admission owns the shell's execution identity. A Session
@@ -967,7 +984,7 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
     if (placement !== 'person'
       && placement !== 'daemon' && !params.deps?.nativeOperationRuntime) return unavailableIdentityTransport();
 
-    const cwd = await resolveTerminalCustody(parsed.data, context, requesterIdentity);
+    const cwd = placed.cwd ?? await resolveTerminalCustody(parsed.data, context, requesterIdentity);
     if (!cwd.ok) return cwd;
     const sessionId = params.deps?.requiredSessionId ?? parsed.data.sessionId
       ?? ('custody' in cwd && cwd.custody?.kind === 'session' ? cwd.custody.sessionId : undefined);
@@ -1167,8 +1184,8 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
       const cwd = resolveCwd(parsed.data.cwd);
       return cwd.ok ? await runPackageScript(cwd.cwd, { ...parsed.data, launch: parsed.data.launch }, admittedIdentity, context, true) : cwd;
     }
-    const placed = placeTerminal(admittedIdentity, context);
-    if (!placed.ok) return { ok: false as const, ...normalizeActionExecutorThrownError(placed.error) };
+    const placed = await placeRequestedTerminal(admittedIdentity, parsed.data, context);
+    if (!placed.ok) return placed;
     const { placement, identity: requesterIdentity } = placed;
     if (parsed.data.launch?.kind === 'service_shell') {
       if (admittedIdentity.kind === 'isolated' && admittedIdentity.separationRequired) return unavailableIdentityTransport();
@@ -1177,7 +1194,7 @@ export function registerMachineTerminalRpcHandlers(params: Readonly<{
     if (placement !== 'person'
       && placement !== 'daemon' && !params.deps?.nativeOperationRuntime) return unavailableIdentityTransport();
 
-    const cwd = await resolveTerminalCustody(parsed.data, context, requesterIdentity);
+    const cwd = placed.cwd ?? await resolveTerminalCustody(parsed.data, context, requesterIdentity);
     if (!cwd.ok) return cwd;
     if (params.deps?.admissionDrain?.isQuiescing()) return err('terminal_busy');
     const sessionId = params.deps?.requiredSessionId ?? parsed.data.sessionId

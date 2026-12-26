@@ -29,6 +29,7 @@ export * from './externalActionHttpError.js';
 import { maxCodeUnits } from '../strings/maxCodeUnits.js';
 import { lazyZodSchema } from '../lazyZodSchema.js';
 import { SESSION_ORGANIZATION_BATCH_OP_ACTION_IDS_V1, readSessionOrganizationWorkflowFilingV1, SessionSectionSetInputV1Schema } from '../sessions/organization/batch.js';
+import type { RequesterWorkAttributionV1 } from '../machines/requesterWorkAttributionV1.js';
 import { MachineServiceLogsResourceContinuationV1Schema, MachineServiceLogsGenerationV1Schema } from '../daemon/machineServiceLogsResource.js';
 import { AccessibleMachineAccessV1Schema, MachineAccessClassV1Schema, MachineCustodianV1Schema, MachineAccessRoleV1Schema, SocketRpcMachineAdmissionContextV1Schema } from '../machines/machineAccessV1.js';
 import { ENCRYPTED_DATA_KEY_OTHER_TAG, readEncryptedDataKeyEnvelopeV1Base64Tag } from '../crypto/encryptedDataKeyEnvelopeFormatV1.js';
@@ -2538,8 +2539,8 @@ export type ExternalActionRequesterAccountProjectionV1 = Readonly<{
   /** Host-private owner read; never exposes a Session envelope or Account credential. */
   readOwnSessionWorkspace?(input: Readonly<{
     sessionId: string; machineId: string; currentMachineHost: string; currentMachineHomeDir: string;
-    candidatePath?: string; signal?: AbortSignal;
-  }>): Promise<Readonly<{ rootPath: string; requestedPath?: string; requiresManagedTarget?: true }> | null>;
+    candidatePath?: string; signal?: AbortSignal; memberRequester?: RequesterWorkAttributionV1;
+  }>): Promise<Readonly<{ rootPath: string; requestedPath?: string; requiresManagedTarget?: true; ownSessionRunsAsMember?: true }> | null>;
   isCurrent(): Promise<boolean>;
   readArtifact(ref: SourceArtifactRefV1,
     options?: ProjectSourceArtifactReadOptionsV1 & Readonly<{ authorization?: ExternalActionExecutionAuthorizationV1 }>): Promise<Readonly<{
