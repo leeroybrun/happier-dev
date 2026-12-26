@@ -23,6 +23,7 @@ export type UseServicesOpenInBrowserInput = Readonly<{
      */
     scopeId: string;
     scope: OpenBrowserTargetScope;
+    register?: boolean;
     machineId?: string | null;
     serverId?: string | null;
     sessionId?: string | null;
@@ -81,7 +82,7 @@ export function useServicesOpenInBrowser(
         platform,
         localServiceAddressScope: input.machineId ? { machineId: input.machineId,
             ...(input.sessionId ? { sessionId: input.sessionId } : {}) } : undefined,
-    }, { register: input.scope !== 'sessionDetails' });
+    }, { register: input.register ?? input.scope !== 'sessionDetails' });
     const currentOpener = React.useRef(onOpenTarget);
     currentOpener.current = onOpenTarget;
 

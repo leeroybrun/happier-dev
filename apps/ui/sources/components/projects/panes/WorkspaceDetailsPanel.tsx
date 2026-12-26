@@ -95,6 +95,7 @@ export type WorkspaceDetailsPanelProps = Readonly<{
      * surface as the desktop details pane but need to navigate back in the router stack.
      */
     onRequestClose?: () => void;
+    registerBrowserOpener?: boolean;
     browserProductModels?: BrowserSurfaceProductModels | null;
     pluginUiProjection?: PluginUiProjectionModel | null;
     pluginBrowserProjection?: PluginBrowserProjectionModel | null;
@@ -291,7 +292,7 @@ export const WorkspaceDetailsPanel = React.memo((props: WorkspaceDetailsPanelPro
         browserProfile: props.browserProductModels?.browserProfile?.profile,
         localServiceAddressScope: { machineId: workspaceScope.machineId,
             scope: 'workspace', workspaceRoot: effectiveRootPath },
-    });
+    }, { register: props.registerBrowserOpener });
     const detailsSurfaceRenderers = React.useMemo(() => createWorkspaceDetailsSurfaceRenderers({
         projectContext,
         localServiceLauncherState: props.localServiceLauncherState,

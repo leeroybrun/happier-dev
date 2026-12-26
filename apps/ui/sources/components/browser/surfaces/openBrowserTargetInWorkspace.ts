@@ -17,7 +17,9 @@ import type {
     ActionId,
 } from '@happier-dev/protocol/actions/actionIds';
 import { bindBrowserSurfaceSessionIdToAccountV1 } from '@happier-dev/protocol/browser/session/surfaceId';
-import { BrowserCommandDispatchResultV1Schema, BrowserWorkspaceOpenResultV1Schema } from '@happier-dev/protocol/browser/control/v1';
+import { BrowserCommandDispatchResultV1Schema, BrowserOpenViewInProgressV1Schema, BrowserWorkspaceOpenResultV1Schema } from '@happier-dev/protocol/browser/control/v1';
+import { readActionOperationTerminalResultV1 } from '@happier-dev/protocol/actions/operations/v1';
+import { observeActionOperation } from '@/sync/domains/actionOperations/observeActionOperationByRequestId';
 import { ActionApprovalRequestCreatedResultSchema, ActionExecuteFailureSchema, type ActionApprovalRequestCreatedResult } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { createBrowserRuntimeActionExecutor, type BrowserRuntimeWorkspaceOpeningAdapter } from '@/sync/domains/browser/actions/runtimeActionExecutor';
 import {
@@ -410,21 +412,41 @@ export function createOpenBrowserTargetInWorkspace(
             } else if (selection.outcome === 'managedBrowser') {
                 if (!route?.machineId || !presentation?.executeControl) return unavailable();
                 const browserSessionId = route.sessionId ?? resolved.browserSessionId;
-                const opened = await presentation.executeControl({ actionId: 'browser.view.open', input: {
+                let opened = await presentation.executeControl({ actionId: 'browser.view.open', input: {
                     kind: 'openView', commandId: request.commandId, browserSessionId,
                     viewId: resolved.viewId, target, platform: openOptions.platform, currentUrl: selection.url,
                     ...(request.engineOverride ? { engineOverride: request.engineOverride } : {}), focus: true,
                 }, context: { ...context, ...(route.sessionId ? { defaultSessionId: route.sessionId } : {}),
                     externalActionTarget: { kind: 'machine', machineId: route.machineId } } });
+                const accepted = BrowserOpenViewInProgressV1Schema.safeParse(opened);
+                if (accepted.success) {
+                    let observationErrorCode: string | undefined;
+                    const operation = await observeActionOperation({ ...deps.accountLifetime!.scope,
+                        machineId: route.machineId, actionId: 'browser.view.open', operationId: accepted.data.operationId,
+                        signal: context.signal, onUnavailable: code => { observationErrorCode = code; } });
+                    if (!current()) return unavailable();
+                    if (!operation && observationErrorCode) {
+                        return { ok: false, errorCode: observationErrorCode, error: observationErrorCode };
+                    }
+                    const terminal = operation && readActionOperationTerminalResultV1(operation);
+                    if (!terminal) return unavailable();
+                    if (!terminal.ok) return terminal;
+                    opened = terminal.result;
+                }
                 const dispatched = BrowserCommandDispatchResultV1Schema.safeParse(opened);
-                if (!dispatched.success || dispatched.data.status !== 'dispatched') return opened;
+                if (!dispatched.success) return opened;
+                if (dispatched.data.status === 'failed') return { ok: false,
+                    errorCode: dispatched.data.error.code, error: dispatched.data.error.message,
+                    details: { retryable: dispatched.data.error.retryable } };
                 if (!current()) return unavailable();
                 const discovery = await listBrowserDaemonViewsViaMachineRpc({ machineId: route.machineId,
                     serverId: deps.accountLifetime!.scope.serverId, accountId: deps.accountLifetime!.scope.accountId,
                     browserSessionId, signal: context.signal });
                 if (!current()) return unavailable();
-                if (!discovery.ok) return { ok: false, errorCode: 'runtime_action_disabled',
-                    error: `runtime_action_disabled:browser:${discovery.reason}` };
+                if (!discovery.ok) {
+                    const { ok, reason, errorCode = reason, error = reason, ...diagnostics } = discovery;
+                    return { ...diagnostics, ok, errorCode, error };
+                }
                 const daemonView = discovery.views.find(view => view.viewId === resolved.viewId);
                 const streamTarget = daemonView ? resolveBrowserDaemonStreamTarget(daemonView) : null;
                 if (!streamTarget) return unavailable();

@@ -15,7 +15,10 @@ import { ProjectContextBody } from '@/components/projects/context/ProjectContext
 import { ProjectMemoryBody } from '@/components/projects/memory/ProjectMemoryBody';
 import { ProjectSessionDefaultsBody } from '@/components/projects/sessionDefaults/ProjectSessionDefaultsBody';
 import { ProjectDeploymentsBody } from '@/components/projects/deployments/ProjectDeploymentsBody';
-import type { WorkspaceScopeBase } from '@/sync/domains/workspaces/workspaceScope';
+import { workspaceScopeFromAddress, type WorkspaceScopeBase } from '@/sync/domains/workspaces/workspaceScope';
+import { useAppPaneScope } from '@/components/appShell/panes/hooks/useAppPaneScope';
+import { useOpenBrowserTargetInWorkspace } from '@/components/browser/surfaces/useOpenBrowserTargetInWorkspace';
+import { resolveBrowserSurfacePlatform } from '@/components/browser/surfaces/useBrowserSurfaceHostProps';
 import { useDeviceType } from '@/utils/platform/responsive';
 import { PaneLoadingFallback } from '@/components/ui/panels/PaneLoadingFallback';
 import { RetainedPanelSurface } from '@/components/ui/panels/RetainedPanelSurface';
@@ -51,9 +54,6 @@ type ProjectCockpitShellProps = Readonly<{
  * scope does: a page that returns from hiding (Code) keeps that resolution instead of reading it again.
  */
 export const ProjectCockpitShell = React.memo(function ProjectCockpitShell(props: ProjectCockpitShellProps) {
-    if (props.selection?.kind === 'plugin' && normalizeProjectPage(props.surface)) {
-        return <PageActionsLendScope scopeKey={projectPageActionsKey(props.scopeId)}><PluginProjectPageBody selection={props.selection} /></PageActionsLendScope>;
-    }
     return <ProjectCredentialScope serverId={props.workspaceRef.serverId}>
         <View style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
             <ProjectCockpitSurface {...props} />
@@ -68,6 +68,8 @@ function ProjectCredentialScope(props: React.PropsWithChildren<Readonly<{ server
     </ServerCredentialAccountScopeBindingProvider>;
 }
 
+const selectNoPaneScopeState = () => null;
+
 const ProjectCockpitSurface = React.memo((props: ProjectCockpitShellProps) => {
     usePublishProjectUiContext(props.workspaceRef, props.activeWorktreeId);
     const { navigateToSurface, navigateToPage, selectDashboard, checkoutWorkspace, workspaceScope, codeLocation, navigateCodeLocation, openCodeHistory } = useProjectSurfaceController({
@@ -75,6 +77,21 @@ const ProjectCockpitSurface = React.memo((props: ProjectCockpitShellProps) => {
         workspaceRef: props.workspaceRef,
         activeRootPath: props.activeRootPath,
         activeWorktreeId: props.activeWorktreeId,
+    });
+    const isPhone = useDeviceType() === 'phone';
+    const { binding: accountLifetime } = useServerCredentialAccountScopeBinding(props.workspaceRef.serverId);
+    const browserPane = useAppPaneScope(isPhone ? `${props.scopeId}:browser` : props.scopeId, selectNoPaneScopeState);
+    const checkoutScope = checkoutWorkspace ? workspaceScopeFromAddress(checkoutWorkspace) : workspaceScope;
+    useOpenBrowserTargetInWorkspace({
+        scopeId: props.scopeId,
+        scope: isPhone ? 'sessionMobile' : 'workspaceDetails',
+        accountLifetime,
+        platform: resolveBrowserSurfacePlatform(),
+        openDetailsTab: (tab, options) => {
+            browserPane.openDetailsTab(tab, options);
+            if (isPhone) navigateToSurface('browser');
+        },
+        localServiceAddressScope: { machineId: checkoutScope.machineId, scope: 'workspace', workspaceRoot: checkoutScope.rootPath },
     });
     useProjectRouteSurfaceSync({
         scopeId: props.scopeId,
@@ -95,6 +112,10 @@ const ProjectCockpitSurface = React.memo((props: ProjectCockpitShellProps) => {
         activeRootPath: props.activeRootPath,
         onRevealInFilesTreeNavigate: navigateToBrowse,
     });
+
+    if (props.selection?.kind === 'plugin' && normalizeProjectPage(props.surface)) {
+        return <PageActionsLendScope scopeKey={projectPageActionsKey(props.scopeId)}><PluginProjectPageBody selection={props.selection} /></PageActionsLendScope>;
+    }
 
     // Code, once opened, stays built while another page shows (as the Machine page's tabs do): hidden, it
     // withdraws its effects and keeps the props it last presented, so a return draws the same tree.
@@ -265,22 +286,17 @@ const ProjectServicesSurface = React.memo((props: ProjectCockpitShellProps & Rea
     navigateToSurface: (surface: ProjectMobileSurface) => void;
 }>) => {
     const isPhone = useDeviceType() === 'phone';
-    const switchToBrowserSurface = React.useCallback(() => {
-        props.navigateToSurface('browser');
-    }, [props.navigateToSurface]);
     const addService = React.useCallback(() => {
         props.navigateToSurface('scripts');
     }, [props.navigateToSurface]);
     const { binding: accountLifetime } = useServerCredentialAccountScopeBinding(props.workspaceRef.serverId);
-    // Desktop opens into this Project's details pane. Phones own a separate full-screen
-    // Browser workspace and switch to it only after the shared opener commits its tab.
     const openServiceInBrowser = useServicesOpenInBrowser({
-        scopeId: isPhone ? `${props.scopeId}:browser` : props.scopeId,
+        scopeId: props.scopeId,
         scope: isPhone ? 'sessionMobile' : 'workspaceDetails',
         accountLifetime,
         machineId: props.workspaceRef.machineId,
         serverId: props.workspaceRef.serverId,
-        onAfterOpen: isPhone ? switchToBrowserSurface : undefined,
+        register: false,
     });
 
     return (

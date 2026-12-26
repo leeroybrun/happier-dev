@@ -7,6 +7,9 @@ import { RPC_ERROR_CODES, RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { RpcError } from '@happier-dev/protocol/rpcErrors';
 import type { LocalServiceLaunchTargetV1 } from '@happier-dev/protocol/local/services/launcher/v1';
 import { renderScreen } from '@/dev/testkit';
+import { useAppPaneScope, type AppPaneScopeApi } from '@/components/appShell/panes/hooks/useAppPaneScope';
+import { requestWorkspaceBrowserOpen } from '@/components/browser/surfaces/openBrowserTargetInWorkspace';
+import { useServerCredentialAccountScopeBinding } from '@/sync/domains/scope/useServerCredentialAccountScopes';
 import { createAccountTokenForTests } from '@/dev/testkit/fixtures/accountToken';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
 import { createHydratedPlainMachineFixture } from '@/dev/testkit/fixtures/machineFixtures';
@@ -18,15 +21,23 @@ import { storage } from '@/sync/domains/state/storage';
 import { readLocalServiceActionOutcome } from '@/components/sessions/localServices/localServiceActionOutcome';
 
 installSessionDetailsPanelNonRnModuleMocks();
-vi.mock('react-native', async () => (await import('@/dev/testkit/mocks/reactNative')).createReactNativeWebMock({
-    useWindowDimensions: () => ({ width: 1440, height: 1000, scale: 1, fontScale: 1 }),
-}));
+const viewport = vi.hoisted(() => ({ width: 1440 }));
+vi.mock('react-native', async () => {
+    const windowDimensions = () => ({ width: viewport.width, height: 1000, scale: 1, fontScale: 1 });
+    const native = await (await import('@/dev/testkit/mocks/reactNative')).createReactNativeWebMock({
+        useWindowDimensions: windowDimensions,
+    });
+    return { ...native, Dimensions: { ...native.Dimensions, get: windowDimensions } };
+});
 // The Machine opens the view and lists it; everything else is real.
 let openedView: ReturnType<typeof BrowserOpenViewCommandV1Schema.parse> | undefined;
 let browserOpen: Awaited<ReturnType<typeof createExternalActionAccountHttpBoundary>> | undefined;
 const runtime = installSessionPaneRuntimeTestHarness({ scopeId: 'project:wr_services',
     credentials: { token: createAccountTokenForTests('account-a', { currentAccount: true }) },
     rpc: async method => {
+        if (method === RPC_METHODS.DAEMON_LOCAL_SERVICES_LAUNCHER_SNAPSHOT) {
+            return { protocolVersion: 1, snapshot: { v: 1, machineId: 'm1', updatedAt: 1, targets: [] } };
+        }
         if (method !== RPC_METHODS.DAEMON_BROWSER_VIEW_LIST) throw new RpcError('Method not found', RPC_ERROR_CODES.METHOD_NOT_FOUND);
         return { protocolVersion: 1, views: openedView ? [{ browserSessionId: openedView.browserSessionId, viewId: openedView.viewId,
             sourceId: 'service-view', target: openedView.target, platform: openedView.platform, adapterKind: 'chromiumSidecar', events: [],
@@ -42,7 +53,25 @@ const runtime = installSessionPaneRuntimeTestHarness({ scopeId: 'project:wr_serv
 });
 
 describe('Project Services Browser destination', () => {
-    it('opens from the desktop Services page into the Project details workspace', async () => {
+    it.each([
+        { surface: 'services', width: 1440 },
+        { surface: 'scripts', width: 1440 },
+        { surface: 'scripts', width: 390 },
+    ] as const)('opens from $surface at $width px before mounting Browser or Details', async fixture => {
+        const { surface } = fixture;
+        viewport.width = fixture.width;
+        let phonePane: AppPaneScopeApi;
+        let openFromTerminal: (() => ReturnType<typeof requestWorkspaceBrowserOpen>) | undefined;
+        function TerminalOpenProbe() {
+            phonePane = useAppPaneScope('project:wr_services:browser');
+            const { binding: accountLifetime } = useServerCredentialAccountScopeBinding(runtime.serverId);
+            openFromTerminal = accountLifetime ? () => requestWorkspaceBrowserOpen({
+                scopeId: 'project:wr_services', accountLifetime, machineId: 'm1', engineOverride: 'managed',
+                target: { kind: 'externalUrl', targetId: 'terminal', url: 'http://127.0.0.1:42511/' },
+            }) : undefined;
+            return null;
+        }
+        openedView = undefined;
         const { ProjectCockpitShell } = await import('./ProjectCockpitShell');
         const { ProjectRightPanelServicesView } = await import('@/components/projects/detail/services/ProjectRightPanelServicesView');
         browserOpen = await createExternalActionAccountHttpBoundary({ serverUrl: 'https://session-pane.test',
@@ -59,20 +88,28 @@ describe('Project Services Browser destination', () => {
         storage.getState().markMachineListSettled(runtime.serverId);
         const screen = await renderScreen(<runtime.Wrapper><ProjectCockpitShell
             workspaceRef={workspaceRef}
-            scopeId="project:wr_services" activeRootPath="/repo" surface="services" isFocused onSelectRootPath={() => {}}
-        /></runtime.Wrapper>);
+            scopeId="project:wr_services" activeRootPath="/repo" surface={surface} isFocused onSelectRootPath={() => {}}
+        /><TerminalOpenProbe /></runtime.Wrapper>);
         const target: LocalServiceLaunchTargetV1 = { id: 'service', source: 'terminal_url', machineId: 'm1',
             title: 'Web app', subtitle: 'localhost:42511', confidence: 'high', state: 'available', actions: [],
             browserTarget: { kind: 'externalUrl', targetId: 'service', url: 'https://service.test/' } };
         await act(async () => {
-            const result = await screen.tree.findByType(ProjectRightPanelServicesView).props.onOpenServiceInBrowser(target);
-            expect(readLocalServiceActionOutcome(result)).toEqual({ kind: 'succeeded' });
+            if (surface === 'services') {
+                const result = await screen.tree.findByType(ProjectRightPanelServicesView).props.onOpenServiceInBrowser(target);
+                expect(readLocalServiceActionOutcome(result)).toEqual({ kind: 'succeeded' });
+            } else {
+                const result = await openFromTerminal?.();
+                expect(result, JSON.stringify(result)).toMatchObject({ ok: true, result: { outcome: 'workspaceTab' } });
+            }
         });
-        // The visible desktop pane owns this tab. A successful open into its phone-only
-        // sibling would leave the person on Services with nothing to see.
-        expect(runtime.pane.scopeState?.details.tabs).toEqual([expect.objectContaining({ kind: 'browser-view',
+        const openedPane = fixture.width === 390 ? phonePane! : runtime.pane;
+        const otherPane = fixture.width === 390 ? runtime.pane : phonePane!;
+        expect(openedPane.scopeState?.details.tabs).toEqual([expect.objectContaining({ kind: 'browser-view',
             resource: expect.objectContaining({ target: expect.objectContaining({ kind: 'streamedBrowser', targetId: 'service-view' }) }) })]);
-        expect(openedView?.target).toEqual(target.browserTarget);
+        expect(otherPane.scopeState?.details.tabs ?? []).toEqual([]);
+        expect(openedView?.target).toMatchObject(surface === 'services' ? target.browserTarget! : { url: 'http://127.0.0.1:42511/' });
+        screen.unmount();
+        viewport.width = 1440;
     });
 
     it.each(['services', 'scripts'] as const)('says a folder on a server has no %s, and names the terminal', async surface => {

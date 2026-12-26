@@ -37,7 +37,7 @@ export type BrowserDaemonControlDispatchClientResult =
     | BrowserDaemonControlFailure;
 
 type BrowserDaemonControlFailure = Readonly<{ ok: false; reason: BrowserDaemonControlFailureReason }>
-    & Omit<MachineDaemonRpcFailure, 'reason'>;
+    & Omit<MachineDaemonRpcFailure, 'reason'> & Readonly<{ error?: string }>;
 
 type BrowserDaemonControlFailureReason = 'managed_package_missing' | 'unavailable' | 'invalid_response' | 'request_failed';
 

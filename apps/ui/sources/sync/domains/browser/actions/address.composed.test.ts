@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BrowserViewTargetV1 } from '@happier-dev/protocol/browser/target/v1';
 import type { LocalServiceLaunchTargetV1 } from '@happier-dev/protocol/local/services/launcher/v1';
 import { createActionExecutor } from '@happier-dev/protocol/actions/actionExecutor';
+import { ACTION_OPERATION_RPC_METHODS_V2 } from '@happier-dev/protocol/actions/operations/v1';
 import { createActionExecutorBoundaryFixture } from '@/dev/testkit/fixtures/actionExecutorBoundary';
 import { createBrowserWorkspaceOpeningFixture } from '@/dev/testkit/fixtures/browserWorkspaceOpening';
 import { createLocalServicesRuntimeActionExecutor } from '@/sync/domains/local/services/actions/runtimeActionExecutor';
@@ -19,6 +20,7 @@ import type { ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAcco
 import { createHomeGovernanceHarness, installHomeGovernanceBoundaries } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { answerExternalActionAccountForHome } from '@/dev/testkit/harness/externalActionAccountHttpBoundary';
 import { captureLazyActionAccountContext } from '@/sync/ops/actions/actionAccountContext';
+import { resolveActionExecutionFailureMessage } from '@/sync/ops/actions/resolveActionExecutionFailureMessage';
 import { createUiAccountAction } from '@/sync/ops/actions/accountActionDeps';
 import { createOpenBrowserTargetInWorkspace } from '@/components/browser/surfaces/openBrowserTargetInWorkspace';
 import { registerBrowserRuntimeWorkspaceOpeningAdapter } from './runtimeControlRegistry';
@@ -239,6 +241,68 @@ it.each(['https://example.com/docs', 'http://localhost:42514/'])('opens the init
         expect(opened).toMatchObject({ key: resolved.tab.key, resource: { engineOverride: 'managed',
             browserSessionId: service.sessionId, viewId: resolved.viewId, target: { kind: 'streamedBrowser',
                 streamId: daemonView.sourceId, daemonView: { browserSessionId: service.sessionId, viewId: resolved.viewId } } } });
+    } finally { fixture.dispose(); }
+});
+
+it.each(['succeeded', 'failed'] as const)('joins a first-use Browser open that settles as %s', async state => {
+    const target = { ...external, url: 'https://example.com/first-use' };
+    const openDetailsTab = vi.fn();
+    const facts = { scope: 'sessionDetails' as const, platform: 'web' as const, browserFeatureDecision,
+        localServiceAddressScope: { machineId: service.machineId, sessionId: service.sessionId } };
+    const { viewId } = resolveBrowserViewTargetOpen({ ...facts, accountId: lifetime.scope.accountId }, target);
+    const operationId = `first-use-${state}`;
+    const failure = { errorCode: 'managed_package_missing', error: 'Chromium setup failed' };
+    let commandId = '';
+    machineRpc.mockImplementation(async ({ method }) => {
+        if (method === ACTION_OPERATION_RPC_METHODS_V2.get) {
+            return { kind: 'found', operation: { version: 1, operationId, revision: 2, actionId: 'browser.view.open',
+                state, scope: { accountId: lifetime.scope.accountId, machineId: service.machineId }, title: 'Open Browser',
+                createdAt: 1_000, startedAt: 1_000, settledAt: 1_001, cancellation: 'unsupported', ...(state === 'failed'
+                    ? { error: failure } : { result: { v: 1, commandId, status: 'dispatched', adapterKind: 'chromiumSidecar', events: [] } }) } };
+        }
+        expect(method).toBe(RPC_METHODS.DAEMON_BROWSER_VIEW_LIST);
+        return { protocolVersion: 1, views: [{ browserSessionId: service.sessionId, viewId, sourceId: 'first-use-capture',
+            target, platform: 'web', adapterKind: 'chromiumSidecar', events: [], captureSource: {
+                v: 1, sourceKind: 'browser', sourceId: 'first-use-capture', supportedCodecs: ['image.mjpeg'],
+                inputMode: 'shared', health: { status: 'available' },
+            } }] };
+    });
+    const executeOnMachine: RuntimeActionExecute = async ({ input }) => {
+        ({ commandId } = input as { commandId: string });
+        return { v: 1, status: 'in_progress', phase: 'browser_runtime_provisioning',
+            commandId, browserSessionId: service.sessionId, viewId, operationId };
+    };
+    const fixture = createBrowserWorkspaceOpeningFixture({ ...facts, openDetailsTab, accountLifetime: lifetime }, {
+        runtimeActionExecute: createBrowserRuntimeActionExecutor({ executeOnMachine }),
+    });
+    try {
+        const result = await fixture.open(target, { engineOverride: 'managed' });
+        if (state === 'failed') {
+            expect(result).toMatchObject({ ok: false, errorCode: failure.errorCode });
+            expect(openDetailsTab).not.toHaveBeenCalled();
+        } else {
+            expect(result).toMatchObject({ ok: true, result: { outcome: 'workspaceTab' } });
+            expect(openDetailsTab).toHaveBeenCalledWith(expect.objectContaining({
+                resource: expect.objectContaining({ target: expect.objectContaining({ streamId: 'first-use-capture' }) }),
+            }), expect.anything());
+        }
+    } finally { fixture.dispose(); }
+});
+
+it('preserves the typed Machine refusal when a managed workspace view cannot be discovered', async () => {
+    const openDetailsTab = vi.fn();
+    machineRpc.mockResolvedValue({ error: 'Open a Browser view to download Chromium.', errorCode: 'managed_package_missing' });
+    const executeOnMachine: RuntimeActionExecute = async ({ input }) => ({ v: 1,
+        commandId: (input as { commandId: string }).commandId, status: 'dispatched', adapterKind: 'chromiumSidecar', events: [] });
+    const fixture = createBrowserWorkspaceOpeningFixture({
+        scope: 'sessionDetails', platform: 'web', browserFeatureDecision, openDetailsTab, accountLifetime: lifetime,
+        localServiceAddressScope: { machineId: service.machineId, sessionId: service.sessionId },
+    }, { runtimeActionExecute: createBrowserRuntimeActionExecutor({ executeOnMachine }) });
+    try {
+        const result = await fixture.open({ ...external, url: 'https://example.com/docs' }, { engineOverride: 'managed' });
+        expect(result).toMatchObject({ ok: false, errorCode: 'managed_package_missing' });
+        expect(resolveActionExecutionFailureMessage(result, 'Request failed.')).toContain('Chromium');
+        expect(openDetailsTab).not.toHaveBeenCalled();
     } finally { fixture.dispose(); }
 });
 

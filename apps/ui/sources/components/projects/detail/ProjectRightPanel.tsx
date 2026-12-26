@@ -467,6 +467,7 @@ const ProjectRightPanelServicesSurface = React.memo((props: Readonly<{
     const openServiceInBrowser = useServicesOpenInBrowser({
         scopeId: props.scopeId,
         scope: 'workspaceDetails',
+        register: false,
         accountLifetime: props.accountLifetime,
         machineId: props.workspaceRef.machineId,
         serverId: props.workspaceRef.serverId,

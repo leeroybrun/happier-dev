@@ -534,7 +534,9 @@ function readFailureFallbackMessage(record: Record<string, unknown>, options?: F
         machine: options?.machine?.displayName ?? options?.serviceCommand?.machine ?? t('machines.sharing.accessClass.thisMachine') });
     const heldCause = describeSessionInputHeldCause(code);
     if (heldCause) return heldCause;
-    if (code === 'sandbox_unavailable') return resolveReasonCopy({ kind: 'browserFrame', reasonCode: code }).body;
+    if (code === 'sandbox_unavailable' || code === 'managed_package_missing' || code === 'browser_runtime_provisioning_failed') {
+        return resolveReasonCopy({ kind: 'browserFrame', reasonCode: code }).body;
+    }
     if (code === 'profile_exists') return t('browserShell.profile.management.profileExists');
     if (code === 'profile_not_found') return t('browserShell.profile.management.profileNotFound');
     if (code === 'profile_unavailable') return t('browserShell.profile.management.profileUnavailable');

@@ -339,6 +339,7 @@ function ResolvedProjectDetailScreen(props: ProjectDetailProps & Readonly<{ work
             scopeId={scopeId}
             activeRootPath={resolvedActiveRootPath}
             activeWorktreeId={resolvedActiveWorktreeId}
+            registerBrowserOpener={false}
         /> : null,
     }), [resolvedActiveRootPath, resolvedActiveWorktreeId, scopeId, workspaceRef]);
     const terminalCheckout = React.useMemo(() => workspaceRef

@@ -72,6 +72,7 @@ export const ProjectDetailsMainPanel = React.memo((props: ProjectDetailsMainPane
             activeWorktreeId={props.activeWorktreeId}
             displayPathOverride={props.workspaceRef.rootPath}
             showTerminalHeaderAction={false}
+            registerBrowserOpener={false}
             onRequestClose={props.onRequestClose}
             pluginUiProjection={props.pluginUiProjection}
             platform={props.platform}
