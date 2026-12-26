@@ -46,15 +46,15 @@ export type MachinePresetsActionInputById = {
     } | {
         id: string;
         homeId: string;
-        content: ActionDtoShape_52807e1ada1eaa02;
         owner: ActionDtoShape_563e03b00554c37e;
+        content: ActionDtoShape_52807e1ada1eaa02;
         contentEncryptionMode: 'e2ee' | 'plain';
         recipients: ActionDtoShape_a8ee82c47d6ac76f[];
         retention?: ActionDtoShape_356f021077171815;
         wakeOnAcceptedMessage?: boolean | undefined;
-        controller?: ActionDtoShape_b1514a53343d4182;
         lastUsedAt?: number | undefined;
         setupRevision?: number | undefined;
+        controller?: ActionDtoShape_b1514a53343d4182;
         configurationRevision?: number | undefined;
         controllerPoolId?: string | undefined;
         stopWhenQuiet?: boolean | undefined;

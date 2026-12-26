@@ -59,10 +59,10 @@ export type FilesystemActionInputById = {
             path: string;
             machineId: string;
             serverId: string;
-            sizeBytes: number;
-            rootPath: string;
             sourceId: string;
+            sizeBytes: number;
             sha256: string;
+            rootPath: string;
             kind: 'entry_tree';
             entryTree: ActionDtoShape_e8e4f5c564087ee6;
         };
