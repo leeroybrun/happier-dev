@@ -146,7 +146,7 @@ export function createFilesystemEffectAdmission(params: Readonly<{
     errorCode: 'filesystem_identity_custody_unavailable' as const,
     error: 'Requester-bound filesystem IO is unavailable on this Machine',
   };
-  const refuse = (reason: FilesystemEffectFailureDetailsV1['reason']): FilesystemEffectFailure => {
+  const refuse = (reason: Exclude<FilesystemEffectFailureDetailsV1['reason'], 'upload_size_limit'>): FilesystemEffectFailure => {
     // This boundary must explain a no-effect refusal without recording file
     // names, bytes, Account identity or transport credentials.
     try { logger.warnLocalFile('[Filesystem] Effect admission refused', {

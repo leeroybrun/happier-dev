@@ -1,3 +1,4 @@
+import type { FilesystemEffectFailureDetailsV1 } from '@happier-dev/protocol/actions/filesystemActionFamily';
 import { configuration } from '@/configuration';
 import { validatePath } from '@/rpc/handlers/pathSecurity';
 import {
@@ -29,7 +30,14 @@ export type WorkspaceFinalizeFileOperationsFactory = (input: Readonly<{
 
 type WorkspaceFileUploadTargetResult =
     | Readonly<{ success: true; target: WorkspaceFileUploadTarget }>
-    | Readonly<{ success: false; error: string }>;
+    | WorkspaceFileUploadTargetFailure;
+
+export type WorkspaceFileUploadTargetFailure = Readonly<{
+    success: false;
+    error: string;
+    errorCode?: string;
+    details?: FilesystemEffectFailureDetailsV1;
+}>;
 
 function normalizeSizeBytes(value: unknown): number | null {
     const raw = typeof value === 'number' ? value : Number(value);
@@ -62,11 +70,15 @@ export function resolveWorkspaceFileUploadTarget(input: Readonly<{
     if (sizeBytes === null) {
         return { success: false, error: 'Invalid sizeBytes' };
     }
-    if (isServerRoutedTransferOverSizeLimit(sizeBytes, input.sessionRpcTransferMaxBytes ?? null)) {
-        return { success: false, error: SERVER_ROUTED_FILE_TRANSFER_SIZE_LIMIT_ERROR };
+    const serverRoutedMaxBytes = input.sessionRpcTransferMaxBytes;
+    if (serverRoutedMaxBytes != null && isServerRoutedTransferOverSizeLimit(sizeBytes, serverRoutedMaxBytes)) {
+        return { success: false, error: SERVER_ROUTED_FILE_TRANSFER_SIZE_LIMIT_ERROR, errorCode: 'request_too_large',
+            details: { reason: 'upload_size_limit', maxBytes: serverRoutedMaxBytes } };
     }
-    if (sizeBytes > configuration.filesUploadMaxFileBytes) {
-        return { success: false, error: 'File exceeds upload size limit' };
+    const machineMaxBytes = configuration.filesUploadMaxFileBytes;
+    if (sizeBytes > machineMaxBytes) {
+        return { success: false, error: 'File exceeds upload size limit', errorCode: 'request_too_large',
+            details: { reason: 'upload_size_limit', maxBytes: machineMaxBytes } };
     }
 
     const validation = validatePath(

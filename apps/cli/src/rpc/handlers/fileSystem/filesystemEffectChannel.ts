@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod/mini';
-import { FilesystemEntryTreeDescriptorSchema } from '@happier-dev/protocol/actions/filesystemActionFamily';
+import { FilesystemEffectFailureDetailsV1Schema, FilesystemEntryTreeDescriptorSchema } from '@happier-dev/protocol/actions/filesystemActionFamily';
 
 import type { DirectTransferImportSessionManager } from '@/machines/transfer/directTransferImportSession';
 import type { TransferPayloadSource } from '@/machines/transfer/transferPayloadSource';
@@ -111,7 +111,7 @@ export async function initializeFilesystemEffectChannel(channel: FilesystemEffec
 
 const successSchema = z.strictObject({ success: z.literal(true) });
 const rejectedSchema = z.object({ success: z.literal(false), error: z.string(), errorCode: z.optional(z.string()) });
-const uploadOpenSchema = z.union([rejectedSchema, z.strictObject({ success: z.literal(true), response: z.strictObject({
+const uploadOpenSchema = z.union([z.extend(rejectedSchema, { details: z.optional(FilesystemEffectFailureDetailsV1Schema) }), z.strictObject({ success: z.literal(true), response: z.strictObject({
   uploadId: z.string(), destDisplayPath: z.string(), expectedSizeBytes: z.number(), chunkSizeBytes: z.number(),
   recipientPublicKeyBase64: z.string(), expiresAt: z.number(),
 }) })]);

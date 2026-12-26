@@ -14282,6 +14282,7 @@ const enFiles = {
         updateRequired: ({ machine }: { machine: string }) => `${machine} needs a Happier update`,
         executionUnavailable: ({ machine }: { machine: string }) => `${machine} can’t take files from you here · ask its owner`,
         tooLarge: "Too large to upload",
+        tooLargeWithLimit: ({ limit }: { limit: string }) => `File is too large (limit ${limit})`,
         sourceUnavailable: "Can’t read this attachment · choose it again",
         sessionUnavailable: "This Session’s upload connection is unavailable · reopen the Session and retry",
         unconfirmed: "Not sure it finished · check the folder",

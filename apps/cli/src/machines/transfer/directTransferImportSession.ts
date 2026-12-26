@@ -16,7 +16,7 @@ import {
   type TransferUploadInitRequest,
   type TransferUploadInitAttachmentDeps,
 } from '@/transfers/targets/resolveTransferUploadInitTarget';
-import type { WorkspaceFinalizeFileOperationsFactory } from '@/transfers/targets/resolveWorkspaceFileUploadTarget';
+import type { WorkspaceFinalizeFileOperationsFactory, WorkspaceFileUploadTargetFailure } from '@/transfers/targets/resolveWorkspaceFileUploadTarget';
 import { configuration } from '@/configuration';
 import { randomBytes } from 'node:crypto';
 import { copyFile, rename, rm } from 'node:fs/promises';
@@ -100,7 +100,7 @@ export type DirectTransferImportSessionManager = Readonly<{
   }>;
   openTrustedImportSession: (input: DirectTransferImportOpenRequest, filesystemScope?: PreparedFilesystemTransferScope, privateStagingDirectory?: string, finite?: boolean) => Promise<
     | Readonly<{ success: true; response: DirectTransferImportOpenResponse }>
-    | Readonly<{ success: false; error: string; errorCode?: string }>
+    | WorkspaceFileUploadTargetFailure
   >;
   openImportSession: (input: DirectTransferImportOpenRequest & Readonly<{
     authorizationToken: string;
@@ -340,7 +340,7 @@ export function createDirectTransferImportSessionManager(params?: Readonly<{
     privateStagingDirectory: string | undefined,
   ): Promise<
     | Readonly<{ success: true; response: DirectTransferImportOpenResponse }>
-    | Readonly<{ success: false; error: string }>
+    | WorkspaceFileUploadTargetFailure
   > => {
     cleanupExpiredImportSessions();
     if (filesystemScope?.nativeImport) {
@@ -401,7 +401,7 @@ export function createDirectTransferImportSessionManager(params?: Readonly<{
     });
 
     if (!resolvedTarget.success) {
-      return { success: false as const, error: resolvedTarget.error };
+      return resolvedTarget;
     }
 
     if (filesystemScope) await assertCurrentFilesystemOwner(filesystemScope);

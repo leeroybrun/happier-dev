@@ -139,7 +139,7 @@ export async function uploadDaemonWorkspaceFileFromReader(params: Readonly<{
     onProgress?: ((progress: Readonly<{ uploadedBytes: number; totalBytes: number }>) => void) | null;
 }>): Promise<
     WorkspaceFileUploadFinalizeResponse
-    | TransferFailureResponse
+    | WorkspaceRpcFailure
     | TransferFinalizeRecoveryFailure<WorkspaceFileUploadFinalizeResponse>
 > {
     const absolutePath = resolveAbsoluteWorkspacePath({ rootPath: params.rootPath, agentRootPath: params.agentRootPath, requestPath: params.request.path });

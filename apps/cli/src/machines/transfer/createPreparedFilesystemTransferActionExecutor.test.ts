@@ -11,6 +11,7 @@ import { createActionOperationRpcHandlers } from '@/daemon/actionOperations/acti
 import { createDirectTransferImportSessionManager } from './directTransferImportSession';
 import { createDirectTransferServerLifecycle } from './directTransferServerLifecycle';
 import { createPreparedFilesystemTransferActionExecutor, projectPreparedFilesystemActionResult } from './createPreparedFilesystemTransferActionExecutor';
+import { configuration } from '@/configuration';
 import { createDaemonAdmissionDrain } from '@/daemon/lifecycle/admissionDrain';
 import { startDirectPeerTransferServer } from './directPeerTransport';
 
@@ -187,7 +188,7 @@ describe('prepared filesystem Actions', () => {
       expect(lifecycle.getState().status).toBe('stopped');
     } finally { await lifecycle.stop(); await rm(rootPath, { recursive: true, force: true }); }
   });
-  it.each(['completed', 'owner_stopped', 'guarded'] as const)('keeps prepared custody truthful until real import completion or loss (%s)', async outcome => {
+  it.each(['completed', 'owner_stopped', 'guarded', 'oversized'] as const)('keeps prepared custody truthful until real import completion or loss (%s)', async outcome => {
     const rootPath = await mkdtemp(join(tmpdir(), 'happier-filesystem-action-'));
     const manager = createDirectTransferImportSessionManager();
     // The listening socket is the OS boundary; the real manager owns all import logic.
@@ -216,8 +217,13 @@ describe('prepared filesystem Actions', () => {
         execute: async ({ operationAcceptance, signal }) => projectPreparedFilesystemActionResult(await execute({
           actionId: 'daemon.filesystem.upload', input: { rootPath, path: 'binary.dat', overwrite: false,
             ...(outcome === 'guarded' ? { expectedHash: createHash('sha256').update(original).digest('hex') } : {}),
-            source: { sourceId: 'actual-reader', sizeBytes: payload.length, sha256 } },
+            source: { sourceId: 'actual-reader', sizeBytes: outcome === 'oversized' ? 100_000_000 : payload.length, sha256 } },
           context: { runtimeAccountId: scope.accountId, operationAcceptance, signal } })) });
+      if (outcome === 'oversized') {
+        expect(result).toMatchObject({ ok: false, errorCode: 'request_too_large',
+          details: { reason: 'upload_size_limit', maxBytes: configuration.filesUploadMaxFileBytes } });
+        return;
+      }
       if (!result.ok) throw new Error(result.error);
       const receipt = FilesystemUploadOutputSchema.parse(result.result);
       if (!receipt.success || receipt.status !== 'accepted') throw new Error('Expected live prepared custody');

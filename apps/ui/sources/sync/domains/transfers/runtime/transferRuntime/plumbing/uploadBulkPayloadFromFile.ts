@@ -1,9 +1,11 @@
+import type { FilesystemEffectFailureDetailsV1 } from '@happier-dev/protocol/actions/filesystemActionFamily';
 import { type ChunkUploadProgress, uploadInChunks } from './chunkTransferClient';
 
 export type BulkTransferFailureResponse = Readonly<{
     success: false;
     error: string;
     errorCode?: string;
+    details?: FilesystemEffectFailureDetailsV1;
     /** A cleanup that failed as well; `error` stays the reason the transfer ended. */
     cleanupError?: string;
 }>;

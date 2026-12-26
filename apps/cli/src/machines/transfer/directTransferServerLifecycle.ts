@@ -555,7 +555,7 @@ export function createDirectTransferServerLifecycle(params: Readonly<{
       }
       const prepared = await started.openTrustedImportSession(input, filesystemScope, privateStagingDirectory, finite);
       if (!prepared.success) {
-        throw Object.assign(new Error(prepared.error), { errorCode: prepared.errorCode });
+        throw Object.assign(new Error(prepared.error), { errorCode: prepared.errorCode, details: prepared.details });
       }
       void emitState('running');
       scheduleLifecycleTimer();

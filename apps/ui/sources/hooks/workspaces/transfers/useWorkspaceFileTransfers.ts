@@ -1,4 +1,5 @@
 import * as React from 'react';
+import type { FilesystemEffectFailureDetailsV1 } from '@happier-dev/protocol/actions/filesystemActionFamily';
 import { Platform } from 'react-native';
 
 import { downloadWebFile } from '@/sync/runtime/files/downloadWebFile';
@@ -56,7 +57,13 @@ export type WorkspaceUploadState =
     | Readonly<{ status: 'done'; totalFiles: number; totalBytes: number }>
     | Readonly<{ status: 'canceled' }>
     /** `reason` is why it ended, in the surface's words; `error` is the transport's text and is never shown. */
-    | Readonly<{ status: 'error'; error: string; reason: TransferFailureReason }>;
+    | Readonly<{ status: 'error' } & WorkspaceUploadFailure>;
+
+type WorkspaceUploadFailure = Readonly<{
+    error: string;
+    reason: TransferFailureReason;
+    details?: FilesystemEffectFailureDetailsV1;
+}>;
 
 export type WorkspaceDownloadState =
     | Readonly<{ status: 'idle' }>
@@ -496,7 +503,7 @@ export function useWorkspaceFileTransfers(params: Readonly<{
         const controller = new AbortController();
         uploadAbortRef.current = controller;
         uploadAbortReasonRef.current = null;
-        let uploadFailure: Readonly<{ error: string; reason: TransferFailureReason }> | null = null;
+        let uploadFailure: WorkspaceUploadFailure | null = null;
         const isCurrentUpload = (): boolean => (
             mountedRef.current && uploadAbortRef.current === controller
         );
@@ -558,12 +565,12 @@ export function useWorkspaceFileTransfers(params: Readonly<{
             };
             // The first failure is the batch's. Aborting the controller makes every sibling upload raise an abort of
             // its own (or the person cancelled): those are consequences of the first outcome, never another failure.
-            const recordFailure = (error: string, reason: TransferFailureReason) => {
+            const recordFailure = (error: string, reason: TransferFailureReason, details?: FilesystemEffectFailureDetailsV1) => {
                 if (controller.signal.aborted) return;
-                uploadFailure = { error, reason };
+                uploadFailure = { error, reason, ...(details ? { details } : {}) };
                 uploadAbortReasonRef.current = 'error';
                 cancelOnce();
-                setCurrentUploadState({ status: 'error', error, reason });
+                setCurrentUploadState({ status: 'error', ...uploadFailure });
             };
 
             const workers = Array.from({ length: Math.min(resolvedMaxConcurrentUploads, tasks.length) }, () => (async () => {
@@ -639,7 +646,7 @@ export function useWorkspaceFileTransfers(params: Readonly<{
                         }
 
                         if (result.success !== true) {
-                            recordFailure(result.error, classifyTransferFailure({ errorCode: result.errorCode }));
+                            recordFailure(result.error, classifyTransferFailure({ errorCode: result.errorCode }), 'details' in result ? result.details : undefined);
                             return;
                         }
                     } catch (error) {
@@ -672,7 +679,7 @@ export function useWorkspaceFileTransfers(params: Readonly<{
 
             if (uploadAbortReasonRef.current === 'error') {
                 const failure = uploadFailure ?? { error: 'Upload failed', reason: 'other' as const };
-                setCurrentUploadState({ status: 'error', error: failure.error, reason: failure.reason });
+                setCurrentUploadState({ status: 'error', ...failure });
                 return { ok: false, error: failure.error };
             }
 

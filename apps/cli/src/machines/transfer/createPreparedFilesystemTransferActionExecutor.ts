@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { createHappierTempDir, removeHappierTempDirAsync } from '@happier-dev/cli-common/tempDirs';
 import {
   FilesystemUploadInputSchema, FilesystemDownloadInputSchema, FilesystemTransferCancelInputSchema, FilesystemPreparedCopyInputSchema,
-  FilesystemPreparedImportSchema, FilesystemPreparedExportSchema,
+  FilesystemPreparedImportSchema, FilesystemPreparedExportSchema, FilesystemEffectFailureDetailsV1Schema,
+  type FilesystemEffectFailureDetailsV1,
   type FilesystemUploadOutput, type FilesystemDownloadOutput, type FilesystemTransferCancelOutput, type FilesystemCopyOutput,
 } from '@happier-dev/protocol/actions/filesystemActionFamily';
 import { authorizeFilesystemPathWithinRoot, resolveFilesystemTargetPath } from '@/rpc/handlers/fileSystem/accessPolicy/filesystemPathAuthorization';
@@ -29,7 +30,8 @@ export function projectPreparedFilesystemActionResult(result: TransferActionOutp
   if (result.success) return { ok: true, result };
   const failureCause = readActionOutputDiagnostic(result)?.failureCause;
   return carryActionFailureDiagnostic({ ok: false, errorCode: result.errorCode ?? 'filesystem_transfer_failed', error: result.error,
-    ...(failureCause ? { failureCause } : {}) }, result);
+    ...(failureCause ? { failureCause } : {}),
+    ...('details' in result && result.details ? { details: result.details } : {}) }, result);
 }
 
 export function createPreparedFilesystemTransferActionExecutor(params: Readonly<{
@@ -53,8 +55,8 @@ export function createPreparedFilesystemTransferActionExecutor(params: Readonly<
     admittedReadFile?: PreparedFilesystemReadFile;
     nativeFilesystem?: ReturnType<typeof createFilesystemEffectTransferAdapter>;
     assertCurrentAuthority?: () => Promise<void> }>): Promise<TransferActionOutput> => {
-    const failure = (error: string, errorCode: string): TransferActionOutput => args.actionId === 'daemon.filesystem.transfer.cancel'
-      ? { success: false, error, errorCode } : transferFailure({ error, errorCode });
+    const failure = (error: string, errorCode: string, details?: FilesystemEffectFailureDetailsV1): TransferActionOutput => args.actionId === 'daemon.filesystem.transfer.cancel'
+      ? { success: false, error, errorCode } : transferFailure({ error, errorCode, details });
     const requesterAccountId = args.requesterAccountId ?? args.context.externalActionCredential?.accountId ?? args.context.runtimeAccountId;
     if (!requesterAccountId) return failure('Filesystem requester admission is unavailable', 'FILESYSTEM_REQUESTER_REQUIRED');
     let onAbort: (() => void) | undefined;
@@ -274,7 +276,8 @@ export function createPreparedFilesystemTransferActionExecutor(params: Readonly<
     } catch (error) {
       const errorCode = readFilesystemTransferErrorCode(error, 'filesystem_transfer_failed');
       const normalized = normalizeActionExecutorThrownError(error, args.actionId);
-      return withActionFailureDiagnostic(withActionFailureCauseDiagnostic(failure(normalized.error, errorCode), normalized, args.actionId),
+      const details = FilesystemEffectFailureDetailsV1Schema.safeParse(error instanceof Error && 'details' in error ? error.details : undefined);
+      return withActionFailureDiagnostic(withActionFailureCauseDiagnostic(failure(normalized.error, errorCode, details.data), normalized, args.actionId),
         { phase: args.actionId, causeKind: 'native_failure', error });
     } finally {
       if (onAbort) args.context.signal?.removeEventListener('abort', onAbort);
@@ -282,7 +285,7 @@ export function createPreparedFilesystemTransferActionExecutor(params: Readonly<
   };
 }
 
-function transferFailure(result: Readonly<{ error: string; errorCode?: string }>): Extract<FilesystemUploadOutput, { success: false }> {
+function transferFailure(result: Readonly<{ error: string; errorCode?: string; details?: FilesystemEffectFailureDetailsV1 }>): Extract<FilesystemUploadOutput, { success: false }> {
   return carryActionFailureDiagnostic({ success: false, status: result.errorCode === 'cancelled' ? 'cancelled' : result.errorCode === 'indeterminate' ? 'unknown' : 'failed',
-    error: result.error, ...(result.errorCode ? { errorCode: result.errorCode } : {}) }, result);
+    error: result.error, ...(result.errorCode ? { errorCode: result.errorCode } : {}), ...(result.details ? { details: result.details } : {}) }, result);
 }

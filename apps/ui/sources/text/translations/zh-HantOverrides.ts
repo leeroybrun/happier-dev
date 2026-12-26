@@ -11009,6 +11009,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 teamSignIn: "請重新登入你的團隊，然後重試",
                 updateRequired: ({ machine }: { machine: string }) => `${machine} 需要更新 Happier`,
                 tooLarge: "檔案過大，無法上傳",
+                tooLargeWithLimit: ({ limit }: { limit: string }) => `檔案過大（上限 ${limit}）`,
                 unconfirmed: "無法確認是否完成 · 請檢查資料夾",
                 other: ({ machine }: { machine: string }) => `${machine} 無法接收`,
             },

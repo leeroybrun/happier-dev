@@ -182,7 +182,7 @@ export function unwrapActionResultForRpc(actionId: ActionId, result: ActionExecu
         if (projected.success && projected.data.details && 'kind' in projected.data.details
             && projected.data.details.kind === 'machineSetup') details = projected.data.details;
     }
-    if (result.errorCode === 'filesystem_identity_custody_unavailable') {
+    if (result.errorCode === 'filesystem_identity_custody_unavailable' || result.errorCode === 'request_too_large') {
         const projected = FilesystemEffectFailureDetailsV1Schema.safeParse(result.details);
         details = projected.success ? projected.data : undefined;
     }

@@ -122,7 +122,7 @@ function DownloadRow(props: Readonly<{ state: Extract<WorkspaceDownloadState, { 
 function UploadFailureRow(props: Readonly<{ state: Extract<WorkspaceUploadState, { status: 'error' }>; machineName: string; onDismiss: () => void }>) {
     const styles = stylesheet;
     const { theme } = useUnistyles();
-    const label = describeUploadFailure(props.state.reason, props.machineName);
+    const label = describeUploadFailure(props.state.reason, props.machineName, props.state.details);
     return (
         <View testID="repository-tree-upload-failure" style={styles.row}>
             <Icon name={props.state.reason === 'unreachable' ? 'wifi-slash' : 'warning'} size={16} color={theme.colors.text.secondary} />

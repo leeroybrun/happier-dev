@@ -1,5 +1,5 @@
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
-import { FilesystemUploadOutputSchema, FilesystemTransferCancelOutputSchema, type FilesystemPreparedCopyInput, type FilesystemUploadOutput } from '@happier-dev/protocol/actions/filesystemActionFamily';
+import { FilesystemEffectFailureDetailsV1Schema, type FilesystemEffectFailureDetailsV1, FilesystemUploadOutputSchema, FilesystemTransferCancelOutputSchema, type FilesystemPreparedCopyInput, type FilesystemUploadOutput } from '@happier-dev/protocol/actions/filesystemActionFamily';
 import { randomUUID } from '@/platform/randomUUID';
 import { callFilesystemTransferAction } from './filesystemTransferActionClient';
 import type { ComposerContentHandleV1 } from '@happier-dev/protocol/runtime/input/composerContentV1';
@@ -377,6 +377,7 @@ export type DirectImportPrepareFailure = Readonly<{
     success: false;
     error: string;
     errorCode?: string;
+    details?: FilesystemEffectFailureDetailsV1;
     /** A cleanup that failed as well; `error` stays the reason the import ended. */
     cleanupError?: string;
 }>;
@@ -468,6 +469,7 @@ export async function prepareDirectImportSession(params: Readonly<{
         prepare = receipt.success && receipt.data.success && receipt.data.status === 'accepted' && receipt.data.sourceId === sourceId
             ? { success: true, ...receipt.data.prepared }
             : { success: false, error: isObject(response) && typeof response.error === 'string' ? response.error : unsupportedPrepareResponseError(response),
+                details: isObject(response) ? response.details : undefined,
                 errorCode: isObject(response) && typeof response.errorCode === 'string' ? response.errorCode : DIRECT_IMPORT_PREPARE_INVALID_ERROR_CODE };
     } else if (params.acquirePreparedCarrier) {
         const [prepareOutcome, carrierOutcome] = await Promise.allSettled([
@@ -523,10 +525,12 @@ export async function prepareDirectImportSession(params: Readonly<{
     }
     if (prepare.success !== true) {
         await releasePreacquiredCarrier();
+        const details = FilesystemEffectFailureDetailsV1Schema.safeParse(prepare.details);
         return typeof prepare.error === 'string'
             ? {
                 success: false,
                 error: prepare.error,
+                ...(details.success ? { details: details.data } : {}),
                 ...(typeof prepare.errorCode === 'string' ? { errorCode: prepare.errorCode } : {}),
             }
             : {

@@ -13629,6 +13629,7 @@ localTailscale: {
           updateRequired: ({ machine }: { machine: string }) => `${machine} の Happier を更新する必要があります`,
           executionUnavailable: ({ machine }: { machine: string }) => `${machine} はここであなたのファイルを受け取れません · 所有者に確認してください`,
           tooLarge: "サイズが大きすぎます",
+          tooLargeWithLimit: ({ limit }: { limit: string }) => `ファイルが大きすぎます（上限 ${limit}）`,
           sourceUnavailable: "このファイルを読み取れません · もう一度選択してください",
           sessionUnavailable: "このセッションのアップロード接続が利用できません · セッションを開き直して再試行してください",
           unconfirmed: "完了したか確認できません · フォルダを確認してください",

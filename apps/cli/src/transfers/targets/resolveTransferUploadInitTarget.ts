@@ -10,6 +10,7 @@ import { createSessionMediaTransferTargetResolver } from './resolveSessionMediaT
 import {
   resolveWorkspaceFileUploadTarget,
   type WorkspaceFinalizeFileOperationsFactory,
+  type WorkspaceFileUploadTargetFailure,
 } from './resolveWorkspaceFileUploadTarget';
 import {
   resolveComposerMediaStageUploadTarget,
@@ -66,10 +67,7 @@ export type ResolveTransferUploadInitTargetResult =
       sha256Expected?: string;
       diagnosticContext: TransferLifecycleDiagnosticContext;
     }>
-  | Readonly<{
-      success: false;
-      error: string;
-    }>;
+  | WorkspaceFileUploadTargetFailure;
 
 export function createTransferUploadInitTargetResolver() {
   return resolveTransferUploadInitTarget.bind(null, createSessionMediaTransferTargetResolver());
@@ -172,7 +170,7 @@ async function resolveTransferUploadInitTarget(
       finalizeFileOperations: params.finalizeFileOperations,
     });
     if (!target.success) {
-      return { success: false, error: target.error };
+      return target;
     }
 
     let directoryPaths: string[] | null = null;

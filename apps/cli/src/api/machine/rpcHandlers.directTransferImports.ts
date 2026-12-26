@@ -1,3 +1,4 @@
+import { FilesystemEffectFailureDetailsV1Schema, type FilesystemEffectFailureDetailsV1 } from '@happier-dev/protocol/actions/filesystemActionFamily';
 import type { TransferEndpointCandidate } from '@happier-dev/protocol';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 
@@ -24,6 +25,7 @@ type DirectTransferImportPrepareResponse = Readonly<
       success: false;
       error: string;
       errorCode?: string;
+      details?: FilesystemEffectFailureDetailsV1;
     }
 >;
 
@@ -78,11 +80,12 @@ export function registerMachineDirectTransferImportRpcHandlers(params: Readonly<
       if (errorCode === 'filesystem_identity_custody_unavailable') return {
         success: false, error: 'Direct transfer import is unavailable', errorCode,
       } satisfies DirectTransferImportPrepareResponse;
+      const details = FilesystemEffectFailureDetailsV1Schema.safeParse(error instanceof Error && 'details' in error ? error.details : undefined);
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Direct transfer import prepare failed',
-        ...(error && typeof error === 'object' && 'errorCode' in error && typeof error.errorCode === 'string'
-          ? { errorCode: error.errorCode } : {}),
+        ...(errorCode ? { errorCode } : {}),
+        ...(details.success ? { details: details.data } : {}),
       } satisfies DirectTransferImportPrepareResponse;
     }
   });

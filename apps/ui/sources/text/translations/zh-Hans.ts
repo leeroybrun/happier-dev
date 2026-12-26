@@ -12972,6 +12972,7 @@ export const zhHans: TranslationStructure = {
           updateRequired: ({ machine }: { machine: string }) => `${machine} 需要更新 Happier`,
           executionUnavailable: ({ machine }: { machine: string }) => `${machine} 无法在此接收你的文件 · 请联系其所有者`,
           tooLarge: "文件过大，无法上传",
+          tooLargeWithLimit: ({ limit }: { limit: string }) => `文件过大（上限 ${limit}）`,
           sourceUnavailable: "无法读取此文件 · 请重新选择",
           sessionUnavailable: "此会话的上传连接不可用 · 请重新打开会话后重试",
           unconfirmed: "无法确认是否完成 · 请检查文件夹",
