@@ -2704,6 +2704,7 @@ jobs:
         timeout-minutes: 90
         env:
           HAPPIER_TEST_BROWSER_RUNTIME_HOME: ${{ runner.temp }}/browser-home
+          HAPPIER_BROWSER_TEST_EXECUTABLE: ${{ steps.cli-test-chromium.outputs.executable }}
           HAPPIER_TEST_IROH_NODE_ADDON_PATH: ${{ github.workspace }}/packages/iroh-native/native-test/happier-iroh-native-lifecycle-test.linux-x64.node
         run: |
           (while sleep 20; do free -m | awk 'NR==2{printf "[memory] %d MB free, ", $7} NR==3{print $3 " MB swapped"}'; ps -eo rss=,etimes=,args= --sort=-rss | head -3 | cut -c1-160; done) &
