@@ -231,6 +231,7 @@ export type OpenCodeServerClient = Readonly<{
   globalConfigGet(): Promise<Readonly<Record<string, unknown>>>;
   agentsList(): Promise<readonly Readonly<{ id: string; name: string; description?: string; mode?: string; hidden?: boolean }>[]>;
   providersList(): Promise<readonly OpenCodeProviderInventory[]>;
+  resetCatalogActivation(): void;
   /** The model OpenCode gives a Session that has none; null when it has no usable one. */
   defaultModelGet(): Promise<OpenCodeServerPromptModel | null>;
 }>;
@@ -943,7 +944,7 @@ export function createOpenCodeServerClient(input: Readonly<{
   ): Readonly<Record<string, string | undefined>> => (
     openCodeV2LocationQuery(resolveDirectory(value))
   );
-  const v2LocationActivation = new Map<string | null, Promise<void>>();
+  let v2LocationActivation = new Map<string | null, Promise<void>>();
   const waitForV2LocationPlugins = async (
     query: ReturnType<typeof locationQuery>,
     operation?: OpenCodeServerRequestOperation,
@@ -976,17 +977,18 @@ export function createOpenCodeServerClient(input: Readonly<{
   }>) => {
     const directory = resolveDirectory(options?.directory);
     const query = openCodeV2LocationQuery(directory);
-    let activation = v2LocationActivation.get(directory);
+    const processActivation = v2LocationActivation;
+    let activation = processActivation.get(directory);
     if (!activation) {
       activation = (async () => {
         let activated = false;
         try {
           activated = await waitForV2LocationPlugins(query, options?.optionalActivation);
         } finally {
-          if (!activated) v2LocationActivation.delete(directory);
+          if (!activated) processActivation.delete(directory);
         }
       })();
-      v2LocationActivation.set(directory, activation);
+      processActivation.set(directory, activation);
     }
     try {
       await activation;
@@ -1675,6 +1677,9 @@ export function createOpenCodeServerClient(input: Readonly<{
       const providerID = readProviderId(providers.find(row => preferred && Object.hasOwn(preferred, readProviderId(row))) ?? providers[0]);
       const modelID = readNonBlankOpaqueIdentifier(asRecord(inventory?.default)?.[providerID]);
       return providerID && modelID ? { providerID, modelID } : null;
+    },
+    resetCatalogActivation() {
+      v2LocationActivation = new Map();
     },
     async providersList() {
       if (isV2) {

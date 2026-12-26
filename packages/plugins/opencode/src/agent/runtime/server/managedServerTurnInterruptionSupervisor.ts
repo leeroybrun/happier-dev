@@ -1,5 +1,6 @@
 import type { ManagedServiceSnapshot } from '@happier-dev/plugin-sdk/managed-services';
 
+import { hasOpenCodeManagedProcessExited } from './managedServerState.js';
 import type { OpenCodeRuntimeContext } from './runtimeContext.js';
 
 export const OPENCODE_SERVER_RESTARTED_DURING_TURN_ISSUE_CODE = 'opencode_server_restarted_during_turn';
@@ -110,9 +111,7 @@ export function createOpenCodeManagedServerTurnInterruptionSupervisor(
       // The managed process owner publishes a confirmed exit as unhealthy.
       // Settle from this proof even if the provider can no longer answer.
       const terminal = current.state === 'failed' || current.state === 'stopped';
-      const processExited = (terminal || current.state === 'unhealthy') && current.diagnostics.some(({ code }) => (
-        code === 'plugin_managed_server_process_exited' || code === 'plugin_managed_server_process_failed'
-      ));
+      const processExited = hasOpenCodeManagedProcessExited(current);
       if (processExited || (terminal && input?.statusRequestFailed)) {
         return deps.failTurnForTerminalService(current, processExited ? 'agent_process_exit' : 'agent_session_error')
           .catch(error => {

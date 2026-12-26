@@ -179,15 +179,21 @@ describe('OpenCode server managed-service assembly', () => {
     }
   });
 
-  it.each(['session', 'execution_run'] as const)('settles an admitted %s turn on managed process exit without a provider event or completion poll', async scope => {
+  it.each([
+    { scope: 'session', dialect: 'v1' },
+    { scope: 'session', dialect: 'v2' },
+    { scope: 'execution_run', dialect: 'v1' },
+  ] as const)('settles an admitted $scope $dialect turn on managed process exit and sends the next input to its replacement', async ({ scope, dialect }) => {
     const managedServerBaseUrl = 'http://127.0.0.1:49213';
     const ctx = createContextFixture({ managedServerBaseUrl });
-    const dispatchedPrompts: unknown[] = [];
-    const handle = managedServiceHandle({
-      baseUrl: managedServerBaseUrl,
+    const dispatchedPrompts: { occurrence: string; path: string; text: string[] }[] = [];
+    const activeLocations = new Set<string>();
+    const provider = (occurrence: string) => managedServiceHandle({
+      baseUrl: occurrence === 'original' ? managedServerBaseUrl : 'http://127.0.0.1:49214',
       request: async input => {
         const path = input.pathAndQuery.split('?')[0]!;
-        if (path === '/event') {
+        if (occurrence === 'original' && exited) throw new Error('The original provider process exited');
+        if (path === '/event' || path === '/api/event') {
           return {
             ok: true, status: 200, statusText: 'OK', headers: { 'content-type': 'text/event-stream' },
             body: new ReadableStream<Uint8Array>({ start(controller) {
@@ -196,13 +202,25 @@ describe('OpenCode server managed-service assembly', () => {
             } }),
           };
         }
-        if (input.method === 'POST' && path.endsWith('/message')) dispatchedPrompts.push(input.body);
-        const response = path === '/session' ? { id: 'oc-process-exit' }
-          : path.endsWith('/message') ? { id: 'native-admitted-input' } : {};
+        if (input.method === 'POST' && (path.endsWith('/message') || path.endsWith('/prompt'))) {
+          const prompt: { text?: string; parts?: { text: string }[] } = JSON.parse(new TextDecoder().decode(input.body));
+          dispatchedPrompts.push({ occurrence, path, text: prompt.parts?.map(part => part.text) ?? [prompt.text ?? ''] });
+        }
+        if (path === '/api/plugin') activeLocations.add(occurrence);
+        const data = path === '/api/plugin' ? [{ id: 'models-dev' }]
+          : path === '/api/provider' ? (activeLocations.has(occurrence) ? [{ id: 'fixture' }] : [])
+            : path === '/api/model' ? (activeLocations.has(occurrence) ? [{ id: 'echo', providerID: 'fixture', name: 'Echo' }] : [])
+              : path === '/api/session' || path === '/api/session/oc-process-exit' ? { id: 'oc-process-exit' }
+                : path.endsWith('/prompt') ? { id: `native-input-${occurrence}` } : [];
+        const response = dialect === 'v2' ? { data } : path === '/session' ? { id: 'oc-process-exit' }
+          : path === '/provider' ? { all: [{ id: 'fixture', models: { echo: { id: 'echo', name: 'Echo' } } }] }
+            : path.endsWith('/message') ? { id: `native-input-${occurrence}` } : {};
         return { ok: true, status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' },
           body: new Response(JSON.stringify(response)).body };
       },
     });
+    let exited = false;
+    const handle = provider('original');
     let snapshot = handle.snapshot();
     let notifyLifecycle: (snapshot: ManagedServiceSnapshot) => void = () => { throw new Error('Managed service not observed'); };
     vi.mocked(ctx.managedServices.supervise).mockResolvedValueOnce({
@@ -213,11 +231,15 @@ describe('OpenCode server managed-service assembly', () => {
         listener(snapshot);
         return { dispose() {} };
       },
-    });
+    }).mockResolvedValueOnce(provider('replacement'));
     const common = { ctx, directory: '/repo', endpoint: { mode: 'managed-spawn' as const } };
+    const configuration = dialect === 'v2' ? {
+      mode: { value: null, updatedAtMs: 0 }, model: { value: 'fixture/echo', updatedAtMs: 1 },
+      permissionIntent: { value: null, updatedAtMs: 0 }, options: { opencodeCliGeneration: { value: 'v2', updatedAtMs: 1 } },
+    } : undefined;
     const assembly = scope === 'session'
       ? await createOpenCodeServerRuntimeAssembly({ ...common, happierSessionId: 'session-exit',
-        request: { kind: 'create', sessionId: 'session-exit', cwd: '/repo' } })
+        request: { kind: 'create', sessionId: 'session-exit', cwd: '/repo', configuration } })
       : await createOpenCodeServerRuntimeAssembly({ ...common, executionRunId: 'run-exit',
         request: { kind: 'create', runId: 'run-exit', cwd: '/repo', input: { text: 'Start work' },
           profile: { pluginId: 'happier.agent.opencode', localId: 'opencode' } } });
@@ -233,6 +255,7 @@ describe('OpenCode server managed-service assembly', () => {
       notifyLifecycle(snapshot);
       expect(events.filter(event => event.kind === 'turn-failed')).toEqual([]);
 
+      exited = true;
       snapshot = { ...snapshot,
         diagnostics: [{ code: 'plugin_managed_server_process_exited', severity: 'error', message: 'Provider process exited' }] };
       notifyLifecycle(snapshot);
@@ -243,7 +266,21 @@ describe('OpenCode server managed-service assembly', () => {
           code: 'opencode_managed_server_unhealthy', details: expect.objectContaining({ source: 'agent_process_exit' }),
         }) }),
       ]));
-      expect(dispatchedPrompts).toHaveLength(1);
+      if ('updateConfiguration' in assembly.runtime) {
+        await expect(assembly.runtime.updateConfiguration?.({
+          mode: { value: null, updatedAtMs: 0 }, model: { value: 'echo', updatedAtMs: 1 },
+          permissionIntent: { value: 'default', updatedAtMs: 1 }, workspaceWrites: 'allow', options: {},
+        })).resolves.toMatchObject({ status: dialect === 'v2' ? 'applied' : 'deferred' });
+      }
+      const followUp = assembly.runtime.send({ inputIds: ['follow-up-input'], input: { text: 'After exit' },
+        delivery: { kind: 'newTurn', turnId: 'follow-up-turn' } });
+      void followUp.catch(() => undefined);
+      const promptPath = dialect === 'v2' ? '/api/session/oc-process-exit/prompt' : '/session/oc-process-exit/message';
+      await vi.waitFor(() => expect(dispatchedPrompts).toEqual([
+        { occurrence: 'original', path: promptPath, text: ['Start work'] },
+        { occurrence: 'replacement', path: promptPath, text: ['After exit'] },
+      ]));
+      await expect(followUp).resolves.toMatchObject({ status: 'admitted' });
     } finally { await watch.dispose(); await assembly.dispose(); }
   });
 

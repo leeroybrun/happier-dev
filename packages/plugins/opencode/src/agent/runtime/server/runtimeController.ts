@@ -38,6 +38,7 @@ import {
   type OpenCodeManagedServerTurnInterruptionDeps,
   type OpenCodeManagedServerTurnInterruptionSupervisor,
 } from './managedServerTurnInterruptionSupervisor.js';
+import { hasOpenCodeManagedProcessExited } from './managedServerState.js';
 import { attachOpenCodeProviderEventSubscriptionIfNeeded } from './providerEvents.js';
 import {
   buildOpenCodePermissionApprovalRequest,
@@ -302,7 +303,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       if (serverConnected && snapshot.state === 'healthy') {
         return true;
       }
-      if (snapshot.state === 'stopped' || snapshot.state === 'failed') return false;
+      if (snapshot.state === 'stopped' || snapshot.state === 'failed' || hasOpenCodeManagedProcessExited(snapshot)) return false;
       if (state.disposed || !state.turnInFlight || state.activeTurnId !== turnId) return false;
       await serverConnectedDeferred.promise;
     }
@@ -2899,6 +2900,19 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
     });
   };
 
+  const recoverManagedProcess = async (turnId: string | null, recoverStopped: boolean): Promise<void> => {
+    const providerSessionId = state.providerSessionId;
+    const snapshot = params.readManagedServiceSnapshot?.();
+    if (!providerSessionId || !params.restartManagedProcess || !snapshot
+      || !(hasOpenCodeManagedProcessExited(snapshot) || (recoverStopped && snapshot.state === 'stopped'))) return;
+    retireProviderEventSubscription();
+    const replacement = await params.restartManagedProcess();
+    if (!replacement || state.disposed || (turnId !== null && !ownsActiveHostTurn(turnId))) return;
+    mcpRegistration = replacement.mcpRegistration;
+    if (turnId !== null) managedServerTurnInterruptionSupervisor.captureTurnStartSnapshot();
+    await operations.openSession({ kind: 'resume', providerSessionId });
+  };
+
   const operations: OpenCodeRuntimeTurnOperations = {
     readPermissionIntentChangeRefusal(intent) {
       return readOpenCodePermissionIntentChangeRefusal(params.permissionMode, intent);
@@ -3064,14 +3078,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       const turnId = state.activeTurnId;
       if (!providerSessionId || !turnId) throw new Error('OpenCode session failed to initialize');
       const steering = meta?.delivery === 'steer';
-      if (!steering && params.restartManagedProcess && params.readManagedServiceSnapshot?.()?.state === 'stopped') {
-        const replacement = await params.restartManagedProcess();
-        if (replacement && ownsActiveHostTurn(turnId)) {
-          mcpRegistration = replacement.mcpRegistration;
-          managedServerTurnInterruptionSupervisor.captureTurnStartSnapshot();
-          await this.openSession({ kind: 'resume', providerSessionId });
-        }
-      }
+      if (!steering) await recoverManagedProcess(turnId, true);
       const nativeCommand = await resolveNativeCommand(prompt);
       let nativeInputDispatched = false;
 
@@ -3526,6 +3533,10 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       const providerSessionId = state.providerSessionId;
       if (!providerSessionId) throw new Error('OpenCode session configuration requires an open provider session');
       const modeId = normalizeString(update.modeId);
+      const requestedModelId = normalizeString(update.modelId);
+      if (modeId || (promptConfigUpdate.hasModel && requestedModelId && requestedModelId !== 'default') || promptConfigUpdate.variant) {
+        await recoverManagedProcess(state.activeTurnId, false);
+      }
       if (modeId) {
         if (isSessionModeSelectionUnavailable(modeId, { availableModes: modeCatalog.modes, currentModeId: modeCatalog.currentModeId })) {
           throw new PluginError({
@@ -3539,7 +3550,6 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
         if (params.dialect === 'v2') observeNativeMode(modeId);
       }
       if (promptConfigUpdate.hasModel) {
-        const requestedModelId = normalizeString(update.modelId);
         if (!requestedModelId || requestedModelId === 'default') {
           promptModel = null;
         } else {

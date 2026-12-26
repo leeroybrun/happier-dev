@@ -381,6 +381,7 @@ export async function createOpenCodeServerRuntimeAssembly(
             return null;
           }
           const previousObservation = managedServiceObservation;
+          client.resetCatalogActivation();
           activeService = managedService = replacement;
           managedServiceObservation = observeService();
           mcpRegistration = registerMcp();
