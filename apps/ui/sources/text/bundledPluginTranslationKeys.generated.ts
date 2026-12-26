@@ -2370,6 +2370,7 @@ export type BundledPluginTranslationKey =
     | 'plugins.database.connect.copyStatement'
     | 'plugins.database.connect.defaultName'
     | 'plugins.database.connect.deleteSecret'
+    | 'plugins.database.connect.deleteTeamLoginCopy'
     | 'plugins.database.connect.description'
     | 'plugins.database.connect.endLoginStatement'
     | 'plugins.database.connect.fileOutsideCheckout'
@@ -14076,6 +14077,7 @@ export const BUNDLED_PLUGIN_TRANSLATION_KEYS: readonly BundledPluginTranslationK
   "plugins.database.connect.copyStatement",
   "plugins.database.connect.defaultName",
   "plugins.database.connect.deleteSecret",
+  "plugins.database.connect.deleteTeamLoginCopy",
   "plugins.database.connect.description",
   "plugins.database.connect.endLoginStatement",
   "plugins.database.connect.fileOutsideCheckout",

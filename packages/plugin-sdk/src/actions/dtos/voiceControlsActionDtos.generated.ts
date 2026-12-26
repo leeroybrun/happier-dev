@@ -80,6 +80,10 @@ export type VoiceControlsActionInputById = {
     readonly "ui.voice_global.hold_cancel": ActionDtoShape_308d049d6a095742;
     readonly "ui.voice_global.watch.start": {
         target: {
+            kind: 'browser';
+            locator: string;
+            mode?: 'continuous' | 'once' | undefined;
+        } | {
             kind: 'marked_region';
             mode?: 'continuous' | 'once' | undefined;
         } | ActionDtoShape_a15bd8e5d6b7f7c5 | ActionDtoShape_07cf7febdec961ca;
