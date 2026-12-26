@@ -3490,7 +3490,7 @@ const pl: Copy = {
     recoverAutomationTemplatesComplete: 'Wyzwalacze odzyskane. Stary klucz pozostaje na tym urządzeniu, dopóki nie wybierzesz jego usunięcia.',
     recoverAutomationTemplatesRetained: 'Sprawdzono odzyskiwanie. Niektóre wyzwalacze pozostają zaszyfrowane, zablokowane lub zmienione. Stary klucz pozostaje na urządzeniu.',
     turnOffEncryption: 'Wyłącz szyfrowanie',
-    turnOffEncryptionSummary: "Bez szyfrowania od końca do końca ten Home może odczytać zawartość Twojego konta i elementy, które do Ciebie należą. Obejmuje to komentarze i recenzje napisane tam przez inne osoby, nawet te, które nie mają już dostępu. Twoje zaszyfrowane sesje pozostaną zaszyfrowane i będą tylko do odczytu. Możesz je kontynuować w nowej sesji. Wyzwalacze przepływów pracy dla tych sesji zatrzymają się, dopóki nie zapiszesz ich ponownie.",
+    turnOffEncryptionSummary: "Bez szyfrowania od końca do końca ten Home może odczytać zawartość Twojego konta i elementy, które do Ciebie należą. Obejmuje to komentarze i recenzje innych osób zapisane jako część Twoich elementów, nawet jeśli te osoby nie mają już dostępu. Osoby, które mogły czytać wcześniejsze komentarze innych osób w Twoich dokumentach lub projektach graficznych wyłącznie dzięki dostępowi do danego elementu, stracą dostęp do tych komentarzy. Twoje zaszyfrowane sesje pozostaną zaszyfrowane i będą tylko do odczytu. Możesz je kontynuować w nowej sesji. Wyzwalacze przepływów pracy dla tych sesji zatrzymają się, dopóki nie zapiszesz ich ponownie.",
     forgetEncryptionKey: 'Zapomnij stary klucz szyfrowania',
     forgetEncryptionKeyDescription: 'Starsze zaszyfrowane sesje zostaną zablokowane na tym urządzeniu.',
     forgetEncryptionKeyAction: 'Zapomnij',

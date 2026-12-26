@@ -3485,7 +3485,7 @@ const it: Copy = {
     recoverAutomationTemplatesComplete: 'Trigger recuperati. La vecchia chiave rimane su questo dispositivo finché non scegli di dimenticarla.',
     recoverAutomationTemplatesRetained: 'Recupero verificato. Alcuni trigger restano crittografati, bloccati o modificati. La vecchia chiave rimane su questo dispositivo.',
     turnOffEncryption: 'Disattiva la crittografia',
-    turnOffEncryptionSummary: "Senza crittografia end-to-end, questo Home può leggere i contenuti del tuo account e gli elementi che ti appartengono. Sono inclusi i commenti e le revisioni scritti da altre persone, anche da chi non ha più accesso. Le tue sessioni crittografate restano crittografate e diventano di sola lettura. Puoi continuarle in una nuova sessione. I trigger dei workflow per queste sessioni si fermano finché non li salvi di nuovo.",
+    turnOffEncryptionSummary: "Senza crittografia end-to-end, questo Home può leggere i contenuti del tuo account e gli elementi che ti appartengono. Sono inclusi i commenti e le revisioni di altre persone salvati come parte dei tuoi elementi, anche se queste persone non hanno più accesso. Chi poteva leggere i vecchi commenti di altre persone nei tuoi documenti o design solo perché aveva accesso all’elemento non potrà più leggerli. Le tue sessioni crittografate restano crittografate e diventano di sola lettura. Puoi continuarle in una nuova sessione. I trigger dei workflow per queste sessioni si fermano finché non li salvi di nuovo.",
     forgetEncryptionKey: 'Dimentica la vecchia chiave di crittografia',
     forgetEncryptionKeyDescription: 'Le vecchie sessioni crittografate diventano bloccate su questo dispositivo.',
     forgetEncryptionKeyAction: 'Dimentica',

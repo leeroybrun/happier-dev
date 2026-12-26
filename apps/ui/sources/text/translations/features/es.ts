@@ -3373,7 +3373,7 @@ const es: Copy = {
     recoverAutomationTemplatesComplete: 'Disparadores recuperados. La clave anterior permanece en este dispositivo hasta que decidas olvidarla.',
     recoverAutomationTemplatesRetained: 'Recuperación comprobada. Algunos disparadores siguen cifrados, bloqueados o modificados. La clave anterior permanece en este dispositivo.',
     turnOffEncryption: 'Desactivar el cifrado',
-    turnOffEncryptionSummary: "Sin cifrado de extremo a extremo, este Home puede leer el contenido de tu cuenta y los elementos que te pertenecen. Eso incluye los comentarios y las revisiones que otras personas escribieron en ellos, incluso las que ya no tienen acceso. Tus sesiones cifradas siguen cifradas y pasan a ser de solo lectura. Puedes continuarlas en una nueva sesión. Los disparadores de flujos de trabajo de estas sesiones se detienen hasta que los vuelvas a guardar.",
+    turnOffEncryptionSummary: "Sin cifrado de extremo a extremo, este Home puede leer el contenido de tu cuenta y los elementos que te pertenecen. Esto incluye los comentarios y las revisiones de otras personas que se guardan como parte de tus elementos, aunque esas personas ya no tengan acceso. Quienes solo podían leer comentarios anteriores de otras personas en tus documentos o diseños porque tenían acceso al elemento dejarán de poder leerlos. Tus sesiones cifradas siguen cifradas y pasan a ser de solo lectura. Puedes continuarlas en una nueva sesión. Los disparadores de flujos de trabajo de estas sesiones se detienen hasta que los vuelvas a guardar.",
     forgetEncryptionKey: 'Olvidar la clave de cifrado anterior',
     forgetEncryptionKeyDescription: 'Las sesiones cifradas anteriores se bloquean en este dispositivo.',
     forgetEncryptionKeyAction: 'Olvidar',
