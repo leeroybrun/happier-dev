@@ -36,6 +36,7 @@ import { projectPluginInstallAdditions } from '@/plugins/daemon/updateReviewPoli
 import type { PluginCatalogEntry } from '@/plugins/projection/catalog/installed';
 import { ManagedResourceDispositionV1Schema } from '@happier-dev/protocol/machines/managed/managedDependencyV1';
 import { PluginUpdatePolicyV1Schema } from '@happier-dev/protocol/marketplace/pluginUpdatePolicyV1';
+import { readCurrentAccountPluginIntent } from '@/plugins/availability/accountReads';
 import { setCurrentAccountPluginEnabled } from '@/plugins/runtime/accountPluginActivationSource';
 import type { StoredCredentials } from '@/persistence';
 import type { readPluginInvocationLogsOnMachine, resolvePluginInvocationLogTarget } from '@/cli/commands/pluginInvocationLogsMachine';
@@ -178,7 +179,7 @@ async function readInstalledPlugin(pluginId: string, happyHomeDir: string | unde
     return await readInstalledPluginCatalogEntry({ pluginId, happyHomeDir });
   } catch (error) {
     logger.debug('[plugins] Could not read an installed plugin to describe its change', error);
-    return null;
+    return undefined;
   }
 }
 
@@ -186,10 +187,20 @@ async function readInstalledPlugin(pluginId: string, happyHomeDir: string | unde
 async function projectAppliedInstall(
   change: Extract<Awaited<ReturnType<typeof requestUserPluginChange>>, Readonly<{ kind: 'committed' }>>,
   params: ExecutePluginDevLoopActionParams,
-  previous: PluginCatalogEntry | null = null,
+  previous?: PluginCatalogEntry | null,
+  firstInstallAccount?: PluginDevLoopActionServices['account'],
 ) {
   const entry = await readInstalledPlugin(change.pluginId, params.happyHomeDir);
   const manifest = entry?.manifest;
+  const summary = manifest ? projectPluginInstallSummary(manifest) : undefined;
+  const accountIntent = firstInstallAccount && summary?.contributions.some(({ family }) => family === 'accountCollections')
+    ? await readCurrentAccountPluginIntent({
+      ...firstInstallAccount,
+      pluginId: change.pluginId,
+      omitDeclarations: true,
+      ...(params.context?.signal ? { signal: params.context.signal } : {}),
+    }).catch(() => undefined)
+    : undefined;
   return {
     ok: true,
     kind: 'plugins_install' as const,
@@ -197,7 +208,8 @@ async function projectAppliedInstall(
     change,
     ...(entry && manifest ? {
       plugin: { pluginId: entry.pluginId, title: entry.title, version: entry.version },
-      summary: projectPluginInstallSummary(manifest),
+      summary,
+      ...(accountIntent?.intent === null ? { accountReleaseSelectionNeeded: true as const } : {}),
       ...(previous?.manifest ? { additions: projectPluginInstallAdditions(previous.manifest, manifest) } : {}),
     } : {}),
   };
@@ -221,7 +233,10 @@ async function settleApprovedInstallReview(
   });
   const settled = outcome.kind === 'terminal' ? outcome.result : outcome;
   if (settled.kind === 'committed') {
-    return await projectAppliedInstall(settled, params, previous);
+    const firstInstallAccount = pendingReview.reviewKind === 'installation'
+      && (pendingReview.review.source.kind === 'archive' || pendingReview.review.source.kind === 'npm')
+      && pendingReview.reason === 'firstInstall' && previous === null ? services.account : undefined;
+    return await projectAppliedInstall(settled, params, previous, firstInstallAccount);
   }
   if (settled.kind === 'failed' || settled.kind === 'outcomeUnknown') {
     return projectInstallChangeFailure(settled, 'The daemon did not apply the plugin install.');

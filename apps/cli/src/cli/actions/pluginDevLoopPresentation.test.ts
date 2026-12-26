@@ -78,6 +78,19 @@ describe('plugin command presentation', () => {
     expect(text.trimEnd()).toMatch(/acme\.notes is up to date\.$/);
   });
 
+  it('shows where to choose an Account release after a first install with Collections', async () => {
+    const path = ['plugins', 'install'];
+    const payload = {
+      change: { kind: 'committed', pluginId: 'acme.notes', pendingSurfaces: [] },
+      plugin: { pluginId: 'acme.notes', title: 'Acme Notes', version: '1.0.0' },
+      summary: { contributions: [{ family: 'accountCollections', count: 1 }], requiredHostAccess: [], optionalHostAccess: [] },
+    };
+    const hint = 'It keeps data in your Account. Before it can save, open Settings > Plugins > Acme Notes in Happier and choose "Use for this Account".';
+    expect((await print(path, { ...payload, accountReleaseSelectionNeeded: true }, { kind: 'archive' })).text.split('\n')).toContain(hint);
+    expect((await print(path, payload, { kind: 'archive' })).text).not.toContain(hint);
+    expect((await print(path, { ...payload, accountReleaseSelectionNeeded: true }, {}, true)).text).toBe('');
+  });
+
   it('says how to install again what is already there', async () => {
     const { text } = await print(['plugins', 'install'], { kind: 'plugins_install', outcome: 'applied', alreadyInstalled: true, plugin: { pluginId: 'acme.notes' } }, { path: './notes' });
     expect(text).toMatch(/acme\.notes is already on this computer.*--force/);

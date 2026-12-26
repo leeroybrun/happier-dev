@@ -123,13 +123,15 @@ export function createCliPluginAdministrationActionDeps(
   return {
 pluginsDevLoopAction: async ({ actionId, input, context }) => {
       const accountEnablement = (actionId === 'plugins.enable' || actionId === 'plugins.disable') && readRecord(input).scope === 'account';
-      if (accountEnablement) {
-        if (!params.credentials) return notSupported();
-        const requesterAccountId = context.externalActionCredential?.accountId
-          ?? context.externalActionExecutionAuthorization?.binding.accountId;
-        if (requesterAccountId && requesterAccountId !== readAccountIdFromToken(params.credentials.token)) {
-          return { ok: false, errorCode: 'permission_denied', error: 'permission_denied' };
-        }
+      const accountInstall = actionId === 'plugins.install' && context.surface === 'cli';
+      const requesterAccountId = context.externalActionCredential?.accountId
+        ?? context.externalActionExecutionAuthorization?.binding.accountId;
+      const credentials = (accountEnablement || accountInstall) && params.credentials
+        && (!requesterAccountId || requesterAccountId === readAccountIdFromToken(params.credentials.token))
+        ? params.credentials : undefined;
+      if (accountEnablement && !params.credentials) return notSupported();
+      if (accountEnablement && !credentials) {
+        return { ok: false, errorCode: 'permission_denied', error: 'permission_denied' };
       }
       const approvedInstallReview = actionId === 'plugins.install'
         ? context.approvedActionReplay?.pluginInstallReview : undefined;
@@ -156,7 +158,7 @@ pluginsDevLoopAction: async ({ actionId, input, context }) => {
           context,
         }, {
           ...pluginChangeServices,
-          ...(accountEnablement && params.credentials ? { account: { credentials: params.credentials,
+          ...(credentials ? { account: { credentials,
             serverUrl: params.serverHttpBaseUrl ?? resolveServerHttpBaseUrl() } } : {}),
           ...(actionId === 'plugins.install' ? { installEffectAdmitted: true as const } : {}),
           ...(registry ? { marketplaceIndexService: createMarketplaceIndexService({ happyHomeDir: params.happyHomeDir,

@@ -99,6 +99,10 @@ export const PLUGIN_DEV_LOOP_CLI_PRESENTATION: ActionCliPresentation = {
       console.log(`${renderInstallSummary(describeAdditions(install.additions), install)}\n`);
     }
     console.log(terminalText(`${applied}.`));
+    if (command.actionId === 'plugins.install' && result.accountReleaseSelectionNeeded === true && result.plugin) {
+      const title = String(readRecord(result.plugin).title);
+      console.log(terminalText(`It keeps data in your Account. Before it can save, open Settings > Plugins > ${title} in Happier and choose "Use for this Account".`));
+    }
     const pending = readRecord(result.change).pendingSurfaces;
     if (Array.isArray(pending) && pending.length > 0) console.log('Happier finishes the rest in the background.');
     return true;
