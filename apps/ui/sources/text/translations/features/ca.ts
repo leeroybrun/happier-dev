@@ -23518,7 +23518,7 @@ const workflowFieldTranslations = { ca: {
         url: "URL",
         body: "Cos JSON",
         command: "Ordre",
-        env: "Variables d’entorn",
+        env: "Entorn",
     } };
 
 return { workflowFieldTranslations };

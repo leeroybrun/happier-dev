@@ -110,7 +110,7 @@ export const actionFieldLabelsEs = {
     "Invitation state": "Estado de la invitación",
     "Git identity of turn": "Identidad de Git",
     "JSON input": "Entrada JSON",
-    "Success exit codes": "Códigos de salida aceptados",
+    "Success exit codes": "Códigos de éxito",
     "Io mode": "Modo de entrada y salida",
     "Isolation override": "Ajuste de aislamiento",
     "Launch profile id": "ID del preajuste",

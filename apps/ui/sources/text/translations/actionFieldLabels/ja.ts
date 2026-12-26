@@ -110,7 +110,7 @@ export const actionFieldLabelsJa = {
     "Invitation state": "招待の状態",
     "Git identity of turn": "Gitの作成者情報",
     "JSON input": "JSON入力",
-    "Success exit codes": "許可する終了コード",
+    "Success exit codes": "成功コード",
     "Io mode": "入出力モード",
     "Isolation override": "隔離設定の上書き",
     "Launch profile id": "プリセット ID",

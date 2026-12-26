@@ -23439,7 +23439,7 @@ const workflowFieldTranslations = { ja: {
         url: "URL",
         body: "JSON 本文",
         command: "コマンド",
-        env: "環境変数",
+        env: "環境",
     } };
 
 return { workflowFieldTranslations };

@@ -23379,7 +23379,7 @@ const workflowFieldTranslations = { zhHans: {
         url: "URL",
         body: "JSON 正文",
         command: "命令",
-        env: "环境变量",
+        env: "环境",
     } };
 
 return { workflowFieldTranslations };

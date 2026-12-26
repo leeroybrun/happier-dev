@@ -110,7 +110,7 @@ export const actionFieldLabelsRu = {
     "Invitation state": "Состояние приглашения",
     "Git identity of turn": "Данные автора Git",
     "JSON input": "Входные данные JSON",
-    "Success exit codes": "Допустимые коды выхода",
+    "Success exit codes": "Коды успеха",
     "Io mode": "Режим ввода и вывода",
     "Isolation override": "Переопределение изоляции",
     "Launch profile id": "Идентификатор набора настроек",

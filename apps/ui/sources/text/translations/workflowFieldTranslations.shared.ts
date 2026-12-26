@@ -27,5 +27,5 @@ export const workflowFieldTranslationsEnglish = { en: {
         url: "URL",
         body: "JSON body",
         command: "Command",
-        env: "Environment variables",
+        env: "Environment",
     } };

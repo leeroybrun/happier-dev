@@ -110,7 +110,7 @@ export const actionFieldLabelsZhHans = {
     "Invitation state": "邀请状态",
     "Git identity of turn": "Git 身份",
     "JSON input": "JSON 输入",
-    "Success exit codes": "接受的退出码",
+    "Success exit codes": "成功退出码",
     "Io mode": "输入输出模式",
     "Isolation override": "隔离覆盖设置",
     "Launch profile id": "预设 ID",

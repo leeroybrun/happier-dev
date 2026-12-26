@@ -23018,7 +23018,7 @@ const workflowFieldTranslations = { de: {
         url: "URL",
         body: "JSON-Inhalt",
         command: "Befehl",
-        env: "Umgebungsvariablen",
+        env: "Umgebung",
     } };
 
 return { workflowFieldTranslations };

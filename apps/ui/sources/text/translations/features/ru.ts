@@ -23542,7 +23542,7 @@ const workflowFieldTranslations = { ru: {
         url: "URL",
         body: "Тело JSON",
         command: "Команда",
-        env: "Переменные окружения",
+        env: "Окружение",
     } };
 
 return { workflowFieldTranslations };
