@@ -11,6 +11,7 @@ import type { Tx } from '@/storage/inTx';
 import { portableQueryChunks } from '@/storage/portableQueryChunks';
 import { discussionFailure, discussionSuccess, type DiscussionResult } from './serviceTypes';
 import { getDbProviderFromEnv, prismaRuntime as sql } from '@/storage/prisma';
+import type { Prisma } from '@prisma/client';
 import { discussionJsonText, discussionSqlName as name } from './readSql';
 
 export type DiscussionDocSource = DiscussionDocPassageReplyTargetV1['doc'];
@@ -122,16 +123,32 @@ export async function resolveDiscussionDocSourcesBatchInTx(
         const seeds = provider === 'sqlite'
             ? sql.sql`SELECT json_extract(value, '$.d') AS discussion_id, json_extract(value, '$.i') AS id FROM json_each(${seedsJson})`
             : sql.sql`SELECT value->>'d' AS discussion_id, value->>'i' AS id FROM jsonb_array_elements(${seedsJson}::jsonb)`;
-        const inherited: { discussionId: string; id: string; replyTargetV1: unknown }[] = await tx.$queryRaw(sql.sql`WITH RECURSIVE ancestors(discussion_id, id) AS (
+        const parentId = discussionJsonText(sql.sql`m.${name('replyTargetV1')}`, ['messageId']);
+        const repliesToMessage = sql.sql`${discussionJsonText(sql.sql`m.${name('replyTargetV1')}`, ['kind'])} = 'message'`;
+        const messageById = (id: Prisma.Sql) => sql.sql`LATERAL (SELECT ${name('discussionId')}, ${name('id')}, ${name('replyTargetV1')}
+            FROM ${name('DiscussionMessage')} WHERE ${name('id')} = ${id} LIMIT 1)`;
+        // PostgreSQL may otherwise look for each reply through its Discussion and read the whole thread again per
+        // step, up to its time limit. One lookup by message id per step can't.
+        const query = provider !== 'sqlite' ? sql.sql`WITH RECURSIVE ancestors(discussion_id, id) AS (
+            ${seeds}
+            UNION
+            SELECT a.discussion_id, parent.${name('id')} FROM ancestors a
+            CROSS JOIN ${messageById(sql.sql`a.id`)} m
+            CROSS JOIN ${messageById(parentId)} parent
+            WHERE ${repliesToMessage} AND m.${name('discussionId')} = a.discussion_id AND parent.${name('discussionId')} = a.discussion_id
+        ) SELECT m.${name('discussionId')}, m.${name('id')}, m.${name('replyTargetV1')} FROM ancestors a
+            CROSS JOIN ${messageById(sql.sql`a.id`)} m WHERE m.${name('discussionId')} = a.discussion_id`
+            : sql.sql`WITH RECURSIVE ancestors(discussion_id, id) AS (
             ${seeds}
             UNION
             SELECT parent.${name('discussionId')}, parent.${name('id')} FROM ancestors a
             JOIN ${name('DiscussionMessage')} m ON m.${name('id')} = a.id AND m.${name('discussionId')} = a.discussion_id
-            JOIN ${name('DiscussionMessage')} parent ON parent.${name('id')} = ${discussionJsonText(sql.sql`m.${name('replyTargetV1')}`, ['messageId'])}
+            JOIN ${name('DiscussionMessage')} parent ON parent.${name('id')} = ${parentId}
                 AND parent.${name('discussionId')} = a.discussion_id
-            WHERE ${discussionJsonText(sql.sql`m.${name('replyTargetV1')}`, ['kind'])} = 'message'
+            WHERE ${repliesToMessage}
         ) SELECT m.${name('discussionId')}, m.${name('id')}, m.${name('replyTargetV1')} FROM ${name('DiscussionMessage')} m
-            JOIN ancestors a ON a.id = m.${name('id')} AND a.discussion_id = m.${name('discussionId')}`);
+            JOIN ancestors a ON a.id = m.${name('id')} AND a.discussion_id = m.${name('discussionId')}`;
+        const inherited: { discussionId: string; id: string; replyTargetV1: unknown }[] = await tx.$queryRaw(query);
         // Raw SQLite JSON arrives as text; PG returns its native JSON value.
         try {
             for (const row of inherited) {
