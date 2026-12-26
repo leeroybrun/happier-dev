@@ -30,15 +30,17 @@ async function draftPage(submitted: (event: SubmitEvent) => void) {
     requestedBy: 'agent', requesterRef: { kind: 'account', id: 'requester' },
     navigationGeneration: page.readGeneration(), actionKind, payload, timeoutMs,
   });
-  const read = async () => {
-    const result = (await execute('queryElements', { locator: '#send', form: true })).interactionResult;
-    if (result?.kind !== 'form') throw new Error('Expected the page to read its form');
-    return result.form;
+  const inspect = async () => {
+    const result = await execute('queryElements', { locator: '#send', form: true });
+    if (result.interactionResult?.kind !== 'form') throw new Error('Expected the page to read its form');
+    return { form: result.interactionResult.form, formReviewId: result.resultSummary.formReviewId };
   };
-  const send = (form: unknown, timeoutMs?: number) => execute('click', {
-    reviewedClick: { locator: '#send', field: { locator: '#to', value: 'proposed by the model' }, form },
+  const read = async () => (await inspect()).form;
+  const send = (form: unknown, timeoutMs?: number, formReviewId?: unknown) => execute('click', {
+    reviewedClick: { locator: '#send', field: { locator: '#to', value: 'proposed by the model' }, form,
+      ...(formReviewId === undefined ? {} : { formReviewId }) },
   }, timeoutMs);
-  return { page, execute, read, send };
+  return { page, execute, read, inspect, send };
 }
 
 /** A new document starts with an empty isolated world, so nothing the click remembered is left. */
@@ -126,6 +128,30 @@ describe('reviewed submit on a managed page', () => {
       await expect(execute('tap', { locator: '#send' })).resolves.toMatchObject({ status: 'succeeded' });
       expect(sent()).toBe(1);
     });
+  });
+
+  it('requires a new review after only the destination query changes', async () => {
+    const sentTo: (string | null)[] = [];
+    const { execute, inspect, send } = await draftPage(event => {
+      if (!(event.currentTarget instanceof HTMLFormElement)) throw new Error('Expected the submitted form');
+      sentTo.push(new URL(event.currentTarget.action).searchParams.get('queue'));
+      event.currentTarget.outerHTML = '<p role="status">Message sent</p>';
+    });
+    const form = document.querySelector<HTMLFormElement>('form')!;
+    form.setAttribute('action', 'https://mail.example.test/send?queue=drafts');
+    await execute('setValue', { locator: '#to', value: 'nora@example.test' });
+    const original = await inspect();
+    form.setAttribute('action', 'https://mail.example.test/send?queue=outgoing');
+    await expect(send(original.form, undefined, original.formReviewId)).resolves.toMatchObject({ status: 'failed', errorCode: 'policy_denied' });
+    expect(sentTo).toEqual([]);
+
+    const fresh = await inspect();
+    expect(fresh.form).toEqual(original.form);
+    expect(JSON.stringify(fresh)).not.toContain('queue');
+    await expect(send(original.form, undefined, original.formReviewId)).resolves.toMatchObject({ status: 'failed', errorCode: 'policy_denied' });
+    form.querySelector<HTMLInputElement>('input[type="hidden"]')!.value = 'updated-token';
+    await expect(send(fresh.form, undefined, fresh.formReviewId)).resolves.toMatchObject({ status: 'succeeded', interactionResult: { outcome: 'accepted' } });
+    expect(sentTo).toEqual(['outgoing']);
   });
 
   it('refuses a changed draft or destination, then reports a form error, a corrected send and silence for what they are', async () => {

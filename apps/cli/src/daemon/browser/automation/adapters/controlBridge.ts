@@ -614,8 +614,12 @@ export function createControlAdapterAutomationTransport(input: Readonly<{
     if (contextId === null) return { ok: false, errorCode: 'view_closed' };
     const sent = evaluateValue(await evaluate(handle, readSentFormExpression(step, locator), context, contextId));
     if (sent === false) return { ok: true, data: {} };
-    const review = BrowserInteractionResultV1Schema.safeParse({ kind: 'form', ...record(sent) });
-    return review.success ? { ok: true, interactionResult: review.data } : { ok: false, errorCode: 'policy_denied' };
+    const snapshot = record(sent);
+    const review = BrowserInteractionResultV1Schema.safeParse({ kind: 'form', form: snapshot?.form, locator: snapshot?.locator });
+    const formReviewId = stringField(snapshot, 'formReviewId');
+    return review.success && formReviewId
+      ? { ok: true, interactionResult: review.data, data: { formReviewId } }
+      : { ok: false, errorCode: 'policy_denied' };
   }
 
   async function dispatchPageQuery(
@@ -685,8 +689,10 @@ export function createControlAdapterAutomationTransport(input: Readonly<{
             const contextId = await reviewedWorld(handle, query);
             const form = contextId === null ? null
               : evaluateValue(await evaluate(handle, readReviewedFormExpression(selector), query, contextId));
-            const parsed = BrowserReviewedFormV1Schema.safeParse(form);
-            if (parsed.success) return { ok: true, interactionResult: { kind: 'form', form: parsed.data } };
+            const snapshot = record(form);
+            const parsed = BrowserReviewedFormV1Schema.safeParse(snapshot?.form);
+            const formReviewId = stringField(snapshot, 'formReviewId');
+            if (parsed.success && formReviewId) return { ok: true, interactionResult: { kind: 'form', form: parsed.data }, data: { formReviewId } };
             return { ok: false, errorCode: form === 'selector_not_found' || form === 'policy_denied' || form === 'unsupported_action'
               ? form : 'runtime_unavailable' };
           }
@@ -838,7 +844,7 @@ export function createControlAdapterAutomationTransport(input: Readonly<{
       if (command.payload.reviewForm !== true) return null;
       const review = await inspectSentForm(handle, { ...effectScope, signal: command.signal }, step);
       if (!review.ok) return review;
-      return review.interactionResult ? { ok: false, errorCode: 'policy_denied', interactionResult: review.interactionResult } : null;
+      return review.interactionResult ? { ...review, ok: false, errorCode: 'policy_denied' } : null;
     };
 
     // Arrow const (not a hoisted `function` declaration) so the narrowed non-null `handle` const is
@@ -868,9 +874,10 @@ export function createControlAdapterAutomationTransport(input: Readonly<{
       const click = record(command.payload.reviewedClick);
       const field = record(click?.field);
       const form = click?.form === undefined ? null : BrowserReviewedFormV1Schema.safeParse(click.form);
+      const formReviewId = stringField(click, 'formReviewId');
       const filled = typeof field?.locator === 'string' && field.locator.trim() && typeof field.value === 'string'
         ? { field: { locator: field.locator, value: field.value } } : null;
-      const reviewed = form ? form.success ? { form: form.data } : null : filled;
+      const reviewed = form ? form.success ? { form: form.data, formReviewId } : null : filled;
       if (Object.keys(command.payload).length !== 1 || typeof click?.locator !== 'string' || !click.locator.trim() || !reviewed) {
         return { ok: false, errorCode: 'policy_denied' };
       }

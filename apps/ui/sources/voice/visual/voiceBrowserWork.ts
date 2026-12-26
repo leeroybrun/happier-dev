@@ -1,7 +1,7 @@
 import type { ActionExecuteResult } from '@happier-dev/protocol/actions/actionExecutionResult';
 import {
     BrowserAutomationActionResultV1Schema,
-    type BrowserAutomationControllerStateV1, type BrowserInteractionResultV1, type BrowserReviewedFormV1,
+    type BrowserAutomationControllerStateV1, type BrowserReviewedFormV1,
 } from '@happier-dev/protocol/browser/automation/v1';
 import type { VoiceVisualSelection } from '@happier-dev/protocol/voice/voiceVisualFeatureContract';
 
@@ -43,6 +43,7 @@ type Submit = Readonly<{
     proposal: Readonly<{ locator: string; field?: Readonly<{ locator: string; value: string }> }>;
     call: BrowserCall;
     reviewId?: string;
+    formReviewId?: string;
 }>;
 
 export type VoiceBrowserWork = Readonly<{
@@ -85,8 +86,11 @@ function readPageResult(result: ActionExecuteResult) {
     return parsed.success ? parsed.data : undefined;
 }
 
-function readInteraction(result: ActionExecuteResult): BrowserInteractionResultV1 | undefined {
-    return readPageResult(result)?.interactionResult;
+function readFormReview(result: ActionExecuteResult) {
+    const page = readPageResult(result);
+    if (page?.interactionResult?.kind !== 'form') return;
+    const formReviewId = page.resultSummary.formReviewId;
+    return { ...page.interactionResult, formReviewId: typeof formReviewId === 'string' ? formReviewId : undefined };
 }
 
 /**
@@ -274,9 +278,12 @@ export function createVoiceBrowserWork(host: Readonly<{
     async function readAndAsk(next: Submit, changed: boolean, delivery: 'reply' | 'card' | 'announce'): Promise<VoiceBrowserActionResult> {
         const started = current;
         const read = await next.call('browser.automation.queryElements', { locator: next.proposal.locator, form: true });
-        const interaction = readInteraction(read);
+        const proposal = readFormReview(read);
         if (!state || !started || current !== started || state.phase === 'cancelled') return cancelled;
-        if (interaction?.kind === 'form') return ask(next, interaction.form, changed, delivery);
+        if (proposal) {
+            const changedOnHandBack = delivery === 'announce' && next.formReviewId !== undefined && proposal.formReviewId !== next.formReviewId;
+            return ask({ ...next, formReviewId: proposal.formReviewId }, proposal.form, changed || changedOnHandBack, delivery);
+        }
         const failure = read.ok ? { ok: false, errorCode: 'unsupported_action', error: 'unsupported_action' } as const : read;
         if (failure.errorCode === 'human_interrupted') return interruptSubmit(next, failure);
         // Only a form that was read before has a draft that was not sent.
@@ -403,7 +410,9 @@ export function createVoiceBrowserWork(host: Readonly<{
             // Nothing else touches the page until it has answered.
             holdNextStep();
             // The Machine clicks only while the page still holds exactly what was reviewed.
-            const result = await next.call('browser.automation.click', { reviewedClick: { ...next.proposal, form: review.form } })
+            const result = await next.call('browser.automation.click', { reviewedClick: {
+                ...next.proposal, form: review.form, ...(next.formReviewId ? { formReviewId: next.formReviewId } : {}),
+            } })
                 .catch(() => ({ ok: false, errorCode: 'outcome_unknown', error: 'outcome_unknown' } as const));
             if (submit !== next) return result;
             const held = humanHasControl();
@@ -449,11 +458,11 @@ export function createVoiceBrowserWork(host: Readonly<{
                 update({ ...running, status: 'asked', approval: { artifactId, selection: input.selection } });
                 host.present();
             }, () => update({ ...running })).catch(() => ({ ok: false, errorCode: 'outcome_unknown', error: 'outcome_unknown' } as const));
-            const stopped = result.ok ? undefined : readInteraction(result);
-            if (stopped?.kind === 'form' && stopped.locator && input.isWanted() && state?.phase === 'working' && state.steps.includes(shown)) {
+            const stopped = result.ok ? undefined : readFormReview(result);
+            if (stopped?.locator && input.isWanted() && state?.phase === 'working' && state.steps.includes(shown)) {
                 // The page did nothing: this step would send the form, so the person reviews that instead.
                 patch({ steps: state.steps.filter(entry => entry !== shown) });
-                return ask({ proposal: { locator: stopped.locator }, call: input.call }, stopped.form, false, 'reply');
+                return ask({ proposal: { locator: stopped.locator }, call: input.call, formReviewId: stopped.formReviewId }, stopped.form, false, 'reply');
             }
             update({ ...running, status: result.ok ? 'done' : 'failed' }, !result.ok && input.isWanted() ? { messages: describeFailure(result) } : {});
             return result;

@@ -487,6 +487,36 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
         expect(sent).toEqual(['nora@example.test']);
     });
 
+    it('asks for a fresh yes when only the private form destination query changes', async () => {
+        allowSpokenApproval(true);
+        const { sent, site, work } = draft;
+        const form = document.querySelector<HTMLFormElement>('form')!;
+        form.action = 'https://mail.example.test/send?queue=drafts';
+        await draft.fill('#to', 'nora@example.test');
+        const asked = await draft.askToSend();
+        draft.readOut();
+        await draft.personSpeaks();
+
+        form.action = 'https://mail.example.test/send?queue=outgoing';
+        const again = await draft.answer(asked.artifactId);
+        expect(again.artifactId).not.toBe(asked.artifactId);
+        expect(again.browserForm).toEqual(asked.browserForm);
+        expect(again.browserForm?.destination).toBe('https://mail.example.test/send');
+        expect(work.read()).toMatchObject({ phase: 'review', review: { changed: true } });
+        expect(sent).toEqual([]);
+
+        const destinations: (string | null)[] = [];
+        site.respond = () => {
+            destinations.push(new URL(form.action).searchParams.get('queue'));
+            document.body.innerHTML = '<p role="status">Message sent</p>';
+        };
+        draft.readOut();
+        await draft.personSpeaks();
+        expect(await draft.answer(again.artifactId)).toMatchObject({ ok: true, result: { status: 'sent' } });
+        expect(sent).toEqual(['nora@example.test']);
+        expect(destinations).toEqual(['outgoing']);
+    });
+
     it('finds the form that waits where Voice looks for open requests, and the yes it was looking for still sends it', async () => {
         await draft.fill('#to', 'new@example.test');
         const asked = await draft.askToSend();

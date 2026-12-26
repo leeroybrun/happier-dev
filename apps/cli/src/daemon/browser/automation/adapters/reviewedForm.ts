@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { BrowserReviewedFormV1 } from '@happier-dev/protocol/browser/automation/v1';
 import { browserContextSensitiveElementPredicate } from '@happier-dev/protocol/browser/context/privacy';
 import { parseLocator, type ParsedLocator } from '@happier-dev/protocol/browser/automation/locators';
@@ -51,9 +53,12 @@ const PAGE = `
     if (field.type === 'file') return Array.from(field.files ?? []).map(file => file.name).join(', ');
     return field.value;
   };
-  const readForm = control => {
-    const button = sendsForm(control) ? control : sendButton(control.form);
-    const action = new URL(button && attribute(button, 'formaction') || attribute(control.form, 'action') || location.href, document.baseURI);
+  const submitButton = control => sendsForm(control) ? control : sendButton(control.form);
+  const submitAction = (control, button) => {
+    const override = button ? attribute(button, 'formaction') : null;
+    return new URL((override ?? attribute(control.form, 'action')) || location.href, document.baseURI);
+  };
+  const readForm = (control, button, action) => {
     return {
       destination: /^https?:$/.test(action.protocol) ? action.origin + action.pathname : action.protocol,
       control: !button ? labelOf(control) : text(attribute(button, 'aria-label'))
@@ -61,6 +66,15 @@ const PAGE = `
       fields: controlsOf(control.form).filter(field => field.type !== 'radio' || field.checked)
         .map(field => ({ label: labelOf(field), value: valueOf(field) })),
     };
+  };
+  const rememberProposal = (control, id) => {
+    const button = submitButton(control);
+    const action = submitAction(control, button);
+    const previous = globalThis.happierFormProposal;
+    const formReviewId = previous?.action === action.href ? previous.id : id;
+    // Keep the full URL inside this document's isolated world. Only an opaque reference leaves it.
+    globalThis.happierFormProposal = { action: action.href, id: formReviewId };
+    return { form: readForm(control, button, action), formReviewId };
   };
   const described = field => describedIds(field)
     .map(id => text(field.getRootNode().getElementById(id)?.textContent)).filter(Boolean).join(' ');
@@ -78,7 +92,8 @@ export function readReviewedFormExpression(locator: ParsedLocator): string {
     ${PAGE}
     const controls = ${locate(locator)};
     if (controls.length !== 1) return 'selector_not_found';
-    return mayReview(controls[0]) ? readForm(controls[0]) : sendsForm(controls[0]) ? 'policy_denied' : 'unsupported_action';
+    return mayReview(controls[0]) ? rememberProposal(controls[0], ${JSON.stringify(randomUUID())})
+      : sendsForm(controls[0]) ? 'policy_denied' : 'unsupported_action';
   })()`;
 }
 
@@ -104,17 +119,22 @@ export function readSentFormExpression(
     const control = ${key
       ? `isSubmit(hit) ? hit : ${step === 'Enter' ? 'enterSends(hit)' : 'null'}`
       : `[hit.closest('button,input'), hit.closest('label')?.control].find(isSubmit)`};
-    return control ? { form: readForm(control), locator: synth(control) } : false;
+    return control ? { ...rememberProposal(control, ${JSON.stringify(randomUUID())}), locator: synth(control) } : false;
   })()`;
 }
 
 /** Check and activate in the same document turn. */
 export function reviewedClickExpression(
   locator: string,
-  reviewed: Readonly<{ form: BrowserReviewedFormV1 }> | Readonly<{ field: Readonly<{ locator: string; value: string }> }>,
+  reviewed: Readonly<{ form: BrowserReviewedFormV1; formReviewId?: string }> | Readonly<{ field: Readonly<{ locator: string; value: string }> }>,
 ): string {
   const check = 'form' in reviewed
-    ? `if (JSON.stringify(readForm(control)) !== ${JSON.stringify(JSON.stringify(canonicalForm(reviewed.form)))}) return 'policy_denied';`
+    ? `const proposal = globalThis.happierFormProposal;
+    const button = submitButton(control);
+    const action = submitAction(control, button);
+    if (proposal?.action !== action.href) return 'policy_denied';
+    ${reviewed.formReviewId === undefined ? '' : `if (proposal.id !== ${JSON.stringify(reviewed.formReviewId)}) return 'policy_denied';`}
+    if (JSON.stringify(readForm(control, button, action)) !== ${JSON.stringify(JSON.stringify(canonicalForm(reviewed.form)))}) return 'policy_denied';`
     : `const fields = ${locate(parseLocator(reviewed.field.locator))};
     if (fields.length !== 1) return 'selector_not_found';
     const [input] = fields;
