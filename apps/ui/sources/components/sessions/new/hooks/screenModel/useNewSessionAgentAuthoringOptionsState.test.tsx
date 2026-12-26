@@ -66,7 +66,7 @@ describe('useNewSessionAgentAuthoringOptionsState', () => {
             expect(hook.getCurrent().modelSelectionV2).toBeNull();
             expect(hook.getCurrent()).toMatchObject({ modelSelectionForPersistence: { ref: modelSelection.ref },
                 modelSelectionForAuthoring: { ref: modelSelection.ref }, teamCredentialModelIntent: selection,
-                teamCredentialModelRequirement: { ready: false, reason: t('session.startFailure.cause.team_credential_model_selection_required') },
+                teamCredentialModelRequirement: { ready: false, reason: t('session.startFailure.teamCredentialBinding.resource_missing') },
             });
             const revisedResource = TeamCredentialResourceCatalogEntryV1Schema.parse({ ...resource,
                 resourceRevision: 4,
@@ -137,7 +137,7 @@ describe('useNewSessionAgentAuthoringOptionsState', () => {
             ...(origin === 'Preset' ? { inheritedStartModel: modelSelection }
                 : { managedDefaults: { projectDefaults: { modelByAgentTargetKey: { [agentTargetKey]: modelSelection } } } }),
             teamCredentialAccess: { primaryTeamId: null, access: null },
-            teamCredentialCatalog: { condition: null, resources: [resource],
+            teamCredentialCatalog: { current: true, condition: null, resources: [resource],
                 resourceStatusByKey: new Map([[`${ref.teamId}:${ref.resourceId}`, { kind: 'current' }]]) },
         };
         const hook = await renderHook(useNewSessionAgentAuthoringOptionsState, { initialProps: input });

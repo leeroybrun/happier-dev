@@ -393,6 +393,7 @@ describe('commitDaemonLaunchSession', () => {
     { mode: 'plain', fixture: 'exact grant', machine: 'signed Restricted' },
     { mode: 'plain', fixture: 'exact grant', machine: 'unsigned Restricted' },
     { mode: 'plain', fixture: 'withdrawn selection', machine: 'signed Restricted' },
+    { mode: 'e2ee', fixture: 'Team model whose key never came', machine: 'signed Restricted' },
     { mode: 'plain', fixture: 'admitted Automation', machine: 'signed Restricted' },
     { mode: 'plain', fixture: 'Preset Automation draft', machine: 'signed Restricted' },
     { mode: 'e2ee', fixture: 'exact grant', machine: 'signed Restricted' },
@@ -717,6 +718,8 @@ describe('commitDaemonLaunchSession', () => {
               ...(fixture === 'admitted Automation' ? { initialTriggers: admittedReviewAutomation() } : {}),
               secretReferenceOverlay: { v: 1, bindings: { PROVIDER_KEY: { ref: formatSharedSavedSecretRefV1(resourceId), revision: 7 } } },
               ...startLimits, initialSessionRolesV1: startRole,
+              ...(fixture === 'Team model whose key never came' ? { modelSelection: { v: 2, updatedAt: 1, ref: { source: 'team_resource', teamId: 'team',
+                resourceId: 'team-model', expectedResourceRevision: 1, deliveryMode: 'direct', agentTargetKey: 'agent:happier.agent.codex/codex', modelId: 'team-model' } } } : {}),
               ...(connected ? { connectedServices: { v: 2, bindingsByServiceId: {
                 [serviceId]: { source: 'connected', selection: 'profile', profileId: 'member-work' } } } } : {}),
             },
@@ -956,6 +959,9 @@ describe('commitDaemonLaunchSession', () => {
                 credentialRevision: connectedContent.credentialRevision,
               });
             }
+          } else if (fixture === 'Team model whose key never came') {
+            expect(order).not.toContain('socket proof');
+            expect(result).toMatchObject({ ok: false, result: { errorDetail: { code: 'team_credential_provider_binding_unavailable' } } });
           } else if (fixture === 'grant without the Session key') {
             expect(order).not.toContain('socket proof');
             expect(result).toMatchObject({ ok: false, result: { errorDetail: { code: 'credential_scope_denied' } } });

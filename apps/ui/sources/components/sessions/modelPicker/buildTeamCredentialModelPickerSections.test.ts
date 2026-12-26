@@ -73,7 +73,7 @@ describe('a shared connection whose key could not be read', () => {
         expect(resolveNewSessionTeamModelRequirement({
             selection: { kind: 'team_credential_provider_model', teamId: 'studio', resourceId: 'gateway', expectedResourceRevision: 1,
                 deliveryMode: 'brokered', agentTargetKey, modelId: 'gpt-5' },
-            catalog: { resources: [resource], resourceStatusByKey: new Map([['studio:gateway', { kind: 'current' }]]), condition: null,
+            catalog: { current: true, resources: [resource], resourceStatusByKey: new Map([['studio:gateway', { kind: 'current' }]]), condition: null,
                 displayNames: { gateway: 'Work gateway' } },
         })).toMatchObject({ ready: false, reason: sentence, providerErrorCode: 'provider_secret_unavailable' });
     });

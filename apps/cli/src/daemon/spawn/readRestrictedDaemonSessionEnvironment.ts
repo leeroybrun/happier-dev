@@ -71,8 +71,8 @@ export function describeMissingStartSecrets(names: readonly string[], startValue
   return `The saved secret for ${[...new Set(users)].join(', ')} isn't available. ${reopening ? 'Start a new Session.' : 'Save it again or start without it.'}`;
 }
 
-/** What the start chose and its Home doesn't have: the person's Project alone, or the selected Saved Secrets by their names. */
-type MissingSessionGrants = Readonly<{ projectMissing: true } | { missingSecretNames: readonly string[] }>;
+/** What the start chose and its Home doesn't have: the person's Project alone, their Team credential, or the selected Saved Secrets by their names. */
+type MissingSessionGrants = Readonly<{ projectMissing: true } | { teamCredentialMissing: true } | { missingSecretNames: readonly string[] }>;
 
 /** One read of the new Session's grants: every selected Saved Secret and connected account, or what is missing. `null` says no more. */
 export async function readRestrictedDaemonSessionEnvironment(input: Readonly<{
@@ -169,6 +169,7 @@ export async function readRestrictedDaemonSessionEnvironment(input: Readonly<{
   const readMissing = (missing: readonly (typeof credentials)[number][]): MissingSessionGrants | null => {
     // The person's device can bring their Project again, so the caller learns when it is all that is missing.
     if (missing.every(({ kind }) => kind === 'startProject')) return { projectMissing: true };
+    if (missing.some(({ kind }) => kind === 'teamCredential')) return { teamCredentialMissing: true };
     const missingSecretNames = selection.flatMap(({ name, credential }) => missing.includes(credential) ? [name] : []);
     return missingSecretNames.length > 0 ? { missingSecretNames } : null;
   };
@@ -227,6 +228,7 @@ export async function readRestrictedDaemonSessionEnvironment(input: Readonly<{
       missing = grants && 'missing' in grants ? readMissing(grants.missing) : null;
       const opened = grants && !('missing' in grants) ? readSelectedGrants(grants) : null;
       const selected = opened && await readRecordedModel(opened, readSignal);
+      if (opened?.teamModel && !selected) missing = { teamCredentialMissing: true };
       if (selected || publicationBeforeRead || !canAwaitPublication) return selected ?? missing;
       if (observed !== reading) continue;
       await new Promise<void>(resolve => {

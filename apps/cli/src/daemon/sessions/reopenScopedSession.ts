@@ -3,6 +3,7 @@ import { resolvePermissionPrivilegeOrdinal } from '@happier-dev/protocol/actions
 import type { SessionInputMachineTargetV1 } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
 import type { PendingActivationFailureDetailsV1 } from '@happier-dev/protocol/sessions/pending/pendingActivationAuthorizationV1';
 
+import { SignedHomeAuthorizationHttpError } from '@/api/client/homeAuthorizationHttpFailure';
 import { readHomeRefusalCode } from '@/api/client/httpStatusError';
 import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { reportPendingSessionActivationFailure } from '@/api/session/pendingActivationTransport';
@@ -33,6 +34,8 @@ type ScopedReopenHost = ScopedSessionHost & Readonly<{
   awaitSourceHandoff?: AwaitSourceHandoff;
   /** Settles once this Machine's endpoint is acknowledged; a start refused before that is tried once more. */
   retryAfterEndpointPublication?: Promise<boolean>;
+  /** Tells the Home, as this Machine itself, that it can't start this Session any more. */
+  refuseStart?: (sessionId: string) => Promise<void>;
 }>;
 
 /** What the Home asked for: it checked the person's access when it accepted their request. */
@@ -165,7 +168,16 @@ async function reopenOnce(host: ScopedReopenHost, stopped: StoppedScopedSession,
   // The runner reads every waiting message itself once it is up.
   if (running) return await running;
   const work = runWithServerHttpBaseUrl(host.serverHttpBaseUrl, () => reopen(host, stopped, readRequest))
-    .catch(error => logger.warn('[DAEMON RUN] Scoped Session could not be reopened; its message keeps waiting', {
+    .catch(async (error: unknown) => {
+      // The signed start is no longer valid, so it can't carry the refusal either. Only the person's App can bring a sign-in again.
+      const refused = error instanceof SignedHomeAuthorizationHttpError && error.authorizationRefusal === 'principal'
+        && !stopped.scopedSessionRequester.start?.binding.sealsRequesterSignIn;
+      logger.warn(`[DAEMON RUN] Scoped Session could not be reopened; its message ${refused ? 'is refused' : 'keeps waiting'}`, {
+        sessionId, error: error instanceof Error ? error.message : String(error),
+      });
+      if (refused) await host.refuseStart?.(sessionId);
+    })
+    .catch(error => logger.warn('[DAEMON RUN] A refused scoped Session could not be reported; its message keeps waiting', {
       sessionId, error: error instanceof Error ? error.message : String(error),
     }))
     .finally(() => reopening.delete(sessionId));

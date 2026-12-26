@@ -2189,7 +2189,9 @@ without an installation key requires re-pairing.
   once when the Machine is offline, the Home ends the sign-in it made for exactly
   that Machine (`endSignInWithoutFullMachineAccess`), after reading the class again
   in the same transaction. The person's other sign-ins are untouched. The reconnect
-  recovery below covers a change that came while the daemon was off.
+  recovery below covers a change that came while the daemon was off. While the class
+  is Restricted, recovery keeps a sign-in that never connected: it was only issued for
+  a signed start, which must still open after the daemon restarted.
   Reconnect recovery unions those historical subjects
   with exact requester attribution from the daemon's existing live-work inventory,
   revalidates current access and closes open-ended interactive access. Already

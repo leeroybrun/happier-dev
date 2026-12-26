@@ -2237,7 +2237,13 @@ export async function bootstrapMachineSyncRuntime(
       const scopedReopenHost = (retryAfterEndpointPublication?: Promise<boolean>) => ({
         token: credentials.token, serverId: followHome.serverId, machineId: params.machineId, serverHttpBaseUrl: followHome.serverUrl,
         deviceLocalSecretStorage: params.deviceLocalSecretStorage, spawnSession: params.spawnSessionForInternalResume,
-        retryAfterEndpointPublication, awaitSourceHandoff });
+        retryAfterEndpointPublication, awaitSourceHandoff,
+        refuseStart: async (sessionId: string) => {
+          const start = await readWaitingGuestStart(sessionId);
+          if (start) await connectedApiMachine.refuseGuestStart(start);
+        } });
+      const readWaitingGuestStart = async (sessionId: string) =>
+        (await connectedApiMachine.listWaitingGuestStarts()).find(start => start.sessionId === sessionId);
       const refuseGuestStart = (start: GuestStart) => refuseGuestStartIfNothingIsKept({
         readCredentialBindings: params.readRequesterSessionCredentialBindings,
         listHandOvers: sessionId => connectedApiMachine.listPendingRequesterSessionBootstraps(sessionId),
@@ -2417,7 +2423,7 @@ export async function bootstrapMachineSyncRuntime(
         const own = session && readOwnedWaitingActivation(session);
         if (own) return await activatePendingSession(own);
         if (attribution) return;
-        const guest = (await connectedApiMachine.listWaitingGuestStarts()).find(start => start.sessionId === sessionId);
+        const guest = await readWaitingGuestStart(sessionId);
         if (guest) await refuseGuestStart(guest);
       };
     }

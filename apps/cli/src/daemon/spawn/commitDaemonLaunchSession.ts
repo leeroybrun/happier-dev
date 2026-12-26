@@ -226,6 +226,7 @@ export async function commitDaemonLaunchSession(input: Readonly<{
     });
     if (grants === null) return refuse();
     if ('projectMissing' in grants) return { ok: false as const, result: projectSpawnValidationFailure(startProjectMissing.code, startProjectMissing.message) };
+    if ('teamCredentialMissing' in grants) return { ok: false as const, result: projectSpawnValidationFailure('team_credential_provider_binding_unavailable') };
     if ('missingSecretNames' in grants) return { ok: false as const, result: projectSpawnValidationFailure('saved_secret_unavailable',
       describeMissingStartSecrets(grants.missingSecretNames, requester?.startValues, scopedSessionReopen !== undefined)) };
     // The Team owner's reason passes through as the refusal, so the member sees why their pick was not delivered.

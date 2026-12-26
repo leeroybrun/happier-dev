@@ -18,7 +18,7 @@ type TeamModelDraft = Readonly<{
     teamCredentialBindings?: SessionTeamCredentialBindingIntentListV1;
 }>;
 
-export type NewSessionTeamModelCatalog = Pick<HomeTeamCredentialModelCatalog, 'resources' | 'resourceStatusByKey' | 'condition'>
+export type NewSessionTeamModelCatalog = Pick<HomeTeamCredentialModelCatalog, 'resources' | 'resourceStatusByKey' | 'condition' | 'current'>
     & Partial<Pick<HomeTeamCredentialModelCatalog, 'displayNames'>>;
 type TeamModelAccess = Readonly<{ primaryTeamId: string | null; access: SessionInitialAccessDraftV1 | null }>;
 export type NewSessionTeamModelRequirement = NewSessionCreateRequirement & Readonly<{
@@ -51,9 +51,13 @@ export function resolveNewSessionTeamModelRequirement(input: Readonly<{
     const chooseTeamModel = () => t('session.startFailure.cause.team_credential_model_selection_required');
     const key = `${selection.teamId}:${selection.resourceId}`;
     const status = catalog.resourceStatusByKey.get(key);
-    if (!status) return { ready: false, reason: catalog.condition ? teamsUnavailableHomeReason(catalog.condition) : chooseTeamModel() };
-    if (status.kind !== 'current') return { ready: false, reason: teamCredentialCatalogStatusLabel(status) };
     const resource = catalog.resources.find(row => row.teamId === selection.teamId && row.id === selection.resourceId);
+    if (!status) {
+        const reason = catalog.condition ? teamsUnavailableHomeReason(catalog.condition)
+            : catalog.current && !resource ? t('session.startFailure.teamCredentialBinding.resource_missing') : chooseTeamModel();
+        return { ready: false, reason };
+    }
+    if (status.kind !== 'current') return { ready: false, reason: teamCredentialCatalogStatusLabel(status) };
     if (!resource) return { ready: false, reason: chooseTeamModel() };
     if (!resourceHasAvailableTeamCredentialProviderModel(resource, selection)) {
         return { ready: false, reason: teamCredentialUnavailableReason(resource, selection.deliveryMode, false, catalog.displayNames) ?? chooseTeamModel(),

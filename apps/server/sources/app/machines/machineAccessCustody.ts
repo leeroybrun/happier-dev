@@ -97,11 +97,16 @@ const keepsEverything = (access: RemainingAccess) => access.role === 'manage' &&
  * Ends the one sign-in this Home made for the person's work on that computer, so no copy of it works any more.
  * Their other sign-ins stay, and so does this one when their access is Full again.
  */
-export async function endSignInWithoutFullMachineAccess(input: Readonly<{ machineId: string; subjectAccountId: string }>): Promise<boolean> {
+export async function endSignInWithoutFullMachineAccess(input: Readonly<{ machineId: string; subjectAccountId: string }>,
+    options?: Readonly<{ computerReturned: true }>): Promise<boolean> {
     try {
         await endAccountSignIn(input.subjectAccountId, async tx => {
             const { accessClass } = (await readRemainingAccessInTx(tx, input.machineId, [input.subjectAccountId])).get(input.subjectAccountId)!;
             const signInId = accessClass === 'full' ? null : await findOtherComputerSignInInTx(tx, input.subjectAccountId, input.machineId);
+            // The computer coming back changes nobody's access. Work started with Restricted access stands on this sign-in, but
+            // brought the computer no copy, so no connection was ever made with it: that work goes on.
+            if (signInId !== null && accessClass === 'restricted' && options?.computerReturned && (await tx.accountSignIn.findUniqueOrThrow({
+                where: { id: signInId }, select: { lastSeenAt: true } })).lastSeenAt === null) return null;
             if (signInId !== null && accessClass === 'restricted') await noteRestrictedSchedulesInTx(tx,
                 { accountId: input.subjectAccountId, machineId: input.machineId, signInId });
             return signInId;
@@ -119,9 +124,10 @@ async function settleMachineAccessLossCustody(
     input: CustodyLoss,
     remaining: RemainingAccess,
     readCurrent: () => Promise<CurrentCustodyAdmission | IncompleteCustody | null>,
+    options?: Readonly<{ computerReturned: true }>,
 ): Promise<MachineAccessLossCustodyOutcome> {
     const outcome = await settleWorkOnMachine(input, remaining, readCurrent);
-    if (remaining.accessClass === 'full' || await endSignInWithoutFullMachineAccess(input) || outcome.kind === 'incomplete') return outcome;
+    if (remaining.accessClass === 'full' || await endSignInWithoutFullMachineAccess(input, options) || outcome.kind === 'incomplete') return outcome;
     return { kind: 'incomplete', reason: 'sign_in_not_ended' };
 }
 
@@ -212,5 +218,5 @@ export async function recoverMachineAccessLossCustody(input: MachineCustody): Pr
     const { remaining, custody } = postCensus;
     // Each person's cleanup lasts as long as their own turn; one long turn never delays another person.
     await Promise.all(remaining.map(([subjectAccountId, access]) =>
-        settleMachineAccessLossCustody({ ...input, subjectAccountId }, access, async () => custody)));
+        settleMachineAccessLossCustody({ ...input, subjectAccountId }, access, async () => custody, { computerReturned: true })));
 }

@@ -1877,7 +1877,8 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                         open: async () => ({ kind: 'startProject' as const, project }) }] : []),
                     ...lentConnectedServices, ...teamPicks.flatMap(({ direct }) => direct ? [direct] : []).map(({ credential, use }) => ({ credential, open: async () => {
                         const teamMaterial = createUiTeamDirectMaterialClient({ request: current.request, readOwnerMaterial: async () =>
-                            (await resolveActionAccountOwnerCrypto(current, publishSignal, 'fresh-authority')).material });
+                            // The Team seals to this Account's newest key even while one of its older computers still keeps it on the older writing format.
+                            (await resolveActionAccountOwnerCrypto(current, publishSignal, 'fresh-authority', undefined, { includeContentRoot: true })).material });
                         const opened = await teamMaterial.open({ teamId: credential.teamId, resourceId: credential.resourceId,
                             consumer: { kind: 'session' as const, sessionId }, ...use,
                             ...(publishSignal ? { signal: publishSignal } : {}) });

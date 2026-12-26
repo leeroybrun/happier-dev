@@ -1120,12 +1120,13 @@ describe('captured Account Action response decoding', () => {
         } });
     }
 
-    it.each(['caller', 'composer', 'composer, Full access', 'caller, Full access without a custodian signature', 'unfinished Account upgrade', 'Account retirement', 'caller cancellation', 'Team pick', 'refused Team pick', 'lost Team pick reply', 'Team model', 'brokered Team model', 'own connected account', 'own connected account, Restricted access', 'changed Role, Restricted access', 'unchanged Role, Restricted access', 'own connected account that needs a new sign-in', 'refused sign-in for the Machine', 'moved Session', 'another Session than the moved one'] as const)('publishes the accepted Restricted E2EE birth with only invocation and Session material at the installed host (%s)', async caller => {
-        const unfinishedUpgrade = caller === 'unfinished Account upgrade';
+    it.each(['caller', 'composer', 'composer, Full access', 'caller, Full access without a custodian signature', 'unfinished Account upgrade', 'Account retirement', 'caller cancellation', 'Team pick', 'refused Team pick', 'lost Team pick reply', 'Team model', 'Team model, unfinished Account upgrade', 'Team model whose key can\'t be opened', 'brokered Team model', 'own connected account', 'own connected account, Restricted access', 'changed Role, Restricted access', 'unchanged Role, Restricted access', 'own connected account that needs a new sign-in', 'refused sign-in for the Machine', 'moved Session', 'another Session than the moved one'] as const)('publishes the accepted Restricted E2EE birth with only invocation and Session material at the installed host (%s)', async caller => {
+        const unfinishedUpgrade = caller === 'unfinished Account upgrade' || caller === 'Team model, unfinished Account upgrade';
+        const unopenedModel = caller === 'Team model whose key can\'t be opened';
         const withoutCustodianSignature = caller === 'caller, Full access without a custodian signature';
         const fullAccess = caller === 'composer, Full access' || withoutCustodianSignature;
         const composer = caller === 'composer' || caller === 'composer, Full access';
-        const teamModel = caller === 'Team model' ? 'direct' as const : caller === 'brokered Team model' ? 'brokered' as const : null;
+        const teamModel = caller === 'Team model' || caller === 'Team model, unfinished Account upgrade' || unopenedModel ? 'direct' as const : caller === 'brokered Team model' ? 'brokered' as const : null;
         const teamPick = caller === 'Team pick' || caller === 'refused Team pick' || caller === 'lost Team pick reply' || teamModel !== null;
         const refusedSignIn = caller === 'refused sign-in for the Machine';
         const otherMoved = caller === 'another Session than the moved one';
@@ -1308,6 +1309,7 @@ describe('captured Account Action response decoding', () => {
             published.push('open');
             expect(body).toEqual({ consumer: { kind: 'session', sessionId }, resourceId: 'team-resource',
                 ...(teamModel ? { slot: { kind: 'provider_model' } } : { slot: teamCredentialBindings[0]?.slot, disclosedMember }) });
+            if (unopenedModel) return { body: { status: 'unavailable', reason: 'preparing' } };
             return { body: { status: 'ready', recipientMode: 'e2ee',
                 stored: createTeamCredentialDirectMaterialOtherV1({ payload, recipientPublicKey: requester.publicKey, kem: installedKem, randomBytes: getRandomBytes }),
                 expected: { homeServerIdentityId: homeId, teamId: 'team', resourceId: 'team-resource', resourceRevision: 5,
@@ -1428,6 +1430,13 @@ describe('captured Account Action response decoding', () => {
                 if (!refusal || refusal.ok) throw new Error('Expected the refused account');
                 expect(resolveSessionSpawnNewActionFailureMessage(refusal))
                     .toContain(t('connectedServices.diagnostics.body.connected_service_credential_reconnect_required'));
+            } else if (unopenedModel) {
+                const refusal = await result;
+                expect(refusal).toMatchObject({ ok: false, errorCode: 'team_credential_preparing', effectAttempted: true, details: { sessionId } });
+                const { resolveSessionSpawnNewActionFailureMessage } = await import('@/sync/ops/actions/sessionSpawnFailurePresentation');
+                if (!refusal || refusal.ok) throw new Error('Expected the unopened Team model');
+                expect(resolveSessionSpawnNewActionFailureMessage(refusal)).toBe([t('session.startFailure.teamCredentialSessionCreated'),
+                    t('session.startFailure.teamCredentialTryAgain')].join(' '));
             } else if (caller === 'lost Team pick reply') {
                 await expect(result).resolves.toMatchObject({ ok: false, errorCode: 'outcome_unknown' });
             } else if (otherMoved) {

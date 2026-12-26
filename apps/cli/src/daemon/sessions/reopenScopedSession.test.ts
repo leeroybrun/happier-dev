@@ -37,15 +37,20 @@ describe('reopening a stopped Session of another person', () => {
   let agentAnsweredAt: number | undefined;
   /** What waits in the Session, which only its own signed read gets as well. */
   let pending: readonly unknown[];
+  let reportAnswer: Readonly<{ status: number; body: unknown }>;
   let asked: string[];
   let started: SpawnSessionOptions[];
   /** What this Machine told the Home about a start that failed. */
   let reported: unknown[];
+  /** The Sessions whose waiting start this Machine gave back to the Home as its own answer. */
+  let refusedStarts: string[];
 
   beforeEach(async () => {
     asked = [];
+    reportAnswer = { status: 200, body: { didFail: true } };
     started = [];
     reported = [];
+    refusedStarts = [];
     agentAnsweredAt = undefined;
     pending = [];
     homeDir = await mkdtemp(join(tmpdir(), 'happier-scoped-reopen-'));
@@ -58,8 +63,8 @@ describe('reopening a stopped Session of another person', () => {
         asked.push(pathname);
         if (pathname === `/v2/sessions/${sessionId}/pending/activation/fail`) {
           reported.push(decodeExternalActionHttpBodyV1(JSON.parse(Buffer.concat(chunks).toString('utf8')))?.body);
-          response.writeHead(200, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({ didFail: true }));
+          response.writeHead(reportAnswer.status, { 'content-type': 'application/json' });
+          response.end(JSON.stringify(reportAnswer.body));
           return;
         }
         // The Home shows this Session only beside the start it signed.
@@ -82,8 +87,8 @@ describe('reopening a stopped Session of another person', () => {
   });
 
   /** Two runners of the Session ended: one is settled, the other left its marker behind. A third may still be there. */
-  async function stopGuestSession({ exiting = false, place = {}, movedAtSeq, copies = false, role, startValues }: { exiting?: boolean; movedAtSeq?: number; copies?: boolean;
-    role?: ScopedSessionRequester['role']; startValues?: ScopedSessionRequester['startValues']; place?: Partial<SessionRunnerRespawnDescriptorV1> } = {}) {
+  async function stopGuestSession({ exiting = false, place = {}, movedAtSeq, copies = false, role, startValues, sealsSignIn = false }: { exiting?: boolean; movedAtSeq?: number; copies?: boolean;
+    role?: ScopedSessionRequester['role']; startValues?: ScopedSessionRequester['startValues']; sealsSignIn?: boolean; place?: Partial<SessionRunnerRespawnDescriptorV1> } = {}) {
     const { readOrCreateInstallationIdentitySync } = await import('@/daemon/identity/store');
     const { removeSessionMarker, writeSessionMarker } = await import('@/daemon/sessionRegistry');
     const { installationId } = readOrCreateInstallationIdentitySync();
@@ -103,6 +108,7 @@ describe('reopening a stopped Session of another person', () => {
             actionId: 'session.spawn_new', authentication: { kind: 'account', tokenEpoch: 1 }, accountEncryptionMode: 'plain',
             accountId: 'guest', custodianAccountId: 'owner', serverIdentityId: 'home', machineId: 'machine', installationId,
             requestId: 'start', requestEnvelopeDigest: 'a'.repeat(43), restrictedTarget: true, target: { kind: 'machine', machineId: 'machine' },
+            ...(sealsSignIn ? { accountEncryptionMode: 'e2ee' as const, restrictedSessionSpawnCodec: true as const, restrictedSpawnBeforeActionSelection: [], sealsRequesterSignIn: true as const } : {}),
             ...(movedAtSeq === undefined ? {} : { accountEncryptionMode: 'e2ee' as const, restrictedSessionSpawnCodec: true as const, restrictedSpawnBeforeActionSelection: [], movesSession: { sessionId, fromMachineId: 'before', fromInstallationId: 'instance-before', atSeq: movedAtSeq } }) } } } });
     }
     await removeSessionMarker(legacyPidSessionTrackingKey(12_351));
@@ -119,7 +125,8 @@ describe('reopening a stopped Session of another person', () => {
     const reopening = await import('./reopenScopedSession');
     const host = { token: 'machine-bearer', serverId: 'local-home', machineId: 'machine',
       serverHttpBaseUrl: `http://127.0.0.1:${(home.address() as AddressInfo).port}`,
-      spawnSession: async (options: SpawnSessionOptions) => { started.push(options); return result; } };
+      spawnSession: async (options: SpawnSessionOptions) => { started.push(options); return result; },
+      refuseStart: async (id: string) => { refusedStarts.push(id); } };
     return { reconnect: () => reopening.reopenWaitingScopedSessions(host),
       ended: (startedFor?: Parameters<typeof reopening.reopenEndedScopedSession>[2]) => reopening.reopenEndedScopedSession(host, sessionId, startedFor),
       hint: (target: Parameters<typeof reopening.reopenScopedSessionAtHomeRequest>[1]['target']) =>
@@ -328,6 +335,23 @@ describe('reopening a stopped Session of another person', () => {
     // Named exactly, so that the Home leaves a newer request alone.
     expect(reported).toEqual([{ requestId: 'waiting-message', requestedAt: 5, failureCode: 'runtime_start_failed' }]);
     expect(await readKeptText()).toContain(typedPresetValue);
+  });
+
+  it.each([
+    ['ends the wait when its signed start is no longer valid', false, 'principal', true],
+    ['keeps waiting for the sign-in their App can bring again', true, 'principal', false],
+    ['keeps waiting when the Home refuses for another reason', false, 'machine_admission', false],
+  ] as const)('%s', async (_name, sealsSignIn, authorizationRefusal, refuses) => {
+    const { installationId } = await stopGuestSession({ sealsSignIn });
+    answer = () => ({ status: 403, body: { v: 1, error: 'credential_scope_denied', authorizationRefusal } });
+    const { reconnect, hint } = await machine({ type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED, errorMessage: 'credential_scope_denied' });
+    await reconnect();
+    expect(started).toEqual([]);
+    expect(refusedStarts).toEqual(refuses ? [sessionId] : []);
+    reportAnswer = answer();
+    await hint({ homeId: 'home', accountId: 'guest', sessionId, machineId: 'machine', installationId });
+    expect(refusedStarts).toEqual(refuses ? [sessionId, sessionId] : []);
+    expect(await readKeptText()).toContain('signed-start');
   });
 
   it('goes on with it when the owner removes the person and lets them in again', async () => {

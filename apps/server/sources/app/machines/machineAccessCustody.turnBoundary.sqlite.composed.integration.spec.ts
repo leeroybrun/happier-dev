@@ -501,6 +501,30 @@ describe("Machine access-loss forward lives as long as the withdrawn person's ad
       } finally { f.dispose(); }
     });
 
+    it('not when the computer returns to work that began with Restricted access, whose sign-in it never had', async () => {
+      const f = await fixture();
+      try {
+        const [guest, before] = [f.guests[0]!.id, f.guests[1]!.id];
+        for (const accountId of [guest, before]) {
+          await f.changeAccess(accountId, async tx => await tx.machineGrant.create({ data: { principalKind: 'account', machineId: f.machine.id,
+            accountId, accessLevel: 'view', accessClass: 'restricted', createdByAccountId: f.owner.id } }));
+        }
+        const [here, connected] = [await f.signIn(guest), await f.signIn(before)];
+        // The other person's work ran with Full access, and the Home stopped before it could end their sign-in.
+        await db.accountSignIn.updateMany({ where: { accountId: before }, data: { lastSeenAt: new Date() } });
+        f.host(guest);
+        f.host(before);
+        // The computer's own person has only Restricted access there too: their own start keeps its sign-in as well.
+        await db.machine.update({ where: { id: f.machine.id }, data: { accessClass: 'restricted' } });
+        const own = await f.signIn(f.owner.id);
+        f.host(f.owner.id);
+        await recoverMachineAccessLossCustody(f.custody);
+        expect([await here(), await connected(), await own()]).toEqual([true, false, true]);
+        await f.changeAccess(guest, async tx => await tx.machineGrant.deleteMany({ where: { machineId: f.machine.id, accountId: guest } }));
+        await expect.poll(here).toBe(false);
+      } finally { f.dispose(); }
+    });
+
     it('never when access is Full, or Full again before the turn is done', async () => {
       const f = await fixture();
       try {

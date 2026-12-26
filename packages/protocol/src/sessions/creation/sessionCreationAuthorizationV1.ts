@@ -31,7 +31,7 @@ import { projectConnectedAccountLendableMaterialV1, type ConnectedAccountExportD
 import { parseQualifiedPluginContributionKey } from '../../plugins/contributionIdentity.js';
 import { readRecord } from '../../inputs/inputRecords.js';
 import type { JsonValue } from '../../json/strictJsonValue.js';
-import { readTeamCredentialRefusalCodeV1, teamCredentialRefusalCodeV1 } from '../../teams/credentials/sessionBindingRejectionV1.js';
+import { TEAM_CREDENTIAL_REFUSAL_CODE_PREFIX_V1, teamCredentialRefusalCodeV1 } from '../../teams/credentials/sessionBindingRejectionV1.js';
 import { projectActionFailureCauseV1, type ActionExecuteFailure } from '../../actions/actionExecutionResult.js';
 import type { SessionSentSecretsV1 } from '../metadata/sessionMetadataSchemasV1.js';
 import { startsWithoutRequesterAccountKeyV1 } from './enrolledWorkflowRunStepV1.js';
@@ -472,7 +472,7 @@ export async function publishRestrictedSpawnSessionV1(input: RestrictedSpawnKeyP
 export function projectRestrictedSpawnPublicationFailureV1(error: unknown, sessionId: string): ActionExecuteFailure {
   const failureCause = projectActionFailureCauseV1(error, 'external_action.session_birth.publish');
   const errorCode = 'kind' in failureCause ? null : failureCause.errorCode;
-  if (errorCode && (readTeamCredentialRefusalCodeV1(errorCode) !== null
+  if (errorCode && (errorCode.startsWith(TEAM_CREDENTIAL_REFUSAL_CODE_PREFIX_V1)
     || errorCode === CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialReconnectRequired)) {
     return { ok: false, errorCode, error: errorCode, effectAttempted: true, details: { sessionId }, failureCause };
   }
