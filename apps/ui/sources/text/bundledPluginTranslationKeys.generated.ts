@@ -11432,6 +11432,8 @@ export type BundledPluginTranslationKey =
     | 'plugins.triage.tasks.write.checkAgain'
     | 'plugins.triage.tasks.write.createdLinkUnknown'
     | 'plugins.triage.tasks.write.createdNotLinked'
+    | 'plugins.triage.tasks.write.currentField'
+    | 'plugins.triage.tasks.write.emptyField'
     | 'plugins.triage.tasks.write.failed'
     | 'plugins.triage.tasks.write.moving'
     | 'plugins.triage.tasks.write.openInSource'
@@ -11443,6 +11445,7 @@ export type BundledPluginTranslationKey =
     | 'plugins.triage.tasks.write.uncertainEdit'
     | 'plugins.triage.tasks.write.uncertainMove'
     | 'plugins.triage.tasks.write.unconfirmed'
+    | 'plugins.triage.tasks.write.versionConflict'
     | 'plugins.triage.text.aNewTaskIsAddedOnThis'
     | 'plugins.triage.text.aTaskYouOwnIsReadyTo'
     | 'plugins.triage.text.account'
@@ -23142,6 +23145,8 @@ export const BUNDLED_PLUGIN_TRANSLATION_KEYS: readonly BundledPluginTranslationK
   "plugins.triage.tasks.write.checkAgain",
   "plugins.triage.tasks.write.createdLinkUnknown",
   "plugins.triage.tasks.write.createdNotLinked",
+  "plugins.triage.tasks.write.currentField",
+  "plugins.triage.tasks.write.emptyField",
   "plugins.triage.tasks.write.failed",
   "plugins.triage.tasks.write.moving",
   "plugins.triage.tasks.write.openInSource",
@@ -23153,6 +23158,7 @@ export const BUNDLED_PLUGIN_TRANSLATION_KEYS: readonly BundledPluginTranslationK
   "plugins.triage.tasks.write.uncertainEdit",
   "plugins.triage.tasks.write.uncertainMove",
   "plugins.triage.tasks.write.unconfirmed",
+  "plugins.triage.tasks.write.versionConflict",
   "plugins.triage.text.aNewTaskIsAddedOnThis",
   "plugins.triage.text.aTaskYouOwnIsReadyTo",
   "plugins.triage.text.account",
