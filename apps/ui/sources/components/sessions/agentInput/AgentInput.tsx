@@ -1499,17 +1499,20 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     const uiFontScale = useLocalSetting('uiFontScale');
     // The field reads the transcript's size for this pointer (typed text and placeholder alike).
     const fieldTextStyle = useComposerFieldTextStyle();
-    const oneLineInputContainerHeightPx = React.useMemo(() => {
-        const line = resolveComposerEditorLineHeightPx(
-            scaleTextStyle(fieldTextStyle, typeof uiFontScale === 'number' ? uiFontScale : 1),
-        );
-        if (embeddedPanel) return line;
-        return Math.max(
-            fieldRhythm.containerMinHeight,
-            props.minHeight ?? 0,
-            line + AGENT_INPUT_FIELD_PADDING_Y * 2 + fieldContainerChromeHeightPx,
-        );
-    }, [embeddedPanel, fieldContainerChromeHeightPx, fieldRhythm, fieldTextStyle, props.minHeight, uiFontScale]);
+    const fieldLineHeightPx = React.useMemo(() => resolveComposerEditorLineHeightPx(
+        scaleTextStyle(fieldTextStyle, typeof uiFontScale === 'number' ? uiFontScale : 1),
+    ), [fieldTextStyle, uiFontScale]);
+    const oneLineInputContainerHeightPx = embeddedPanel ? fieldLineHeightPx : Math.max(
+        fieldRhythm.containerMinHeight,
+        props.minHeight ?? 0,
+        fieldLineHeightPx + AGENT_INPUT_FIELD_PADDING_Y * 2 + fieldContainerChromeHeightPx,
+    );
+    const landscapeMinimumCardHeight = fullScreenLandscapeKeyboard
+        ? panelChromeOutsideTextSection + Math.max(
+            oneLineInputContainerHeightPx,
+            fieldLineHeightPx * 2 + (embeddedPanel ? 0 : AGENT_INPUT_NATIVE_FIELD_PADDING_Y * 2 + fieldContainerChromeHeightPx),
+        )
+        : undefined;
     // The keyboard scaffold already supplies the rotated window's available room.
     const { cardMaxHeight: hostPanelMaxHeight, outsidePanelMaxHeight } = resolveAgentInputHostPanelHeights({
         platform: Platform.OS,
@@ -1517,7 +1520,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         maxCardHeight: props.maxCardHeight,
         mode: props.panelMaxHeightMode,
         outsidePanelHeight: composerBlockHeightPx !== null && panelHeightPx !== null ? composerBlockHeightPx - panelHeightPx : null,
-        minimumCardHeight: fullScreenLandscapeKeyboard ? panelChromeOutsideTextSection + oneLineInputContainerHeightPx : undefined,
+        minimumCardHeight: landscapeMinimumCardHeight,
     });
     const panelVariableSectionMaxHeight = React.useMemo(() => {
         if (typeof hostPanelMaxHeight !== 'number') return undefined;
@@ -1526,8 +1529,8 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
             footerHeight: actionFooterHeightPx + composerAttentionHeightPx,
         });
     }, [actionFooterHeightPx, composerAttentionHeightPx, hostPanelMaxHeight]);
-    const nativeAttachmentMaxHeight = fullScreenLandscapeKeyboard && typeof hostPanelMaxHeight === 'number'
-        ? Math.max(0, hostPanelMaxHeight - panelChromeOutsideTextSection - oneLineInputContainerHeightPx)
+    const nativeAttachmentMaxHeight = landscapeMinimumCardHeight !== undefined && typeof hostPanelMaxHeight === 'number'
+        ? Math.max(0, hostPanelMaxHeight - landscapeMinimumCardHeight)
         : panelVariableSectionMaxHeight;
     // The rail never shows part of a chip (DESIGN-ACCEPT-4 R1 follow-up). When the host's room cannot hold the whole
     // rail and one line of the prompt, the rail folds to one summary chip in the prompt's row. Decided here, once, from
@@ -3951,9 +3954,10 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
             openSelectionOverlay('collapsedExtra', inRow ? 'chip' : 'actionMenu', openActionChipRequest.chipKey);
         }, [extraActionChips, openActionChipRequest, openSelectionOverlay, resolvedControls]),
     });
-    const showPromptLibraryButton = resolvedControls.accessories.includes('promptLibrary');
-    const fieldAccessory = !ownsFieldDictation || resolvedControls.accessories.includes('dictate') ? availableFieldAccessory : null;
-    const showExpressionButton = resolvedControls.accessories.includes('expression');
+    const showPromptLibraryButton = !fullScreenLandscapeKeyboard && resolvedControls.accessories.includes('promptLibrary');
+    const fieldAccessory = !fullScreenLandscapeKeyboard && (!ownsFieldDictation || resolvedControls.accessories.includes('dictate'))
+        ? availableFieldAccessory : null;
+    const showExpressionButton = !fullScreenLandscapeKeyboard && resolvedControls.accessories.includes('expression');
     const fieldAccessoryGeometry = resolveAgentInputFieldAccessoryGeometry({
         library: showPromptLibraryButton,
         accessory: fieldAccessory != null,

@@ -42,6 +42,17 @@ const settingState = vi.hoisted(() => ({
     nativeEnterToSend: false,
 }));
 
+const nativeDisplay = vi.hoisted(() => ({
+    os: 'ios' as 'ios' | 'android',
+    width: 900,
+    height: 600,
+}));
+
+vi.mock('expo-device', () => ({
+    DeviceType: { PHONE: 1 },
+    get deviceType() { return nativeDisplay.os === 'android' ? 1 : null; },
+}));
+
 const hardwareShiftEnterState = vi.hoisted(() => ({
     listener: null as null | (() => void),
     remove: vi.fn(),
@@ -79,12 +90,12 @@ installAgentInputCommonModuleMocks({
                 React.createElement('ScrollView', props, props.children),
             ActivityIndicator: (props: Record<string, unknown>) => React.createElement('ActivityIndicator', props, null),
             Platform: {
-                OS: 'ios',
-                select: (v: any) => v.ios ?? v.default ?? null,
+                get OS() { return nativeDisplay.os; },
+                select: <T,>(v: Partial<Record<'ios' | 'android' | 'default', T>>) => v[nativeDisplay.os] ?? v.default ?? null,
             },
-            useWindowDimensions: () => ({ width: 900, height: 600 }),
+            useWindowDimensions: () => ({ width: nativeDisplay.width, height: nativeDisplay.height }),
             Dimensions: {
-                get: () => ({ width: 900, height: 600, scale: 1, fontScale: 1 }),
+                get: () => ({ width: nativeDisplay.width, height: nativeDisplay.height, scale: 1, fontScale: 1 }),
             },
         });
     },
@@ -305,6 +316,49 @@ describe('AgentInput (enter to send on native)', () => {
         mocks.lastSuggestionQuery = undefined;
         commandMenuState.lastProps = null;
         vi.clearAllMocks();
+    });
+
+    describe('full-screen Android phone in landscape', () => {
+        beforeEach(() => {
+            nativeDisplay.os = 'android';
+            nativeDisplay.width = 2400 / 2.625;
+            nativeDisplay.height = 1080 / 2.625;
+        });
+
+        afterEach(() => {
+            nativeDisplay.os = 'ios';
+            nativeDisplay.width = 900;
+            nativeDisplay.height = 600;
+        });
+
+        function composer(keyboardHeight: number) {
+            return (
+                <AgentInput sessionId="session-1" sessionKeyboardHeight={keyboardHeight}
+                    maxPanelHeight={150} value={'Gallery witness\nSecond line'} placeholder="p"
+                    fieldAccessory={<React.Fragment>Dictate</React.Fragment>}
+                    onChangeText={mocks.onChangeText} onSend={mocks.onSend}
+                    autocompleteKinds={[]} autocompleteSuggestions={async () => []}
+                />
+            );
+        }
+
+        function fieldTools(screen: Awaited<ReturnType<typeof renderScreen>>) {
+            return screen.findAll((node) => node.props?.testID === 'agent-input-field-accessories');
+        }
+
+        it('omits the field tools while the Android keyboard is open and keeps Send', async () => {
+            const screen = await renderScreen(composer(560 / 2.625));
+            expect(screen.findAll((node) => node.props?.testID === 'session-composer-send').length).toBeGreaterThan(0);
+            expect(fieldTools(screen)).toHaveLength(0);
+            await screen.unmount();
+        });
+
+        it('brings the field tools back when the Android keyboard closes', async () => {
+            const screen = await renderScreen(composer(560 / 2.625));
+            await screen.update(composer(0));
+            expect(fieldTools(screen).length).toBeGreaterThan(0);
+            await screen.unmount();
+        });
     });
 
     describe('message history flicks', () => {
