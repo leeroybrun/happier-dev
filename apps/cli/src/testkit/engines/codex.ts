@@ -76,7 +76,7 @@ export const withCodexEngine = (async (run: (engine: CodexEngine) => Promise<voi
       // Codex commands offer no lasting answer; a file change does.
       grantableTool: { name: 'Patch', input: { path: '/work/a.txt' } },
       services: { exec: processes, logger: {
-        debug(message, fields) {
+        debug(message: string, fields?: Readonly<Record<string, unknown>>) {
           if (message === 'Unread Codex app-server event') unreadEvents.observe(fields?.type);
         },
         info() {}, warn() {}, error() {},
@@ -200,6 +200,7 @@ export const withCodexEngine = (async (run: (engine: CodexEngine) => Promise<voi
       if (readTurnStarts().length === activityBeforeRefusalAt) {
         return { code: -32000, message: "model 'gpt-6.1-sol' is not enabled in rustponsesapi" };
       }
+      return undefined;
     },
     // The app server confirms a steer with the message it added to the turn.
     beforeTurnSteerResponse: ({ socket, params }) => { socket.send(JSON.stringify({ method: 'item/completed', params: {

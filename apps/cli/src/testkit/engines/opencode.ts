@@ -280,10 +280,10 @@ export const withOpenCodeEngine = (run: (engine: SimulatedEngine & { vendor: Ope
   };
 
   const unreadEvents = createUnreadEventReport('OpenCode');
-  const { exec, logger, storage } = createContextFixture({ managedServerBaseUrl: 'http://127.0.0.1:4096' });
-  logger.debug.mockImplementation((message: string, fields?: Readonly<Record<string, unknown>>) => {
+  const { exec, logger: fixtureLogger, storage } = createContextFixture({ managedServerBaseUrl: 'http://127.0.0.1:4096' });
+  const logger = { ...fixtureLogger, debug(message: string, fields?: Readonly<Record<string, unknown>>) {
     if (message === 'Unread OpenCode server event') unreadEvents.observe(fields?.type);
-  });
+  } };
   const connectedAccounts = { getBinding: async () => null, watch(_purpose: string, listener: (event: Row) => void) {
     listener({ kind: 'resync', authorityChanged: false });
     return { dispose: () => undefined };
