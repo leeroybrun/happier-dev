@@ -1,3 +1,4 @@
+import { readOwnAccountXWingPublicKey } from '@/api/encryption/resourceDataKey';
 import { projectSessionHostHomeFeatures } from '@/features/sessionHostHomeFeatures';
 import { renewStoredCredentialsForActiveHome } from '@/auth/refreshStoredCredentials';
 import { rejectUnavailableSessionInputV1 } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
@@ -2582,6 +2583,7 @@ export async function startDaemon(
         const reconciler = createDaemonTeamCredentialDirectMaterialReconciler({
           token: credentials.token,
           accountId: externalActionAccountId,
+          readXWingPublicKey: () => readOwnAccountXWingPublicKey(credentials),
           signal: homeTransportCancellation.signal,
           homeDomainAction,
           shareAdmission: teamCredentialShareAdmission,

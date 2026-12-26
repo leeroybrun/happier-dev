@@ -103,6 +103,19 @@ describe('prepareTeamCredentialDirectMaterial', () => {
     })).resolves.toEqual({ ok: false, reason: 'recipient_unavailable' });
   });
 
+  it('uses the publishing Account’s local custody for its own encrypted copy', async () => {
+    const homeServerIdentityId = 'srv_team_direct';
+    const { census } = await createTeamCredentialDirectMaterialRecipientFixture({
+      homeServerIdentityId, recipientAccountId: 'recipient-1',
+    });
+    const prepared = {
+      ...input(), homeServerIdentityId,
+      expected: { ...current(), ...census, recipientContentPublicKey: undefined },
+      actor: { accountId: 'recipient-1', readXWingPublicKey: async () => new Uint8Array(1216).fill(61) },
+    };
+    await expect(prepareTeamCredentialDirectMaterial(prepared)).resolves.toEqual({ ok: false, reason: 'recipient_unavailable' });
+  });
+
   it('returns a typed cancellation before sealing', async () => {
     const controller = new AbortController();
     controller.abort(new Error('stop'));

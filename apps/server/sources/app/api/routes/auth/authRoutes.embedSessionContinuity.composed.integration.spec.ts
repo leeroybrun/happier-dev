@@ -633,7 +633,7 @@ describe('authRoutes (API-token Session and Embed continuity) (integration)', ()
             ]);
             const personDue = managedDue[0]?.recipient;
             if (personDue?.kind !== 'account') throw new Error('Expected the waiting person');
-            const personCopy = await sealCurrentSessionAccountRecipientV1({ currentRecipient: personDue.currentRecipient,
+            const personCopy = await sealCurrentSessionAccountRecipientV1({ actor: null, currentRecipient: personDue.currentRecipient,
                 accountId: person.id, homeId: serverIdentityId, sessionDataKey: managedKey, randomBytes });
             if (personCopy.kind !== 'prepared') throw new Error('Expected a sealed key for the waiting person');
             const deliver = (payload: object) => app.inject({ method: 'PATCH', url: `/v2/sessions/${managed}/data-key/envelopes`, headers: bearer(signed), payload });

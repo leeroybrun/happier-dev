@@ -1,3 +1,4 @@
+import type { OwnAccountSealActorV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
 import axios from 'axios';
 import { computeTeamCredentialSourceMemberKeyV1 } from '@happier-dev/protocol/teams/credentials/directMaterialV1';
 import { createServerHttpRequestBodyItemBudgetV1 } from '@happier-dev/protocol/server/http/requestBodyBoundsV1';
@@ -74,6 +75,7 @@ export async function reconcileTeamCredentialDirectMaterial(input: Readonly<{
   sourceMemberKey: string;
   fetchPreparation(input: PreparationInput): Promise<TeamCredentialDirectMaterialPreparationResponseV1>;
   shareAdmission: Pick<TeamCredentialShareAdmission, 'admit'>;
+  actor?: OwnAccountSealActorV1;
   resolveSourceSnapshot(input: Readonly<{
     source: AdmittedTeamCredentialSource;
     sourceMember: TeamCredentialSourceMemberV1;
@@ -259,6 +261,7 @@ export async function reconcileTeamCredentialDirectMaterial(input: Readonly<{
           teamId: page.teamId,
           resourceId: page.resourceId,
           recipientAccountId: recipient.recipientAccountId,
+          ...(input.actor ? { actor: input.actor } : {}),
           ...(input.signal ? { signal: input.signal } : {}),
         })
       )));

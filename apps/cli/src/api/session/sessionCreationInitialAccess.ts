@@ -17,6 +17,8 @@ import axios from '@/api/client/credentialAxios';
 import { setImmediate } from 'node:timers/promises';
 
 import { getRandomBytes } from '@/api/encryption';
+import { readOwnAccountXWingPublicKey } from '@/api/encryption/resourceDataKey';
+import { readAccountIdFromToken } from '@/cloud/decodeJwtPayload';
 import { openSessionDataEncryptionKeyForReseal } from '@/api/client/openSessionDataEncryptionKey';
 import type { StoredCredentials } from '@/persistence';
 import { configuration } from '@/configuration';
@@ -51,7 +53,7 @@ export async function prepareSessionInitialAccessDataKeyEnvelopes(params: Readon
     throw new SessionInitialAccessEnvelopeHostError('session_data_key_unavailable');
   }
   const result = await runSessionRecipientEnvelopePass({
-    sessionId: params.sessionId, token: params.token, serverHttpBaseUrl: params.serverHttpBaseUrl,
+    sessionId: params.sessionId, credentials: params.credentials, token: params.token, serverHttpBaseUrl: params.serverHttpBaseUrl,
     ...(params.signal ? { signal: params.signal } : {}),
     ...(params.isScopeCurrent ? { isScopeCurrent: params.isScopeCurrent } : {}),
     resolveSessionKey: () => opened,
@@ -69,6 +71,7 @@ type ServedSessionKey = NonNullable<Awaited<ReturnType<typeof openSessionDataEnc
  */
 export async function runSessionRecipientEnvelopePass(params: Readonly<{
   sessionId: string;
+  credentials: StoredCredentials;
   resolveSessionKey: () => ServedSessionKey | null | Promise<ServedSessionKey | null>;
   state?: 'owed';
   token: string;
@@ -77,6 +80,8 @@ export async function runSessionRecipientEnvelopePass(params: Readonly<{
   isScopeCurrent?: () => boolean;
 }>): Promise<SessionDataKeyPreparationPassResult> {
   const url = `${params.serverHttpBaseUrl}/v2/sessions/${encodeURIComponent(params.sessionId)}/data-key/envelopes`;
+  const accountId = readAccountIdFromToken(params.credentials.token);
+  const actor = accountId ? { accountId, readXWingPublicKey: () => readOwnAccountXWingPublicKey(params.credentials) } : null;
   let openedKey: Promise<ServedSessionKey | null> | null = null;
   let home: Promise<string | null | undefined> | undefined;
   const options = {
@@ -116,7 +121,7 @@ export async function runSessionRecipientEnvelopePass(params: Readonly<{
           continue;
         }
         const prepared = await sealSessionDataKeyEnvelopeItemV1({
-          item, sessionDataKey: key.dataKey, homeId: homeId ?? undefined, randomBytes: getRandomBytes,
+          item, sessionDataKey: key.dataKey, actor, homeId: homeId ?? undefined, randomBytes: getRandomBytes,
         });
         if (prepared.kind === 'prepared') entries.push(prepared.entry);
         else failedItemKeys.push(item.recipientAccountId);

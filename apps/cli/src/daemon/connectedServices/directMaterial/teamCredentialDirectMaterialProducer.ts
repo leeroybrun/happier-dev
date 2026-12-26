@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { computeTeamCredentialSourceMemberKeyV1, createTeamCredentialDirectMaterialOtherV1,
   createTeamCredentialDirectMaterialStoredV1 } from '@happier-dev/protocol/teams/credentials/directMaterialV1';
 import type { ResourceCurrentAccountRecipientV1 } from '@happier-dev/protocol/teams/resourceGrantAccessV1';
-import { resolveVerifiedResourceRecipientV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
+import { resolveResourceSealRecipientV1, type OwnAccountSealActorV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
 import type { TeamCredentialDirectMaterialPayloadV1, TeamCredentialDirectMaterialUpsertRequestV1, TeamCredentialSourceMemberV1 } from '@happier-dev/protocol/teams';
 import type { TeamCredentialSourceSnapshot } from '@/providers/broker/teamCredentialSourceSnapshot';
 
@@ -32,6 +32,7 @@ export type TeamCredentialDirectMaterialProducerInput = Readonly<{
   teamId: string;
   resourceId: string;
   recipientAccountId: string;
+  actor?: OwnAccountSealActorV1;
   randomBytes?: (length: number) => Uint8Array;
   signal?: AbortSignal;
 }>;
@@ -74,8 +75,8 @@ export async function prepareTeamCredentialDirectMaterial(
   let stored;
   try {
     if (expected.recipientMode === 'e2ee' && (expected.signedXWingRecipient || expected.recipientEd25519Pk)) {
-      const recipient = await resolveVerifiedResourceRecipientV1({
-        ...expected, homeId: input.homeServerIdentityId, accountId: input.recipientAccountId,
+      const recipient = await resolveResourceSealRecipientV1({
+        ...expected, homeId: input.homeServerIdentityId, accountId: input.recipientAccountId, actor: input.actor ?? null,
       });
       if (!recipient || recipient.bindingFingerprint !== expected.recipientContentPublicKeyFingerprint) {
         return { ok: false, reason: 'recipient_unavailable' };

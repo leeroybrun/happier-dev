@@ -153,6 +153,7 @@ export async function prepareSessionRecipientEnvelopes(params: Readonly<{
   isScopeCurrent: () => boolean;
 }>): Promise<void> {
   const result = await runSessionRecipientEnvelopePass({
+    credentials: params.credentials,
     sessionId: params.sessionId,
     state: 'owed',
     token: params.credentials.token,

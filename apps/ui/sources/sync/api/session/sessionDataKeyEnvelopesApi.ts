@@ -234,6 +234,8 @@ export function deliverDueSessionDataKeyEnvelopes(
                             case 'account': {
                                 const sealed = await sealCurrentSessionAccountRecipientV1({
                                     currentRecipient: recipient.currentRecipient, accountId: recipient.accountId,
+                                    actor: { accountId: authority.scope.accountId,
+                                        readXWingPublicKey: async () => await encryption.readOwnAccountXWingPublicKey?.() },
                                     sessionDataKey, homeId: homeId ?? undefined, randomBytes: getRandomBytes,
                                 });
                                 if (sealed.kind !== 'prepared') return null;
@@ -483,6 +485,8 @@ export async function prepareSessionDataKeyEnvelopesForScope(
             shareStatement = addRecipientsToShareStatementV1(shareStatement, [subject]) ?? undefined;
         }
         return await prepareCurrentSessionDataKeyEnvelopes({
+            actor: { accountId: bound.authority.scope.accountId,
+                readXWingPublicKey: async () => await encryption?.readOwnAccountXWingPublicKey?.() },
             sessionEncryptionMode,
             scope: {
                 session: { serverId: bound.authority.scope.serverId, sessionId: bound.sessionId },

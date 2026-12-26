@@ -409,6 +409,8 @@ export async function createUiPreparedSessionBirthV1<TStarted = never>(
                     const guard = { signal: signal!, check: account.assertCurrent,
                         isCurrent: () => !signal?.aborted && account.accountLifetime.isCurrent() };
                     return prepareCurrentSessionDataKeyEnvelopes({ sessionEncryptionMode: accountMode,
+                        actor: { accountId: account.accountId,
+                            readXWingPublicKey: async () => await encryption?.readOwnAccountXWingPublicKey?.() },
                         scope: { session: { serverId: account.serverId, sessionId: birth.sessionId } },
                         transport: createEnvelopeTransport({ authority: account, guard, sessionId: birth.sessionId }),
                         sessionDataKey: sessionKey?.dataKey ?? null,

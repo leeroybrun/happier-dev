@@ -273,6 +273,16 @@ describe('prepareMembershipHistorySessionDataKeyEnvelopes', () => {
         expect(transport.patchPage).not.toHaveBeenCalled();
     });
 
+    it('refuses the preparing Account’s recipient row if it does not match local custody', async () => {
+        const transport = createTransport([readyPage({ sessionSeeds: [1] })]);
+        const encryption = await createEncryption();
+        const input = { scope, transport, encryption, isHostScopeCurrent: () => true,
+            actor: { accountId: RECIPIENT_ACCOUNT_ID, readXWingPublicKey: async () => new Uint8Array(1216).fill(61) } };
+
+        await expect(prepareMembershipHistorySessionDataKeyEnvelopes(input)).resolves.toMatchObject({ status: 'invalid_recipient_binding' });
+        expect(transport.patchPage).not.toHaveBeenCalled();
+    });
+
     it('rejects a page whose target Account no longer matches the captured recipient', async () => {
         const transport = createTransport([
             readyPage({ sessionSeeds: [1], recipientAccountId: 'account-replacement' }),

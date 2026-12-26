@@ -967,7 +967,7 @@ describe("Layout-1 Session constructor (SQLite integration)", () => {
                     const entries: Array<PatchSessionDataKeyEnvelopesV1['entries'][number]> = [];
                     const failedItemKeys: string[] = [];
                     for (const item of items) {
-                        const result = await sealSessionDataKeyEnvelopeItemV1({ item, sessionDataKey: dataKey, homeId, randomBytes: tweetnacl.randomBytes });
+                        const result = await sealSessionDataKeyEnvelopeItemV1({ item, actor: null, sessionDataKey: dataKey, homeId, randomBytes: tweetnacl.randomBytes });
                         if (result.kind === "prepared") entries.push(result.entry);
                         else failedItemKeys.push(item.recipientAccountId);
                     }

@@ -367,7 +367,7 @@ describe("Composed two-Account Teams journey (SQLite integration)", () => {
 
         // A seals for exactly the recipient the Home just named, as a client does.
         const item = pending.json().items.find((row: { recipientAccountId: string }) => row.recipientAccountId === state.bId);
-        const sealed = await sealSessionDataKeyEnvelopeItemV1({ item, homeId, sessionDataKey, randomBytes: tweetnacl.randomBytes });
+        const sealed = await sealSessionDataKeyEnvelopeItemV1({ item, actor: null, homeId, sessionDataKey, randomBytes: tweetnacl.randomBytes });
         if (sealed.kind !== "prepared") throw new Error(`B's key could not be sealed: ${sealed.kind}`);
         const patched = await app.inject({
             method: "PATCH",

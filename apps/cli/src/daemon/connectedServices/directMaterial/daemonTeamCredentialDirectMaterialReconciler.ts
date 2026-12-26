@@ -138,6 +138,7 @@ function connectedMember(account: QualifiedConnectedAccountRef): TeamCredentialS
 export function createDaemonTeamCredentialDirectMaterialReconciler(params: Readonly<{
   token: string;
   accountId: string;
+  readXWingPublicKey?: () => Promise<Uint8Array | null | undefined>;
   signal?: AbortSignal;
   isAccountChangesObserverCurrent?: () => boolean;
   homeDomainAction: HomeDomainAction;
@@ -260,6 +261,8 @@ export function createDaemonTeamCredentialDirectMaterialReconciler(params: Reado
             teamId: resource.teamId,
             resourceId: resource.id,
             sourceMemberKey,
+            actor: { accountId: params.accountId,
+                ...(params.readXWingPublicKey ? { readXWingPublicKey: params.readXWingPublicKey } : {}) },
             fetchPreparation: (request) => {
               readsIssued.preparationPages++;
               return fetchTeamCredentialDirectMaterialPreparation({

@@ -1,3 +1,4 @@
+import type { OwnAccountSealActorV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
 import { ENCRYPTED_DATA_KEY_V1_BYTES } from '@happier-dev/protocol/crypto/encryptedDataKeyEnvelopeV1';
 import { resolvePortableServerIdentityForRoutingId } from '@/sync/domains/server/resolvePortableServerIdentityForRoutingId';
 import { sealSessionDataKeyEnvelopeItemV1, type PreparedSessionDataKeyEnvelopeItemV1 } from '@happier-dev/protocol/sessions/encryption/prepareSessionDataKeyEnvelopeItemV1';
@@ -107,6 +108,7 @@ export type PrepareCurrentSessionParams = Readonly<{
     /** Explicit repair from the diagnostic, including a structurally prepared envelope. */
     reprepareRecipientAccountId?: string;
     scope: CurrentSessionPreparationScope;
+    actor?: OwnAccountSealActorV1;
     transport: CurrentSessionDataKeyEnvelopeTransport;
     /**
      * The standalone per-Session DEK this client already opened and proved is this Session's
@@ -248,7 +250,7 @@ export async function prepareCurrentSessionDataKeyEnvelopes(
             };
             const homeId = resolvePortableServerIdentityForRoutingId(scope.session.serverId);
             const prepared = await mapAsyncCryptoBatchWithYield(shared, async item => notePreparation(item, await sealSessionDataKeyEnvelopeItemV1({
-                    item, sessionDataKey, homeId: homeId ?? undefined, randomBytes: getRandomBytes,
+                    item, sessionDataKey, actor: params.actor ?? null, homeId: homeId ?? undefined, randomBytes: getRandomBytes,
                 })), { ...batchOptions, isCurrent: isScopeCurrent });
             const entries = prepared.filter((entry) => entry !== null);
             return { entries, failedItemKeys };

@@ -1,4 +1,4 @@
-import { resolveVerifiedResourceRecipientV1, sealAccountRecipientDataKey } from '../../teams/resourceRecipientKeyPreparationV1.js';
+import { AccountRecipientKeyUnavailableError, resolveResourceSealRecipientV1, sealAccountRecipientDataKey, type OwnAccountSealActorV1 } from '../../teams/resourceRecipientKeyPreparationV1.js';
 import { decodeBase64, encodeBase64 } from '../../crypto/base64.js';
 import { sealEncryptedDataKeyEnvelopeV1 } from '../../crypto/encryptedDataKeyEnvelopeV1.js';
 import { loadXWingDraft11 } from '../../crypto/xWingDraft11.js';
@@ -36,6 +36,7 @@ export async function sealSessionEmbedRecipientEnvelopeV1(input: Readonly<{
 /** Resolve the page's signed Account recipient against the independently captured Home. */
 export async function sealSessionDataKeyEnvelopeItemV1(params: Readonly<{
   item: SessionDataKeyEnvelopeItemV1;
+  actor: OwnAccountSealActorV1 | null;
   sessionDataKey: Uint8Array;
   homeId?: string;
   randomBytes: (length: number) => Uint8Array;
@@ -44,13 +45,14 @@ export async function sealSessionDataKeyEnvelopeItemV1(params: Readonly<{
   if (!item.currentRecipient) return { kind: 'setup_required',
     reason: item.contentKey.status === 'unavailable' ? item.contentKey.reason : 'encryption_setup_required' };
   return await sealCurrentSessionAccountRecipientV1({
-    currentRecipient: item.currentRecipient, accountId: item.recipientAccountId, homeId, sessionDataKey, randomBytes,
+    currentRecipient: item.currentRecipient, accountId: item.recipientAccountId, actor: params.actor, homeId, sessionDataKey, randomBytes,
   });
 }
 
 /** Use the same signed recipient for ordinary Session preparation and due-grant delivery. */
 export async function sealCurrentSessionAccountRecipientV1(params: Readonly<{
   currentRecipient: ResourceCurrentAccountRecipientV1;
+  actor: OwnAccountSealActorV1 | null;
   accountId: string;
   homeId?: string | undefined;
   sessionDataKey: Uint8Array;
@@ -58,8 +60,11 @@ export async function sealCurrentSessionAccountRecipientV1(params: Readonly<{
 }>): Promise<Exclude<PreparedSessionDataKeyEnvelopeItemV1, { kind: 'setup_required' }>> {
   const { currentRecipient, accountId, homeId, sessionDataKey, randomBytes } = params;
   if (!homeId) return { kind: 'invalid_binding' };
-  const recipient = await resolveVerifiedResourceRecipientV1({
-    ...currentRecipient, homeId, accountId,
+  const recipient = await resolveResourceSealRecipientV1({
+    ...currentRecipient, homeId, accountId, actor: params.actor,
+  }).catch((error: unknown) => {
+    if (error instanceof AccountRecipientKeyUnavailableError) return null;
+    throw error;
   });
   if (!recipient) return { kind: 'invalid_binding' };
   return { kind: 'prepared', entry: await sealAccountRecipientDataKey({

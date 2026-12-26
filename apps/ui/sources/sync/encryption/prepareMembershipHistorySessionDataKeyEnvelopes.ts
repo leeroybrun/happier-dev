@@ -1,4 +1,4 @@
-import { resolveVerifiedResourceRecipientV1, sealAccountRecipientDataKey, type VerifiedOtherResourceRecipientV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
+import { AccountRecipientKeyUnavailableError, resolveResourceSealRecipientV1, sealAccountRecipientDataKey, type OwnAccountSealActorV1, type VerifiedOtherResourceRecipientV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
 import { getRandomBytes } from '@/platform/cryptoRandom';
 import { resolvePortableServerIdentityForRoutingId } from '@/sync/domains/server/resolvePortableServerIdentityForRoutingId';
 import { shareStatementNamesRecipientV1 } from '@happier-dev/protocol/teams/shareStatementV1';
@@ -103,6 +103,7 @@ export type MembershipHistoryPreparationEncryption =
 
 export type PrepareMembershipHistoryParams = Readonly<{
     scope: MembershipHistoryPreparationScope;
+    actor?: OwnAccountSealActorV1;
     transport: MembershipSessionDataKeyEnvelopeTransport;
     /** The canonical Account key-opening owner; it owns Protocol/native routing and telemetry. */
     encryption: MembershipHistoryPreparationEncryption;
@@ -182,8 +183,11 @@ export async function prepareMembershipHistorySessionDataKeyEnvelopes(
             let verified: VerifiedTargetBinding | null;
             {
                 const homeId = resolvePortableServerIdentityForRoutingId(scope.serverId);
-                const recipient = homeId && page.currentRecipient ? await resolveVerifiedResourceRecipientV1({
-                    ...page.currentRecipient, homeId, accountId: scope.recipientAccountId,
+                const recipient = homeId && page.currentRecipient ? await resolveResourceSealRecipientV1({
+                    ...page.currentRecipient, homeId, accountId: scope.recipientAccountId, actor: params.actor ?? null,
+                }).catch((error: unknown) => {
+                    if (error instanceof AccountRecipientKeyUnavailableError) return null;
+                    throw error;
                 }) : null;
                 if (!isScopeCurrent()) return { items: [], nextCursor: null };
                 verified = recipient ? { kind: 'current', recipient } : null;

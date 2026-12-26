@@ -271,6 +271,8 @@ export async function prepareMembershipHistoryEnvelopesForScope(
             if (!encryption) throw new SessionAccessApiError('session_data_key_unavailable');
             const transport = createMembershipEnvelopeTransport(bound);
             return await prepareMembershipHistorySessionDataKeyEnvelopes({
+                actor: { accountId: bound.authority.scope.accountId,
+                    readXWingPublicKey: async () => await encryption.readOwnAccountXWingPublicKey?.() },
                 scope: {
                     serverId: bound.authority.scope.serverId,
                     teamId: options.address.teamId,

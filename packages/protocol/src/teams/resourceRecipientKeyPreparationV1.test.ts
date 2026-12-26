@@ -41,7 +41,17 @@ async function fixture() {
   return { dataKey, peerRecipient: peer.recipient, ownerEnvelope, census };
 }
 
+import { sealCurrentSessionAccountRecipientV1 } from '../sessions/encryption/prepareSessionDataKeyEnvelopeItemV1.js';
+
 describe('shared resource key-holder preparation', () => {
+  it('uses the sealing Account’s own custody for a Session recipient', async () => {
+    const [current, local] = await Promise.all([enrolled('owner'), enrolled('owner')]);
+    const input = {
+      currentRecipient: current.row, homeId, accountId: 'owner', randomBytes, sessionDataKey: randomBytes(32),
+      actor: { accountId: 'owner', readXWingPublicKey: async () => local.recipient.publicKey },
+    };
+    await expect(sealCurrentSessionAccountRecipientV1(input)).resolves.toEqual({ kind: 'invalid_binding' });
+  });
   it.each(['account', undefined] as const)('preserves Account authorship through an own-key refresh (%s)', async authoredBy => {
     const { dataKey, ownerEnvelope, census } = await fixture();
     const owner = census.recipients.find(row => row.recipientAccountId === 'owner')!;
