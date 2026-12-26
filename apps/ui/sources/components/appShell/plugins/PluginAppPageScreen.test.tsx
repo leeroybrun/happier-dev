@@ -1605,6 +1605,29 @@ describe('plugin app page host route (EU-5b)', () => {
         );
     });
 
+    it('explains why a cold page is unavailable when its installed Machine is offline', async () => {
+        const { publishMachineInventoryForTest } = await import('@/dev/testkit/harness/machinePresence');
+        const lifetime = pluginSurfaceAccountLifetime.value!;
+        const installedMachine = createMachineFixture({ id: 'notes-machine', active: false, activeAt: 0 });
+        const otherMachine = createMachineFixture({ id: 'other-machine', active: true, activeAt: Date.now() });
+        await publishMachineInventoryForTest(lifetime.scope, [installedMachine, otherMachine]);
+        replacePluginAccountAvailabilityProjection({ scope: lifetime.scope, snapshot: {
+            availabilityCursor: 2, intentReads: [], snapshots: [], materializations: [{
+                serverIdentityId: 'srv_account_one', machineId: installedMachine.id, materializationId: 'notes-install',
+                pluginId: NOTES_PLUGIN_ID, version: '1.0.0', sourceClass: 'localPath', portableRelease: false,
+                uiArtifacts: [], enabled: true, trustState: 'trusted', observedAt: 1,
+            }],
+        } });
+
+        const screen = await renderPage({ projection: daemonProjection({
+            machineId: otherMachine.id,
+            primaryPage: { pluginId: JOURNAL_PLUGIN_ID, localId: 'journal', label: 'Journal' },
+        }) });
+
+        expect(screen.findByTestId('plugin-app-page-unavailable')).toBeTruthy();
+        expect(screen.getTextContent()).toContain('pluginSurfaces.state.offline.titleNothingLoaded');
+    });
+
     it('keeps a restored deep link pending until the app projection has described its exact page', async () => {
         const { PluginAppPageScreen } = await import('./PluginAppPageScreen');
         const { AppShellPluginUiProjectionValueProvider } = await import('./AppShellPluginUiProjection');
@@ -1937,6 +1960,73 @@ describe('plugin app page host route (EU-5b)', () => {
         const action = headerScreen.findByTestId('plugin-app-page-header-action:refresh-notes');
 
         await vi.waitFor(() => expect(action?.props.disabled).toBe(false));
+    });
+
+    it('runs a declarative page button on the Machine that supplies its daemon Action', async () => {
+        routerLocation.pathname = NOTES_PAGE_PATH;
+        const { createStablePluginDeclarativeModel } = await import('@happier-dev/protocol/plugins/contributions/ui');
+        const { mergeInstalledPluginUiProjections } = await import('@/sync/domains/plugins/ui/projectionUnion');
+        const { publishMachineInventoryForTest } = await import('@/dev/testkit/harness/machinePresence');
+        const { createPlainMachineRowFixture } = await import('@/dev/testkit/fixtures/machineFixtures');
+        const machine = storage.getState().machines['machine-1']!;
+        const scope = pluginSurfaceAccountLifetime.value!.scope;
+        const { access } = createPlainMachineRowFixture({ id: machine.id, accountId: scope.accountId });
+        await publishMachineInventoryForTest(scope, [{ ...machine, access, activeAt: Date.now() }]);
+        replacePluginAccountAvailabilityProjection({ scope, snapshot: {
+            availabilityCursor: 2, intentReads: [], snapshots: [], materializations: [{
+                serverIdentityId: 'srv_account_one', machineId: machine.id, materializationId: 'notes-install',
+                pluginId: NOTES_PLUGIN_ID, version: '1.0.0', sourceClass: 'localPath', portableRelease: false,
+                uiArtifacts: [], enabled: true, trustState: 'trusted', observedAt: 1,
+            }],
+        } });
+        const wire = PluginProjectionV2Schema.parse(daemonProjection({ withoutContributionPoints: true }));
+        const qualifiedActionId = `${NOTES_PLUGIN_ID}/refresh`;
+        const key = `surfacePlacement:${NOTES_PLUGIN_ID}:notes`;
+        const placement = wire.familiesById.pluginUi!.entriesById[key]!;
+        const model = (occurrenceId?: string) => createStablePluginDeclarativeModel({
+            pluginId: NOTES_PLUGIN_ID,
+            occurrenceId,
+            renderer: { id: 'notes-renderer', kind: 'declarative', root: {
+                kind: 'group', title: 'Notebook', children: [
+                    { kind: 'action', action: 'refresh', label: 'Refresh notes', input: { note: 'hello' } },
+                ],
+            } },
+            settings: [],
+            actions: [{ pluginId: NOTES_PLUGIN_ID, localId: 'refresh' }],
+            availability: { visible: true, enabledActions: { [qualifiedActionId]: occurrenceId !== undefined } },
+        });
+        const renderer = { kind: 'declarative', contributionId: 'notes-renderer' } as const;
+        Object.assign(placement, { renderer: { ...renderer, model: model(wire.installedPackagesById[NOTES_PLUGIN_ID]!.occurrenceId) } });
+        delete wire.familiesById.pluginUi!.entriesById[`reactNativeBundle:${NOTES_PLUGIN_ID}:notes-renderer`];
+        contributionProjectionDescribeMock.mockResolvedValue({ protocolVersion: 1, projection: wire });
+        const execute = vi.fn(async (_machineId: string, _payload: unknown) => ({ ok: true, result: null }));
+        preparationRpc.answer = async (method, payload, machineId) => {
+            if (method === RPC_METHODS.DAEMON_PLUGIN_ACTION_SCHEMAS_READ) return { ok: true, inputSchema: { type: 'object' } };
+            if (method === RPC_METHODS.DAEMON_PLUGIN_STRUCTURED_MESSAGE_ACTION_EXECUTE) return execute(machineId, payload);
+            throw new Error(`Unexpected action RPC: ${method}`);
+        };
+        const live = composeAppProjection(wire);
+        const installed = normalizePluginUiProjection(PluginProjectionV2Schema.parse(wire));
+        const declaration = installed.surfacePlacementsById[key]!;
+        const projection = mergeInstalledPluginUiProjections([{
+            ...installed,
+            generation: null,
+            surfacePlacementsById: { [key]: {
+                ...declaration, occurrenceId: undefined, hostSupplies: [], renderer: { ...renderer, model: model() },
+            } },
+        }], live)!;
+        const render = await createPageRenderer({ machineId: null, serverId: null });
+        const screen = await renderScreen(render(projection));
+        const buttonId = `plugin-declarative-action:${qualifiedActionId}`;
+        await vi.waitFor(() => expect(screen.getTextContent()).toContain('Notebook'));
+        await vi.waitFor(() => expect(
+            screen.findByTestId(buttonId)?.props.disabled,
+            screen.getTextContent(),
+        ).toBe(false));
+        await screen.pressByTestIdAsync(buttonId);
+        await vi.waitFor(() => expect(execute).toHaveBeenCalledWith(machine.id, expect.objectContaining({
+            qualifiedActionId, input: { note: 'hello' },
+        })));
     });
 
     it('mounts a page of a plugin without contribution points without a second request', async () => {

@@ -764,6 +764,30 @@ describe('PluginSettingsPageScreen', () => {
         }
     });
 
+    it('says that the only computer with the plugin is off', async () => {
+        appShellState.hasEstablishingMembers = true;
+        const { replacePluginAccountAvailabilityProjection, clearPluginAccountAvailabilityProjection } = await import(
+            '@/sync/domains/plugins/availability/projection');
+        const { publishMachineInventoryForTest } = await import('@/dev/testkit/harness/machinePresence');
+        const { createMachineFixture } = await import('@/dev/testkit/fixtures/machineFixtures');
+        const scope = captureActiveServerAccountScopeLifetime()?.scope;
+        if (!scope) throw new Error('The Settings fixture needs an active Account');
+        await publishMachineInventoryForTest(scope, [createMachineFixture({ id: 'machine-off', active: false, activeAt: 0 })]);
+        replacePluginAccountAvailabilityProjection({ scope, snapshot: { availabilityCursor: 1, intentReads: [], snapshots: [],
+            materializations: [{ serverIdentityId: 'srv_account_a', machineId: 'machine-off', materializationId: 'install-off',
+                pluginId: 'examples.away', version: '1.0.0', sourceClass: 'localPath', portableRelease: false,
+                uiArtifacts: [], enabled: true, trustState: 'trusted', observedAt: 1 }] } });
+        try {
+            const { PluginSettingsPageScreen } = await import('./PluginSettingsPageScreen');
+            await renderScreen(<PluginSettingsPageScreen pluginId="examples.away" pageId="settings" />);
+
+            expect(fallbackSpy.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({
+                testID: 'plugin-settings-page-unavailable', reason: 'localized:pluginSurfaces.state.offline.titleNothingLoaded' }));
+        } finally {
+            clearPluginAccountAvailabilityProjection();
+        }
+    });
+
     it('keeps an unknown page at its own unavailable route instead of redirecting to another plugin', async () => {
         const { PluginSettingsPageScreen } = await import('./PluginSettingsPageScreen');
 

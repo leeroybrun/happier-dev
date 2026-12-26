@@ -447,7 +447,9 @@ export function PluginPageContent(props: Readonly<{
         }); },
     } : undefined;
     const chromeTitle = resolvePluginPageView(page, props.views, props.pluginId, selectedView)?.label ?? null;
-    const catalogState = usePluginPageCatalogState(props.pluginId, isVisible && page === null);
+    const catalogState = usePluginPageCatalogState(
+        props.pluginId, isVisible && page === null && props.subPath !== null, props.contextualExecutionTarget,
+    );
     const declarationPending = props.subPath !== null && page === null
         && (catalogState === 'pending' || (accountLifetime === null && props.accountScopeRestoring === true));
     // Until a declaration names a plugin, its package's display name is its id.
@@ -618,7 +620,8 @@ export function PluginPageContent(props: Readonly<{
                     testID="plugin-app-page-unavailable"
                     subjectName={pluginName ?? props.pluginId}
                     reasonCode={unavailableReasonCode}
-                    reason={page?.disabledReasonCode ? page.disabledReason ?? undefined : undefined}
+                    reason={catalogState === 'offline' ? t('pluginSurfaces.state.offline.titleNothingLoaded')
+                        : page?.disabledReasonCode ? page.disabledReason ?? undefined : undefined}
                     action={recoveryAction}
                 />
             </>

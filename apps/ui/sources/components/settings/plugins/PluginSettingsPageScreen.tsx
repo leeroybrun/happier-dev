@@ -83,7 +83,9 @@ export const PluginSettingsPageScreen = React.memo(function PluginSettingsPageSc
             })
             : null
     ), [appShell.pluginUiProjection, localize, locale, props.pageId, props.pluginId]);
-    const catalogPending = usePluginPageCatalogState(props.pluginId, isFocused && destination === null) === 'pending';
+    const catalogState = usePluginPageCatalogState(props.pluginId ?? '',
+        isFocused && destination === null && props.pluginId !== null && props.pageId !== null && props.subPath !== null);
+    const catalogPending = catalogState === 'pending';
     const needsMachineExecution = destination !== null && isPluginSurfaceMachineBound({
         pluginId: destination.page.pluginId, surface: destination.page, projection: appShell.pluginUiProjection,
     });
@@ -230,7 +232,8 @@ export const PluginSettingsPageScreen = React.memo(function PluginSettingsPageSc
     if (!destination) {
         // A removed, malformed, or stale page remains at its own
         // generic route. It is never redirected to a different plugin/page.
-        return renderFallbackPage(<PluginSurfaceFallback testID="plugin-settings-page-unavailable" action={recoveryAction} />);
+        return renderFallbackPage(<PluginSurfaceFallback testID="plugin-settings-page-unavailable" action={recoveryAction}
+            reason={catalogState === 'offline' ? t('pluginSurfaces.state.offline.titleNothingLoaded') : undefined} />);
     }
 
     // The shared host evaluates policy before projecting resolving selection as

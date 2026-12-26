@@ -12,6 +12,8 @@ import {
 import { HomeMtlsMappingReviewV1Schema } from '@happier-dev/protocol/home/governance/settings';
 import { isDeploymentTelemetryNotSetUpV1 } from '@happier-dev/protocol/deployments/deploymentTelemetryV1';
 import { readDeploymentInstallationReplacementRefusalV1, readDeploymentRefusalRecoveryV1 } from '@happier-dev/protocol/deployments/deploymentFailureRecoveryV1';
+import { ActionInputIssueSchema } from '@happier-dev/protocol/actions/executor/actionInputValidation';
+import { parseQualifiedPluginActionId } from '@happier-dev/protocol/plugins/actions/qualifiedActionId';
 import { isRecord } from '@happier-dev/protocol/inputs/inputRecords';
 import { MACHINE_MANAGE_REQUIRED, MACHINE_MANAGE_REQUIRED_MESSAGE } from '@happier-dev/protocol/machines/machineAccessV1';
 import { describeAccountRoleSettingsStartRefusalV1 } from '@happier-dev/protocol/prompts/roles/roleOverrideRecordV1';
@@ -88,6 +90,14 @@ export function resolveActionFailureMessage(
   if (settings) return settings.message;
   const unregisteredComputer = describeUnregisteredComputerRefusal(details);
   if (unregisteredComputer) return unregisteredComputer;
+  if (errorCode === 'invalid_parameters' && (!message || message === errorCode)
+    && parseQualifiedPluginActionId(options?.actionId) && isRecord(details) && Array.isArray(details.issues)
+    && details.issues.some(entry => {
+      const issue = ActionInputIssueSchema.safeParse(entry).data;
+      return issue?.code === 'unknown_action' && issue.path.length === 1 && issue.path[0] === 'id';
+    })) {
+    return 'No plugin on that computer offers this Action. Check the Action’s name and where the plugin is installed.';
+  }
   if (errorCode === 'home_mtls_mapping_review') return describeCertificateMappingReview(details) ?? message;
   if (errorCode === 'session_crew_unavailable') return 'Could not change this Session’s Crew.';
   if (errorCode === 'session_model_not_saved') return 'The Session uses this model until it ends, but the choice isn’t saved. Only the owner of the Session can save it.';

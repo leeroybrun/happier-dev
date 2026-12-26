@@ -434,6 +434,27 @@ it.each(['source export', 'private checkout'] as const)('prints the closed %s re
   expect(process.exitCode).toBe(1);
 });
 
+it('explains when a selected computer cannot supply a plugin Action definition', async () => {
+  const executor = createActionExecutor(createUnavailableActionTransportDeps());
+  const output = captureStdoutJsonOutput<unknown>();
+
+  await handleActionsCommand([
+    'invoke', 'acme.reports/actions/run', '--machine-id', 'other-host', '--input-json', '{}', '--json',
+  ], {
+    readCredentialsFn: async () => ({ token: 'fixture', encryption: null, credentialProvenance: 'stored_session' }),
+    createExecutorFn: () => ({ ...executor, resolveSessionTarget: async id => ({ ok: true, sessionId: id }) }),
+  });
+
+  expect(output.json(), output.chunks.join('')).toMatchObject({
+    ok: false, kind: 'actions_invoke', error: {
+      code: 'invalid_parameters',
+      message: 'No plugin on that computer offers this Action. Check the Action’s name and where the plugin is installed.',
+      details: { issues: [{ code: 'unknown_action', path: ['id'] }] },
+    },
+  });
+  expect(process.exitCode).toBe(1);
+});
+
 it('falls through action.spec.get access_denied only for canonical deployment Link-read carrier database actions', async () => {
   const executed: Array<{ actionId: string; input: unknown }> = [];
   const makeExecutor = () => ({

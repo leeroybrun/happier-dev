@@ -374,6 +374,13 @@ function deriveInstalledPluginUiProjection(
                 }
                 if (declaration && Array.isArray(declaration.hostSupplies)
                     && (!declaration.occurrenceId || declaration.hostAccountOrigin)) {
+                    const livePlacement = asRecord(entry);
+                    // Declarative Action bindings are stamped inside the renderer model as well as on
+                    // the placement. Take those stamps from the same Machine when authored content agrees.
+                    const useLiveDeclarativeRenderer = !declaration.hostAccountOrigin && livePlacement?.occurrenceId
+                        && asRecord(declaration.renderer)?.kind === 'declarative'
+                        && sameStrictJsonValue(readDeclarationComparisonSnapshot(declaration, comparisons).renderer,
+                            readDeclarationComparisonSnapshot(livePlacement, comparisons).renderer, declarationComparisonOptions);
                     assignOwnEntry(declared, key, Object.freeze(Object.assign({}, declared[key], {
                         hostSupplies: readPluginUiContributionSupplies(entry),
                         // Account surfaces retain their own custody; these supplies
@@ -381,10 +388,11 @@ function deriveInstalledPluginUiProjection(
                         // surfaces retain the selected producer's launch identity.
                         ...(!declaration.hostAccountOrigin && (declaration.contributionKind === 'surfacePlacement' || declaration.contributionKind === 'settingsPage')
                             ? {
-                                runtime: asRecord(entry)?.runtime ?? declaration.runtime,
-                                occurrenceId: asRecord(entry)?.occurrenceId,
-                                executionOrigin: asRecord(entry)?.executionOrigin,
-                                hostOrigin: asRecord(entry)?.hostOrigin,
+                                runtime: livePlacement?.runtime ?? declaration.runtime,
+                                occurrenceId: livePlacement?.occurrenceId,
+                                executionOrigin: livePlacement?.executionOrigin,
+                                hostOrigin: livePlacement?.hostOrigin,
+                                ...(useLiveDeclarativeRenderer ? { renderer: livePlacement.renderer } : {}),
                             } : {}),
                     })));
                     continue;
