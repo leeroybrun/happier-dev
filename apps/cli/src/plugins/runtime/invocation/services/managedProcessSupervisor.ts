@@ -2552,6 +2552,10 @@ export function createManagedServiceProcessSupervisorHost(params: Readonly<{
                         } : undefined,
                         processOwner,
                         scope.executionKind,
+                        // Finite daemon invocations (including preflight) have no successor.
+                        // Session and independently retained services have their own lifetime.
+                        custodyOwner === 'daemon' && !scope.sessionId && !scope.independentInvocation
+                            && !scope.executionKind ? true : undefined,
                     );
                 try {
                     // Runner qualifiers belong to the original proxy Exec;
