@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ChildProcessWithoutNullStreams, SpawnOptions, spawn } from 'node:child_process';
 import { PassThrough, Readable, type Writable } from 'node:stream';
+import { onTestFinished } from 'vitest';
+import { spawnMemberEffectWorker, type MemberCheckoutWorkerObservation } from '@/daemon/agentIsolation/memberEffectWorker.testkit';
 import { readAgentLaunchFrame } from '@/daemon/agentIsolation/agentLaunchFrame';
 
 type Mount = Readonly<{ path: string; backing: string; uid: number; gid: number; mode: number }>;
@@ -14,6 +16,7 @@ export const workspaceCheckoutNativeBoundary = {
   mounts: [] as Mount[],
   accountLookups: new Map<string, string>(),
   launch: undefined as undefined | ((input: Readable, output: Writable) => Promise<void>),
+  memberProcess: undefined as (MemberCheckoutWorkerObservation & { workspaceRoot: string }) | undefined,
   childFailure: undefined as unknown,
   phases: [] as string[],
   runAsUsers: [] as string[],
@@ -21,7 +24,7 @@ export const workspaceCheckoutNativeBoundary = {
   reset() {
     this.identity.disable();
     this.privateRoot = ''; this.privateRoots = []; this.memberUnreadableRoots = []; this.mounts = []; this.accountLookups.clear(); this.launch = undefined;
-    this.childFailure = undefined; this.phases = []; this.runAsUsers = []; this.completed = false;
+    this.memberProcess = undefined; this.childFailure = undefined; this.phases = []; this.runAsUsers = []; this.completed = false;
   },
 };
 
@@ -87,6 +90,24 @@ export async function runWorkspaceCheckoutCwdBoundary(bytes: Uint8Array, signal:
 export function spawnWorkspaceCheckoutNativeBoundary(spawnChild: typeof spawn, options: SpawnOptions): WorkspaceCheckoutNativeChild {
   const boundary = workspaceCheckoutNativeBoundary;
   boundary.phases.push('native_spawn');
+  if (boundary.memberProcess) {
+    const checkout = boundary.memberProcess;
+    const home = boundary.mounts.find(mount => mount.path === checkout.expectedIdentity.home);
+    const workspace = boundary.mounts.find(mount => mount.path === checkout.workspaceRoot);
+    if (!home) throw new Error('Missing native member home');
+    const child = spawnMemberEffectWorker({ actualSpawn: spawnChild, options, backing: home.backing, checkout,
+      ...(workspace ? { workspace: { root: workspace.path, backing: workspace.backing } } : {}) });
+    if (!child.stdin || !child.stdout || !child.stderr) throw new Error('Native worker pipes are unavailable');
+    const closed = new Promise<void>(resolve => child.once('close', () => {
+      boundary.phases.push('native_worker_ended', 'native_closed');
+      resolve();
+    }));
+    onTestFinished(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await closed;
+    });
+    return Object.assign(child, { stdin: child.stdin, stdout: child.stdout, stderr: child.stderr });
+  }
   class NativeOutput extends PassThrough {
     override emit(event: string | symbol, ...values: unknown[]): boolean {
       return boundary.identity.run('daemon', () => super.emit(event, ...values));

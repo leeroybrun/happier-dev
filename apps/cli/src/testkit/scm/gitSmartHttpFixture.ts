@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
@@ -29,6 +29,7 @@ export async function startGitSmartHttpFixture(input: Readonly<{
     authorization?: string;
     branch?: string;
     host?: string;
+    handleRequest?: (request: IncomingMessage, response: ServerResponse) => boolean;
 }>): Promise<GitSmartHttpFixture> {
     const rootDirectory = await mkdtemp(join(tmpdir(), 'git-smart-http-'));
     const sourceRepositoryPath = join(rootDirectory, 'source');
@@ -37,6 +38,7 @@ export async function startGitSmartHttpFixture(input: Readonly<{
     const requests: GitSmartHttpRequest[] = [];
     const children = new Set<ChildProcessWithoutNullStreams>();
     const server = createServer((request, response) => {
+        if (input.handleRequest?.(request, response)) return;
         const url = new URL(request.url ?? '/', 'http://fixture.invalid');
         response.once('close', () => {
             requests.push({

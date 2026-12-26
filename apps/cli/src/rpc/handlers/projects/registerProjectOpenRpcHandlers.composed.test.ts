@@ -128,7 +128,7 @@ vi.mock('node:child_process', async original => {
   const { workspaceCheckoutNativeBoundary, spawnWorkspaceCheckoutNativeBoundary } = await import('@/workspaces/activation/workspaceCheckoutNative.testkit');
   const execFileBoundary = (...args: unknown[]) => {
     if (args[0] === 'sudo' && Array.isArray(args[1]) && args[1].at(-1) === 'agent-launch'
-      && workspaceCheckoutNativeBoundary.launch) {
+      && (workspaceCheckoutNativeBoundary.launch || workspaceCheckoutNativeBoundary.memberProcess)) {
       const commandArgs = args[1];
       const callback = args.at(-1);
       const home = workspaceCheckoutNativeBoundary.mounts[0];
@@ -160,14 +160,6 @@ vi.mock('node:child_process', async original => {
   Object.defineProperties(execFileBoundary, Object.getOwnPropertyDescriptors(actual.execFile));
   return { ...actual,
     spawn: (command: string, args: readonly string[], options: import('node:child_process').SpawnOptions) => {
-      if ((command === 'git' || command.endsWith('/git')) && workspaceCheckoutNativeBoundary.privateRoot
-        && String(options.cwd).startsWith(workspaceCheckoutNativeBoundary.privateRoot)) {
-        expect(workspaceCheckoutNativeBoundary.identity.getStore()).toBe('member');
-        workspaceCheckoutNativeBoundary.runAsUsers.push('git-member');
-        const mount = workspaceCheckoutNativeBoundary.mounts.find(entry => String(options.cwd).startsWith(`${entry.path}/`));
-        if (!mount) throw new Error('Missing native Git filesystem boundary');
-        return actual.spawn(command, args, { ...options, cwd: `${mount.backing}${String(options.cwd).slice(mount.path.length)}` });
-      }
       if (workspaceCheckoutNativeBoundary.launch && (command === '/fixture-engine/agent' || args.includes('/fixture-engine/agent'))) {
         expect(workspaceCheckoutNativeBoundary.identity.getStore()).toBe('member');
         const root = args.at(-1);
@@ -183,7 +175,7 @@ vi.mock('node:child_process', async original => {
         // worker opens it only after canonical target/bootstrap admission.
         return actual.spawn('/bin/sh', ['-c', 'cp -a -- "$1"/. "$2"/ && exec /bin/cat', 'native-sync-fixture', source, target], options);
       }
-      if (command !== 'sudo' || !workspaceCheckoutNativeBoundary.launch) return actual.spawn(command, args, options);
+      if (command !== 'sudo' || (!workspaceCheckoutNativeBoundary.launch && !workspaceCheckoutNativeBoundary.memberProcess)) return actual.spawn(command, args, options);
       expect(args.slice(-2)).toEqual(['/opt/happier/cli/current/happier', 'agent-launch']);
       workspaceCheckoutNativeBoundary.runAsUsers.push(args[2]!);
       return spawnWorkspaceCheckoutNativeBoundary(actual.spawn, options);
@@ -1118,10 +1110,7 @@ describe('Project Open RPC', () => {
   ] as const)('keeps a scoped Use requester Source on member execution without custodian credentials ($mode/$action/$fault)', async ({ mode, action, fault }) => {
     const syncing = action !== 'attach';
     const cloneSource = fault === 'clone_source';
-    if (cloneSource) {
-      // The in-process worker evaluates the selected plugin through Node, outside Vite's aliases.
-      await import('../../../../../../packages/cli-common/registerSourceRuntime.mjs');
-    }
+    if (cloneSource) await import('../../../../../../packages/cli-common/registerSourceRuntime.mjs');
     const remoteNonemptyTarget = fault === 'remote_source_nonempty_target';
     socketIo.mockImplementation((await vi.importActual<typeof import('socket.io-client')>('socket.io-client')).io);
     let memberPreparation: ReturnType<typeof createAgentIsolationMemberPreparationBoundary> | undefined;
@@ -1166,7 +1155,12 @@ describe('Project Open RPC', () => {
     // Test-only sidecar: the member worker's own frames carry the inner refusal that
     // Project Open's settlement diagnostic deliberately withholds.
     const workerFrames: string[] = [];
-    nativeBoundary.launch = async (input, output) => {
+    const gitTrace = join(installed.directory, 'member-git');
+    if (cloneSource) {
+      await writeFile(gitTrace, '');
+      nativeBoundary.memberProcess = { workspaceRoot: member.workspaceRoot,
+        expectedIdentity: { username: member.username, agentUid: 2401, agentGid: 2401, home: member.home }, gitTrace };
+    } else nativeBoundary.launch = async (input, output) => {
       const frame = await readAgentLaunchFrame(input);
       expect(frame.nativeIdentity).toEqual({ username: member.username, agentUid: 2401, agentGid: 2401, home: member.home });
       expect(frame.args).toEqual(['workspace-effect']);
@@ -1654,7 +1648,7 @@ describe('Project Open RPC', () => {
         expect(opened).toMatchObject({ kind: 'opened', cloneSource: {
           source: { repository: { nameWithOwner: 'owner/private-source' }, protocol: 'https' }, branch: 'feature/private',
         } });
-        expect(nativeBoundary.runAsUsers).toContain('git-member');
+        expect(await readFile(gitTrace, 'utf8')).toContain('inspect\n');
         expect(nativeBoundary.phases).not.toContain('daemon_private_readback_denied');
       }
       if (syncing) expect(machineReads() - initialMachineReads).toBe(0);
@@ -1732,8 +1726,7 @@ describe('Project Open RPC', () => {
             expect(nativeBoundary.runAsUsers).toHaveLength(launches);
           }
         }
-      } else expect(cloneSource ? nativeBoundary.runAsUsers.filter(user => user !== 'git-member')
-        : nativeBoundary.runAsUsers).toEqual([member.username]);
+      } else expect(nativeBoundary.runAsUsers).toEqual([member.username]);
       // Home binding is proved by the real projection/installed-ingress tests;
       // this consumer receives host-private ports only after that admission.
       current = false;

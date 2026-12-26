@@ -7,8 +7,6 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { resolveCliTsxTsconfigPath } from '@/utils/spawnHappyCLI';
-
 // The OS boundary maps a guest UID/home onto a disposable host directory. It
 // reads the actual production frame, then executes the real finite entrypoint;
 // it never supplies an install result or changes the admitted operation.
@@ -18,6 +16,7 @@ void (async () => {
     const frame = await readAgentLaunchFrame(process.stdin, undefined, true);
     if (!frame.nativeIdentity) throw new Error('Missing native identity');
     const backing = process.env.HAPPIER_TEST_MEMBER_BACKING;
+    const checkout = JSON.parse(process.env.HAPPIER_TEST_WORKSPACE_CHECKOUT ?? 'null');
     const map = value => typeof value === 'string' ? value.split(frame.nativeIdentity.home).join(backing) : value;
     if (frame.action === 'retire_operation') {
       const { retireAgentLaunchOperationRuntime } = await import(process.env.HAPPIER_TEST_RUNTIME_ENTRY);
@@ -28,9 +27,9 @@ void (async () => {
     if (!['agent-install-effect', 'filesystem-effect', 'workspace-effect'].includes(frame.args[0])) throw new Error('Unexpected native effect');
     // The member workspace root is a logical OS path; its disposable backing stands in for it.
     const workspaceRoot = process.env.HAPPIER_TEST_MEMBER_WORKSPACE_ROOT, workspaceBacking = process.env.HAPPIER_TEST_MEMBER_WORKSPACE_BACKING;
+    const swap = (value, from, to) => typeof value === 'string' && (value === from || value.startsWith(from + '/')) ? to + value.slice(from.length) : value;
     if (frame.args[0] === 'workspace-effect' && workspaceRoot && workspaceBacking) {
       const promises = require('node:fs/promises');
-      const swap = (value, from, to) => typeof value === 'string' && (value === from || value.startsWith(from + '/')) ? to + value.slice(from.length) : value;
       for (const name of ['readFile', 'stat', 'lstat', 'readdir', 'open', 'access']) {
         const original = promises[name];
         promises[name] = (path, ...rest) => original(swap(path, workspaceRoot, workspaceBacking), ...rest);
@@ -48,10 +47,45 @@ void (async () => {
       setImmediate(() => process.stdin.resume());
       await runMemberAgentInstallEffect(process.stdin, process.stdout, new AbortController().signal);
     } else if (frame.args[0] === 'workspace-effect') {
-      const { runWorkspaceEffectWorker } = await import(process.env.HAPPIER_TEST_WORKSPACE_EFFECT_ENTRY);
-      setImmediate(() => process.stdin.resume());
-      await runWorkspaceEffectWorker([], { input: process.stdin, output: process.stdout, signal: new AbortController().signal,
-        currentDirectory: () => frame.cwd });
+      const cwd = workspaceRoot && workspaceBacking ? swap(frame.cwd, workspaceRoot, workspaceBacking) : frame.cwd;
+      process.chdir(cwd);
+      // The real CLI sees the OS path from the launch frame while Git uses its backing.
+      if (cwd !== frame.cwd) process.cwd = () => frame.cwd;
+      if (checkout) {
+        const { expectedIdentity, gitTrace, forge } = checkout;
+        for (const [key, value] of Object.entries(expectedIdentity)) {
+          if (frame.nativeIdentity[key] !== value) throw new Error('Unexpected checkout member identity');
+        }
+        const processes = require('node:child_process');
+        const { appendFileSync } = require('node:fs');
+        const spawn = processes.spawn;
+        processes.spawn = (command, args, options) => {
+          if (command === 'git' || command.endsWith('/git')) {
+            const operation = args.find(arg => arg === 'clone' || arg === 'fetch' || arg === 'worktree');
+            appendFileSync(gitTrace, (operation ?? 'inspect') + '\n');
+            if (forge?.publicRepository && (operation === 'clone' || operation === 'fetch')) {
+              args = ['-c', 'url.file://' + forge.publicRepository + '.insteadOf=' + forge.remote, ...args];
+            }
+            if (workspaceRoot && workspaceBacking) {
+              options = { ...options, cwd: swap(options?.cwd ?? frame.cwd, workspaceRoot, workspaceBacking) };
+            }
+          }
+          return spawn(command, args, options);
+        };
+        require('node:module').syncBuiltinESMExports();
+        if (forge) {
+          const fetch = globalThis.fetch;
+          globalThis.fetch = (resource, init) => {
+            const url = String(resource instanceof Request ? resource.url : resource);
+            if (url.startsWith(forge.remote + '/')) return fetch(forge.http + url.slice(forge.remote.length), init);
+            if (url.startsWith(forge.api + '/')) return fetch(new URL('/api' + url.slice(forge.api.length), forge.http), init);
+            return fetch(resource, init);
+          };
+        }
+      }
+      const entry = process.env.HAPPIER_TEST_CLI_ENTRY;
+      process.argv.splice(1, process.argv.length, require('node:url').fileURLToPath(entry), ...frame.args);
+      await import(entry);
     } else {
       const { runFilesystemEffectInternal } = await import(process.env.HAPPIER_TEST_FILESYSTEM_ENTRY);
       setImmediate(() => process.stdin.resume());
@@ -71,6 +105,12 @@ export function isMemberAgentLaunchSpawn(
   return command === 'sudo' && args?.at(-1) === 'agent-launch';
 }
 
+export type MemberCheckoutWorkerObservation = Readonly<{
+  expectedIdentity: Readonly<{ username: string; agentUid: number; agentGid: number; home: string }>;
+  gitTrace: string;
+  forge?: Readonly<{ remote: string; api: string; http: string; publicRepository?: string }>;
+}>;
+
 /** Runs the real member effect entrypoint for a disposable member home backing. */
 export function spawnMemberEffectWorker(
   input: Readonly<{
@@ -79,6 +119,7 @@ export function spawnMemberEffectWorker(
     backing: string;
     /** Logical member workspace root and its disposable backing, for member workspace reads. */
     workspace?: Readonly<{ root: string; backing: string }>;
+    checkout?: MemberCheckoutWorkerObservation;
   }>,
 ): ChildProcess {
   return input.actualSpawn(
@@ -94,14 +135,13 @@ export function spawnMemberEffectWorker(
       ...input.options,
       cwd: cliRoot,
       env: {
-        PATH: process.env.PATH,
-        TSX_TSCONFIG_PATH: resolveCliTsxTsconfigPath(),
+        PATH: '/usr/bin:/bin',
+        TSX_TSCONFIG_PATH: resolve(cliRoot, 'tsconfig.runtime.json'),
         HAPPIER_TEST_MEMBER_BACKING: input.backing,
         ...(input.workspace ? { HAPPIER_TEST_MEMBER_WORKSPACE_ROOT: input.workspace.root,
           HAPPIER_TEST_MEMBER_WORKSPACE_BACKING: input.workspace.backing } : {}),
-        HAPPIER_TEST_WORKSPACE_EFFECT_ENTRY: entry(
-          'src/workspaces/activation/workspaceEffectWorker.ts',
-        ),
+        ...(input.checkout ? { HAPPIER_TEST_WORKSPACE_CHECKOUT: JSON.stringify(input.checkout) } : {}),
+        HAPPIER_TEST_CLI_ENTRY: entry('src/index.ts'),
         HAPPIER_TEST_FRAME_ENTRY: entry(
           'src/daemon/agentIsolation/agentLaunchFrame.ts',
         ),

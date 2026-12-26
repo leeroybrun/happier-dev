@@ -26,7 +26,6 @@ import { startGitSmartHttpFixture } from '@/testkit/scm/gitSmartHttpFixture';
 import { logger } from '@/ui/logger';
 import type { ProjectOpenRuntime } from '@/workspaces/activation/openProject';
 import { workspaceCheckoutNativeBoundary as boundary } from '@/workspaces/activation/workspaceCheckoutNative.testkit';
-import { runWorkspaceEffectWorker } from '@/workspaces/activation/workspaceEffectWorker';
 import { withdrawActiveProjectAccountRowsSnapshot } from '@/workspaces/projectAccountRows';
 import { createProjectAccountRowsHttpBoundary } from '@/workspaces/projectAccountRows.testkit';
 import { createProjectSetupTrustRowCipher } from '@/workspaces/projectSetup/projectSetupTrust';
@@ -37,7 +36,6 @@ import { registerProjectOpenRpcHandlers } from './registerProjectOpenRpcHandlers
 // The Machine fixture answers for Home only; the forge is reached over the real network.
 const networkFetch = globalThis.fetch;
 const gitRuns = vi.hoisted(() => [] as { as: string; args: string }[]);
-const publicRepository = vi.hoisted(() => ({ path: null as string | null }));
 const membersRoot = vi.hoisted(() => `/tmp/happier-agent-clone-members-${process.pid}`);
 
 // Operating-system boundary only: other users, their folders and `sudo` are represented; Git and the worker are real.
@@ -69,10 +67,8 @@ vi.mock('node:child_process', async original => {
     spawn: (command: string, args: readonly string[], options: import('node:child_process').SpawnOptions) => {
       if (command === 'git' || command.endsWith('/git'))
         gitRuns.push({ as: workspaceCheckoutNativeBoundary.identity.getStore() ?? 'daemon', args: args.join(' ') });
-      // The network: without the relay, clone and fetch read the fixture's repository instead of github.com.
-      if (publicRepository.path && command.endsWith('git') && (args.includes('clone') || args.includes('fetch')))
-        return actual.spawn(command, ['-c', `url.file://${publicRepository.path}.insteadOf=https://github.com/octocat/selected.git`, ...args], options);
-      if (command !== 'sudo' || !workspaceCheckoutNativeBoundary.launch) return actual.spawn(command, args, options);
+      if (command !== 'sudo' || !workspaceCheckoutNativeBoundary.memberProcess) return actual.spawn(command, args, options);
+      expect(args.slice(-2)).toEqual(['/opt/happier/cli/current/happier', 'agent-launch']);
       workspaceCheckoutNativeBoundary.runAsUsers.push(args[2]!);
       return spawnWorkspaceCheckoutNativeBoundary(actual.spawn, options);
     } };
@@ -95,6 +91,7 @@ await import('../../../../../../packages/cli-common/registerSourceRuntime.mjs');
 await import('@/api/api');
 
 const CLONE_URL = 'https://github.com/octocat/selected.git';
+const FORGE_API = 'https://api.github.com';
 const TOKEN = { owner: 'fixture-owner-account', guest: 'fixture-guest-account' };
 const basic = (token: string) => `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
 const BRANCH = 'feature/project-files';
@@ -132,13 +129,26 @@ async function open(input: Readonly<{
 }>) {
   const root = await mkdtemp(join(tmpdir(), 'happier-open-agent-clone-'));
   const daemonFolder = join(root, 'daemon', RESERVED);
-  const forge = await startGitSmartHttpFixture(input.forgeAccepts ? { authorization: basic(input.forgeAccepts), branch: BRANCH } : { branch: BRANCH });
-  onTestFinished(async () => { await forge.close(); await rm(root, { recursive: true, force: true }); });
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const forge = await startGitSmartHttpFixture({
+    ...(input.forgeAccepts ? { authorization: basic(input.forgeAccepts) } : {}), branch: BRANCH,
+    handleRequest: (request, response) => {
+      if (!request.url?.startsWith('/api/')) return false;
+      if (input.visibility === 'private' && !request.headers.authorization) {
+        response.writeHead(404).end();
+      } else {
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+          full_name: 'octocat/selected', html_url: CLONE_URL.slice(0, -4), clone_url: CLONE_URL,
+          visibility: input.visibility, default_branch: 'main',
+        }));
+      }
+      return true;
+    },
+  });
+  onTestFinished(forge.close);
   const gitConfig = join(root, 'gitconfig');
   await writeFile(gitConfig, '');
   vi.stubEnv('GIT_CONFIG_GLOBAL', gitConfig);
-  // Without an account Git goes to the repository itself; with one, the relay below carries it.
-  publicRepository.path = input.forgeAccepts ? null : forge.bareRepositoryPath;
   for (const name of ['no_proxy', 'NO_PROXY']) vi.stubEnv(name, '127.0.0.1');
   for (const name of ['https_proxy', 'HTTPS_PROXY']) vi.stubEnv(name, 'http://127.0.0.1:9');
   const policy: HostAgentIsolationLaunchSnapshot = input.isolation ?? { enabled: true, memberProvisioning: 'linuxUsersV1',
@@ -155,10 +165,8 @@ async function open(input: Readonly<{
     const url = String(resource instanceof Request ? resource.url : resource);
     const authorization = new Headers(init?.headers ?? (resource instanceof Request ? resource.headers : undefined)).get('authorization');
     if (url.startsWith(`${CLONE_URL}/`)) { relayed.push(authorization); return networkFetch(url.replace(CLONE_URL, forge.url), init); }
-    if (!url.startsWith('https://api.github.com/')) return send(resource, init);
-    if (input.visibility === 'private' && !authorization) return new Response(null, { status: 404 });
-    return Response.json({ full_name: 'octocat/selected', html_url: CLONE_URL.slice(0, -4), clone_url: CLONE_URL,
-      visibility: input.visibility, default_branch: 'main' });
+    if (url.startsWith(`${FORGE_API}/`)) return networkFetch(new URL('/api' + url.slice(FORGE_API.length), forge.url), init);
+    return send(resource, init);
   });
 
   const homeId = installed.homeServerIdentityId;
@@ -178,12 +186,15 @@ async function open(input: Readonly<{
   onTestFinished(() => rm(membersRoot, { recursive: true, force: true }));
   // This daemon can't look into what a member's own user made.
   boundary.privateRoots = members.map(member => join(member.workspaceRoot, RESERVED));
-  const ownFolder = memberOf(input.requester).workspaceRoot;
-  boundary.launch = async (stdin, output) => {
-    const frame = await readAgentLaunchFrame(stdin);
-    expect(frame.nativeIdentity?.agentUid).toBe(2401);
-    await runWorkspaceEffectWorker([], { input: stdin, output, signal: new AbortController().signal,
-      currentDirectory: () => ownFolder });
+  const member = memberOf(input.requester);
+  const ownFolder = member.workspaceRoot;
+  const gitTrace = join(root, 'member-git');
+  await writeFile(gitTrace, '');
+  boundary.memberProcess = {
+    workspaceRoot: ownFolder,
+    expectedIdentity: { username: member.username, agentUid: 2401, agentGid: 2401, home: member.home },
+    gitTrace,
+    forge: { remote: CLONE_URL, api: FORGE_API, http: forge.url, ...(!input.forgeAccepts ? { publicRepository: forge.bareRepositoryPath } : {}) },
   };
 
   const used: string[] = [];
@@ -248,11 +259,13 @@ async function open(input: Readonly<{
         : { destinationParentPath: daemonFolder, destinationDirectoryName: 'repository', managedSessionCheckout: true }),
       ...(input.choose ? { gitAccount: { service: { pluginId: GITHUB.id, localId: 'github-account' }, accountId: input.choose } } : {}) } }, context);
   const runs = gitRuns.filter(run => /\b(clone|worktree add|fetch)\b/.test(run.args));
+  const memberGit = (await readFile(gitTrace, 'utf8')).split('\n').filter(operation => ['clone', 'fetch', 'worktree'].includes(operation));
   const runAsUsers = [...boundary.runAsUsers];
   boundary.privateRoots = [];
   return { result, root, daemonFolder, reserved: join(ownFolder, RESERVED), used: [...new Set(used)], relayed: [...new Set(relayed)],
     /** Which user ran the Git commands that made the checkout. */
-    madeBy: [...new Set(runs.map(run => run.as))], runAsUsers,
+    madeBy: [...new Set([...runs.map(run => run.as), ...(memberGit.length ? ['member'] : [])])], runAsUsers,
+    forgeRequests: [...forge.requests],
     everything: () => JSON.stringify([gitRuns, logged, result]) };
 }
 
@@ -272,7 +285,9 @@ describe.skipIf(process.platform !== 'linux')('the clone an Agent works in, wher
     expect(await readFile(join(opened.reserved, 'sentinel.txt'), 'utf8')).toBe('selected branch\n');
     await expect(access(opened.daemonFolder)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(opened.used).toEqual(['owner']);
-    expect(opened.relayed).toEqual([basic(TOKEN.owner)]);
+    expect(opened.forgeRequests).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 200, hadAuthorizationHeader: true }),
+    ]));
     const kept = `${await readRemote(opened.reserved)}\n${opened.everything()}`;
     for (const secret of [TOKEN.owner, basic(TOKEN.owner)]) expect(kept).not.toContain(secret);
   });
@@ -295,11 +310,15 @@ describe.skipIf(process.platform !== 'linux')('the clone an Agent works in, wher
     expect(refused.result).toMatchObject({ kind: 'refused' });
     expect(refused.used).toEqual([]);
     expect(refused.relayed).toEqual([]);
+    expect(refused.forgeRequests).toEqual([]);
     boundary.reset(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals();
     const opened = await open({ requester: 'guest', visibility: 'private', ownerAccount: true, guestAccount: true, forgeAccepts: TOKEN.guest });
     expect(opened.result, opened.everything()).toMatchObject({ kind: 'opened', directory: opened.reserved });
     expect(opened.used).toEqual(['guest']);
-    expect(opened.relayed).toEqual([basic(TOKEN.guest)]);
+    expect(opened.madeBy).toEqual(['member']);
+    expect(opened.forgeRequests).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 200, hadAuthorizationHeader: true }),
+    ]));
   });
 
   it('leaves a clone the owner makes by hand in the folder they chose', async () => {
