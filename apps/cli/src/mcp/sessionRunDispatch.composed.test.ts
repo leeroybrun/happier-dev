@@ -6,7 +6,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/core";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { z } from 'zod/mini';
 import { normalizeActionsSettingsV1 } from '@happier-dev/protocol/actions/actionSettings';
-import { REVIEW_ENGINES_LIST_ACTION_ID_V1, REVIEW_START_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { EXECUTION_RUN_GET_ACTION_ID_V1, EXECUTION_RUN_LIST_ACTION_ID_V1, EXECUTION_RUN_WAIT_ACTION_ID_V1, REVIEW_ENGINES_LIST_ACTION_ID_V1, REVIEW_START_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { buildBackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { CALLER_MACHINE_DRIVE_REACH_PATH_V1 } from '@happier-dev/protocol/account/settings/sessionAgentSpawnPolicyV1';
 import { ACP_CATALOG_ROWS_ROUTE_V1 } from '@happier-dev/protocol/acp/catalog/catalogRowsV1';
@@ -28,6 +28,7 @@ import { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager';
 import { createSessionClientExecutionRunService } from '@/api/session/client/executionRuns/createSessionClientExecutionRunService';
 import { ReviewEngineInventorySchema } from '@happier-dev/protocol/reviews/reviewEngines';
 import { projectAgentRuntimeDaemonServiceTurnWitnessV1 } from '@/agent/runtime/session/process/agentRuntimeDaemonServiceTurnWitness';
+import { projectProtectedSessionRunSettings } from '@/agent/runtime/lifecycle/sessionHostRequesterSettings';
 import { createRunnerExecutionRunSnapshotResolver } from '@/agent/runtime/session/process/runnerExecutionRunSnapshot';
 import * as controlServer from '@/daemon/controlServer';
 import * as daemonControlHttp from '@/daemon/controlHttp';
@@ -54,7 +55,7 @@ import type { HappyMcpSessionClient } from './startHappyServer';
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 it.each(['account_depth', 'account_agent', 'account_ceiling', 'policy_read_unavailable', 'guest_policy_unavailable', 'workflow_preflight', 'ordinary_run_authority',
-  'home_authority', 'review_inventory', 'review_start_inventory', 'review_start_inventory_account_runtime', 'usage_price_read'] as const)(
+  'protected_guest_run_observation', 'home_authority', 'review_inventory', 'review_start_inventory', 'review_start_inventory_account_runtime', 'usage_price_read'] as const)(
   'dispatches through the production daemon/native composition for an authored Agent (%s)', async scenario => {
   let installed: Parameters<typeof controlServer.startDaemonControlServer>[0] | null = null;
   // The listener and Home HTTP are system boundaries; startup, request admission,
@@ -276,12 +277,15 @@ it.each(['account_depth', 'account_agent', 'account_ceiling', 'policy_read_unava
     readAppliedChildSelection,
   });
   const causalAuthority = () => ({ kind: 'admittedSessionInputV1' as const, admittedPermissionCeiling: permission });
-  if (scenario === 'ordinary_run_authority') {
+  const protectedGuest = scenario === 'protected_guest_run_observation';
+  const guest = h.f.bootstrap.attribution;
+  let turnRequester = guest.accountId;
+  if (scenario === 'ordinary_run_authority' || protectedGuest) {
     // The guest's hosted Session owns its Run. Home refuses the raw user-scoped
     // relay for this guest, as it does when the daemon owns the connection.
     h.f.channel.server.on('connection', peer => peer.on(SOCKET_RPC_EVENTS.CALL,
       (packet: SocketRpcRequestPayload, acknowledge: (response: unknown) => void) => {
-        expect(packet.method).toBe(`${h.sessionId}:${SESSION_RPC_METHODS.EXECUTION_RUN_WAIT}`);
+        expect(packet.method).toMatch(/:execution\.run\.(wait|get|list)$/);
         acknowledge({ ok: false, errorCode: RPC_ERROR_CODES.FORBIDDEN, error: 'Forbidden' });
       }));
   }
@@ -290,11 +294,12 @@ it.each(['account_depth', 'account_agent', 'account_ceiling', 'policy_read_unava
     sessionId: h.sessionId, updateMetadata() {}, getMetadataSnapshot: () => metadata,
     getServerBinding: () => ({ serverId: 'session-home', serverUrl: 'https://session-home.test' }),
     rpcHandlerManager,
-    ...(scenario === 'ordinary_run_authority' ? { executionRuns: createSessionClientExecutionRunService({
+    ...(scenario === 'ordinary_run_authority' || protectedGuest ? { executionRuns: createSessionClientExecutionRunService({
       token: h.f.bootstrap.credentials.token, sessionId: h.sessionId, serverUrl: 'https://session-home.test',
       getStoredContentCryptoContext: () => ({ mode: 'plain' }),
-      invokeWait: (request, signal) => rpcHandlerManager.invokeLocal(
-        SESSION_RPC_METHODS.EXECUTION_RUN_WAIT, request, signal ? { signal } : undefined,
+      invokeWait: (request, signal, localActionContext) => rpcHandlerManager.invokeLocal(
+        SESSION_RPC_METHODS.EXECUTION_RUN_WAIT, request,
+        signal || localActionContext ? { signal, localActionContext } : undefined,
       ),
     }) } : {}),
     getBackendTarget: () => ({ kind: 'backend', backendId: h.retainedAgent.agentId }),
@@ -305,7 +310,11 @@ it.each(['account_depth', 'account_agent', 'account_ceiling', 'policy_read_unava
     getActiveTurnPermissionWitness: () => ({ turnId: nativeTurnId, causalPermissionAuthority: causalAuthority() }),
     getActiveTurnAdmissionWitness: () => ({ turnId: nativeTurnId, inputId: 'source-input', userMessageSeq: 1, userMessageSeqs: [1],
       agentStartCaller: { kind: 'session', sessionId: h.sessionId, starterDepth: 0, turnDepth },
-      callerPermissionMode: permission, causalPermissionAuthority: causalAuthority() }),
+      callerPermissionMode: permission, causalPermissionAuthority: causalAuthority(),
+      ...(protectedGuest ? { actionRequestAttributionV1: { requestRef: 'source-input',
+        persona: { serverId: guest.serverId, sessionId: h.sessionId },
+        requester: { serverId: guest.serverId, accountId: turnRequester }, origin: null } } : {}),
+    }),
   };
   const localRpc = vi.spyOn(host.rpcHandlerManager, 'invokeLocal');
   let manager: ExecutionRunHostBridge | undefined;
@@ -313,6 +322,10 @@ it.each(['account_depth', 'account_agent', 'account_ceiling', 'policy_read_unava
     sessionId: h.sessionId, cwd: h.cwd, parentProvider: 'codex', sendAcp: async () => {},
     resolveExecutionRunProfileCatalog: createRunnerExecutionRunSnapshotResolver({ sessionId: h.sessionId, machineId: 'machine' }),
     readPromptCredentials: async () => h.f.bootstrap.credentials,
+    ...(protectedGuest ? { serverId: guest.serverId, runtimeAccountId: guest.accountId,
+      readRequesterWorkAttributionV1: async () => guest,
+      readProtectedRunSettings: async () => projectProtectedSessionRunSettings(h.requester.readAccountSettingsSnapshot()),
+    } : {}),
     resolveAccountSettings: () => ({}), resolveRunReportPolicy: async () => ({ preset: 'important' }),
     sessionInteractionHost: { session: parent, machineId: 'machine',
       permissionHandler: new ProviderEnforcedPermissionHandler(parent, { logPrefix: '[Run dispatch fixture]' }),
@@ -444,15 +457,16 @@ it.each(['account_depth', 'account_agent', 'account_ceiling', 'policy_read_unava
     }
     const request = { intent: 'task', backendTarget: { kind: 'agent', identity }, instructions: 'Reply only.', modelId: 'fixture-model',
       permissionMode: 'read_only', retentionPolicy: 'ephemeral', runClass: 'bounded', ioMode: 'request_response', waitForCompletion: true };
-    const start = async (input: Record<string, unknown>) => {
+    const runTool = async (actionId: string, input: Record<string, unknown>) => {
       const reply = CallToolResultSchema.parse(await client.callTool({ name: 'action_execute',
-        arguments: { actionId: 'execution.run.start', input } }));
+        arguments: { actionId, input } }));
       const content = reply.content.find(row => row.type === 'text');
       if (content?.type !== 'text') throw new Error('Missing Run response');
       const payload: unknown = JSON.parse(content.text);
       return reply.isError ? { ok: false, ...z.object({ errorCode: z.string(), error: z.optional(z.string()), details: z.optional(z.unknown()) }).parse(payload) }
         : { ok: true, result: payload };
     };
+    const start = (input: Record<string, unknown>) => runTool('execution.run.start', input);
     const workflowRequester = h.requester;
     await setAccountPolicy({});
     if (scenario === 'workflow_preflight') {
@@ -538,6 +552,26 @@ it.each(['account_depth', 'account_agent', 'account_ceiling', 'policy_read_unava
     expect(manager?.get(accepted.result.runId)).toMatchObject({ sessionId: h.sessionId, depth: 1,
       backendId: h.retainedAgent.agentId, permissionMode: 'read_only' });
     expect(manager?.listPublicForRequest({}, h.sessionId)).toHaveLength(1);
+    if (protectedGuest) {
+      const { runId } = accepted.result;
+      expect(manager?.get(runId)?.requesterWorkAttributionV1).toEqual(guest);
+      expect(await runTool(EXECUTION_RUN_WAIT_ACTION_ID_V1, { runId })).toMatchObject({
+        ok: true, result: { ok: true, status: 'succeeded', result: { run: { runId } } },
+      });
+      expect(await runTool(EXECUTION_RUN_GET_ACTION_ID_V1, { runId })).toMatchObject({
+        ok: true, result: { run: { runId, status: 'succeeded' } },
+      });
+      expect(await runTool(EXECUTION_RUN_LIST_ACTION_ID_V1, {})).toMatchObject({
+        ok: true, result: { runs: [expect.objectContaining({ runId })] },
+      });
+      turnRequester = 'custodian';
+      expect(await runTool(EXECUTION_RUN_WAIT_ACTION_ID_V1, { runId })).toMatchObject({
+        ok: false, errorCode: 'execution_run_not_found',
+      });
+      expect(await runTool(EXECUTION_RUN_GET_ACTION_ID_V1, { runId })).toMatchObject({ ok: false, errorCode: 'execution_run_not_found' });
+      expect(await runTool(EXECUTION_RUN_LIST_ACTION_ID_V1, {})).toMatchObject({ ok: true, result: { runs: [] } });
+      return;
+    }
     const refuse = async (input: Record<string, unknown>, errorCode: string) => {
       const refused = await start(input);
       expect(refused, JSON.stringify(refused)).toMatchObject({ ok: false, errorCode,

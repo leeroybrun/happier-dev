@@ -1,4 +1,5 @@
 import { resolveServerHttpBaseUrl, runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
+import type { RpcLocalActionContext } from '@/api/rpc/types';
 import type { HappyMcpExecutionRunService } from '@/mcp/startHappyServer';
 import {
     executeExecutionRunAction,
@@ -25,7 +26,7 @@ export function createSessionClientExecutionRunService(
         serverUrl?: string;
         sessionId: string;
         getStoredContentCryptoContext: () => SessionStoredContentCryptoContext;
-        invokeWait?: (request: unknown, signal?: AbortSignal) => Promise<unknown>;
+        invokeWait?: (request: unknown, signal?: AbortSignal, localActionContext?: RpcLocalActionContext) => Promise<unknown>;
     }>,
 ): HappyMcpExecutionRunService {
     const serverUrl = params.serverUrl ?? resolveServerHttpBaseUrl();
@@ -82,9 +83,12 @@ export function createSessionClientExecutionRunService(
             const condition = readUnknownRecordProperty(request, 'condition');
             const after = readUnknownRecordProperty(request, 'after');
 
+            const invokeWait = params.invokeWait;
             return await runWithServerHttpBaseUrl(serverUrl, async () => waitForExecutionRun({
                 ...readExecutionRunServiceContext(),
-                invokeWait: params.invokeWait,
+                invokeWait: invokeWait && (options?.localActionContext
+                    ? (input, signal) => invokeWait(input, signal, options.localActionContext)
+                    : invokeWait),
                 runId: String(readUnknownRecordProperty(request, 'runId') ?? ''),
                 timeoutMs: normalizeExecutionRunWaitTimeoutMs(rawTimeoutSeconds),
                 ...(condition === undefined ? {} : { condition: ExecutionRunWaitConditionSchema.parse(condition) }),

@@ -1783,6 +1783,19 @@ export function createExecutionRunRpcActionExecutor(
       let context: RpcActionExecutorContext & RunInvocationContext = observesProtectedRun
         ? callerContext ?? {}
         : withHostActionsSettings(actionsSettingsProvider, callerContext ?? {}, { protectedSettings, requesterQualification, heldReviewRunKey, heldStartEnvironment });
+      if (observesProtectedRun && context.surface === 'agent' && context.actionCaller?.kind === 'session'
+        && context.actionCaller.sessionId === params.context.sessionId) {
+        const cause = context.actionRequestAttributionV1;
+        const requester = cause?.requester;
+        // An admitted turn's attribution describes who asked. Only the exact Session's
+        // authenticated requester stamp can give that person local observation custody.
+        if (requester && cause?.persona.sessionId === params.context.sessionId) {
+          const stamp = await params.context.readRequesterWorkAttributionV1?.();
+          if (stamp?.accountId === requester.accountId && stamp.serverId === requester.serverId) {
+            context = { ...context, requesterWorkAttributionV1: stamp };
+          }
+        }
+      }
       const executor = context.actionAutomationPort
         ? createActionExecutor({ ...deps, actionAutomations: context.actionAutomationPort }) : defaultExecutor;
       if (await deps.isActionEnabled?.(actionId, context ?? {}) === false) return await executor.execute(actionId, input, context);

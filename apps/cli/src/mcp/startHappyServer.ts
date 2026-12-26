@@ -51,6 +51,9 @@ import type { ForwardingMcpUpstreamKind } from './bridges/forwardingMcpServer';
 import { currentSessionHolderScope, registerSessionMcpRelayAcceptor, type SessionMcpRelayAcceptor } from '@/subprocess/supervision/sessionHolder';
 import { sessionMcpRegistrationId } from './runtime/sessionMcpLocalContext';
 
+export type HostedRunWaitOptions = Pick<NonNullable<Parameters<NonNullable<ActionExecutorDeps['executionRunWait']>>[2]>,
+    'signal' | 'onSnapshot'> & Pick<NonNullable<Parameters<RpcHandlerManagerLike['invokeLocal']>[2]>, 'localActionContext'>;
+
 export type HappyMcpExecutionRunService = Readonly<{
     start: (request: unknown) => Promise<ExecutionRunServiceResult<unknown>>;
     list: (request: unknown) => Promise<ExecutionRunServiceResult<unknown>>;
@@ -58,7 +61,7 @@ export type HappyMcpExecutionRunService = Readonly<{
     send: (request: unknown) => Promise<ExecutionRunServiceResult<unknown>>;
     stop: (request: unknown) => Promise<ExecutionRunServiceResult<unknown>>;
     action: (request: unknown) => Promise<ExecutionRunServiceResult<unknown>>;
-    wait?: (request: unknown, options?: Pick<NonNullable<Parameters<NonNullable<ActionExecutorDeps['executionRunWait']>>[2]>, 'signal' | 'onSnapshot'>) => Promise<ExecutionRunServiceResult<unknown> | WaitForExecutionRunResult>;
+    wait?: (request: unknown, options?: HostedRunWaitOptions) => Promise<ExecutionRunServiceResult<unknown> | WaitForExecutionRunResult>;
 }>;
 
 export type HappyMcpSessionClient = {
