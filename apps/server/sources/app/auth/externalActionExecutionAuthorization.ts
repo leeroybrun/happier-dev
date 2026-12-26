@@ -5860,10 +5860,14 @@ async function isAccountActionHttpPurpose(verified: VerifiedSignedChildRequest,
         && verified.effectActionId === root
         && proof.method.toUpperCase() === 'POST' && proof.path === '/v1/artifacts/read')
         return isArtifactHeadersBatchHttpPurpose(proof);
-    // The native reader admits exact metadata references before opening content;
-    // Artifact routes retain requester Account/content authorization as for receipt observation.
-    if (isDeploymentObservationReadActionIdV1(root) && verified.effectActionId === root
-        && isReadOnlyArtifactHttpPurpose(proof)) return true;
+    if (isDeploymentObservationReadActionIdV1(root) && verified.effectActionId === root) {
+        // The provider-role reader signs Environment and Receipt GETs as the observation Action.
+        // Match their declared transports and keep them inside the admitted Environment.
+        const read = readDeclaredDeploymentReadActionId(verified, proof);
+        if (read) return await isDeploymentReadOperandInAdmittedScopeInTx(db, verified.binding,
+            proof.routeInput, undefined, undefined, read) === true;
+        if (isReadOnlyArtifactHttpPurpose(proof)) return true;
+    }
     if (root === 'deployments.receipts.get' && verified.effectActionId === root
         && verified.binding.environmentId && isReadOnlyArtifactHttpPurpose(proof)) {
         const artifact = /^\/v1\/artifacts\/([^/?#]+)$/u.exec(proof.path);

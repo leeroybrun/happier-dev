@@ -67,6 +67,7 @@ import { createAccountArtifactStore, createCredentialedAccountArtifactStore } fr
 import { requesterAccountEncryptionMode } from '../../../../cli/src/daemon/sessionEncryption/requesterAccountActionContext';
 import { createOwnServerDomainContentWriter } from '../../../../cli/src/deployments/targets/ownServer/ownServerDomainActions';
 import { createDaemonDeploymentActionDeps } from '../../../../cli/src/deployments/createDaemonDeploymentActionDeps';
+import { createDeploymentTargetRoleAdmissionHost } from '../../../../cli/src/deployments/targets/createDeploymentTargetRoleAdmissionHost';
 import { registerDaemonDeploymentChildRpcHandler } from '../../../../cli/src/deployments/daemonDeploymentChildRpc';
 import { createOwnServerDeploymentRuntimeForHost } from '../../../../cli/src/deployments/targets/ownServer/ownServerDeploymentHostRuntime';
 import { createOwnServerDockerBoundary } from '../../../../cli/src/deployments/targets/ownServer/ownServerDeployment.testkit';
@@ -122,7 +123,7 @@ import { symbols, type DestinationStream } from 'pino';
 import { logger } from '@/utils/logging/log';
 import nacl from 'tweetnacl';
 import * as privacyKit from 'privacy-kit';
-import { createDeploymentEnvironmentDetailV1, createDeploymentTargetLinkHeaderV1 } from '@happier-dev/deployments/testing/v1';
+import { createDeploymentEnvironmentDetailV1, createDeploymentReceiptDetailV1, createDeploymentTargetLinkHeaderV1 } from '@happier-dev/deployments/testing/v1';
 import { ProjectAccountRowMutationRequestV1Schema, ProjectAccountRowMutationResponseV1Schema,
     ProjectAccountRowReadResponseV1Schema } from '@happier-dev/protocol/projects/projectAccountRowsV1';
 import { createProjectAccountRowCipherV1 } from '@happier-dev/protocol/projects/projectAccountRowCipherV1';
@@ -184,7 +185,7 @@ import type { DeploymentBackupConfigureInputV1 } from '@happier-dev/protocol/dep
 import type { DeploymentEnvironmentTelemetrySetInputV1 } from '@happier-dev/protocol/deployments/deploymentTelemetryV1';
 import { DEPLOYMENT_ACTION_IDS_V1, DEPLOYMENT_BACKUP_ACTION_IDS_V1, DEPLOYMENT_BINDINGS_SET_ACTION_ID_V1,
     DEPLOYMENT_DATABASE_READ_ACCESS_BINDINGS_CHILD_ROLE_V1, DEPLOYMENT_DATA_SIZE_ACTION_ID_V1, DEPLOYMENT_DEPLOY_ACTION_ID_V1,
-    DEPLOYMENT_DRIFT_READ_ACTION_ID_V1, DEPLOYMENT_HEALTH_READ_ACTION_ID_V1, DEPLOYMENT_TARGET_CHECK_ACTION_ID_V1 } from '@happier-dev/protocol/deployments/deploymentActionIdsV1';
+    DEPLOYMENT_DRIFT_READ_ACTION_ID_V1, DEPLOYMENT_HEALTH_READ_ACTION_ID_V1, DEPLOYMENT_OBSERVATION_GET_ACTION_ID_V1, DEPLOYMENT_TARGET_CHECK_ACTION_ID_V1 } from '@happier-dev/protocol/deployments/deploymentActionIdsV1';
 import { buildDeploymentBackupActionInputV1 } from '@happier-dev/protocol/deployments/deploymentBackupActionsV1';
 import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
@@ -635,6 +636,70 @@ describe('deployment children retain their controller Action authority', () => {
             originalActionEnvelope, templateInput, rpc, verify, content, admissionInput, admissionHeaders, admissionPath, reviewedChild, workflowActionOrigin,
             accountKeys, accountEncryption, memberContentKeys, memberRecipient: currentMemberArtifactAccount?.currentRecipient, artifactKeys };
     }
+
+    it.each([
+        ['plain', 'happier.deploy.railway', 'railway', 'railway'],
+        ['plain', 'happier.deploy.vercel', 'vercel', 'vercel'],
+        ['plain', 'happier.deploy.cloudflare', 'workers', 'cloudflare-workers'],
+        ['plain', 'happier.deploy.cloudflare', 'pages', 'cloudflare-pages'],
+        ['e2ee', 'happier.deploy.railway', 'railway', 'railway'],
+    ] as const)('opens the live observation role on a %s Account for %s/%s', async (contentMode, pluginId, contributionLocalId, targetKind) => {
+        const f = await fixture('account', 'account', { contentMode, readableEnvironment: true, platformTarget: 'vercel' });
+        await db.deploymentTargetLink.update({ where: { id: f.link.id }, data: { pluginId, contributionLocalId, targetKind } });
+        const receiptContent = await f.content('deployment-receipt.v1', createDeploymentReceiptDetailV1().content);
+        await db.deployment.update({ where: { id: f.receipt.id }, data: receiptContent });
+        const foreign = contentMode === 'plain' && targetKind === 'railway'
+            ? await fixture('account', 'account', { readableEnvironment: true, platformTarget: 'vercel' }) : undefined;
+        const token = await auth.createToken(f.account.id, undefined, { signIn: { none: 'readiness' }, kind: 'account', authority: 'present_user' });
+        const credentials = { token, encryption: f.accountEncryption };
+        const target = { kind: 'machine' as const, machineId: f.controller.id };
+        const input = { serverId, environmentId: f.environment.id, targetLinkId: f.link.id, deploymentId: f.receipt.id, live: true };
+        const envelope = { v: 1 as const, requestId: crypto.randomUUID(), target, input };
+        const root = await auth.mintExternalActionExecutionAuthorization({ serverIdentityId: serverId,
+            accountId: f.account.id, authentication: { kind: 'account', tokenEpoch: f.account.tokenEpoch },
+            actionId: DEPLOYMENT_OBSERVATION_GET_ACTION_ID_V1, machineId: f.controller.id, target, requestId: envelope.requestId,
+            admittedMachineRole: 'manage', requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1(envelope) }, { input });
+        const exchanges: Array<{ path: string; status: number }> = [];
+        await withAuthenticatedTestApp(app => {
+            registerAccountProfileRoute(app);
+            registerAccountEncryptionRoutes(app);
+            artifactsRoutes(app);
+            registerDeploymentRoutes(app);
+            app.addHook('onResponse', async (request, reply) => {
+                if (request.headers[EXTERNAL_ACTION_EFFECT_ACTION_HEADER] === DEPLOYMENT_OBSERVATION_GET_ACTION_ID_V1)
+                    exchanges.push({ path: request.url.split('?')[0]!, status: reply.statusCode });
+            });
+        }, async app => {
+            const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+            const authorization = await projectExternalActionRequesterHttpAuthorization({ authorization: root,
+                serverId, serverIdentityId: serverId, serverHttpBaseUrl: origin, target,
+                installationId: f.controller.installationId, privateKey: f.controller.keys.secretKey, rootAdmitted: true });
+            if (!authorization) throw new Error('Expected requester HTTP projection');
+            const context = { surface: 'plugin' as const, authority: 'present_user' as const,
+                externalActionExecutionAuthorization: authorization, externalActionTarget: target };
+            const host = await createDeploymentTargetRoleAdmissionHost(context, {
+                accountExecution: { credentials, serverUrl: origin, serverIdentityId: serverId, machineId: f.controller.id,
+                    isCurrent: async () => true },
+                resolveRequesterIdentity: async () => { throw new Error('Observation must use the admitted Account'); },
+                readCurrentMachineId: () => f.controller.id,
+            });
+            if (!host) throw new Error('Expected observation role host');
+            // Exercise the two real readers separately so the first refusal cannot hide the second.
+            await expect.soft(host.readEnvironment({ environmentId: f.environment.id, context }))
+                .resolves.toMatchObject({ environment: { id: f.environment.id } });
+            await expect.soft(host.readReceipt!({ environmentId: f.environment.id, deploymentId: f.receipt.id, context }))
+                .resolves.toMatchObject({ deployment: { id: f.receipt.id } });
+            expect.soft(exchanges).toEqual(expect.arrayContaining([
+                { path: '/v1/deployments/environments/' + f.environment.id, status: 200 },
+                { path: '/v1/deployments/receipts/' + f.receipt.id, status: 200 },
+            ]));
+            if (foreign) {
+                await expect(host.readEnvironment({ environmentId: foreign.environment.id, context })).rejects.toMatchObject({ code: 'action_forbidden' });
+                await expect(host.readReceipt!({ environmentId: foreign.environment.id, deploymentId: foreign.receipt.id, context }))
+                    .rejects.toMatchObject({ code: 'action_forbidden' });
+            }
+        }, { authentication: 'real' });
+    });
 
     it('admits only the reviewed saved Worker Builds operand through the Home PATCH', async () => {
         const f = await fixture('account', 'account', { readableEnvironment: true, platformTarget: 'workers' });
