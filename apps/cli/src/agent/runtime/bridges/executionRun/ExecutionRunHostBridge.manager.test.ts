@@ -54,7 +54,7 @@ import { createExecutionRunRpcActionDeps, createExecutionRunRpcActionExecutor } 
 import { resolveExecutionRunPolicy } from '@/agent/executionRuns/policy/executionRunPolicy';
 import { ExternalActionExecutionAuthorizationV1Schema } from '@happier-dev/protocol/actions/externalActionApi';
 import * as daemonControlHttp from '@/daemon/controlHttp';
-import { gcExecutionRunMarkers, readRetainedExecutionRunRecord, retainExecutionRunState } from '@/daemon/executionRunRegistry';
+import { gcExecutionRunMarkers, readRetainedExecutionRunRecord, reconcileRetainedExecutionRunRecord, retainExecutionRunState } from '@/daemon/executionRunRegistry';
 import { configuration } from '@/configuration';
 import { resolveCurrentCliHomeTarget } from '@/server/homeTarget';
 import { normalizeServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
@@ -89,6 +89,7 @@ import {
 } from '@happier-dev/protocol/reviews/comments/mutation';
 import { ReviewCommentMutationBatchRequestV1Schema } from '@happier-dev/protocol/reviews/comments/transport';
 import { createReviewRecordPortV1, type ReviewArtifactTransportV1 } from '@happier-dev/protocol/reviews/reviewArtifactV1';
+import { createInMemoryReviewRecordPortV1 } from '../../../../../../../packages/protocol/src/reviews/reviewArtifactV1.testkit';
 import { runWithScmAccountScope } from '@/scm/accountScope';
 import { createReviewRunCommentService } from '@/agent/executionRuns/profiles/review/reviewComments';
 import { SessionInputRequestV1Schema, SessionMessageProvenanceV1Schema } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
@@ -2065,6 +2066,54 @@ describe('ExecutionRunManager (review intent)', () => {
       expect(manager.get(nextRunId)?.status, JSON.stringify(manager.get(nextRunId)?.error)).toBe('succeeded');
       expect(provisioned).toEqual([null, 'vendor_review_lost', null]);
     } finally {
+      await manager.dispose();
+    }
+  });
+
+  it.each([{ stores: 'its own host', reviewRoundSettlement: 'execution', kept: true },
+    { stores: 'a Workflow', reviewRoundSettlement: 'workflow', kept: false }] as const)(
+    'keeps a finished Review on this computer while its findings are being saved: $kept when $stores ends the round', async ({ reviewRoundSettlement, kept }) => {
+    const finding = { id: 'finding-1', title: 'Validate input', severity: 'high', category: 'correctness', summary: 'Reject invalid input.' };
+    const createRuntime = () => createPromptRuntime((promptRuntime) => {
+      promptRuntime.emitMessage({ type: 'model-output', fullText: JSON.stringify({ reviewOutcome: 'complete', summary: 'One thing to change.',
+        overviewMarkdown: 'Overview.', findings: [finding], questions: [], assumptions: [] }) });
+    });
+    const saving = Promise.withResolvers<void>();
+    const homeAnswers = Promise.withResolvers<void>();
+    const reviewRecords = createInMemoryReviewRecordPortV1();
+    const { reviewRound } = await reviewRecords.start({ reviewId: 'held-review', title: 'Review', subjectKind: 'repository',
+      sourceKind: 'direct', reviewerIds: ['first'], startedAt: 1 });
+    const manager = createExecutionRunManager({
+      ...createReviewManagerAccountFixture(),
+      parentProvider: TEST_PRIMARY_BACKEND_ID, cwd: process.cwd(), createRuntime, sendAcp: async () => {},
+      reviewComments: createReviewRunCommentService({ cwd: defaultExecutionRunManagerTestCwd,
+        scope: { workspace: { machineId: 'manager-fixture-machine', path: defaultExecutionRunManagerTestCwd } }, reviewRecords,
+        // Home takes the findings and doesn't answer yet.
+        execute: Object.assign(async () => { throw new Error('Only the batch is used'); }, { createBatch: async () => {
+          saving.resolve();
+          await homeAnswers.promise;
+          return [{ ok: false as const, errorCode: 'review_comment_request_failed' }];
+        } }) }),
+    });
+    try {
+      const { runId } = await manager.start({
+        sessionId: 'parent_session_1', intent: 'review',
+        backendTarget: { kind: 'builtInAgent', agentId: TEST_PRIMARY_BACKEND_ID },
+        instructions: 'Review.', permissionMode: 'read_only',
+        intentInput: { instructions: 'Review.', reviewers: [{ kind: 'engine', engineId: TEST_PRIMARY_BACKEND_ID }],
+          reviewRound, reviewReviewerId: 'first', reviewRoundSettlement },
+        retentionPolicy: 'ephemeral', runClass: 'bounded', ioMode: 'streaming',
+      });
+      await saving.promise;
+      // The process is this test's own; only its supervision is told that the host is gone.
+      const found = () => reconcileRetainedExecutionRunRecord(runId, { nowMs: Date.now(), isPidAlive: () => false });
+      if (kept) {
+        await vi.waitFor(async () => expect((await readRetainedExecutionRunRecord(runId))?.state.finishedAtMs).toEqual(expect.any(Number)));
+        expect(await found()).toMatchObject({ state: { status: 'succeeded', summary: 'One thing to change.', launch: { cwd: defaultExecutionRunManagerTestCwd },
+          structuredMeta: { kind: 'review_findings.v2', payload: { findings: [{ title: 'Validate input' }] } } } });
+      } else expect(await found()).toMatchObject({ state: { status: 'failed', error: { code: 'execution_run_host_lost' } } });
+    } finally {
+      homeAnswers.resolve();
       await manager.dispose();
     }
   });

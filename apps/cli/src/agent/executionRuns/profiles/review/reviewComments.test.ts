@@ -23,6 +23,7 @@ import {
   deriveReviewCommentStructuralMutationV1,
   splitReviewCommentV1,
   sealReviewCommentSensitiveEnvelopeV1,
+  type ReviewCommentCreateRequestV1,
   type ReviewCommentPreparedRecordV1,
   createReviewCommentPrincipalSigningInputV1,
   createActionExecutor,
@@ -1964,6 +1965,64 @@ describe('canonical review Run comments', () => {
       expect(restarted.getPublic(initial.runId)).toMatchObject({ status: 'failed', error: { code: 'execution_run_host_lost' } });
       expect(settled).toEqual(state === 'failed' ? [reviewId] : []);
       await vi.waitFor(() => expect(boundary.rows.get(reviewId)?.reviewMetadata).toMatchObject({ state }));
+    });
+  });
+
+  it.each([{ found: 'before its findings were saved', savedBefore: false }, { found: 'after its findings were saved and the file changed', savedBefore: true }])(
+    'stores the findings and ends the round of a Review whose computer was lost $found', async ({ savedBefore }) => {
+    await runWithScmAccountScope('account', async () => {
+      const places: ReviewCommentCreateRequestV1[] = [];
+      // Home's comment store is the network boundary.
+      const execute: ReviewCommentActionExecutor = Object.assign(async (actionId: string) => {
+        if (actionId !== 'reviews.comments.list') throw new Error('Only the batch and the list are used');
+        return { items: places.map(input => commentForCreate(input)), cursor: null };
+      }, {
+        createBatch: async (items: Parameters<NonNullable<ReviewCommentActionExecutor['createBatch']>>[0]) =>
+          items.map(({ input }) => {
+            places.push(input);
+            return savedBefore ? { ok: false as const, errorCode: 'review_comment_idempotency_conflict' }
+              : { ok: true as const, comment: commentForCreate(input), replayed: false };
+          }) });
+      const records = createInMemoryReviewRecordPortV1();
+      const reviewId = 'answered-host-review';
+      const { reviewRound, updateHandle } = await records.start({ reviewId, title: 'Review',
+        subjectKind: 'comparison', sourceKind: 'direct', reviewerIds: ['reviewer-1'], startedAt: 1 });
+      const initial: ExecutionRunState = { ...run(), runId: 'answered-host-run', admittedAccountId: 'account',
+        intentInput: { reviewReviewerId: 'reviewer-1', reviewRound, reviewRoundSettlement: 'execution' } };
+      await records.linkExecutionRun({ ...reviewRound, updateHandle,
+        run: { kind: 'execution', runId: initial.runId, machineId: workspace.machineId, sessionId: initial.sessionId! } });
+      const answer = buildReviewFindingsV2Payload({ runId: initial.runId, callId: initial.callId, backendId: initial.backendId,
+        summary: 'Two things to change.', findings, generatedAtMs: 2 });
+      const answered: ExecutionRunState = { ...initial, finishedAtMs: 2, summary: answer.summary, launch: { cwd: root },
+        structuredMeta: { kind: 'review_findings.v2', payload: answer }, latestToolResult: { status: 'succeeded', summary: answer.summary } };
+      await writeExecutionRunActivityMarker({
+        runId: initial.runId, nowMs: 10, opts: { force: true }, runs: new Map([[initial.runId, answered]]), controllers: new Map(),
+        enqueueMarkerWrite: async (_id, write) => { await write(); },
+      });
+      await gcExecutionRunMarkers({ nowMs: 20, terminalTtlMs: 100, isPidAlive: () => false, isPidSafeHappyProcess: () => false });
+
+      const recover = async () => {
+        const reviewComments = createReviewRunCommentService({ cwd: tmpdir(), scope: { workspace }, execute, reviewRecords: records });
+        const materialize = vi.spyOn(reviewComments, 'materialize');
+        const restarted = new ExecutionRunHostBridge({ parentProvider: DEFAULT_AGENT_ID, cwd: tmpdir(), sendAcp: async () => {},
+          runtimeAccountId: 'account', reviewComments });
+        onTestFinished(async () => { await restarted.dispose(); });
+        await restarted.recoverRetainedRuns();
+        return { restarted, materialize };
+      };
+      const first = await recover();
+      await vi.waitFor(async () => expect((await readRetainedExecutionRunRecord(initial.runId))?.state).toMatchObject({
+        status: 'succeeded', summary: 'Two things to change.',
+        structuredMeta: { payload: { materialization: { kind: 'complete' }, findings: findings.map(() => ({ comment: { reviewId } })) } } }));
+      expect(first.restarted.getPublic(initial.runId)).toMatchObject({ status: 'succeeded' });
+      expect((await records.read(reviewId))?.rounds[0]).toMatchObject({ state: 'completed', summary: 'Two things to change.',
+        reviewerOutcomes: [{ runId: initial.runId, outcome: 'completed' }] });
+      // The place is read in the reviewer's folder, not in that of the host that found the answer.
+      expect(places[0]).toMatchObject({ workspace: { path: root }, anchor: { kind: 'line', filePath: 'a.ts', line: 1 }, snapshot: { selectedLines: ['input();'] } });
+      // The next start of the computer finds them stored.
+      const second = await recover();
+      expect(second.restarted.getPublic(initial.runId)).toMatchObject({ status: 'succeeded' });
+      expect(second.materialize).not.toHaveBeenCalled();
     });
   });
 

@@ -48,6 +48,21 @@ function titleFindingByFirstSentence<T extends Readonly<{ title: string; summary
   return below ? { ...finding, title, summary: below } : finding;
 }
 
+/**
+ * A Review that writes its own findings and round with this computer's Account, so whoever finds its finished answer
+ * after a lost host can still write them. A Workflow and another requester bring their own way to write.
+ */
+export function writesOwnReviewResult(run: Pick<ExecutionRunState, 'intent' | 'intentInput' | 'installedReviewCustody' | 'requesterReviewPorts'>): boolean {
+  return run.intent === 'review' && record(run.intentInput)?.reviewRoundSettlement === 'execution'
+    && run.installedReviewCustody !== 'refused' && !run.requesterReviewPorts;
+}
+
+/** The answer was kept when the reviewer finished, and the host was lost before the findings were stored as comments. */
+export function hasUnstoredReviewFindings(run: Pick<ExecutionRunState, 'status' | 'structuredMeta'>): boolean {
+  return run.status === 'succeeded' && run.structuredMeta?.kind === 'review_findings.v2'
+    && record(run.structuredMeta.payload)?.materialization === undefined;
+}
+
 /** Both bounded completion and retained turns persist through the incumbent ReviewComment owner. */
 export async function materializeReviewFindings(args: Readonly<{
   run: ExecutionRunState;

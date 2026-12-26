@@ -42,6 +42,8 @@ import { runWithScmExecutionRunAccountScope } from '@/agent/runtime/bridges/exec
 import { ReviewFollowUpIntentInputSchema } from '@/agent/reviews/followUp/reviewFollowUpIntentInput';
 import { readSavedReviewDocument } from './savedReviewDocument';
 
+type CreateBatchResults = Awaited<ReturnType<NonNullable<ReviewCommentActionExecutor['createBatch']>>>;
+
 export type ReviewRunMaterialization = Readonly<{
   engineId: string;
   status: 'materialized' | 'partial' | 'failed';
@@ -234,6 +236,21 @@ export function createReviewRunCommentService(deps: Readonly<{
       earlier.delete(comment.id);
     }
     return foundAgain;
+  };
+  /**
+   * A host lost after its findings were saved leaves them to the next one. The mutation id names the Run and the finding,
+   * so when the reviewed file changed in between, the refused repeat is the finding that is already there.
+   */
+  const keepSavedBefore = async (execute: ReviewCommentActionExecutor, review: ReviewRoundBindingV1 | undefined, items: readonly ReviewCommentCreateBatchItem[],
+    results: CreateBatchResults): Promise<CreateBatchResults> => {
+    if (!review || !results.some(result => !result.ok && result.errorCode === 'review_comment_idempotency_conflict')) return results;
+    const saved = await execute('reviews.comments.list', { reviewId: review.reviewId, includeHistory: true, allPages: true })
+      .then(value => ReviewCommentActionOutputSchemasV1['reviews.comments.list'].parse(value).items, () => []);
+    return results.map((result, index) => {
+      if (result.ok || result.errorCode !== 'review_comment_idempotency_conflict') return result;
+      const comment = saved.find(({ parentCommentId, findingIdentity }) => !parentCommentId && findingIdentity === items[index]!.input.findingIdentity);
+      return comment ? { ok: true, comment, replayed: true } : result;
+    });
   };
   /**
    * What a round adds to a finding it found again: the reviewer's own words when they differ from the finding's and from
@@ -488,7 +505,7 @@ export function createReviewRunCommentService(deps: Readonly<{
       if (pending.length) {
         try {
           if (!execute.createBatch) throw createActionExecuteFailureError({ ok: false, error: 'Review Comment batch transport is unavailable', errorCode: 'review_comment_request_failed' });
-          const results = await execute.createBatch(pending);
+          const results = await keepSavedBefore(execute, review, pending, await execute.createBatch(pending));
           const kept = await Promise.allSettled(results.map(async (result, index) => result.ok && review
             ? keepFoundAgain(execute, review.roundOrdinal, { agentId: engineId, runId: producingRunId }, `${producingRunId}:${producingCallId}`, pending[index]!.principal,
               result.comment, pending[index]!.reworded, pending[index]!.lastReply) : null));

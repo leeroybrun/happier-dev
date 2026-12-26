@@ -17,6 +17,7 @@ import { readExecutionRunOfferedModel, usesExecutionRunProviderModel } from './s
 import { isExecutionRunInRequesterAccountScope, isInstalledAccountExecutionRun, isSideQuestionForAnotherAccount, isUnnamedOwnerExecutionRun, resolveExecutionRunLaunchAuthority, resolveExecutionRunRequesterAccountId } from './requesterScope';
 import { runWithScmAccountScope } from '@/scm/accountScope';
 import { runWithScmExecutionRunAccountScope } from './profileStart';
+import { hasUnstoredReviewFindings, materializeReviewFindings, readReviewFindingsMaterializationError, writesOwnReviewResult } from './materializeReviewFindings';
 import { createMemberScmComparisonOperations } from '@/scm/rpc/memberScmComparison';
 
 import {
@@ -2731,7 +2732,9 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
   private captureCheckpoint(runId: string): ExecutionRunState | null {
     const run = this.captureRetainedState(runId);
     const controller = this.controllers.get(runId);
-    return run?.status === 'running' && controller?.kind === 'backend' ? { ...run, ...controller.finishedAnswer?.state } : run;
+    if (run?.status !== 'running' || controller?.kind !== 'backend' || !controller.finishedAnswer) return run;
+    // Another host of this computer may be the one that finds it, and a finding's place is read from the Run's own folder.
+    return { ...run, launch: { ...run.launch, cwd: run.launch?.cwd ?? this.cwd }, ...controller.finishedAnswer.state };
   }
 
   /** Corpus recovery for inventory and consumers that need more than one Run. */
@@ -2797,9 +2800,25 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
   private settleLostReviewRound(run: ExecutionRunState): void {
     if (!run.terminalOccurrenceId?.startsWith(EXECUTION_RUN_HOST_LOSS_OCCURRENCE_PREFIX) || run.installedReviewCustody === 'refused'
       || !isInstalledAccountExecutionRun({ run, installedAccountId: this.runtimeAccountId })) return;
-    void this.reviewComments?.settleRound(run).catch(() => {
+    const { reviewComments } = this;
+    if (!reviewComments) return;
+    void (hasUnstoredReviewFindings(run) && writesOwnReviewResult(run)
+      ? this.storeLostReviewFindings(run, reviewComments) : reviewComments.settleRound(run)).catch(() => {
       logger.warn('[ExecutionRun] The Review record of a lost Run could not be stored', { runId: run.runId });
     });
+  }
+
+  /** The reviewer had answered: its findings and its round are written now, as its own host would have done. */
+  private async storeLostReviewFindings(run: ExecutionRunState, reviewComments: ReviewRunCommentService): Promise<void> {
+    const { materialization, structuredMeta, toolResult } = await runWithScmExecutionRunAccountScope(run, () => materializeReviewFindings({
+      run, toolResult: { output: run.latestToolResult }, structuredMeta: run.structuredMeta, expectFindings: true, reviewComments }));
+    const error = readReviewFindingsMaterializationError(materialization);
+    const stored: ExecutionRunState = { ...run, structuredMeta, latestToolResult: toolResult.output, ...(error ? { status: 'failed', error } : {}) };
+    // While Home can't be reached this throws, and the next start of a host tries again.
+    await reviewComments.settleRound(stored);
+    if (this.controllers.has(run.runId) || this.runs.get(run.runId)?.terminalOccurrenceId !== run.terminalOccurrenceId) return;
+    this.runs.set(run.runId, stored);
+    this.emitPublicStateUpdated(run.runId);
   }
 
   getRunningCount(): number {

@@ -36,6 +36,7 @@ import type { ExecutionRunTurnResultV1, JsonValue } from '@happier-dev/protocol'
 import { normalizeStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue';
 import type { AgentSessionInput } from '@happier-dev/plugin-sdk/agents/runtime';
 import { isRecordOutput, redactTerminalProse } from '../finishExecutionRun';
+import { readExecutionRunWorkflowReviewContext, writesOwnReviewResult } from '../materializeReviewFindings';
 import { dispatchExecutionRunInput } from '../takeExecutionRunInput';
 import type { ExecutionRunNativeInputContext } from '../executionRunHostRuntime';
 import { projectExecutionRunInputTurn } from '../runOccurrenceWitness';
@@ -264,8 +265,9 @@ export async function executeBoundedBackendRun(args: Readonly<{
 
     /** Puts a finished answer into the Run's record before Home is asked for more, so no end of this host loses it. */
     function keepFinishedAnswer(): void {
-      // A review is finished only once its comments are written, which needs Home.
-      if (params.intent === 'review' || backendCtrl.cancelled || backendCtrl.heldChildJobs?.hasUnfinished()) return;
+      const run = args.runs?.get(runId);
+      if (params.intent === 'review' && (!run || !writesOwnReviewResult(run) || readExecutionRunWorkflowReviewContext(backendCtrl).workflowRunId)) return;
+      if (backendCtrl.cancelled || backendCtrl.heldChildJobs?.hasUnfinished()) return;
       const finishedAtMs = args.getNowMs();
       const completion = completeAnswer(backendCtrl.buffer.trim(), finishedAtMs);
       if (completion.status !== 'succeeded') return;
