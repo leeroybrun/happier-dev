@@ -145,6 +145,7 @@ it.each(['catalog', 'scan'] as const)('retires reviewed main/common checkouts an
             expect(await readFile(join(orphan, 'file'), 'utf8')).toBe('orphan bytes');
             await writeFile(join(orphan, '.git'), backReference);
         }
+        if (source === 'catalog') await invoke('machines.storage.size.refresh');
         const orphanItem = source === 'catalog' ? (await category()).items.find(item => item.path === orphan)!
             : { itemId: orphan, path: orphan };
         const orphanReview = await check(orphanItem.itemId, orphan);
@@ -197,6 +198,7 @@ it.each(['catalog', 'scan'] as const)('retires reviewed main/common checkouts an
         expect(await readFile(join(orphan, '.git'))).toEqual(backReference);
 
         censusAvailable = true;
+        await invoke('machines.storage.size.refresh');
         const common = (await category()).items.find(item => item.path === join(repo, '.git'))!;
         const commonMoved = await move(await check(common.itemId, common.path));
         expect(commonMoved.outcomes[0]?.status).toBe('moved');
