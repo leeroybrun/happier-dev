@@ -46,7 +46,7 @@ const {
 } = await import('./generateBundledPluginUiArtifacts.mjs');
 
 test('Cold Home packages the Design rail descriptor separately from its Actions and guest JavaScript', async t => {
-  const { designPlacements } = await import('../../../packages/plugins/design/src/ui/designPage.ts');
+  const { DESIGN_HOME_ID, designPlacements } = await import('../../../packages/plugins/design/src/ui/designPage.ts');
   const fixture = await createFixture();
   t.after(() => rm(fixture.repoRoot, { recursive: true, force: true }));
   const manifestPath = join(fixture.repoRoot, 'packages/plugins/fixture/.happier-plugin/plugin.json');
@@ -86,8 +86,9 @@ test('Cold Home packages the Design rail descriptor separately from its Actions 
   });
   const [discovery] = inventory.BUNDLED_PLUGIN_UI_APP_DECLARATIONS;
   const views = Object.values(discovery.entriesById).filter(entry => entry.contributionKind === 'surfacePlacement');
-  const app = views.find(view => view.container === 'appPage' && view.target.kind === 'app');
-  assert.equal(app?.display.title, 'Design');
+  const app = views.find(view => view.container === 'appPage' && view.target.kind === 'app' && view.descriptorId === DESIGN_HOME_ID);
+  assert.equal(app?.display.titleKey, 'plugins.design.text.design');
+  assert.equal(app.display.developerFallback, 'Design');
   assert.equal(app.display.placement?.kind, 'rail');
   for (const id of ['project-design', 'session-design', 'panel-card']) assert.ok(views.some(view => view.descriptorId === id), id);
   assert.equal(discovery.presentationManifest.contributes.actions.length, 0);
@@ -244,7 +245,11 @@ test('Metro bundle admission serves last-good during source preparation and igno
   const metroServer = { getWatchFolders: () => config.watchFolders,
     getBundler: () => ({
       getDeltaBundler: () => ({ unstable_setDependencyConsumption() {} }),
-      getBundler: () => ({ getWatcher: () => watcher, getDependencyGraph: async () => graph }),
+      getBundler: () => ({
+        async transformFile() { throw new Error('The inventory request fixture does not transform files'); },
+        getWatcher: () => watcher,
+        getDependencyGraph: async () => graph,
+      }),
     }),
     async end() {} };
   let compilerStarted;
@@ -859,6 +864,7 @@ test('historical artifact retention preserves current, last-green and delayed se
     const uid = process.getuid();
     await writeFile(join(detached, 'status'), `State:\tS\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
     await writeFile(join(detached, 'maps'), '');
+    await writeFile(join(detached, 'cmdline'), 'node\0expo\0');
     await symlink(fixture.repoRoot, join(detached, 'cwd'), 'dir');
     // Retention follows reference (owner ruling 2026-11-15): a live Metro bound
     // to the inventory through either path alias no longer pins superseded graphs.
@@ -1126,8 +1132,9 @@ test('strict declaration publication preserves the inventory and identifies an o
   const railway = readIndexedBundledDeclarationManifest(new URL('../../cli/assets/bundled-plugin-manifests/deploy-railway.json', import.meta.url));
   const sourceIntent = railway.contributes.actions.find(action => action.id === 'deploy').inputSchema.properties.sourceIntent;
   // The stale packaged manifest predates the Railpack source intent.
-  assert.ok(sourceIntent.oneOf[0].properties.railpack);
-  delete sourceIntent.oneOf[0].properties.railpack;
+  const projectSource = sourceIntent.anyOf[0].oneOf.find(intent => intent.properties?.railpack);
+  assert.ok(projectSource);
+  delete projectSource.properties.railpack;
   const options = { repoRoot: fixture.repoRoot, publicationMode: 'artifact' };
   const { outputPath } = await generateBundledPluginUiArtifacts(options);
   const incumbent = await readFile(outputPath, 'utf8');
