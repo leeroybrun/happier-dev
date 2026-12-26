@@ -103,6 +103,34 @@ describe('daemon browser reverse dispatch protocol boundary', () => {
     expect(await execute(args)).toMatchObject({ ok: false, errorCode: 'runtime_action_disabled' });
   });
 
+  it('tells the Agent how to open a missing page in its own Session', async () => {
+    const broker = createBrowserDaemonControlBroker();
+    const execute = createBrowserDaemonRuntimeActionExecutor({
+      featureGate: { isEnabled: () => true, refresh: async () => {} },
+      ownsAutomationView: broker.ownsView,
+      uiAutomation: createBrowserAutomationReverseDispatcher({ getMachineClient: () => ({
+        callConnectedClientRpc: async () => ({ ok: false, errorCode: RPC_ERROR_CODES.METHOD_NOT_FOUND }),
+      }) }),
+    });
+    expect(await execute({ ...args, context: { ...args.context, defaultSessionId: view.browserSessionId } }))
+      .toMatchObject({ ok: false, errorCode: 'view_not_found',
+        error: 'There is no open page with this ID in this Session. Open one with browser.view.open; if it answers that the browser is starting, wait for that operation to finish.' });
+  });
+
+  it.each([
+    { sentToHome: true, expected: 'view_not_found' },
+    { sentToHome: false, expected: 'runtime_action_disabled' },
+  ])('only interprets missing answering clients as missing views after Home was reached (sentToHome=$sentToHome)', async ({ sentToHome, expected }) => {
+    const execute = createBrowserAutomationReverseDispatcher({ getMachineClient: () => ({
+      callConnectedClientRpc: async (_method, _payload, options) => {
+        if (sentToHome) options?.onIssued?.();
+        return { ok: false, errorCode: RPC_ERROR_CODES.CLIENT_NOT_AVAILABLE };
+      },
+    }) });
+    expect(await execute({ ...args, context: { ...args.context, defaultSessionId: view.browserSessionId } }))
+      .toMatchObject({ ok: false, errorCode: expected });
+  });
+
   it.each([
     { code: RPC_ERROR_CODES.CLIENT_NOT_AVAILABLE, expected: 'runtime_action_disabled' },
     { code: RPC_ERROR_CODES.CLIENT_AMBIGUOUS, expected: 'client_ambiguous' },

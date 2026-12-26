@@ -120,16 +120,26 @@ export function createBrowserAutomationReverseDispatcher(input: Readonly<{
       if (!response.ok && response.errorCode === RPC_ERROR_CODES.CLIENT_NOT_AVAILABLE && typeof record.clientId === 'string') {
         return { ok: false, errorCode: 'client_not_available', error: 'The selected clientId is not eligible or is disconnected' };
       }
-      // Retirement may be refused by the Home before dispatch or by the UI
-      // inside its decoded ACK. Either receipt proves the handler never ran.
+      // The Home lookup or the UI's decoded ACK can establish that this view has no handler.
       if ((!response.ok && (response.errorCode === RPC_ERROR_CODES.METHOD_NOT_FOUND
         || response.errorCode === RPC_ERROR_CODES.CLIENT_NOT_AVAILABLE))
         || (response.ok && isRpcMethodNotFoundResult(response.result))) {
-        return (EXISTING_VIEW_BROWSER_CONTROL_ACTION_IDS as readonly string[]).includes(args.actionId)
-          && typeof record.commandId === 'string'
-          ? browserCommandDispatchFailure({ commandId: record.commandId, code: 'view_not_found',
-            message: 'No mounted Browser client owns this view.', completion: 'known' })
-          : unavailable;
+        if ((EXISTING_VIEW_BROWSER_CONTROL_ACTION_IDS as readonly string[]).includes(args.actionId)
+          && typeof record.commandId === 'string') {
+          return browserCommandDispatchFailure({ commandId: record.commandId, code: 'view_not_found',
+            message: 'No mounted Browser client owns this view.', completion: 'known' });
+        }
+        // The local client can also refuse access before sending a request to Home.
+        const hasViewLookupResult = response.ok || response.errorCode !== RPC_ERROR_CODES.CLIENT_NOT_AVAILABLE || issued;
+        if (hasViewLookupResult && actionKind.success && args.context.surface === 'agent'
+          && record.browserSessionId === args.context.defaultSessionId && typeof record.clientId !== 'string') {
+          return {
+            ok: false,
+            errorCode: 'view_not_found',
+            error: 'There is no open page with this ID in this Session. Open one with browser.view.open; if it answers that the browser is starting, wait for that operation to finish.',
+          };
+        }
+        return unavailable;
       }
       if (!response.ok && response.errorCode === RPC_ERROR_CODES.METHOD_NOT_AVAILABLE) {
         return { ok: false, errorCode: 'client_routing_update_required', error: 'Update the Home server to support answering-client routing' };

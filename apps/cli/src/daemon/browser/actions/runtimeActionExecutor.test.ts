@@ -70,6 +70,24 @@ it('refuses capture of another Session browser at the daemon Action boundary', a
   }))).toMatchObject({ ok: false, errorCode: 'permission_denied' });
 });
 
+it('fails the Agent screenshot Action when its own Session has no page with that ID', async () => {
+  const context = createBrowserContextRoutes({
+    ownerAccountId: 'owner',
+    source: createCdpBrowserContextSource({
+      resolveView: () => null,
+      transport: { dispatchPageCommand: async () => { throw new Error('there is no CDP page'); } },
+    }),
+    resolveGate: () => ({ featureEnabled: true, policyAllowed: false, runtimeAvailable: false }),
+  });
+  const executor = createActionExecutor(createActionExecutorBoundaryFixture({
+    runtimeActionExecute: createBrowserDaemonRuntimeActionExecutor({ context, featureGate: allowAllBrowserGate() }),
+  }));
+  expect(await executor.execute('browser.context.captureScreenshot',
+    { browserSessionId: 'owning_session', viewId: 'missing_page' },
+    { surface: 'agent', authority: 'account_automation', defaultSessionId: 'owning_session', bypassApprovals: true },
+  )).toMatchObject({ ok: false, errorCode: 'runtime_action_disabled' });
+});
+
 async function loadRuntimeActionExecutor(): Promise<BrowserDaemonRuntimeActionExecutorModule | null> {
   const path = './runtimeActionExecutor';
   return import(path) as Promise<BrowserDaemonRuntimeActionExecutorModule | null>;

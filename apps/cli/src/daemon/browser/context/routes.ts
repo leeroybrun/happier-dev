@@ -155,6 +155,7 @@ function mapCaptureResult(
   result: BrowserContextCaptureResult,
   options?: Readonly<{
     record?: (item: BrowserContextItemV1, profileId?: string) => boolean;
+    requireCapture?: boolean;
   }>,
 ): BrowserContextRouteResult {
   if (result.status === 'denied') return disabled('browser_context_denied');
@@ -164,6 +165,9 @@ function mapCaptureResult(
     throw Object.assign(new RpcError(error, failure.errorCode, failure.failureCause), {
       ok: false, errorCode: failure.errorCode, error, details: { retryable: failure.retryable },
     });
+  }
+  if (result.status === 'unavailable' && options?.requireCapture) {
+    return disabled(result.item.disabledReason ?? 'browser_context_capture_failed');
   }
   if (options?.record?.(result.item, result.status === 'captured' ? result.profileId : undefined) === false) {
     return disabled('browser_context_capture_failed');
@@ -262,7 +266,7 @@ export function createBrowserContextRoutes(input: Readonly<{
         case 'page':
           return mapCaptureResult(await service.capturePage(request), { record });
         case 'screenshot':
-          return mapCaptureResult(await service.captureScreenshot(request), { record });
+          return mapCaptureResult(await service.captureScreenshot(request), { record, requireCapture: true });
         case 'selectedElement':
           return mapCaptureResult(await service.captureSelectedElement(request), { record });
         default:
