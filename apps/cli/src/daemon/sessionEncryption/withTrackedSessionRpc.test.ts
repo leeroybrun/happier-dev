@@ -39,6 +39,12 @@ import { captureProcessBirthWitness } from '../processIdentity';
 import { readOrCreateInstallationIdentity } from '../identity/store';
 import { writeSessionMarker } from '../sessionRegistry';
 import { readCurrentSessionEligibility } from '../guard/sessionEligibility';
+import { ApiSessionClient } from '@/api/session/sessionClient';
+import { createPlainSessionFixture } from '@/testkit/backends/sessionFixtures';
+import { createApiSessionSocketStub } from '@/testkit/backends/apiSessionSocketHarness';
+import { createSocketTransportAdapter } from '@happier-dev/sync-client';
+import { publishLocalIdleSessionStopNotice } from '@/session/transport/rpc/localSessionRpcChannel';
+import { writeDaemonState } from '@/persistence';
 
 const sessionId = 'caaaaaaaaaaaaaaaaaaaaaaaa';
 const guardHome = 'https://guard-home.test';
@@ -177,6 +183,47 @@ it.each([
       await expect(tracked.guardStopReceipt?.settle('stopped')).resolves.toBeUndefined();
       await expect(records.read(address)).resolves.toMatchObject({ payload: { status: 'stopped' } });
     } finally { if (!runnerEnded) await retire(); }
+  });
+});
+
+it('commits an idle stop notice through an ordinary plain Session runner', async () => {
+  await withConfiguredDaemonTestHome({ prefix: 'guard-plain-runner-' }, async () => {
+    const processBirth = await captureProcessBirthWitness(process.pid);
+    if (!processBirth) throw new Error('Missing fixture process birth');
+    writeDaemonState({ pid: process.pid, processBirth, httpPort: 1, startedAt: Date.now(), startedWithCliVersion: '0.0.0-test' });
+    vi.spyOn(processCustody, 'resolveProcessCustodyPeerIdentityExecutable').mockReturnValue('fixture-peer-identity');
+    vi.spyOn(processCustody, 'observeLocalIpcPeerIdentity').mockResolvedValue({ pid: process.pid, uid: process.getuid?.() ?? null });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
+    const socket = createApiSessionSocketStub({ connected: false });
+    const credentials = { token: 'plain-requester', encryption: null };
+    const client = new ApiSessionClient(credentials.token, createPlainSessionFixture({ id: sessionId }), {
+      metadataAuthority: { kind: 'owner', credentials }, localMachineId: 'machine',
+      durableMutationDeliveryInitiallyActive: false,
+      transport: { serverId: 'home', serverUrl: guardHome,
+        createSessionSocketTransport: () => ({ socket: socket as never, transport: createSocketTransportAdapter(socket as never) }) },
+    });
+    const write = vi.fn(async (_request: unknown) => {});
+    const transcript = vi.fn(async () => ({ persisted: true, delivered: true }));
+    try {
+      // The publisher's storage and transcript writes terminate at the Home boundary.
+      registerSessionGuardNoticeRpc({ rpcHandlerRegistrar: client.rpcHandlerManager, machineId: 'machine', agentId: 'opencode',
+        sessionOnly: true, notify: async () => { throw new Error('Unexpected Account notification'); },
+        session: { sessionId, getMetadataSnapshot: () => null, checkCurrentPublisherAuthority: async () => true,
+          updateMetadataAsCurrentPublisher: async () => { throw new Error('Unexpected Account metadata mutation'); },
+          getStoredContentEncryptionContext: () => ({ mode: 'plain' }), fetchSessionSystemRecord: async () => null,
+          upsertSessionSystemRecord: write, enqueueAgentMessageCommitted: transcript },
+      });
+      await vi.waitFor(async () => {
+        await expect(publishLocalIdleSessionStopNotice({ expectedHostPid: process.pid,
+          notice: { sessionId, state: { kind: 'stopped', at: 300_000, rule: 'idle_sessions' } },
+        })).resolves.toBe(true);
+      });
+      expect(write).toHaveBeenCalledWith(expect.objectContaining({ kind: 'session_stop.v1' }));
+      expect(transcript).toHaveBeenCalledOnce();
+    } finally {
+      await client.close();
+      vi.unstubAllGlobals();
+    }
   });
 });
 

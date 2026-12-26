@@ -2206,12 +2206,11 @@ export class ApiSessionClient extends EventEmitter {
             }),
             readLiveWork: bindToHostedSessionScope(async () => await readHostedSessionScope()?.readLiveWork?.() ?? null),
             keepStopReason: (reason, stoppedByPerson) => { this.stopReason = reason; this.stoppedByPerson = stoppedByPerson; },
-            ...(this.isSessionKeyRuntime() || readHostedSessionScope()?.protectedRequesterLaunch?.projection.sessionId === this.sessionId
-                ? { publishIdleStopNotice: bindToHostedSessionScope(async notice => {
+            publishIdleStopNotice: bindToHostedSessionScope(async notice => {
                 if (this.closed) return false;
                 const result = await this.runSessionRequest(() => this.rpcHandlerManager.invokeLocal(SESSION_RPC_METHODS.SESSION_GUARD_NOTICE, notice));
                 return result !== null && typeof result === 'object' && 'ok' in result && result.ok === true;
-            }) } : {}),
+            }),
             publishCapabilityNotice: bindToHostedSessionScope(async notice => {
                 if (this.closed) return false;
                 const result = await this.enqueueSessionEventCommitted({
