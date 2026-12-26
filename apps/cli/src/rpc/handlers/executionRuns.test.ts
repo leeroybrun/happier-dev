@@ -762,7 +762,7 @@ function createSequencedBackend(params: {
   responses: ReadonlyArray<{ text: string; delayMs: number | null }>;
   supportsSteer?: boolean;
   cancelRejects?: boolean;
-  completionRejectMessage?: string;
+  firstTurnCancelled?: boolean;
 }): { backend: ExecutionRunHostRuntime; finishTurn: () => void; events: { sendPrompts: string[]; steerPrompts: string[]; cancelCount: number } } {
   const events = { sendPrompts: [] as string[], steerPrompts: [] as string[], cancelCount: 0 };
 
@@ -784,8 +784,8 @@ function createSequencedBackend(params: {
         resolveDone = resolve;
         rejectDone = (e) => reject(e);
         finishTurn = () => {
-          if (typeof params.completionRejectMessage === 'string' && params.completionRejectMessage.trim().length > 0) {
-            reject(new Error(params.completionRejectMessage));
+          if (params.firstTurnCancelled && turnIndex === 1) {
+            reject(new ExecutionRunTurnCancelledError(undefined));
             return;
           }
           backend.emitMessage({ type: 'model-output', fullText: response.text } as AgentMessage);
@@ -2143,10 +2143,10 @@ describe('executionRuns session RPC handlers', () => {
   });
 
   it('keeps long-lived runs running when a turn is cancelled by the backend', async () => {
-    const { backend } = createSequencedBackend({
-      responses: [{ text: 'start', delayMs: 0 }],
+    const { backend, events, finishTurn } = createSequencedBackend({
+      responses: [{ text: 'start', delayMs: null }],
       supportsSteer: false,
-      completionRejectMessage: 'Turn cancelled',
+      firstTurnCancelled: true,
     });
 
     const client = createEncryptedRpcTestClient({
@@ -2173,11 +2173,16 @@ describe('executionRuns session RPC handlers', () => {
       ioMode: 'request_response',
     });
 
-    await new Promise((r) => setTimeout(r, 15));
-
+    await vi.waitFor(() => expect(events.sendPrompts).toEqual([expect.stringContaining('Start.')]));
+    finishTurn();
+    await expect.poll(async () => {
+      const got = await client.call<any, any>(SESSION_RPC_METHODS.EXECUTION_RUN_GET, { runId: started.runId });
+      return got.run;
+    }).toMatchObject({ status: 'running', turnInFlight: false });
     const got = await client.call<any, any>(SESSION_RPC_METHODS.EXECUTION_RUN_GET, { runId: started.runId });
-    expect(got.run?.status).toBe('running');
     expect(got.run?.error).toBeUndefined();
+    expect(await client.call<any, any>(SESSION_RPC_METHODS.EXECUTION_RUN_STOP, { runId: started.runId }))
+      .toMatchObject({ ok: true });
   });
 
   it('does not terminalize long-lived runs when the initial prompt fails with an abort-like error', async () => {
