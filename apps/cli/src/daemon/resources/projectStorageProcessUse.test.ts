@@ -139,6 +139,7 @@ describe.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')('
                 expect(ambientOwnership.status === 'ok' && ambientOwnership.rows.find(row => row.pid === foreignPid)?.level).toBe('not_happier');
             }
             expect(projectStorageProcessUse(ambientOwnership).reliable).toBe(true);
+            await service.refresh({ actor });
             const ordinaryItem = (await service.categoryList('caches')).items.find(item => item.path === ordinary)!;
             // Ordinary folders inside a live cwd remain in use; only a known
             // unused child worktree may be released from the parent's cwd.
