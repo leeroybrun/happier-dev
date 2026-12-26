@@ -1,3 +1,4 @@
+import type { PendingMaterializationRefusalCause } from "@/app/session/pending/materializeNextPendingMessage";
 import { isPendingForegroundState, type PendingForegroundState } from '@happier-dev/protocol/sessions/pending/pendingRequestedActionV1';
 import { projectActionFailureCauseV1 } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { rejectUnavailableSessionInputV1 } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
@@ -2358,6 +2359,11 @@ export function sessionUpdateHandler(
                     ...(response.ok === true && targetRequest?.success ? { recipient: targetRequest.data.recipient, sidechainId: targetRequest.data.sidechainId } : {}),
                 }));
             };
+            const refuseClaim = (refusalCause: PendingMaterializationRefusalCause) => {
+                log({ module: 'websocket', event: 'pending-materialization-refused', socketId: socket.id,
+                    sessionId: trustedSessionPublisher?.binding.sessionId, refusalCause }, 'Pending materialization refused');
+                respond({ ok: false, error: 'forbidden' });
+            };
             try {
                 await receiveMessageLock.inLock(async () => {
                 try {
@@ -2378,7 +2384,7 @@ export function sessionUpdateHandler(
                     }
 
                     if (!canTargetSessionFromSocket({ socket, connection, sessionId: sid })) {
-                        respond({ ok: false, error: 'forbidden' });
+                        refuseClaim('socket_session_scope');
                         return;
                     }
 
@@ -2388,7 +2394,7 @@ export function sessionUpdateHandler(
                         return;
                     }
                     if (deliveryState !== "provider") {
-                        respond({ ok: false, error: "forbidden" });
+                        refuseClaim('provider_delivery_required');
                         return;
                     }
                     const deliveryTiming = resolvePendingMaterializeDeliveryTiming(data);
@@ -2427,18 +2433,24 @@ export function sessionUpdateHandler(
                             tx,
                         });
                     const publisher = trustedSessionPublisher;
-                    const result = !publisher || publisher.binding.sessionId !== sid
-                        ? null
-                        : await publisher.presence.runAsCurrentPublisherInTx({
-                            socket,
-                            operation: materialize,
-                        });
+                    if (!publisher || publisher.binding.sessionId !== sid) {
+                        refuseClaim('publisher_binding_missing');
+                        return;
+                    }
+                    const result = await publisher.presence.runAsCurrentPublisherInTx({
+                        socket,
+                        operation: materialize,
+                    });
                     if (result === null) {
-                        respond({ ok: false, error: "forbidden" });
+                        refuseClaim('publisher_not_registered');
                         return;
                     }
 
                     if (!result.ok) {
+                        if (result.error === 'forbidden') {
+                            refuseClaim(result.refusalCause);
+                            return;
+                        }
                         respond({
                             ok: false,
                             error: result.error,
@@ -2518,10 +2530,14 @@ export function sessionUpdateHandler(
                         isLockAdmissionDeadlineExceededError(error)
                         || isTransactionStorageError(error)
                     ) throw error;
+                    const failure = mapPendingMaterializationError(error);
+                    if (!failure.ok && failure.error === 'forbidden') {
+                        refuseClaim(failure.refusalCause);
+                        return;
+                    }
                     logUnexpectedRequestError(error, { module: 'websocket', socketId: socket.id,
                         sessionId: trustedSessionPublisher?.binding.sessionId,
                         event: 'pending-materialization-failed', phase: 'materialization' });
-                    const failure = mapPendingMaterializationError(error);
                     respond({
                         ok: false,
                         error: failure.ok ? "internal" : failure.error,

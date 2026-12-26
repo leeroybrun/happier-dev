@@ -106,6 +106,22 @@ export type PendingMaterializationProviderDeliveryState = Readonly<{
 }>;
 export type PendingMaterializationDeliveryState = PendingMaterializationProviderDeliveryState;
 
+export type PendingMaterializationRefusalCause =
+    | "socket_session_scope"
+    | "provider_delivery_required"
+    | "publisher_binding_missing"
+    | "publisher_not_registered"
+    | "publisher_authority_not_current"
+    | "publisher_fence_lost_during_claim"
+    | "session_owner_mismatch"
+    | "queued_input_target_not_current"
+    | "delivering_input_target_not_current"
+    | "runtime_activity_revision_mismatch"
+    | "home_publisher_cannot_target_run"
+    | "home_requester_missing";
+
+type PendingMaterializationRefusal = { ok: false; error: "forbidden" };
+
 type MaterializeNextPendingMessageOutcome =
     | {
         ok: true;
@@ -136,7 +152,8 @@ type MaterializeNextPendingMessageOutcome =
         deliveryState?: PendingMaterializationDeliveryState;
       }
     | { ok: false; error: "transaction-unavailable"; retryAfterMs: number }
-    | { ok: false; error: "session-not-found" | "forbidden" | "invalid-params" | "internal" | "session_input_target_update_required" };
+    | PendingMaterializationRefusal
+    | { ok: false; error: "session-not-found" | "invalid-params" | "internal" | "session_input_target_update_required" };
 
 /** A transaction-local proof of a new dispatch claim, never sent on the wire. */
 export const freshHomeCloudPendingClaim = Symbol('freshHomeCloudPendingClaim');
@@ -149,7 +166,11 @@ export type MaterializeNextPendingMessageResult = MaterializeNextPendingMessageO
     custodyDeliveryStatuses?: Awaited<ReturnType<typeof readPendingCustodyDeliveryStatusesInTx>>;
 };
 
-type PendingMaterializationPublications = PendingPublicationFields<MaterializeNextPendingMessageResult>;
+type MaterializeNextPendingMessageInTxResult =
+    | Exclude<MaterializeNextPendingMessageResult, PendingMaterializationRefusal>
+    | (PendingMaterializationRefusal & { refusalCause: PendingMaterializationRefusalCause });
+
+type PendingMaterializationPublications = PendingPublicationFields<MaterializeNextPendingMessageInTxResult>;
 
 function toSessionMessageContentFromPending(content: PrismaJson.SessionPendingMessageContent): PrismaJson.SessionMessageContent {
     return content;
@@ -331,10 +352,10 @@ async function resolvePendingProviderRejoinInTx(params: {
     });
     if (!row) return null;
     if (!await isSessionInputTargetCurrentForPublisherInTx(params.tx, row.inputAdmissionReceipt, params.authority)) {
-        return { ok: false, error: "forbidden" };
+        return { ok: false, error: "forbidden", refusalCause: "delivering_input_target_not_current" };
     }
     const requester = 'kind' in params.authority ? readHomeCloudPendingRequester(row.requesterBootstrap) : undefined;
-    if ('kind' in params.authority && !requester) return { ok: false, error: 'forbidden' };
+    if ('kind' in params.authority && !requester) return { ok: false, error: "forbidden", refusalCause: "home_requester_missing" };
     if (row.providerAction === null) {
         const blocked = pendingDeliveryStatusToPersistence({
             status: "blocked",
@@ -457,18 +478,18 @@ type MaterializeNextPendingMessageParams = Readonly<{
 export async function materializeNextPendingMessage(
     params: MaterializeNextPendingMessageParams,
 ): Promise<MaterializeNextPendingMessageResult> {
-    try {
-        return await inTx(
-            async (tx) => await materializeNextPendingMessageInTx({ ...params, tx }),
-            { transactionClass: "pending-materialization", ...(params.deadlineAtMs === undefined ? {} : { deadlineAtMs: params.deadlineAtMs }) },
-        );
-    } catch (error) {
-        return mapPendingMaterializationError(error);
-    }
+    const result = await inTx(
+        async (tx) => await materializeNextPendingMessageInTx({ ...params, tx }),
+        { transactionClass: "pending-materialization", ...(params.deadlineAtMs === undefined ? {} : { deadlineAtMs: params.deadlineAtMs }) },
+    ).catch(mapPendingMaterializationError);
+    if (!result.ok && result.error === "forbidden") return { ok: false, error: result.error };
+    return result;
 }
 
-export function mapPendingMaterializationError(error: unknown): MaterializeNextPendingMessageResult {
-    if (error instanceof PublisherAuthorityLostError) return { ok: false, error: "forbidden" };
+export function mapPendingMaterializationError(error: unknown): MaterializeNextPendingMessageInTxResult {
+    if (error instanceof PublisherAuthorityLostError) {
+        return { ok: false, error: "forbidden", refusalCause: "publisher_fence_lost_during_claim" };
+    }
     if (isTransactionStorageError(error)) {
         return { ok: false, error: "transaction-unavailable", retryAfterMs: PENDING_TRANSACTION_RETRY_AFTER_MS };
     }
@@ -477,8 +498,8 @@ export function mapPendingMaterializationError(error: unknown): MaterializeNextP
 
 export async function materializeNextPendingMessageInTx(
     params: MaterializeNextPendingMessageParams & Readonly<{ tx: Tx }>,
-): Promise<TransactionResult<MaterializeNextPendingMessageResult>> {
-    return pendingPublicationResult<MaterializeNextPendingMessageResult>(
+): Promise<TransactionResult<MaterializeNextPendingMessageInTxResult>> {
+    return pendingPublicationResult<MaterializeNextPendingMessageInTxResult>(
         async () => {
             const result = await materializeNextPendingMessagePublicationsInTx(params);
             if (!result.ok || !params.custodyLocalIds) return result;
@@ -541,8 +562,12 @@ async function materializePendingTargetInTx(
     const pendingMessageCandidateWhere = { targetExecutionRunId: params.targetExecutionRunId, status: "queued" as const };
 
     if (!actorUserId || !sessionId) return { ok: false, error: "invalid-params" };
-    if (params.deliveryState !== "provider" || !publisherAuthority) return { ok: false, error: "forbidden" };
-    if ('kind' in publisherAuthority && params.targetExecutionRunId !== null) return { ok: false, error: "forbidden" };
+    if (params.deliveryState !== "provider" || !publisherAuthority) {
+        return { ok: false, error: "forbidden", refusalCause: params.deliveryState !== "provider" ? "provider_delivery_required" : "publisher_binding_missing" };
+    }
+    if ('kind' in publisherAuthority && params.targetExecutionRunId !== null) {
+        return { ok: false, error: "forbidden", refusalCause: "home_publisher_cannot_target_run" };
+    }
     if (
         foregroundState !== "ready"
         && foregroundState !== "active_steerable"
@@ -560,7 +585,7 @@ async function materializePendingTargetInTx(
         actorUserId,
         sessionId,
         { admittedWork: true },
-    )) return { ok: false, error: "forbidden" };
+    )) return { ok: false, error: "forbidden", refusalCause: "publisher_authority_not_current" };
 
     // One read of the fenced Session row serves the admission checks, the rejoin and the drain decision:
     // nothing in this transaction writes it before the drain's own counter update.
@@ -585,7 +610,7 @@ async function materializePendingTargetInTx(
         }),
     }).then(decodeSessionStoredContent);
     if (!sessionRow) return { ok: false, error: "session-not-found" };
-    if (sessionRow.accountId !== actorUserId) return { ok: false, error: "forbidden" };
+    if (sessionRow.accountId !== actorUserId) return { ok: false, error: "forbidden", refusalCause: "session_owner_mismatch" };
     const committedFence = sessionRow.lastActiveAt;
     const retainedContext = params.retainedContext === undefined ? undefined
         : RetainedPendingContextV1Schema.safeParse(params.retainedContext);
@@ -861,7 +886,7 @@ async function materializePendingTargetInTx(
                     sessionId, targetExecutionRunId: params.targetExecutionRunId, noopDeliveryState });
             }
             if (!await isSessionInputTargetCurrentForPublisherInTx(tx, nextPending.inputAdmissionReceipt, params.publisherAuthority)) {
-                return { ok: false, error: "forbidden" } as const;
+                return { ok: false, error: "forbidden", refusalCause: "queued_input_target_not_current" } as const;
             }
             const providerAction = "localId" in invocationSelection
                 ? invocationSelection.providerAction
@@ -884,14 +909,16 @@ async function materializePendingTargetInTx(
                 requiresRuntimeActivityRevision
                 && params.expectedRuntimeActivityRevision !== undefined
                 && Number(sessionBefore.runtimeActivityRevision) !== params.expectedRuntimeActivityRevision
-            ) return { ok: false, error: "forbidden" } as const;
+            ) return { ok: false, error: "forbidden", refusalCause: "runtime_activity_revision_mismatch" } as const;
             const selectedBody = await tx.sessionPendingMessage.findUniqueOrThrow({
                 where: { sessionId_localId: { sessionId, localId } },
                 select: { content: true, ...('kind' in publisherAuthority ? { requesterBootstrap: true } : {}) },
             });
             const requester = 'kind' in publisherAuthority
                 ? readHomeCloudPendingRequester(selectedBody.requesterBootstrap) : undefined;
-            if ('kind' in publisherAuthority && !requester) return { ok: false, error: 'forbidden' } as const;
+            if ('kind' in publisherAuthority && !requester) {
+                return { ok: false, error: "forbidden", refusalCause: "home_requester_missing" } as const;
+            }
             const content = toSessionMessageContentFromPending(selectedBody.content as PrismaJson.SessionPendingMessageContent);
             const messageRole = resolveSessionMessageRole({
                 content,

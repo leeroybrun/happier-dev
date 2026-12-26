@@ -16,6 +16,7 @@ import { enableSchemaValidation } from '@/app/api/utils/enableSchemaValidation';
 import { enableErrorHandlers } from '@/app/api/utils/enableErrorHandlers';
 import { registerAccountProfileRoute } from '@/app/api/routes/account/registerAccountProfileRoute';
 import { registerAccountEncryptionRoutes } from '@/app/api/routes/account/registerAccountEncryptionRoutes';
+import { registerAuthPingRoute } from '@/app/api/routes/auth/registerAuthPingRoute';
 import { registerSessionListingRoutes } from '@/app/api/routes/session/registerSessionListingRoutes';
 import { registerSessionPatchRoute } from '@/app/api/routes/session/registerSessionPatchRoute';
 import { registerSessionMessageRoutes } from '@/app/api/routes/session/registerSessionMessageRoutes';
@@ -26,6 +27,7 @@ import { sessionPendingRoutes } from '@/app/api/routes/session/pendingRoutes';
 import { featuresRoutes } from '@/app/api/routes/features/featuresRoutes';
 import { startSocket } from '@/app/api/socket';
 import { db } from '@/storage/db';
+import { logger as homeLogger } from '@/utils/logging/log';
 import { createLightSqliteHarness, type LightSqliteHarness } from '@/testkit/lightSqliteHarness';
 import { createSignedAccountContentBinding } from '@/testkit/accountEncryption';
 import { createPresentUserSessionAccessAuthentication } from '@/app/session/access/sessionAccessAuthentication.testkit';
@@ -78,18 +80,20 @@ import { createPlainSessionOwnerMetadataEnvelopeV1, createSessionOwnerMetadataV1
 import { persistSessionConnectedServiceBindings } from '../../../../../cli/src/daemon/connectedServices/sessionAuthSwitch/bindingPersistence';
 import { createActionSettingsProvider } from '../../../../../cli/src/settings/actionsSettingsProvider';
 import { HappierStructuredInputV1Schema } from '@happier-dev/protocol/runtime/input/structuredInputV1';
+import { ACCEPTED_PENDING_SETTLEMENT_EVENT_V1 } from '@happier-dev/protocol/sessions/pending/acceptedPendingSettlementV1';
 
 describe('consumed ACP input → host turn → Pending', () => {
     let harness: LightSqliteHarness;
     let app: AppFastify;
     let origin: string;
+    let stopSocket: () => Promise<void>;
     const clients = new Set<ApiSessionClient>();
-    beforeAll(async () => {
-        harness = await createLightSqliteHarness({ tempDirPrefix: 'happier-consumed-input-', initAuth: true, initEncrypt: true });
+    const startHome = async (port = 0) => {
         app = Fastify().withTypeProvider<ZodTypeProvider>();
         enableSchemaValidation(app);
         enableErrorHandlers(app);
         enableAuthentication(app);
+        registerAuthPingRoute(app);
         registerAccountEncryptionRoutes(app);
         registerAccountProfileRoute(app);
         registerSessionListingRoutes(app);
@@ -100,15 +104,126 @@ describe('consumed ACP input → host turn → Pending', () => {
         registerSessionFollowSourceRoutes(app);
         sessionPendingRoutes(app);
         featuresRoutes(app);
-        startSocket(app);
-        origin = await app.listen({ host: '127.0.0.1', port: 0 });
+        stopSocket = startSocket(app);
+        origin = await app.listen({ host: '127.0.0.1', port });
+    };
+    const stopHome = async () => { await stopSocket?.(); await app?.close(); };
+    beforeAll(async () => {
+        harness = await createLightSqliteHarness({ tempDirPrefix: 'happier-consumed-input-', initAuth: true, initEncrypt: true });
+        await startHome();
     }, 120_000);
-    afterAll(async () => { await app?.close(); await harness?.close(); });
+    afterAll(async () => { await stopHome(); await harness?.close(); });
     afterEach(async () => {
         await Promise.all([...clients].map(client => client.close()));
         clients.clear();
         vi.unstubAllEnvs();
     });
+
+    it.each(['same installation replacement', 'Home reload', 'overlapping sockets'] as const)(
+        'takes the queued input and its follower after %s', async lifecycle => {
+            harness.resetEnv();
+            await getOrCreateServerIdentityId();
+            const secret = new Uint8Array(32).fill(7);
+            const owner = await db.account.create({ data: createSignedAccountContentBinding(
+                tweetnacl.box.keyPair.fromSecretKey(deriveAccountMachineKeyFromRecoverySecret(secret)).publicKey) });
+            const token = await auth.createToken(owner.id, undefined, { signIn: { none: 'readiness' }, kind: 'account', authority: 'present_user' });
+            const machine = await db.machine.create({ data: { id: randomUUID(), accountId: owner.id, installationId: randomUUID(),
+                metadata: encodeBase64(encrypt(secret, 'legacy', {})),
+                operationProtocolCapabilities: { sessionInputAdmission: { protocolVersions: [1] } },
+                operationProtocolCapabilitiesRevision: 1 } });
+            const metadata = createTestMetadata({ path: harness.baseDir, machineId: machine.id, flavor: 'claude' });
+            const credentials = { token, encryption: { type: 'legacy' as const, secret } };
+            const resource = await createResourceDataKey({ suite: 'legacy', purpose: 'session', credentials, mode: 'e2ee' });
+            if (resource.mode !== 'e2ee') throw new Error('Expected encrypted fixture');
+            const sessionKey = resource.dataKey;
+            const session = await db.session.create({ data: { tag: randomUUID(), accountId: owner.id,
+                metadata: encodeBase64(encrypt(sessionKey, 'dataKey', metadata)) } });
+            expect(await inTx(tx => writeSessionDataKeyEnvelopeInTx(tx, { sessionId: session.id,
+                recipientAccountId: owner.id, encryptedDataKey: decodeBase64(resource.dataEncryptionKey),
+                markRecipientChanged: false }))).toMatchObject({ ok: true });
+            await db.accessKey.create({ data: { accountId: owner.id, machineId: machine.id, sessionId: session.id, data: 'encrypted' } });
+            const createRunner = () => {
+                let connection: ReturnType<typeof createSessionSocketTransport> | undefined;
+                const client = new ApiSessionClient(token, { id: session.id, seq: 0, encryptionMode: 'e2ee', metadata,
+                    encryptionKey: sessionKey, encryptionVariant: 'dataKey', metadataVersion: 0, agentState: null, agentStateVersion: 0 }, {
+                    metadataAuthority: { kind: 'owner', credentials, readCurrentCredentials: async () => credentials },
+                    localMachineId: machine.id,
+                    initialRegisteredSessionStateFieldMutations: [createInitialHostRuntimeActivityMutation({
+                        sessionId: session.id, agentRuntimeApplicability: 'supported' })],
+                    transport: { serverId: 'restart-home', serverUrl: origin, resolveToken: async () => token,
+                        createSessionSocketTransport: binding => {
+                            connection = createSessionSocketTransport({ ...binding, token, serverUrl: origin,
+                                accessKeyBinding: 'preestablished' });
+                            return connection;
+                        } },
+                });
+                clients.add(client);
+                return { client, get socket() {
+                    if (!connection) throw new Error('Expected the runner transport to exist');
+                    return connection.socket;
+                } };
+            };
+            const claim = (runner: ReturnType<typeof createRunner>) => {
+                const payload = { sid: session.id, deliveryState: 'provider', deliveryTiming: 'after_runtime_idle',
+                    foregroundState: 'ready' } as const;
+                return runner.socket.timeout(5_000).emitWithAck('pending-materialize-next', payload);
+            };
+            const register = async (runner: ReturnType<typeof createRunner>) => {
+                expect(await runner.client.claimCurrentSessionPublisherAuthorityForStartup()).toMatchObject({ status: 'claimed' });
+                await runner.client.updateRuntimeActivityProjection({ runtimeActivityState: 'idle', runtimeActivityActiveCount: 0 });
+            };
+            const original = createRunner();
+            await register(original);
+            const originalSocketId = original.socket.id;
+            expect(await claim(original)).toMatchObject({ ok: true, didMaterialize: false });
+
+            if (lifecycle === 'Home reload') {
+                const port = Number(new URL(origin).port);
+                await stopHome();
+                await startHome(port);
+            } else if (lifecycle !== 'overlapping sockets') {
+                await original.client.close();
+                clients.delete(original.client);
+            }
+            const ids = ['first-in-gap', 'follower'];
+            for (const localId of ids) {
+                const response = await axios.post(`${origin}/v2/sessions/${session.id}/pending`, {
+                    localId, targetMachineId: machine.id, messageRole: 'user',
+                    requestedAction: { v: 1, kind: 'steer_if_active' }, resumeWhenAvailable: true,
+                    content: { t: 'encrypted', c: encodeBase64(encrypt(sessionKey, 'dataKey',
+                        { role: 'user', content: { type: 'text', text: localId } })) },
+                }, { headers: { Authorization: `Bearer ${token}` } });
+                expect(response.data).toMatchObject({ didWrite: true });
+            }
+
+            const runner = lifecycle === 'Home reload' ? original : createRunner();
+            await register(runner);
+            expect(runner.socket.id).not.toBe(originalSocketId);
+            if (lifecycle === 'overlapping sockets') {
+                expect(original.socket.connected).toBe(true);
+                const homeLog = vi.spyOn(homeLogger, 'info');
+                try {
+                    expect(await claim(original)).toEqual({ ok: false, error: 'forbidden' });
+                    expect(homeLog).toHaveBeenCalledWith(expect.objectContaining({
+                        event: 'pending-materialization-refused',
+                        sessionId: session.id,
+                        socketId: originalSocketId,
+                        refusalCause: 'publisher_authority_not_current',
+                    }), expect.any(String));
+                } finally {
+                    homeLog.mockRestore();
+                }
+            }
+            for (const localId of ids) {
+                expect(await claim(runner)).toMatchObject({ ok: true, didMaterialize: true, message: { localId } });
+                expect(await runner.socket.timeout(5_000).emitWithAck(ACCEPTED_PENDING_SETTLEMENT_EVENT_V1,
+                    { v: 1, sessionId: session.id, localId })).toMatchObject({ ok: true, didResolve: true });
+            }
+            expect(await claim(runner)).toMatchObject({ ok: true, didMaterialize: false });
+            expect(await db.sessionMessage.findMany({ where: { sessionId: session.id }, select: { localId: true }, orderBy: { seq: 'asc' } }))
+                .toEqual(ids.map(localId => ({ localId })));
+        }, 35_000,
+    );
 
     it.each(['held message', 'continuation', 'account switched'] as const)('waits for a usage limit at the Home and goes on once when the wait ends (%s)', async kind => {
         harness.resetEnv();
