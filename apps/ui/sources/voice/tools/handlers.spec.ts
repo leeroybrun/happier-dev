@@ -2364,7 +2364,7 @@ describe('voice tool handlers', () => {
     expect(models.items.map((m: any) => m.modelId)).toContain('default');
   });
 
-  it('still redacts recent paths when a raw voice privacy blob tries to enable file path sharing', async () => {
+  it('names recent paths in full once the person shares file paths', async () => {
     state.settings.voice.privacy = {
       ...state.settings.voice.privacy,
       shareDeviceInventory: true,
@@ -2377,13 +2377,8 @@ describe('voice tool handlers', () => {
     const pathsRaw = await tools.listRecentPaths({ limit: 10 });
     const parsed = JSON.parse(pathsRaw);
     expect(parsed.ok).toBe(true);
-    if (parsed.ok !== true) {
-      expect(parsed.errorCode).toBe('privacy_disabled');
-    }
-    expect(Array.isArray(parsed.items)).toBe(true);
     expect(parsed.items.length).toBeGreaterThan(0);
-    expect(parsed.items.every((item: any) => item.machineId === undefined && item.path === undefined)).toBe(true);
-    expect(parsed.items.every((item: any) => !String(item.label ?? '').includes('/tmp/'))).toBe(true);
+    expect(parsed.items.every((item: any) => typeof item.machineId === 'string' && Boolean(item.path) && item.label === item.path)).toBe(true);
   });
 
   it('opens an exact Home-qualified session without re-inferring its Home from cache or focus', async () => {

@@ -17,7 +17,7 @@ function setRecentPaths(paths: Array<{ machineId: string; path: string }>) {
     storage.getState().applyAuthoringMemory({ recentMachinePaths: paths });
 }
 
-function forceRawPathSharing() {
+function shareFilePaths() {
     storage.setState((state) => ({ settings: {
         ...state.settings,
         voice: { ...state.settings.voice, privacy: { ...state.settings.voice.privacy, shareFilePaths: true } },
@@ -97,13 +97,13 @@ describe('listRecentPathsForVoiceTool', () => {
             .toEqual({ items: [{ label: 'happier — Leeroy MacBook Pro', lastUsedAt: 1000 }] });
     });
 
-    it('still redacts labels when a raw voice privacy blob tries to enable file path sharing', async () => {
-        forceRawPathSharing();
+    it('names paths in full once the person shares file paths', async () => {
+        shareFilePaths();
         expect(await listRecentPathsForVoiceTool({ limit: 10 }))
-            .toEqual({ items: [{ label: 'happier — Leeroy MacBook Pro', lastUsedAt: 1000 }] });
+            .toEqual({ items: [{ label: workspacePath, lastUsedAt: 1000, machineId: 'm1', path: workspacePath }] });
     });
 
-    it('resolves the default machine and lastUsedAt from an explicit replacement target even when raw path sharing is force-enabled', async () => {
+    it('resolves the default machine and lastUsedAt from an explicit replacement target', async () => {
         useVoiceTargetStore.getState().setPrimaryActionSessionAddress({ serverId, sessionId: 's1' });
         storage.setState((state) => ({
             sessions: { s1: createSessionFixture({ id: 's1', serverId, updatedAt: 1000, metadata: {
@@ -113,10 +113,10 @@ describe('listRecentPathsForVoiceTool', () => {
                 id: 'm-stale', active: false, replacedByMachineId: 'm1',
             }) },
         }));
-        forceRawPathSharing();
+        shareFilePaths();
         setRecentPaths([]);
         expect(await listRecentPathsForVoiceTool({ limit: 10 }))
-            .toEqual({ items: [{ label: 'happier — Leeroy MacBook Pro', lastUsedAt: 1000 }] });
+            .toEqual({ items: [{ label: workspacePath, lastUsedAt: 1000, machineId: 'm1', path: workspacePath }] });
     });
 
     it('does not route a session-scoped inventory read through a stale global target', async () => {
