@@ -2,18 +2,25 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { pnpmPatchAppliesToVersion, readPnpmPatches } from '../tools/postinstall/pnpmPatches.mjs';
 
 const require = createRequire(import.meta.url);
 const { applyPatch, parsePatch, reversePatch } = require('diff');
 const filename = require.resolve('metro-runtime/src/modules/HMRClient');
-const patchPath = new URL('../../../patches/metro-runtime@0.83.5.patch', import.meta.url);
-const originalPatch = parsePatch(fs.readFileSync(new URL('../../../patches/metro-runtime@0.83.5.patch', import.meta.url), 'utf8'))[0];
+const { version } = require('metro-runtime/package.json');
+const patch = readPnpmPatches(fileURLToPath(new URL('../../..', import.meta.url))).find(
+    (candidate) => candidate.packageName === 'metro-runtime' && pnpmPatchAppliesToVersion(candidate, version),
+);
+assert.ok(patch, `Metro runtime ${version} must have a tracked patch`);
+const trackedPatch = fs.readFileSync(patch.patchFile, 'utf8');
+const originalPatch = parsePatch(trackedPatch)[0];
 const installed = fs.readFileSync(filename, 'utf8');
 // Test a candidate patch against the real pinned Metro implementation without
 // installing dependencies. The native Worklets runtime and socket are boundaries.
 const upstream = applyPatch(installed, reversePatch(originalPatch)) || installed;
-const candidatePatch = parsePatch(process.env.HAPPIER_TEST_METRO_RUNTIME_PATCH ?? fs.readFileSync(patchPath, 'utf8'))[0];
+const candidatePatch = parsePatch(process.env.HAPPIER_TEST_METRO_RUNTIME_PATCH ?? trackedPatch)[0];
 const source = applyPatch(upstream, candidatePatch);
 assert.equal(typeof source, 'string', 'the Metro runtime patch must apply without fuzz');
 

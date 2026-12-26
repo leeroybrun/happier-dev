@@ -68,6 +68,7 @@ test('hosted HTML keeps the guest bootstrap outside its static entry graph', asy
     const { metafile } = await build({
         absWorkingDir: repoRoot, entryPoints: [entry], bundle: true, splitting: true,
         format: 'esm', platform: 'browser', conditions: ['happier-source'],
+        alias: { 'react-native': 'react-native-web' }, loader: { '.ttf': 'file' },
         outdir: '.hosted-html-dependency-probe', write: false, metafile: true, logLevel: 'silent',
     });
     const outputs = metafile.outputs;
@@ -214,13 +215,13 @@ test('web billing uses hosted checkout and never reaches a RevenueCat browser SD
     assert.deepEqual(offenders, [], 'web billing, static or dynamic, must not import the RevenueCat browser SDK');
 });
 
-function collectUiWebGraph(entries, platform = 'web') {
-    const sourceRoot = join(repoRoot, 'apps/ui/sources');
-    const graph = new Map();
-    const visitSource = file => {
-        if (graph.has(file)) return;
-        const edges = [];
-        graph.set(file, edges);
+const sourceRoot = join(repoRoot, 'apps/ui/sources');
+const emittedImportsByFile = new Map();
+const resolvedEdgesByPlatform = new Map();
+
+function collectEmittedImports(file) {
+    if (!emittedImportsByFile.has(file)) {
+        const imports = [];
         const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
             fileName: file, compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext, jsx: ts.JsxEmit.ReactJSX },
         });
@@ -234,20 +235,38 @@ function collectUiWebGraph(entries, platform = 'web') {
                 specifier = node.arguments[0];
                 dynamic = node.expression.kind === ts.SyntaxKind.ImportKeyword;
             }
-            if (specifier && ts.isStringLiteral(specifier)) {
-                const path = specifier.text;
-                const base = path.startsWith('@/') ? join(sourceRoot, path.slice(2))
-                    : path.startsWith('.') ? resolve(dirname(file), path) : null;
-                if (base?.startsWith(sourceRoot)) {
-                    const resolved = resolveUiSource(file, base, platform);
-                    const dependency = resolved?.type === 'sourceFile' && /\.[cm]?[jt]sx?$/.test(resolved.filePath)
-                        ? resolved.filePath : null;
-                    if (dependency) { edges.push({ file: dependency, dynamic }); visitSource(dependency); }
-                }
-            }
+            if (specifier && ts.isStringLiteral(specifier)) imports.push({ path: specifier.text, dynamic });
             ts.forEachChild(node, inspect);
         };
         inspect(source);
+        emittedImportsByFile.set(file, imports);
+    }
+    return emittedImportsByFile.get(file);
+}
+
+function collectUiWebGraph(entries, platform = 'web') {
+    // The test inputs are read-only and the same modules are reachable from many entry points.
+    if (!resolvedEdgesByPlatform.has(platform)) resolvedEdgesByPlatform.set(platform, new Map());
+    const resolvedEdges = resolvedEdgesByPlatform.get(platform);
+    const graph = new Map();
+    const visitSource = file => {
+        if (graph.has(file)) return;
+        if (!resolvedEdges.has(file)) {
+            const edges = [];
+            for (const { path, dynamic } of collectEmittedImports(file)) {
+                const base = path.startsWith('@/') ? join(sourceRoot, path.slice(2))
+                    : path.startsWith('.') ? resolve(dirname(file), path) : null;
+                if (!base?.startsWith(sourceRoot)) continue;
+                const resolved = resolveUiSource(file, base, platform);
+                if (resolved?.type === 'sourceFile' && /\.[cm]?[jt]sx?$/.test(resolved.filePath)) {
+                    edges.push({ file: resolved.filePath, dynamic });
+                }
+            }
+            resolvedEdges.set(file, edges);
+        }
+        const edges = resolvedEdges.get(file);
+        graph.set(file, edges);
+        for (const edge of edges) visitSource(edge.file);
     };
     entries.forEach(file => visitSource(join(repoRoot, file)));
     const required = new Set();
@@ -351,7 +370,7 @@ test('native pane and builtin widget hosts keep their bodies synchronous', () =>
 });
 
 
-for (const platform of ['web', 'ios', 'android']) test(`${platform === 'web' ? 'collection presentation' : 'private presentation owner'} defers substantial rich renderers and keeps small presenters synchronous (${platform})`, () => {
+for (const platform of ['web', 'ios', 'android']) test(`${platform === 'web' ? 'collection presentation' : 'private presentation owner'} defers presentation bodies (${platform})`, () => {
     const entry = platform === 'web'
         ? 'apps/ui/sources/components/ui/lists/collection/CoreCollectionScope.tsx'
         : 'apps/ui/sources/components/plugins/surfaces/pluginUiPrivateContent.tsx';
@@ -378,16 +397,17 @@ for (const platform of ['web', 'ios', 'android']) test(`${platform === 'web' ? '
     }
     assert.deepEqual(platform === 'web' ? eager : eager.filter(file => matchesContent(file,
         '/plugins/surfaces/PluginUiMarkdown.tsx')), [], 'the scope excludes rich bodies not reached independently');
-    // Approved presenter-static-revert-1106: these overlapping small graphs render synchronously.
+    // These bodies can also have independent callers. Check the private presenter's own edges.
     for (const suffix of ['/ui/code/blocks/CodeBlockView.tsx', '/plugins/surfaces/PluginVoicePresence.tsx',
         '/plugins/surfaces/PluginDictationButton.tsx']) {
-        assert.ok([...required].some(file => matchesContent(file, suffix)), `small presenter is synchronous: ${suffix}`);
+        const edges = graph.get(owner).filter(edge => matchesContent(edge.file, suffix));
+        assert.ok(edges.length > 0 && edges.every(edge => edge.dynamic), `presenter stays on demand at its owner: ${suffix}`);
     }
     for (const suffix of content) assert.ok([...graph.keys()].some(file => matchesContent(file, suffix)),
         `real presentation demand must retain ${suffix}`);
 });
 
-test('media stays on demand and task sharing stays synchronous on every platform', () => {
+test('media and task sharing stay on demand on every platform', () => {
     for (const platform of ['ios', 'android', null]) {
         const edges = [];
         for (const [host, body] of [
@@ -413,9 +433,10 @@ test('media stays on demand and task sharing stays synchronous on every platform
         const eager = edges.filter(edge => !edge.dynamic);
         console.log(JSON.stringify({ feature: 'media and task-share hosts', platform: platform ?? 'default',
             eagerBodyModules: eager.length }));
-        assert.deepEqual(eager.map(edge => edge.host), ['components/sharing/tasks/showTaskShareSheet'],
-            `${platform ?? 'default'} only task sharing imports its body synchronously`);
-        assert.equal(edges.filter(edge => edge.dynamic).length, 1, 'media retains its demand edge');
+        assert.deepEqual(eager, [], `${platform ?? 'default'} keeps both bodies on demand`);
+        assert.deepEqual(edges.map(edge => edge.host), [
+            'components/ui/media/stage/MediaStageHost', 'components/sharing/tasks/showTaskShareSheet',
+        ]);
     }
     const entries = [
         'apps/ui/sources/components/plugins/surfaces/usePluginUiMediaStage.ts',
@@ -428,9 +449,7 @@ test('media stays on demand and task sharing stays synchronous on every platform
     const { graph, required } = collectUiWebGraph(entries);
     const eager = [...required].filter(file => bodies.some(suffix => file.endsWith(suffix)));
     console.log(JSON.stringify({ feature: 'media and task-share openers', eagerBodyModules: eager.length }));
-    assert.deepEqual(eager.map(file => relative(repoRoot, file)),
-        ['apps/ui/sources/components/sharing/tasks/useTaskShareController.ts'],
-        'media stays unopened while task sharing renders synchronously');
+    assert.deepEqual(eager.map(file => relative(repoRoot, file)), [], 'unopened media and task sharing remain deferred');
     for (const suffix of bodies) assert.ok([...graph.keys()].some(file => file.endsWith(suffix)),
         `real presentation demand must retain ${suffix}`);
 });

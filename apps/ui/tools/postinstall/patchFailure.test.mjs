@@ -18,6 +18,10 @@ test('UI postinstall verifies installed artifacts without patch-package and find
   const ui = join(root, 'apps/ui');
   await mkdir(ui, { recursive: true });
   await cp(new URL('../', import.meta.url), join(ui, 'tools'), { recursive: true });
+  await mkdir(join(ui, 'scripts'));
+  for (const file of ['sourceUiAssetPaths.mjs', 'localeAssetPaths.cjs']) {
+    await cp(new URL(`../../scripts/${file}`, import.meta.url), join(ui, 'scripts', file));
+  }
   await writeFile(join(root, 'package.json'), '{"private":true,"type":"module"}\n');
   await writeFile(join(root, 'pnpm-workspace.yaml'), 'patchedDependencies: {}\n');
   await writeFile(join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');

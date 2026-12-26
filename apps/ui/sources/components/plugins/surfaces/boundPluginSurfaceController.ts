@@ -29,7 +29,6 @@ import { createPluginSurfaceHostReadStore } from './pluginSurfaceHostReadStore';
 import { getAccountPluginHostReadEntry, awaitAccountPluginOperationRequestSnapshot } from './accountPluginHostReadResources';
 import { createPluginSurfaceApprovalResultStore } from './pluginSurfaceApprovalResultStore';
 import { captureLazyActionAccountContext } from '@/sync/ops/actions/actionAccountContext';
-import { getUsageQueryResourceStore } from '@/sync/api/account/usageQueryResource';
 import { resolvePluginUiHostReadActionIdV1 } from '@happier-dev/protocol/plugins/ui/subscriptions';
 import { ACTION_OPERATION_LIST_ACTION_ID_V1 } from '@happier-dev/protocol/actions/operations/actionIdsV1';
 import { ActionOperationListV2RequestSchema } from '@happier-dev/protocol/actions/operations/v1';
@@ -1720,7 +1719,7 @@ export function createBoundPluginSurfaceController(input: Readonly<{
                         throw Object.assign(new Error('Host Resource caller is unavailable'), { code: 'plugin_action_caller_forbidden' });
                     }
                     const entry = getAccountPluginHostReadEntry(accountLifetime, admittedReference)
-                        ?? getUsageQueryResourceStore(account).getEntry(reference);
+                        ?? (await import('@/sync/api/account/usageQueryResource')).getUsageQueryResourceStore(account).getEntry(reference);
                     return reference.hostRead === 'action.operations.get' && reference.input && typeof reference.input === 'object'
                         && 'requestIdentity' in reference.input ? { entry, admission: 'operation' as const } : entry;
                 } finally { account.dispose(); }

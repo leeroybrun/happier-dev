@@ -19,7 +19,6 @@ const exclude = [
   'apps/ui/scripts/metroCompactOutput.test.mjs',
   'apps/ui/scripts/metroDependencyConsumption.test.mjs',
   'apps/ui/scripts/metroInstalledModuleWatchRoots.test.mjs',
-  'apps/ui/scripts/metroWorkletsHmr.test.mjs',
   'apps/ui/scripts/shikiGrammarAssets.metro.test.mjs',
   'apps/ui/scripts/sourcePluginUiCompiler.test.mjs',
   'apps/ui/scripts/sourcePluginUiInventoryCost.test.mjs',
@@ -34,11 +33,6 @@ const exclude = [
   'apps/ui/tools/iroh/productionCarrierPageSeam.test.mjs',
   'apps/ui/tools/password/buildPasswordKdfWorker.test.mjs',
   'apps/ui/tools/shiki/buildShikiWorker.test.mjs',
-  // Graph checks report static imports and ownership assertions that need separate diagnosis.
-  'apps/ui/scripts/perf/webBundleOwners.test.mjs',
-  'apps/ui/scripts/perf/webEntryBundleCuts.test.mjs',
-  'apps/ui/scripts/perf/webEntryBundleCutsW3.test.mjs',
-  'apps/ui/scripts/perf/webFeatureDependencies.test.mjs',
   // Build-input, native package, QA and worker-shard fixtures disagree with current source or host tools.
   'apps/ui/scripts/activitySurfacesValidationContract.test.mjs',
   'apps/ui/scripts/buildInputRecordAttestation.test.mjs',
@@ -53,7 +47,6 @@ const exclude = [
   'apps/ui/scripts/validateExpoWidgetsNativeSync.test.mjs',
   'apps/ui/tools/plugins/expoWidgetsDeploymentTarget.test.mjs',
   // These postinstall fixtures need the expected installed dependency files.
-  'apps/ui/tools/postinstall/patchFailure.test.mjs',
   'apps/ui/tools/postinstall/reactNativeUnistylesWebCss.test.mjs',
   'apps/ui/tools/postinstall/workletsRemoteFunctionLifetime.test.mjs',
   'apps/ui/tools/postinstall/workletsUiFrameLoop.test.mjs',
