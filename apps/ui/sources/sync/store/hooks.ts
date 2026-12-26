@@ -217,7 +217,13 @@ import {
   buildSessionOrganizationProjections,
   type SessionOrganizationProjection,
 } from '../domains/session/organization';
-import { getSettledMachineDisplayName, isMachineDisplayHydrating, readDisplayedMachineName } from '@/utils/sessions/machineDisplayNames';
+import {
+  formatMachineDisplayNameParts, getMachineDisplayNameParts, getSettledMachineDisplayName, isMachineDisplayHydrating,
+  readDisplayedMachineName, readManagedMachineNameReference,
+} from '@/utils/sessions/machineDisplayNames';
+import {
+  readAdmittedManagedEnrollmentName, subscribeAdmittedManagedEnrollmentName,
+} from '@/components/settings/machines/managed/managedMachineInventorySnapshotReader';
 import { useMachinePresenceSummary, useMachinePresenceSummaries } from '@/sync/domains/machines/reachability/useMachinePresenceSummary';
 import { resolveServerScopedMachine } from '@/sync/domains/machines/resolveServerScopedMachine';
 import {
@@ -4010,7 +4016,7 @@ function useServerScopedMachineNameState(
   usePreferredLanguage(Boolean(id));
   const targets = React.useMemo(() => [{ serverId, machineId: id }], [serverId, id]);
   const settled = React.useRef<Readonly<{ scopeId: string; accountId: string | undefined; id: string; label: string | null }> | null>(null);
-  const [label, historicalDemand] = useServerScopedMachineRecordSelection(targets, state => {
+  const [label, historicalDemand, scopeId, accountId, managedHomeId, managedId, hint] = useServerScopedMachineRecordSelection(targets, state => {
     if (!id) return [null, undefined] as const;
     const machine = resolveServerScopedMachine(state, serverId, id);
     const historicalDemand = machine?.historicalContentOmitted ? id : undefined;
@@ -4025,10 +4031,23 @@ function useServerScopedMachineNameState(
     const inventory = machineInventoryPresentation(store).home(state, scopeId, 'name') ?? [];
     const label = nameOnly ? readDisplayedMachineName(machine, inventory) : getSettledMachineDisplayName(machine, inventory);
     settled.current = { scopeId, accountId, id, label };
-    return [label, historicalDemand] as const;
+    const reference = readManagedMachineNameReference(machine);
+    return [label, historicalDemand, reference && scopeId, reference && accountId, reference?.homeId, reference?.managedId,
+      reference && machine ? getMachineDisplayNameParts(machine, inventory).hint : null] as const;
   }, true);
   useHistoricalMachineContent(serverId, historicalDemand);
-  return label;
+  const enrollment = React.useMemo(() => scopeId && accountId && managedHomeId && managedId
+    ? { scope: { serverId: scopeId, accountId }, homeId: managedHomeId, managedId, enrolledMachineId: id } : null,
+  [scopeId, accountId, managedHomeId, managedId, id]);
+  const subscribe = React.useCallback((listener: () => void) => {
+    if (!enrollment) return () => {};
+    const unsubscribe = subscribeAdmittedManagedEnrollmentName(enrollment, listener);
+    const retirement = captureActiveServerAccountScopeLifetime()?.onRetire(() => queueMicrotask(listener));
+    return () => { retirement?.dispose(); unsubscribe(); };
+  }, [enrollment]);
+  const read = React.useCallback(() => enrollment ? readAdmittedManagedEnrollmentName(enrollment) : undefined, [enrollment]);
+  const managedName = React.useSyncExternalStore(subscribe, read, () => undefined);
+  return managedName ? formatMachineDisplayNameParts({ name: managedName, hint: hint ?? null }) : label;
 }
 
 /** Visible exact readers reopen a compact row through the scoped inventory owner. */

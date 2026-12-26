@@ -1,10 +1,12 @@
 import { MachineAdministrationTargetV1Schema, type MachineAdministrationTargetV1 } from '@happier-dev/protocol/account/settings/machineAdministrationSelectionsV1';
-import type { ManagedMachineV1 } from '@happier-dev/protocol/machines/managed/managedMachineV1';
 
 import { resolveFleetMachineAvailability } from './fleetUnion';
 import { isManagedMachineResourceAbsent } from '@/components/settings/machines/managed/managedMachineResource';
+import type { useManagedMachineInventory } from '@/components/settings/machines/managed/useManagedMachineInventory';
 import type { Machine } from '@/sync/domains/state/storageTypes';
-import { formatMachineDisplayNameParts, resolveMachineDisplayNameParts } from '@/utils/sessions/machineDisplayNames';
+import {
+    formatMachineDisplayNameParts, readManagedMachineNameReference, readManagedNameForEnrollment, resolveMachineDisplayNameParts,
+} from '@/utils/sessions/machineDisplayNames';
 import type {
     ServerMachineInventorySnapshotV1,
 } from '@/sync/domains/machines/machineInventorySnapshots';
@@ -24,6 +26,7 @@ export const readMachineAdministrationTargetFacts: MachineInventoryFactsSelector
     const runtime = machine.managedInputRuntime;
     const sessionWake = runtime?.newSessionWake;
     return [machine.id, machine.kind, machine.metadata === null, machine.metadata?.displayName, machine.metadata?.host,
+        machine.managedMachineRef?.homeId, machine.managedMachineRef?.managedId,
         machine.metadata?.platform, machine.isShared, machine.availability?.kind,
         machine.availability?.kind === 'locked' ? machine.availability.reason : null,
         runtime?.state, runtime?.wakeState, runtime?.asleepWake, sessionWake?.kind,
@@ -100,8 +103,7 @@ function compareInventoryRows<TMachine extends Machine | MachineDisplayRenderabl
  */
 export function buildMachineAdministrationCandidateInventoryRowsFromSnapshots(params: Readonly<{
     snapshots: readonly ServerMachineInventorySnapshotV1[];
-    /** Account-scoped enrollment index supplied by the managed inventory owner. */
-    managedMachinesByServerId?: Readonly<Record<string, Readonly<Record<string, ManagedMachineV1>>>>;
+    managedInventory?: Pick<ReturnType<typeof useManagedMachineInventory>, 'entries' | 'machinesByEnrolledMachineIdByServerId'>;
     nowMs?: number;
     previous?: Readonly<{
         snapshots: readonly ServerMachineInventorySnapshotV1[];
@@ -130,6 +132,9 @@ export function buildMachineAdministrationCandidateInventoryRowsFromSnapshots(pa
         if (!parsedServerIdentity.success) continue;
         const validatedServerIdentityId = parsedServerIdentity.data;
         const displayNameParts = resolveMachineDisplayNameParts(snapshot.machines);
+        const receipt = params.managedInventory?.entries[resolveScopeId(snapshot.profileId)];
+        const managedByEnrollment = receipt && receipt.accountId === snapshot.accountId && receipt.homeId === snapshot.serverIdentityId
+            ? params.managedInventory?.machinesByEnrolledMachineIdByServerId[snapshot.profileId] : undefined;
         for (const machine of snapshot.machines) {
             const normalizedMachineId = typeof machine.id === 'string' ? machine.id.trim() : '';
             if (normalizedMachineId.length < 1 || normalizedMachineId.length > 256) continue;
@@ -137,8 +142,11 @@ export function buildMachineAdministrationCandidateInventoryRowsFromSnapshots(pa
                 serverIdentityId: validatedServerIdentityId,
                 machineId: normalizedMachineId,
             });
-            const machineNameParts = displayNameParts.get(machine.id)!;
-            const managed = params.managedMachinesByServerId?.[snapshot.profileId]?.[machine.id];
+            const managed = managedByEnrollment?.[machine.id];
+            const baseNameParts = displayNameParts.get(machine.id)!;
+            const reference = readManagedMachineNameReference(machine);
+            const managedName = receipt?.status === 'ready' && reference && readManagedNameForEnrollment(reference, machine.id, managed);
+            const machineNameParts = managedName ? { ...baseNameParts, name: managedName } : baseNameParts;
             const availability = managed && isManagedMachineResourceAbsent(managed) ? 'missing'
                 : (Object.hasOwn(snapshot.fleetAvailabilityByMachineId ?? {}, machine.id)
                     ? snapshot.fleetAvailabilityByMachineId![machine.id]

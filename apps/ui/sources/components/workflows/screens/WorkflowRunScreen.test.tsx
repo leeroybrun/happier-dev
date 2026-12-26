@@ -769,6 +769,43 @@ it('keeps the Home managed-machine read across a switch between two Runs on that
     expect(managedReads()).toBe(opened);
 });
 
+it('keeps the computer name open until the given name of a cloud computer has been read', async () => {
+    const { ManagedMachineV1Schema } = await import('@happier-dev/protocol/machines/managed/managedMachineV1');
+    const run = createWorkflowRunSummaryFixture({ id: routeState.runId, state: 'succeeded', origin: { kind: 'direct' } });
+    const provider = { pluginId: 'happier.machine.e2b', localId: 'e2b' };
+    const computer = ManagedMachineV1Schema.parse({ id: 'cloud-machine', homeId: 'srv_workflow_run_screen', custodianAccountId: 'account-a',
+        enrolledMachineId: run.machineId, launch: { provider, schemaVersion: 1, name: 'B cloud', choices: {} }, homePower: true,
+        resource: { contributionRef: provider, schemaVersion: 1, value: { sandboxId: 'sandbox' } },
+        allocation: 'bound', creationState: 'active', desired: 'suspend', desiredWhen: 'now', intentRevision: 2,
+        retention: { kind: 'until-delete' }, wakeOnAcceptedMessage: true,
+        observation: { availability: 'present', power: 'suspended', storage: 'retained', observedAt: 1 } });
+    let answer: () => void = () => {};
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    homeComputer = (path, input) => path === '/v1/machines/managed/actions/list' ? answered.then(() => ({ machines: [computer] }))
+        : path === '/v1/machines/managed/actions/get' ? answered.then(() => 'managedIds' in fixtureRecord(input)
+            ? { items: [{ managedId: computer.id, read: computer }] } : computer) : undefined;
+    const recorded = getStorage().getState().machines[run.machineId!]!;
+    const machine = { ...recorded, metadata: { ...recorded.metadata!, displayName: undefined, host: 'e2b.local' },
+        managedMachineRef: { homeId: computer.homeId, managedId: computer.id } };
+    const screen = await renderRunScreen({ run, invocations: [] });
+    await vi.waitFor(() => expect(readContentProps()).toBeTruthy());
+    const publish = () => act(async () => getStorage().getState().applyMachines([machine], false,
+        { sourceServerId: servedHomeId, sourceAccountId: 'account-a' }));
+    // The page's own Machine list read can still answer after this record and replace it.
+    await vi.waitFor(async () => {
+        await publish();
+        expect(homeRequestPaths.some(path => path.startsWith('/v1/machines/managed'))).toBe(true);
+    });
+    await publish();
+    expect(readContentProps()).toMatchObject({ machineName: undefined, machineNamePending: true });
+    await act(async () => { answer(); });
+    await vi.waitFor(async () => {
+        await publish();
+        expect(readContentProps()).toMatchObject({ machineName: 'B cloud', machineNamePending: false });
+    });
+    await screen.unmount();
+});
+
 it('skips managed-machine inventory reads when the Run Machine is confirmed unmanaged (managedMachineRef: null)', async () => {
     homeRequestPaths.length = 0;
     const run = createWorkflowRunSummaryFixture({ id: routeState.runId, state: 'succeeded', origin: { kind: 'direct' } });
@@ -1164,7 +1201,7 @@ beforeEach(async (context) => {
             if ((target.pathname === '/v1/machines' || target.pathname.startsWith('/v1/machines/')) && machinePreparationFailure) {
                 const failure = machinePreparationFailure; machinePreparationFailure = undefined; throw failure;
             }
-            const computer = homeComputer?.(target.pathname, init?.body ? JSON.parse(String(init.body)) : undefined);
+            const computer = await homeComputer?.(target.pathname, init?.body ? JSON.parse(String(init.body)) : undefined);
             if (computer) return Response.json(computer);
             for (const boundary of externalActions) {
                 const answer = await boundary.handle(target, init);

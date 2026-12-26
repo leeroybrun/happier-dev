@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react-test-renderer';
 import { installApprovalCommonModuleMocks } from '@/components/approvals/approvalsTestHelpers';
 import { TokenStorage } from '@/auth/storage/tokenStorage';
+import { createEncryptionFromAuthCredentials } from '@/auth/encryption/createEncryptionFromAuthCredentials';
+import { ListPresentationProvider } from '@/components/ui/lists/listPresentation';
+import { WorkflowRunsNowSections } from '@/components/workflows/library/WorkflowRunsNowSections';
 import { createAccountTokenForTests, waitForHomeGovernance } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { createDeferred, createMachineFixture, createRenderCommitCounter, flushHookEffects, renderHook, renderScreen, standardCleanup, useRenderCommitCounter } from '@/dev/testkit';
 import { publishMachineActivityForTest, publishMachineInventoryForTest } from '@/dev/testkit/harness/machinePresence';
@@ -20,9 +23,17 @@ import { createFrontDoorActionExecute } from '@/sync/ops/actions/frontDoorRuntim
 import { flushMachineActivityUpdates } from '@/sync/engine/socket/socket';
 import { invalidateAccountEncryptionModeCache } from '@/sync/api/account/apiAccountEncryptionMode';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
-import { createPlainAccountEncryptionCurrentnessFixture } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
 import { captureLazyActionAccountContext } from '@/sync/ops/actions/actionAccountContext';
-import { serveAccountHomes } from '@/dev/testkit/harness/actionHomesHttpHarness';
+import { createServedHomeAccountToken, serveAccountHomes } from '@/dev/testkit/harness/actionHomesHttpHarness';
+import { makeSignedAccountResourceRecipient } from '@/dev/testkit/harness/accountResourceRecipient';
+import { createPlainAccountEncryptionCurrentnessFixture, createSealingLegacyAccountEncryptionCurrentnessFixture } from '@/dev/testkit/fixtures/accountEncryptionCurrentness';
+import { encodeBase64 } from '@happier-dev/protocol/crypto/base64';
+import { deriveAccountContentRootV2 } from '@happier-dev/protocol/crypto/keyDerivation';
+import { deriveAccountXWingDraft11PublicKey } from '@happier-dev/protocol/crypto/xWingDraft11';
+import { projectManagedMachinePresetForRecipientV1, sealManagedMachinePresetContentV1 } from '@happier-dev/protocol/machines/managed/managedMachinePresetContentV1';
+import { ManagedMachinePresetContentV1Schema } from '@happier-dev/protocol/machines/managed/managedMachinePresetContentSchemaV1';
+import { getRandomBytes } from '@/platform/cryptoRandom';
+import { computeContentPublicKeyFingerprint } from '@happier-dev/protocol/machines/identity/contentPublicKeyFingerprint';
 import { ManagedMachineV1Schema } from '@happier-dev/protocol/machines/managed/managedMachineV1';
 import { ManagedGetInputV1Schema, ManagedListInputV1Schema, ManagedMachineActionOutputSchemasV1 } from '@happier-dev/protocol/machines/managed/actionsV1';
 import { buildManagedConfigurationFactsV1 } from '@happier-dev/protocol/machines/managed/managedConfigurationV1';
@@ -33,6 +44,9 @@ import { ActionsSettingsV1Schema, setActionApprovalOverride } from '@happier-dev
 import { storage } from '@/sync/domains/state/storageStore';
 import { useHostMachineSandboxes } from './useHostMachineSandboxes';
 import { useMachinesSettingsViewModel } from '../machinesSettingsViewModel';
+import { answerHomeProvidedComputer } from '@/dev/testkit/fixtures/homeProvidedComputerFixture';
+import { useServerScopedMachineLabel } from '@/sync/domains/state/storage';
+import { useProviderGatewayMachineRows } from '@/providers/hooks/targetMachine';
 
 installApprovalCommonModuleMocks();
 // Load the real review presenter before an assertion waits on its platform dialog.
@@ -52,6 +66,160 @@ function managedUiApprovalSettings(actionIds: readonly ('machines.managed.list' 
 }
 
 describe('managed Machine inventory', () => {
+    it.each(['Run labels', 'Providers choices', 'Providers saved placement', 'Providers cold placement'] as const)(
+        'shows the admitted cloud name and preserves a Machine rename in %s', async surface => {
+            const homeId = 'srv_managed_computer_name';
+            let computer = answerHomeProvidedComputer({ homeId, enrolledMachineId: 'guest-0' });
+            const host = 'e2b.local';
+            const managedRef = { homeId, managedId: computer.machine.id };
+            const machines = Array.from({ length: 32 }, (_, index) => {
+                const machine = createMachineFixture({ id: `guest-${index}`, active: false });
+                return { ...machine, managedMachineRef: index === 0 ? managedRef : null,
+                    metadata: { ...machine.metadata!, host: index === 0 ? host : `other-${index}`, displayName: undefined } };
+            });
+            const homes = await serveAccountHomes({ homes: [
+                { key: 'name', serverUrl: `https://computer-name-${surface.replaceAll(' ', '-').toLowerCase()}.test`, serverIdentityId: homeId, accountId: 'owner' },
+            ], route: request => {
+                if (request.path === '/v1/machines/managed/actions/list') {
+                    return Response.json({ machines: request.accountId === 'owner' ? [computer] : [] });
+                }
+                if (request.path === '/v1/machines/managed/actions/get' && request.accountId === 'owner') return Response.json(computer);
+                return undefined;
+            } });
+            const serverId = homes.homes.name!.id;
+            const scope = { serverId, accountId: 'owner' };
+            const ids = [serverId];
+            const counts = machines.map(() => createRenderCommitCounter());
+            const Row = React.memo(function Row({ index }: { index: number }) {
+                useRenderCommitCounter(counts[index]!);
+                const name = useServerScopedMachineLabel(serverId, machines[index]!.id);
+                return React.createElement('label', { name, index });
+            });
+            const Labels = () => React.createElement(ListPresentationProvider, { value: 'page', children: undefined },
+                React.createElement(WorkflowRunsNowSections, { serverId, now: {
+                    needsYou: [], machines: [{ machineId: machines[0]!.id, working: 1, parked: 0 }],
+                    workingCount: 1, counted: { kind: 'all' },
+                } }),
+                ...machines.map((machine, index) => React.createElement(Row, { key: machine.id, index })));
+
+            const fleet = surface === 'Run labels' || surface === 'Providers saved placement'
+                ? await renderHook(() => useManagedMachineInventory(ids)) : undefined;
+            let labels: Awaited<ReturnType<typeof renderScreen>> | undefined;
+            let provider: Awaited<ReturnType<typeof renderHook<ReturnType<typeof useProviderGatewayMachineRows>>>> | undefined;
+            try {
+                await publishMachineInventoryForTest(scope, machines);
+                if (surface === 'Run labels') labels = await renderScreen(React.createElement(Labels));
+                else {
+                    if (fleet) await waitForHomeGovernance(() => expect(fleet.getCurrent().entries[serverId]?.status).toBe('ready'));
+                    provider = await renderHook(() => useProviderGatewayMachineRows(scope, machines[0]!.id, surface === 'Providers choices'));
+                }
+                const displayed = () => labels
+                    ? labels.findAllByTestId('workflow-runs:now:slots:guest-0').find(node => typeof node.props.title === 'string')?.props.title
+                    : provider?.getCurrent().find(row => row.target.machineId === machines[0]!.id)?.displayName;
+                await waitForHomeGovernance(() => expect(displayed()).toBe('Cloud computer'));
+                const reads = homes.requests.filter(request => request.path === '/v1/machines/managed/actions/list');
+                expect(reads).toHaveLength(1);
+                if (surface === 'Providers cold placement') expect(reads[0]?.body).toMatchObject({ enrolledMachineId: machines[0]!.id });
+                if (provider) expect(provider.getCurrent().find(row => row.target.machineId === machines[0]!.id)?.online).toBe(false);
+                if (labels && fleet) {
+                    const content = ManagedMachinePresetContentV1Schema.parse(computer.presetContent.content.v);
+                    if (!content.launch) throw new Error('Expected the recorded Plain launch');
+                    for (const count of counts) count.reset();
+                    computer = {
+                        machine: { ...computer.machine, preset: { ...computer.machine.preset, revision: 1, configurationRevision: 1 } },
+                        presetContent: { recipientEnvelope: null, content: {
+                            t: 'plain', v: { ...content, name: 'Updated cloud name', launch: { ...content.launch, name: 'Updated cloud name' } },
+                        } },
+                    };
+                    await act(async () => { await fleet.getCurrent().refresh(); });
+                    await waitForHomeGovernance(() => expect(displayed()).toBe('Updated cloud name'));
+                    expect(counts[0]!.read().renders).toBe(1);
+                    expect(counts.slice(1).reduce((sum, count) => sum + count.read().renders, 0)).toBe(0);
+                }
+                for (const count of counts) count.reset();
+
+                const first = machines[0]!;
+                await publishMachineInventoryForTest(scope, [{ ...first, metadata: { ...first.metadata, displayName: 'Renamed by me' } }, ...machines.slice(1)]);
+                await waitForHomeGovernance(() => expect(displayed()).toBe('Renamed by me'));
+                if (labels) {
+                    expect(counts[0]!.read().renders).toBe(1);
+                    expect(counts.slice(1).reduce((sum, count) => sum + count.read().renders, 0)).toBe(0);
+                }
+            } finally {
+                await labels?.unmount();
+                await provider?.unmount();
+                await fleet?.unmount();
+                await homes.dispose();
+            }
+        },
+    );
+
+    it('opens the sealed cloud name for its Account and keeps it from a colleague who can see the Machine', async () => {
+        const homeId = 'srv_encrypted_computer_name';
+        const owner = 'owner';
+        const colleague = 'colleague';
+        const computer = answerHomeProvidedComputer({ homeId, enrolledMachineId: 'guest' });
+        const content = ManagedMachinePresetContentV1Schema.parse(computer.presetContent.content.v);
+        if (!content.launch) throw new Error('Expected the recorded launch');
+        const secret = new Uint8Array(32).fill(61);
+        const credentials = { token: createServedHomeAccountToken(owner, true), secret: encodeBase64(secret, 'base64url') };
+        const { projection } = await makeSignedAccountResourceRecipient({ homeId, accountId: owner, recoverySecret: secret });
+        const contentPublicKey = (await createEncryptionFromAuthCredentials(credentials)).contentDataKey;
+        const currentness = await createSealingLegacyAccountEncryptionCurrentnessFixture({ secret, homeId, accountId: owner });
+        const name = 'Private launched computer';
+        const sealed = await sealManagedMachinePresetContentV1({
+            mode: 'e2ee', presetId: computer.machine.preset.id, homeId, randomBytes: getRandomBytes,
+            content: { ...content, name, launch: { ...content.launch, name } },
+            recipientCensus: [{
+                account: { kind: 'account', accountId: owner, name: null, firstName: null, lastName: null, username: null, avatarUrl: null },
+                readiness: { status: 'available', contentPublicKey: encodeBase64(contentPublicKey, 'base64'),
+                    contentPublicKeyFingerprint: computeContentPublicKeyFingerprint(contentPublicKey) },
+                envelopeStatus: 'missing',
+                ...projection,
+            }],
+            actor: { accountId: owner, readXWingPublicKey: async () => deriveAccountXWingDraft11PublicKey(deriveAccountContentRootV2(secret)) },
+        });
+        expect(sealed.content.t).toBe('encrypted');
+        const requests: string[] = [];
+        const homes = await serveAccountHomes({ homes: [
+            { key: 'name', serverUrl: 'https://encrypted-computer-name.test', serverIdentityId: homeId, accountId: owner,
+                accountMode: 'e2ee', credentials,
+                encryptionCurrentness: () => currentness },
+        ], route: request => {
+            if (request.path !== '/v1/machines/managed/actions/list') return undefined;
+            requests.push(request.accountId ?? '');
+            return Response.json({ machines: request.accountId === owner ? [{
+                machine: { ...computer.machine, preset: { ...computer.machine.preset, contentEncryptionMode: 'e2ee' } },
+                presetContent: projectManagedMachinePresetForRecipientV1({ ...sealed, recipientAccountId: owner }),
+            }] : [] });
+        } });
+        const serverId = homes.homes.name!.id;
+        const hosts = [serverId];
+        const host = 'e2b.local';
+        const template = createMachineFixture({
+            id: 'guest', managedMachineRef: { homeId, managedId: computer.machine.id },
+        });
+        const machine = { ...template, metadata: { ...template.metadata!, displayName: undefined, host } };
+        await publishMachineInventoryForTest({ serverId, accountId: owner }, [machine]);
+        const fleet = await renderHook(() => useManagedMachineInventory(hosts));
+        const label = await renderHook(() => useServerScopedMachineLabel(serverId, machine.id));
+        try {
+            await waitForHomeGovernance(() => expect(label.getCurrent()).toBe(name));
+            expect(requests).toEqual([owner]);
+            await act(async () => { await homes.switchAccount('name', colleague); });
+            await publishMachineInventoryForTest({ serverId, accountId: colleague }, [{ ...machine, isShared: true }]);
+            await waitForHomeGovernance(() => {
+                expect(fleet.getCurrent().entries[serverId]).toMatchObject({ accountId: colleague, status: 'ready', machines: [] });
+                expect(label.getCurrent()).toBe(host);
+            });
+            expect(requests).toEqual([owner, colleague]);
+        } finally {
+            await label.unmount();
+            await fleet.unmount();
+            await homes.dispose();
+        }
+    });
+
     it('cold-opens only one controller installation and borrows a current full receipt on reopen', async () => {
         const homeId = 'srv_host_scoped';
         const controller = { machineId: 'host', installationId: 'install' };

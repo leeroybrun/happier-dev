@@ -123,6 +123,7 @@ function areMachineDisplayValuesEqual(
     return previous.id === next.id
         && previous.isShared === next.isShared
         && (previous.managedMachineRef?.managedId ?? null) === (next.managedMachineRef?.managedId ?? null)
+        && (previous.managedMachineRef?.homeId ?? null) === (next.managedMachineRef?.homeId ?? null)
         && areSnapshotProjectionsEquivalent(previous.managedInputRuntime ?? null, next.managedInputRuntime ?? null)
         && previous.access?.custodian.accountId === next.access?.custodian.accountId
         && previous.access?.custodian.displayName === next.access?.custodian.displayName

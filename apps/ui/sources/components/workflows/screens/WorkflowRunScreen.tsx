@@ -56,7 +56,7 @@ import { t } from '@/text';
 import { getWorkflowContextChipDefinition } from '../workflowComposerControlPlacements';
 import { projectWorkflowFlow } from '../flow/workflowFlowProjection';
 import { workflowBlockReferenceLabel } from '@/sync/domains/workflows/workflowBlockLabel';
-import { getStorage, useStorage, useActiveServerAccountScopeLifetime, useArtifact, useServerScopedMachine, useWorkflowRun } from '@/sync/domains/state/storage';
+import { getStorage, useStorage, useActiveServerAccountScopeLifetime, useArtifact, useServerScopedMachine, useServerScopedMachineLabelState, useWorkflowRun } from '@/sync/domains/state/storage';
 import { sync } from '@/sync/sync';
 import { createFrontDoorActionExecute, requireActionSuccess } from '@/sync/ops/actions/frontDoorRuntimeActionExecutor';
 import { presentActionExecutionResult } from '@/sync/ops/actions/alertActionExecutionFailure';
@@ -141,8 +141,7 @@ import {
 import { readWorkflowInvocationId, readWorkflowRunId } from '@/sync/domains/workflows/workflowRunRoute';
 import { useOpenProject } from '@/components/projects/useOpenProject';
 import { writeClipboardStringFromUi } from '@/utils/ui/clipboard';
-import { getMachineDisplayName, isMachineDisplayNamePending } from '@/utils/sessions/machineDisplayNames';
-import { readManagedLaunchName } from '@/components/approvals/approvalReferenceReading';
+import { readManagedMachineNameReference } from '@/utils/sessions/machineDisplayNames';
 import type { Machine } from '@/sync/domains/state/storageTypes';
 import { useMachinePresenceSummary } from '@/sync/domains/machines/reachability/useMachinePresenceSummary';
 import { normalizeResultPreview } from '../presentation/resultPreview';
@@ -434,6 +433,7 @@ export function WorkflowRunScreen(props: Readonly<{
 
 const selectMachineId = (machine: Machine | null): string | null => machine?.id ?? null;
 const selectMachineConfirmedUnmanaged = (machine: Machine | null): boolean => machine?.managedMachineRef === null;
+const selectMachineNeedsManagedName = (machine: Machine | null): boolean => readManagedMachineNameReference(machine) !== undefined;
 const selectMachineRevokedAt = (machine: Machine | null) => machine?.revokedAt;
 const selectMachineHomeDir = (machine: Machine | null): string | null => machine?.metadata?.homeDir ?? null;
 
@@ -1169,17 +1169,10 @@ function WorkflowRunBody(props: Readonly<{ runId?: string; occurrenceDetails?: (
     const managedInventory = useManagedMachineInventory(managedHomes, undefined, undefined, false, runMachineId ?? undefined);
     const runManagedMachine = runMachineId !== null && activeAccountScope
         ? managedInventory.machinesByEnrolledMachineIdByServerId[activeAccountScope.serverId]?.[runMachineId] : undefined;
-    const runManagedName = readManagedLaunchName(runManagedMachine);
-    const runManagedNamePending = managedInventory.firstAnswerPending;
-    // Undefined reserves a name slot while the Machine details are opening. A cloud computer's own metadata holds
-    // only its provider's host, so its slot also waits for the name the person gave it.
-    const selectRunMachineName = React.useCallback((machine: Machine | null): string | null | undefined => {
-        const named = machine && { ...machine, managedName: runManagedName };
-        return isMachineDisplayNamePending(named)
-            || (runManagedNamePending && machine?.managedMachineRef && !machine.metadata?.displayName?.trim())
-            ? undefined : getMachineDisplayName(named);
-    }, [runManagedName, runManagedNamePending]);
-    const runMachineName = useServerScopedMachine(runMachineServerId, summary?.machineId ?? '', selectRunMachineName);
+    // A cloud computer's own metadata holds only its provider's host, so the slot waits for the name the person gave it.
+    const runMachineNeedsManagedName = useServerScopedMachine(runMachineServerId, summary?.machineId ?? '', selectMachineNeedsManagedName);
+    const runMachineLabel = useServerScopedMachineLabelState(runMachineServerId, summary?.machineId);
+    const runMachineName = runMachineNeedsManagedName && managedInventory.firstAnswerPending ? undefined : runMachineLabel;
     // Home answers with the reason it stored for a Run that ended before anything was sealed: reading it again changes nothing.
     const isStoredOutcome = readProblem !== null && summary !== null && cachedRow?.metadata === null
         && isTerminalWorkflowRunState(summary.state) && summary.errorCode === readProblem.code;

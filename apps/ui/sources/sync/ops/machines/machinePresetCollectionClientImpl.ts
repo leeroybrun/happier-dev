@@ -290,8 +290,12 @@ async function openManagedMachineReadSnapshot(read: ManagedMachineReadV1,
     // Cold admissions may retain a ready image receipt without selecting it.
     const imageRevision = hydrated && content?.preparationExecution && content.prepared?.status === 'ready'
         ? content.prepared.builtFromRevision : undefined;
+    // A name can be opened even when the admitted row has no opened native identity.
+    const launchName = hydrated?.launch.name ?? content?.preparationExecution?.launch.name ?? content?.launch?.name
+        ?? (content?.funding?.kind === 'home' ? content.name : undefined);
     return attachManagedMachineReadSnapshotBasis(hydrated ?? machine, {
         originalRead: read,
+        ...(launchName === undefined ? {} : { launchName }),
         ...(hydrated && content ? { resizeBasis: { presetId: machine.preset.id, contentEncryptionMode: mode,
             recipientProjection: presetContent, resize: content.resize } } : {}),
         ...(imageRevision === undefined ? {} : { imageRevision }),

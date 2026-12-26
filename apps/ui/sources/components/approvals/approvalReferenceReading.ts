@@ -28,7 +28,7 @@ import { useMcpServerCatalogForServer } from '@/components/settings/mcpServers/u
 import { mcpServerDisplayName } from '@/components/settings/mcpServers/collection/mcpServerCollectionModel';
 import { usePromptLibraryCatalogValue } from '@/sync/store/usePromptLibraryCatalog';
 import { readAgentCatalogIdentities, useAgentCatalogIdentities } from '@/agents/registry/useSessionAgentCatalogIdentity';
-import { getSettledMachineDisplayName } from '@/utils/sessions/machineDisplayNames';
+import { readManagedLaunchName, getSettledMachineDisplayName } from '@/utils/sessions/machineDisplayNames';
 import { readObservedTeamInvitation } from '@/hooks/teams/useTeamInvitations';
 import { resolveTeamInvitationPresentation } from '@/components/settings/teams/invitations/teamInvitationPresentation';
 import { formatPathRelativeToHome } from '@/utils/sessions/formatPathRelativeToHome';
@@ -85,7 +85,8 @@ import { createMachinePresetActionClient } from '@/sync/api/machines/managedMach
 import { createMachinePoolActionClient } from '@/sync/api/machines/machinePoolActions';
 import { createMachinePoolPrivateLabelClientForAccount, openMachinePoolPrivateLabelV1,
     readMachinePoolPrivateNameV1 } from '@/sync/ops/machinePoolPrivateLabelProjection';
-import { isManagedOpaquePresetMachineV1, type ManagedMachineFullV1, type ManagedMachineV1 } from '@happier-dev/protocol/machines/managed/managedMachineV1';
+import { isManagedOpaquePresetMachineV1, type ManagedMachineV1 } from '@happier-dev/protocol/machines/managed/managedMachineV1';
+export { readManagedLaunchName } from '@/utils/sessions/machineDisplayNames';
 import { resolveRunNativeModelLabel } from '@/components/sessions/runs/resolveExecutionRunSelectionLabel';
 import { readConnectedAccountTargetName } from '@/components/settings/connectedServices/model/readConnectedAccountTargetName';
 import { useProjectedQualifiedConnectedAccountTargetPresentations, type ProjectedQualifiedConnectedAccountTarget } from '@/hooks/server/connectedServices/useProjectedQualifiedConnectedAccountTargetPresentations';
@@ -986,12 +987,6 @@ function readManagedMachineName(
 ): string | undefined {
     return (sources.managedEnrolledMachineName ?? getSettledMachineDisplayName(sources.managedEnrolledMachine))
         ?? readManagedLaunchName(sources.managedMachine);
-}
-
-/** The name a managed resource was created or attached with; an opaque preset row carries none. */
-export function readManagedLaunchName(machine: ManagedMachineV1 | undefined): string | undefined {
-    const fullMachine: ManagedMachineFullV1 | null = machine && !isManagedOpaquePresetMachineV1(machine) ? machine : null;
-    return fullMachine?.launch.name.trim() || undefined;
 }
 
 /** The provisioner plugin id that owns this managed resource (e.g. Coder vs SSH Remote Host). */

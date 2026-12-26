@@ -18,6 +18,7 @@ export type ManagedMachineIncludedHoursV1 = Readonly<Partial<Extract<NonNullable
 type ManagedMachinePresetReadSnapshotBasisV1 = Readonly<{
     originalRead: ManagedOpaquePresetReadV1;
     resizeBasis?: ManagedMachinePresetResizeProjectionBasisV1;
+    launchName?: string;
     imageRevision?: number;
     projectFiles?: ManagedMachinePresetContentV1['projectFiles'];
     includedHours?: ManagedMachineIncludedHoursV1;

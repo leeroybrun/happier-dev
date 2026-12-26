@@ -3,6 +3,8 @@ import { t } from '@/text';
 import { getPreferredLanguage } from '@/text/preferredLanguage';
 import { MACHINE_OWNER_SHARE_REQUIRED } from '@happier-dev/protocol/machines/machineAccessV1';
 import type { MachineLockedReason } from '@/sync/domains/state/storageTypes';
+import { readManagedMachineReadSnapshotBasis } from '@/sync/ops/machines/managedMachineReadBasis';
+import { isManagedOpaquePresetMachineV1, type ManagedMachineV1 } from '@happier-dev/protocol/machines/managed/managedMachineV1';
 import { readMachineName as readPublishedMachineName, resolveMachineDisplayNameParts as resolvePublishedMachineNameParts, type MachineNameMetadata as PublishedMachineNameMetadata } from '@happier-dev/protocol/machines/machineDisplayNames';
 
 /**
@@ -29,7 +31,7 @@ type MachineNameInput = Readonly<{
     /** The admitted managed resource's human name, before the generated guest host. */
     managedName?: string | null;
     /** The Home's mark on a managed Machine; recipients hold it without the managed record behind `managedName`. */
-    managedMachineRef?: Readonly<{ managedId: string }> | null;
+    managedMachineRef?: Readonly<{ homeId?: string; managedId: string }> | null;
     availability?: MachineNameAvailability;
     absence?: MachineAbsence | null;
 }>;
@@ -84,6 +86,30 @@ export function describeMachineLockedReason(machine: MachineNameInput | null | u
         ? LOCKED_REASON_KEYS[reason as keyof typeof LOCKED_REASON_KEYS]
         : LOCKED_REASON_KEYS.content_unreadable;
     return t(key);
+}
+
+export function readManagedLaunchName(machine: ManagedMachineV1 | undefined): string | undefined {
+    if (!machine) return undefined;
+    const name = isManagedOpaquePresetMachineV1(machine)
+        ? readManagedMachineReadSnapshotBasis(machine)?.launchName
+        : machine.launch.name;
+    return name?.trim() || undefined;
+}
+
+/** Only an opened Machine without a person-set rename can use its managed record's launch name. */
+export function readManagedMachineNameReference(machine: MachineNameInput | null | undefined) {
+    const ref = machine?.managedMachineRef;
+    return ref?.homeId && machine?.metadata && !machine.metadata.displayName?.trim()
+        && !machine.absence && !isMachineLocked(machine) ? ref : undefined;
+}
+
+export function readManagedNameForEnrollment(
+    reference: Readonly<{ homeId?: string; managedId: string }>,
+    enrolledMachineId: string,
+    managed: ManagedMachineV1 | undefined,
+): string | undefined {
+    return managed?.id === reference.managedId && managed.archivedAt === undefined && managed.homeId === reference.homeId
+        && managed.enrolledMachineId === enrolledMachineId ? readManagedLaunchName(managed) : undefined;
 }
 
 /** The name a person gave the machine, else its host; `null` when it has neither or is locked. */
@@ -259,7 +285,11 @@ function machineBaseDisplayName(machine: MachineNameInput, rememberName = true):
         // (`isMachineDisplayNamePending`), never this word.
         return name ?? (machine.id ? lastKnownMachineNames.get(machine.id) : undefined) ?? t('common.loading');
     }
-    if (rememberName && name && machine.id && lastKnownMachineNames.get(machine.id) !== name) lastKnownMachineNames.set(machine.id, name);
+    // A name opened through managed custody must never enter the device-wide Machine fallback.
+    const published = machine.managedName ? readPublishedMachineName(machine.metadata) : name;
+    if (rememberName && published && machine.id && lastKnownMachineNames.get(machine.id) !== published) {
+        lastKnownMachineNames.set(machine.id, published);
+    }
     return name ?? unnamedMachineName();
 }
 

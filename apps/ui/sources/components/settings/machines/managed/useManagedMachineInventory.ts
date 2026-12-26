@@ -16,7 +16,12 @@ import { classifyHomeActionOutcome } from '@/sync/ops/home/homeActionOutcome';
 import { createManagedMachineGetBatch } from '@/sync/api/machines/managedMachineActions';
 import { homeDomainFailureCode } from '@/sync/api/home/homeDomainActions';
 import { isManagedMachineResourceAbsent } from './managedMachineResource';
-import { registerCurrentManagedMachineInventoryReader } from './managedMachineInventorySnapshotReader';
+import {
+    invalidateAdmittedManagedEnrollmentNames, publishAdmittedManagedEnrollmentNameChanges,
+    registerAdmittedManagedEnrollmentNameReader, registerCurrentManagedMachineInventoryReader,
+} from './managedMachineInventorySnapshotReader';
+import { isEmbedWindowContext } from '@/embed/isEmbedWindowContext';
+import { readManagedNameForEnrollment } from '@/utils/sessions/machineDisplayNames';
 import type { ServerAccountScope, ServerAccountScopeLifetime } from '@/sync/domains/scope/serverAccountScope';
 import { captureActiveServerAccountScopeLifetime } from '@/sync/domains/scope/activeServerAccountScope';
 import { isActionApprovalRequiredForAccount } from '@/sync/domains/settings/actionsSettings';
@@ -73,6 +78,16 @@ function inventoryKey(serverId: string, accountId: string | undefined, homeId: s
         sandboxController?.machineId, sandboxController?.installationId]);
 }
 
+const inventoryRowsById = new WeakMap<readonly ManagedMachineV1[], ReadonlyMap<string, ManagedMachineV1>>();
+function indexInventoryRows(machines: readonly ManagedMachineV1[]): ReadonlyMap<string, ManagedMachineV1> {
+    let index = inventoryRowsById.get(machines);
+    if (!index) {
+        index = new Map(machines.map(row => [row.id, row]));
+        inventoryRowsById.set(machines, index);
+    }
+    return index;
+}
+
 function hasArchiveCoverage(managedId: string | undefined, enrolledMachineId: string | undefined, includeArchived: boolean,
     sandboxController?: ManagedControllerV1): boolean {
     return !sandboxController && (includeArchived || (!managedId && !enrolledMachineId));
@@ -117,6 +132,11 @@ function observeInventoryChanges(demand: InventoryDemand) {
         const primaryReconnect = event.source === 'connected' && event.changesCatchUp === true;
         if (!primaryReconnect) {
             demand.changes.set(serverId, (demand.changes.get(serverId) ?? 0) + 1);
+            if (demand === demandedInventories.get(execute)) {
+                const scope = captureActiveServerAccountScopeLifetime()?.scope;
+                const homeId = getServerProfileById(serverId)?.serverIdentityId;
+                if (scope?.serverId === serverId && homeId) invalidateAdmittedManagedEnrollmentNames(scope, homeId, event.managedMachineChangedIds);
+            }
         }
         const groups = new Map<string, InventoryReader[]>();
         for (const reader of demand.readers.values()) {
@@ -161,7 +181,7 @@ function createInventoryReader(serverId: string, accountId: string, homeId: stri
         machines: previousEntry?.machines ?? EMPTY_ROWS, ...(previousEntry?.asOf !== undefined ? { asOf: previousEntry.asOf } : {}),
         status: admitted ? 'ready' : 'loading' });
     let observedChange = retained?.observedChange;
-    let machinesById = new Map(entry.machines.map(machine => [machine.id, machine]));
+    let machinesById = indexInventoryRows(entry.machines);
     let machinesByEnrolledId = new Map(entry.machines.flatMap(machine => machine.enrolledMachineId && machine.archivedAt === undefined
         ? [[machine.enrolledMachineId, machine] as const] : []));
     let absentEnrolledIdsKey: string | undefined;
@@ -183,7 +203,7 @@ function createInventoryReader(serverId: string, accountId: string, homeId: stri
         if (entry.asOf !== undefined && next.asOf !== undefined && retainShallow(entry, { ...next, asOf: entry.asOf }) === entry) return;
         if (retainShallow(entry, next) === entry) return;
         if (next.machines !== entry.machines) {
-            machinesById = new Map(next.machines.map(machine => [machine.id, machine]));
+            machinesById = indexInventoryRows(next.machines);
             machinesByEnrolledId = new Map(next.machines.flatMap(machine => machine.enrolledMachineId && machine.archivedAt === undefined
                 ? [[machine.enrolledMachineId, machine] as const] : []));
             absentEnrolledIdsKey = undefined;
@@ -412,6 +432,7 @@ function getInventoryReader(serverId: string, accountId: string, homeId: string,
     const lifetime = captureActiveServerAccountScopeLifetime();
     const readHomeChange = () => demand.changes.get(serverId) ?? 0;
     let reader = inventories.get(key);
+    let previousNameRows: readonly ManagedMachineV1[] = EMPTY_ROWS;
     const notify = () => {
         if (lifetime?.isCurrent() && reader) {
             const retained = demand.retained.get(lifetime) ?? new Map<string, InventoryReceipt>();
@@ -424,6 +445,13 @@ function getInventoryReader(serverId: string, accountId: string, homeId: string,
             demand.retained.set(lifetime, retained);
         }
         if (!managedId) for (const observer of demand.observers) observer();
+        if (sandboxController || demand !== demandedInventories.get(execute)) return;
+        const entry = reader?.get();
+        const rows = entry?.status === 'ready' ? entry.machines : EMPTY_ROWS;
+        if (previousNameRows === rows) return;
+        const before = indexInventoryRows(previousNameRows);
+        previousNameRows = rows;
+        publishAdmittedManagedEnrollmentNameChanges({ serverId, accountId }, homeId, before, indexInventoryRows(rows));
     };
     if (!reader?.isCurrent()) {
         const receipts = lifetime?.isCurrent() ? demand.retained.get(lifetime) : undefined;
@@ -711,11 +739,13 @@ export function readCurrentManagedMachineInventoryMachines(
     scope: ServerAccountScope,
     homeId: string,
     executeAction: InventoryExecute = execute,
+    enrolledMachineId?: string,
+    managedId?: string,
 ): readonly ManagedMachineV1[] | undefined {
     const resolvedServerId = resolveServerProfileScopeIdForIdentifier(scope.serverId) || scope.serverId;
     const demand = demandedInventories.get(inventoryExecuteFor(executeAction));
     if (!demand) return undefined;
-    const key = inventoryKey(resolvedServerId, scope.accountId, homeId, undefined, true);
+    const key = inventoryKey(resolvedServerId, scope.accountId, homeId, managedId, !enrolledMachineId, managedId ? undefined : enrolledMachineId);
     const reader = demand.readers.get(key);
     if (reader?.isCurrent()) {
         const entry = reader.get();
@@ -745,3 +775,21 @@ export function readCurrentManagedMachineInventoryMachines(
 }
 
 registerCurrentManagedMachineInventoryReader((scope, homeId) => readCurrentManagedMachineInventoryMachines(scope, homeId));
+
+registerAdmittedManagedEnrollmentNameReader(enrollment => {
+    if (isEmbedWindowContext()) return undefined;
+    const { scope, homeId, managedId, enrolledMachineId } = enrollment;
+    const lifetime = captureActiveServerAccountScopeLifetime();
+    if (!lifetime?.isCurrent() || lifetime.scope.accountId !== scope.accountId
+        || !areServerProfileIdentifiersEquivalent(lifetime.scope.serverId, scope.serverId)) return undefined;
+    const serverId = resolveServerProfileScopeIdForIdentifier(scope.serverId) || scope.serverId;
+    if (getServerProfileById(serverId)?.serverIdentityId !== homeId) return undefined;
+    // Borrow authorized List and Get receipts; labels never create demand.
+    const exact = readCurrentManagedMachineInventoryMachines(scope, homeId, execute, enrolledMachineId, managedId);
+    const enrollmentRows = readCurrentManagedMachineInventoryMachines(scope, homeId, execute, enrolledMachineId);
+    const fleet = readCurrentManagedMachineInventoryMachines(scope, homeId, execute);
+    const managed = indexInventoryRows(exact ?? EMPTY_ROWS).get(managedId)
+        ?? indexInventoryRows(enrollmentRows ?? EMPTY_ROWS).get(managedId)
+        ?? indexInventoryRows(fleet ?? EMPTY_ROWS).get(managedId);
+    return readManagedNameForEnrollment(enrollment, enrolledMachineId, managed);
+});
