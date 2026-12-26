@@ -88,6 +88,15 @@ export function explainAttachIneligibility(input: Readonly<{
     };
   }
 
+  if (eligibility.reasonCode === 'local_control_unsupported') {
+    return {
+      category: 'unmanaged_terminal',
+      shortReason: 'started without a terminal',
+      fullReason: eligibility.reason,
+      nextStepHint: 'Continue in the Happier app, or run `happier resume <session-id>` after it stops.',
+    };
+  }
+
   if (input.agentAttachStrategy === 'terminal_host' && !input.tmuxAvailable) {
     return {
       category: 'tmux_unavailable',

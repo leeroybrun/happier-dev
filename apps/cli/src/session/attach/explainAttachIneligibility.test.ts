@@ -41,6 +41,19 @@ describe('explainAttachIneligibility', () => {
     expect(provider.fullReason).toContain('Provider attach');
   });
 
+  it('sends the person to the app or to resume when the session was started without a terminal', () => {
+    const result = explainAttachIneligibility({
+      eligibility: ineligibility({ reasonCode: 'local_control_unsupported', reason: 'This session does not support terminal attach.' }),
+      metadata: { host: 'leeroy-mbp' },
+      currentMachineHost: 'leeroy-mbp',
+      tmuxAvailable: true,
+      agentAttachStrategy: 'provider_attach',
+    });
+
+    expect(result.nextStepHint).toContain('happier resume');
+    expect(result.nextStepHint).not.toContain('daemon start');
+  });
+
   it('classifies another machine using normalized host comparison', () => {
     const result = explainAttachIneligibility({
       eligibility: ineligibility({ reasonCode: 'not_current_machine' }),
