@@ -6,6 +6,20 @@ import { normalizeToolCallForRendering } from '../tools/normalization/core/norma
 import { deriveSubAgentSidechainSubagents } from '../transcript/agentActivity/deriveSubAgentSidechainSubagents.js';
 import { createSubagentToolPresenter } from '../tools/subagentToolPresentation.js';
 
+it('recovers a native child title from the completed call when reopening its transcript', () => {
+  const raw = (id: string, seq: number, data: object) => {
+    const row = normalizeRawMessage(id, null, seq, { role: 'agent',
+      content: { type: 'acp', agentId: 'opencode', data } }, { seq });
+    if (!row) throw new Error('Expected a valid transcript row');
+    return row;
+  };
+  const launch = raw('launch', 1, { type: 'tool-call', id: 'launch', callId: 'native-task', name: 'SubAgent', input: {} });
+  const result = raw('result', 2, { type: 'tool-result', id: 'result', callId: 'native-task',
+    output: { title: 'Cedar Helper', output: 'The child completed.' } });
+  const { messages } = reducer(createReducer(), [launch, result]);
+  expect(deriveSubAgentSidechainSubagents({ messages })).toMatchObject([{ display: { title: 'Cedar Helper' } }]);
+});
+
 describe('Claude canonical tool-result bodies', () => {
   it.each([false, true])('shows the observed child model live and cold, with background launch %s', (background) => {
     const launchId = 'toolu_child_probe';

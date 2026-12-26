@@ -18,6 +18,7 @@ function readSubAgentDisplayTitle(toolMessage: ToolCallMessage): string {
         ?? readNonEmptyString(input?.label)
         ?? readNonEmptyString(input?.description)
         ?? readNonEmptyString(input?.title)
+        ?? readNonEmptyString(readSubAgentToolResultRecord(toolMessage.tool.result)?.title)
         ?? readNonEmptyString(input?.prompt)
         ?? toolMessage.tool.name;
 }
