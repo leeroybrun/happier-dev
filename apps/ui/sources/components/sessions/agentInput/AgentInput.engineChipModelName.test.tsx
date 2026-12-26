@@ -86,6 +86,15 @@ describe('AgentInput engine chip model name', () => {
         expect(name).toBeTruthy();
     });
 
+    it('shows the typed OpenCode model while waiting for a computer to discover models', async () => {
+        expect(await chipName({
+            agentType: 'opencode',
+            agentPickerOptions: [{ key: 'opencode', title: 'OpenCode', onSelect: () => undefined }],
+            modelMode: 'example/custom-model',
+            modelOptionsOverrideProbe: { phase: 'idle', namesPending: true, retainedModelName: () => null },
+        })).toBe('example/custom-model');
+    });
+
     it('shows the id only when the settled catalog really does not know the model', async () => {
         expect(await chipName({
             modelOptionsOverrideProbe: { phase: 'idle', namesPending: false, retainedModelName: () => null },

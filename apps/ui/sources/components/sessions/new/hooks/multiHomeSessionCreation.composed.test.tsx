@@ -2143,14 +2143,18 @@ describe('multi-Home Session creation composition', () => {
     it.each([
         { home: 'has its message', session: true, arrived: true },
         { home: 'has its message and the person wrote on', session: true, arrived: true, later: 'Written after Send' },
+        { home: 'has its message and My Work is open without the composer', session: true, arrived: true, myWork: true },
+        { home: 'has its message and My Work is open after a later edit', session: true, arrived: true, later: 'Written after Send', myWork: true },
+        { home: 'adds the message while My Work is open', session: true, arrived: false, myWork: true, lateMessage: true },
         { home: 'has its Session without the message', session: true, arrived: false },
         { home: 'has no Session of it', session: false, arrived: false },
-    ])('settles on Home after a reload what was sent to an existing computer, when the Home $home', async ({ session, arrived, later = '' }) => {
+    ])('settles on Home after a reload what was sent to an existing computer, when the Home $home', async ({ session, arrived, later = '', myWork = false, lateMessage = false }) => {
         const coreHttp = await createDraftSurfaceCoreHttpBoundary();
         const { createSessionMetadataHttpBoundary } = await import('@/dev/testkit/harness/sessionMetadataHttpBoundary');
         const { createSessionFixture } = await import('@/dev/testkit/fixtures/sessionFixtures');
         const row = createSessionMetadataHttpBoundary(() => ({ sent: createSessionFixture({ id: 'sent' }) }));
         const asked: string[] = [];
+        let messageArrived = arrived;
         sessionHttpBoundary = async (url, init) => {
             const { pathname } = new URL(url);
             if (pathname === '/v2/sessions/lookup-by-tags') {
@@ -2161,7 +2165,7 @@ describe('multi-Home Session creation composition', () => {
             const localId = /^\/v2\/sessions\/sent\/messages\/by-local-id\/([^/]+)$/.exec(pathname)?.[1];
             if (localId) {
                 asked.push('message');
-                return arrived ? Response.json({ message: { id: 'first', seq: 1, localId: decodeURIComponent(localId), messageRole: 'user', createdAt: 1, updatedAt: 1,
+                return messageArrived ? Response.json({ message: { id: 'first', seq: 1, localId: decodeURIComponent(localId), messageRole: 'user', createdAt: 1, updatedAt: 1,
                     content: { t: 'plain', v: { role: 'user', content: { type: 'text', text: 'Fix the build' } } } } })
                     : Response.json({ error: 'Message not found' }, { status: 404 });
             }
@@ -2173,29 +2177,44 @@ describe('multi-Home Session creation composition', () => {
         storage.getState().applySettingsLocal({ newSessionDraftEntryMode: 'resumePrevious' });
         const scope = { serverId: homeAScopeId, accountId: 'account-a' };
         const draftId = '00000000-0000-4000-8000-000000000943';
-        const { getSessionComposerDraftSnapshot, writeNewSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
+        const { flushSessionDraftLocally, getSessionComposerDraftSnapshot, getSessionDraftSnapshot, writeNewSessionDraft } = await import('@/sync/ops/sessionDrafts/sessionDraftRepository');
         const { captureNewSessionDraftLaunchCurrentness } = await import('../modules/newSessionDraftLifecycle');
         writeNewSessionDraft({ scope, draftId, materializationIntent: 'userEdit', patch: { text: 'Fix the build' } });
         captureNewSessionDraftLaunchCurrentness({ scope, draftId, launchUserAttemptId: 'sent-before-reload' });
         if (later) writeNewSessionDraft({ scope, draftId, materializationIntent: 'userEdit', patch: { text: later } });
+        const address = { kind: 'newSession' as const, draftId };
+        await flushSessionDraftLocally({ scope, address });
         rememberOrdinaryNewSessionDraftId(scope, draftId);
         const { HubComposerSection } = await import('@/components/hub/composer/HubComposerSection');
+        const { NewSessionDraftsSection } = await import('@/components/sessions/shell/NewSessionDraftsSection');
+        const { NewSessionShellHostProvider } = await import('@/components/sessions/new/navigation/newSessionEntry');
         const { DestinationInstanceContext } = await import('@/components/appShell/workspace/destinationInstanceContext');
         const { AgentInput } = await import('@/components/sessions/agentInput');
         const navigation = { push: routeBoundary.push, replace: routeBoundary.replace, back: () => {} };
         const screen = await renderScreen(<InjectedAuthProvider credentials={{ token: homeAToken }}>
             <DestinationInstanceContext.Provider value={{ tabId: 'home', ref: { kind: 'home', params: {} }, pathname: '/', focused: true, isFocused: () => true, visible: true, navigation }}>
-                <HubComposerSection suggestions="none" />
+                <NewSessionShellHostProvider>
+                    {myWork ? <NewSessionDraftsSection /> : <HubComposerSection suggestions="none" />}
+                </NewSessionShellHostProvider>
             </DestinationInstanceContext.Provider>
         </InjectedAuthProvider>);
         const opened = () => [...routeBoundary.replace.mock.calls, ...routeBoundary.push.mock.calls].filter(([path]) => String(path).includes('/session/'));
-        const text = () => getSessionComposerDraftSnapshot(scope, { kind: 'newSession', draftId })?.composer.text.value ?? '';
+        const text = () => getSessionComposerDraftSnapshot(scope, address)?.composer.text.value ?? '';
         try {
             // Nobody touched the composer.
             await vi.waitFor(() => expect(asked).toContain(session ? 'message' : '/v2/sessions/lookup-by-tags'));
-            if (arrived) {
-                await vi.waitFor(() => expect(opened()).toHaveLength(1));
-                expect(text()).toBe(later);
+            if (lateMessage) {
+                expect(text()).toBe('Fix the build');
+                const { publishHomeAccountChange } = await import('@/sync/runtime/orchestration/homeAccountChange');
+                messageArrived = true;
+                await act(async () => publishHomeAccountChange(homeAScopeId, ['sent'], { changeKinds: ['session'] }));
+            }
+            if (messageArrived) {
+                await vi.waitFor(() => expect(text()).toBe(later));
+                await vi.waitFor(() => expect(getSessionDraftSnapshot(scope, address)?.localSupplement.launchUserAttemptId).toBeFalsy());
+                if (myWork) expect(Boolean(screen.findByTestId(`session-draft-row:new-session:${draftId}`))).toBe(Boolean(later));
+                if (!myWork && !later) await vi.waitFor(() => expect(opened()).toHaveLength(1));
+                else expect(opened()).toEqual([]);
             } else {
                 await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
                 expect(text()).toBe('Fix the build');

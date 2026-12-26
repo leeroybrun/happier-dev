@@ -23,12 +23,20 @@ export type ActionOperationReentryOrigin = Readonly<{
     collapse?: () => void;
 }>;
 
+export type NewSessionRecoverySurface = Readonly<{
+    isLaunching(): boolean;
+    isPresented(): boolean;
+    replace(path: unknown, options?: unknown): void;
+    disableDraftPersistence(): void;
+}>;
+
 export type ActionOperationPresentationRegistration = Readonly<{
     serverId: string | null;
     accountId: string;
     requestId: string;
     onStart: ActionOperationDeclarationV1['presentation']['onStart'];
     origin?: ActionOperationReentryOrigin;
+    readNewSessionRecoverySurface?: () => NewSessionRecoverySurface | null;
 }>;
 
 const MAX_REGISTRATIONS = 100;
@@ -102,9 +110,14 @@ export function createActionOperationPresentationCoordinator(deps: Readonly<{
     return Object.freeze({
         register(registration: ActionOperationPresentationRegistration): void {
             const requestKey = presentationRequestKey(registration);
+            const recoverySurface = registration.readNewSessionRecoverySurface
+                ?? registrationsByRequestKey.get(requestKey)?.readNewSessionRecoverySurface;
             registrationsByRequestKey.delete(requestKey);
-            registrationsByRequestKey.set(requestKey, registration);
+            registrationsByRequestKey.set(requestKey, recoverySurface ? { ...registration, readNewSessionRecoverySurface: recoverySurface } : registration);
             retainBounded();
+        },
+        readNewSessionRecoverySurface(request: ActionOperationRequestAddress): NewSessionRecoverySurface | null {
+            return registrationsByRequestKey.get(presentationRequestKey(request))?.readNewSessionRecoverySurface?.() ?? null;
         },
         observe(operation: QualifiedActionOperation): void {
             if (!normalizeActionOperationServerId(operation.serverId)) return;

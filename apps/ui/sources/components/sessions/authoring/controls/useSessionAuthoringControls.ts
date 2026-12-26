@@ -203,6 +203,10 @@ export function useSessionAuthoringControls(
         });
     }, [agentId, input.modelMode, metadata, composerOptionsInput, input.sessionActive, input.currentRunnerProcessIdentity]);
 
+    const canEnterCustomModel = React.useMemo(() => {
+        return supportsFreeformModelSelectionForSession(agentId, composerOptionsInput);
+    }, [agentId, composerOptionsInput]);
+
     const selectedModelLabel = React.useMemo(() => {
         if (effectiveModelPolicy.selectedModelId === 'default') return null;
         const found = findModelOptionForEffectiveModelId(modelOptions, effectiveModelPolicy.selectedModelId);
@@ -211,8 +215,9 @@ export function useSessionAuthoringControls(
         if (label) return label;
         const retained = input.modelCatalogNames?.retainedModelName?.(effectiveModelPolicy.selectedModelId);
         if (retained) return retained;
-        return input.modelCatalogNames?.namesPending ? null : findBundledModelName(effectiveModelPolicy.selectedModelId) ?? effectiveModelPolicy.selectedModelId;
-    }, [agentId, composerOptionsInput, effectiveModelPolicy.selectedModelId, input.modelCatalogNames, modelOptions]);
+        if (input.modelCatalogNames?.namesPending && !canEnterCustomModel) return null;
+        return findBundledModelName(effectiveModelPolicy.selectedModelId) ?? effectiveModelPolicy.selectedModelId;
+    }, [agentId, canEnterCustomModel, composerOptionsInput, effectiveModelPolicy.selectedModelId, input.modelCatalogNames, modelOptions]);
 
     const appliedModelPresentation = React.useMemo<SessionAuthoringAppliedModelPresentation | null>(() => {
         const appliedModelId = effectiveModelPolicy.appliedModelId;
@@ -241,10 +246,6 @@ export function useSessionAuthoringControls(
     ), [effectiveModelPolicy.applyScope, input.sessionActive]);
 
     const modelNotes = effectiveModelPolicy.notes;
-
-    const canEnterCustomModel = React.useMemo(() => {
-        return supportsFreeformModelSelectionForSession(agentId, composerOptionsInput);
-    }, [agentId, composerOptionsInput]);
 
     const shouldShowModelOptionDescriptions = React.useMemo(() => {
         return modelOptions.some((option) => {

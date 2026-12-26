@@ -9,14 +9,13 @@ import { renderHook } from '@/dev/testkit/hooks/renderHook';
 import { standardCleanup } from '@/dev/testkit/cleanup/standardCleanup';
 import { actionOperationStore } from '@/sync/domains/actionOperations/actionOperationStore';
 import { acquireSpawnAttemptCustody, readSpawnAttemptCustodyState } from '@/sync/domains/session/spawn/spawnAttemptNonceStore';
+import { getSessionComposerDraftSnapshot, writeNewSessionDraft } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
 
 const clearNewSessionDraftMock = vi.hoisted(() => vi.fn());
 const clearCapturedDraftMock = vi.hoisted(() => vi.fn(async () => undefined));
-const preserveCreatedDraftMock = vi.hoisted(() => vi.fn());
 const ensureSessionVisibleForMessageRouteMock = vi.hoisted(() => vi.fn(async () => ({ kind: 'available' })));
 const presentationRegisterMock = vi.hoisted(() => vi.fn());
 const presentationAcknowledgeRequestMock = vi.hoisted(() => vi.fn());
-const readCapturedFirstTurnTextMock = vi.hoisted(() => vi.fn());
 const markSessionOptimisticThinkingMock = vi.hoisted(() => vi.fn());
 const upsertPendingMessageMock = vi.hoisted(() => vi.fn());
 const storageState = vi.hoisted(() => ({
@@ -33,8 +32,6 @@ vi.mock('@/sync/domains/state/persistence', () => ({
 vi.mock('@/components/sessions/new/modules/newSessionDraftLifecycle', async (importOriginal) => ({
     ...await importOriginal<typeof import('@/components/sessions/new/modules/newSessionDraftLifecycle')>(),
     clearCapturedNewSessionDraftAfterLaunch: clearCapturedDraftMock,
-    preserveCreatedSessionDraftAfterUnacceptedFirstTurn: preserveCreatedDraftMock,
-    readCapturedNewSessionFirstTurnText: readCapturedFirstTurnTextMock,
 }));
 
 vi.mock('@/sync/sync', () => ({
@@ -85,6 +82,15 @@ import { type ApprovalRequestV2 } from '@happier-dev/protocol/approvals/approval
 
 const draftScope = { serverId: 'server-a', accountId: 'account-a' } as const;
 
+function saveSubmittedDraft(): void {
+    writeNewSessionDraft({ scope: draftScope, draftId: 'draft-a', materializationIntent: 'userEdit', patch: { text: 'Persisted first turn' } });
+    captureNewSessionDraftLaunchCurrentness({ scope: draftScope, draftId: 'draft-a', launchUserAttemptId: 'request-1' });
+}
+
+function readRecoveredFirstTurn(): unknown {
+    return getSessionComposerDraftSnapshot(draftScope, { kind: 'session', sessionId: 'session-created' })?.composer.text.value;
+}
+
 function mergeOperations(snapshots: readonly ActionOperationSnapshotV1[]): void {
     actionOperationStore.mergeSnapshots({ serverId: draftScope.serverId, snapshots });
 }
@@ -132,13 +138,10 @@ beforeEach(() => {
     clearNewSessionDraftMock.mockReset();
     clearCapturedDraftMock.mockReset();
     clearCapturedDraftMock.mockResolvedValue(undefined);
-    preserveCreatedDraftMock.mockReset();
     ensureSessionVisibleForMessageRouteMock.mockReset();
     ensureSessionVisibleForMessageRouteMock.mockResolvedValue({ kind: 'available' });
     presentationRegisterMock.mockReset();
     presentationAcknowledgeRequestMock.mockReset();
-    readCapturedFirstTurnTextMock.mockReset();
-    readCapturedFirstTurnTextMock.mockReturnValue('Persisted first turn');
     markSessionOptimisticThinkingMock.mockReset();
     upsertPendingMessageMock.mockReset();
     storageState.sessions = { 'session-created': { id: 'session-created' } };
@@ -247,6 +250,7 @@ describe('useNewSessionActionOperationReconciliation', () => {
     });
 
     it('clears the scoped draft on terminal success before projecting and opening the Session', async () => {
+        saveSubmittedDraft();
         const presentationOrder: string[] = [];
         clearCapturedDraftMock.mockImplementationOnce(async () => {
             presentationOrder.push('clear');
@@ -317,6 +321,7 @@ describe('useNewSessionActionOperationReconciliation', () => {
     });
 
     it('clears the successful launch draft even when the Session is not yet available to open', async () => {
+        saveSubmittedDraft();
         // The device's file storage keeps its real ticks.
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
         try {
@@ -347,6 +352,7 @@ describe('useNewSessionActionOperationReconciliation', () => {
     });
 
     it('does not route a completed launch after the new-session surface unmounts during hydration', async () => {
+        saveSubmittedDraft();
         storageState.sessions = {};
         let resolveVisibility: ((result: { kind: 'available' }) => void) | null = null;
         ensureSessionVisibleForMessageRouteMock.mockImplementationOnce(async () => (
@@ -383,6 +389,7 @@ describe('useNewSessionActionOperationReconciliation', () => {
     });
 
     it('preserves an outcome-unknown first turn before consuming the draft even when the Session cannot open yet', async () => {
+        saveSubmittedDraft();
         mergeOperations([operation('succeeded', {
             result: projectSessionSpawnNewActionResultV1({
                 type: 'success',
@@ -398,9 +405,8 @@ describe('useNewSessionActionOperationReconciliation', () => {
             }),
         })]);
         ensureSessionVisibleForMessageRouteMock.mockResolvedValue({ kind: 'missing' });
-        const draftSettlementOrder: string[] = [];
-        preserveCreatedDraftMock.mockImplementationOnce(() => { draftSettlementOrder.push('preserve'); });
-        clearCapturedDraftMock.mockImplementationOnce(async () => { draftSettlementOrder.push('clear'); });
+        const preservedBeforeClearing: unknown[] = [];
+        clearCapturedDraftMock.mockImplementationOnce(async () => { preservedBeforeClearing.push(readRecoveredFirstTurn()); });
         const router = { replace: vi.fn() };
 
         await renderHook(() => useNewSessionActionOperationReconciliation({
@@ -414,24 +420,21 @@ describe('useNewSessionActionOperationReconciliation', () => {
         }));
 
         await vi.waitFor(() => expect(clearCapturedDraftMock).toHaveBeenCalledOnce());
-        expect(draftSettlementOrder).toEqual(['preserve', 'clear']);
-        expect(preserveCreatedDraftMock).toHaveBeenCalledWith({
-            scope: { serverId: 'server-a', accountId: 'account-a' },
-            sessionId: 'session-created',
-            draftText: 'Persisted first turn',
-        });
+        expect(preservedBeforeClearing).toEqual(['Persisted first turn']);
         expect(upsertPendingMessageMock).not.toHaveBeenCalled();
         expect(router.replace).not.toHaveBeenCalled();
     });
 
     it('opens the committed Session with its failed-send row when the terminal receipt has no first-input result', async () => {
+        saveSubmittedDraft();
         const custody = await acquireSpawnAttemptCustody({
             scope: draftScope, machineId: 'machine-a', targetFingerprint: 'target-with-first-input', userAttemptId: 'request-1',
         });
         if (custody.status !== 'acquired') throw new Error('The launch fixture could not acquire custody');
         mergeOperations([operation('succeeded', { result: { type: 'success', sessionId: 'session-created' } })]);
         const presentationOrder: string[] = [];
-        preserveCreatedDraftMock.mockImplementationOnce(() => { presentationOrder.push('keep'); });
+        const preservedBeforeClearing: unknown[] = [];
+        clearCapturedDraftMock.mockImplementationOnce(async () => { preservedBeforeClearing.push(readRecoveredFirstTurn()); });
         upsertPendingMessageMock.mockImplementationOnce(() => { presentationOrder.push('show'); });
         const router = { replace: vi.fn(() => { presentationOrder.push('open'); }) };
 
@@ -444,7 +447,8 @@ describe('useNewSessionActionOperationReconciliation', () => {
         expect(upsertPendingMessageMock).toHaveBeenCalledWith('session-created', expect.objectContaining({
             localId: custody.record.firstTurnLocalId, text: 'Persisted first turn', sendState: 'failed',
         }));
-        expect(presentationOrder).toEqual(['keep', 'show', 'open']);
+        expect(preservedBeforeClearing).toEqual(['Persisted first turn']);
+        expect(presentationOrder).toEqual(['show', 'open']);
     });
 
     it('ignores a colliding request from another account', async () => {

@@ -309,6 +309,7 @@ import { findModelOptionForEffectiveModelId, resolveCanonicalModelOptionId, supp
 import { notifyComposerPresentationTargetChanged } from '@/components/sessions/presentation/sessionComposerPresentationTargets';
 import { useAtmosphereComposerText, useAtmosphereSendSignal } from '@/components/atmosphere/atmosphereStage';
 import { useNewSessionActionOperationReconciliation } from '@/components/sessions/new/hooks/screenModel/useNewSessionActionOperationReconciliation';
+import { useNewSessionLaunchRecoveryProvided } from '@/components/sessions/new/navigation/newSessionEntry';
 import { resolveSessionSpawnNewOperationFailureMessage } from '@/sync/ops/actions/sessionSpawnNewAction';
 import type { ActionOperationSnapshotV1 } from '@happier-dev/protocol/actions/operations/v1';
 import type { PluginUiSessionPlacementCandidateV1 } from '@happier-dev/protocol/plugins/ui';
@@ -1665,6 +1666,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
     const presentActionOperationFailureForNewSession = React.useCallback((operation: ActionOperationSnapshotV1) => {
         actionOperationReconciliationCallbacksRef.current.onOperationFailure(operation);
     }, []);
+    const recoveryProvided = useNewSessionLaunchRecoveryProvided();
     const { isCreatingFromOperation, launchApproval } = useNewSessionActionOperationReconciliation({
         draftId,
         requestId: launchUserAttemptId,
@@ -1674,6 +1676,8 @@ export function useNewSessionScreenModel(input?: Readonly<{
         disableDraftPersistence: disableDraftPersistenceForActionOperation,
         resetLaunchRequestId: resetLaunchRequestIdForActionOperation,
         onOperationFailure: presentActionOperationFailureForNewSession,
+        isPresented: () => newSessionRouteIsFocused && newSessionLayoutPresented && hostDemanded,
+        ...(recoveryProvided ? { recoveryRole: 'surface' } : {}),
         router,
     });
     const isCreating = isCreatingLocally || isCreatingFromOperation;

@@ -34,10 +34,10 @@ import {
 import {
     ensureSessionDraftRepositoryHydratedWithScopedRuntime,
     isNewSessionDraftListed,
-    listNewSessionDraftProjections,
-    subscribeSessionDraftList,
     type NewSessionDraftProjection,
 } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
+import { useNewSessionDraftProjections } from '@/components/sessions/new/hooks/useNewSessionDraftProjections';
+export { useNewSessionDraftProjections } from '@/components/sessions/new/hooks/useNewSessionDraftProjections';
 import { t } from '@/text';
 import { usePreferredLanguage } from '@/text/usePreferredLanguage';
 import { fireAndForget } from '@/utils/system/fireAndForget';
@@ -79,7 +79,6 @@ export { buildNewSessionDraftContinueRoute } from '@/components/sessions/drafts/
 
 export { buildNewSessionDraftRowPresentation } from '@/components/sessions/drafts/newSessionDraftPresentation';
 
-const EMPTY_DRAFTS: readonly NewSessionDraftProjection[] = Object.freeze([]);
 type FocusableDraftTarget = React.ComponentRef<typeof Pressable>;
 
 export function resolveNewSessionDraftSectionTitle(input: Readonly<{
@@ -445,14 +444,6 @@ export const NewSessionDraftsSectionView = React.memo(function NewSessionDraftsS
         </SessionListGroup>
     );
 });
-
-export function useNewSessionDraftProjections(scope: ServerAccountScope | null): readonly NewSessionDraftProjection[] {
-    const subscribe = React.useCallback((listener: () => void) => (
-        scope ? subscribeSessionDraftList(scope, listener) : () => undefined
-    ), [scope]);
-    const getSnapshot = React.useCallback(() => (scope ? listNewSessionDraftProjections(scope) : EMPTY_DRAFTS), [scope]);
-    return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
 
 const ServerScopedNewSessionDraftsSection = React.memo(function ServerScopedNewSessionDraftsSection(props: Readonly<{
     scope: ServerAccountScope;

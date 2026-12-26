@@ -2,6 +2,7 @@ import * as React from 'react';
 import type { ActionOperationSnapshotV1 } from '@happier-dev/protocol/actions/operations/v1';
 
 import { actionOperationPresentationCoordinator } from '@/components/inbox/actionOperations/actionOperationPresentationRuntime';
+import type { NewSessionRecoverySurface } from '@/components/inbox/actionOperations/actionOperationPresentationCoordinator';
 import {
     readActionOperationDestinationServerId,
     readActionOperationDestinationSessionId,
@@ -24,7 +25,6 @@ import { actionOperationStore } from '@/sync/domains/actionOperations/actionOper
 import { buildManualSessionCreationKey, readManualSessionSpawnOperation, readManualSessionSpawnOperationDetails } from '@/sync/domains/session/spawn/manualSessionSpawnOperation';
 import { qualifyActionOperationSnapshot } from '@/sync/domains/actionOperations/qualifiedActionOperation';
 import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
-import { CREATED_SESSION_NOT_AVAILABLE_LOCALLY_ERROR } from '@/sync/runtime/sessionMessageDeliveryErrors';
 import { captureExceptionIfEnabled } from '@/utils/system/sentry';
 import { settleSpawnAttemptCustodyFromActionOperation } from '@/sync/domains/session/spawn/spawnAttemptNonceStore';
 import type { SessionSpawnNewInitialInputDispositionV1 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
@@ -46,6 +46,9 @@ import { useManagedMachineInventory } from '@/components/settings/machines/manag
 import { matchesManagedCreationRequest, readManagedHomeCreationProgress, usesManagedHomeCreationRow } from '@/components/settings/machines/managed/managedMachineCreation';
 import { isManagedMachineCreationEnded } from '@happier-dev/protocol/machines/managed/homeCreationV1';
 import { findManualSessionCreation } from '@/sync/ops/actions/sessionSpawnNewAction';
+import { captureActiveServerAccountScopeCurrentness } from '@/sync/domains/scope/activeServerAccountScope';
+import { subscribeHomeAccountChange } from '@/sync/runtime/orchestration/homeAccountChange';
+import { areSessionDraftCurrentnessCapturesEqual, captureSessionDraftCurrentness, readSessionDraftLaunchCurrentness } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
 
 type NewSessionReentryRouter = Readonly<{
     replace(path: unknown, options?: unknown): void;
@@ -62,7 +65,7 @@ export type NewSessionLaunchApproval = Readonly<{
 /**
  * A durable Action operation rejoined without its mounted creation completion: consume the
  * submitted draft on success, then present the Session and retire launch custody.
- * False when presentation was abandoned because the surface went away.
+ * Presentation belongs to the composer if it is still showing the submitted draft.
  */
 async function settleCreatedNewSessionLaunch(input: Readonly<{
     sessionId: string;
@@ -72,12 +75,15 @@ async function settleCreatedNewSessionLaunch(input: Readonly<{
     requestId: string;
     initialInput: SessionSpawnNewInitialInputDispositionV1 | null;
     capturedFirstTurnText: string | null;
-    router: NewSessionReentryRouter;
     isStillActive: () => boolean;
+    isAccountCurrent: () => boolean;
     operation?: QualifiedActionOperation;
-    disableDraftPersistence: () => void;
+    readSurface: () => NewSessionRecoverySurface | null;
 }>): Promise<boolean> {
     const { sessionId, destinationServerId, draftScope, requestId, capturedFirstTurnText } = input;
+    const address = { kind: 'newSession' as const, draftId: input.draftId };
+    const readSubmission = () => readSessionDraftLaunchCurrentness({ scope: draftScope, address, userAttemptId: requestId });
+    if (!input.isStillActive() || !readSubmission()) return false;
     const draft = readNewSessionDraftFromRepository({ scope: draftScope, draftId: input.draftId });
     const sourceOriginAccount = draft?.authoringOrigin ? await captureLazyActionAccountContext(draftScope.serverId) : null;
     const isStillActive = () => input.isStillActive() && sourceOriginAccount?.accountLifetime.isCurrent() !== false;
@@ -114,19 +120,24 @@ async function settleCreatedNewSessionLaunch(input: Readonly<{
                 text: capturedFirstTurnText,
             });
         }
-        input.disableDraftPersistence();
+        const submitted = readSubmission();
+        if (!submitted || !isStillActive()) return false;
+        const surface = input.readSurface();
+        const unchanged = areSessionDraftCurrentnessCapturesEqual(submitted, captureSessionDraftCurrentness({ scope: draftScope, address }));
+        const shouldPresent = Boolean(unchanged && surface?.isPresented());
+        if (unchanged) surface?.disableDraftPersistence();
         await clearCapturedNewSessionDraftAfterLaunch({
             scope: draftScope,
             draftId: input.draftId,
             launchUserAttemptId: requestId,
         });
-        const presentation = await presentCreatedNewSession({
+        if (surface && shouldPresent && input.isAccountCurrent()) await presentCreatedNewSession({
             sessionId,
             serverId: destinationServerId,
             accountId: destinationAccountId,
             requestId: input.operation?.snapshot.requestId ?? requestId,
-            router: input.router,
-            isStillActive,
+            router: surface,
+            isStillActive: () => input.isAccountCurrent() && surface.isPresented(),
             ...(input.operation ? { operation: input.operation } : {}),
             prepareDestination: capturedFirstTurnText && firstTurnLocalId
                 ? () => projectSettledNewSessionFirstTurn({
@@ -136,14 +147,8 @@ async function settleCreatedNewSessionLaunch(input: Readonly<{
                     text: capturedFirstTurnText,
                 }, initialInput)
                 : undefined,
-        });
-        if (presentation !== 'opened') {
-            if (presentation === 'unavailable') {
-                throw new Error(CREATED_SESSION_NOT_AVAILABLE_LOCALLY_ERROR);
-            }
-            return false;
-        }
-        if (!isStillActive()) return false;
+        }).catch(error => captureExceptionIfEnabled(error, { tags: { area: 'new_session', action: 'present_recovered_launch' } }));
+        if (!input.isAccountCurrent()) return true;
         await settleSpawnAttemptCustodyFromActionOperation({
             scope: {
                 serverId: destinationServerId,
@@ -156,18 +161,22 @@ async function settleCreatedNewSessionLaunch(input: Readonly<{
     } finally { sourceOriginAccount?.dispose(); }
 }
 
-export function useNewSessionActionOperationReconciliation(params: Readonly<{
+type NewSessionRecoveryParams = Readonly<{
     draftId: string;
     requestId: string | null;
     /** The computer this draft's Send asked for; whoever makes it also starts the Session there. */
     managedMachineAcquisition?: ManagedMachineAcquisitionDraft | null;
     draftScope: ServerAccountScope | null;
-    localCreationInFlight: boolean;
-    disableDraftPersistence: () => void;
-    resetLaunchRequestId: (requestId: null) => void;
+    localCreationInFlight?: boolean;
+    disableDraftPersistence?: () => void;
+    resetLaunchRequestId?: (requestId: null) => void;
     onOperationFailure?: (operation: ActionOperationSnapshotV1) => void;
-    router: NewSessionReentryRouter;
-}>): Readonly<{ isCreatingFromOperation: boolean; launchApproval: NewSessionLaunchApproval }> {
+    router?: NewSessionReentryRouter;
+    isPresented?: () => boolean;
+    recoveryRole?: 'surface' | 'runtime';
+}>;
+
+export function useNewSessionLaunchRecovery(params: NewSessionRecoveryParams): boolean {
     const draft = params.draftScope ? readNewSessionDraftFromRepository({ scope: params.draftScope, draftId: params.draftId }) : null;
     const executionServerId = draft?.executionTarget?.kind === 'machine' ? draft.executionTarget.target.serverId
         : draft?.targetServerId ?? params.draftScope?.serverId;
@@ -198,6 +207,27 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
     const executionScope = crossHome ? targetAccount?.accountLifetime.isCurrent()
         && areServerProfileIdentifiersEquivalent(targetAccount.serverId, executionServerId ?? '')
         ? targetAccount.accountLifetime.scope : null : params.draftScope;
+    const ownsRecovery = params.recoveryRole !== 'surface';
+    const runtime = params.recoveryRole === 'runtime';
+    const surfaceState = React.useRef(params);
+    surfaceState.current = params;
+    const surfaceMounted = React.useRef(false);
+    React.useLayoutEffect(() => {
+        surfaceMounted.current = true;
+        return () => { surfaceMounted.current = false; };
+    }, []);
+    const readSurface = React.useCallback((scope: ServerAccountScope, requestId: string): NewSessionRecoverySurface | null => {
+        if (runtime) return actionOperationPresentationCoordinator.readNewSessionRecoverySurface({ ...scope, requestId });
+        if (!surfaceMounted.current || !surfaceState.current.router) return null;
+        return {
+            isLaunching: () => surfaceState.current.localCreationInFlight === true,
+            isPresented: () => surfaceMounted.current
+                && (!surfaceState.current.requestId || surfaceState.current.requestId === requestId)
+                && (surfaceState.current.isPresented?.() ?? true),
+            replace: (path, options) => surfaceState.current.router?.replace(path, options),
+            disableDraftPersistence: () => surfaceState.current.disableDraftPersistence?.(),
+        };
+    }, [runtime]);
     const readOperation = () => executionScope && params.requestId
         ? readManualSessionSpawnOperation(executionScope, params.requestId)
         : null;
@@ -220,7 +250,7 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
     // whether the person gave the computer up, and then nothing opens its Session from here.
     const madeId = params.localCreationInFlight ? undefined : acquiredId ?? (acquisition && !acquisition.operation ? acquisition.managedId : undefined);
     const followsHome = !params.localCreationInFlight && !madeId && usesManagedHomeCreationRow(acquisition);
-    const madeRows = useManagedMachineInventory((followsHome || madeId) && executionScope ? [executionScope.serverId] : NO_SERVERS, madeId);
+    const madeRows = useManagedMachineInventory(ownsRecovery && (followsHome || madeId) && executionScope ? [executionScope.serverId] : NO_SERVERS, madeId);
     const inventoryServerId = executionScope ? resolveServerProfileScopeIdForIdentifier(executionScope.serverId) || executionScope.serverId : '';
     const entry = madeRows.entries[inventoryServerId];
     const made = entry?.accountId === executionScope?.accountId
@@ -235,69 +265,84 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
     React.useEffect(() => {
         const draftScope = params.draftScope;
         const requestId = askedRequestId;
-        if (params.localCreationInFlight || !requestId || !draftScope || !executionScope
+        if (!ownsRecovery || params.localCreationInFlight || !requestId || !draftScope || !executionScope
             || settledAcquisitionRef.current === requestId) return;
-        settledAcquisitionRef.current = requestId;
-        const settling = settlingRef.current = { draftId: params.draftId, requestId, acquisition };
         const retired = new AbortController();
-        const isStillActive = () => !retired.signal.aborted && (!crossHome || targetAccount?.accountLifetime.isCurrent() === true);
-        let settled = false;
-        void (async () => {
+        const accountCurrentness = captureActiveServerAccountScopeCurrentness();
+        const isAccountCurrent = () => accountCurrentness.isCurrent();
+        const surface = () => readSurface(executionScope, requestId);
+        const isStillActive = () => !retired.signal.aborted && isAccountCurrent()
+            && (!crossHome || targetAccount?.accountLifetime.isCurrent() === true) && surface()?.isLaunching() !== true;
+        let running = false;
+        let wakeReceived = false;
+        let sessionId = acquired?.domainRef?.kind === 'managedMachine' ? acquired.domainRef.childSessionId : undefined;
+        const reconcile = async () => {
+            if (!isStillActive() || settledAcquisitionRef.current === requestId) return;
+            if (running) { wakeReceived = true; return; }
+            running = true;
+            const settling = settlingRef.current = { draftId: params.draftId, requestId, acquisition };
             let account: LazyActionAccountContext | null = null;
             try {
-                let sessionId = acquired?.domainRef?.kind === 'managedMachine' ? acquired.domainRef.childSessionId : undefined;
                 if (!sessionId) {
                     account = await captureLazyActionAccountContext(executionScope.serverId, retired.signal);
                     if (!isStillActive() || account.accountId !== executionScope.accountId) return;
                     sessionId = await findManualSessionCreation(account, requestId) ?? undefined;
                     if (!isStillActive()) return;
                 }
-                // The computer was only prepared: no Send has reached it yet.
-                if (!sessionId) { settled = true; return; }
+                if (!sessionId) return;
                 // A created Session doesn't say whether it got the message, so its Home is asked.
                 const text = readCapturedNewSessionFirstTurnText({ scope: draftScope, draftId: params.draftId, launchUserAttemptId: requestId });
                 const arrived = await hasManualNewSessionFirstTurnArrived({ sessionId, authorScope: executionScope, requestId });
                 if (!isStillActive()) return;
                 // That computer may still be handing it over, so what it has not said stays on the draft.
-                if (!acquisition && !arrived) { settled = true; return; }
-                settled = await settleCreatedNewSessionLaunch({ sessionId, destinationServerId: executionScope.serverId, draftScope,
+                if ((!acquisition || runtime && !acquired) && !arrived) return;
+                const settled = await settleCreatedNewSessionLaunch({ sessionId, destinationServerId: executionScope.serverId, draftScope,
                     draftId: params.draftId, requestId,
                     initialInput: null, capturedFirstTurnText: arrived ? null : text,
-                    router: params.router, isStillActive,
+                    isStillActive, isAccountCurrent, readSurface: surface,
                     ...(acquired ? { operation: qualifyActionOperationSnapshot(executionScope.serverId, acquired) } : {}),
-                    disableDraftPersistence: params.disableDraftPersistence });
+                });
+                if (settled) settledAcquisitionRef.current = requestId;
             } catch (error) {
                 if (!retired.signal.aborted) captureExceptionIfEnabled(error, { tags: { area: 'new_session', action: 'reconcile_managed_start' } });
             } finally {
                 account?.dispose();
                 if (settlingRef.current === settling) settlingRef.current = null;
+                running = false;
+                if (wakeReceived) { wakeReceived = false; void reconcile(); }
             }
-        })();
-        return () => {
-            retired.abort();
-            // A new run of this effect takes the computer up again; a Delete or another draft does not.
-            if (settlingRef.current === settling) settlingRef.current = null;
-            if (!settled && settledAcquisitionRef.current === requestId) settledAcquisitionRef.current = null;
         };
-    }, [acquired, acquisition?.requestId, askedRequestId, params.disableDraftPersistence, params.draftId, params.draftScope,
-        params.localCreationInFlight, params.router, executionScope, targetAccount, crossHome]);
+        const unsubscribe = subscribeHomeAccountChange(event => {
+            if (event.changeKinds && !event.changeKinds.includes('session')) return;
+            if (sessionId && event.entityIds && !event.entityIds.includes(sessionId)) return;
+            void reconcile();
+        }, { serverIds: [executionScope.serverId], reconnect: 'refresh' });
+        void reconcile();
+        return () => {
+            unsubscribe();
+            retired.abort();
+        };
+    }, [acquired, acquisition?.requestId, askedRequestId, params.draftId, params.draftScope,
+        params.localCreationInFlight, executionScope, targetAccount, crossHome, ownsRecovery, readSurface, runtime]);
 
-    React.useEffect(() => {
-        if (!params.requestId || !params.draftScope || !executionScope) return;
-        for (const requestId of [params.requestId, buildManualSessionCreationKey(params.requestId)]) {
+    React.useLayoutEffect(() => {
+        const attempt = params.requestId ?? params.managedMachineAcquisition?.requestId;
+        if (runtime || !attempt || !params.draftScope || !executionScope) return;
+        for (const requestId of [attempt, buildManualSessionCreationKey(attempt)]) {
             actionOperationPresentationCoordinator.register({
                 serverId: executionScope.serverId,
                 accountId: executionScope.accountId,
                 requestId,
                 onStart: 'current',
                 origin: createNewSessionActionOperationOrigin(params.draftScope, params.draftId),
+                ...(params.recoveryRole === 'surface' ? { readNewSessionRecoverySurface: () => readSurface(executionScope, attempt) } : {}),
             });
         }
-    }, [params.draftId, params.draftScope, params.requestId, executionScope]);
+    }, [params.draftId, params.draftScope, params.requestId, params.managedMachineAcquisition?.requestId, params.recoveryRole, executionScope, readSurface, runtime]);
 
     React.useEffect(() => {
         if (
-            params.localCreationInFlight
+            runtime || params.localCreationInFlight
             || !params.requestId
             || !executionScope
             || !operation
@@ -311,7 +356,7 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
         // The saved draft lets go of the ended attempt too, or its next Send would only repeat this refusal.
         if (params.draftScope) releaseNewSessionDraftLaunchAttempt({
             scope: params.draftScope, draftId: params.draftId, launchUserAttemptId: params.requestId });
-        params.resetLaunchRequestId(null);
+        params.resetLaunchRequestId?.(null);
         if (operation.state === 'failed' && operation.error && startedHereRequestIdRef.current !== params.requestId) {
             params.onOperationFailure?.(operation);
         }
@@ -319,11 +364,11 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
             userAttemptId: params.requestId, failedMachineId: operation.scope.machineId }).catch(error => {
             captureExceptionIfEnabled(error, { tags: { area: 'new_session', action: 'settle_reconciled_launch' } });
         });
-    }, [executionScope, operation, params.draftId, params.draftScope, params.localCreationInFlight, params.onOperationFailure, params.requestId, params.resetLaunchRequestId]);
+    }, [executionScope, operation, params.draftId, params.draftScope, params.localCreationInFlight, params.onOperationFailure, params.requestId, params.resetLaunchRequestId, runtime]);
 
     React.useEffect(() => {
         if (
-            params.localCreationInFlight
+            !ownsRecovery || params.localCreationInFlight
             || !params.requestId
             || !params.draftScope
             || !executionScope
@@ -346,11 +391,16 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
         handledTerminalOperationIdRef.current = operation.operationId;
         let cancelled = false;
         let completed = false;
+        const accountCurrentness = captureActiveServerAccountScopeCurrentness();
+        const isAccountCurrent = () => accountCurrentness.isCurrent();
+        const surface = () => readSurface(executionScope, requestId);
+        const isStillActive = () => !cancelled && isAccountCurrent()
+            && (!crossHome || targetAccount?.accountLifetime.isCurrent() === true) && surface()?.isLaunching() !== true;
 
         void (async () => {
             try {
-                const settled = await readManualSessionSpawnOperationDetails(executionScope, operation,
-                    () => !cancelled && (!crossHome || targetAccount?.accountLifetime.isCurrent() === true));
+                if (!isStillActive()) return;
+                const settled = await readManualSessionSpawnOperationDetails(executionScope, operation, isStillActive);
                 if (!settled) return;
                 const sessionId = readActionOperationDestinationSessionId(settled);
                 if (!sessionId) return;
@@ -364,10 +414,8 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
                     requestId,
                     initialInput: readActionOperationSessionSpawnNewInitialInput(settled),
                     capturedFirstTurnText,
-                    router: params.router,
-                    isStillActive: () => !cancelled && (!crossHome || targetAccount?.accountLifetime.isCurrent() === true),
+                    isStillActive, isAccountCurrent, readSurface: surface,
                     operation: qualifyActionOperationSnapshot(executionScope.serverId, settled),
-                    disableDraftPersistence: params.disableDraftPersistence,
                 });
                 if (completed) settledAcquisitionRef.current = requestId;
             } catch (error) {
@@ -394,16 +442,24 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
     }, [
         operation,
         acquired,
-        params.disableDraftPersistence,
         params.draftId,
         params.draftScope,
         params.localCreationInFlight,
-        params.router,
         executionScope,
         targetAccount,
         crossHome,
+        ownsRecovery,
+        readSurface,
     ]);
 
+    return operation?.actionId === 'session.spawn_new' && (operation.state === 'accepted' || operation.state === 'running');
+}
+
+export function useNewSessionActionOperationReconciliation(params: NewSessionRecoveryParams): Readonly<{
+    isCreatingFromOperation: boolean;
+    launchApproval: NewSessionLaunchApproval;
+}> {
+    const isCreating = useNewSessionLaunchRecovery(params);
     // Retain the originating creation owner's continuation. Its result resumes that same
     // attachment/first-turn completion; this projection only observes the approval and shows it.
     const appRouter = useRouter();
@@ -429,9 +485,7 @@ export function useNewSessionActionOperationReconciliation(params: Readonly<{
     }), [notice, pendingArtifactId, pendingServerId, request]);
 
     return {
-        isCreatingFromOperation: (operation?.actionId === 'session.spawn_new'
-            && (operation.state === 'accepted' || operation.state === 'running'))
-            || pendingArtifactId !== null,
+        isCreatingFromOperation: isCreating || pendingArtifactId !== null,
         launchApproval,
     };
 }

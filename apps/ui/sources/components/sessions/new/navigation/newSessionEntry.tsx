@@ -14,6 +14,12 @@ import { holdNewSessionPickerReturn } from './newSessionPickerReturns';
 import { requestHomeNewSessionComposerFocus } from './newSessionComposerFocus';
 import { useNewSessionEmbeddedHost, type NewSessionEmbeddedHost, type NewSessionHostParams } from './newSessionHost';
 import { omitNewSessionPromptLinkParams, readNewSessionPromptLinkOffer, readNewSessionRouteParams } from '@/components/appShell/workspace/promptLinkParams';
+import { createDeferredMount } from '@/boot/createDeferredMount';
+import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
+
+const DeferredNewSessionLaunchRecovery = createDeferredMount<Readonly<{ scope: ServerAccountScope }>>(
+    () => import('../hooks/screenModel/NewSessionLaunchRecoveryRuntime').then(module => module.NewSessionLaunchRecoveryRuntime),
+);
 
 export type NewSessionShellHost = Readonly<{
     enabled: boolean;
@@ -199,6 +205,7 @@ export function NewSessionShellHostProvider(props: React.PropsWithChildren) {
         return () => { if (shellEntry === entry) shellEntry = null; };
     }, [enabled, open]);
     return <ShellHostContext.Provider value={value}>
+        {scope ? <DeferredNewSessionLaunchRecovery scope={scope} /> : null}
         <DockInteractiveContext.Provider value={interactive}>
             <DockOwnsComposerCommandsContext.Provider value={interactive && onItsScreen}>
                 <DockPillShownContext.Provider value={shown && collapsed && !isMobileLayout}>{props.children}</DockPillShownContext.Provider>
@@ -208,6 +215,8 @@ export function NewSessionShellHostProvider(props: React.PropsWithChildren) {
 }
 
 export function useNewSessionShellHost(): NewSessionShellHost | null { return React.useContext(ShellHostContext); }
+
+export function useNewSessionLaunchRecoveryProvided(): boolean { return React.useContext(ShellHostContext) !== null; }
 
 /**
  * The dock owns composer commands on the screen it was opened or last used on. A page the person moved to since keeps
