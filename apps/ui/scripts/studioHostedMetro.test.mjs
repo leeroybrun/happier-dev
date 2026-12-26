@@ -9,6 +9,8 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 
+import { prepareSourcePluginUiInventory } from '../../stack/scripts/build/build_source_web_ui.mjs';
+import { withPatchedProcessEnv } from '../../stack/scripts/testkit/core/env_scope.mjs';
 import { createTempFixture } from '../../stack/scripts/testkit/core/temp_fixture.mjs';
 import { inspectMetroInstalledDependencies } from './inspectMetroInstalledDependencies.mjs';
 
@@ -80,10 +82,17 @@ async function buildDesignArtifact(fixture) {
     return readFile(bundlePath);
 }
 
-async function createNarrowMetro(fixture, expoEntry = false) {
-    process.env.CI = '1';
-    process.env.HAPPIER_UI_METRO_NARROW_WATCH_FOLDERS = '1';
-    process.env.EXPO_NO_METRO_WORKSPACE_ROOT = '1';
+async function createMetro(t, fixture, { inventoryPath } = {}) {
+    // The standalone guest checks the narrow graph. The App imports optional
+    // source packages as well and uses Expo's normal workspace roots.
+    const expoEntry = inventoryPath !== undefined;
+    withPatchedProcessEnv(t, {
+        CI: '1',
+        HAPPIER_UI_METRO_NARROW_WATCH_FOLDERS: expoEntry ? null : '1',
+        EXPO_NO_METRO_WORKSPACE_ROOT: expoEntry ? null : '1',
+        HAPPIER_UI_PLUGIN_ARTIFACT_INVENTORY: inventoryPath,
+    });
+    delete require.cache[require.resolve('../metro.config.js')];
     let metro;
     let config;
     let bundleOptions;
@@ -198,7 +207,7 @@ test('narrow Expo Metro opens the built Design Studio through the hosted HTML lo
         })();
     `);
 
-    const { metro } = await createNarrowMetro(fixture);
+    const { metro } = await createMetro(t, fixture);
     let code;
     try {
         ({ code } = await metro.build({ ...Metro.DEFAULT_BUNDLE_OPTIONS, entryFile, platform: 'web', dev: true, minify: false, lazy: false }));
@@ -263,7 +272,19 @@ test('narrow Expo Metro opens the built Design Studio through the hosted HTML lo
 
 test('the application Metro graph honors installed private dependency versions', async t => {
     const fixture = await createTempFixture(t, { prefix: 'happier-app-metro-nearest-' });
-    const { metro, bundleOptions } = await createNarrowMetro(fixture, true);
+    const cwd = process.cwd();
+    process.chdir(uiRoot);
+    t.after(() => process.chdir(cwd));
+    const inventoryPath = fixture.path('inventory.js');
+    await prepareSourcePluginUiInventory({
+        repoDir: workspaceRoot,
+        outputDir: fixture.root,
+        inventoryPath,
+        artifactStoreDir: fixture.path('artifact-store'),
+        deferSourceAssetsPublication: true,
+        signal: t.signal,
+    });
+    const { metro, bundleOptions } = await createMetro(t, fixture, { inventoryPath });
     t.after(() => metro.end());
     const splitBundleOptions = require('metro/private/lib/splitBundleOptions').default;
     const { transformOptions, resolverOptions } = splitBundleOptions({
