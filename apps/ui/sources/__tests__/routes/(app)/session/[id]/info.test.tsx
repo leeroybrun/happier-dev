@@ -933,10 +933,13 @@ describe('/session/[id]/info', () => {
             const start = httpMutations.length;
             await target.update(<BootstrapDemand />);
             await read;
-            const projectedIds = httpMutations.slice(start).filter(request => request.path === '/v2/sessions/read-batch')
-                .map(request => SessionReadBatchRequestV1Schema.parse(request.body).sessionIds)
-                .filter(sessionIds => sessionIds.some(id => bootstrapSessionResponses.has(id)));
-            expect(projectedIds).toEqual([[...new Set(ids)]]);
+            const batches = httpMutations.slice(start).filter(request => request.path === '/v2/sessions/read-batch')
+                .map(request => SessionReadBatchRequestV1Schema.parse(request.body));
+            expect(batches.map(batch => [batch.includeTurns, batch.includeMessages]))
+                .toEqual(batches.map(() => [false, false]));
+            const bootstrapBatches = batches.filter(batch => batch.sessionIds.some(id => bootstrapSessionResponses.has(id)));
+            expect(bootstrapBatches.map(batch => batch.sessionIds.filter(id => id !== 'session-1')))
+                .toEqual([[...new Set(ids)]]);
         };
         try {
             await expectHomePageReadCosts({
@@ -954,7 +957,7 @@ describe('/session/[id]/info', () => {
                 settled: mounted => expect(mounted.findAllByProps({ testID: 'session-automations-editor' }).length).toBeGreaterThan(0),
                 checkIdleTimers: false,
                 cold: budget,
-                returning: { ...budget, '/v2/sessions/read-batch': 2 },
+                returning: { ...budget, '/v2/sessions/read-batch': 1 },
             });
         } finally { await screen?.unmount(); }
     });

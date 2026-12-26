@@ -49,7 +49,7 @@ function SessionInfoRouteBody() {
     const routeHydrationState = useHydrateSessionForRoute(
         sessionId,
         'SessionInfoRoute.ensureSessionVisible',
-        routeScope.hydrationOptions,
+        params.section === 'automations' ? { ...routeScope.hydrationOptions, hydrateMessages: false } : routeScope.hydrationOptions,
     );
     const sessionHydrated = isSessionRouteHydrationAvailable(routeHydrationState);
     const session = useSessionViewShellSession(sessionId, routeScope.serverId);
