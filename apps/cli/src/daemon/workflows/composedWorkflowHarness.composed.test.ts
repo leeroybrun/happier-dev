@@ -396,6 +396,7 @@ async function sealDirectAccepted(input: Readonly<{
   executionSeed?: WorkflowRunExecutionSeedV1;
   actionRequestAttributionV1?: ActionRequestAttributionV1;
   authenticatedStarterV1?: NonNullable<WorkflowAcceptedOriginV1['authenticatedStarterV1']>;
+  readWorkflowDefinition?: Parameters<typeof materializeWorkflowAcceptedSnapshotV1>[0]['effects']['readWorkflowDefinition'];
 }>): Promise<string> {
   const acceptedMachineId = input.machineId ?? machineId;
   const runCrypto = input.runCrypto ?? { mode: 'plain' as const };
@@ -404,10 +405,14 @@ async function sealDirectAccepted(input: Readonly<{
   const materialized = await materializeWorkflowAcceptedSnapshotV1({
     definition: input.definition,
     admission: { kind: 'user' },
-    effects: { resolveTargetAvailability: async () => true, readActionContract: async actionId => {
-      const spec = getActionSpec(ActionIdSchema.parse(actionId));
-      return freezeWorkflowActionContractV1(actionSpecToActionDefinitionV1(spec));
-    } },
+    effects: {
+      resolveTargetAvailability: async () => true,
+      ...(input.readWorkflowDefinition ? { readWorkflowDefinition: input.readWorkflowDefinition } : {}),
+      readActionContract: async actionId => {
+        const spec = getActionSpec(ActionIdSchema.parse(actionId));
+        return freezeWorkflowActionContractV1(actionSpecToActionDefinitionV1(spec));
+      },
+    },
     context: {
       source: { kind: 'inline' },
       inputs: {},
@@ -5282,6 +5287,162 @@ describe('composed fresh-process reconstruction over durable rows', () => {
       expect(rowFor(kit, 'must-not-run')).toBeUndefined();
     },
   );
+
+  it.each([
+    'parallel items', 'inner loop', 'inner group', 'parallel branch', 'failure handler', 'single step', 'resume', 'attention',
+  ] as const)('settles only definitive provider failures caught above the body (%s)', async shape => {
+    const runId = randomUUID();
+    const directory = await projectDirectory();
+    const providerIssue = {
+      v: 1, code: 'opencode_provider_error', scope: 'primary_session', status: 'failed', source: 'agent_session_error',
+      occurredAt: 2, agentId: 'opencode', failureCause: { phase: 'turn', failureReason: 'unknown', httpStatus: 500 },
+    } as const;
+    const quotaIssue = {
+      v: 1, code: 'usage_limit', scope: 'primary_session', status: 'failed', source: 'usage_limit', occurredAt: 2,
+      usageLimit: { v: 1, resetAtMs: null, retryAfterMs: null, quotaScope: 'account', recoverability: 'wait' },
+    } as const;
+    const draft = step('draft', {
+      execution: {
+        agentTarget: { kind: 'agent', identity: { pluginId: 'happier.agent.opencode', localId: 'opencode' } },
+        executionTarget: { kind: 'detached_run' }, conversation: { kind: 'fresh' },
+      },
+      result: { kind: 'json', schema: { type: 'object' } },
+    });
+    const innerLoop = { kind: 'loop', id: 'inner', repetition: {
+      kind: 'count', count: { kind: 'literal', value: 1 },
+    }, body: [draft] } as const;
+    const innerGroup = { kind: 'group', id: 'inner', body: [draft] } as const;
+    const body = [shape === 'inner group' ? innerGroup : shape === 'parallel items' ? draft : innerLoop, step('save')];
+    const workflow = (blocks: WorkflowDefinitionV1['blocks']): WorkflowDefinitionV1 => ({
+      version: 1, inputs: [], defaults: retainedConversationDefaults(), blocks,
+    });
+    const collector: WorkflowDefinitionV1['blocks'][number] = shape === 'parallel branch'
+      ? { kind: 'parallel', id: 'variants', failurePolicy: 'collect_outcomes', branches: [
+          { id: 'bad', blocks: body }, { id: 'good', blocks: [step('other')] },
+        ] }
+      : { kind: 'loop', id: 'variants', repetition: {
+          kind: 'items', items: { kind: 'literal', value: shape === 'attention' ? [0, 1] : shape === 'parallel items' ? [0, 1, 2] : [0] },
+          execution: shape === 'attention' ? 'sequential' : 'parallel', failurePolicy: 'collect_outcomes',
+        }, body };
+    const protectedBlock: WorkflowDefinitionV1['blocks'][number] = shape === 'failure handler'
+      ? { kind: 'workflow', id: 'child', workflowRef: 'builtin:child', input: {}, onFailure: { then: 'continue', steps: [step('rescue')] } }
+      : collector;
+    const definition = workflow(shape === 'single step' ? [draft] : [protectedBlock, step('summary')]);
+    const acceptedEnvelope = await sealDirectAccepted({ runId, definition, directory,
+      ...(shape === 'failure handler' ? { readWorkflowDefinition: async () => ({ definition: workflow(body) }) } : {}),
+    });
+    const kit = createWorkflowRunStorageTestkit({ runId, machineId, origin: { kind: 'direct' }, acceptedEnvelope });
+    const sessionInput = sessionInputBoundary();
+    const issued: string[] = [];
+    const getRun = (id: string) => {
+      const runtimeIssueV1 = shape === 'attention' && issued[1] === id ? quotaIssue : providerIssue;
+      return {
+        runId: id, callId: 'call', sidechainId: 'sidechain', intent: 'agent' as const,
+        backendTarget: { kind: 'builtInAgent' as const, agentId: 'opencode' }, permissionMode: 'read_only' as const,
+        retentionPolicy: 'resumable' as const, runClass: 'long_lived' as const, ioMode: 'request_response' as const,
+        status: 'failed' as const, startedAtMs: 1, finishedAtMs: 2,
+        inputTurns: { occurrenceId: 'occurrence', last: {
+          turnId: 'turn', inputIds: [id], state: 'failed' as const,
+          error: { code: runtimeIssueV1.code, message: 'Scripted panel failure', runtimeIssueV1 },
+        } },
+      };
+    };
+    const detachedRun: NonNullable<Parameters<typeof workflowDaemonProcess>[0]['detachedRun']> = {
+      buildActionContext: () => ({ surface: 'agent', authority: 'account_automation' }),
+      actionExecutor: { execute: async (actionId, input) => {
+        if (actionId === 'execution.run.start') {
+          const { localInputId } = input as { localInputId: string };
+          issued.push(localInputId);
+          return { ok: true, result: { runId: localInputId, callId: 'call', sidechainId: 'sidechain' } };
+        }
+        if (actionId !== 'execution.run.get') throw new Error(`Unexpected detached Action ${actionId}`);
+        return { ok: true, result: { run: getRun((input as { runId: string }).runId) } };
+      } },
+    };
+    const claim = { runId, attempt: 0, expectedRevision: kit.run().revision, accountCurrentness: currentness, acceptedEnvelope };
+    const summary = { state: 'succeeded', completedWithFailures: true };
+    if (shape === 'resume') {
+      let disconnected = false;
+      const severedStorage = { execute: async (...args: Parameters<typeof kit.execute>) => {
+        if (disconnected) throw new Error('simulated_daemon_loss_after_item_failure');
+        const [request] = args;
+        const result = await kit.execute(...args);
+        if (request.operation === 'invocations.fact' && request.lifecycle === 'failed') {
+          const row = kit.rowById(request.invocationId);
+          if (row && openRowProgress(kit, row.index).frame?.source.kind === 'item') {
+            disconnected = true;
+            throw new Error('simulated_daemon_loss_after_item_failure');
+          }
+        }
+        return result;
+      } };
+      await expect(workflowDaemonProcess({ directory, storage: severedStorage, sessionInput, detachedRun })(claim))
+        .rejects.toThrow('simulated_daemon_loss_after_item_failure');
+      expect(kit.run()).toMatchObject({ state: 'running' });
+      expect(rowFor(kit, 'variants')?.lifecycle).toBe('running');
+      expect(rowFor(kit, 'summary')).toBeUndefined();
+      await expect(workflowDaemonProcess({ directory, storage: kit, sessionInput, detachedRun })({
+        ...claim, expectedRevision: kit.run().revision,
+      })).resolves.toMatchObject(summary);
+      expect(issued).toHaveLength(1);
+    } else {
+      await expect(workflowDaemonProcess({ directory, storage: kit, sessionInput, detachedRun })(claim))
+        .resolves.toMatchObject(shape === 'single step' ? { state: 'interrupted', reason: providerIssue.code }
+          : shape === 'attention' ? { state: 'interrupted', reason: quotaIssue.code } : summary);
+    }
+
+    const rows = kit.rows().map(({ index }) => ({ index, progress: openRowProgress(kit, index) }));
+    const failures = rows.filter(({ progress }) => progress.reason?.code === providerIssue.code);
+    const drafts = failures.filter(({ progress }) => progress.invocationPath.blockId === 'draft');
+    expect(drafts).toHaveLength(shape === 'parallel items' ? 3 : 1);
+    expect(drafts.every(({ index }) => index.lifecycle === 'failed')).toBe(true);
+    if (shape === 'single step') {
+      expect(kit.run()).toMatchObject({ state: 'interrupted', workflowCustodyState: 'pending' });
+      return;
+    }
+
+    const expectedRows = shape === 'parallel items' ? ['item', 'item', 'item', 'step', 'step', 'step']
+      : shape === 'inner group' ? ['group', 'item', 'step']
+        : shape === 'parallel branch' ? ['branch', 'iteration', 'loop', 'step']
+          : shape === 'failure handler' ? ['iteration', 'loop', 'step', 'workflow']
+            : ['item', 'iteration', 'loop', 'step'];
+    expect(failures.map(({ progress }) => progress.frame?.source.kind ?? progress.blockKind).sort()).toEqual(expectedRows);
+    expect.soft(failures.filter(({ index }) => index.lifecycle !== 'failed').map(({ index, progress }) => ({
+      path: progress.invocationPath, frame: progress.frame?.source.kind, lifecycle: index.lifecycle,
+    }))).toEqual([]);
+    expect(rowFor(kit, 'save')).toBeUndefined();
+    if (shape === 'attention') {
+      expect(kit.run()).toMatchObject({ state: 'interrupted', workflowCustodyState: 'pending' });
+      const held = rows.find(({ progress }) => progress.blockKind === 'step' && progress.reason?.code === quotaIssue.code);
+      expect(held?.index.lifecycle).toBe('needs_attention');
+      expect(rows.filter(({ progress }) => progress.reason?.code === quotaIssue.code && progress.frame)
+        .map(({ index }) => index.lifecycle)).toEqual(['needs_attention', 'needs_attention']);
+      if (!held) throw new Error('missing quota-limited step');
+      const owner = createWorkflowRunActionOwner({ resolveAccountId: async () => accountId, storage: kit,
+        definitions: unexpectedWorkflowDefinitions(), resolveEncryption: async () => ({ kind: 'available', witness: currentness }),
+        observeRecovery: ({ progress }) => observeWorkflowInvocationRecoveryEvidence({ runId, progress, machineId,
+          credentials: { token: 'token', encryption: null }, getRun: async ({ runId: id }) => ({ run: getRun(id) }),
+        }),
+      });
+      const context = { surface: 'cli', authority: 'account_automation', callerPermissionMode: 'safe-yolo' } as const;
+      const details = WorkflowActionOutputSchemasV1['workflow.run.invocations.get'].parse(await owner.execute({
+        actionId: 'workflow.run.invocations.get', input: { runId, invocationId: held.index.id }, context,
+      }));
+      const retry = details.invocation.recoveryAvailability?.retry;
+      expect(retry).toMatchObject({ kind: 'available', causalInvocationIds: expect.arrayContaining([held.index.id]) });
+      if (retry?.kind !== 'available') throw new Error('quota-limited item must be retryable');
+      expect(retry.causalInvocationIds.filter(id => failures.some(({ index }) => index.id === id))).toEqual([]);
+      await expect(owner.execute({ actionId: 'workflow.run.invocations.retry', context, input: {
+        runId, expectedRevision: kit.run().revision, invocation: { recordId: held.index.id },
+        causalInvocationIds: retry.causalInvocationIds, conversation: 'fresh_agent', input: { kind: 'original' },
+      } })).resolves.toMatchObject({ disposition: 'accepted', run: { state: 'queued' }, invocation: { attempt: '1' } });
+      return;
+    }
+    if (shape === 'failure handler') expect(rowFor(kit, 'rescue')?.lifecycle).toBe('completed');
+    if (shape === 'parallel branch') expect(rowFor(kit, 'other')?.lifecycle).toBe('completed');
+    expect(rowFor(kit, 'summary')?.lifecycle).toBe('completed');
+    expect(kit.run()).toMatchObject({ state: 'succeeded', workflowCustodyState: 'settled' });
+  });
 
   it('rebinds a loop source and its durable frontier to persisted producer rows in a replacement process', async () => {
     const runId = '44444444-4444-4444-8444-444444444444';

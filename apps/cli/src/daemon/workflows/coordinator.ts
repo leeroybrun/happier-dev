@@ -1254,7 +1254,7 @@ export function createWorkflowCoordinator(deps: WorkflowCoordinatorDependencies)
               holds.track(() => deps.onInvocationSettled!(input)) } : {}),
             ...(deps.onReviewEntered ? { onReviewEntered: (input: Parameters<NonNullable<typeof deps.onReviewEntered>>[0]) => holds.track(() => deps.onReviewEntered!(input)) } : {}),
             allocateInvocationRecordId: deps.allocateInvocationRecordId ?? randomUUID },
-          admissionGate: new KeyedAdmissionGate(), signal, holds, turnObservation,
+          settlesCaughtFailures: false, admissionGate: new KeyedAdmissionGate(), signal, holds, turnObservation,
         } satisfies ExecutionContext, holds.controller.signal);
         // Failed/stopped containers may never revisit their children. Recover
         // those committed leaf publications before traversing the frontier.
@@ -1425,6 +1425,7 @@ type ExecutionContext = Readonly<{
   hasApprovedOperation?: boolean;
   signal?: AbortSignal;
   inCancelCleanup?: boolean;
+  settlesCaughtFailures: boolean;
   admissionGate: KeyedAdmissionGate;
   reviewEngineAdmissionReads?: () => NonNullable<ActionExecutorContext['reviewEngineAdmissionReads']>;
   holds: WorkflowReviewHolds;
@@ -1635,6 +1636,21 @@ async function closeWaitingAfterFailStop(params: Readonly<{
   }
 }
 
+function structuralFailureLifecycle(
+  error: WorkflowLeafFailure | WorkflowInputResolutionError | WorkflowInvocationSettlementFailure | WorkflowControlBoundary,
+  settlesCaughtFailures: boolean,
+  abort: ReturnType<typeof classifyWorkflowAbort>,
+): WorkflowInvocationLifecycleV1 {
+  if (abort === 'fail_stop' || abort === 'cancelled') return 'cancelled';
+  const state = error instanceof WorkflowInputResolutionError ? 'failed' : error.state;
+  if (state === 'cancelled' || state === 'outcome_uncertain') return state;
+  // The enclosing catcher can consume a definitive failure without retaining a retry slot for this frame.
+  if (state === 'interrupted' && !(settlesCaughtFailures && error instanceof WorkflowLeafFailure && error.collectable)) {
+    return 'needs_attention';
+  }
+  return 'failed';
+}
+
 async function executeBodyFrame(params: Readonly<{
   owner: Extract<WorkflowBlock, { kind: 'parallel' | 'loop' }>;
   source: WorkflowInvocationFrameV1['source'];
@@ -1736,17 +1752,11 @@ async function executeBodyFrame(params: Readonly<{
   } catch (error) {
     if (error instanceof WorkflowLeafFailure || error instanceof WorkflowInputResolutionError || error instanceof WorkflowInvocationSettlementFailure && error.terminal || (error instanceof WorkflowControlBoundary && error.state === 'cancelled'
       && classifyWorkflowAbort(params.context.signal) !== 'fail_stop')) {
-      const failStopClosure = classifyWorkflowAbort(params.context.signal) === 'fail_stop';
-      const cancellation = classifyWorkflowAbort(params.context.signal) === 'cancelled';
-      const state = error instanceof WorkflowInputResolutionError ? 'failed' : error.state;
-      const lifecycle = failStopClosure || cancellation ? 'cancelled'
-        : state === 'cancelled' ? 'cancelled'
-        : state === 'outcome_uncertain' ? 'outcome_uncertain'
-          : state === 'interrupted' ? 'needs_attention' : 'failed';
+      const abort = classifyWorkflowAbort(params.context.signal);
       await params.context.deps.store.commitFact({
         key,
-        lifecycle,
-        ...(failStopClosure ? { reason: failStopCausalReason(params.context.signal) }
+        lifecycle: structuralFailureLifecycle(error, params.context.settlesCaughtFailures, abort),
+        ...(abort === 'fail_stop' ? { reason: failStopCausalReason(params.context.signal) }
           : error instanceof WorkflowLeafFailure || error instanceof WorkflowInvocationSettlementFailure ? { reason: error.code } : {}),
       });
     }
@@ -1812,20 +1822,11 @@ async function ensureAndCommitContainer(
     }
     if (error instanceof WorkflowLeafFailure || error instanceof WorkflowInvocationSettlementFailure && error.terminal || (error instanceof WorkflowControlBoundary && error.state === 'cancelled'
       && classifyWorkflowAbort(context.signal) !== 'fail_stop')) {
-      const failStopClosure = classifyWorkflowAbort(context.signal) === 'fail_stop';
-      const cancellation = classifyWorkflowAbort(context.signal) === 'cancelled';
-      const lifecycle = failStopClosure || cancellation ? 'cancelled' as const
-        : error.state === 'cancelled'
-        ? 'cancelled' as const
-        : error.state === 'outcome_uncertain'
-          ? 'outcome_uncertain' as const
-          : error.state === 'interrupted'
-            ? 'needs_attention' as const
-            : 'failed' as const;
+      const abort = classifyWorkflowAbort(context.signal);
       await context.deps.store.commitFact({
         key,
-        lifecycle,
-        ...(failStopClosure ? { reason: failStopCausalReason(context.signal) }
+        lifecycle: structuralFailureLifecycle(error, context.settlesCaughtFailures, abort),
+        ...(abort === 'fail_stop' ? { reason: failStopCausalReason(context.signal) }
           : error instanceof WorkflowLeafFailure || error instanceof WorkflowInvocationSettlementFailure ? { reason: error.code } : {}),
       });
     }
@@ -2078,12 +2079,12 @@ function stepFailureHandlerFrame(
 async function executeLeafWithFailureHandler(
   block: WorkflowStep | WorkflowActionLeafV1 | WorkflowWaitLeafV1 | WorkflowNestedLeafV1 | WorkflowCodeLeafV1,
   scope: WorkflowInvocationPath['scope'], frame: Frame, context: ExecutionContext,
-  parentKey: string | undefined, memberOrdinal: string, body: () => Promise<void>,
+  parentKey: string | undefined, memberOrdinal: string, body: (bodyContext: ExecutionContext) => Promise<void>,
 ): Promise<boolean> {
   const handler = block.onFailure;
-  const settleInput = async () => {
+  const settleInput = async (bodyContext = context) => {
     try {
-      await body();
+      await body(bodyContext);
     } catch (error) {
       if (error instanceof WorkflowInputResolutionError && error.code === 'referenced_step_did_not_run') {
         throw await recordUnrunWorkflowReference(block, scope, context, parentKey, memberOrdinal, error);
@@ -2104,7 +2105,8 @@ async function executeLeafWithFailureHandler(
     return false;
   }
   const recovered = await executeWorkflowHandlers({
-    body: settleInput, context, recover: handler.then === 'continue',
+    body: () => settleInput(handler.then === 'continue' ? { ...context, settlesCaughtFailures: true } : context),
+    context, recover: handler.then === 'continue',
     onFailure: async (failure) => {
       if (!handler.steps?.length) return;
       const failed = await context.deps.store.readCurrent({ runId: context.runId, blockId: block.id, scope,
@@ -2334,10 +2336,10 @@ async function executeBlock(
     throw new WorkflowFinishNoWorkTermination(block.outcome, persistedSummary);
   }
   if (block.kind === 'step' || block.kind === 'action' || block.kind === 'code' || block.kind === 'wait' || block.kind === 'workflow') {
-    await executeLeafWithFailureHandler(block, scope, frame, context, parentKey, memberOrdinal, async () => {
-      if (block.kind === 'wait') await executeWaitBlock(block, scope, frame, context, parentKey, memberOrdinal);
-      else if (block.kind === 'workflow') await executeWorkflowBlock(block, scope, frame, context, parentKey, memberOrdinal);
-      else await executePublishedLeaf(block, scope, frame, context, parentKey, memberOrdinal);
+    await executeLeafWithFailureHandler(block, scope, frame, context, parentKey, memberOrdinal, async (bodyContext) => {
+      if (block.kind === 'wait') await executeWaitBlock(block, scope, frame, bodyContext, parentKey, memberOrdinal);
+      else if (block.kind === 'workflow') await executeWorkflowBlock(block, scope, frame, bodyContext, parentKey, memberOrdinal);
+      else await executePublishedLeaf(block, scope, frame, bodyContext, parentKey, memberOrdinal);
     });
     if (block.kind === 'action' && deliveredAlertState && current?.lifecycle !== 'completed') {
       const completed = await context.deps.store.readCurrent({ runId: context.runId, blockId: block.id, scope, memberOrdinal,
@@ -2407,7 +2409,9 @@ async function executeBlock(
       const failStopReason = `container_fail_stop:${containerRecord.recordId}`;
       const semaphore = new OptionalSemaphore(block.maxConcurrent);
       const failStop = new AbortController();
-      const parallelContext = block.failurePolicy === 'fail_stop' ? withAbortSignal(context, failStop.signal) : context;
+      const parallelContext = block.failurePolicy === 'fail_stop'
+        ? withAbortSignal(context, failStop.signal)
+        : { ...context, settlesCaughtFailures: true };
       // Work queued behind the limiter admits after an earlier branch has run.
       const concurrent = block.branches.length > 1 && (block.maxConcurrent === undefined || block.maxConcurrent >= block.branches.length);
       let reviewReads: ActionExecutorContext['reviewEngineAdmissionReads'];
@@ -4894,7 +4898,7 @@ async function executeLoop(
       const failStop = new AbortController();
       const itemContext = repetition.failurePolicy === 'fail_stop'
         ? withAbortSignal(context, failStop.signal)
-        : context;
+        : { ...context, settlesCaughtFailures: true };
       const parentKey = activeLoopKey;
       const pipelines = selectedItems.map((value, index) => {
         const displayLabel = projectWorkflowLoopItemDisplayLabelV1(value);
@@ -5034,8 +5038,8 @@ async function executeLoop(
           ? async (iterationFrameKey) => {
               const ordinal = String(block.body.length);
               await executeLeafWithFailureHandler(repetition.evaluator, iterationScope, iterationFrame, context,
-                iterationFrameKey, ordinal, async () => {
-                  await executePublishedLeaf(repetition.evaluator, iterationScope, iterationFrame, context, iterationFrameKey, ordinal,
+                iterationFrameKey, ordinal, async (bodyContext) => {
+                  await executePublishedLeaf(repetition.evaluator, iterationScope, iterationFrame, bodyContext, iterationFrameKey, ordinal,
                     selectedEvaluatorHistory.length === 0 ? [] : [{ kind: 'evaluation_history', evaluations: selectedEvaluatorHistory }]);
                 });
             }
