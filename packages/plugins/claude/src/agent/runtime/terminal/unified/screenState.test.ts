@@ -593,6 +593,16 @@ describe('resolveClaudeScreenInFlightSteerVeto', () => {
     expect(parseClaudeScreenState('\u2733 Crunched for 6s\n\u276f ').generating).toBe(false);
   });
 
+  it('reads the interrupt hint as an item of the footer, and not from a sentence of Claude', () => {
+    const rule = '─'.repeat(60);
+    const screen = (answer: string, footer: string) => parseClaudeScreenState(
+      ['❯ tell me a story', '', answer, '', rule, '❯ ', rule, footer].join('\n'), { cursor: { x: 2, y: 5 } });
+    const idle = '⏵⏵ auto mode on (shift+tab to cycle) · ← for agents';
+    // Footer of Claude Code 2.1.325 in the first seconds of a turn, before the status row shows its time.
+    expect(screen('✢ Considering…', '⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents').generating).toBe(true);
+    expect(screen('⏺ Press esc to interrupt the build.', idle).generating).toBe(false);
+  });
+
   // D19b: an idle interactive composer is a SAFE steer surface — typed text submits as the next
   // message, exactly like typing in the attached TUI.
   it('is safe on an idle interactive composer (D19b)', () => {
