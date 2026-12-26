@@ -8,10 +8,10 @@ import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import nacl from 'tweetnacl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createActionExecutor, createScmCapabilities, sealEncryptedDataKeyEnvelopeV1, sealSessionOwnerMetadataEnvelopeV1, V2SessionByIdResponseSchema } from '@happier-dev/protocol';
+import { createActionExecutor, createScmCapabilities, FeaturesResponseSchema, projectSessionAccessCapabilitiesV1, sealEncryptedDataKeyEnvelopeV1, sealSessionOwnerMetadataEnvelopeV1, V2SessionByIdResponseSchema } from '@happier-dev/protocol';
 import type { ApprovalRequest, JsonValue } from '@happier-dev/protocol';
 import type { StoredCredentials } from '@/persistence';
-import { createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
+import { createCurrentSessionProjectionRecordFixture, createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import { withTempDir } from '@/testkit/fs/tempDir';
 import { encodeBase64 } from '@/api/encryption';
 import { encryptStoredSessionPayload } from '@/session/transport/encryption/sessionEncryptionContext';
@@ -617,7 +617,7 @@ describe('exact-machine SCM Action targeting', () => {
     });
   }));
 
-  it.each(['accessible', 'denied', 'foreignProof'] as const)('checks authenticated Session access for local machine comparison capture (%s)', async access => runWithScmAccountScope('owner', async () => {
+  it.each(['team', 'denied', 'foreignProof'] as const)('checks authenticated Session access for local machine comparison capture (%s)', async access => runWithScmAccountScope('owner', async () => {
     await withTempDir('scm-machine-session-home-', async home => {
       const env = createEnvKeyScope(['HAPPIER_HOME_DIR', 'HAPPIER_ACTIVE_SERVER_ID']);
       const fixture = createLocalScmRepositoryFixture({ executable: 'git', repoMode: '.git', prefix: 'scm-machine-session-' });
@@ -636,27 +636,39 @@ describe('exact-machine SCM Action targeting', () => {
         // The HTTP boundary supplies current access; Action qualification, Git capture
         // and retained comparison storage run unchanged beneath it.
         vi.spyOn(axios, 'get').mockImplementation(async url => {
-          if (String(url).endsWith('/v1/account/encryption/currentness')) return { status: 200, data: {
+          const request = new URL(String(url));
+          if (request.pathname === '/v1/account/encryption/currentness') return { status: 200, data: {
             mode: 'plain', version: 1, signingKeyFingerprint: null, contentKeyFingerprint: null, updatedAt: 1,
           } };
-          if (!String(url).includes(`/sessions/${sessionId}`)) throw new Error('Unexpected Session access request');
-          if (access === 'denied') throw Object.assign(new Error('Forbidden'), { response: { status: 403 } });
-          return { status: 200, data: { session: createSessionRecordFixture({ id: sessionId,
-            encryptionMode: 'plain', machineId: 'machine', metadata: JSON.stringify({ path: fixture.rootPath }), share: null }) } };
+          if (request.pathname !== `/v2/sessions/${sessionId}`) throw new Error('Unexpected Session access request');
+          if (access === 'denied' || request.searchParams.get('accessProjectionVersion') !== '1') {
+            return { status: 404, data: { error: 'Session not found' } };
+          }
+          return { status: 200, data: { session: createCurrentSessionProjectionRecordFixture({ id: sessionId,
+            ownerAccountId: 'colleague', encryptionMode: 'plain', metadataLayoutVersion: 1, metadata: JSON.stringify({ v: 1 }),
+            effectiveAccess: { v: 1, level: 'view', sources: [{ kind: 'team', teamId: 'team', requiredByTeamPolicy: false }],
+              capabilities: projectSessionAccessCapabilitiesV1({ owner: false, grants: [{ accessLevel: 'view', canApprovePermissions: false }] }) } }) } };
         });
         const token = 'session-review-requester';
-        const executor = createActionExecutor(createCliActionDeps({ token, credentials: { token, encryption: null },
-          sessionId: '', mode: 'plain', ctx: null,
-          scmFilesystemAccessPolicy: { kind: 'restrictedRoots', roots: [fixture.rootPath] } }));
-        const result = await receivingScmOperation(fixture.rootPath, () => executor.execute('scm.diffSummary.capture', { cwd: fixture.rootPath, sessionId,
-          source: { kind: 'workingTree' } }, { surface: 'cli', externalActionTarget: { kind: 'machine', machineId: 'machine' },
-          ...(access === 'foreignProof' ? { rpcSessionAuthorization: { kind: 'session.write' as const, sessionId: 'different-session' } } : {}) }));
-        expect(result, JSON.stringify(result)).toMatchObject(access === 'accessible'
-          ? { ok: true, result: { success: true, comparison: { repository: { rootPath: fixture.rootPath }, inventory: { state: 'complete',
+        const features = FeaturesResponseSchema.parse({ features: { sharing: { session: { enabled: true } } } });
+        const deps = createCliActionDeps({ token, credentials: { token, encryption: null },
+          serverId: configuration.activeServerId, serverHttpBaseUrl: configuration.serverUrl,
+          sessionId: '', mode: 'plain', ctx: null, resolveServerFeaturesSnapshot: async () => ({ status: 'ready', features }),
+          scmFilesystemAccessPolicy: { kind: 'restrictedRoots', roots: [fixture.rootPath] } });
+        // Use the receiving Action's selected Machine and checkout.
+        const result = await receivingScmOperation(fixture.rootPath, () => deps.scmActionExecute!({
+          actionId: 'scm.diffSummary.capture',
+          input: { cwd: fixture.rootPath, sessionId, source: { kind: 'workingTree' } },
+          context: { surface: 'rpc', serverId: configuration.activeServerId,
+            externalActionTarget: { kind: 'machine', machineId: 'machine' },
+            ...(access === 'foreignProof' ? { rpcSessionAuthorization: { kind: 'session.write', sessionId: 'different-session' } } : {}) },
+          executeCanonicalAction: async () => { throw new Error('Working tree capture does not invoke child Actions'); },
+        }));
+        expect(result, JSON.stringify(result)).toMatchObject(access === 'team'
+          ? { success: true, comparison: { repository: { rootPath: fixture.rootPath }, inventory: { state: 'complete',
               files: [expect.objectContaining({ path: fixture.trackedPath, evidence: expect.objectContaining({ state: 'available',
-                unifiedDiff: expect.stringContaining('Session-bound pending change') }) })] } } } }
-          : access === 'denied' ? { ok: false, errorCode: 'not_authenticated' }
-            : { ok: true, result: { success: false, errorCode: 'DIFF_UNAVAILABLE' } });
+                unifiedDiff: expect.stringContaining('Session-bound pending change') }) })] } } }
+          : { success: false, errorCode: 'DIFF_UNAVAILABLE' });
       } finally {
         await admitted?.dispose();
         env.restore(); reloadConfiguration();

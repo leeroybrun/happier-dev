@@ -131,6 +131,11 @@ export function createSessionFollowOccurrenceDispatcher(input: Readonly<{
     }> = {}) => logger.debug('[Session Follow] Dispatch checkpoint', { ...facts, phase, status, ...details });
   const prepareSourceKey = createSessionFollowSourceKeyPreparationAfterSet({ credentials: input.credentials,
     serverHttpBaseUrl: input.serverHttpBaseUrl, resolveServerFeaturesSnapshot: input.resolveServerFeaturesSnapshot });
+  const fetchFollowSourceSession = async (sessionId: string) => fetchSessionById({
+    reason: 'follow-occurrence', token: input.credentials.token, sessionId,
+    serverUrl: input.serverHttpBaseUrl, signal: input.signal,
+    serverFeaturesSnapshot: await input.resolveServerFeaturesSnapshot?.(),
+  });
   // Waiting and stall have no terminal original input.
   // They share source traversal/admission with originals, then retain their
   // existing host context-only acceptance and frontier ACK.
@@ -436,8 +441,7 @@ export function createSessionFollowOccurrenceDispatcher(input: Readonly<{
           ? [sourceTransport.accountEncryptionCurrentness, sourceTransport.rawSession] as const
           : await Promise.all([
           readAccountEncryptionCurrentnessForRead({ credentials: input.credentials, token: input.credentials.token, serverBaseUrl: input.serverHttpBaseUrl, signal: input.signal }),
-          fetchSessionById({ reason: 'follow-occurrence', token: input.credentials.token, sessionId: occurrence.sourceSessionId,
-            serverUrl: input.serverHttpBaseUrl, signal: input.signal }),
+          fetchFollowSourceSession(occurrence.sourceSessionId),
         ]);
         if (!source || source.archivedAt !== null && source.archivedAt !== undefined || !await current()) {
           checkpoint(diagnostic, 'source', 'held', { reason: !source ? 'source_unavailable'
@@ -973,8 +977,9 @@ export function createSessionFollowOccurrenceDispatcher(input: Readonly<{
     for (const [sourceSessionId, range] of ranges) {
       if (!await current()) continue;
       checkpoint(diagnostic, 'range_transport', 'started', { sourceSessionId, afterSeq: range.afterSeq });
-      const transport = await runWithServerHttpBaseUrl(input.serverHttpBaseUrl, () => resolveSessionTransportContext({ reason: 'follow-occurrence',
-        credentials: input.credentials, idOrPrefix: sourceSessionId, signal: input.signal, usage: 'read' }));
+      const transport = await runWithServerHttpBaseUrl(input.serverHttpBaseUrl, async () => resolveSessionTransportContext({ reason: 'follow-occurrence',
+        credentials: input.credentials, idOrPrefix: sourceSessionId, signal: input.signal, usage: 'read',
+        serverFeaturesSnapshot: await input.resolveServerFeaturesSnapshot?.() }));
       if (!transport.ok || !await current()) {
         checkpoint(diagnostic, 'range_transport', 'held', { sourceSessionId,
           reason: !transport.ok ? transport.code : 'account_not_current' }); continue;
@@ -1184,8 +1189,7 @@ export function createSessionFollowOccurrenceDispatcher(input: Readonly<{
         if (unresolved.length) {
           const [encryption, source] = await Promise.allSettled([
             readAccountEncryptionCurrentnessForRead({ credentials: input.credentials, token: input.credentials.token, serverBaseUrl: input.serverHttpBaseUrl, signal: input.signal }),
-            fetchSessionById({ reason: 'follow-occurrence', token: input.credentials.token, sessionId: sourceSessionId,
-              serverUrl: input.serverHttpBaseUrl, signal: input.signal }),
+            fetchFollowSourceSession(sourceSessionId),
           ]);
           if (!await current()) return [];
           if (encryption.status === 'fulfilled' && source.status === 'fulfilled' && source.value) {

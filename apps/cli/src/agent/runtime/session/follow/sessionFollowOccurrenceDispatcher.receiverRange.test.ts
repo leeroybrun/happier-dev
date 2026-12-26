@@ -1,13 +1,14 @@
 import { admitAccountWritePolicy } from '@happier-dev/protocol/crypto/accountScopedCipher';
 import { readCapturedField } from '@/testkit/http/capturedRequest';
 import axios from 'axios';
+import { FeaturesResponseSchema } from '@happier-dev/protocol';
 import type { AgentState } from '@/api/types';
 import { AgentStateRequestStore } from '@/agent/permissions/agentStateRequestStore';
 import { readForegroundAgentRequestFollowEvent } from '@/agent/permissions/activeForegroundRequests';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { normalizeSessionListFilterV1, type SessionListFilterV1 } from '@happier-dev/protocol/sessions/listFilter/sessionListFilterV1';
 import { SESSION_FOLLOW_ZERO_FRONTIER_V1 } from '@happier-dev/protocol/sessions/follow/sessionFollowFrontierV1';
-import { createAccountEncryptionCurrentnessFixture, createAccountEncryptionCurrentnessRequestFixture, createEncryptedSessionContentFixture, createSessionNotificationContextFixture, createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
+import { createAccountEncryptionCurrentnessFixture, createAccountEncryptionCurrentnessRequestFixture, createCurrentSessionProjectionRecordFixture, createEncryptedSessionContentFixture, createSessionNotificationContextFixture, createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import { createSessionFollowOccurrenceDispatcher as createProductionDispatcher } from './sessionFollowOccurrenceDispatcher';
 import { createSessionFollowOccurrenceDispatcher } from './sessionFollowOccurrenceDispatcher.testkit';
 import { createAccountSessionFollowRuleCache } from './accountSessionFollowRuleCache';
@@ -124,6 +125,63 @@ it.each([
     expect(rows.size, 'a distinct Turn must still reach the receiving Session').toBe(2);
     expect(admissions).toBe(2);
   } finally { source.dispose(); receiver.dispose(); }
+});
+
+it('delivers a completed Turn during recovery from a source shared only through a Team', async () => {
+  const sourceSessionId = 'c111111111111111111111111';
+  const destinationSessionId = 'c222222222222222222222222';
+  const sourceTurn = { id: 'shared-turn', status: 'completed' as const };
+  const observation = SessionFollowSessionPendingObservationV1Schema.parse({ sourceSessionId, destinationSessionId,
+    relation: 'follower', policy: { preset: 'quiet' }, delivered: SESSION_FOLLOW_ZERO_FRONTIER_V1,
+    observed: { ...SESSION_FOLLOW_ZERO_FRONTIER_V1, turn: sourceTurn } });
+  const source = createCurrentSessionProjectionRecordFixture({ id: sourceSessionId, ownerAccountId: 'colleague',
+    encryptionMode: 'plain', metadataLayoutVersion: 1, metadata: JSON.stringify({ v: 1 }), active: true,
+    origin: { kind: 'none' }, latestTurnId: sourceTurn.id, latestTurnStatus: sourceTurn.status,
+    effectiveAccess: { v: 1, level: 'view', sources: [{ kind: 'team', teamId: 'team', requiredByTeamPolicy: false }],
+      capabilities: projectSessionAccessCapabilitiesV1({ owner: false, grants: [{ accessLevel: 'view', canApprovePermissions: false }] }) } });
+  const destination = { ...createSessionNotificationContextFixture(destinationSessionId),
+    ownerAccountId: 'account-1', encryptionMode: 'plain', active: true,
+    metadata: JSON.stringify({ machineId: 'machine', path: '/work', host: 'host' }) };
+  const pending: unknown[] = [];
+  const reads = vi.spyOn(axios, 'get').mockImplementation(async url => {
+    const request = new URL(String(url));
+    const { pathname: path } = request;
+    if (path === '/v1/account/encryption/currentness') return { status: 200,
+      data: createAccountEncryptionCurrentnessFixture({ mode: 'plain' }) };
+    if (path === '/v2/account/session-follow-rules') return { status: 200, data: { rules: [] } };
+    if (path === '/v2/account/session-follow-preferences') return { status: 200,
+      data: { assigned: false, direct: false, team: false, group: false } };
+    if (path.endsWith('/delivery-mutes')) return { status: 200, data: { scopes: [] } };
+    if (path === `/v2/sessions/${sourceSessionId}`) return request.searchParams.get('accessProjectionVersion') === '1'
+      ? { status: 200, data: { session: source } }
+      : { status: 404, data: { error: 'Session not found' } };
+    if (path === `/v2/sessions/${destinationSessionId}`) return { status: 200, data: { session: destination } };
+    if (path === '/v2/sessions' || path === '/v2/sessions/archived') return { status: 200, data: { sessions: [] } };
+    throw new Error(`Unexpected GET ${path}`);
+  });
+  vi.spyOn(axios, 'post').mockImplementation(async (url, body) => {
+    const path = new URL(String(url)).pathname;
+    if (path === '/v2/sessions/lookup-by-tags') return { status: 200, data: { sessions: [] } };
+    if (path === `/v2/sessions/${sourceSessionId}/follows/occurrence-routes`) return { status: 200,
+      data: { ok: true, v: 1, sourceSessionId, routes: [observation] } };
+    expect(path).toBe(`/v2/sessions/${destinationSessionId}/pending`);
+    pending.push(body);
+    return { status: 200, data: { didWrite: true } };
+  });
+  const features = FeaturesResponseSchema.parse({ features: { sharing: { session: { enabled: true } } } });
+  const dispatcher = createSessionFollowOccurrenceDispatcher({ accountId: 'account-1', credentials: {
+    token: 'e30.eyJzdWIiOiJhY2NvdW50LTEifQ.signature', encryption: null }, serverId: 'home',
+    serverHttpBaseUrl: 'http://follow-team.test', machineId: 'machine', installationId: 'installation',
+    signal: new AbortController().signal, isCurrent: async () => true, subscribeInvalidation: () => () => {},
+    resolveServerFeaturesSnapshot: async () => ({ status: 'ready', features }),
+    resolveSourceKeyContext: async () => null, isPersonalCurrent: () => false, dispatchPersonal: async () => {} });
+  try {
+    await dispatcher.dispatchReceiverRange({ destinationSessionId, sourceSessionId, observations: [observation] });
+    expect(pending).toEqual([expect.objectContaining({ followDeliveryV1: expect.objectContaining({
+      original: { sourceSessionId, sourceTurn }, event: { kind: 'finished' }, delivery: 'next_turn',
+    }) })]);
+    expect(reads.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/v1/features')).toHaveLength(0);
+  } finally { dispatcher.dispose(); }
 });
 
 it.each([undefined, 'checkout'])('reads filter facts and Project encryption once for 32 originals in one source pass, then refreshes the next pass (stamp %s)', async stampedProjectKey => {

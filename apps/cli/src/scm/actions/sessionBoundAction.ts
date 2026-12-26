@@ -67,7 +67,7 @@ type ResolvedSessionTransport = Extract<
   >;
 
 export function createSessionBoundScmAction(
-  params: Pick<CliActionDepsParams, 'credentials' | 'machineActionDirectTargetTransport' | 'scmFilesystemAccessPolicy' | 'readScmAgentIsolation' | 'serverHttpBaseUrl' | 'serverId' | 'serverIdentityId' | 'externalActionMachineInstallationId' | 'token' | 'sessionId' | 'rawSession'>,
+  params: Pick<CliActionDepsParams, 'credentials' | 'machineActionDirectTargetTransport' | 'scmFilesystemAccessPolicy' | 'readScmAgentIsolation' | 'serverHttpBaseUrl' | 'serverId' | 'serverIdentityId' | 'externalActionMachineInstallationId' | 'token' | 'sessionId' | 'rawSession' | 'resolveServerFeaturesSnapshot'>,
   { callMachineAction, isMachineActionServerScopeCurrent, invokeSessionPullRequestBinding, normalizeStringValue, readCurrentMachineControlIdentity, readTransportSessionOwnerMetadata, resolveServerRequestHeaders, resolveTransportForSession }: Readonly<{
     callMachineAction: CliMachineActionCall;
     isMachineActionServerScopeCurrent: CliMachineActionServerScopeCurrent;
@@ -202,6 +202,7 @@ export function createSessionBoundScmAction(
           token: requesterBootstrap.credentials.token,
           serverUrl: requesterBootstrap.serverHttpBaseUrl,
           sessionId,
+          serverFeaturesSnapshot: await params.resolveServerFeaturesSnapshot?.(context.signal),
           ...(context.signal ? { signal: context.signal } : {}),
         }).catch(() => null);
         return snapshot?.id === sessionId;
@@ -212,6 +213,7 @@ export function createSessionBoundScmAction(
         return false;
       }
       const snapshot = await fetchSessionById({ reason: 'session-action', token: params.token, sessionId,
+        serverFeaturesSnapshot: await params.resolveServerFeaturesSnapshot?.(context.signal),
         ...(params.serverHttpBaseUrl ? { serverUrl: params.serverHttpBaseUrl } : {}),
         resolveAuthorizationHeaders: request => resolveServerRequestHeaders(context, actionId, request),
         ...(context.signal ? { signal: context.signal } : {}),
