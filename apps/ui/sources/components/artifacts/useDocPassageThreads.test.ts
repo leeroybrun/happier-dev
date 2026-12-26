@@ -735,16 +735,21 @@ describe('Doc passage thread demand', () => {
         await screen.unmount();
     });
 
-    it.each(['opening', 'live change'] as const)('shows readable and unavailable comments together on %s', async (when) => {
+    it.each(['opening', 'live change', 'opening without the older comment’s key'] as const)('shows readable and unavailable comments together on %s', async (when) => {
         const { ArtifactPassageSelection } = await import('./ArtifactPassageSelection');
         const { scope, hook: seeded, artifact, entries, second } = await mountedDoc(1);
         await seeded.unmount();
         clearDiscussionRepositoryRegistryForTests();
+        const sealed = { t: 'encrypted' as const, c: 'c2VhbGVk' };
         const unavailable = {
             ...second,
-            firstMessage: { ...second.firstMessage, content: { t: 'encrypted' as const, c: 'c2VhbGVk' } },
+            firstMessage: { ...second.firstMessage, content: sealed },
         };
-        if (when === 'opening') entries.push(unavailable);
+        if (when === 'opening without the older comment’s key') {
+            Object.assign(unavailable.discussion, { encryptionMode: 'e2ee', keyReadiness: false, dataEncryptionKey: null,
+                titleContent: sealed, latestMessage: { ...second.discussion.latestMessage, content: sealed } });
+        }
+        if (when !== 'live change') entries.push(unavailable);
         const screen = await renderScreen(createElement(ArtifactView, { artifactId: artifact.id, artifact, presentation: 'page' }));
         const items = () => screen.findAllByType(DropdownMenu).find(node => node.props.testID === 'artifact:comments.menu')?.props.items;
         if (when === 'live change') {
