@@ -106,6 +106,7 @@ import { subscribeToConnectedAccountOAuthSettlement } from '@/sync/ops/connected
 import {
     readConnectedServiceSettingsErrorCode,
     readConnectedServiceSettingsErrorDetailsCode,
+    readConnectedServiceSettingsErrorDiagnostic,
     readConnectedServiceSettingsErrorRequestId,
     readConnectedAccountOAuthDenialReason,
     resolveConnectedServiceSettingsErrorMessage,
@@ -659,9 +660,11 @@ const ConnectedAccountServiceController = React.memo(
     }, [controllerProps.onMachineRequirementChange, controllerProps.panel?.onMachineRequirementChange, machineRequired, machineInstallationPending, browserMachineAvailability]);
     React.useEffect(() => {
         if (accountDirectMode || !accountServiceDescription.current) return;
-        if (accountDescriptionResponse?.status === 'unavailable' && accountDescriptionResponse.diagnostic) {
+        const diagnostic = accountDescriptionResponse?.status === 'unavailable'
+            ? readConnectedServiceSettingsErrorDiagnostic(accountDescriptionResponse) : undefined;
+        if (accountDescriptionResponse?.status === 'unavailable' && diagnostic) {
             setErrorCode(accountDescriptionResponse.code, 'load', readConnectedServiceSettingsErrorRequestId(accountDescriptionResponse),
-                accountDescriptionResponse.diagnostic.code, accountDescriptionResponse.diagnostic);
+                diagnostic.code, diagnostic);
         } else if (accountAuthenticationModes?.status === 'unavailable') {
             setErrorCode(accountAuthenticationModes.code, 'load');
         } else if (accountDescriptionResponse && accountDescriptionResponse.status !== 'described') {
@@ -918,11 +921,11 @@ const ConnectedAccountServiceController = React.memo(
             result.status !== 'described'
             || result.operationTransport === undefined
         ) {
+            const diagnostic = result.status === 'unavailable' ? readConnectedServiceSettingsErrorDiagnostic(result) : undefined;
             setErrorCode(readControlFailureCode(
                 result,
                 'connected_account_service_description_unavailable',
-            ), 'load', requestId, result.status === 'unavailable' ? result.diagnostic?.code : undefined,
-            result.status === 'unavailable' ? result.diagnostic : undefined);
+            ), 'load', requestId, diagnostic?.code, diagnostic);
             return;
         }
         setDescribedOperation({ description: result, signal: getLifecycleSignal() });

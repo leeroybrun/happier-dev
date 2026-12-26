@@ -83,11 +83,15 @@ export function resolveConnectedServiceSettingsErrorRecovery(error: unknown): 'e
     return status === 'rejected' || status === 'reconnectRequired' ? 'edit' : 'retry';
 }
 
+/** What an unavailable service reported about itself. */
+export function readConnectedServiceSettingsErrorDiagnostic(error: unknown) {
+    return PluginDiagnosticDataV1Schema.safeParse(asErrorLike(error).diagnostic).data;
+}
+
 /** The account a repeated Connect found already there, named by the credential settlement owner. */
 export function readAlreadyConnectedAccountId(error: unknown): string | null {
     if (readConnectedServiceSettingsErrorCode(error) !== 'connected_account_already_connected') return null;
-    const diagnostic = PluginDiagnosticDataV1Schema.safeParse(asErrorLike(error).diagnostic);
-    const details = diagnostic.success ? diagnostic.data.details : undefined;
+    const details = readConnectedServiceSettingsErrorDiagnostic(error)?.details;
     return details && typeof details === 'object' && 'accountId' in details && typeof details.accountId === 'string' ? details.accountId : null;
 }
 
