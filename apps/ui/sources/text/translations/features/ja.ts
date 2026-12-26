@@ -7288,6 +7288,7 @@ const externalSessionSettingsTranslations = { ja: {
     browseChooseAnotherMachine: '別のマシンを選ぶ',
     browseCantReachTitle: ({ machine }: { machine: string }) => `${machine} の Happier に接続できません`,
     browseUpdateNeededTitle: ({ machine }: { machine: string }) => `${machine} の Happier を更新`,
+    browseMachineUnsupportedBody: ({ machine }: { machine: string }) => `${machine} の Happier では外部セッションを閲覧できません。`,
     browseUpdateNeededBody: 'このマシンのバージョンはまだこのデバイスにこの一覧を共有できません。更新してからもう一度お試しください。',
     browseAccessRefusedTitle: ({ machine }: { machine: string }) => `${machine} を開けません`,
     browseAccessRefusedBody: 'このデバイスには現在このマシンを読み取る権限がありません。サインインし直すかアクセス権を確認してから、もう一度お試しください。',

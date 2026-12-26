@@ -7331,6 +7331,7 @@ const externalSessionSettingsTranslations = { ca: {
     browseChooseAnotherMachine: 'Tria una altra màquina',
     browseCantReachTitle: ({ machine }: { machine: string }) => `No es pot contactar amb Happier a ${machine}`,
     browseUpdateNeededTitle: ({ machine }: { machine: string }) => `Actualitza Happier a ${machine}`,
+    browseMachineUnsupportedBody: ({ machine }: { machine: string }) => `El Happier de ${machine} no permet consultar les sessions externes.`,
     browseUpdateNeededBody: 'La seva versió encara no pot compartir aquesta llista amb aquest dispositiu. Actualitza-la i torna-ho a provar.',
     browseAccessRefusedTitle: ({ machine }: { machine: string }) => `No es pot obrir ${machine}`,
     browseAccessRefusedBody: 'Aquest dispositiu no té permís per llegir-la ara mateix. Torna a iniciar la sessió o revisa el teu accés i torna-ho a provar.',

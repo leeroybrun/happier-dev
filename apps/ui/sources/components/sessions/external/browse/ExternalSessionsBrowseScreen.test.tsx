@@ -653,7 +653,7 @@ describe('ExternalSessionsBrowseScreen', () => {
         expect(candidatesListSpy).not.toHaveBeenCalled();
     });
 
-    it('words an unreadable daemon projection and an unsupported daemon differently', async () => {
+    it('distinguishes projection read failures from machines that do not offer Browse', async () => {
         daemonProjectionState.current = { phase: 'error', inputs: null };
         const { ExternalSessionsBrowseScreen } = await externalSessionsBrowseScreenModulePromise;
         const failed = await renderScreen(<ExternalSessionsBrowseScreen />);
@@ -665,7 +665,8 @@ describe('ExternalSessionsBrowseScreen', () => {
         daemonProjectionState.current = { phase: 'unsupported', inputs: null };
         const unsupported = await renderScreen(<ExternalSessionsBrowseScreen />);
         await flushHookEffects();
-        expect(unsupported.getTextContent()).toContain('externalSessions.browseUpdateNeededTitle');
+        expect(unsupported.getTextContent()).toContain('externalSessions.browseRouteUnavailableTitle');
+        expect(unsupported.getTextContent()).not.toContain('externalSessions.browseUpdateNeededTitle');
     });
 
     it('retries a failed daemon projection without presenting an authoritative empty result', async () => {

@@ -46,9 +46,20 @@ describe('resolveBrowseProjectionFailureCopy', () => {
         expect(`${copy.title} ${copy.reason}`.toLowerCase()).not.toContain('no integrations');
     });
 
-    it('treats an unsupported daemon as needing an update', () => {
-        const copy = resolveBrowseProjectionFailureCopy({ phase: 'unsupported', machineName: 'Devin box' });
-        expect(copy.title).toBe(titleFor('update-required'));
+    it.each([
+        { phase: 'unsupported' },
+        { phase: 'error', failureReason: 'not-supported' },
+    ] as const)('presents a missing Browse projection as unavailable ($phase)', refusal => {
+        expect(resolveBrowseProjectionFailureCopy({ ...refusal, machineName: 'Devin box' })).toMatchObject({
+            title: t('externalSessions.browseRouteUnavailableTitle'),
+            diagnosticCode: 'not-supported',
+        });
+    });
+
+    it.each(['access-denied', 'update-required'] as const)('keeps %s even in the unsupported phase', failureReason => {
+        expect(resolveBrowseProjectionFailureCopy({
+            phase: 'unsupported', failureReason, machineName: 'Devin box',
+        })).toMatchObject({ title: titleFor(failureReason), diagnosticCode: failureReason });
     });
 
     it('asks for the encryption change to be confirmed on that Machine, not for a retry or an update', () => {

@@ -7363,6 +7363,7 @@ const externalSessionSettingsTranslations = { ru: {
     browseChooseAnotherMachine: 'Выбрать другую машину',
     browseCantReachTitle: ({ machine }: { machine: string }) => `Не удаётся связаться с Happier на ${machine}`,
     browseUpdateNeededTitle: ({ machine }: { machine: string }) => `Обновите Happier на ${machine}`,
+    browseMachineUnsupportedBody: ({ machine }: { machine: string }) => `В Happier на ${machine} нельзя просматривать внешние сессии.`,
     browseUpdateNeededBody: 'Её версия пока не может передать этот список на это устройство. Обновите её и повторите попытку.',
     browseAccessRefusedTitle: ({ machine }: { machine: string }) => `Не удаётся открыть ${machine}`,
     browseAccessRefusedBody: 'У этого устройства сейчас нет прав на её чтение. Войдите снова или проверьте доступ и повторите попытку.',

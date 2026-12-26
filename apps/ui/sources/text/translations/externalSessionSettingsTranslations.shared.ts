@@ -97,6 +97,7 @@ export const en = {
     browseChooseAnotherMachine: 'Choose another machine',
     browseCantReachTitle: ({ machine }: { machine: string }) => `Can’t reach Happier on ${machine}`,
     browseUpdateNeededTitle: ({ machine }: { machine: string }) => `Update Happier on ${machine}`,
+    browseMachineUnsupportedBody: ({ machine }: { machine: string }) => `Happier on ${machine} doesn’t offer external session browsing.`,
     browseUpdateNeededBody: 'Its version can’t share this list with this device yet. Update it, then try again.',
     browseAccessRefusedTitle: ({ machine }: { machine: string }) => `Can’t open ${machine}`,
     browseAccessRefusedBody: 'This device isn’t allowed to read it right now. Sign in again or check your access, then try again.',

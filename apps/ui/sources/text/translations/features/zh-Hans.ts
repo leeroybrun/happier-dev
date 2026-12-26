@@ -7228,6 +7228,7 @@ const externalSessionSettingsTranslations = { zhHans: {
     browseChooseAnotherMachine: '选择其他机器',
     browseCantReachTitle: ({ machine }: { machine: string }) => `无法连接 ${machine} 上的 Happier`,
     browseUpdateNeededTitle: ({ machine }: { machine: string }) => `更新 ${machine} 上的 Happier`,
+    browseMachineUnsupportedBody: ({ machine }: { machine: string }) => `${machine} 上的 Happier 不提供外部会话浏览。`,
     browseUpdateNeededBody: '其版本暂时无法向此设备共享该列表。请更新后重试。',
     browseAccessRefusedTitle: ({ machine }: { machine: string }) => `无法打开 ${machine}`,
     browseAccessRefusedBody: '此设备目前无权读取它。请重新登录或检查你的访问权限后重试。',

@@ -26,20 +26,18 @@ export function resolveBrowseProjectionFailureCopy(input: Readonly<{
     machineShared?: boolean;
 }>): BrowseProjectionFailureCopy {
     const machine = input.machineName ?? t('externalSessions.browseThisMachine');
-    const diagnosticCode = input.failureReason ?? null;
-    if (input.phase === 'unsupported') {
-        return {
-            title: t('externalSessions.browseUpdateNeededTitle', { machine }),
-            reason: t('externalSessions.browseUpdateNeededBody'),
-            diagnosticCode: 'unsupported',
-        };
-    }
-    switch (input.failureReason) {
+    const diagnosticCode = input.failureReason ?? (input.phase === 'unsupported' ? 'not-supported' : null);
+    switch (diagnosticCode) {
         case 'update-required':
-        case 'not-supported':
             return {
                 title: t('externalSessions.browseUpdateNeededTitle', { machine }),
                 reason: t('externalSessions.browseUpdateNeededBody'),
+                diagnosticCode,
+            };
+        case 'not-supported':
+            return {
+                title: t('externalSessions.browseRouteUnavailableTitle'),
+                reason: t('externalSessions.browseMachineUnsupportedBody', { machine }),
                 diagnosticCode,
             };
         case 'access-denied':

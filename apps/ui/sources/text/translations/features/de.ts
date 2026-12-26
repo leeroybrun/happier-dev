@@ -7340,6 +7340,7 @@ const externalSessionSettingsTranslations = { de: {
     browseChooseAnotherMachine: 'Anderen Rechner wählen',
     browseCantReachTitle: ({ machine }: { machine: string }) => `Happier auf ${machine} nicht erreichbar`,
     browseUpdateNeededTitle: ({ machine }: { machine: string }) => `Happier auf ${machine} aktualisieren`,
+    browseMachineUnsupportedBody: ({ machine }: { machine: string }) => `Happier auf ${machine} bietet kein Durchsuchen externer Sessions an.`,
     browseUpdateNeededBody: 'Seine Version kann diese Liste noch nicht mit diesem Gerät teilen. Aktualisiere sie und versuche es dann erneut.',
     browseAccessRefusedTitle: ({ machine }: { machine: string }) => `${machine} lässt sich nicht öffnen`,
     browseAccessRefusedBody: 'Dieses Gerät darf ihn gerade nicht lesen. Melde dich erneut an oder prüfe deinen Zugriff und versuche es dann erneut.',

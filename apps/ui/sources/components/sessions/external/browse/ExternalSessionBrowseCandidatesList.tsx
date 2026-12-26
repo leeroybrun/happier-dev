@@ -61,6 +61,7 @@ import {
     readExternalSessionBrowseCandidatePath,
     type ExternalSessionBrowseCandidate,
 } from './useExternalSessionBrowseCandidates';
+import type { MachineInventoryReadStatus } from '@/sync/domains/machines/machineInventorySnapshots';
 import type { ExternalSessionsBrowseInteraction } from './ExternalSessionsBrowseScreen';
 import { isExternalSessionBrowseCandidateOfflineInert } from './resolveExternalSessionBrowseCandidateOfflineInert';
 
@@ -784,7 +785,7 @@ export type ExternalSessionBrowseScope =
     | Readonly<{ kind: 'unselected'; onChooseMachine?: () => void }>
     | Readonly<{ kind: 'gone'; homeName: string | null; onChooseMachine?: () => void }>
     /** The inventory read's own status, without inferring whether its Home is reachable. */
-    | Readonly<{ kind: 'inventory'; status: 'loading' | 'error' | 'signedOut'; onChooseMachine?: () => void }>
+    | Readonly<{ kind: 'inventory'; status: Exclude<MachineInventoryReadStatus, 'idle'>; onChooseMachine?: () => void }>
     | Readonly<{ kind: 'offline'; onChooseMachine?: () => void }>
     | Readonly<{ kind: 'locked'; onChooseMachine?: () => void }>;
 
