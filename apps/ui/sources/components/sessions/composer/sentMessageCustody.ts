@@ -112,8 +112,11 @@ export function settleSentMessageRow(message: SentMessageAddress, outcome: boole
 async function isSentMessageAtHome({ lifetime, sessionId, localId, recipient }: SentMessageAddress): Promise<boolean> {
     const isKnown = () => selectCanonicalOutboundHandoffForLocalId(storage.getState(), sessionId, localId) !== 'absent';
     if (isKnown()) return true;
-    await sync.fetchPendingMessages(sessionId, lifetime.scope, recipient, { accountLifetime: lifetime });
-    return isKnown() || await hasSessionMessageAtHome({ scope: lifetime.scope, sessionId, localId, isCurrent: lifetime.isCurrent });
+    // Queue access can fail independently of reading the committed message.
+    await sync.fetchPendingMessages(sessionId, lifetime.scope, recipient, { accountLifetime: lifetime }).catch(() => undefined);
+    if (isKnown()) return true;
+    const committed = await hasSessionMessageAtHome({ scope: lifetime.scope, sessionId, localId, isCurrent: lifetime.isCurrent }).catch(() => false);
+    return committed || isKnown();
 }
 
 /**
@@ -137,7 +140,7 @@ export function returnUnarrivedSend({ message, started, errorCode, clear, restor
         return;
     }
     if (outcomeUnknown) settleSentMessageRow(message, 'unconfirmed');
-    fireAndForget(isSentMessageAtHome(message).catch(() => false).then((arrived) => {
+    fireAndForget(isSentMessageAtHome(message).then((arrived) => {
         if (message.lifetime.isCurrent()) settle(arrived);
     }), { tag: 'composer.returnUnarrivedSend' });
 }

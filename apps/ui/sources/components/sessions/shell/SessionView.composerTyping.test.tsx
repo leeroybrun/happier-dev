@@ -161,6 +161,7 @@ let sendActionReply: ((body: unknown) => Response | Promise<Response>) | null = 
 let authorizeSend: ((body: unknown) => Response) | null = null;
 let holdSentMessageRead: ReturnType<typeof createDeferred<void>> | null = null;
 let sentMessageAtHome = false;
+let pendingReadRefused = false;
 let sideChatBindingCase = false;
 let publishCase = false;
 let heldSideChatBinding: { issued: SideChatCurrentUiRouteV1[]; acknowledge: ReturnType<typeof createDeferred<void>> } | null = null;
@@ -175,6 +176,7 @@ beforeEach(({ task }) => {
   draftRecords.clear(); heldDraftWrite = null; heldDraftRead = null; draftWritesStarted = 0; providerUsageRead = null; managedWakeRead = null; sendActionReply = null; sentMessageAtHome = false;
   authorizeSend = null;
   holdSentMessageRead = null;
+  pendingReadRefused = false;
   // Only the new cases extend their external Home contracts; preserve existing local-draft fixtures.
   syncDraftCase = task.name.includes('first draft-status') || task.name.includes('before its draft read lands');
   pendingEditCase = task.name.includes('real queued submission');
@@ -280,6 +282,7 @@ const runtime = installSessionPaneRuntimeTestHarness({
       authorizeSend ? storage.getState().machines.m1 : undefined);
     if (machineResponse) return machineResponse;
     if (new URL(String(url)).pathname !== '/v2/sessions/s1/pending') return null;
+    if ((init?.method ?? 'GET') === 'GET' && pendingReadRefused) return Response.json({ error: 'Forbidden' }, { status: 403 });
     if ((init?.method ?? 'GET') === 'GET') return Response.json({ pending: submittedMessages.map(message => ({
       ...message, messageRole: 'user', status: 'queued', createdAt: 1, updatedAt: 1, position: 1,
     })) });
@@ -1018,9 +1021,10 @@ describe('SessionView composer typing', () => {
   it.each([
     { arrived: true, typed: '', left: '' },
     { arrived: true, typed: 'something newer', left: 'something newer' },
+    { arrived: true, typed: 'something newer', left: 'something newer', refusePendingRead: true },
     { arrived: false, typed: '', left: 'sent before the reload' },
     { arrived: false, typed: 'something newer', left: 'sent before the reload\n\nsomething newer' },
-  ])('asks the Home about a message sent before a reload (arrived: $arrived, typed since: "$typed")', async ({ arrived, typed, left }) => {
+  ])('asks the Home about a message sent before a reload (arrived: $arrived, typed since: "$typed", queue refused: $refusePendingRead)', async ({ arrived, typed, left, refusePendingRead }) => {
     const text = 'sent before the reload';
     storage.getState().applySessions([{ ...storage.getState().sessions.s1!, runtimePlacement: { kind: 'home' }, encryptionMode: 'plain' }]);
     const sent: (string | undefined)[] = [];
@@ -1041,6 +1045,7 @@ describe('SessionView composer typing', () => {
       storage.getState().applyPendingSnapshot('s1', { messages: [], discarded: [] });
       storage.getState().removePendingMessage('s1', sent[0]!);
       sentMessageAtHome = arrived;
+      pendingReadRefused = refusePendingRead === true;
       screen = await renderScreen();
       await vi.waitFor(() => expect(composerText(findAgentInput(screen))).toBe(left));
       await renderer.act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
