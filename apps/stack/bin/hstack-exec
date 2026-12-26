@@ -559,6 +559,12 @@ run_there() {
   answers=$id/direct-tests/answers; mkdir -p "$answers" || exit 1; id=${id%/.git}
   id=${id##*/}-$(printf %s "$(hostname):$id" | cksum | cut -d' ' -f1)
   functions=$(declare -f say discard end_programs after_me end_run link_modules lock free_disk_mb disk_left_mb memory_gb free_memory default_places needed_memory gives_way lacks probe_worker list_files list_mirror names run_scoped build_native serve)
+  # Runs that wait for the same thing go in the order they came. Each holds a lock on its mark, so one that was killed counts no more.
+  turn=
+  if [ -z "$target" ]; then
+    turn=$answers/turn.$size${large:+.20}.$needs.${first:-0}; mkdir -p "$turn"; turn=$turn/$(date +%s%N).$$
+    exec 7>"$turn"; lock 7
+  fi
   while :; do
     # name, ssh host, ssh config, places for large and for small runs, PATH, and whether it takes part in the automatic choice. Read again at each
     # try: a worker may be taken off the list while a run waits.
@@ -579,6 +585,16 @@ run_there() {
       wait $asked
       # A free place is for one launcher: the one that takes the answer away. Who comes too late asks again.
       free=$(cd "$own" && grep -Ex '[0-9]+' probe.* /dev/null | sort -t: -k2,2rn | sed 's/^probe\.\(.*\):.*/\1/')
+      # As many free places are left to those who have waited longer.
+      older=0 count=$(grep -c . <<<"$free")
+      for one in "${turn%/*}"/*; do
+        [ "$older" -lt "$count" ] && [[ "$one" < "$turn" ]] || break
+        if (lock -n 5) 5<"$one"; then rm -f "$one"; else older=$((older + 1)); fi
+      done 2>/dev/null
+      if [ "$older" -gt 0 ] && [ "$older" -ge "$count" ]; then
+        [ -n "${said-}" ] || say 'waiting; the next place is for a run that came earlier'
+        said=turn; sleep 10; continue
+      fi
       while IFS= read -r one; do
         [ -n "$one" ] && mv "$(cat "$own/file.$one")" "$own/taken" 2>/dev/null && cmp -s "$own/taken" "$own/answer.$one" || continue
         name=$one; break
@@ -642,6 +658,7 @@ connect() {
   } >&3
   read -r answer <&4 || { wait "$session"; status=$?; [ "$status" != 255 ] || say "no connection to $name"; return 0; }
   if [ "$answer" = full ]; then exec 3>&- 4<&-; return 1; fi
+  [ -z "$turn" ] || rm -f "$turn"
   say "running on $name"
   # A file without edits is marked with the name of its content in Git, so it is equal in every checkout, and may be
   # missing in a partial one.

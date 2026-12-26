@@ -668,6 +668,33 @@ test('launchers that wait for the same worker share its answers, and one of them
   assert.deepEqual(lines('ran').sort(), [...names, 'urgent']);
 });
 
+test('of the runs that wait for a worker, the one that has waited longest goes first, unless it was killed', { skip, timeout: 60_000 }, async t => {
+  const { base, repo, env, worker, launcher: command } = checkout(t);
+  mkdirSync(join(worker, '.happier-stack/run/places'), { recursive: true });
+  const holder = spawn('flock', ['-F', join(worker, '.happier-stack/run/places/large-1'), 'sleep', '50'], { stdio: 'ignore' });
+  t.after(() => holder.kill());
+  const order = [];
+  const wait = name => {
+    const child = spawn(command, ['--worker', '--', 'echo', name], { cwd: repo, env, detached: true });
+    t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} });
+    child.stdout.on('data', data => order.push(String(data).trim()));
+    return { child, ended: once(child, 'close'), full: new Promise(resolve => child.stderr.on('data', data => { if (String(data).includes('places for large runs are taken')) resolve(); })) };
+  };
+  const killed = wait('killed');
+  await killed.full;
+  const long = wait('long');
+  await long.full;
+  process.kill(-killed.child.pid, 'SIGKILL');
+  await killed.ended;
+  holder.kill();
+  // The newcomer asks the worker itself and hears of the free place while the other one still sleeps.
+  const answers = join(repo, '.git/direct-tests/answers');
+  for (const file of readdirSync(answers, { withFileTypes: true })) if (file.isFile()) rmSync(join(answers, file.name));
+  const late = wait('late');
+  assert.deepEqual((await Promise.all([long.ended, late.ended])).map(([status]) => status), [0, 0]);
+  assert.deepEqual(order, ['long', 'late']);
+});
+
 test('a worker keeps disk free for the runs that have just started there', { skip, timeout: 60_000 }, async t => {
   const { base, start, run } = checkout(t);
   writeFileSync(join(base, 'workers.json'), JSON.stringify({ targets: [{ name: 'w', ssh: 'w', places: 3, smallPlaces: 3 }] }));
