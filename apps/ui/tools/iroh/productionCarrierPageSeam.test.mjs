@@ -36,8 +36,8 @@ const PRODUCTION_ENTRY_POINTS = [
     },
     { symbol: 'createServerFetchAtEndpoint', sourceFile: 'sources/sync/http/client.ts' },
     {
-        symbol: 'createSyncSocketTransport',
-        sourceFile: 'sources/sync/api/session/connection/createSyncSocketTransport.ts',
+        symbol: 'createHappierSocket',
+        sourceFile: '../../packages/sync-client/src/socket/createHappierSocket.ts',
     },
     {
         symbol: 'acquireBrowserMachineCarrierStreamLease',

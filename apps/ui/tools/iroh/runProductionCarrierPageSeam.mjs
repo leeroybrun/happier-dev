@@ -19,9 +19,10 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildProductionProofPageBundle } from './buildProductionProofPageBundle.mjs';
+import { buildProductionProofPageBundle, PRODUCTION_PROOF_PAGE_METRO_CONFIG } from './buildProductionProofPageBundle.mjs';
 
 const toolsIrohDir = dirname(fileURLToPath(import.meta.url));
+const uiDir = dirname(PRODUCTION_PROOF_PAGE_METRO_CONFIG);
 const PAGE_ENTRY = resolve(toolsIrohDir, 'productionCarrierSeamPage.ts');
 
 /** The bundle name inside the proof's own web output root. */
@@ -38,7 +39,7 @@ export const REQUIRED_GRAPH_OWNERS = [
   'sources/sync/runtime/browserIroh/endpointClient.ts',
   'sources/sync/runtime/browserIroh/hostEligibility.ts',
   'sources/sync/http/client.ts',
-  'sources/sync/api/session/connection/createSyncSocketTransport.ts',
+  '../../packages/sync-client/src/socket/createHappierSocket.ts',
   'sources/sync/domains/transfers/runtime/transferRuntime/plumbing/machineCarrierBrowserStream.ts',
   'sources/sync/domains/transfers/runtime/transferRuntime/plumbing/uploadBulkPayloadFromFileViaMachineCarrier.ts',
   'sources/sync/domains/transfers/runtime/transferRuntime/families/uploadSessionAttachmentFromReaderViaMachineCarrier.ts',
@@ -79,9 +80,8 @@ export async function ensureProductionCarrierSeamBundle({ webOutputRoot }) {
   const pending = (async () => {
     const bundleFile = join(webOutputRoot, PRODUCTION_CARRIER_SEAM_BUNDLE);
     const built = await buildProductionProofPageBundle({ entryFile: PAGE_ENTRY, outFile: bundleFile });
-    const missingOwners = REQUIRED_GRAPH_OWNERS.filter(
-      (owner) => !built.graphFiles.some((file) => file.replace(/\\/gu, '/').endsWith(owner)),
-    );
+    const graphFiles = new Set(built.graphFiles);
+    const missingOwners = REQUIRED_GRAPH_OWNERS.filter((owner) => !graphFiles.has(resolve(uiDir, owner)));
     if (missingOwners.length > 0) {
       bail(
         'the Metro-built proof page does not contain the production owners it must carry:\n  '

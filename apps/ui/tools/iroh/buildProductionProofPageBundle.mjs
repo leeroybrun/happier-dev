@@ -19,6 +19,10 @@ import { fileURLToPath } from 'node:url';
 const toolsIrohDir = dirname(fileURLToPath(import.meta.url));
 const uiDir = resolve(toolsIrohDir, '..', '..');
 
+function readSourceMapSources(map) {
+  return map.sections ? map.sections.flatMap(({ map: section }) => readSourceMapSources(section)) : map.sources ?? [];
+}
+
 /** The one canonical Metro/Expo web bundling owner this proof builds through. */
 export const PRODUCTION_PROOF_PAGE_METRO_CONFIG = resolve(uiDir, 'metro.config.js');
 
@@ -79,7 +83,7 @@ export async function buildProductionProofPageBundle({
     assets: false,
   });
 
-  const graphFiles = JSON.parse(readFileSync(sourceMapFile, 'utf8')).sources ?? [];
+  const graphFiles = readSourceMapSources(JSON.parse(readFileSync(sourceMapFile, 'utf8')));
   return {
     bundleFile: outFile,
     sourceMapFile,

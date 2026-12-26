@@ -23,7 +23,6 @@ const exclude = [
   'apps/ui/scripts/syncLazyMetroGraph.test.mjs',
   'apps/ui/scripts/webCliCommonBoundary.test.mjs',
   'apps/ui/scripts/webExecutableAssets.test.mjs',
-  'apps/ui/tools/iroh/productionCarrierPageSeam.test.mjs',
   // Build-input, native package, QA and worker-shard fixtures disagree with current source or host tools.
   'apps/ui/scripts/ensureWorkspacePackagesBuilt.test.mjs',
   'apps/ui/scripts/nativeModulesPackageContract.test.mjs',
