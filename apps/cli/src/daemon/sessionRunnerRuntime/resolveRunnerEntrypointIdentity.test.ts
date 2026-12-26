@@ -25,10 +25,10 @@ describe('runner entrypoint identity', () => {
       'node /work/source-runtime/current/apps/cli/src/index.mjs claude',
     )).toMatchObject({ status: 'unknown', reason: 'mutable_entrypoint_pointer' });
   });
-  it('names the build of an npm install as its version', async () => {
+  it.each(['.', join('.nvm', 'versions', 'node', 'v22.20.0')])('names the build of an npm install in %s as its version', async (nodeFolder) => {
     const prefix = await mkdtemp(join(tmpdir(), 'happier-npm-runner-'));
     onTestFinished(() => rm(prefix, { recursive: true, force: true }));
-    const packageDist = join(prefix, 'lib', 'node_modules', '@happier-dev', 'cli', 'package-dist');
+    const packageDist = join(prefix, nodeFolder, 'lib', 'node_modules', '@happier-dev', 'cli', 'package-dist');
     await mkdir(packageDist, { recursive: true });
     await writeFile(join(packageDist, '.build-manifest.json'), JSON.stringify({ fingerprint: 'a0f6b624c2d62dcb' }));
     expect(resolveSessionRunnerEntrypointIdentityFromProcessCommand(`node ${join(packageDist, 'index.mjs')} claude`))

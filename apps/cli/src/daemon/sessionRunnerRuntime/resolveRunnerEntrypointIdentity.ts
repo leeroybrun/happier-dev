@@ -156,9 +156,9 @@ function resolveEntrypointPathIdentity(
   }
 
   const root = resolveRuntimeRoot(normalized);
-  const installedVersion = resolveVersion(normalized);
-  const npmBuild = !installedVersion && root ? readNpmInstalledCliBuild(root) : null;
-  const version = installedVersion ?? npmBuild?.id;
+  // npm first: nvm keeps its global packages under versions/node/<Node version>, which isn't our version folder.
+  const npmBuild = root ? readNpmInstalledCliBuild(root) : null;
+  const version = npmBuild?.id ?? resolveVersion(normalized);
   if (version) {
     return {
       status: 'known',
