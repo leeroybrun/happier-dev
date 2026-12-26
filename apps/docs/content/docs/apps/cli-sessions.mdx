@@ -520,9 +520,11 @@ hdev send <session-id-or-prefix-or-tag> "Inspect the failure and summarize it." 
 
 `none` sends information. `wait` observes the answer to that exact input.
 For a paired terminal using Account Pending, the timeout covers delivery and
-reply observation. Expiry reports `session_reply_timeout` and leaves accepted
-work in place. The existing `--wait`
-flag remains supported for older scripts, but cannot be combined with `--reply`.
+reply observation. Expiry reports `session_reply_timeout`. If Home refuses
+your sign-in during the wait, the command reports `not_authenticated` and
+prompts you to sign in again. In either case, accepted work stays in place.
+The existing `--wait` flag remains supported for older scripts, but cannot be
+combined with `--reply`.
 `return` additionally needs an admitted destination for the later answer; it
 does not infer one from a standalone CLI's visible or most recent session.
 In 0.3 development, a present-person Ask can target another Account's shared

@@ -2,6 +2,8 @@ import { readHttpStatus } from '@happier-dev/plugin-sdk/http';
 
 export { readHttpStatus } from '@happier-dev/plugin-sdk/http';
 
+export const NOT_AUTHENTICATED_MESSAGE = 'Not authenticated. Run "happier auth login" first.';
+
 export class HttpStatusError extends Error {
   readonly response: Readonly<{ status: number }>;
 

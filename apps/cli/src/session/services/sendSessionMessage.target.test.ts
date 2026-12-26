@@ -15,6 +15,7 @@ import { ExternalActionExecutionAuthorizationV1Schema } from '@happier-dev/proto
 import { computeExternalActionRequestEnvelopeDigestV1, verifyExternalActionMachineRpcRequestV1 } from '@happier-dev/protocol/actions/externalActionExecutionAuthorization';
 import { executeExternalAction } from '@/daemon/externalActions/executeExternalAction';
 import { createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
+import { HttpStatusError } from '@/api/client/httpStatusError';
 import { buildSessionSpawnInitialInputLocalIdV1 } from '@happier-dev/protocol/sessions/messages/spawnedFirstTurn';
 import { sendSessionMessage, waitForSessionInputResult } from './sendSessionMessage';
 import { resolveSessionUserMessageRequestedAction } from './resolveSessionUserMessageRequestedAction';
@@ -721,14 +722,16 @@ describe('target Session input authoring through HTTP', () => {
     } } } });
   });
 
-  it.each(['failed', 'timeout'] as const)('returns the original failure or timeout through the public waiting Send Action (%s)', async (outcome) => {
+  it.each(['failed', 'timeout', 'pending sign-in refusal'] as const)('returns the failure through the public waiting Send Action (%s)', async (outcome) => {
     const read = http.get.getMockImplementation()!;
+    const refusePending = vi.fn(() => { throw new HttpStatusError(401, 'Unauthorized'); });
     const reply = SessionMessageReplyReadResultV1Schema.parse({ v: 1, status: 'available', progress: {
       v: 1, mode: 'wait', disposition: 'observing', ...(outcome === 'failed' ? { outcome: { kind: 'failed' } } : {}),
     } });
     http.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/messages/by-local-id/input-a/reply')) return { status: 200, data: reply };
       if (url.includes('/messages/by-local-id/')) return { status: 200, data: { message: null } };
+      if (outcome === 'pending sign-in refusal' && url.endsWith('/pending?includeDiscarded=true')) return refusePending();
       if (url.includes('/pending')) return { status: 200, data: { pending: [] } };
       const result = await read(url);
       if (url.endsWith(`/v2/sessions/${sessionId}`)) Object.assign(result.data.session, { active: true });
@@ -749,6 +752,11 @@ describe('target Session input authoring through HTTP', () => {
     if (outcome === 'failed') {
       expect(result).toEqual({ status: 'failed', code: 'session_input_turn_failed', localId: 'input-a' });
       expect(observe).toHaveBeenCalledOnce();
+    } else if (outcome === 'pending sign-in refusal') {
+      expect(refusePending).toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, errorCode: 'not_authenticated',
+        error: 'Not authenticated. Run "happier auth login" first.', failureCause: { httpStatus: 401 },
+        details: { admission: { status: 'accepted', localId: 'input-a' } } });
     } else {
       expect(result).toMatchObject({ ok: false, errorCode: 'session_reply_timeout',
         details: { admission: { status: 'accepted', localId: 'input-a' } } });

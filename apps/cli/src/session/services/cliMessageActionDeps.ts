@@ -6,6 +6,7 @@ import { isScmDiffSummaryRunAction } from '@happier-dev/protocol/actions/actionS
 import { isScmRefineInputPurposeV1 } from '@happier-dev/protocol/actions/externalActionExecutionAuthorization';
 import { randomUUID } from 'node:crypto';
 import { sameStrictJsonValue } from '@happier-dev/protocol/json/strictJsonValue';
+import { isRecord } from '@happier-dev/protocol/inputs/inputRecords';
 import { readAgentStartCallerWorkDepthV1, AgentStartSessionCallerV1Schema } from '@happier-dev/protocol/account/settings/admitAgentStartV1';
 import { isHostApprovalResultInputV1 } from '@happier-dev/protocol/approvals/approvalRequestV1';
 import { isActionRefusedWithoutRequesterSignInV1 } from '@happier-dev/protocol/auth/restrictedMachineCredentialScope';
@@ -45,7 +46,8 @@ import { tryDecryptSessionOwnerMetadataView } from '@/session/transport/encrypti
 import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 import { readRpcErrorCode } from '@happier-dev/protocol/rpcErrors';
-import { isAuthenticationError } from '@/api/client/httpStatusError';
+import { isAuthenticationError, NOT_AUTHENTICATED_MESSAGE } from '@/api/client/httpStatusError';
+import { SignedHomeAuthorizationHttpError } from '@/api/client/homeAuthorizationHttpFailure';
 import type { CliServerFeaturesSnapshot } from '@/features/serverFeaturesClient';
 import type { CliSessionActionTransport } from '@/session/transport/cliActionTransport';
 type ResolvedSessionTransport = Extract<Awaited<ReturnType<typeof resolveSessionTransportContext>>, Readonly<{ ok: true }>>;
@@ -689,7 +691,7 @@ export function createCliMessageActionDeps(
           if (errorCode !== 'session_not_found') await release();
           const error = errorCode === 'permission_mode_not_granted'
             ? 'Choose an allowed permission mode or ask the session owner for permission to approve prompts.'
-            : errorCode;
+            : errorCode === 'not_authenticated' ? NOT_AUTHENTICATED_MESSAGE : errorCode;
           return { ok: false as const, errorCode, error, ...(failureCause ? { failureCause } : {}),
             details: { admission, ...(runtimeIssueV1 ? { runtimeIssueV1 } : {}) } };
         };
@@ -756,7 +758,12 @@ export function createCliMessageActionDeps(
           return { status: 'replied', localId: admission.localId,
             outcome: outsideText === null ? outcome : { kind: 'answer', text: outsideText },
             ...(observed.inputMessageRef ? { inputMessageRef: observed.inputMessageRef } : {}) };
-        } catch {
+        } catch (error) {
+          if (error instanceof SignedHomeAuthorizationHttpError) {
+            await release();
+            const { failure } = error;
+            return { ...failure, details: { ...(isRecord(failure.details) ? failure.details : {}), admission } };
+          }
           return await failObservation(observationSignal?.aborted ? 'cancelled' : 'session_reply_unavailable');
         } finally {
           deadline?.dispose();

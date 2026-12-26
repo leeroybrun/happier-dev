@@ -4,6 +4,7 @@ import axios from 'axios';
 import { createSocketTransportAdapter } from '@happier-dev/sync-client';
 import { createAccountEncryptionCurrentnessFixture, createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
+import { HttpStatusError } from '@/api/client/httpStatusError';
 
 type StubSocket = EventEmitter & {
   connected: boolean;
@@ -34,15 +35,18 @@ afterEach(() => {
 
 describe('waitForSessionInputResult wait economy', () => {
   it.each([
-    { scenario: 'ordinary input', inputSeq: 1 },
-    { scenario: 'steer committed after the incumbent answer', inputSeq: 3 },
-  ])('reuses one socket and resolves the exact reply for $scenario', async ({ inputSeq }) => {
+    { scenario: 'ordinary input', inputSeq: 1, replyReadFailure: null },
+    { scenario: 'steer committed after the incumbent answer', inputSeq: 3, replyReadFailure: null },
+    { scenario: 'an authoritative Reply read refusal after delivery', inputSeq: 1, replyReadFailure: 401 },
+    { scenario: 'a temporary Reply service failure after delivery', inputSeq: 1, replyReadFailure: 503 },
+  ])('reuses one socket and settles the wait for $scenario', async ({ inputSeq, replyReadFailure }) => {
     const { waitForSessionInputResult } = await import('./sendSessionMessage');
     const sessionId = 'c333333333333333333333333';
     const localId = 'reply-wait-economy-1';
     const serverUrl = 'https://wait-economy.test';
 
     let pendingDiscarded = false;
+    let replyErrorStatus: number | null = null;
     let replyOutcome: { kind: 'answer'; result: { sessionId: string; messageId: string } } | undefined;
 
     const counts = {
@@ -101,6 +105,7 @@ describe('waitForSessionInputResult wait economy', () => {
       }
       if (path === `/v2/sessions/${sessionId}/messages/by-local-id/${localId}/reply`) {
         counts.reply++;
+        if (replyErrorStatus !== null) throw new HttpStatusError(replyErrorStatus, 'Reply read failed');
         return {
           status: 200,
           data: {
@@ -196,11 +201,22 @@ describe('waitForSessionInputResult wait economy', () => {
     expect(counts.reply).toBe(3);
     expect(counts.turns).toBe(0);
 
-    // Now settle reply and emit matching session-message-reply-pending-v1 push!
+    // A matching hint may arrive while the exact Reply read is unavailable.
+    replyErrorStatus = replyReadFailure;
+    if (replyReadFailure === 503) {
+      sock.emit('ephemeral', { type: 'session-message-reply-pending-v1', v: 1, sessionId, requestLocalId: localId });
+      await vi.waitFor(() => expect(counts.reply).toBe(4));
+      replyErrorStatus = null;
+    }
     replyOutcome = { kind: 'answer', result: { sessionId, messageId: 'msg-assistant-2' } };
     sock.emit('ephemeral', { type: 'session-message-reply-pending-v1', v: 1, sessionId, requestLocalId: localId });
 
     const result = await waitPromise;
+    if (replyReadFailure === 401) {
+      expect(counts.reply).toBe(4);
+      expect(result).toMatchObject({ ok: false, code: 'not_authenticated', failureCause: { httpStatus: 401 } });
+      return;
+    }
     expect(result).toMatchObject({
       ok: true,
       sessionId,

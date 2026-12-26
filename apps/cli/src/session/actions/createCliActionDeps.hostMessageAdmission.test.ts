@@ -876,7 +876,11 @@ describe('CLI host Message admission', () => {
     expect(SessionMessageSendResultV1Schema.parse(sent)).toEqual(sent);
   });
 
-  it.each(['wait', 'return'] as const)('settles sourceful %s through the existing authenticated SessionAction transport', async reply => {
+  it.each([
+    { reply: 'wait', signInRefused: false },
+    { reply: 'return', signInRefused: false },
+    { reply: 'wait', signInRefused: true },
+  ] as const)('settles sourceful $reply through SessionAction with sign-in refused=$signInRefused', async ({ reply, signInRefused }) => {
     const receiverId = 'cmv3hostadmissionaaaaaaaaa';
     const sourceId = 'source-session';
     const localId = 'original-remote-observation';
@@ -891,7 +895,10 @@ describe('CLI host Message admission', () => {
       if (url.endsWith('/v1/account/encryption/currentness')) return { status: 200, data: createAccountEncryptionCurrentnessFixture() };
       if (url.endsWith('/messages/reply-capability')) return { status: 200, data: { v: 1, protocolVersions: [1] } };
       if (url.endsWith('/delivery-mutes')) return { status: 200, data: { scopes: [] } };
-      if (url.endsWith(`/messages/by-local-id/${localId}/reply`)) return { status: 200, data: { v: 1, status: 'available', progress } };
+      if (url.endsWith(`/messages/by-local-id/${localId}/reply`)) {
+        if (signInRefused) throw Object.assign(new Error('Unauthorized'), { response: { status: 401 } });
+        return { status: 200, data: { v: 1, status: 'available', progress } };
+      }
       if (url.endsWith(`/messages/by-local-id/${localId}`)) return { status: 200, data: { message: {
         id: 'committed-remote-input', seq: 7, localId, content, createdAt: Date.now(), updatedAt: Date.now(),
       } } };
@@ -914,13 +921,16 @@ describe('CLI host Message admission', () => {
     const context = { surface: 'agent' as const, authority: 'account_automation' as const, actionRequestId: 'source-action',
       actionCaller: { kind: 'session' as const, sessionId: sourceId, starterDepth: 0, turnDepth: 0 },
       callerPermissionMode: 'default' as const, sessionInputSource: source };
-    expect(await deps.sessionSendMessage({ sessionId: receiverId, localId, message: 'Answer this original request', reply,
+    expect(await deps.sessionSendMessage({ sessionId: receiverId, localId, message: 'Answer this original request', reply, timeoutSeconds: 1,
       sessionInputSource: source, context, callerSurface: 'agent', actionCaller: context.actionCaller,
-      requestedAction: { v: 1, kind: 'enqueue' } })).toMatchObject({
+      requestedAction: { v: 1, kind: 'enqueue' } })).toMatchObject(signInRefused ? {
+      ok: false, errorCode: 'not_authenticated', failureCause: { httpStatus: 401 },
+      details: { admission: { status: 'accepted', localId } },
+    } : {
       status: reply === 'wait' ? 'replied' : 'accepted', localId,
     });
     expect(observations).toEqual([expect.objectContaining({ sessionId: sourceId, method: 'session.message.reply.observe.v1',
-      input: { requestSessionId: receiverId, requestLocalId: localId, operation: reply === 'wait' ? 'inline' : 'release' },
+      input: { requestSessionId: receiverId, requestLocalId: localId, operation: reply === 'wait' && !signInRefused ? 'inline' : 'release' },
       origin: expect.objectContaining({ caller: context.actionCaller, sourceTurnId: source.sourceTurnId, sourceInputId: source.sourceInputId }),
     })]);
     expect(http.post).not.toHaveBeenCalled();
@@ -960,7 +970,11 @@ describe('CLI host Message admission', () => {
     expect(SessionInputRequestV1Schema.safeParse(write?.[1].content.v.meta.happierInputRequestV1).success).toBe(true);
   });
 
-  it.each(['none', 'wait'] as const)('protects a signed HTTP Session input with reply %s', async reply => {
+  it.each([
+    { reply: 'none', signInRefused: false },
+    { reply: 'wait', signInRefused: false },
+    { reply: 'wait', signInRefused: true },
+  ] as const)('protects a signed HTTP Session input with reply $reply and sign-in refused=$signInRefused', async ({ reply, signInRefused }) => {
     const sessionId = 'cmv3apitokenadmissionaaaa';
     const machineId = 'api-token-machine';
     const target = { kind: 'session' as const, sessionId };
@@ -986,14 +1000,22 @@ describe('CLI host Message admission', () => {
     });
     const socket = createApiSessionSocketStub({ connected: true });
     sockets.connect.mockImplementation(() => ({ socket, transport: createSocketTransportAdapter(socket as never) }));
+    const admitted: unknown[] = [];
     http.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/v1/account/encryption/currentness')) {
         return { status: 200, data: createAccountEncryptionCurrentnessFixture() };
       }
       if (url.endsWith('/messages/reply-capability')) return { status: 200, data: { v: 1, protocolVersions: [1] } };
-      if (url.endsWith('/messages/by-local-id/api-input/reply')) return { status: 200, data: {
-        v: 1, status: 'available', progress: { v: 1, mode: 'wait', disposition: 'observing' },
-      } };
+      if (url.endsWith('/messages/by-local-id/api-input/reply')) {
+        if (signInRefused && admitted.length > 0) {
+          throw Object.assign(new Error('Unauthorized'), { response: { status: 401, data: {
+            error: 'invalid_token', authorizationRefusal: 'principal',
+            details: { message: 'Home refused the API token.' },
+            failureCause: { phase: 'home.authorization.principal', errorClass: 'HttpStatusError', errorCode: null, httpStatus: 401 },
+          } } });
+        }
+        return { status: 200, data: { v: 1, status: 'available', progress: { v: 1, mode: 'wait', disposition: 'observing' } } };
+      }
       if (url.endsWith('/messages/by-local-id/api-input')) return { status: 404, data: { error: 'Message not found' } };
       if (url.endsWith('/pending')) return { status: 200, data: { pending: [] } };
       if (url.endsWith(`/v2/sessions/${sessionId}`)) return { status: 200, data: { session: createSessionRecordFixture({
@@ -1002,7 +1024,6 @@ describe('CLI host Message admission', () => {
       }) } };
       throw new Error(`Unexpected API-token admission read: ${url}`);
     });
-    const admitted: unknown[] = [];
     const machineAdmissionTransport: NonNullable<Parameters<typeof createCliActionDeps>[0]['machineAdmissionTransport']> =
       async request => { admitted.push(request); return { status: 'accepted', localId: request.localId }; };
     const token = `fixture.${Buffer.from(JSON.stringify({ sub: principal.accountId })).toString('base64url')}.signature`;
@@ -1045,7 +1066,11 @@ describe('CLI host Message admission', () => {
         payload: envelope,
       });
       expect(result.statusCode).toBe(200);
-      expect(result.json(), result.body).toMatchObject({ execution: reply === 'wait'
+      expect(result.json(), result.body).toMatchObject({ execution: signInRefused
+        ? { ok: false, errorCode: 'invalid_token', error: 'Home refused the API token.',
+          failureCause: { phase: 'home.authorization.principal', httpStatus: 401 },
+          details: { message: 'Home refused the API token.', admission: { status: 'accepted', localId: 'api-input' } } }
+        : reply === 'wait'
         ? { ok: false, errorCode: 'session_reply_timeout', details: { admission: { status: 'accepted', localId: 'api-input' } } }
         : { ok: true, result: { status: 'accepted', localId: 'api-input' } },
       });
@@ -1055,6 +1080,8 @@ describe('CLI host Message admission', () => {
         happierInputRequestV1: expect.objectContaining({ producer: 'sessionAction', caller: { kind: 'host' } }),
       }) }),
     }) })]);
-    expect(http.post).not.toHaveBeenCalled();
+    expect(http.post.mock.calls.map(([url, body]) => [new URL(url).pathname, body])).toEqual(signInRefused
+      ? [[`/v2/sessions/${sessionId}/messages/by-local-id/api-input/reply`, { kind: 'release' }]]
+      : []);
   });
 });

@@ -46,6 +46,7 @@ import { HAPPIER_STRUCTURED_INPUT_METADATA_KEY_V1, sanitizeSessionInputForgeEvid
 import { readWorkflowSessionInputPermissionRefusalV2, rejectMachineReachDeniedSessionInputV1, rejectUnavailableSessionInputV1 } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
 import { MachineReachDenialDetailsV1Schema } from '@happier-dev/protocol/account/settings/sessionAgentSpawnPolicyV1';
 import { SignedHomeAuthorizationHttpError } from '@/api/client/homeAuthorizationHttpFailure';
+import { readAuthenticationStatus } from '@/api/client/httpStatusError';
 import { readSessionAccessProjectionRoleV1 } from '@happier-dev/protocol/sessions/access/sessionEffectiveAccessV1';
 import { SessionMessageRefV1Schema, type SessionMessageRefV1 } from '@happier-dev/protocol/sessions/messages/sessionMessageRefV1';
 import { EXECUTION_RUN_REPLY_REFUSALS_META_KEY, readExecutionRunReplyRefusal } from '@/agent/runtime/bridges/executionRun/messages/sessionMessageReply';
@@ -204,6 +205,7 @@ export type WaitForSessionInputResult =
         | 'encryption_material_unavailable'
         | 'invalid_local_id'
         | 'cancelled'
+        | 'not_authenticated'
         | PreDispatchInputRejectionCodeV1
         | 'session_reply_timeout'
         | Extract<SessionMessageReplyMutationResultV1, { ok: false }>['error']
@@ -726,19 +728,8 @@ function refuseFinishedExecutionRunInput(localId: string): Extract<SendSessionMe
   } }) };
 }
 
-async function readPromptDeliveryStatus(params: Readonly<{
-  token: string;
-  sessionId: string;
-  localId: string;
-  recipient?: Readonly<{ kind: 'execution_run'; runId: string }>;
-  signal?: AbortSignal;
-  resolveAuthorizationHeaders?: ResolveSessionMessageAuthorizationHeaders;
-}>): Promise<PendingDeliveryStatusV1 | null> {
-  try {
-    return await readPendingQueueV2DeliveryStatusByLocalIdFromServer(params);
-  } catch {
-    return null;
-  }
+function isReplyWaitSignInRefusal(error: unknown): boolean {
+  return readAuthenticationStatus(error) === 401;
 }
 
 type CurrentPromptDeliveryObservationParams = Readonly<{
@@ -769,6 +760,14 @@ async function waitForCurrentPromptDelivery(params: CurrentPromptDeliveryObserva
   const ownsEvents = !params.events;
   const events = params.events ?? openSessionEventSource({ ...params, watch });
   if (!ownsEvents) events.setWatch(watch);
+  const readPromptDeliveryStatus = async (): Promise<PendingDeliveryStatusV1 | null> => {
+    try {
+      return await readPendingQueueV2DeliveryStatusByLocalIdFromServer(params);
+    } catch (error) {
+      if (params.replyCredentials && isReplyWaitSignInRefusal(error)) throw error;
+      return null;
+    }
+  };
   const readTerminalReply = async () => {
     if (!params.replyCredentials) return undefined;
     try {
@@ -779,9 +778,10 @@ async function waitForCurrentPromptDelivery(params: CurrentPromptDeliveryObserva
       if (outcome && !('result' in outcome)) {
         return { observation: { kind: 'fulfilled', outcome } as const, acceptedTurnId };
       }
-    } catch {
+    } catch (error) {
       // Unavailable custody is not completion; the original input remains observable.
       params.signal?.throwIfAborted();
+      if (isReplyWaitSignInRefusal(error)) throw error;
     }
     return undefined;
   };
@@ -793,7 +793,7 @@ async function waitForCurrentPromptDelivery(params: CurrentPromptDeliveryObserva
       let terminalReply = await readTerminalReply();
       // Read custody after reply progress so a concurrent pre-provider refusal
       // cannot be observed as a generic failed reply before its discard reason.
-      let deliveryStatus = await readPromptDeliveryStatus(params);
+      let deliveryStatus = await readPromptDeliveryStatus();
       params.signal?.throwIfAborted();
       // Home commits the refusal and the blocked state together. Read the
       // exact original after Pending so a newer blocked state cannot hide it.
@@ -811,7 +811,7 @@ async function waitForCurrentPromptDelivery(params: CurrentPromptDeliveryObserva
       const inputDeliveryIssue = materialized?.inputDeliveryIssue;
       if (inputDeliveryIssue && deliveryStatus?.status !== 'blocked') {
         // The committed diagnostic may be newer than the Pending observation.
-        deliveryStatus = await readPromptDeliveryStatus(params);
+        deliveryStatus = await readPromptDeliveryStatus();
         params.signal?.throwIfAborted();
       }
       if (inputDeliveryIssue && deliveryStatus?.status === 'blocked' && deliveryStatus.reason === 'team_access_removed') {
@@ -1132,7 +1132,8 @@ async function waitForAssistantCompletionAfterCurrentUserTurn(params: AssistantC
             ...(outcome.finalAssistantText !== null ? { partialText: outcome.finalAssistantText } : {}),
             finalAssistantMessageId: outcome.finalAssistantMessageId, ...(outcome.usage ? { usage: outcome.usage } : {}) } : outcome;
         }
-      } catch {
+      } catch (error) {
+        if (params.reply && isReplyWaitSignInRefusal(error)) throw error;
         // An unavailable transcript is not completion. Reobserve on change or reconnect.
       }
       if (!(await events.waitForChange(revision, params))) break;
@@ -1651,7 +1652,8 @@ export async function waitForSessionInputResult(params: WaitForSessionInputResul
     if (removed.signal.aborted) return { ok: false, code: 'session_not_found' };
     if (params.signal?.aborted) return { ok: false, code: 'cancelled' };
     if (parseActionExecuteFailure(error)) throw error;
-    return { ok: false, code: 'result_read_failed', failureCause: projectActionFailureCauseV1(error, 'session.message.send') };
+    return { ok: false, code: params.observeReply && isReplyWaitSignInRefusal(error) ? 'not_authenticated' : 'result_read_failed',
+      failureCause: projectActionFailureCauseV1(error, 'session.message.send') };
   } finally {
     dispose();
     await events?.close();

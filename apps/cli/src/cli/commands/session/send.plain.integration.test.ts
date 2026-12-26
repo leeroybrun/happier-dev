@@ -55,6 +55,7 @@ describe('happier session send plaintext sessions (integration)', () => {
   } | null = null;
   let transcriptMessages: Array<Record<string, unknown>> = [];
   let currentnessFailure: '503' | 'reset' | '401' | 'invalid' | 'migration' | null = null;
+  let replySignInRefused = false;
   const mutationPaths: string[] = [];
   const machineReadPaths: string[] = [];
 
@@ -69,6 +70,7 @@ describe('happier session send plaintext sessions (integration)', () => {
     visibleMessageByLocalId = null;
     transcriptMessages = [];
     currentnessFailure = null;
+    replySignInRefused = false;
     mutationPaths.length = 0;
     machineReadPaths.length = 0;
     mockIo.mockClear();
@@ -223,6 +225,13 @@ describe('happier session send plaintext sessions (integration)', () => {
       if (req.method === 'GET' && url.pathname === `/v2/sessions/${sessionId}/messages/reply-capability`) {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ v: 1, protocolVersions: [1] }));
+        return;
+      }
+
+      if (replySignInRefused && req.method === 'GET' && visibleMessageByLocalId
+        && url.pathname === `/v2/sessions/${sessionId}/messages/by-local-id/${encodeURIComponent(visibleMessageByLocalId.localId)}/reply`) {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'invalid_token' }));
         return;
       }
 
@@ -468,6 +477,29 @@ describe('happier session send plaintext sessions (integration)', () => {
       });
     } finally {
       output.restore();
+    }
+  });
+
+  it('reports the Reply sign-in refusal alongside accepted admission in --json output', async () => {
+    const { handleSessionCommand } = await import('./index');
+    const localId = 'accepted-before-sign-in-refusal';
+    const previousExitCode = process.exitCode;
+    const output = captureConsoleJsonOutput();
+    replySignInRefused = true;
+    try {
+      await handleSessionCommand(['send', 'sess_integration_send_plain_123', 'Wait for Home',
+        '--local-id', localId, '--wait', '--timeout', '2', '--json'], {
+        readCredentialsFn: async () => ({ token: 'token_test', encryption: null }),
+      });
+      expect(output.json()).toMatchObject({ ok: false, kind: 'session_send', error: {
+        code: 'not_authenticated', message: 'Not authenticated. Run "happier auth login" first.',
+        failureCause: { httpStatus: 401 }, details: { admission: { status: 'accepted', localId } },
+      } });
+      expect(output.json()).not.toHaveProperty('data.sent', false);
+      expect(receivedMessages).toHaveLength(1);
+    } finally {
+      output.restore();
+      process.exitCode = previousExitCode;
     }
   });
 });

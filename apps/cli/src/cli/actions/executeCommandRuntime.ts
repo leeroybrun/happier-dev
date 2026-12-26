@@ -28,6 +28,7 @@ import { projectCliActionFailure } from '@/cli/commands/session/shared/projectCl
 import { isApprovalRequestCreatedResult, tryHandleApprovalRequestCreated } from '@/cli/commands/session/shared/tryHandleApprovalRequestCreated';
 import { configuration } from '@/configuration';
 import { resolveServerHttpBaseUrl, runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
+import { NOT_AUTHENTICATED_MESSAGE } from '@/api/client/httpStatusError';
 import {
   readStoredCredentials,
   readStoredCredentialsForServerId,
@@ -426,7 +427,7 @@ export async function runParsedActionCliCommand(params: Readonly<{
       failure: {
         errorCode: 'not_authenticated',
         errorMessage: configuration.serverUrl
-          ? 'Not authenticated. Run "happier auth login" first.'
+          ? NOT_AUTHENTICATED_MESSAGE
           : await describeNoActiveHome(),
       },
       extraFields: presentation?.failureFields?.({ errorCode: 'not_authenticated' }, context) ?? null,
