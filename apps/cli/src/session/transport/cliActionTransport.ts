@@ -289,7 +289,8 @@ export function createCliSessionActionTransport(
     const signal = input.signal ? { signal: input.signal } : {};
     // Nothing answers on a computer that is off, and the Home's words for that differ by whose it is. Its own row says so for both.
     const { describeOfflineSessionMachine } = await import('@/api/machine/resolveCurrentAccountMachineTarget');
-    const describeOffline = () => describeOfflineSessionMachine({ credentials: params.credentials, machineId,
+    const { credentials } = params;
+    const describeOffline = () => describeOfflineSessionMachine({ credentials, machineId,
       serverHttpBaseUrl: params.serverHttpBaseUrl ?? resolveServerHttpBaseUrl(), ...signal });
     const offline = await describeOffline();
     input.signal?.throwIfAborted();

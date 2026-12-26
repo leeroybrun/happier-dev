@@ -466,7 +466,7 @@ describe('getPendingMessageVisualState', () => {
                 failureCause: {
                     phase: 'client_start', failureReason: 'unknown',
                     actionCause: {
-                        phase: 'managed_service.establishment', errorClass: 'PluginError',
+                        phase: 'managed_service.establishment', errorClass: 'Error',
                         errorCode: 'project_requester_credentials_unavailable', httpStatus: null,
                     },
                 },
