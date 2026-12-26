@@ -186,7 +186,8 @@ jobs:
           - { target: linux-x64, runner: ubuntu-24.04 }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
           - { target: darwin-x64, runner: macos-15-intel }
-          - { target: darwin-arm64, runner: macos-15 }
+          # GitHub often has no arm64 Mac for hours; the Intel Mac builds this small program for it.
+          - { target: darwin-arm64, runner: macos-15-intel }
           - { target: win32-x64, runner: windows-2022 }
     steps:
       - name: Checkout the admitted source
@@ -209,6 +210,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$AUTHORIZED_SHA"
           args=(--holder-only)
           if [[ "$TARGET" == linux-x64 ]]; then args+=(--with-target-holders); fi
+          if [[ "$TARGET" == darwin-arm64 ]]; then
+            (cd packages/iroh-native && rustup target add aarch64-apple-darwin)
+            args+=(--arch arm64)
+          fi
           npm --prefix packages/iroh-native run build:native -- "${args[@]}"
       - name: Upload Session holders for npm packaging
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
