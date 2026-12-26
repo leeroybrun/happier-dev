@@ -131,11 +131,10 @@ export const SHARED_PACKAGE_TEST_COMMANDS = [
     id: 'repository-migrations',
     ciSeconds: 20,
     // The scaffolder's ESM entrypoint is covered by the native Node tooling command.
-    // The provider inventory still refers to retired managed-account declarations.
     args: [
       'exec', 'node', '--conditions=happier-source', '--import', './packages/cli-common/registerSourceRuntime.mjs', '--test',
       'scripts/migrations/*.test.ts',
-      'scripts/migrations/extensions/!(bootstrapExtensionPackage|bundledProviderVerification|syncCliBundledExtensionPackaging).test.ts',
+      'scripts/migrations/extensions/!(bootstrapExtensionPackage|syncCliBundledExtensionPackaging).test.ts',
     ],
   },
 ] as const satisfies readonly SharedPackageTestCommand[];

@@ -135,65 +135,58 @@ test('collectProviderExecutableFactPathsV1 closes every managed-runtime declarat
         reasoningControls: 'unknown',
       },
     }],
+    connectedAccounts: [{
+      purpose: 'subscription-auth',
+      service: 'subscription-accounts',
+      required: true,
+      materializationKinds: ['httpHeaders', 'environment'],
+    }, {
+      purpose: 'repository-auth',
+      service: { pluginId: 'acme.accounts', localId: 'repository' },
+      materializationKinds: ['files', 'httpHeaders'],
+    }],
+    requestAuthUses: [{
+      purpose: 'subscription-auth',
+      materialization: {
+        kind: 'httpHeaders',
+        origin: 'https://accounts.example.com',
+        headerNames: ['authorization', 'x-subscription-id'],
+      },
+    }, {
+      purpose: 'repository-auth',
+      materialization: {
+        kind: 'httpHeaders',
+        origin: 'https://repository.example.com',
+        headerNames: ['authorization'],
+      },
+    }],
     managedRuntime: {
       kind: 'managed',
       dependencies: ['gateway-runtime'],
-      connectedAccounts: [{
-        purpose: 'subscription-auth',
-        service: 'subscription-accounts',
-        required: true,
-        materializationKinds: ['httpHeaders', 'environment'],
-      }, {
-        purpose: 'repository-auth',
-        service: { pluginId: 'acme.accounts', localId: 'repository' },
-        materializationKinds: ['files', 'httpHeaders'],
-      }],
-      requestAuthUses: [{
-        purpose: 'subscription-auth',
-        materialization: {
-          kind: 'httpHeaders',
-          origin: 'https://accounts.example.com',
-          headerNames: ['authorization', 'x-subscription-id'],
-        },
-      }, {
-        purpose: 'repository-auth',
-        materialization: {
-          kind: 'httpHeaders',
-          origin: 'https://repository.example.com',
-          headerNames: ['authorization'],
-        },
-      }],
       endpointTemplateIds: ['fixture-openai'],
     },
   });
   const managedRuntime = managedContribution.managedRuntime;
   assert.ok(managedRuntime);
-  const requestAuthUses = managedRuntime.requestAuthUses ?? [];
+  const requestAuthUses = managedContribution.requestAuthUses ?? [];
   const firstRequestAuthUse = requestAuthUses[0];
   assert.ok(firstRequestAuthUse);
 
-  const requestAuthUseChanges = [{
-    ...managedRuntime,
-    requestAuthUses: requestAuthUses.map((use, index) => (
+  const requestAuthUseChanges = [
+    requestAuthUses.map((use, index) => (
       index === 0 ? { ...use, purpose: 'replacement-auth' } : use
     )),
-  }, {
-    ...managedRuntime,
-    requestAuthUses: requestAuthUses.map((use, index) => (
+    requestAuthUses.map((use, index) => (
       index === 0
         ? { ...use, materialization: { ...use.materialization, kind: 'environment' } }
         : use
     )),
-  }, {
-    ...managedRuntime,
-    requestAuthUses: requestAuthUses.map((use, index) => (
+    requestAuthUses.map((use, index) => (
       index === 0
         ? { ...use, materialization: { ...use.materialization, origin: 'https://replacement.example.com' } }
         : use
     )),
-  }, {
-    ...managedRuntime,
-    requestAuthUses: requestAuthUses.map((use, index) => (
+    requestAuthUses.map((use, index) => (
       index === 0
         ? {
             ...use,
@@ -204,10 +197,10 @@ test('collectProviderExecutableFactPathsV1 closes every managed-runtime declarat
           }
         : use
     )),
-  }];
+  ];
   const paths = collectProviderExecutableFactPathsV1(managedContribution);
-  for (const changedManagedRuntime of requestAuthUseChanges) {
-    const changedContribution = { ...managedContribution, managedRuntime: changedManagedRuntime };
+  for (const changedRequestAuthUses of requestAuthUseChanges) {
+    const changedContribution = { ...managedContribution, requestAuthUses: changedRequestAuthUses };
     assert.notDeepEqual(collectProviderExecutableFactPathsV1(changedContribution), paths);
     assert.throws(() => assertBundledProviderVerificationV1({
       buildQualifiedContributionKey: buildQualifiedPluginContributionKey,
@@ -220,69 +213,60 @@ test('collectProviderExecutableFactPathsV1 closes every managed-runtime declarat
 
   const duplicateRequestAuthPurpose = {
     ...managedContribution,
-    managedRuntime: {
-      ...managedRuntime,
-      requestAuthUses: [...requestAuthUses, firstRequestAuthUse],
-    },
+    requestAuthUses: [...requestAuthUses, firstRequestAuthUse],
   };
   assert.equal(ProviderContributionV1Schema.safeParse(duplicateRequestAuthPurpose).success, false);
   assert.equal(ProviderContributionV1Schema.safeParse({
     ...managedContribution,
-    managedRuntime: requestAuthUseChanges[1],
+    requestAuthUses: requestAuthUseChanges[1],
   }).success, false);
 
   const reorderedRequestAuthUses = {
     ...managedContribution,
-    managedRuntime: {
-      ...managedRuntime,
-      requestAuthUses: [...requestAuthUses].reverse().map((use) => ({
-        ...use,
-        materialization: {
-          ...use.materialization,
-          headerNames: [...use.materialization.headerNames].reverse(),
-        },
-      })),
-    },
+    requestAuthUses: [...requestAuthUses].reverse().map((use) => ({
+      ...use,
+      materialization: {
+        ...use.materialization,
+        headerNames: [...use.materialization.headerNames].reverse(),
+      },
+    })),
   };
   assert.deepEqual(collectProviderExecutableFactPathsV1(reorderedRequestAuthUses), paths);
 
   const managedPaths = collectProviderExecutableFactPathsV1(managedContribution)
-    .filter((path) => path.startsWith('managedRuntime.'));
+    .filter((path) => /^(connectedAccounts|managedRuntime|requestAuthUses)\./.test(path));
   assert.deepEqual(managedPaths, [
-    'managedRuntime.connectedAccounts.repository-auth.materializationKinds.files',
-    'managedRuntime.connectedAccounts.repository-auth.materializationKinds.httpHeaders',
-    'managedRuntime.connectedAccounts.repository-auth.service.acme.accounts/repository',
-    'managedRuntime.connectedAccounts.subscription-auth.materializationKinds.environment',
-    'managedRuntime.connectedAccounts.subscription-auth.materializationKinds.httpHeaders',
-    'managedRuntime.connectedAccounts.subscription-auth.required',
-    'managedRuntime.connectedAccounts.subscription-auth.service.subscription-accounts',
+    'connectedAccounts.repository-auth.materializationKinds.files',
+    'connectedAccounts.repository-auth.materializationKinds.httpHeaders',
+    'connectedAccounts.repository-auth.service.acme.accounts/repository',
+    'connectedAccounts.subscription-auth.materializationKinds.environment',
+    'connectedAccounts.subscription-auth.materializationKinds.httpHeaders',
+    'connectedAccounts.subscription-auth.required',
+    'connectedAccounts.subscription-auth.service.subscription-accounts',
     'managedRuntime.dependencies.gateway-runtime',
     'managedRuntime.endpointTemplateIds.fixture-openai',
     'managedRuntime.kind',
-    'managedRuntime.requestAuthUses.repository-auth.materialization.headerNames.authorization',
-    'managedRuntime.requestAuthUses.repository-auth.materialization.kind.httpHeaders',
-    'managedRuntime.requestAuthUses.repository-auth.materialization.origin.https%3A%2F%2Frepository.example.com',
-    'managedRuntime.requestAuthUses.subscription-auth.materialization.headerNames.authorization',
-    'managedRuntime.requestAuthUses.subscription-auth.materialization.headerNames.x-subscription-id',
-    'managedRuntime.requestAuthUses.subscription-auth.materialization.kind.httpHeaders',
-    'managedRuntime.requestAuthUses.subscription-auth.materialization.origin.https%3A%2F%2Faccounts.example.com',
+    'requestAuthUses.repository-auth.materialization.headerNames.authorization',
+    'requestAuthUses.repository-auth.materialization.kind.httpHeaders',
+    'requestAuthUses.repository-auth.materialization.origin.https%3A%2F%2Frepository.example.com',
+    'requestAuthUses.subscription-auth.materialization.headerNames.authorization',
+    'requestAuthUses.subscription-auth.materialization.headerNames.x-subscription-id',
+    'requestAuthUses.subscription-auth.materialization.kind.httpHeaders',
+    'requestAuthUses.subscription-auth.materialization.origin.https%3A%2F%2Faccounts.example.com',
   ]);
 
-  for (const changedManagedRuntime of [{
-    ...managedRuntime,
-    dependencies: ['replacement-runtime'],
+  for (const executableFactChange of [{
+    managedRuntime: { ...managedRuntime, dependencies: ['replacement-runtime'] },
   }, {
-    ...managedRuntime,
-    connectedAccounts: (managedRuntime.connectedAccounts ?? []).map((entry, index) => (
+    connectedAccounts: (managedContribution.connectedAccounts ?? []).map((entry, index) => (
       index === 0 ? { ...entry, purpose: 'replacement-auth' } : entry
     )),
   }, {
-    ...managedRuntime,
-    endpointTemplateIds: ['fixture-anthropic'],
+    managedRuntime: { ...managedRuntime, endpointTemplateIds: ['fixture-anthropic'] },
   }]) {
     const changedContribution = {
       ...managedContribution,
-      managedRuntime: changedManagedRuntime,
+      ...executableFactChange,
     };
     assert.notDeepEqual(collectProviderExecutableFactPathsV1(changedContribution), paths);
     assert.throws(() => assertBundledProviderVerificationV1({
@@ -567,29 +551,22 @@ test('readAndAssertBundledProviderVerificationsV1 requires exactly one record pe
 
 test('all bundled first-party Provider contributions have complete current verification records', async () => {
   const rootDir = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
-  const specs = [
-    ['claude', 'happier.agent.claude', ['ANTHROPIC_PROVIDER_CONTRIBUTION']],
-    ['cliproxyapi', 'happier.provider.cliproxyapi', ['CLIPROXYAPI_PROVIDER_CONTRIBUTION']],
-    ['cloudflare-ai-gateway', 'happier.provider.cloudflare-ai-gateway', ['CLOUDFLARE_AI_GATEWAY_PROVIDER_CONTRIBUTION']],
-    ['deepseek', 'happier.provider.deepseek', ['DEEPSEEK_PROVIDER_CONTRIBUTION']],
-    ['lmstudio', 'happier.provider.lmstudio', ['LMSTUDIO_PROVIDER_CONTRIBUTION']],
-    ['minimax', 'happier.provider.minimax', ['MINIMAX_PROVIDER_CONTRIBUTION', 'MINIMAX_CN_PROVIDER_CONTRIBUTION']],
-    ['ollama', 'happier.provider.ollama', ['OLLAMA_PROVIDER_CONTRIBUTION']],
-    ['openai-models', 'happier.provider.openai', ['OPENAI_PROVIDER_CONTRIBUTION']],
-    ['openrouter', 'happier.provider.openrouter', ['OPENROUTER_PROVIDER_CONTRIBUTION']],
-    ['vercel-ai-gateway', 'happier.provider.vercel-ai-gateway', ['VERCEL_AI_GATEWAY_PROVIDER_CONTRIBUTION']],
-    ['zai', 'happier.provider.zai', ['ZAI_PROVIDER_CONTRIBUTION']],
-  ] as const;
+  const packageIds = [
+    'claude', 'cliproxyapi', 'cloudflare-ai-gateway', 'deepseek', 'lmstudio', 'minimax',
+    'ollama', 'openai-models', 'openrouter', 'vercel-ai-gateway', 'zai',
+  ];
   const todayUtc = new Date().toISOString().slice(0, 10);
-  for (const [pluginPackageId, pluginId, exportNames] of specs) {
-    const module = await import(`../../../packages/plugins/${pluginPackageId}/src/provider/contribution.ts`);
+  for (const pluginPackageId of packageIds) {
+    const { PLUGIN_MANIFEST: manifest } = await import(`../../../packages/plugins/${pluginPackageId}/src/manifest.ts`);
+    const contributions = manifest.contributes?.providers;
+    assert.ok(contributions?.length, `Missing Provider declarations in ${pluginPackageId}`);
     assert.equal(readAndAssertBundledProviderVerificationsV1({
       buildQualifiedContributionKey: buildQualifiedPluginContributionKey,
       rootDir,
       pluginPackageId,
-      pluginId,
-      contributions: exportNames.map((exportName) => module[exportName]),
+      pluginId: manifest.id,
+      contributions,
       todayUtc,
-    }).length, exportNames.length);
+    }).length, contributions.length);
   }
 });
