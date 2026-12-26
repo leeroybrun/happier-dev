@@ -50,6 +50,14 @@ describe('resolveNewSessionFolderChipState', () => {
             .toEqual({ kind: 'none' });
     });
 
+    it('shows the exact selected and last-known folder names when a basename ends with a space', () => {
+        const input = { directoryKind: 'path' as const, selectedPath: '/Users/alice/project ',
+            machineHomeDir: '/Users/alice', machineUnavailableReason: null };
+        expect(resolveNewSessionFolderChipState(input)).toEqual({ kind: 'folder', path: '~/project ' });
+        expect(resolveNewSessionFolderChipState({ ...input, selectedPath: '', lastKnownPath: input.selectedPath }))
+            .toEqual({ kind: 'resolving', lastKnownPath: '~/project ' });
+    });
+
     it('is resolving, never “no folder”, while a folder intent has no path yet', () => {
         expect(resolveNewSessionFolderChipState({ directoryKind: 'path', selectedPath: '  ', machineUnavailableReason: null }))
             .toEqual({ kind: 'resolving', lastKnownPath: null });

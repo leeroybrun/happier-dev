@@ -1,3 +1,5 @@
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
+
 import type { AgentInputFolderChipState } from '@/components/sessions/agentInput/definitions/AgentInputFolderChip';
 import { formatSessionPath } from '@/utils/sessions/formatPathRelativeToHome';
 
@@ -28,8 +30,8 @@ export function resolveNewSessionFolderChipState(params: Readonly<{
         const { repository, folder } = params.broughtCode;
         return repository ? { kind: 'code', repository } : folder ? { kind: 'folder', path: folder } : { kind: 'none' };
     }
-    const path = formatSessionPath(params.selectedPath.trim(), params.machineHomeDir ?? undefined);
-    const lastKnownPath = formatSessionPath(params.lastKnownPath?.trim() ?? '', params.machineHomeDir ?? undefined);
+    const path = formatSessionPath(readWorkspacePathSpellingV1(params.selectedPath) ?? '', params.machineHomeDir ?? undefined);
+    const lastKnownPath = formatSessionPath(readWorkspacePathSpellingV1(params.lastKnownPath) ?? '', params.machineHomeDir ?? undefined);
     if (params.machineUnavailableReason !== null) {
         const displayedPath = path || lastKnownPath;
         return {
