@@ -46,6 +46,9 @@ type PendingRawAssistantFinal = Readonly<{
     possiblePlanRepeat?: true;
 }>;
 
+/** Codex puts each tag on a line of its own and reads an unclosed block to the end. */
+const PROPOSED_PLAN_BLOCK = /^[ \t]*<proposed_plan>[ \t]*$[\s\S]*?(?:^[ \t]*<\/proposed_plan>[ \t]*$|$(?![\s\S]))/gm;
+
 function readString(value: unknown): string | null {
     return typeof value === 'string' ? value : null;
 }
@@ -115,13 +118,16 @@ export function createCodexAppServerAssistantReasoningProjector(params: Readonly
     };
 
     const commitRawAssistantFinal = (pending: PendingRawAssistantFinal): void => {
-        if (pending.text === normalizedAssistantFinals.get(buildPlanStateKey(pending.streamScopeId))) return;
+        const plan = normalizedAssistantFinals.get(buildPlanStateKey(pending.streamScopeId));
+        // Codex sent the plan as an item of its own; its raw message still wraps the same plan in tags.
+        const text = plan === undefined ? pending.text : pending.text.replace(PROPOSED_PLAN_BLOCK, '').trim();
+        if (plan !== undefined && (!text || text === plan.trim())) return;
         const itemId = pending.itemId
             ?? latestAssistantItemIdByStreamScope.get(pending.streamScopeId)
             ?? 'raw-response-item';
         appendStreamFinal(
             buildItemStateKey(pending.streamScopeId, itemId),
-            pending.text,
+            text,
             assistantTextByItemId,
             (deltaText) => {
                 params.bridge.appendAssistantDelta({

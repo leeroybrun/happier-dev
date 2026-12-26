@@ -270,7 +270,7 @@ function installChildCustodyHttpBoundary() {
 
 describe.each(['Session', 'Run'] as const)('Codex in a %s', surface => {
   const parent = { threadId: '$conversation', turnId: '$turn' };
-  it.each([false, true])('shows the complete proposed plan once through reopening (repeated: %s)', async (repeated) => {
+  it.each(['', 'as a message', 'in a raw snapshot with tags'])('shows the complete proposed plan once through reopening (repeated: %s)', async (repeated) => {
     await withCodexEngine(async engine => {
       const { vendor } = engine;
       let liveRunText = '';
@@ -307,7 +307,12 @@ describe.each(['Session', 'Run'] as const)('Codex in a %s', surface => {
           else expect(conversation.shown()).toContain(JSON.stringify(plan));
         }, { timeout: 5_000 });
         expect(conversation.working).toBe(true);
-        if (repeated) await vendor.say(plan);
+        if (repeated === 'as a message') await vendor.say(plan);
+        // Codex 0.177.3 sends this after the plan item when raw items are on, as they are here.
+        if (repeated === 'in a raw snapshot with tags') await vendor.replay!([{ method: 'rawResponseItem/completed', params: { ...parent, item: {
+          type: 'message', id: 'raw-plan', role: 'assistant', phase: 'final_answer',
+          content: [{ type: 'output_text', text: `<proposed_plan>\n${plan}\n</proposed_plan>` }],
+        } } }]);
         await vendor.finishTurn();
         expect(await conversation.outcome()).toEqual({ status: 'completed', reason: '' });
         expect(conversation.asked).toBe(0);

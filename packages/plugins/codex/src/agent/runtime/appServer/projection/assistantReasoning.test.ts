@@ -73,6 +73,23 @@ describe('createCodexAppServerAssistantReasoningProjector', () => {
         expect(recording.assistantOverrides).toEqual([]);
     });
 
+    // Recorded with Codex 0.177.3 in Plan mode: the raw snapshot follows the plan and wraps it in Codex's own tags.
+    it.each([
+        { name: 'nothing else', around: '', shown: '' },
+        { name: 'the words around it', around: 'I read greet.py first.\n', shown: 'I read greet.py first.' },
+    ])('shows a plan once when the raw snapshot wraps it in tags, and keeps $name', async ({ around, shown }) => {
+        const recording = createRecordingBridge();
+        const projector = createCodexAppServerAssistantReasoningProjector({ bridge: recording.bridge });
+        const context = { sidechainId: null, streamScopeId: 'turn_1' };
+        const plan = '## Update `greet()`\n- Say hello.\n';
+        projector.observeStreamUpdate({ type: 'assistant-plan-final', itemId: 'plan', text: plan }, context);
+        projector.observeStreamUpdate({ type: 'assistant-raw-final', itemId: 'message',
+            text: `${around}<proposed_plan>\n${plan}</proposed_plan>` }, context);
+        await projector.flush('turn-end');
+
+        expect(recording.assistantDeltas.map(event => event.deltaText).filter(Boolean)).toEqual([plan, shown].filter(Boolean));
+    });
+
     it('keeps separate Codex assistant items on item-scoped transcript streams', () => {
         const recording = createRecordingBridge();
         const projector = createCodexAppServerAssistantReasoningProjector({ bridge: recording.bridge });
