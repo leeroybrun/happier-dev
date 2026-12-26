@@ -1,3 +1,4 @@
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 export type RepoWorktreeIdentityRow = Readonly<{
     id?: string;
     path: string;
@@ -9,7 +10,7 @@ function normalizeComparableString(rawValue: string | null | undefined): string 
 }
 
 function isVisibleWorktree(row: RepoWorktreeIdentityRow): boolean {
-    return row.isPrunable !== true && normalizeComparableString(row.path).length > 0;
+    return row.isPrunable !== true && readWorkspacePathSpellingV1(row.path) !== null;
 }
 
 export function findVisibleRepoWorktreeById<T extends RepoWorktreeIdentityRow>(
@@ -25,7 +26,7 @@ export function findVisibleRepoWorktreeByPath<T extends RepoWorktreeIdentityRow>
     rows: ReadonlyArray<T> | null | undefined,
     worktreePath: string | null | undefined,
 ): T | null {
-    const normalizedPath = normalizeComparableString(worktreePath);
+    const normalizedPath = readWorkspacePathSpellingV1(worktreePath);
     if (!normalizedPath || !Array.isArray(rows)) return null;
-    return rows.find((row) => isVisibleWorktree(row) && normalizeComparableString(row.path) === normalizedPath) ?? null;
+    return rows.find((row) => row.isPrunable !== true && readWorkspacePathSpellingV1(row.path) === normalizedPath) ?? null;
 }

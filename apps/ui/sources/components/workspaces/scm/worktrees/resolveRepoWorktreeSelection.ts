@@ -1,3 +1,4 @@
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 import {
     findVisibleRepoWorktreeById,
     findVisibleRepoWorktreeByPath,
@@ -11,18 +12,13 @@ export type RepoWorktreeSelectionResolution = Readonly<{
     didRecoverMissingWorktree: boolean;
 }>;
 
-function readNonEmptyPath(rawPath: string | null | undefined, fallbackPath: string): string {
-    const trimmed = String(rawPath ?? '').trim();
-    return trimmed.length > 0 ? trimmed : fallbackPath;
-}
-
 export function resolveRepoWorktreeSelection(input: Readonly<{
     requestedRootPath: string | null | undefined;
     requestedWorktreeId?: string | null | undefined;
     defaultRootPath: string;
     availableWorktrees?: ReadonlyArray<Readonly<{ id?: string; path: string; isPrunable?: boolean }>> | null;
 }>): RepoWorktreeSelectionResolution {
-    const requestedRootPath = readNonEmptyPath(input.requestedRootPath, input.defaultRootPath);
+    const requestedRootPath = readWorkspacePathSpellingV1(input.requestedRootPath) ?? input.defaultRootPath;
     const requestedWorktreeId = typeof input.requestedWorktreeId === 'string' && input.requestedWorktreeId.trim().length > 0
         ? input.requestedWorktreeId.trim()
         : null;
@@ -62,7 +58,7 @@ export function resolveRepoWorktreeSelection(input: Readonly<{
         if (worktree.isPrunable === true) {
             continue;
         }
-        const path = readNonEmptyPath(worktree.path, '');
+        const path = readWorkspacePathSpellingV1(worktree.path);
         if (path) {
             validPaths.add(path);
         }

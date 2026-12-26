@@ -1,3 +1,4 @@
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 import type { WorkspaceRefV1 } from '@/sync/domains/workspaces/workspaceRefModel';
 import { FILE_TARGET_ANCHOR_PARAM_KEYS } from '@/utils/url/sessionFileDeepLink';
 import { serializeScmReviewTarget } from '@/utils/url/scmReviewTargetUrl';
@@ -94,6 +95,17 @@ export function readProjectRouteStringParam(raw: string | string[] | undefined):
     return null;
 }
 
+function readProjectRouteRootPathParam(raw: string | string[] | undefined): string | null {
+    if (Array.isArray(raw)) {
+        for (const value of raw) {
+            const path = readWorkspacePathSpellingV1(value);
+            if (path !== null) return path;
+        }
+        return null;
+    }
+    return readWorkspacePathSpellingV1(raw);
+}
+
 export type ProjectRouteWorktreeSelection = Readonly<{
     requestedRootPath: string;
     requestedWorktreeId: string | null;
@@ -114,8 +126,8 @@ export function readProjectRouteWorktreeSelection(input: Readonly<{
     persistedWorktreeId?: string | null;
 }>): ProjectRouteWorktreeSelection {
     const routeWorktreeId = readProjectRouteStringParam(input.rawWorktreeId);
-    const legacyRoutePath = readProjectRouteStringParam(input.rawLegacyActiveRootPath);
-    const persistedActiveRootPath = readProjectRouteStringParam(input.persistedActiveRootPath ?? undefined);
+    const legacyRoutePath = readProjectRouteRootPathParam(input.rawLegacyActiveRootPath);
+    const persistedActiveRootPath = readWorkspacePathSpellingV1(input.persistedActiveRootPath);
     const persistedWorktreeId = normalizePersistedProjectWorktreeId(
         readProjectRouteStringParam(input.persistedWorktreeId ?? undefined),
     );
@@ -171,8 +183,8 @@ export function readProjectRouteWorktreeSelection(input: Readonly<{
 export function readProjectRouteCheckoutRootPath(input: Parameters<typeof readProjectRouteWorktreeSelection>[0]): string | null {
     const selected = readProjectRouteWorktreeSelection(input);
     if (selected.requestedWorktreeId && selected.requestedRootPath === input.defaultRootPath) {
-        const explicitRoot = readProjectRouteStringParam(input.rawLegacyActiveRootPath);
-        const persistedRoot = readProjectRouteStringParam(input.persistedActiveRootPath ?? undefined);
+        const explicitRoot = readProjectRouteRootPathParam(input.rawLegacyActiveRootPath);
+        const persistedRoot = readWorkspacePathSpellingV1(input.persistedActiveRootPath);
         const persistedId = readProjectRouteStringParam(input.persistedWorktreeId ?? undefined);
         if (!explicitRoot && !(persistedRoot && persistedId === selected.requestedWorktreeId)) return null;
     }
@@ -210,11 +222,11 @@ export function resolveProjectRouteSelectionQuery(input: Readonly<{
             rawActiveRootPath: null,
         };
     }
-    const trimmedActiveRootPath = readProjectRouteStringParam(input.activeRootPath);
-    if (trimmedActiveRootPath && trimmedActiveRootPath !== input.defaultRootPath) {
+    const activeRootPath = readWorkspacePathSpellingV1(input.activeRootPath);
+    if (activeRootPath && activeRootPath !== input.defaultRootPath) {
         return {
             rawWorktreeId: null,
-            rawActiveRootPath: trimmedActiveRootPath,
+            rawActiveRootPath: activeRootPath,
         };
     }
     return {
@@ -344,7 +356,7 @@ export function resolveProjectOpenHref(input: Readonly<{
     persistedActiveRootPath?: string | null;
     persistedWorktreeId?: string | null;
 }>): ProjectRouteHref {
-    const activeRootPath = readProjectRouteStringParam(input.persistedActiveRootPath ?? undefined) ?? input.workspaceRef.rootPath;
+    const activeRootPath = readWorkspacePathSpellingV1(input.persistedActiveRootPath) ?? input.workspaceRef.rootPath;
     const rememberedPage = readProjectPluginSelectionId(input.persistedMobileSurface);
     if (input.deviceType === 'phone' && rememberedPage) return buildProjectRouteHref({
         workspaceRefId: input.workspaceRef.id, serverId: input.workspaceRef.serverId,

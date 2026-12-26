@@ -1,3 +1,4 @@
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 import { normalizeProjectNavigationItemId } from '@/sync/domains/settings/navigationPlacement';
 import { PluginUiDestinationReferenceV1Schema, type PluginUiDestinationReferenceV1 } from '@happier-dev/protocol/plugins/ui';
 import { parsePluginProjectPageRoutePath } from '@/components/plugins/pages/pluginPageRoute';
@@ -110,8 +111,9 @@ export function resolveProjectRoutePathForSurface(input: Readonly<{
         const value = Array.isArray(raw) ? raw[0] : raw;
         if (value !== undefined) searchParams.set(key, value);
     }
+    const activeRootPath = readWorkspacePathSpellingV1(input.rawActiveRootPath);
     if (input.rawWorktreeId?.trim()) searchParams.set('worktreeId', input.rawWorktreeId.trim());
-    else if (input.rawActiveRootPath?.trim()) searchParams.set('activeRootPath', input.rawActiveRootPath.trim());
+    else if (activeRootPath) searchParams.set('activeRootPath', activeRootPath);
     for (const key of ['serverId', 'layoutId', 'comparisonId'] as const) {
         if (input[key] === null) searchParams.delete(key);
         const value = input[key]?.trim();

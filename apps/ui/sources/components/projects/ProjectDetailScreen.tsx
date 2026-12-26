@@ -1,3 +1,4 @@
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 import * as React from 'react';
 import { View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
@@ -232,23 +233,23 @@ function ResolvedProjectDetailScreen(props: ProjectDetailProps & Readonly<{ work
         navigateToSegment({ workspaceRef });
     }, [navigateToSegment]);
     const handleSelectRootPath = React.useCallback(async (path: string) => {
-        const trimmedPath = path.trim();
-        if (!trimmedPath || !workspaceRef || !preferenceKeys) return;
+        const selectedPath = readWorkspacePathSpellingV1(path);
+        if (!selectedPath || !workspaceRef || !preferenceKeys) return;
         if (routeOwnsCheckout) {
-            await props.onSelectRootPath?.(trimmedPath);
+            await props.onSelectRootPath?.(selectedPath);
             return;
         }
-        const nextWorktreeId = trimmedPath === workspaceRef.rootPath
+        const nextWorktreeId = selectedPath === workspaceRef.rootPath
             ? null
-            : (findVisibleRepoWorktreeByPath(availableWorktrees, trimmedPath)?.id ?? null);
+            : (findVisibleRepoWorktreeByPath(availableWorktrees, selectedPath)?.id ?? null);
         const accepted = props.onSelectRootPath
-            ? await props.onSelectRootPath(trimmedPath)
-            : await navigateToSegment({ activeRootPath: trimmedPath, activeWorktreeId: nextWorktreeId, method: 'replace' });
+            ? await props.onSelectRootPath(selectedPath)
+            : await navigateToSegment({ activeRootPath: selectedPath, activeWorktreeId: nextWorktreeId, method: 'replace' });
         if (accepted === false) return;
         if (controlledActiveRootPath == null) {
-            setLocalSelection({ storageKey: preferenceKeys.storageKey, rootPath: trimmedPath });
+            setLocalSelection({ storageKey: preferenceKeys.storageKey, rootPath: selectedPath });
         }
-        persistProjectSelectionUiState(preferenceKeys, trimmedPath, nextWorktreeId ?? PROJECT_ROUTE_ROOT_SENTINEL);
+        persistProjectSelectionUiState(preferenceKeys, selectedPath, nextWorktreeId ?? PROJECT_ROUTE_ROOT_SENTINEL);
     }, [
         availableWorktrees,
         controlledActiveRootPath,

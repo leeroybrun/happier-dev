@@ -1,3 +1,4 @@
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 import { normalizePluginUiSubPathV1, PluginUiDestinationReferenceV1Schema } from '@happier-dev/protocol/plugins/ui';
 import { machinePageHref } from '@/components/machines/page/machinePageHref';
 import { reviewViewRoute } from '@/components/artifacts/artifactViewRoute';
@@ -164,8 +165,9 @@ export function buildPluginProjectPageRoutePath(input: Readonly<{
     const root = `/projects/${encodeURIComponent(input.workspaceRefId)}/plugins/${encodeURIComponent(input.pluginId)}/${encodeURIComponent(input.localId)}`;
     const query = new URLSearchParams();
     if (input.serverId?.trim()) query.set('serverId', input.serverId.trim());
+    const activeRootPath = readWorkspacePathSpellingV1(input.rawActiveRootPath);
     if (input.rawWorktreeId?.trim()) query.set('worktreeId', input.rawWorktreeId.trim());
-    else if (input.rawActiveRootPath?.trim()) query.set('activeRootPath', input.rawActiveRootPath.trim());
+    else if (activeRootPath) query.set('activeRootPath', activeRootPath);
     return appendPluginPageRouteSubPath(query.size ? `${root}?${query}` : root, input.subPath ?? '');
 }
 

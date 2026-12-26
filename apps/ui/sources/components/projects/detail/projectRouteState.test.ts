@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceRefV1 } from '@/sync/domains/workspaces/workspaceRefModel';
+import { resolveRepoWorktreeSelection } from '@/components/workspaces/scm/worktrees/resolveRepoWorktreeSelection';
 import { PROJECT_PAGES } from '@/components/workspaceCockpit/project/projectPages';
-import { buildProjectNewSessionOrigin, buildProjectRouteHref, readProjectAttachedDashboardSelection, readProjectCodeRouteLocation, readProjectFileRouteTarget, readProjectRouteCheckoutRootPath, readProjectRouteWorktreeSelection, resolveProjectOpenHref, resolveProjectRouteHeaderTitle, resolveProjectAuthoringReturn, readProjectSessionAuthoringOrigin } from './projectRouteState';
+import { buildProjectNewSessionOrigin, buildProjectNewSessionSeed, buildProjectRouteHref, readProjectAttachedDashboardSelection, readProjectCodeRouteLocation, readProjectFileRouteTarget, readProjectRouteCheckoutRootPath, readProjectRouteWorktreeSelection, resolveProjectOpenHref, resolveProjectRouteHeaderTitle, resolveProjectAuthoringReturn, readProjectSessionAuthoringOrigin } from './projectRouteState';
 
 const workspaceRef: WorkspaceRefV1 = { id: 'wr_1', serverId: 'home-a', machineId: 'machine-a',
     rootPath: '/repo', label: 'Project Alpha', createdAtMs: 1, lastOpenedAtMs: null };
@@ -65,6 +66,45 @@ describe('project route state', () => {
         expect(new URL(personal, 'https://happier.test').searchParams.has('dashboardSourceId')).toBe(false);
         expect(readProjectAttachedDashboardSelection({ dashboardArtifactId: 'shared-artifact' })).toEqual({ sourceId: '', artifactId: 'shared-artifact' });
     });
+    it.each([
+        { kind: 'builtin', page: 'overview' },
+        { kind: 'plugin', destination: { pluginId: 'acme.tools', localId: 'builds' }, subPath: '' },
+    ] as const)('starts a new Session in the literal $kind Project checkout', selection => {
+        const defaultRootPath = '/workspace/project';
+        const directory = '/workspace/project ';
+        const href = buildProjectRouteHref({
+            workspaceRefId: workspaceRef.id, serverId: workspaceRef.serverId, selection,
+            activeRootPath: directory, defaultRootPath,
+        });
+        const params = new URL(href, 'https://happier.test').searchParams;
+        const selectionFromRoute = readProjectRouteWorktreeSelection({
+            defaultRootPath,
+            rawLegacyActiveRootPath: params.get('activeRootPath') ?? undefined,
+            rawWorktreeId: params.get('worktreeId') ?? undefined,
+        });
+        const checkout = resolveRepoWorktreeSelection({
+            ...selectionFromRoute,
+            defaultRootPath,
+            availableWorktrees: [{ id: 'base', path: defaultRootPath }, { id: 'neighbor', path: directory }],
+        });
+        expect(buildProjectNewSessionSeed({ ...workspaceRef, rootPath: checkout.resolvedRootPath }).placement).toMatchObject({
+            kind: 'exactTarget', directory,
+        });
+    });
+
+    it('starts a new Session in the saved worktree beside the Project base checkout', () => {
+        const defaultRootPath = '/workspace/project';
+        const directory = '/workspace/project ';
+        const rootPath = readProjectRouteCheckoutRootPath({
+            defaultRootPath, rawWorktreeId: 'worktree', persistedWorktreeId: 'worktree',
+            persistedActiveRootPath: directory,
+        });
+        if (rootPath === null) throw new Error('Project checkout was unavailable');
+        expect(buildProjectNewSessionSeed({ ...workspaceRef, rootPath }).placement).toMatchObject({
+            kind: 'exactTarget', directory,
+        });
+    });
+
     it('requires root proof for a worktree hint, but accepts explicit or matching persisted base checkout roots', () => {
         const input = { defaultRootPath: '/repo', rawWorktreeId: 'worktree' };
         expect(readProjectRouteCheckoutRootPath(input)).toBeNull();

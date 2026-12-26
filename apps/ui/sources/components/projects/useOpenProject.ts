@@ -1,3 +1,4 @@
+import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 import * as React from 'react';
 import { useRouter } from '@/components/appShell/workspace/destinationRoute';
 import { captureMountedWorkspaceAction, resolveWorkspaceUiActionOutcome } from '@/components/appShell/workspace/workspaceActionRuntime';
@@ -95,9 +96,9 @@ export function useOpenProject(): OpenProject {
         const preferenceKeys = resolveProjectSelectionPreferenceKeys(refs, workspaceRef);
         const { activeRootPath: persistedActiveRootPath, worktreeId: persistedWorktreeId } = readProjectSelectionUiState(preferenceKeys);
         const scopeId = buildProjectPaneScopeId(workspaceRef.id, workspaceRef.serverId);
-        const projectScope = workspaceScopeFromProject(workspaceRef, options?.activeRootPath?.trim()
-            || persistedActiveRootPath
-            || workspaceRef.rootPath);
+        const projectScope = workspaceScopeFromProject(workspaceRef, readWorkspacePathSpellingV1(options?.activeRootPath)
+            ?? persistedActiveRootPath
+            ?? workspaceRef.rootPath);
         const activeRootPath = projectScope.rootPath;
         const activeWorktreeId = activeRootPath === workspaceRef.rootPath
             ? null
