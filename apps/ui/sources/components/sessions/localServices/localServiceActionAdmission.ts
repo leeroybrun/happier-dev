@@ -27,8 +27,8 @@ export type LocalServiceEffectReview = Readonly<{
 }>;
 
 export type LocalServiceSetupConsentReview = Readonly<{
-    actionId: LocalServiceEffectReview['actionId'];
-    target: LocalServiceLaunchTarget;
+    actionId: LocalServiceEffectReview['actionId'] | 'projects.service.relocate';
+    target: Pick<LocalServiceLaunchTarget, 'id' | 'workspace'>;
     consent: ProjectSetupConsentFailureDetailsV1;
     signal?: AbortSignal;
 }>;

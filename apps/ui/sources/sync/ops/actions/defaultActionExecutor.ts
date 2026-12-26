@@ -906,6 +906,8 @@ function deferActionPort<T>(create: () => T): () => T {
   /** Private native presentation; only the canonical Action policy decides whether to ask. */
   presentUserActionConfirmation?: NonNullable<ActionExecutorDeps['presentUserActionConfirmation']>;
   defaultUiConfirmationActionId?: ActionId;
+  /** The originating App view presents the destination Setup owner's review. */
+  reviewProjectServiceMoveSetup?: import('./moveServiceFromDevice').ReviewProjectServiceMoveSetup;
   /** Retire a mounted native review before decision without interrupting an admitted effect. */
   nativeConfirmationSignal?: AbortSignal;
   presentReissuedApiToken?: ProjectSourceTeamMoveRevealApiToken;
@@ -1174,7 +1176,8 @@ function deferActionPort<T>(create: () => T): () => T {
         isForeignMachine: (machineId: string) => isUiAccountActionForeignMachine(accountContext, machineId),
         moveServiceFromDevice: async (move, context) => {
           const device = await import('./moveServiceFromDevice');
-          return await device.movesServiceFromDevice(accountContext, move, context) ? device.moveServiceFromDevice(accountContext, move, context) : null;
+          return await device.movesServiceFromDevice(accountContext, move, context)
+            ? device.moveServiceFromDevice(accountContext, move, context, opts?.reviewProjectServiceMoveSetup) : null;
         } } : {}),
     },
   }, accountContext?.accountLifetime, async (args) => {

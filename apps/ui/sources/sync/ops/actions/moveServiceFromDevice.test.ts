@@ -47,7 +47,7 @@ const selection = { kind: 'manifest' as const, name: 'web' };
 
 type Fault = 'copy_conflict' | 'stop_refused' | 'start_refused' | 'start_failed' | 'left_the_page' | undefined;
 
-async function moveWeb(fault?: Fault) {
+async function moveWeb(fault?: Fault, setupChoice?: 'accept' | 'decline') {
     const credentials = { token: createAccountTokenForTests(accountId, { currentAccount: true }), secret: encodeBase64(secret, 'base64url') };
     const encryption = await createEncryptionFromAuthCredentials(credentials);
     const projects = createProjectAccountRowCipherV1({ mode: 'e2ee', randomBytes: getRandomBytes,
@@ -73,13 +73,15 @@ async function moveWeb(fault?: Fault) {
         };
         return { status: 'succeeded', currentTarget: service(to, 'web-2') };
     };
-    const answers: Readonly<Partial<Record<ActionId, (input: Record<string, unknown>) => unknown>>> = {
+    const answers: Readonly<Partial<Record<ActionId, (input: Record<string, unknown>, machineId: string) => unknown>>> = {
         'workspace.sync.relationship.flush': () => ({ v: 1, relationshipId: link.relationshipId, status: { relationshipId: link.relationshipId,
             controllerMachineId: FROM, state: fault === 'copy_conflict' ? 'conflicted' : 'watching', alphaPath: from.rootPath, betaPath: to.rootPath,
             mode: 'keep_synced', endpointStates: { alpha: endpoint, beta: endpoint }, conflictCount: fault === 'copy_conflict' ? 1 : 0, lastCycleObservedAtMs: 1 } }),
-        'projects.inspect': () => ProjectDefinitionInspectOutputSchema.parse({ definition: { basis: { kind: 'absent' }, document: null }, importCandidates: [], setupReview,
+        'projects.inspect': (_input, machineId) => ProjectDefinitionInspectOutputSchema.parse({ definition: { basis: { kind: 'absent' }, document: null }, importCandidates: [], setupReview,
             detection: { entries: [], toolchains: [], devcontainers: [], coverage: 'complete', diagnostics: [] },
-            setupReadiness: { kind: 'notRequired', reviewedEffectDigest: setupReview.reviewedEffectDigest }, setupConsent: { kind: 'admitted' } }),
+            setupReadiness: { kind: setupChoice ? 'unprepared' : 'notRequired', reviewedEffectDigest: setupReview.reviewedEffectDigest },
+            setupConsent: setupChoice && machineId === TO
+                ? { kind: 'required', code: 'project_setup_consent_required' } : { kind: 'admitted' } }),
         'localServices.actions.stopManaged': input => {
             if (fault === 'left_the_page') page.abort();
             return { v: 1, requestId: input.requestId, action: 'stop_managed', status: fault === 'stop_refused' ? 'failed' : 'succeeded',
@@ -102,7 +104,7 @@ async function moveWeb(fault?: Fault) {
             requesterInvocation: 'optional', execute: (input, { invocation }) => {
                 steps.push(`${actionId} @ ${machineId}`);
                 readable.set(`${actionId} @ ${machineId}`, invocation?.requesterPolicy?.projectRows);
-                return answers[actionId]!(input as Record<string, unknown>);
+                return answers[actionId]!(input as Record<string, unknown>, machineId);
             } }));
     }
     const rows = () => [...[from, to].map(value => ({ key: { kind: 'workspace-ref' as const, serverId: serverIdentityId, id: value.id }, value })),
@@ -148,7 +150,12 @@ async function moveWeb(fault?: Fault) {
         const move = ProjectServiceRelocateInputV1Schema.parse({ workspace, serviceName: 'web', sourceMachineId: FROM, requestId: 'move-web',
             currentTarget: service(from, 'web-1'), destination, selectedTarget: { machineId: TO }, setupReview,
             desiredPlacement: { workspace, serviceName: 'web', expectedRevision: 'absent', expected: { kind: 'absent' }, value: { runsOn: destination, unavailable: 'fail' } } });
-        const result = await createDefaultActionExecutor().executeConfirmed('projects.service.relocate', move,
+        const result = await createDefaultActionExecutor({
+            reviewProjectServiceMoveSetup: async ({ workspace }) => {
+                steps.push(`review @ ${workspace.machineId}`);
+                return setupChoice === 'accept';
+            },
+        }).executeConfirmed('projects.service.relocate', move,
             { surface: 'ui', authority: 'present_user', serverId: scope.serverId, signal: page.signal });
         return { result, steps, readable, unexpected, from, to, link };
     } finally {
@@ -166,6 +173,22 @@ function readTargetMachineId(init?: RequestInit): string | undefined {
 }
 
 describe("an encrypted person moves a service between somebody else's computers", () => {
+    it('reviews setup at the destination before stopping the origin and starts only after the person agrees', async () => {
+        const { result, steps } = await moveWeb(undefined, 'accept');
+        expect(result).toMatchObject({ ok: true, result: { status: 'moved', currentTarget: { machineId: TO } } });
+        expect(steps).toEqual([
+            `workspace.sync.relationship.flush @ ${FROM}`, `projects.inspect @ ${TO}`, `review @ ${TO}`, 'place saved',
+            `localServices.actions.stopManaged @ ${FROM}`, `workspace.sync.relationship.flush @ ${FROM}`,
+            `localServices.launcher.start @ ${TO}`,
+        ]);
+    });
+
+    it('leaves the running service and its placement alone when the person declines setup', async () => {
+        const { result, steps } = await moveWeb(undefined, 'decline');
+        expect(result).toMatchObject({ ok: false, errorCode: 'cancelled' });
+        expect(steps).toEqual([`workspace.sync.relationship.flush @ ${FROM}`, `projects.inspect @ ${TO}`, `review @ ${TO}`]);
+    });
+
     it('copies, stops, and starts it there, and shows each computer only its own folder', async () => {
         const { result, steps, readable, unexpected, from, to } = await moveWeb();
         expect(result, JSON.stringify({ result, steps, unexpected })).toMatchObject({ ok: true, result: { status: 'moved', currentTarget: { machineId: TO, managedServiceId: 'web-2' } } });

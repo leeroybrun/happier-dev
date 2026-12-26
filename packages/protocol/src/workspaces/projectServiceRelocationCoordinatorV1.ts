@@ -1,6 +1,7 @@
 import { projectActionFailureCauseV1, type ActionExecuteResult, type ActionExecuteFailure, type ActionFailureCauseV1 } from '../actions/actionExecutionResult.js';
 import type { ActionExecutorContext } from '../actions/executor/types.js';
 import { ProjectDefinitionInspectOutputSchema } from '../actions/projectDefinitionActionFamily.js';
+import { ProjectSetupConsentFailureDetailsV1Schema, type ProjectSetupConsentFailureDetailsV1 } from '../actions/projectSetupConsentFailure.js';
 import { createCanonicalJsonSigningInput } from '../crypto/canonicalJson.js';
 import { LocalServiceActionResultV1Schema, LocalServiceManagedServiceActionTargetV1Schema, type LocalServiceActionTargetV1, type ProjectServiceDeclarationRefV1 } from '../local/services/actions/v1.js';
 import { DaemonLocalServiceLauncherStartResponseV1Schema, isLocalServiceStateRunningV1, LocalServiceLauncherSnapshotV1Schema, type DaemonLocalServiceLauncherStartResponseV1, type LocalServiceLaunchTargetV1 } from '../local/services/launcher/v1.js';
@@ -63,7 +64,8 @@ export function createProjectServiceMoveChildPorts(request: ProjectServiceReloca
   execute: ((action: ProjectServiceMoveChildActionId, input: unknown) => Promise<ActionExecuteResult>) | undefined,
   host: Readonly<{
     readIncumbentWorkspace(signal?: AbortSignal): Promise<WorkspaceRefV1 | undefined>;
-    readSetupInspectionInput(signal?: AbortSignal): Promise<unknown>;
+    readSetupInspectionInput(signal: AbortSignal | undefined, destination: WorkspaceRefV1): Promise<unknown>;
+    reviewSetupConsent?(destination: WorkspaceRefV1, consent: ProjectSetupConsentFailureDetailsV1, signal?: AbortSignal): Promise<boolean>;
     onObservationFailure?(error: unknown): void;
   }>): Pick<ProjectServiceRelocationPorts, 'readService' | 'saveDesiredPlacement' | 'stopService' | 'reviewDestinationSetup' | 'startService'> {
   const refuse = refuseProjectServiceMove;
@@ -122,12 +124,10 @@ export function createProjectServiceMoveChildPorts(request: ProjectServiceReloca
       const errorCode = stopped.reasonCode ?? 'stop_unconfirmed';
       return { ok: false, errorCode, error: errorCode };
     },
-    async reviewDestinationSetup(_request, _destination, signal) {
+    async reviewDestinationSetup(_request, destination, signal) {
       if (!execute || !request.setupReview) return refuse('project_setup_review_unavailable');
-      const inspectionInput = await host.readSetupInspectionInput(signal);
+      const inspectionInput = await host.readSetupInspectionInput(signal, destination);
       if (!inspectionInput) return refuse('project_setup_review_unavailable');
-      // Review the incoming SOURCE effect, not the stale destination manifest.
-      // Setup's owner consumes this Move's admitted decision without executing it.
       const result = await execute('projects.inspect', inspectionInput);
       signal?.throwIfAborted();
       if (!result.ok) return refuse(result.errorCode ?? 'project_setup_review_unavailable', result.error, result.failureCause);
@@ -136,8 +136,17 @@ export function createProjectServiceMoveChildPorts(request: ProjectServiceReloca
       if (inspected.data.definition.document?.status === 'invalid') return refuse('invalid_manifest');
       if (inspected.data.setupReview.reviewedEffectDigest !== request.setupReview.reviewedEffectDigest) return refuse('project_setup_effect_changed');
       const consent = inspected.data.setupConsent;
-      return consent?.kind === 'admitted' ? { status: 'admitted' }
-        : refuse(consent?.code ?? 'project_setup_review_unavailable');
+      if (consent?.kind === 'admitted') return { status: 'admitted' };
+      if (consent?.kind === 'required' && host.reviewSetupConsent) {
+        const review = ProjectSetupConsentFailureDetailsV1Schema.safeParse({
+          kind: 'pendingApproval', code: consent.code, ...inspected.data.setupReview,
+        });
+        if (review.success) {
+          const accepted = await host.reviewSetupConsent(destination, review.data, signal);
+          return accepted ? { status: 'admitted' } : refuse('cancelled');
+        }
+      }
+      return refuse(consent?.code ?? 'project_setup_review_unavailable');
     },
     async startService(startRequest, destination, signal) {
       if (!execute) return { status: 'failed', reasonCode: 'launcher_start_unavailable' };

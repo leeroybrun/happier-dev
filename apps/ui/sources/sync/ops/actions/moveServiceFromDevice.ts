@@ -6,8 +6,10 @@ import { projectActionOperationFailure } from '@happier-dev/protocol/actions/ope
 import { ProjectWorkerStatusResultV1Schema } from '@happier-dev/protocol/actions/specs/projectWorkers';
 import { WorkspaceSyncRelationshipFlushActionOutputV1Schema } from '@happier-dev/protocol/sessions/control/handoff/workspaceSyncSchemas';
 import { createProjectServiceMoveChildPorts, createProjectServiceRelocation, refuseProjectServiceMove } from '@happier-dev/protocol/workspaces/projectServiceRelocationCoordinatorV1';
-import { projectServiceMoveInspectionInput, projectServiceMoveStatusInput, type ProjectServiceRelocateInputV1 } from '@happier-dev/protocol/workspaces/projectServiceRelocationV1';
+import { projectServiceMoveInspectionInput, projectServiceMoveStartInput, projectServiceMoveStatusInput, type ProjectServiceRelocateInputV1 } from '@happier-dev/protocol/workspaces/projectServiceRelocationV1';
+import type { ProjectSetupConsentFailureDetailsV1 } from '@happier-dev/protocol/actions/projectSetupConsentFailure';
 import { isManagedWorkspaceRefV2 } from '@happier-dev/protocol/workspaces/workspaceRefV1';
+import { workspaceAddressFromRefV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
 import { prepareWorkspaceSyncBetween, resolveWorkspaceSyncWorkerTarget } from '@happier-dev/protocol/workspaces/workspaceSyncWorkerPreparationV1';
 import { createUiProjectAccountRowsClient } from '@/sync/api/projects/projectAccountRowsClient';
 import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
@@ -16,16 +18,26 @@ import { isUiAccountActionForeignMachine } from './accountActionDeps';
 import { readUiWorkspaceSyncChildMachineFacts } from '../workspaceSyncChildMachineFacts';
 
 /** Another person's computer can't read an encrypted person's folder links, so this device takes the steps of their Move. */
-export async function movesServiceFromDevice(account: LazyActionAccountContext, move: ProjectServiceRelocateInputV1,
-    context: ActionExecutorContext): Promise<boolean> {
+export async function movesServiceFromDevice(account: LazyActionAccountContext, move: Pick<ProjectServiceRelocateInputV1, 'sourceMachineId'> & Readonly<{
+    currentTarget: Readonly<{ machineId: string }>;
+    selectedTarget: Readonly<{ machineId: string }>;
+}>, context: ActionExecutorContext): Promise<boolean> {
     return isPresentUserHostInvocation(context)
         && [move.sourceMachineId, move.currentTarget.machineId, move.selectedTarget.machineId]
             .some(machineId => machineId !== undefined && isUiAccountActionForeignMachine(account, machineId))
         && await account.resolveAccountMode(context.signal) === 'e2ee';
 }
 
+export type ReviewProjectServiceMoveSetup = (review: Readonly<{
+    workspace: ReturnType<typeof workspaceAddressFromRefV1>;
+    targetId: string;
+    consent: ProjectSetupConsentFailureDetailsV1;
+    signal?: AbortSignal;
+}>) => Promise<boolean>;
+
 /** Each step is a request the person can already make; each computer receives only its own folder rows. */
-export async function moveServiceFromDevice(account: LazyActionAccountContext, move: ProjectServiceRelocateInputV1, context: ActionExecutorContext) {
+export async function moveServiceFromDevice(account: LazyActionAccountContext, move: ProjectServiceRelocateInputV1,
+    context: ActionExecutorContext, reviewSetupConsent?: ReviewProjectServiceMoveSetup) {
     const { createDefaultActionExecutor } = await import('./defaultActionExecutor');
     // The Move's own rule has asked the person or let it start, and covers each step it consists of, as on a computer that does it.
     const execute = (actionId: ActionId, input: unknown) => createDefaultActionExecutor().executeConfirmed(actionId, input,
@@ -64,10 +76,13 @@ export async function moveServiceFromDevice(account: LazyActionAccountContext, m
         ...createProjectServiceMoveChildPorts(move, execute, {
             readIncumbentWorkspace: async signal => (await readOnce(signal)).workspaceRefs.find(ref =>
                 ref.machineId === move.currentTarget.machineId && ref.id === move.currentTarget.workspaceId),
-            readSetupInspectionInput: async signal => {
-                const source = (await readOnce(signal)).workspaceRefs.find(ref => ref.id === move.workspace.refId);
-                return source ? projectServiceMoveInspectionInput(source, true) : undefined;
-            },
+            readSetupInspectionInput: async (_signal, destination) => projectServiceMoveInspectionInput(destination, true),
+            ...(reviewSetupConsent ? { reviewSetupConsent: (destination, consent, signal) =>
+                reviewSetupConsent({
+                    workspace: workspaceAddressFromRefV1(destination),
+                    targetId: projectServiceMoveStartInput(move, destination).targetId,
+                    consent, signal,
+                }) } : {}),
         }),
         resolveDestination: async (_request, signal) => {
             try {

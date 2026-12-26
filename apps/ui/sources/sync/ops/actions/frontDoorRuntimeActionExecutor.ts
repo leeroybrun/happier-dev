@@ -22,7 +22,7 @@ export type FrontDoorActionExecute = ActionExecutorLike['execute'] & Pick<Return
 export type FrontDoorRuntimeActionExecute = (
   args: Omit<RuntimeActionExecuteArgs, 'actionId'> & Readonly<{ actionId: ActionId }>,
   options?: Pick<NonNullable<Parameters<typeof createDefaultActionExecutor>[0]>,
-    'presentUserActionConfirmation' | 'defaultUiConfirmationActionId'>,
+    'presentUserActionConfirmation' | 'defaultUiConfirmationActionId' | 'reviewProjectServiceMoveSetup'>,
 ) => Promise<unknown>;
 /** A runtime surface retains the same front door for preparation and designed confirmation. */
 export type FrontDoorRuntimeActionExecutor = FrontDoorRuntimeActionExecute & Readonly<{
@@ -185,7 +185,8 @@ export function createFrontDoorRuntimeActionExecutor(
   const execute = createFrontDoorActionExecute(executor);
   const runtimeExecute: FrontDoorRuntimeActionExecute = async ({ actionId, input, context }, options) => {
     // Presentation stays private to this invocation; the shared policy still decides whether to ask.
-    const dispatch = options?.presentUserActionConfirmation ? createFrontDoorActionExecute(executor, options) : execute;
+    const dispatch = options?.presentUserActionConfirmation || options?.reviewProjectServiceMoveSetup
+      ? createFrontDoorActionExecute(executor, options) : execute;
     const result = await dispatch(actionId, input, context);
     return result.ok ? result.result : result;
   };
