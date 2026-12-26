@@ -618,7 +618,9 @@ describe('app/_layout init resilience', () => {
         await vi.waitFor(() => expect(ownRows()).toEqual([]));
     });
 
-    it('provides the main app tab state to the root sidebar shell', async () => {
+    it('publishes the Sessions tab to the Agent UI context on the phone shell', async () => {
+        mockedPlatformOS = 'android';
+        shellChromeState.isTablet = false;
         const screen = await renderSettledRootLayout();
 
         const { readCurrentUiContextActionReader } = await import('@/components/appShell/currentUiContext/currentUiContextActionRuntime');
@@ -658,7 +660,7 @@ describe('app/_layout init resilience', () => {
         const { readCurrentUiContextActionReader } = await import('@/components/appShell/currentUiContext/currentUiContextActionRuntime');
         const reader = readCurrentUiContextActionReader({ surface: 'ui', signal: new AbortController().signal });
         expect(reader?.readCurrentUiContext()).toEqual(expect.objectContaining({
-            navigation: expect.objectContaining({ area: 'app', screen: 'tab.sessions' }),
+            navigation: { area: 'app', presentation: 'screen', screen: 'home', title: 'common.home' },
             commands: [],
         }));
         const currentUiProvider = screen.findByType(components.CurrentUiContextProvider);
