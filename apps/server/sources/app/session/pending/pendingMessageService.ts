@@ -5054,7 +5054,11 @@ export async function resolveAcceptedPendingDelivery(params: {
                     return { ok: false, error: "forbidden" } as const;
                 }
                 if (targetExecutionRunId !== null) {
-                    if (existing.status !== "queued" || existing.deliveryState !== "delivering") {
+                    // Publisher registration can mark a previously dispatched claim uncertain while its Agent is still finishing.
+                    const settlingUncertainClaim = existing.deliveryState === "blocked"
+                        && existing.deliveryBlockedReason === "delivery_outcome_uncertain"
+                        && existing.providerAction !== null;
+                    if (existing.status !== "queued" || (existing.deliveryState !== "delivering" && !settlingUncertainClaim)) {
                         return { ok: false, error: "not-materialized" } as const;
                     }
                     const content = existing.content as PrismaJson.SessionPendingMessageContent;

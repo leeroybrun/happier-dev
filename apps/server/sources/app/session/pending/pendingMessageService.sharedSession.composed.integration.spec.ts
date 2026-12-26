@@ -2370,6 +2370,43 @@ describe("pendingMessageService (shared sessions)", () => {
         expect(await db.sessionMessage.count({ where: { sessionId: session.id } })).toBe(0);
     });
 
+    it.each(["kept Run", "ordinary Session"] as const)("settles the Agent's accepted input after the %s reconnects", async (destination) => {
+        const owner = await createAccount("reconnected-publisher-owner");
+        const session = await createSession(owner.id);
+        const publisher = await createCurrentPendingPublisher({ accountId: owner.id, sessionId: session.id });
+        await db.machine.update({ where: { id: publisher.machineId }, data: {
+            installationId: `install-${publisher.machineId}`,
+            operationProtocolCapabilities: { sessionInputAdmission: { protocolVersions: [1, 2, 3] } },
+            operationProtocolCapabilitiesRevision: 1,
+        } });
+        const target = destination === "kept Run"
+            ? { targetExecutionRunId: "kept-run", expectedSidechainId: "kept-sidechain" }
+            : {};
+        const input = { actorUserId: owner.id, sessionId: session.id, localId: "accepted-offline" };
+        expect(await enqueuePendingMessage({ ...input, targetMachineId: publisher.machineId,
+            targetExecutionRunId: target.targetExecutionRunId, ciphertext: "first-input" }))
+            .toMatchObject({ ok: true, didWrite: true });
+        expect(await materializeNextPendingMessage({ ...input, ...target, publisherAuthority: publisher }))
+            .toMatchObject({ ok: true, didMaterialize: true, message: { localId: input.localId, providerAction: "send" } });
+
+        const binding = { accountId: owner.id, sessionId: session.id, machineId: publisher.machineId };
+        const reconnected = await createSessionPublisherPresence().registerPublisher({
+            socket: {}, binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
+        });
+        if (reconnected.status !== "registered") throw new Error(`publisher reconnect failed: ${reconnected.status}`);
+        const publisherAuthority = { ...binding, committedFence: reconnected.committedFence };
+        expect(await db.sessionPendingMessage.findUniqueOrThrow({ where: { sessionId_localId: {
+            sessionId: session.id, localId: input.localId,
+        } } })).toMatchObject({ status: "queued", deliveryState: "blocked", deliveryBlockedReason: "delivery_outcome_uncertain", providerAction: "send" });
+        expect(await db.sessionMessage.count({ where: { sessionId: session.id, localId: input.localId } })).toBe(0);
+
+        const accepted = { ...input, ...target, publisherAuthority };
+        await expect(resolveAcceptedPendingDelivery(accepted)).resolves.toMatchObject({ ok: true, didResolve: true });
+        await expect(resolveAcceptedPendingDelivery(accepted)).resolves.toMatchObject({ ok: true, didResolve: false });
+        expect(await db.sessionMessage.count({ where: { sessionId: session.id, localId: input.localId,
+            sidechainId: target.expectedSidechainId ?? null } })).toBe(1);
+    });
+
     it("settles target input authority without publishing its user anchor before runtime acceptance", async () => {
         harness.resetEnv({ HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY: "optional" });
         const owner = await createAccount("target-authority-owner");
