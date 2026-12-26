@@ -5,6 +5,7 @@ import { ApprovalRequestV1Schema, ApprovalRequestV2Schema, type ApprovalRequestV
 import { ActionOperationCredentialUseV1Schema } from './actionExecutionResult.js';
 import { ActionSpecSchema, getActionSpec } from './actionSpecs.js';
 import { SESSION_PRESET_BODY_VERSION } from '../profiles/v2/schema.js';
+import { SCM_WORKTREE_REMOVE_AUTHORIZATION_TOKEN } from '../scm/worktrees.js';
 import { readActionSchemaTopLevelFieldNames } from './actionCliProjection.js';
 import { MACHINE_PRESET_ACTION_IDS_V1 } from '../machines/managed/machinePresetActionIdsV1.js';
 import { MANAGED_MACHINE_ACTION_IDS_V1 } from '../machines/managed/actionIdsV1.js';
@@ -358,6 +359,22 @@ describe('approval field presentation', () => {
         target: ' endpoint ', enabled: false, count: 42, credential: { _isSecretValue: true } }]) }),
     ]) } });
     expect(JSON.stringify(admission)).not.toContain('private');
+  });
+
+  it('shows the worktree and loss count without presenting request literals as prior confirmation', () => {
+    const spec = getActionSpec('scm.worktree.remove');
+    const actionArgs = spec.inputSchema.parse({
+      cwd: '/repo', worktreePath: '/repo/.dev/worktree/mv-e-phone', discardUncommittedChanges: 2,
+      confirmed: true, authorizationToken: SCM_WORKTREE_REMOVE_AUTHORIZATION_TOKEN,
+    });
+    const { rows, unrepresentable } = describeApprovalActionFields({ actionId: spec.id, actionArgs, status: 'open' });
+    expect(unrepresentable).toBeNull();
+    expect(rows.filter(row => row.kind === 'value' && !row.technical)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: 'worktreePath', value: '/repo/.dev/worktree/mv-e-phone' }),
+      expect.objectContaining({ path: 'discardUncommittedChanges', value: '2' }),
+    ]));
+    expect(rows.map(row => row.path)).not.toContain('confirmed');
+    expect(rows.map(row => row.path)).not.toContain('authorizationToken');
   });
 
   it('keeps a structured value\'s commit hashes and Git refs under Technical details, its address and branch in view', () => {

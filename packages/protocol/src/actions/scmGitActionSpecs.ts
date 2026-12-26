@@ -203,6 +203,15 @@ const ScmRemotePushActionInputSchema = lazyZodSchema(() => z.safeExtend(scm.ScmR
 }));
 export type ScmRemotePushActionInput = z.infer<typeof ScmRemotePushActionInputSchema>;
 
+const worktreeRemoveInputFields = [
+  { path: 'cwd', title: 'cwd', widget: 'text' },
+  { path: 'worktreePath', title: 'worktree Path', widget: 'text' },
+  { path: 'confirmed', title: 'confirmed', widget: 'boolean' },
+  { path: 'authorizationToken', title: 'authorization Token', widget: 'text' },
+  { path: 'skipCleanup', title: 'Remove without cleanup', widget: 'boolean' },
+  { path: 'discardUncommittedChanges', title: 'Uncommitted changes that may be lost', widget: 'text' },
+] as const;
+
 const SessionScmStatusInputSchema = lazyZodSchema(() => z.extend(scm.ScmStatusSnapshotRequestSchema, {
   sessionId: z.optional(SessionTargetV1Schema),
 }));
@@ -897,7 +906,10 @@ const SCM_GIT_ACTION_SPECS_PREFIX: readonly [
     id: 'scm.worktree.remove', approval: {result: 'required'},
     operation: { version: 1, visibility: 'activity', progress: 'reported', presentation: { onStart: 'current' } },
     irreversible: true,
-    approvalPresentation: { summary: describeScmWorktreeRemoveApprovalSummary },
+    approvalPresentation: {
+      summary: describeScmWorktreeRemoveApprovalSummary,
+      inputHints: { fields: worktreeRemoveInputFields.filter(field => field.path !== 'confirmed' && field.path !== 'authorizationToken') },
+    },
     workspaceWrite: true,
     titleKey: "files.branchMenu.worktrees.removeTitle",
     title: 'Remove worktree',
@@ -912,14 +924,7 @@ const SCM_GIT_ACTION_SPECS_PREFIX: readonly [
     inputHints: {
       description: 'Remove the selected linked worktree. One with uncommitted changes is kept unless discardUncommittedChanges accepts their number.',
       title: 'Remove worktree',
-      fields: [
-        { path: 'cwd', title: 'cwd', widget: 'text' },
-        { path: 'worktreePath', title: 'worktree Path', widget: 'text' },
-        { path: 'confirmed', title: 'confirmed', widget: 'boolean' },
-        { path: 'authorizationToken', title: 'authorization Token', widget: 'text' },
-        { path: 'skipCleanup', title: 'Remove without cleanup', widget: 'boolean' },
-        { path: 'discardUncommittedChanges', title: 'Uncommitted changes that may be lost', widget: 'text' },
-      ],
+      fields: worktreeRemoveInputFields,
     },
   }),
   defineScmActionSpec({
