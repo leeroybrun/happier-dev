@@ -2,7 +2,7 @@ import { afterTx, inTx, type Tx } from '@/storage/inTx';
 import type { Prisma } from '@prisma/client';
 import { log } from '@/utils/logging/log';
 import { acquireAccountChangePublicationLocksInTx, markAccountsChanged, type AccountChangePublication } from '@/app/changes/markAccountChanged';
-import { readDraftBoundSessionIdsInTx, tombstoneSessionDraftsForLifecycleInTx, tombstoneSessionDraftsForSessionsInTx } from '@/app/account/sessionDrafts/sessionDraftService';
+import { deleteHiddenSessionDraftsInTx, readDraftBoundSessionIdsInTx, tombstoneSessionDraftsForLifecycleInTx, tombstoneSessionDraftsForSessionsInTx } from '@/app/account/sessionDrafts/sessionDraftService';
 import { SessionDeletedChangeHintV1Schema } from '@happier-dev/protocol/changes';
 
 const SESSION_DELETED_CHANGE_HINT = SessionDeletedChangeHintV1Schema.parse({
@@ -141,6 +141,7 @@ export async function deleteRetiredAccountSessionsInTx(
         });
         if (!deleted.ok) throw new SessionDeleteConditionLostError();
     }
+    await deleteHiddenSessionDraftsInTx(tx, independentSessionIds, params.accountId);
     await deleteRetiredAccountSessionTreesInTx(tx, params.accountId, independentSessionIds);
 }
 
@@ -261,6 +262,7 @@ export async function deleteSessionWithRecipientsInTx(
         accountIds: [...recipientAccountIds],
         sessionId: params.sessionId,
     });
+    await deleteHiddenSessionDraftsInTx(tx, [params.sessionId], session.accountId);
     const scopedAutomations = await tx.automation.findMany({
         where: { accountId: session.accountId, scopeSessionId: params.sessionId, deletedAt: null },
         select: { id: true }, orderBy: { id: 'asc' },

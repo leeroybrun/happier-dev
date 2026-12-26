@@ -332,6 +332,25 @@ export async function hasSessionBoundDraft(input: Readonly<{
     });
 }
 
+/**
+ * Someone who lost access keeps their own unsent text hidden; it goes with the Session. They hear nothing of it, so
+ * no Account change or cursor is needed. Everybody a Session change was ever published to is asked: drafts have no
+ * index by Session alone.
+ */
+export async function deleteHiddenSessionDraftsInTx(tx: Tx, sessionIds: readonly string[], ownerAccountId: string): Promise<void> {
+    for (const chunk of portableQueryChunks({ values: sessionIds, bindingsPerValue: 1, fixedBindings: 2 })) {
+        const others = await tx.accountChange.findMany({
+            where: { sessionId: { in: [...chunk] }, accountId: { not: ownerAccountId } },
+            select: { sessionId: true, accountId: true },
+            distinct: ["sessionId", "accountId"],
+        });
+        const drafts = others.flatMap(({ sessionId, accountId }) => sessionId ? [{ accountId, OR: sessionBoundDraftKeys(sessionId) }] : []);
+        for (const draftChunk of portableQueryChunks({ values: drafts, bindingsPerValue: 3, fixedBindings: 1 })) {
+            await tx.userKVStore.deleteMany({ where: { value: { not: null }, OR: [...draftChunk] } });
+        }
+    }
+}
+
 export async function tombstoneSessionDraftsForSessionsInTx(
     tx: Tx,
     accountIdsBySession: ReadonlyMap<string, readonly string[]>,

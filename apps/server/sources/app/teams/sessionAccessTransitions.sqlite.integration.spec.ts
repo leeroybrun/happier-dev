@@ -5,6 +5,7 @@ import { resolveEffectiveSessionAccess } from "@/app/session/access/sessionAcces
 import { createPresentUserSessionAccessAuthentication } from "@/app/session/access/sessionAccessAuthentication.testkit";
 import { inTx } from "@/storage/inTx";
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
+import { deleteOwnedSession, deleteRetiredAccountSessionsInTx } from "@/app/session/delete/deleteOwnedSession";
 import { listSessionDrafts, mutateSessionDraft, readSessionDraft } from "@/app/account/sessionDrafts/sessionDraftService";
 import { sessionDraftPhysicalKey } from "@/app/account/sessionDrafts/sessionDraftPhysicalKey";
 import { admitTeamMemberInTx } from "./memberships/membershipService";
@@ -130,6 +131,25 @@ describe("Team mutations compose Session access transitions", () => {
             teamId: f.team.id, accountId: f.member.id, role: "member", historyAccess: "all_existing",
         }))).toMatchObject({ ok: true });
         expect(await readSessionDraft(input)).toMatchObject({ status: "present", record: { content } });
+    });
+
+    it.each(["user_request", "account_erasure"] as const)("removes a former member's hidden draft with the Session (%s)", async reason => {
+        const f = await fixture();
+        expect(await inTx(tx => removeTeamMemberForActorInTx(tx, { ...f.memberInput, membershipId: f.membership.id }))).toMatchObject({ ok: true });
+        await expectPersonalState(f, false);
+        const readChanges = () => db.accountChange.findMany({ where: { accountId: f.member.id }, orderBy: { cursor: "asc" },
+            select: { cursor: true, kind: true, entityId: true } });
+        const changes = await readChanges();
+        if (reason === "user_request") {
+            expect(await deleteOwnedSession({ sessionId: f.session.id, ownerAccountId: f.owner.id, reason })).toEqual({ ok: true });
+        } else {
+            await inTx(tx => deleteRetiredAccountSessionsInTx(tx, {
+                accountId: f.owner.id, sessionIds: [f.session.id], scopedLifecycleSessionIds: [],
+            }));
+        }
+        expect(await db.session.count({ where: { id: f.session.id } })).toBe(0);
+        expect(await db.userKVStore.count({ where: { accountId: f.member.id, key: f.key } })).toBe(0);
+        expect(await readChanges()).toEqual(changes);
     });
 
     it("clears final-access state on suspension and reactivation restores the lifetime without manufacturing a Follow", async () => {

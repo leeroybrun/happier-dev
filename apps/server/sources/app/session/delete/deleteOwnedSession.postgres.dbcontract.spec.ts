@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { sessionDraftPhysicalKey } from "@/app/account/sessionDrafts/sessionDraftPhysicalKey";
 import { markAccountChanged } from "@/app/changes/markAccountChanged";
 import { db, getDbProviderFromEnv, initDbPostgres } from "@/storage/db";
 import { inTx, type ResolvedTransactionResult, type Tx } from "@/storage/inTx";
@@ -195,6 +196,22 @@ describe.skipIf(getDbProviderFromEnv(process.env, "postgres") !== "postgres")(
             expect(result.ok).toBe(false);
             expect(await db.session.findUnique({ where: { id: f.session.id } })).toBeNull();
             expect(await db.sessionTeamCredentialBinding.findMany({ where: { sessionId: f.session.id } })).toEqual([]);
+        });
+
+        it("removes the hidden draft of someone who lost access without locking their Account", async () => {
+            const [owner, former] = await Promise.all([1, 2].map(() => db.account.create({ data: {
+                publicKey: `${PUBLIC_KEY_PREFIX}${randomUUID()}`, encryptionMode: "plain" } })));
+            const session = await db.session.create({ data: {
+                accountId: owner!.id, tag: randomUUID(), encryptionMode: "plain", metadata: "{}" } });
+            const key = sessionDraftPhysicalKey({ kind: "session", sessionId: session.id })!;
+            await db.userKVStore.create({ data: { accountId: former!.id, key, value: new Uint8Array([1]), version: 1 } });
+            // What the ended access left behind: the change that told them.
+            await inTx(tx => markAccountChanged(tx, { accountId: former!.id, kind: "session", entityId: session.id }));
+
+            await expect(deleteOwnedSession({ sessionId: session.id, ownerAccountId: owner!.id, reason: "user_request" }))
+                .resolves.toEqual({ ok: true });
+
+            expect(await db.userKVStore.count({ where: { accountId: former!.id, key } })).toBe(0);
         });
 
         it("commits one guarded delete while a canonical same-Account publisher advances", async () => {
