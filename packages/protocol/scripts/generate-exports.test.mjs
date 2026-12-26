@@ -80,15 +80,15 @@ test('publishes newly added source subpaths without hand-editing the manifest', 
     await mkdir(join(packageRoot, 'dist/nested'), { recursive: true });
     await writeFile(join(packageRoot, 'dist/nested/newModule.js'), 'export const value = 42;\n');
     expect(await runImport('@happier-dev/protocol/nested/newModule', [])).toBe('42');
-    await generateProtocolExports({ packageRoot, check: true });
+    await generateProtocolExports({ packageRoot, check: true, env: {} });
     await writeFile(join(packageRoot, 'src/later.ts'), 'export const value = 43;\n');
-    await expect(generateProtocolExports({ packageRoot, check: true })).rejects.toThrow('Protocol exports are stale');
+    await expect(generateProtocolExports({ packageRoot, check: true, env: {} })).rejects.toThrow('Protocol exports are stale');
     await generateProtocolExports({ packageRoot });
-    await generateProtocolExports({ packageRoot, check: true });
+    await generateProtocolExports({ packageRoot, check: true, env: {} });
     expect(await runImport('@happier-dev/protocol/later', ['--experimental-strip-types', '--conditions=happier-source'])).toBe('43');
     await mkdir(join(packageRoot, 'src/fixtures'), { recursive: true });
     await writeFile(join(packageRoot, 'src/fixtures/later.ts'), 'export const value = 44;\n');
-    await expect(generateProtocolExports({ packageRoot, check: true })).rejects.toThrow('Protocol exports are stale');
+    await expect(generateProtocolExports({ packageRoot, check: true, env: {} })).rejects.toThrow('Protocol exports are stale');
     await generateProtocolExports({ packageRoot });
     await expect(runImport('@happier-dev/protocol/fixtures/later', ['--experimental-strip-types', '--conditions=happier-source']))
       .rejects.toThrow('ERR_PACKAGE_PATH_NOT_EXPORTED');
