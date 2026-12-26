@@ -338,6 +338,7 @@ export async function runVoiceAgentTurnWithTools(params: Readonly<{
           turnOrigin: effectiveTurnOrigin,
           ...(personTurnSeq !== undefined ? { personTurnSeq } : {}),
           ...(params.playHostText ? { playHostText: params.playHostText } : {}),
+          ...(turnIndex === 0 && effectiveTurnOrigin === 'person' ? { includeSharedPicture: true } : {}),
           ...(turnIndex === 0 && params.context ? { context: params.context } : {}),
           onOutputEvent: async output => {
             if (output.effects.some(effect => effect.kind === 'execute_side_effect'

@@ -1031,6 +1031,8 @@ async function initializeVoiceAgentHandleWithAccount(
         voicePolicy: started.voiceReady?.voicePolicy ?? (retainedRunState?.runId === started.voiceAgentId
             ? retainedRunState.voicePolicy ?? voicePolicy
             : voicePolicy),
+        voiceImageDestination: started.voiceImageDestination ?? (retainedRunState?.runId === started.voiceAgentId
+            ? retainedRunState.voiceImageDestination : undefined),
         metadataSessionId: runMetadataSessionId,
         client,
         voiceAgentId: started.voiceAgentId,

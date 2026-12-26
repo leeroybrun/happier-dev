@@ -1266,9 +1266,14 @@ export class VoiceAgentManager {
     return await this.trackWork(voiceAgent, 'inFlight', run);
   }
 
+  getImageDestination(voiceAgentId: string): string | undefined {
+    return this.voiceAgents.get(voiceAgentId)?.chatBackend.streamDirectVoiceTurn?.imageDestination;
+  }
+
   async startTurnStream(params: Readonly<{
     voiceAgentId: string;
     userText: string;
+    images?: readonly import('@happier-dev/protocol/execution/runs/streaming').ExecutionRunVoiceTurnImage[];
     speechSegmentTargetChars?: number;
     durableUserTranscriptLocalId?: string;
     causalPermissionAuthority?: import('@happier-dev/protocol').SessionInputCausalPermissionAuthorityV1;
@@ -1369,6 +1374,7 @@ export class VoiceAgentManager {
                 transformedUserText: prompt,
                 ...(followContext ? { sessionFollowUpdates: followContext.updates } : {}),
               }),
+              images: params.images,
               signal: stream.preparationAbortController.signal,
               onTextDelta: (delta) => {
                 if (stream.cancelled) return;

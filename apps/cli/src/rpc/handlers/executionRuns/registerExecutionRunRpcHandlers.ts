@@ -394,6 +394,7 @@ export function registerExecutionRunRpcHandlers(
           ? { speechSegmentTargetChars: parsed.data.speechSegmentTargetChars }
           : {}),
         ...(parsed.data.displayMessage ? { displayMessage: parsed.data.displayMessage } : {}),
+        images: parsed.data.images,
         ...(parsed.data.resume === true ? { resume: true } : {}),
         userTranscript: parsed.data.userTranscript,
       });

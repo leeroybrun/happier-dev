@@ -1424,8 +1424,10 @@ async function startAdmittedExecutionRunInWorkspace(
       const voiceReady = stillRunning && current.sessionId
         ? { resumeHandle: current.resumeHandle ?? null, ...(voicePolicy ? { voicePolicy } : {}) }
         : undefined;
+      const voiceImageDestination = stillRunning ? args.voiceAgentManager.getImageDestination(startedVoice.voiceAgentId) : undefined;
       return {
         ...startResult,
+        ...(voiceImageDestination ? { voiceImageDestination } : {}),
         ...(startedVoice.preparedInstructionsFor ? { preparedInstructionsFor: startedVoice.preparedInstructionsFor } : {}),
         ...(voiceReady ? { voiceReady } : {}),
       };

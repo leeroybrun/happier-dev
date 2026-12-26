@@ -3076,7 +3076,10 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
     const inputTurns = this.projectInputTurns(run, ctrl ?? undefined);
     const availableActionIds = getExecutionRunAvailableActionIds(run, ctrl, this.readRunProfileCatalog(run.runId));
     const attention = this.readRunAttention(run, ctrl);
+    const voiceImageDestination = run.status === 'running' && ctrl?.kind === 'voice_agent'
+      ? this.voiceAgentManager.getImageDestination(ctrl.voiceAgentId) : undefined;
     return {
+      ...(voiceImageDestination ? { voiceImageDestination } : {}),
       ...projectExecutionRunPublicState(
         { ...run, ...(inputTurns ? { inputTurns } : {}) },
         ctrl,
@@ -4974,6 +4977,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
     params: Readonly<{
       message: string;
       displayMessage?: string;
+      images?: readonly import('@happier-dev/protocol/execution/runs/streaming').ExecutionRunVoiceTurnImage[];
       speechSegmentTargetChars?: number;
       resume?: boolean;
       userTranscript?: ExecutionRunUserTranscriptDirective;
@@ -4997,6 +5001,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
       runId,
       params: {
         message: params.message,
+        images: params.images,
         ...(params.speechSegmentTargetChars !== undefined
           ? { speechSegmentTargetChars: params.speechSegmentTargetChars }
           : {}),

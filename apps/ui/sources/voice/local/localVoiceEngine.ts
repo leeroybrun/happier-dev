@@ -1536,6 +1536,12 @@ export async function stopLocalVoiceAgent(sessionId: string): Promise<void> {
   await voiceAgentSessions.stop(sessionId);
 }
 
+export function readLocalVoiceSpokenPictureDestination(sessionId: string): string | undefined {
+  if (sessionId !== VOICE_AGENT_GLOBAL_SESSION_ID) return undefined;
+  const handle = voiceAgentSessions.readVoiceAgentHandle(sessionId);
+  return handle?.accountLifetime.isCurrent() && !handle.signal?.aborted ? handle.voiceImageDestination : undefined;
+}
+
 export function isLocalVoiceAgentActive(sessionId: string): boolean {
   return voiceAgentSessions.isActive(sessionId);
 }

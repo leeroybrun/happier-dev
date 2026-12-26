@@ -259,6 +259,7 @@ export async function prepareExecutionRunProviderLaunch(input: Readonly<{
                 }
                 generateBackgroundTaskText = bindBackgroundTaskGeneration({ route, request,
                     modelId: teamBinding.providerBinding.model.id, redaction,
+                    imageInput: teamBinding.providerBinding.model.capabilities?.imageInput,
                     thinkingControl: teamBinding.providerBinding.model.thinkingControl,
                     configOptions: input.sessionConfigOptionOverrides });
             }

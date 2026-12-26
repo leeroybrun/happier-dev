@@ -13,6 +13,7 @@ import {
 } from '@happier-dev/protocol/execution/runs/streaming';
 import { ExecutionRunEnsureOrStartRequestSchema, ExecutionRunPublicStateSchema } from '@happier-dev/protocol/execution/runs/index';
 import { AgentRuntimeFacetsV1Schema } from '@happier-dev/protocol/sessions/metadata/agentRuntimeFacetsV1';
+import { convertBackendTargetRefV2ToV1, readBackendTargetRefV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { readVoiceAgentActionEffectId } from '@/voice/agent/types';
 
@@ -32,7 +33,7 @@ afterEach(async () => {
     finally { disposeStreamingFixture = undefined; }
 });
 
-async function createStreamingFixture(options: Readonly<{ streaming?: boolean; target?: boolean; targetWithoutTerminal?: boolean; persistent?: boolean; staleRpc?: boolean; bootstrapReceipt?: boolean }> = {}) {
+async function createStreamingFixture(options: Readonly<{ streaming?: boolean; target?: boolean; targetWithoutTerminal?: boolean; persistent?: boolean; staleRpc?: boolean; bootstrapReceipt?: boolean; daemon?: Awaited<ReturnType<typeof createPictureTurnDaemon>> }> = {}) {
     const starts: Array<ReturnType<typeof ExecutionRunTurnStreamStartRequestSchema.parse>> = [];
     const reads: Array<ReturnType<typeof ExecutionRunTurnStreamReadRequestSchema.parse>> = [];
     let events: ExecutionRunTurnStreamEvent[] = [{ t: 'done', assistantText: 'assistant reply', actions: [] }];
@@ -94,6 +95,7 @@ async function createStreamingFixture(options: Readonly<{ streaming?: boolean; t
             ...(!options.staleRpc ? { agentRuntimeFacetsV1: AgentRuntimeFacetsV1Schema.parse({ v: 1, transcriptSource: { supported: true, followLeaseSupported: true } }) } : {}),
         } },
         async dispatch(method, input) {
+            if (options.daemon) return options.daemon.dispatch(method, input);
             const result = await rpc.dispatch(method, input);
             if (options.bootstrapReceipt && (method === SESSION_RPC_METHODS.EXECUTION_RUN_ENSURE_OR_START
                 || method === SESSION_RPC_METHODS.EXECUTION_RUN_ENSURE_OR_START_PROVIDER_SAFE_V1)
@@ -106,7 +108,9 @@ async function createStreamingFixture(options: Readonly<{ streaming?: boolean; t
             // The external daemon projects the transcript admitted in the actual
             // Ensure request; the initializer's handle is never reconstructed.
             if (method === SESSION_RPC_METHODS.EXECUTION_RUN_GET && result && typeof result === 'object' && 'run' in result) {
-                return { ...result, run: ExecutionRunPublicStateSchema.parse({ ...ExecutionRunPublicStateSchema.parse(result.run), transcript }) };
+                return { ...result, run: ExecutionRunPublicStateSchema.parse({
+                    ...ExecutionRunPublicStateSchema.parse(result.run), transcript,
+                }) };
             }
             return result;
         },
@@ -117,7 +121,7 @@ async function createStreamingFixture(options: Readonly<{ streaming?: boolean; t
             await active?.dispose();
             if (active) expect(rpc.readRetainedRun()).toBeNull();
         }
-        finally { await fixture.dispose(); }
+        finally { await fixture.dispose(); await options.daemon?.dispose(); }
     };
     const { storage } = await import('@/sync/domains/state/storage');
     const { normalizeVoiceSettingsLocalDelta } = await import('@/sync/domains/settings/voiceSettingsPersistence');
@@ -198,7 +202,228 @@ async function mountAutomaticUiContext() {
     };
 }
 
+async function createPictureTurnDaemon(imageInput: 'supported' | 'unsupported') {
+    const { VoiceAgentManager } = await import('../../../../../cli/src/agent/voice/agent/VoiceAgentManager');
+    const { bindDirectVoiceTurn } = await import('../../../../../cli/src/agent/voice/agent/directVoiceTurn');
+    const { bindBackgroundTaskGeneration } = await import('../../../../../cli/src/providers/broker/backgroundTaskRequest');
+    const { createBackgroundTaskRuntime } = await import('../../../../../cli/src/agent/runtime/bridges/executionRun/runtime/backgroundTaskRuntime');
+    const { startExecutionRun } = await import('../../../../../cli/src/agent/runtime/bridges/executionRun/startExecutionRun');
+    const { projectExecutionRunPublicState } = await import('../../../../../cli/src/agent/runtime/bridges/executionRun/publicState');
+    const { startVoiceAgentTurnStream, readVoiceAgentTurnStream } = await import('../../../../../cli/src/agent/runtime/bridges/executionRun/voiceAgentTurnStreams');
+    const bodies: unknown[] = [];
+    const generate = bindBackgroundTaskGeneration({
+        route: { kind: 'openai_responses', path: '/v1/responses' },
+        modelId: 'vision-model',
+        imageInput,
+        async request(_path, init) {
+            bodies.push(JSON.parse(String(init.body)));
+            const text = 'Answer from the provider.';
+            const events = [
+                { type: 'response.output_text.delta', delta: text },
+                { type: 'response.completed', response: {
+                    output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }],
+                } },
+            ];
+            return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+                headers: { 'content-type': 'text/event-stream' },
+            });
+        },
+    });
+    const createRuntime = ({ runId }: { runId: string }) =>
+        createBackgroundTaskRuntime(runId, generate, bindDirectVoiceTurn(generate.createStreaming!, generate.imageDestination));
+    const manager = new VoiceAgentManager({ createRuntime: () => { throw new Error('Expected the admitted Run runtime'); } });
+    const runs: Parameters<typeof startExecutionRun>[0]['runs'] = new Map();
+    const controllers: Parameters<typeof startExecutionRun>[0]['controllers'] = new Map();
+    const bridge = {
+        runs, controllers, voiceAgentManager: manager, getNowMs: () => 1, writeActivityMarker: async () => {},
+    };
+    type TranscriptWriter = NonNullable<Parameters<typeof startVoiceAgentTurnStream>[0]['transcriptWriter']>;
+    const transcript: Parameters<TranscriptWriter['commitVoiceAgentTranscriptTurn']>[0][] = [];
+    const transcriptWriter: TranscriptWriter = {
+        async commitVoiceAgentTranscriptTurn(turn) {
+            transcript.push(turn);
+            return { persisted: true, delivered: true };
+        },
+    };
+    let runId: string;
+    return {
+        bodies,
+        transcript,
+        async dispatch(method: string, input: unknown): Promise<unknown> {
+            if (method === SESSION_RPC_METHODS.EXECUTION_RUN_ENSURE_OR_START
+                || method === SESSION_RPC_METHODS.EXECUTION_RUN_ENSURE_OR_START_PROVIDER_SAFE_V1) {
+                const request = ExecutionRunEnsureOrStartRequestSchema.parse(input);
+                const retained = runs.get(runId);
+                if (retained) return { ok: true, runId, callId: retained.callId, sidechainId: retained.sidechainId, created: false };
+                if (!request.start) throw new Error('Expected the App to start a Voice Run');
+                const backendTarget = convertBackendTargetRefV2ToV1(readBackendTargetRefV2(request.start.backendTarget));
+                const started = await startExecutionRun({
+                    ...bridge,
+                    params: { ...request.start, backendTarget, sessionId: 'picture-session' },
+                    parentProvider: 'claude', createRuntime, sendAcp: async () => {}, streamedTranscriptSession: null,
+                    budgetRegistry: null, enqueueMarkerWrite: async () => {}, finishRun: async () => {},
+                    executeBoundedRun: async () => {}, send: async () => ({ ok: true }),
+                });
+                runId = started.runId;
+                return { ...started, ok: true, created: true };
+            }
+            if (method === SESSION_RPC_METHODS.EXECUTION_RUN_GET) {
+                const run = runs.get(runId);
+                if (!run) throw new Error('Expected a retained Voice Run');
+                return { run: { ...projectExecutionRunPublicState(run, controllers.get(runId) ?? null),
+                    voiceImageDestination: manager.getImageDestination(runId) } };
+            }
+            if (method === SESSION_RPC_METHODS.EXECUTION_RUN_STREAM_START || method === SESSION_RPC_METHODS.EXECUTION_RUN_STREAM_START_V2) {
+                const params = method === SESSION_RPC_METHODS.EXECUTION_RUN_STREAM_START_V2
+                    ? ExecutionRunTurnStreamStartV2RequestSchema.parse(input)
+                    : ExecutionRunTurnStreamStartRequestSchema.parse(input);
+                return await startVoiceAgentTurnStream({ ...bridge, runId: params.runId, transcriptWriter, params });
+            }
+            if (method === SESSION_RPC_METHODS.EXECUTION_RUN_STREAM_READ) {
+                const params = ExecutionRunTurnStreamReadRequestSchema.parse(input);
+                return await readVoiceAgentTurnStream({ ...bridge, runId: params.runId, transcriptWriter, params });
+            }
+            if (method === SESSION_RPC_METHODS.EXECUTION_RUN_LIST) return { runs: [] };
+            if (method === SESSION_RPC_METHODS.EXECUTION_RUN_STOP) return await manager.stop({ voiceAgentId: runId });
+            throw new Error(`Unexpected Voice daemon method: ${method}`);
+        },
+        dispose: () => manager.dispose(),
+    };
+}
+
+async function createSharedPictureFixture(imageInput: 'supported' | 'unsupported') {
+    const daemon = await createPictureTurnDaemon(imageInput);
+    const f = await createStreamingFixture({ daemon, persistent: true });
+    const voiceImageDestination = imageInput === 'supported' ? 'vision-model' : undefined;
+    const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
+    const lifetime = captureActiveServerAccountScopeLifetime()!;
+    const { getRegisteredVoiceVisualFeature, setVoiceSessionSnapshot } = await import('@/voice/session/voiceSessionStore');
+    const snapshot = { adapterId: 'local_conversation', sessionId: f.controlSessionId, status: 'connected', mode: 'listening', canStop: true } as const;
+    setVoiceSessionSnapshot(snapshot, null, { accountScope: lifetime.scope, conversationScope: null });
+    const visual = await getRegisteredVoiceVisualFeature();
+    if (!visual?.available) throw new Error('Expected the installed visual feature');
+    vi.stubGlobal('Path2D', class {});
+    vi.stubGlobal('Image', class {
+        onload?: () => void;
+        set src(_uri: string) { this.onload?.(); }
+    });
+    vi.stubGlobal('OffscreenCanvas', class {
+        private drewMark = false;
+        private drewCover = false;
+        getContext() {
+            return { drawImage() {}, translate() {}, save() {}, restore() {},
+                stroke: () => { this.drewMark = true; }, fillRect: () => { this.drewCover = true; } };
+        }
+        async convertToBlob() {
+            const bytes = this.drewMark && this.drewCover ? Uint8Array.of(1, 2, 3) : Uint8Array.of(9);
+            return new Blob([bytes], { type: 'image/png' });
+        }
+    });
+    const signal = new AbortController().signal;
+    const { useMachineComputerVoiceShare } = await import('@/components/computer/useMachineComputerVoiceShare');
+    const { Modal } = await import('@/modal');
+    const { t } = await import('@/text');
+    const confirm = vi.spyOn(Modal, 'confirm').mockResolvedValue(true);
+    function ComputerShare() {
+        return useMachineComputerVoiceShare({
+            feature: visual,
+            scope: { machineId: 'remote', source: { kind: 'machine-person', personId: lifetime.scope.accountId } },
+            accountLifetime: lifetime,
+            selection: {
+                sourceId: 'screen', provider: 'cua', selectedTarget: { kind: 'display', displayId: 'display' },
+                access: 'see', consentGranted: true, approvalDisplay: { machineDisplayName: 'Remote', requiresTargetSelection: false },
+            },
+            targetTitle: 'Display',
+            async execute() { throw new Error('Unexpected Computer action while sharing a held picture'); },
+        }).controls;
+    }
+    const screen = await renderScreen(React.createElement(ComputerShare));
+    const share = async () => {
+        await screen.pressByTestIdAsync('computer-voice-share');
+        const body = confirm.mock.lastCall?.[1];
+        expect(body).toContain(voiceImageDestination
+            ? t('computerUse.picker.accessSeeHint', { agent: voiceImageDestination })
+            : t('computerUse.picker.voiceShareTextOnly', { agent: t('settingsVoice.mode.local') }));
+        const share = visual.readComputerShare();
+        if (!share) throw new Error('Expected the shared screen');
+        const picture = { id: 'held', image: { width: 4, height: 2, scale: 1 }, uri: 'data:image/png;base64,CQ==' };
+        share.marks.present(picture);
+        share.marks.update(picture, 'person', [
+            { id: 'circle', kind: 'ellipse', color: 'blue', size: 'm', rect: { x: 0, y: 0, width: 1, height: 1 } },
+            { id: 'cover', kind: 'blur', size: 'm', rect: { x: 3, y: 0, width: 1, height: 1 } },
+        ]);
+    };
+    const ask = (text: string) => f.transport.sendTurn(f.controlSessionId, text, { signal, turnOrigin: 'person', includeSharedPicture: true });
+    return {
+        daemon, share, ask,
+        stopSharing: () => screen.pressByTestIdAsync('computer-voice-stop'),
+        async close() {
+            await screen.unmount();
+            confirm.mockRestore();
+            vi.unstubAllGlobals();
+            visual.stopSharing();
+            setVoiceSessionSnapshot({ ...snapshot, status: 'disconnected', mode: 'idle', canStop: false });
+        },
+    };
+}
+
 describe('Voice streaming through retained initialization, execution transport and daemon RPC', () => {
+    it.each(['supported', 'unsupported'] as const)('discloses and sends a shared drawing only to the admitted image model (%s)', async imageInput => {
+        const { daemon, share, ask, close } = await createSharedPictureFixture(imageInput);
+        try {
+            await share();
+            await ask('What is this?');
+            const firstRequest = JSON.stringify(daemon.bodies[0]);
+            expect(firstRequest).toContain('What is this?');
+            expect(firstRequest.split('data:image/')).toHaveLength(imageInput === 'supported' ? 2 : 1);
+            if (imageInput === 'supported') expect(firstRequest).toContain('data:image/png;base64,AQID');
+
+            const { usePrivateEntry } = await import('@/components/ui/forms/privateEntry');
+            function PasswordField() {
+                usePrivateEntry(true);
+                return null;
+            }
+            const form = await renderScreen(React.createElement(PasswordField));
+            try {
+                await ask('Without the password');
+                const passwordRequest = JSON.stringify(daemon.bodies[1]);
+                expect(passwordRequest).toContain('Without the password');
+                expect(passwordRequest).not.toContain('data:image/');
+            } finally {
+                await form.unmount();
+            }
+            expect(daemon.transcript[0]).toMatchObject({
+                user: { text: 'What is this?' }, assistant: { text: 'Answer from the provider.' },
+            });
+            expect(JSON.stringify(daemon.transcript)).not.toContain('AQID');
+        } finally {
+            await close();
+        }
+    });
+
+    it('sends the same marked picture with each question until the person stops sharing', async () => {
+        const { daemon, share, ask, stopSharing, close } = await createSharedPictureFixture('supported');
+        try {
+            await share();
+            const questions = ['What is this?', 'What about the circled part?'];
+            for (const [index, question] of questions.entries()) {
+                await ask(question);
+                const request = JSON.stringify(daemon.bodies[index]);
+                expect(request).toContain(question);
+                expect(request.split('data:image/')).toHaveLength(2);
+                expect(request).toContain('data:image/png;base64,AQID');
+            }
+
+            await stopSharing();
+            await ask('After stopping the share');
+            const lastRequest = JSON.stringify(daemon.bodies[2]);
+            expect(lastRequest).toContain('After stopping the share');
+            expect(lastRequest).not.toContain('data:image/');
+            expect(JSON.stringify(daemon.transcript)).not.toContain('AQID');
+        } finally {
+            await close();
+        }
+    });
     it.each([true, false])('does not visit loaded transcript rows before an ordinary turn (streaming=%s)', async streaming => {
         const f = await createStreamingFixture({ streaming });
         let idReads = 0;

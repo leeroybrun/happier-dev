@@ -33,10 +33,16 @@ export type VoiceAgentAcceptedOutputV1 = Readonly<{
   effects: readonly VoiceAgentOutputEffectV1[];
 }>;
 
+export type VoiceAgentSpokenPicture = Readonly<{
+  images: readonly import('@happier-dev/protocol/voice/voiceVisualFeatureContract').VoiceMediaImagePart[];
+  source: Readonly<{ signal: AbortSignal; isCurrent?(): boolean }>;
+}>;
+
 export type VoiceAgentSendTurnOptions = Readonly<{
   /** Captured by the UI turn owner, never supplied by provider tool arguments. */
   turnOrigin?: import('@/voice/tools/executeSpokenAction').SpokenActionTurnOrigin;
   personTurnSeq?: number;
+  includeSharedPicture?: boolean;
   /** Same host read-back used by native tools during this provider turn. */
   playHostText?: import('@happier-dev/plugin-sdk/voice/client').VoiceHostTextPlayback;
   /** Host-authored facts for this turn, excluded from the person's transcript. */
@@ -119,6 +125,7 @@ export type VoiceAgentStartParams = Readonly<{
 
 export type VoiceAgentStartResult = Readonly<{
   voiceAgentId: string;
+  voiceImageDestination?: string;
   voiceReady?: import('@happier-dev/protocol/execution/runs/responseSchemas').ExecutionRunStartResponse['voiceReady'];
   actionInvocation?: ExternalActionRequesterInvocationBaseV1;
   preparedInstructionsFor?: ExecutionRunTurnStreamReadResponse['preparedInstructionsFor'];
@@ -176,6 +183,7 @@ export type VoiceAgentHandle = Readonly<{
   /** Current provider send on this existing Run; native and MCP tools share its origin. */
   toolTurnContext?: { current?: Readonly<Pick<VoiceAgentSendTurnOptions, 'turnOrigin' | 'personTurnSeq' | 'playHostText'>> };
   voicePolicy?: ExecutionRunVoiceAgentIntentInputV1['voicePolicy'];
+  voiceImageDestination?: string;
   accountLifetime: ServerAccountScopeLifetime;
   /** Transcript-memory boundary admitted with this handle, shared by replay and welcome. */
   transcriptEpoch: number;
@@ -196,6 +204,7 @@ export interface VoiceAgentClient {
       voiceAgentId: string;
       userText: string;
       displayUserText?: string;
+      picture?: VoiceAgentSpokenPicture;
       /**
        * Aborts the in-flight non-streaming daemon turn so barge-in / user cancel actually terminates
        * the read loop and cancels the daemon turn stream, instead of letting it poll to timeout.
@@ -215,6 +224,7 @@ export interface VoiceAgentClient {
       voiceAgentId: string;
       userText: string;
       displayUserText?: string;
+      images?: readonly import('@happier-dev/protocol/execution/runs/streaming').ExecutionRunVoiceTurnImage[];
       speechSegmentTargetChars?: number;
       resume?: boolean;
       userTranscript?: ExecutionRunUserTranscriptDirective;

@@ -412,7 +412,7 @@ function createEngineExecutionRunRuntimeShellConfig(opts: Readonly<{
                 const generate = providerLaunch.generateBackgroundTaskText;
                 if (opts.backgroundTaskDirect === 'voice_auto') {
                     if (!generate.createStreaming) throw createExecutionRunProviderRefusal(createProviderErrorV1('provider_endpoint_unavailable'));
-                    return createBackgroundTaskRuntime(opts.runId, generate, bindDirectVoiceTurn(generate.createStreaming));
+                    return createBackgroundTaskRuntime(opts.runId, generate, bindDirectVoiceTurn(generate.createStreaming, generate.imageDestination));
                 }
                 return createBackgroundTaskRuntime(opts.runId, generate);
             }

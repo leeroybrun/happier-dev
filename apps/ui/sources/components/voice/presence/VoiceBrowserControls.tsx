@@ -24,7 +24,7 @@ import { resolveActionExecutionFailureMessage } from '@/sync/ops/actions/resolve
 import { t } from '@/text';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import {
-    canVoiceSeePictures, getGlobalVoiceVisualAttemptId, getLocalVoiceVisualSessionAddress, getRegisteredVoiceVisualFeature, subscribeToVoiceSessionSnapshot,
+    readVoiceSharePictureDelivery, getGlobalVoiceVisualAttemptId, getLocalVoiceVisualSessionAddress, getRegisteredVoiceVisualFeature, subscribeToVoiceSessionSnapshot,
 } from '@/voice/session/voiceSessionStore';
 import { readVoiceVisualPreferences } from '@/voice/visual/readVoiceVisualPreferences';
 import type { VoiceVisualAccess, VoiceVisualFeatureRegistration, VoiceVisualSelection } from '@/voice/visual/registerVoiceVisualFeature';
@@ -187,16 +187,18 @@ function BrowserSharing({ feature, signal, attemptId, processor, canUseBrowserTo
         const preferred = session ? 'see' : readVoiceVisualPreferences(accountLifetime.scope).defaultAccess;
         const nextChoices = new Map<string, Choice>();
         for (const { row, read, machineId } of listRegisteredManagedBrowserViews(accountLifetime.scope)) {
-            const picker = feature.mountVoiceBrowserPicker({
-                accountLifetime, machineId, processingDestination: session?.title ?? processor,
-                listViews: () => [row], readView: read,
-            }, signal);
-            if (!picker) continue;
             const address = row.url ? formatBrowserDisplayUrl(row.url) : '';
             const title = row.title || address || t('computerUse.presentation.sourceBrowser');
             nextChoices.set(row.key, {
                 item: { id: row.key, title, ...(row.title && address ? { subtitle: address } : {}) },
                 async share() {
+                    const pictureDelivery = readVoiceSharePictureDelivery();
+                    const picker = feature.mountVoiceBrowserPicker({
+                        accountLifetime, machineId, processingDestination: session?.title ?? pictureDelivery.destination ?? processor,
+                        ...(!session && pictureDelivery.destination ? { imageDestination: pictureDelivery.destination } : {}),
+                        listViews: () => [row], readView: read,
+                    }, signal);
+                    if (!picker) return;
                     const review = picker.disclose({ key: row.key, access: preferred });
                     if (!review) {
                         setShareUnavailable(true);
@@ -209,7 +211,7 @@ function BrowserSharing({ feature, signal, attemptId, processor, canUseBrowserTo
                         const destination = review.disclosure.processingDestination;
                         const details = session
                             ? t(session.acceptsPictures ? 'computerUse.picker.voiceShareScreenshots' : 'common.imageInputUnsupported', { agent: destination })
-                            : canVoiceSeePictures() ? t('voicePresence.browser.shareDetails', { processor: destination })
+                            : pictureDelivery.seesPictures ? t('voicePresence.browser.shareDetails', { processor: destination })
                             : t('computerUse.picker.voiceShareTextOnly', { agent: destination });
                         const use = t('computerUse.picker.voiceShareUse');
                         const dialog = { signal, confirmText: t('voicePresence.browser.chooseTab') };

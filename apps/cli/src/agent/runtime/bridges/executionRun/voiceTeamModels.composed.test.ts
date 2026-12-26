@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { convertBackendTargetRefV2ToV1, readBackendTargetRefV2, type TeamCredentialProviderModelSelectionV1 } from '@happier-dev/protocol';
 import { ProviderModelBindingSourceV1Schema } from '@happier-dev/protocol/providers/binding-compatibility';
+import { ExecutionRunTurnStreamStartRequestSchema } from '@happier-dev/protocol/execution/runs/streaming';
 import { ExecutionRunStartRequestSchema } from '@happier-dev/protocol/execution/runs/startRequest';
 import { getVoiceActionFunctionTool } from '@happier-dev/protocol/voice/actions';
 import { formatVoiceToolResultsFollowUp, VOICE_TOOL_RESULT_INSTRUCTIONS_PREFIX } from '@happier-dev/protocol/voice/toolResultsChannel';
@@ -16,6 +17,7 @@ import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { ProviderEnforcedPermissionHandler } from '@/agent/permissions/providerEnforced/handler';
 import type { ExecutionRunController } from '@/agent/executionRuns/controllers/types';
 import { createExecutionRunRuntime } from './runtime/create';
+import { startVoiceAgentTurnStream, readVoiceAgentTurnStream } from './voiceAgentTurnStreams';
 import { startExecutionRun } from './startExecutionRun';
 import { projectRetainedExecutionRunState } from './retainedState';
 import type { ExecutionRunState } from './executionRunTypes';
@@ -78,7 +80,7 @@ describe('Voice Team model launch composition', () => {
     const application = { agentTargetKey: worker.agentTargetKey,
       implementationIdentity: { pluginId: 'acme.managed-run', localId: 'gateway' },
       endpointTemplateId: template.id, protocol: template.protocol };
-    const rows = [chat, commit].map(selection => ({ selection, descriptor: { id: selection.modelId, name: 'Team model' },
+    const rows = [chat, commit].map(selection => ({ selection, descriptor: { id: selection.modelId, name: 'Team model', ...(selection === chat ? { capabilities: { imageInput: 'supported' as const } } : {}) },
       sourceRevision: 'source-v1', availability: 'available' as const, application,
       sourceFacts: ProviderModelBindingSourceV1Schema.parse({ endpoint: { id: template.id, protocol: template.protocol, capabilities: template.capabilities },
         credential: source.credential, compatibilityOverrides: source.compatibilityOverrides }) }));
@@ -159,6 +161,7 @@ describe('Voice Team model launch composition', () => {
       });
       expect(runs.get(started.runId)?.error).toBeUndefined();
       expect(opened).toEqual([{ resourceId: 'chat-resource', modelId: 'model-a' }]);
+      expect(started.voiceImageDestination).toBe('model-a');
       const voiceAgentId = started.runId;
       const readSettledTurn = async (streamId: string) => {
         const read = (cursor: number) => manager.readTurnStream({ voiceAgentId, streamId, cursor, waitForEvents: true });
@@ -169,16 +172,51 @@ describe('Voice Team model launch composition', () => {
         }
         return result;
       };
-      const stream = await manager.startTurnStream({ voiceAgentId, userText: 'How many sessions are there?' });
+      const base64 = Buffer.from([137, 80, 78, 71, 0, 255]).toString('base64');
+      const bridge = {
+        runId: voiceAgentId, runs, controllers, voiceAgentManager: manager, transcriptWriter: null,
+        writeActivityMarker: async () => {}, getNowMs: () => 1,
+      };
+      const stream = await startVoiceAgentTurnStream({
+        ...bridge,
+        params: ExecutionRunTurnStreamStartRequestSchema.parse({
+          runId: voiceAgentId,
+          message: 'How many sessions are there?',
+          images: [{ kind: 'image', mimeType: 'image/png', base64 }],
+        }),
+      });
+      if (!stream.ok) throw new Error(stream.error);
+      const readFirstTurn = (cursor: number) => readVoiceAgentTurnStream({
+        ...bridge, params: { streamId: stream.streamId, cursor, waitForEvents: true },
+      });
+      let cursor: number;
       try {
-        await expect(manager.readTurnStream({ voiceAgentId, streamId: stream.streamId, cursor: 0, waitForEvents: true }))
-          .resolves.toMatchObject({ done: false, events: [{ t: 'voice_output', output: { kind: 'speech_segment', text: 'Let me check.' } }] });
+        const firstRead = await readFirstTurn(0);
+        expect(firstRead).toMatchObject({ ok: true, done: false,
+          events: [{ t: 'voice_output', output: { kind: 'speech_segment', text: 'Let me check.' } }] });
+        if (!firstRead.ok) throw new Error(firstRead.error);
+        cursor = firstRead.nextCursor;
+        expect(directBodies[0]).toMatchObject({ input: expect.arrayContaining([{
+          role: 'user',
+          content: [
+            { type: 'input_text', text: expect.stringContaining('How many sessions are there?') },
+            { type: 'input_image', image_url: `data:image/png;base64,${base64}`, detail: 'auto' },
+          ],
+        }]) });
       } finally {
         finishFirstResponse.resolve();
       }
-      await expect(readSettledTurn(stream.streamId)).resolves.toMatchObject({ events: expect.arrayContaining([
+      const subsequentEvents = [];
+      while (true) {
+        const next = await readFirstTurn(cursor);
+        if (!next.ok) throw new Error(next.error);
+        subsequentEvents.push(...next.events);
+        if (next.done) break;
+        cursor = next.nextCursor;
+      }
+      expect(subsequentEvents).toEqual(expect.arrayContaining([
         { t: 'voice_output', output: expect.objectContaining({ kind: 'side_effect', action: { t: 'listSessions', args: {} } }) },
-      ]) });
+      ]));
       instructions = 'Updated Voice instructions.';
       const instruction = `${VOICE_TOOL_RESULT_INSTRUCTIONS_PREFIX} Report the actual outcome.`;
       const followUp = await manager.startTurnStream({ voiceAgentId, userText: [formatVoiceToolResultsFollowUp({
@@ -195,6 +233,7 @@ describe('Voice Team model launch composition', () => {
         { role: 'user', content: instruction },
       ]) });
       expect(JSON.stringify(directBodies[1])).not.toContain(instructions);
+      expect(JSON.stringify(directBodies[1])).not.toContain(base64);
       const interrupted = await manager.startTurnStream({ voiceAgentId, userText: 'A cancelled question' });
       const partial = await manager.readTurnStream({ voiceAgentId, streamId: interrupted.streamId, cursor: 0, waitForEvents: true });
       expect(partial).toMatchObject({ done: false, events: [{ t: 'voice_output', output: { kind: 'speech_segment', text: 'An interrupted sentence.' } }] });
@@ -214,6 +253,8 @@ describe('Voice Team model launch composition', () => {
       expect(opened).toEqual([{ resourceId: 'chat-resource', modelId: 'model-a' },
         { resourceId: 'commit-resource', modelId: 'model-b' }]);
       const resumeHandle = manager.getResumeHandle(started.runId);
+      expect(JSON.stringify(resumeHandle)).not.toContain(base64);
+      expect(JSON.stringify(directBodies[3])).not.toContain(base64);
       await manager.stop({ voiceAgentId: started.runId });
       const retained = projectRetainedExecutionRunState({ ...runs.get(started.runId)!, status: 'cancelled', resumeHandle });
       expect(retained.voiceAgentConfig).toMatchObject({ chatTeamCredentialModel: chat, commitTeamCredentialModel: commit });

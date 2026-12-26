@@ -125,6 +125,7 @@ export function createLocalVoiceAdapter(
     bargeIn,
     setMuted,
     sendContextUpdate,
+    readSpokenPictureDestination: localVoiceRuntimeController.readSpokenPictureDestination,
     ...(prepareTextTurn ? { prepareTextTurn } : {}),
     getSnapshot,
     subscribe: (listener) => useVoiceConversationRuntimeStore.subscribe(() => listener()),

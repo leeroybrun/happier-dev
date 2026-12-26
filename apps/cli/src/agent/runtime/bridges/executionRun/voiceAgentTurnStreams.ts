@@ -153,6 +153,7 @@ export async function startVoiceAgentTurnStream(args: Readonly<{
   params: Readonly<{
     message: string;
     displayMessage?: string;
+    images?: readonly import('@happier-dev/protocol/execution/runs/streaming').ExecutionRunVoiceTurnImage[];
     speechSegmentTargetChars?: number;
     userTranscript?: ExecutionRunUserTranscriptDirective;
     causalPermissionAuthority?: SessionInputCausalPermissionAuthorityV1;
@@ -248,6 +249,7 @@ export async function startVoiceAgentTurnStream(args: Readonly<{
     const started = await args.voiceAgentManager.startTurnStream({
       voiceAgentId: ctrl.voiceAgentId,
       userText,
+      images: args.params.images,
       ...(args.params.speechSegmentTargetChars !== undefined
         ? { speechSegmentTargetChars: args.params.speechSegmentTargetChars }
         : {}),

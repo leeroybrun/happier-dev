@@ -1,25 +1,28 @@
 import { decodeVoiceAssistantActions, getVoiceActionFunctionTool, type VoiceAssistantAction } from '@happier-dev/protocol/voice/actions';
 import { parseVoiceToolResultsFollowUp, VOICE_TOOL_RESULT_INSTRUCTIONS_PREFIX, VOICE_TOOL_RESULTS_JSON_PREFIX } from '@happier-dev/protocol/voice/toolResultsChannel';
 
+import type { ExecutionRunVoiceTurnImage } from '@happier-dev/protocol/execution/runs/streaming';
 import type { GenerateBackgroundTaskText } from '@/providers/broker/backgroundTaskRequest';
 import { VoiceAgentError } from './voiceAgentTypes';
 
-export type DirectVoiceTurn = (input: Readonly<{
+export type DirectVoiceTurn = ((input: Readonly<{
   userText: string;
   prompt: string;
+  images?: readonly ExecutionRunVoiceTurnImage[];
   signal: AbortSignal;
   onTextDelta?: (delta: string) => void;
-}>) => Promise<Readonly<{ text: string; actions: VoiceAssistantAction[]; sentPreparedPrompt: boolean }>>;
+}>) => Promise<Readonly<{ text: string; actions: VoiceAssistantAction[]; sentPreparedPrompt: boolean }>>) & Readonly<{ imageDestination?: string }>;
 
 /** Correlate client-owned Action outcomes with the provider's original tool call IDs. */
 export function bindDirectVoiceTurn(
   createStreaming: NonNullable<GenerateBackgroundTaskText['createStreaming']>,
+  imageDestination?: string,
 ): DirectVoiceTurn {
   const tool = getVoiceActionFunctionTool();
   const stream = createStreaming([tool]);
   let pending: readonly { id: string; action: VoiceAssistantAction }[] = [];
-  return async ({ userText, prompt, signal, onTextDelta }) => {
-    let turn: Parameters<typeof stream>[0] = { text: prompt, signal, onTextDelta };
+  const send: DirectVoiceTurn = async ({ userText, prompt, signal, onTextDelta, images }) => {
+    let turn: Parameters<typeof stream>[0] = { text: prompt, signal, onTextDelta, ...(imageDestination ? { images } : {}) };
     if (userText.trimStart().startsWith(VOICE_TOOL_RESULTS_JSON_PREFIX)) {
       const payload = parseVoiceToolResultsFollowUp(userText);
       const results = payload && typeof payload === 'object' && 'toolResults' in payload ? payload.toolResults : undefined;
@@ -50,4 +53,5 @@ export function bindDirectVoiceTurn(
     });
     return { text: result.text, actions: pending.map(entry => entry.action), sentPreparedPrompt: 'text' in turn };
   };
+  return Object.assign(send, { imageDestination });
 }

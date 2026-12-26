@@ -1,3 +1,4 @@
+import type { ExecutionRunVoiceTurnImage } from '@happier-dev/protocol/execution/runs/streaming';
 import type { PluginJsonValueV2 } from '@happier-dev/protocol';
 import { createProviderErrorV1 } from '@happier-dev/protocol/providers/errors';
 import type { TeamCredentialRequestProtocolKindV1 } from '@happier-dev/protocol/teams';
@@ -15,7 +16,7 @@ type ToolArguments = Readonly<{ id: string; name: string; arguments: string }>;
 type StreamTurnInput = Readonly<{
     signal: AbortSignal;
     onTextDelta?: (delta: string) => void;
-}> & (Readonly<{ text: string }> | Readonly<{ toolResults: readonly ToolResult[]; followUpInstruction?: string }>);
+}> & (Readonly<{ text: string; images?: readonly ExecutionRunVoiceTurnImage[] }> | Readonly<{ toolResults: readonly ToolResult[]; followUpInstruction?: string }>);
 
 export type StreamBackgroundTaskTurn = (turn: StreamTurnInput) => Promise<Readonly<{
     text: string;
@@ -150,6 +151,21 @@ function projectTurnInput(protocol: GenerationProtocol, input: StreamTurnInput):
     return messages;
 }
 
+function projectPictureQuestion(protocol: GenerationProtocol, text: string, images: readonly ExecutionRunVoiceTurnImage[]): JsonObject {
+    const content = [
+        { type: protocol === 'openai_responses' ? 'input_text' : 'text', text },
+        ...images.map(({ mimeType, base64 }) => {
+            if (protocol === 'anthropic_messages') {
+                return { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } };
+            }
+            const url = `data:${mimeType};base64,${base64}`;
+            return protocol === 'openai_responses' ? { type: 'input_image', image_url: url, detail: 'auto' }
+                : { type: 'image_url', image_url: { url } };
+        }),
+    ];
+    return { role: 'user', content };
+}
+
 function projectTools(protocol: GenerationProtocol, tools: readonly BackgroundTaskTool[]): JsonObject[] {
     return tools.map(({ name, description, inputSchema }) => {
         if (protocol === 'anthropic_messages') return { name, description, input_schema: inputSchema };
@@ -279,7 +295,7 @@ async function readRound(
 export function createBackgroundTaskStreaming(input: Readonly<{
     protocol: GenerationProtocol;
     tools: readonly BackgroundTaskTool[];
-    post(body: JsonObject, signal: AbortSignal): Promise<Response>;
+    post(body: JsonObject, signal: AbortSignal, withoutPicture?: JsonObject): Promise<Response>;
     redaction?: Pick<ProviderRedactionLease, 'createStreamingSanitizer' | 'redact'>;
 }>): StreamBackgroundTaskTurn {
     const { protocol, redaction } = input;
@@ -302,12 +318,18 @@ export function createBackgroundTaskStreaming(input: Readonly<{
         sending = true;
         try {
             const next = [...(pendingTurn?.items ?? []), ...projectTurnInput(protocol, turn)];
-            const messages = [...history, ...next];
-            const response = await input.post({
+            // Images belong to this request only. Tool continuations and later turns replay text.
+            const pictureQuestion = 'text' in turn && turn.images?.length
+                ? projectPictureQuestion(protocol, turn.text, turn.images) : undefined;
+            const body = (messages: JsonObject[]) => ({
                 ...(protocol === 'openai_responses' ? { input: messages, store: false, include: ['reasoning.encrypted_content'] }
                     : { messages }),
                 ...(tools.length ? { tools } : {}),
-            }, turn.signal);
+            });
+            const withoutPicture = body([...history, ...next]);
+            const response = pictureQuestion
+                ? await input.post(body([...history, pictureQuestion]), turn.signal, withoutPicture)
+                : await input.post(withoutPicture, turn.signal);
             const sanitizer = redaction?.createStreamingSanitizer();
             let text = '';
             const publish = (delta: string) => {

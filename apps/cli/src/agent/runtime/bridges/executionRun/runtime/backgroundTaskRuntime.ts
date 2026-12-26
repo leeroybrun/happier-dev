@@ -13,9 +13,12 @@ export function createBackgroundTaskRuntime(
     let activeInput: AbortController | undefined;
     return {
         ...(streamDirectVoiceTurn ? {
-            streamDirectVoiceTurn: (input: Parameters<DirectVoiceTurn>[0]) => streamDirectVoiceTurn({
-                ...input, signal: AbortSignal.any([lifetime.signal, input.signal]),
-            }),
+            streamDirectVoiceTurn: Object.assign(
+                (input: Parameters<DirectVoiceTurn>[0]) => streamDirectVoiceTurn({
+                    ...input, signal: AbortSignal.any([lifetime.signal, input.signal]),
+                }),
+                { imageDestination: streamDirectVoiceTurn.imageDestination },
+            ),
             canContinueAfterCancellation: async () => !lifetime.signal.aborted,
         } : {}),
         readResumeSupport: async () => false,

@@ -383,6 +383,7 @@ export const ExecutionRunPublicStateSchema: z.ZodMiniObject<{
     resumeHandle: z.ZodMiniOptional<typeof ExecutionRunResumeHandleSchema>;
     transcript: z.ZodMiniOptional<typeof ExecutionRunTranscriptSchema>;
     voicePolicy: typeof ExecutionRunVoiceAgentIntentInputV1Schema.shape.voicePolicy;
+    voiceImageDestination: z.ZodMiniOptional<z.ZodMiniString<string>>;
     startedAtMs: z.ZodMiniNumber<number>;
     finishedAtMs: z.ZodMiniOptional<z.ZodMiniNumber<number>>;
     error: z.ZodMiniOptional<typeof ExecutionRunErrorSchema>;
@@ -435,6 +436,7 @@ export const ExecutionRunPublicStateSchema: z.ZodMiniObject<{
   transcript: z.optional(ExecutionRunTranscriptSchema),
   /** Retained admission policy; reconnecting clients must not replace it with current preferences. */
   voicePolicy: ExecutionRunVoiceAgentIntentInputV1Schema.shape.voicePolicy,
+  voiceImageDestination: z.optional(z.string().check(z.minLength(1))),
   startedAtMs: z.number().check(z.int(), z.nonnegative()),
   finishedAtMs: z.optional(z.number().check(z.int(), z.nonnegative())),
   error: z.optional(ExecutionRunErrorSchema),
@@ -632,6 +634,7 @@ export const ExecutionRunStartResponseSchema: z.ZodMiniObject<{
     resolvedSelection: z.ZodMiniOptional<typeof ExecutionRunResolvedSelectionSchema>;
     wait: z.ZodMiniOptional<typeof ExecutionRunWaitResultSchema>;
     preparedInstructionsFor: z.ZodMiniOptional<typeof ExecutionRunPreparedInstructionsForSchema>;
+    voiceImageDestination: z.ZodMiniOptional<z.ZodMiniString<string>>;
     voiceReady: z.ZodMiniOptional<z.ZodMiniObject<{
         resumeHandle: z.ZodMiniNullable<typeof ExecutionRunResumeHandleSchema>;
         voicePolicy: typeof ExecutionRunVoiceAgentIntentInputV1Schema.shape.voicePolicy;
@@ -646,6 +649,8 @@ export const ExecutionRunStartResponseSchema: z.ZodMiniObject<{
   resolvedSelection: z.optional(ExecutionRunResolvedSelectionSchema),
   wait: z.optional(ExecutionRunWaitResultSchema),
   preparedInstructionsFor: z.optional(ExecutionRunPreparedInstructionsForSchema),
+  /** Model receiving prepared images on this live Voice Run, when supported. */
+  voiceImageDestination: z.optional(z.string().check(z.minLength(1))),
   voiceReady: z.optional(z.strictObject({
     resumeHandle: z.nullable(ExecutionRunResumeHandleSchema),
     voicePolicy: ExecutionRunVoiceAgentIntentInputV1Schema.shape.voicePolicy,

@@ -181,7 +181,8 @@ export class DaemonVoiceAgentClient implements VoiceAgentClient {
         ...(prepared.success ? { preparedInstructionsFor: prepared.data } : {}) };
       if (existingRunId) return { voiceAgentId: existingRunId, ...common };
       const fresh = ExecutionRunStartResponseSchema.parse(parsed);
-      return { voiceAgentId: fresh.runId, ...common, ...(fresh.voiceReady ? { voiceReady: fresh.voiceReady } : {}) };
+      return { voiceAgentId: fresh.runId, ...common, ...(fresh.voiceReady ? { voiceReady: fresh.voiceReady } : {}),
+        ...(fresh.voiceImageDestination ? { voiceImageDestination: fresh.voiceImageDestination } : {}) };
     };
 
     try {
@@ -200,6 +201,7 @@ export class DaemonVoiceAgentClient implements VoiceAgentClient {
       voiceAgentId: string;
       userText: string;
       displayUserText?: string;
+      picture?: import('./types').VoiceAgentSpokenPicture;
       signal?: AbortSignal;
       userTranscript?: ExecutionRunUserTranscriptDirective;
       onUserTranscriptAccepted?: () => void | Promise<void>;
@@ -221,6 +223,7 @@ export class DaemonVoiceAgentClient implements VoiceAgentClient {
       sessionId: params.sessionId,
       handle,
       userText: params.userText,
+      picture: params.picture,
       displayUserText: typeof params.displayUserText === 'string' ? params.displayUserText : params.userText,
       ...((params.signal || params.userTranscript || params.onUserTranscriptAccepted || params.onPreparedInstructionsFor) ? {
         options: {
@@ -266,6 +269,7 @@ export class DaemonVoiceAgentClient implements VoiceAgentClient {
     voiceAgentId: string;
     userText: string;
     displayUserText?: string;
+    images?: readonly import('@happier-dev/protocol/execution/runs/streaming').ExecutionRunVoiceTurnImage[];
     speechSegmentTargetChars?: number;
     resume?: boolean;
     userTranscript?: ExecutionRunUserTranscriptDirective;
@@ -281,6 +285,7 @@ export class DaemonVoiceAgentClient implements VoiceAgentClient {
       payload: {
         runId: params.voiceAgentId,
         message: params.userText,
+        ...(params.images?.length ? { images: params.images } : {}),
         ...(params.speechSegmentTargetChars !== undefined
           ? { speechSegmentTargetChars: params.speechSegmentTargetChars }
           : {}),

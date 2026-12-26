@@ -142,7 +142,7 @@ type RegisteredVoiceVisualFeature = Omit<VoiceVisualFeatureModule,
     subscribeSharedContext(listener: () => void): () => void;
     /** The picture a turn may carry, typed or spoken: only what is shared now, under the person's Visual observation choice. */
     readSharedObservation(label: string, delivery?: 'session_attachment'): SharedVoiceObservation | null;
-    prepareSharedSpokenTurn(turnId: string, destination: string, signal: AbortSignal):
+    prepareSharedSpokenTurn(turnId: string, destination: string, signal: AbortSignal, requireDisclosedDestination?: boolean):
         Promise<VoiceVisualMediaResult<Readonly<{ images: readonly VoiceMediaImagePart[]; source: SharedVoiceObservation }>> | null>;
     readHeldComputerObservation(
         label: string,
@@ -793,9 +793,15 @@ export async function registerVoiceVisualFeature(
                 return result.ok && !selection.signal.aborted;
             } : undefined, !snapshot, undefined, sessionAttachment);
         },
-        async prepareSharedSpokenTurn(turnId, destination, signal) {
+        async prepareSharedSpokenTurn(turnId, destination, signal, requireDisclosedDestination) {
+            if (requireDisclosedDestination) {
+                const share = registered.readComputerShare() ?? registered.readVoiceVisualSelection(attempt.attemptId);
+                if (share?.imageDestination !== destination) return null;
+            }
             const accountScope = attempt.readAccountScope();
-            const source = accountScope && mounted.readSharedObservation('Shared visual source');
+            const source = accountScope && mounted.readSharedObservation(
+                'Shared visual source', requireDisclosedDestination ? 'session_attachment' : undefined,
+            );
             if (!accountScope || !source || signal.aborted) return null;
             const lifetime = mergeAbortSignals([source.signal, signal, readPrivateEntryMediaSignal()]);
             try {
@@ -803,7 +809,10 @@ export async function registerVoiceVisualFeature(
                     turnId, text: '', accountScope, source: { ...source, signal: lifetime.signal },
                 }, { native: destination, prepare: media => media?.parts.filter(part => part.kind === 'image') ?? [] });
                 if (observation.status === 'refused') return observation;
-                return observation.result.length ? { status: 'sent', result: { images: observation.result, source } }
+                const images = requireDisclosedDestination
+                    ? await Promise.all(observation.result.map(prepareVoicePicture))
+                    : observation.result;
+                return images.length ? { status: 'sent', result: { images, source } }
                     : { status: 'refused', code: 'observation_unavailable' };
             } finally {
                 lifetime.dispose();

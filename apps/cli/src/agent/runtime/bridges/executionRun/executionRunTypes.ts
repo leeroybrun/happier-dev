@@ -238,6 +238,7 @@ export type ExecutionRunStartResult = Readonly<{
   requestedConfiguration?: ExecutionRunRequestedConfiguration;
   resolvedSelection?: import('@happier-dev/protocol/execution/runs/requestedConfiguration').ExecutionRunResolvedSelection;
   preparedInstructionsFor?: import('@/agent/voice/agent/voiceAgentTypes').VoicePromptPreparation['preparedInstructionsFor'];
+  voiceImageDestination?: string;
   voiceReady?: import('@happier-dev/protocol/execution/runs/responseSchemas').ExecutionRunStartResponse['voiceReady'];
 }>;
 

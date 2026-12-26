@@ -190,6 +190,7 @@ export type VoiceAdapterController = Readonly<{
   sendContextUpdate(input: Readonly<{ sessionId: string; update: string }>): void;
   sendContextText?(input: Readonly<{ sessionId: string; text: string }>): void;
   /** Omission means this adapter cannot carry even a helper description on a turn. */
+  readSpokenPictureDestination?(controlSessionId: string): string | undefined;
   resolveVisualTurn?(controlSessionId: string): Readonly<{
     nativeDestination: string | null;
     helper?: MountedVoiceVisualTurn['helper'];

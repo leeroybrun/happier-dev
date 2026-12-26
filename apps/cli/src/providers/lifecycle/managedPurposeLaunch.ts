@@ -393,7 +393,7 @@ export async function prepareManagedPurposeLaunch(input: ManagedPurposeLaunchCon
       return await withSource<BackgroundManagedPurposeLaunch>(scope, (source, endpointUrl, resources) => {
         const request = bindManagedBackgroundTaskBrokerRequest({ endpointUrl, signal, request: request => requestSource(source, request) });
         const generateBackgroundTaskText = bindBackgroundTaskGeneration({ route, request, modelId: row.descriptor.id,
-          thinkingControl: row.descriptor.thinkingControl, configOptions });
+          imageInput: row.descriptor.capabilities?.imageInput, thinkingControl: row.descriptor.thinkingControl, configOptions });
         return { ok: true, generateBackgroundTaskText, cleanup: resources.transfer() };
       });
     },

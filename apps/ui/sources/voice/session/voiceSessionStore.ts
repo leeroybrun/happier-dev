@@ -461,11 +461,17 @@ export function readMountedLocalVoiceVisualFeature() {
   return address && scope && registeredVisualFeature ? { address, scope, registration: registeredVisualFeature } : null;
 }
 
-/** Whether this call takes pictures of what the person shares. Without that, Voice still reads its text through tools. */
-export function canVoiceSeePictures(): boolean {
+/** Read the turn's image recipient for a share question. Hosted adapters also support visual composer turns. */
+export function readVoiceSharePictureDelivery(): Readonly<{ destination?: string; seesPictures: boolean }> {
   const { adapterId, sessionId } = lastAttemptSnapshot;
-  const visual = adapterId && sessionId ? getVoiceAdapterRegistry().get(adapterId)?.resolveVisualTurn?.(sessionId) : null;
-  return !!(visual?.nativeDestination || visual?.helper);
+  const adapter = adapterId && sessionId ? getVoiceAdapterRegistry().get(adapterId) : null;
+  const destination = sessionId ? adapter?.readSpokenPictureDestination?.(sessionId) : undefined;
+  const visual = sessionId ? adapter?.resolveVisualTurn?.(sessionId) : null;
+  return { destination, seesPictures: !!(destination || visual?.nativeDestination || visual?.helper) };
+}
+
+export function canVoiceSeePictures(): boolean {
+  return readVoiceSharePictureDelivery().seesPictures;
 }
 
 /** Surfaces preparing work for this attempt share its optional registration. */

@@ -1038,6 +1038,8 @@ export function createExecutionRunRpcActionDeps(params: ExecutionRunRpcActionDep
               ? { requestedConfiguration: started.requestedConfiguration }
               : {}),
             ...(started.preparedInstructionsFor ? { preparedInstructionsFor: started.preparedInstructionsFor } : {}),
+            ...(started.voiceImageDestination && started.actionInvocation?.authority === 'present_user'
+              ? { voiceImageDestination: started.voiceImageDestination } : {}),
             ...(started.voiceReady && started.actionInvocation?.authority === 'present_user'
               ? { voiceReady: started.voiceReady } : {}),
             ...(started.actionInvocation ? { actionInvocation: started.actionInvocation } : {}),
@@ -1267,6 +1269,7 @@ export function createExecutionRunRpcActionDeps(params: ExecutionRunRpcActionDep
           ? { speechSegmentTargetChars: parsed.speechSegmentTargetChars }
           : {}),
         ...(typeof parsed.displayMessage === 'string' ? { displayMessage: parsed.displayMessage } : {}),
+        images: parsed.images,
         requestedBy: readRunRequestAttribution(params.context, sessionId, actionOptions?.runtimeAccountContext,
           readRunAdmission(sessionId, actionOptions?.runtimeAccountContext, actionOptions?.externalActionExecutionAuthorization).admittedAccountId),
         resume: parsed.resume,

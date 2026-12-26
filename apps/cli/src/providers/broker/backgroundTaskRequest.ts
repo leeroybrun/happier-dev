@@ -61,6 +61,7 @@ export function bindManagedBackgroundTaskBrokerRequest(input: Readonly<{
 }
 
 export type GenerateBackgroundTaskText = ((prompt: string, signal: AbortSignal) => Promise<string>) & Readonly<{
+    imageDestination?: string;
     createStreaming?: (tools: readonly BackgroundTaskTool[]) => StreamBackgroundTaskTurn;
     openStreamingEndpoint?: (signal: AbortSignal) => Promise<Readonly<{
         endpoint: BackgroundTaskStreamingEndpoint;
@@ -74,6 +75,7 @@ type BackgroundTaskModelSettings = Readonly<{ maxTokens?: number | null; tempera
 type BackgroundTaskGenerationBinding = Readonly<{
     route: BackgroundTaskGenerationRoute;
     modelId: string;
+    imageInput?: NonNullable<ProviderModelDescriptorV1['capabilities']>['imageInput'];
     thinkingControl?: ProviderModelDescriptorV1['thinkingControl'];
     request: BackgroundTaskBrokerRequest;
     configOptions?: AcpConfigOptionOverridesV1;
@@ -95,6 +97,7 @@ export function bindBackgroundTaskGeneration(input: BackgroundTaskGenerationBind
         return input.redaction?.redact(text) ?? input.sanitize?.(text) ?? text;
     };
     return Object.assign(generate, {
+        ...(input.imageInput === 'supported' ? { imageDestination: input.modelId } : {}),
         createStreaming: (tools: readonly BackgroundTaskTool[]) => bindBackgroundTaskStreamingGeneration({ ...input, tools }),
         openStreamingEndpoint: (signal: AbortSignal) => openBackgroundTaskStreamingEndpoint(input, signal),
     });
@@ -192,7 +195,7 @@ function bindGenerationRequest(input: BackgroundTaskGenerationBinding, stream: b
         ? withProviderBrokerGenerationHeaderDefaultsV1({ method: 'POST', pathAndQuery: route.path },
             { 'content-type': 'application/json', accept: 'text/event-stream' })
         : { 'content-type': 'application/json' };
-    return (generation: Record<string, unknown>, signal: AbortSignal) => {
+    const serialize = (generation: Record<string, unknown>) => {
         const body = { ...generation, ...common };
         if (isProviderThinkingSwitchValue(effort)) {
             const thinking = wireProtocol && buildProviderThinkingControlBody(input.thinkingControl, wireProtocol, effort);
@@ -201,14 +204,16 @@ function bindGenerationRequest(input: BackgroundTaskGenerationBinding, stream: b
         } else if (typeof effort === 'string') {
             applyProviderBrokerGenerationEffortV1(body, route.kind, effort);
         }
-        return requestGeneration(input.request, route.path, {
-            method: 'POST', headers: new Headers(headers), body: JSON.stringify(body), signal,
-        }, signal);
+        return JSON.stringify(body);
     };
+    return (generation: Record<string, unknown>, signal: AbortSignal, withoutPicture?: Record<string, unknown>) =>
+        requestGeneration(input.request, route.path, {
+            method: 'POST', headers: new Headers(headers), body: serialize(generation), signal,
+        }, signal, withoutPicture && (() => serialize(withoutPicture)));
 }
 
 async function requestGeneration(
-    request: BackgroundTaskBrokerRequest, path: string, init: RequestInit, signal: AbortSignal,
+    request: BackgroundTaskBrokerRequest, path: string, init: RequestInit, signal: AbortSignal, withoutPicture?: () => string,
 ): Promise<Response> {
     let response: Response;
     try {
@@ -225,6 +230,9 @@ async function requestGeneration(
         await response.body?.cancel().catch(() => undefined);
         signal.throwIfAborted();
         if (refusal) throw brokerFailure(refusal);
+        if (withoutPicture && (response.status === 400 || response.status === 415 || response.status === 422)) {
+            return requestGeneration(request, path, { ...init, body: withoutPicture() }, signal);
+        }
         const code = response.status === 429 ? 'provider_endpoint_rate_limited'
             : response.status === 401 || response.status === 403 ? 'provider_endpoint_unauthorized'
                 : response.status >= 500 ? 'provider_endpoint_unavailable' : 'provider_probe_response_invalid';

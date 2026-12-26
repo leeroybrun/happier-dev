@@ -49,6 +49,7 @@ export type VoiceVisualSelection = Readonly<{
     machineId: string;
     access: VoiceVisualAccess;
     target: BrowserTarget;
+    imageDestination?: string;
     signal: AbortSignal;
 }>;
 
@@ -56,6 +57,7 @@ export type VoiceVisualBrowserPickerInput = Readonly<{
     accountLifetime: AccountLifetime;
     machineId: string;
     processingDestination: string;
+    imageDestination?: string;
     /** Browser's mounted managed views for the supplied Account and Machine. */
     listViews(): readonly BrowserView[];
     readView(key: string): BrowserView | null;
@@ -126,6 +128,7 @@ export type VoiceVisualComputerShare = Readonly<{
     source: Readonly<{ machineId: string; provider: ComputerProviderIdV1; target: ComputerTargetV1 }>;
     access: VoiceVisualAccess;
     processingDestination: string;
+    imageDestination?: string;
     /** What the person shared, in the words they chose it by. */
     title?: string;
 }>;

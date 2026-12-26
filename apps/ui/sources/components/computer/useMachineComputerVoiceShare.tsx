@@ -16,7 +16,7 @@ import { readServerAccountScopeOwnerLifetime, areServerAccountScopesEqual, type 
 import { t } from '@/text';
 import { desktopHostKind, desktopHostPlatform } from '@/utils/platform/desktopHost';
 import { fireAndForget } from '@/utils/system/fireAndForget';
-import { canVoiceSeePictures, getLocalVoiceVisualSessionAddress } from '@/voice/session/voiceSessionStore';
+import { readVoiceSharePictureDelivery, getLocalVoiceVisualSessionAddress } from '@/voice/session/voiceSessionStore';
 import { readLocalVoicePictureDestination } from '@/voice/local/localVoiceSessionPicture';
 import { readVoiceVisualPreferences } from '@/voice/visual/readVoiceVisualPreferences';
 import type { VoiceVisualFeatureRegistration } from '@/voice/visual/registerVoiceVisualFeature';
@@ -204,8 +204,10 @@ export function useMachineComputerVoiceShare(input: Readonly<{
             const session = sessionAddress && readLocalVoicePictureDestination(sessionAddress);
             const availableAccess = session ? 'see' : resolveComputerAccess(selection?.access ?? selection?.approvalDisplay.access);
             const defaultAccess = readVoiceVisualPreferences(accountLifetime.scope).defaultAccess;
+            const pictureDelivery = readVoiceSharePictureDelivery();
             const reviewShare = (access: typeof availableAccess) => registered.reviewComputerShare({
-                source: { machineId: scope.machineId, target, provider }, access, processingDestination: session?.title ?? processingDestination, ...(targetTitle ? { title: targetTitle } : {}),
+                source: { machineId: scope.machineId, target, provider }, access, processingDestination: session?.title ?? pictureDelivery.destination ?? processingDestination,
+                ...(!session && pictureDelivery.destination ? { imageDestination: pictureDelivery.destination } : {}), ...(targetTitle ? { title: targetTitle } : {}),
             }, { sourceId, accountLifetime: readServerAccountScopeOwnerLifetime(accountLifetime), signal: lifetime.signal });
             const review = reviewShare(availableAccess === 'use' ? defaultAccess : availableAccess);
             const disclosure = review.disclosure;
@@ -218,7 +220,7 @@ export function useMachineComputerVoiceShare(input: Readonly<{
             const use = t('computerUse.picker.voiceShareUse');
             const received = session ? t(session.acceptsPictures ? 'computerUse.picker.voiceShareScreenshots'
                 : 'common.imageInputUnsupported', { agent })
-                : canVoiceSeePictures() ? t(offersUse ? 'computerUse.picker.voiceShareScreenshots'
+                : pictureDelivery.seesPictures ? t(offersUse ? 'computerUse.picker.voiceShareScreenshots'
                 : disclosure.access === 'see' ? 'computerUse.picker.accessSeeHint' : 'computerUse.picker.accessUseHint', { agent })
                 : [t('computerUse.picker.voiceShareTextOnly', { agent }), ...(disclosure.access === 'use' ? [use] : [])].join(' ');
             const body = [received, ...(disclosure.mayIncludeNotifications ? [display] : [])].join('\n\n');

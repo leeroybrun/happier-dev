@@ -1,3 +1,4 @@
+import { randomUUID } from '@/platform/randomUUID';
 import { storage } from '@/sync/domains/state/storage';
 import { readStoredSessionMessages } from '@happier-dev/session-core/messages';
 import { getActionSpec } from '@happier-dev/protocol/actions/actionSpecs';
@@ -144,8 +145,17 @@ export function createVoiceTurnStreaming(args: Readonly<{
                 // commit or turn dispatch can have happened for it.
                 throw createVoiceTextTurnRejectedBeforeEffectError(error, 'provider_unavailable_before_acceptance');
             });
+            const firstDispatch = lastHandle === null;
             lastHandle = handle;
             const nextUserText = await preparePayloadText(handle);
+            const destination = sessionId === VOICE_AGENT_GLOBAL_SESSION_ID && firstDispatch && options?.includeSharedPicture
+                ? handle.voiceImageDestination : undefined;
+            const feature = destination
+                ? await getRegisteredVoiceVisualFeature(getGlobalVoiceVisualAttemptId(handle.accountLifetime.scope))
+                : null;
+            const prepared = destination && options?.signal && feature?.available
+                ? await feature.prepareSharedSpokenTurn(randomUUID(), destination, options.signal, true).catch(() => null) : null;
+            const picture = prepared?.status === 'sent' ? prepared.result : undefined;
             const submittedUserLocalId = options?.userTranscript?.localId;
             const transcriptBaseline = submittedUserLocalId
                 ? captureAssistantTextMessageBaseline(handle.rpcSessionId)
@@ -159,6 +169,7 @@ export function createVoiceTurnStreaming(args: Readonly<{
                     handle,
                     userText: nextUserText,
                     displayUserText,
+                    picture,
                     options,
                 })
                 : await handle.client.sendTurn({
@@ -166,6 +177,7 @@ export function createVoiceTurnStreaming(args: Readonly<{
                     voiceAgentId: handle.voiceAgentId,
                     userText: nextUserText,
                     displayUserText,
+                    ...(picture ? { picture } : {}),
                     ...(options?.signal ? { signal: options.signal } : {}),
                     ...(options?.userTranscript ? { userTranscript: options.userTranscript } : {}),
                     ...(options?.onUserTranscriptAccepted

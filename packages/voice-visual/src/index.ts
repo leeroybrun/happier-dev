@@ -69,6 +69,7 @@ export function createVoiceVisualFeature(host: VoiceVisualFeatureHost): VoiceVis
         const controller = new AbortController();
         const binding: VoiceVisualSelection = {
             attemptId: host.attemptId, accountScope: input.accountLifetime.scope,
+            ...(input.imageDestination ? { imageDestination: input.imageDestination } : {}),
             target: { ...target }, machineId: input.machineId, access, signal: controller.signal,
         };
         let retirement: ReturnType<typeof input.accountLifetime.onRetire> | undefined;

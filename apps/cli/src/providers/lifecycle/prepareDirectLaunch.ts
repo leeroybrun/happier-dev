@@ -296,6 +296,7 @@ export async function prepareDirectProviderLaunch<PrerequisiteFailure extends Re
       scope.register(attempt.takeCleanupOnExit());
       return { ok: true, kind: 'backgroundTask', revalidateBeforeCommit: attempt.revalidateBeforeCommit,
         generateBackgroundTaskText: bindBackgroundTaskGeneration({ route: taskRoute, modelId: binding.selection.model.id, request,
+          imageInput: binding.selection.model.capabilities?.imageInput,
           thinkingControl: binding.selection.model.thinkingControl,
           configOptions: input.sessionConfigOptionOverrides, modelSettings: binding.modelSettings }),
         cleanupOnExit: scope.transfer() };
@@ -334,6 +335,7 @@ export async function prepareDirectProviderLaunch<PrerequisiteFailure extends Re
           signal?.throwIfAborted();
           return { ok: true };
         }, generateBackgroundTaskText: bindBackgroundTaskGeneration({ route: taskRoute, modelId: binding.selection.model.id, request,
+          imageInput: binding.selection.model.capabilities?.imageInput,
           thinkingControl: binding.selection.model.thinkingControl,
           configOptions: input.sessionConfigOptionOverrides, modelSettings: binding.modelSettings, redaction }),
         cleanupOnExit: scope.transfer() };

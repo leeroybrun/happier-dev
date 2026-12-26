@@ -14,11 +14,22 @@ export {
   type ExecutionRunTurnStreamReadRequest,
 } from './runPrimitives.js';
 
+import type { VoiceMediaImagePart } from '../../voice/voiceVisualFeatureContract.js';
+
+/** Base64 wire projection of the prepared pixels. Capture metadata stays at the source. */
+export type ExecutionRunVoiceTurnImage = Pick<VoiceMediaImagePart, 'kind' | 'mimeType'> & Readonly<{ base64: string }>;
+const executionRunVoiceTurnImageSchema = lazyZodSchema(() => z.strictObject({
+  kind: z.literal('image'),
+  mimeType: z.templateLiteral(['image/', z.string().check(z.regex(/^[a-zA-Z0-9][a-zA-Z0-9.+-]*$/))]),
+  base64: z.string().check(z.minLength(1), z.base64()),
+}));
+
 // Streaming turn IO (V1: used for intent='voice_agent').
 export const ExecutionRunTurnStreamStartRequestSchema = lazyZodSchema(() => z.looseObject({
   runId: z.string().check(z.minLength(1)),
   message: z.string().check(z.minLength(1)),
   displayMessage: z.optional(z.string().check(z.minLength(1))),
+  images: z.optional(z.array(executionRunVoiceTurnImageSchema)),
   resume: z.optional(z.boolean()),
   /** Voice latency preference; provider request-size limits remain separate. */
   speechSegmentTargetChars: z.optional(z.number().check(z.int(), z.minimum(32), z.maximum(2000))),

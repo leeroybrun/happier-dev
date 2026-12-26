@@ -29,10 +29,13 @@ const claudeDelta = (index: number, delta: object) => ({ type: 'content_block_de
 const claudeStart = (index: number, content_block: object) => ({ type: 'content_block_start', index, content_block });
 const call = { type: 'function_call', id: 'item_1', call_id: 'call_1', name: 'action_execute', arguments: '' };
 const tool = { name: 'action_execute', description: 'Execute a voice tool', inputSchema: { type: 'object' } };
+const picture = { kind: 'image', mimeType: 'image/png', base64: 'AQID' } as const;
 const followUpInstruction = 'Report the actual tool outcome.';
 const fixtures = [
     {
         protocol: 'openai-chat', path: '/v1/chat/completions',
+        question: { messages: [{ role: 'user', content: [{ type: 'text', text: 'First turn' },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } }] }] },
         text: [chat({ content: 'Café is ready.' }), chat({ content: ' Next.' })],
         toolCall: [
             chat({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: tool.name, arguments: '{"value":' } }] }),
@@ -49,6 +52,8 @@ const fixtures = [
     },
     {
         protocol: 'openai-responses', path: '/v1/responses',
+        question: { input: [{ role: 'user', content: [{ type: 'input_text', text: 'First turn' },
+            { type: 'input_image', image_url: 'data:image/png;base64,AQID', detail: 'auto' }] }] },
         text: [{ type: 'response.output_text.delta', delta: 'Café is ready.' },
             { type: 'response.output_text.delta', delta: ' Next.' }],
         toolCall: [
@@ -68,6 +73,8 @@ const fixtures = [
     },
     {
         protocol: 'anthropic', path: '/v1/messages',
+        question: { messages: [{ role: 'user', content: [{ type: 'text', text: 'First turn' },
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AQID' } }] }] },
         text: [claudeStart(0, { type: 'text', text: '' }), claudeDelta(0, { type: 'text_delta', text: 'Café is ready.' }),
             claudeDelta(0, { type: 'text_delta', text: ' Next.' })],
         toolCall: [ { type: 'content_block_stop', index: 0 },
@@ -124,7 +131,7 @@ describe('Broker streaming generation', () => {
             const send = bindBackgroundTaskStreamingGeneration({
                 route: readProviderBrokerGenerationRouteV1(fixture.protocol)!, request, modelId: 'selected-model', tools: [tool],
             });
-            const pending = send({ text: 'First turn', signal, onTextDelta: delta => {
+            const pending = send({ text: 'First turn', images: [picture], signal, onTextDelta: delta => {
                 speech.push(...chunks.push(delta));
             } });
             const settled = pending.then(() => 'stream ended', error => error);
@@ -142,7 +149,9 @@ describe('Broker streaming generation', () => {
                 .resolves.toEqual({ text: 'Done.', toolCalls: [] });
             await expect(send({ text: 'Next utterance', signal })).resolves.toEqual({ text: 'Done.', toolCalls: [] });
             expect(bodies[0]).toMatchObject({ model: 'selected-model', stream: true, tools: [expect.objectContaining({})] });
+            expect(bodies[0]).toMatchObject(fixture.question);
             expect(bodies[1]).toMatchObject(fixture.toolResult);
+            expect(JSON.stringify(bodies.slice(1))).not.toContain(picture.base64);
             const followUpBody = bodies[1] as { input?: unknown[]; messages?: unknown[] };
             if (fixture.protocol !== 'anthropic') {
                 expect((followUpBody.input ?? followUpBody.messages)?.at(-1)).toEqual({ role: 'user', content: followUpInstruction });
@@ -151,6 +160,44 @@ describe('Broker streaming generation', () => {
             expect(JSON.stringify(bodies[2])).toContain('Next utterance');
             expect(requests).toEqual(Array(3).fill({ path: fixture.path, credential }));
             expect(spawn).not.toHaveBeenCalled();
+        });
+    });
+
+    it.each([
+        { status: 400, withPicture: true, retry: true, retryStatus: 200 },
+        { status: 415, withPicture: true, retry: true, retryStatus: 200 },
+        { status: 422, withPicture: true, retry: true, retryStatus: 429 },
+        { status: 400, withPicture: false, retry: false, retryStatus: 200 },
+        { status: 429, withPicture: true, retry: false, retryStatus: 200 },
+    ])('handles HTTP $status with picture=$withPicture and fallback status=$retryStatus', async ({ status, withPicture, retry, retryStatus }) => {
+        const bodies: unknown[] = [];
+        await withUpstream(async (req, res) => {
+            const bytes: Buffer[] = [];
+            for await (const chunk of req) bytes.push(chunk);
+            bodies.push(JSON.parse(Buffer.concat(bytes).toString()));
+            const statusCode = bodies.length === 1 ? status : retryStatus;
+            if (statusCode === 200) {
+                res.writeHead(200, { 'content-type': 'text/event-stream' });
+                res.end(sse(chat({ content: 'I can answer the question.' }, 'stop')) + sse('[DONE]'));
+            } else {
+                res.writeHead(statusCode).end();
+            }
+        }, async endpointUrl => {
+            const send = bindBackgroundTaskStreamingGeneration({
+                route: readProviderBrokerGenerationRouteV1('openai-chat')!, modelId: 'selected-model', tools: [],
+                request: bindBackgroundTaskBrokerRequest({ endpointUrl, credentialHeader: 'authorization', credentialValue: 'Bearer fixture' }),
+            });
+            const answer = send({ text: 'First turn', ...(withPicture ? { images: [picture] } : {}), signal: new AbortController().signal });
+            if (retry && retryStatus === 200) {
+                await expect(answer).resolves.toEqual({ text: 'I can answer the question.', toolCalls: [] });
+            } else {
+                const code = (retry ? retryStatus : status) === 429 ? 'provider_endpoint_rate_limited' : 'provider_probe_response_invalid';
+                await expect(answer).rejects.toMatchObject({ code });
+            }
+            const textRequest = { messages: [{ role: 'user', content: 'First turn' }] };
+            expect(bodies[0]).toMatchObject(withPicture ? fixtures[0].question : textRequest);
+            expect(bodies).toHaveLength(retry ? 2 : 1);
+            if (retry) expect(bodies[1]).toMatchObject(textRequest);
         });
     });
 

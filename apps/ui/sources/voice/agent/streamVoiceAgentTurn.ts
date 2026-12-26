@@ -1,3 +1,4 @@
+import { encodeBase64 } from '@/encryption/base64';
 import { storage } from '@/sync/domains/state/storage';
 import { daemonSpeechStreamDiagnostics } from '@/voice/runtime/daemonInference/daemonSpeechStreamDiagnostics';
 import { isRpcMethodNotAvailableError, isRpcMethodNotFoundError, type RpcErrorCarrier } from '@/sync/runtime/rpcErrors';
@@ -8,6 +9,7 @@ import {
   attachVoiceAgentActionEffectId,
   type VoiceAgentHandle,
   type VoiceAgentSendTurnOptions,
+  type VoiceAgentSpokenPicture,
   type VoiceAgentStartParams,
 } from './types';
 import { createVoiceTextTurnRejectedBeforeEffectError } from '@/voice/session/types';
@@ -26,6 +28,7 @@ export async function streamVoiceAgentTurn(params: Readonly<{
     userText: string;
     displayUserText: string;
     resume?: boolean;
+    picture?: VoiceAgentSpokenPicture;
     options?: VoiceAgentSendTurnOptions;
     onStreamStarted?: (streamId: string) => void | Promise<void>;
     onStreamFinished?: () => void | Promise<void>;
@@ -39,12 +42,17 @@ export async function streamVoiceAgentTurn(params: Readonly<{
     let terminalCancellationObserved = false;
     try {
         abort.throwIfAborted();
+        const picture = params.picture;
+        const images = picture && !picture.source.signal.aborted && picture.source.isCurrent?.() !== false
+            ? picture.images.map(({ kind, mimeType, bytes }) => ({ kind, mimeType, base64: encodeBase64(bytes) }))
+            : undefined;
         started = await params.handle.client.startTurnStream({
             sessionId: params.handle.rpcSessionId,
             voiceAgentId: params.handle.voiceAgentId,
             userText: params.userText,
             displayUserText: params.displayUserText,
             speechSegmentTargetChars,
+            ...(images?.length ? { images } : {}),
             signal: params.options?.signal,
             ...(params.resume === true ? { resume: true } : {}),
             ...(params.options?.userTranscript ? { userTranscript: params.options.userTranscript } : {}),
