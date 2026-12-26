@@ -1115,6 +1115,15 @@ describe('createOpenCodeServerRuntime', () => {
     expect(events).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'message-delta', messageId: 'opencode:ses-1:v1-native-answer', text: 'V1 streamed output' }),
     ]));
+    await operations.handleProviderEvent({ type: 'message.part.updated', properties: { part: {
+      id: 'v1-native-text-second', sessionID: 'ses-1', messageID: 'v1-native-answer', type: 'text', text: 'Second',
+    } } });
+    await operations.handleProviderEvent({ type: 'message.part.delta', properties: {
+      sessionID: 'ses-1', messageID: 'v1-native-answer', partID: 'v1-native-text-second', field: 'text', delta: ' reply',
+    } });
+    expect(events.flatMap((event) =>
+      event.kind === 'message-delta' && event.messageId === 'opencode:ses-1:v1-native-answer' ? [event.text] : [],
+    ).join('')).toBe('V1 streamed output\n\nSecond reply');
     await operations.handleProviderEvent({ type: 'message.updated', properties: { info: {
       id: 'native-internal', sessionID: 'ses-1', role: 'assistant', summary: true,
     } } });

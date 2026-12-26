@@ -76,7 +76,7 @@ describe('OpenCode transcript projection', () => {
       { type: 'tool', text: 'TOOL' },
       { type: 'step', text: 'VISIBLE_STEP' },
       { type: 'text', text: 'VISIBLE_TEXT' },
-    ], { context: 'history_import' })).toBe('VISIBLE_STEPVISIBLE_TEXT');
+    ], { context: 'history_import' })).toBe('VISIBLE_STEP\n\nVISIBLE_TEXT');
 
     expect(classifyOpenCodePartForProjection(
       { type: 'text', text: 'SYNTHETIC', synthetic: true },

@@ -69,6 +69,7 @@ import {
   classifyOpenCodePartForProjection,
   extractOpenCodeProjectedText,
 } from './transcript/projection/index.js';
+import { OPEN_CODE_TRANSCRIPT_PART_BREAK } from './transcript/projection/text.js';
 import { publishOpenCodeToolPartRuntimeEvents } from './toolEvents.js';
 import { buildOpenCodeHostQuestions } from './openCodeQuestions.js';
 import {
@@ -253,6 +254,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
   let pendingPromptAcceptance: PendingPromptAcceptance | null = null;
   const liveMessageProjectionById = new Map<string, 'assistant' | 'suppressed'>();
   const livePartTypes = new Map<string, string>();
+  const liveMessagesWithText = new Set<string>();
   const livePartTexts = new Map<string, { text: string; finished: boolean }>();
   let nextAssistantHistoryRefreshAtMs = 0;
   let serverConnectedDeferred = createDeferred<void>();
@@ -2521,8 +2523,8 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       }
       beginProviderTurnIfNeeded();
       observeCurrentTurnMessageId(messageId);
-      if (partId) livePartTexts.set(partId, { text: (previous?.text ?? '') + text, finished: false });
       publishLiveText(messageId, partId, partType, text, type, text.length, false);
+      if (partId) livePartTexts.set(partId, { text: (previous?.text ?? '') + text, finished: false });
       return;
     }
     params.ctx.logger.debug('Unread OpenCode server event', { type });
@@ -2825,6 +2827,11 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       frameLength, publishedLength: text.length, finished, ...(publicationId ? { publicationId } : {}),
     });
     if (!text) return;
+    const firstTextInPart = partType === 'text' && partId && !livePartTexts.get(partId)?.text;
+    if (firstTextInPart) {
+      if (liveMessagesWithText.has(messageId)) text = OPEN_CODE_TRANSCRIPT_PART_BREAK + text;
+      else liveMessagesWithText.add(messageId);
+    }
     publishRuntimeEvent({ kind: 'message-delta', ...projectOpenCodeRuntimeScope(params.scope), emittedAtMs: Date.now(),
       turnId: state.activeTurnId, channel: partType === 'reasoning' ? 'reasoning' : 'assistant', text,
       ...(publicationId ? { messageId: publicationId } : {}),
@@ -2951,6 +2958,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       liveMessageProjectionById.clear();
       livePartTypes.clear();
       livePartTexts.clear();
+      liveMessagesWithText.clear();
       state.emittedAssistantMessageIds.clear();
       observedExternalUserMessageIds.clear();
       historicalIdentityReconciliationPending = request.kind === 'resume';
@@ -3554,6 +3562,7 @@ export function createOpenCodeServerRuntimeController(params: Readonly<{
       liveMessageProjectionById.clear();
       livePartTypes.clear();
       livePartTexts.clear();
+      liveMessagesWithText.clear();
       promptModel = null;
       promptAgent = null;
       selectedNativeVariant = undefined;
