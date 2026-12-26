@@ -5,6 +5,7 @@ import type { ExternalActionTargetV1} from '@happier-dev/protocol/actions/extern
 import type { ActionId} from '@happier-dev/protocol/actions/actionIds';
 import type { SessionAgentSpawnPolicyV1 } from '@happier-dev/protocol/account/settings/sessionAgentSpawnPolicyV1';
 import type { SocketRpcAnsweringClientV1 } from '@happier-dev/protocol/socketRpc';
+import type { VoiceRunActionDispatchRequestV1 } from '@happier-dev/protocol/actions/clientDispatchV1';
 import type { BrowserAutomationControllerStateV1 } from '@happier-dev/protocol/browser/automation/v1';
 import type { BrowserCommandDispatchResultV1, BrowserCommandV1 } from '@happier-dev/protocol/browser/control/v1';
 import type { BrowserEventV1 } from '@happier-dev/protocol/browser/events/v1';
@@ -79,7 +80,8 @@ export async function loadBrowserDaemonRuntimeForTests() {
         vi.importActual<{ createBrowserAutomationReverseDispatcher(input: Readonly<{
             getMachineClient(): ReverseClient | null | undefined;
         }>): RuntimeActionExecute }>(reverseSource),
-        vi.importActual<{ createClientActionReverseDispatcher(getMachineClient: () => ReverseClient | null | undefined):
+        vi.importActual<{ createClientActionReverseDispatcher(getMachineClient: () => ReverseClient | null | undefined,
+            voiceRun?: VoiceRunActionDispatchRequestV1['voiceRun']):
             NonNullable<ActionExecutorDeps['clientActionExecute']> }>(clientSource),
         vi.importActual<{ createUnavailableActionTransportDeps(): ActionExecutorDeps }>(transportsSource),
     ]);

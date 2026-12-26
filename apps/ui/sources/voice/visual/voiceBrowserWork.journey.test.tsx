@@ -11,6 +11,7 @@ import { ActionExecuteFailureSchema } from '@happier-dev/protocol/actions/action
 import { normalizeActionsSettingsV1 } from '@happier-dev/protocol/actions/actionSettings';
 import { AUTHORITY_CEILING_HEADER_V1 } from '@happier-dev/protocol/actions/invocationAuthority';
 import type { ActionId } from '@happier-dev/protocol/actions/actionIds';
+import { voiceRunActionClientRpcMethod } from '@happier-dev/protocol/actions/clientDispatchV1';
 import type { ActionExecutorContext } from '@happier-dev/protocol/actions/executor/types';
 import { approvalArtifactBodyMatchesHeaderV1 } from '@happier-dev/protocol/approvals/approvalArtifactHeaderV1';
 import { FeaturesResponseSchema } from '@happier-dev/protocol/features/payload/featuresResponseSchema';
@@ -19,7 +20,7 @@ import { BrowserAutomationActionRequestV1Schema } from '@happier-dev/protocol/br
 import { t } from '@/text';
 import { renderScreen } from '@/dev/testkit';
 import { createActionExecutorBoundaryFixture } from '@/dev/testkit/fixtures/actionExecutorBoundary';
-import { loadBrowserAutomationMachineForTests } from '@/dev/testkit/harness/browserDaemonRuntime';
+import { loadBrowserAutomationMachineForTests, loadBrowserDaemonRuntimeForTests } from '@/dev/testkit/harness/browserDaemonRuntime';
 import { createHomeGovernanceHarness, installHomeGovernanceBoundaries } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { loadSyncSingletonForTests } from '@/dev/testkit/harness/syncSingletonLoader';
 import { createDeferred } from '@/dev/testkit';
@@ -273,6 +274,134 @@ describe.runIf(existsSync(join(process.cwd(), '../../packages/voice-visual')) ||
         await home.reset();
     });
     afterAll(() => vi.restoreAllMocks());
+
+    it.each(['tap', 'tap after a changed draft', 'tap after a spoken question', 'spoken yes', 'spoken no', 'take control', 'share ends', 'call ends', 'saved Ask edit'] as const)(
+        'answers a daemon Browser review once through its owner after %s', async decision => {
+            const spoken = decision === 'spoken yes' || decision === 'spoken no' || decision === 'tap after a spoken question';
+            allowSpokenApproval(spoken);
+            const [{ createVoiceRunActionReverseHandler }, { DaemonVoiceAgentClient }, { beginLocalVoiceSpokenDecisionLedger },
+                { createClientActionReverseDispatcher }, { Modal }] = await Promise.all([
+                import('../agent/voiceRunActionReverseHandler'), import('../agent/daemonVoiceAgentClient'),
+                import('@/sync/ops/actions/voiceActionApprovalAuthority'), loadBrowserDaemonRuntimeForTests(), import('@/modal'),
+            ]);
+            const account = await captureLazyActionAccountContext(draft.serverId);
+            const callLifetime = new AbortController();
+            const local = beginLocalVoiceSpokenDecisionLedger();
+            const handle: import('../agent/types').VoiceAgentHandle = {
+                client: new DaemonVoiceAgentClient(account.accountLifetime.scope), accountLifetime: account.accountLifetime,
+                voiceAgentId: 'draft-run', rpcSessionId: 'draft-session', backend: 'daemon', transcriptEpoch: 0,
+                metadataSessionId: null, agentBackendId: 'codex', signal: callLifetime.signal,
+                actionInvocation: { caller: { kind: 'host' }, surface: 'voice', authority: 'present_user' }, toolTurnContext: {},
+            };
+            const receive = createVoiceRunActionReverseHandler(handle, VOICE_AGENT_GLOBAL_SESSION_ID);
+            const answered = vi.fn();
+            const review = vi.spyOn(Modal, 'show');
+            let request = 0;
+            const askDaemon = (actionId: ActionId, input: unknown) => {
+                const n = ++request;
+                const dispatch = createClientActionReverseDispatcher(() => ({
+                    hasConnectedClientRpcHandler: method => method === voiceRunActionClientRpcMethod(handle.voiceAgentId),
+                    async callConnectedClientRpc(method, payload, options) {
+                        expect(method).toBe(voiceRunActionClientRpcMethod(handle.voiceAgentId));
+                        options?.onIssued?.();
+                        const result = await receive(payload, { signal: new AbortController().signal });
+                        answered(result.execution);
+                        return { ok: true, result };
+                    },
+                }), { runId: handle.voiceAgentId, sessionId: handle.rpcSessionId,
+                    occurrenceId: 'draft-call', turnId: `turn-${n}`, actionRequestId: `request-${n}` });
+                return dispatch({ actionId, input, context: { surface: 'voice', authority: 'present_user',
+                    runtimeAccountId: draft.scope.accountId, defaultSessionId: handle.rpcSessionId } });
+            };
+            const speak = async () => {
+                const personTurnSeq = local.ledger.beginPersonTurn();
+                await admitVoiceVisualTurn(local.ledger, personTurnSeq, draft.scope);
+                handle.toolTurnContext!.current = { turnOrigin: 'person', personTurnSeq };
+            };
+            const card = await renderScreen(<VoiceBrowserWorkCard onStop={() => draft.work.cancel()} />);
+            const genericReviews = () => review.mock.calls.filter(([input]) => input.chrome?.testID === 'approvals.in-place.modal');
+            const press = async (testId: string) => {
+                await vi.waitFor(() => expect(card.findByTestId(testId)).not.toBeNull());
+                await card.pressByTestIdAsync(testId);
+            };
+            let pending: ReturnType<typeof askDaemon> | undefined;
+            try {
+                await speak();
+                if (decision === 'saved Ask edit') {
+                    await home.setActionPolicy(draft.serverId, 'browser.automation.setValue', 'voice', 'ask');
+                    pending = askDaemon('browser.automation.setValue', { payload: { locator: '#to', value: 'nora@example.test' } });
+                    await vi.waitFor(() => {
+                        expect(card.findByTestId('voice-browser-work-approval-approve')).not.toBeNull();
+                        expect(genericReviews()).toHaveLength(0);
+                        expect(answered).toHaveBeenCalledTimes(1);
+                    });
+                    await expect(pending).resolves.toMatchObject({ ok: true, result: { kind: 'approval_request_created' } });
+                    expect(home.artifacts(draft.serverId).list()).toHaveLength(1);
+                    expect(value('#to')).toBe('');
+                    await press('voice-browser-work-approval-approve');
+                    await vi.waitFor(() => {
+                        expect(value('#to')).toBe('nora@example.test');
+                        expect(draft.heard).toHaveLength(1);
+                    });
+                    expect(genericReviews()).toHaveLength(0);
+                    return;
+                }
+                expect(await draft.fill('#to', 'nora@example.test')).toMatchObject({ ok: true });
+                draft.site.respond = () => { document.body.innerHTML = '<p role="status">Message sent</p>'; };
+                pending = askDaemon('browser.automation.click', { timeoutMs: 2_000, payload: { reviewedClick: {
+                    locator: '#send', field: { locator: '#to', value: 'nora@example.test' },
+                } } });
+                await vi.waitFor(() => {
+                    expect(draft.work.read()?.review?.form.fields, JSON.stringify(answered.mock.calls)).toEqual(
+                        expect.arrayContaining([expect.objectContaining({ label: 'To', value: 'nora@example.test' })]));
+                    expect(genericReviews()).toHaveLength(0);
+                });
+                const id = draft.work.read()!.review!.id;
+                expect(draft.sent).toEqual([]);
+                if (spoken) {
+                    await expect(pending).resolves.toMatchObject({ ok: true, result: { kind: 'approval_request_created', artifactId: id,
+                        browserForm: { fields: expect.arrayContaining([expect.objectContaining({ label: 'To', value: 'nora@example.test' })]) } } });
+                    local.ledger.markReadoutBegun();
+                    if (decision === 'tap after a spoken question') {
+                        await press('voice-browser-work-send');
+                        await vi.waitFor(() => expect(draft.heard).toEqual([{ text: expect.stringContaining('Message sent'), continues: false }]));
+                    } else {
+                        await speak();
+                        const answer = await askDaemon('approval.request.decide', { artifactId: id, decision: decision === 'spoken yes' ? 'approve' : 'reject' });
+                        expect(answer, JSON.stringify(answer)).toMatchObject({ ok: true, result: { status: decision === 'spoken yes' ? 'sent' : 'not_sent' } });
+                        expect(draft.heard).toEqual([]);
+                    }
+                } else {
+                    expect(answered).not.toHaveBeenCalled();
+                    if (decision === 'tap after a changed draft') {
+                        document.querySelector<HTMLInputElement>('#to')!.value = 'mira@example.test';
+                        await press('voice-browser-work-send');
+                        await vi.waitFor(() => expect(draft.work.read()?.review).toMatchObject({ changed: true }));
+                        expect(draft.sent).toEqual([]);
+                        expect(answered).not.toHaveBeenCalled();
+                    }
+                    if (decision.startsWith('tap')) await press('voice-browser-work-send');
+                    if (decision === 'take control') await press('voice-browser-work-edit');
+                    if (decision === 'share ends') draft.stopSharing();
+                    if (decision === 'call ends') draft.disconnectVoice();
+                    const answer = await pending;
+                    expect(answer, JSON.stringify(answer)).toMatchObject(decision.startsWith('tap') ? { ok: true, result: { status: 'sent' } }
+                        : { ok: false, errorCode: decision === 'take control' ? 'human_interrupted' : 'tool_cancelled' });
+                }
+                expect(home.requests.filter(({ path }) => path === '/v1/artifacts/read' || path.startsWith('/v1/artifacts/'))).toEqual([]);
+                expect(genericReviews()).toHaveLength(0);
+                expect(answered).toHaveBeenCalledTimes(spoken && decision !== 'tap after a spoken question' ? 2 : 1);
+                expect(draft.sent).toEqual(decision === 'tap after a changed draft' ? ['mira@example.test']
+                    : decision.startsWith('tap') || decision === 'spoken yes' ? ['nora@example.test'] : []);
+            } finally {
+                callLifetime.abort();
+                await pending;
+                await card.unmount();
+                review.mockRestore();
+                local.dispose();
+                account.dispose();
+            }
+        });
 
     it('says the Browser condition result once after Glance closes', async () => {
         const { RoundButton } = await import('@/components/ui/buttons/RoundButton');

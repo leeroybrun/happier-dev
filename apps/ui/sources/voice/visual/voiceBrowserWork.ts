@@ -61,6 +61,8 @@ export type VoiceBrowserWork = Readonly<{
     handBack(): Promise<void>;
     /** Settle one review with an admitted decision. `by` says who is told the outcome or asked again. */
     decide(reviewId: string, decision: 'approve' | 'reject', by: 'voice' | 'tap'): Promise<VoiceBrowserActionResult>;
+    /** Keep a tap-only call open. A spoken question releases the turn and reports a later tap through Voice. */
+    followReview(reviewId: string, guidance: VoiceApprovalGuidance | undefined, signal: AbortSignal | undefined): Promise<ActionExecuteResult> | null;
     /** The question of the form under review, for an answer that came before it was asked. */
     askAgain(): VoiceBrowserActionResult | null;
     /** The form under review as an open request, for a read of the requests that wait. */
@@ -71,6 +73,7 @@ const REVIEW_ID_PREFIX = 'browser_review:';
 /** Whether a decision's request id names a form under review here rather than an approval record. */
 export const isVoiceBrowserReviewId = (id: unknown): id is string => typeof id === 'string' && id.startsWith(REVIEW_ID_PREFIX);
 const cancelled = { ok: false, errorCode: 'tool_cancelled', error: 'tool_cancelled' } as const;
+const takenOver = { ok: false, errorCode: 'human_interrupted', error: 'human_interrupted' } as const;
 /** The page was not clicked. Any other failure may have followed a click, so it is never reported as "not sent". */
 const NOT_CLICKED: ReadonlySet<string> = new Set([
     'policy_denied', 'selector_not_found', 'stale_navigation', 'permission_denied', 'access_denied', 'target_unavailable',
@@ -105,6 +108,7 @@ export function createVoiceBrowserWork(host: Readonly<{
     subscribeController(listener: () => void): () => void;
     readApprovalGuidance(): VoiceApprovalGuidance;
     announceReview(question: VoiceBrowserActionResult, signal: AbortSignal, isWanted: () => boolean, heard: () => void): void;
+    reportReview(result: ActionExecuteResult): void;
     /** Bring the card in front of the person. False when they can't see it. */
     present(): boolean;
     /** Takes back the request of a step that waits for the person's own approval. */
@@ -115,6 +119,7 @@ export function createVoiceBrowserWork(host: Readonly<{
     let current: Readonly<{ selection: VoiceVisualSelection; call: BrowserCall }> | null = null;
     /** The submit under review, or the one to review again after a hold. */
     let submit: Submit | null = null;
+    let answerReview: ((result: ActionExecuteResult, by?: 'voice' | 'tap') => void) | undefined;
     let interrupted: Extract<ActionExecuteResult, { ok: false }> | null = null;
     let unsubscribeController: (() => void) | undefined;
     let recovery: Promise<unknown> | undefined;
@@ -144,7 +149,13 @@ export function createVoiceBrowserWork(host: Readonly<{
         const opened = new Promise<boolean>(resolve => { open = resolve; });
         gate = { opened, open };
     };
+    const takeAnswer = () => {
+        const answer = answerReview;
+        answerReview = undefined;
+        return answer;
+    };
     const clear = () => {
+        takeAnswer()?.(cancelled);
         stopped = false;
         submit = null;
         interrupted = null;
@@ -180,6 +191,7 @@ export function createVoiceBrowserWork(host: Readonly<{
 
     /** A new step continues the work on this tab, or starts it again after it ended or another tab was shared. */
     function enter(selection: VoiceVisualSelection, call: BrowserCall): void {
+        takeAnswer()?.(cancelled);
         submit = null;
         interrupted = null;
         const continues = state && current?.selection === selection && state.phase !== 'accepted' && state.phase !== 'cancelled';
@@ -257,6 +269,7 @@ export function createVoiceBrowserWork(host: Readonly<{
             return;
         }
         if (controller?.controller === 'human') {
+            takeAnswer()?.(takenOver, 'tap');
             if (state.hold === null) patch({ hold: 'taken' });
             return;
         }
@@ -363,6 +376,7 @@ export function createVoiceBrowserWork(host: Readonly<{
                 openGate(false);
                 return;
             }
+            takeAnswer()?.(cancelled);
             submit = null;
             interrupted = null;
             // Voice may be between two steps; its next call learns that the person stopped the work.
@@ -380,6 +394,7 @@ export function createVoiceBrowserWork(host: Readonly<{
             patch(sending ? { hold: 'paused' } : { phase: 'working', hold: 'paused', review: null, messages: [] });
             const result = await host.control('takeControl', held.selection);
             if (current !== held || (!sending && !gate)) return;
+            if (!sending) takeAnswer()?.(result.ok ? takenOver : result, 'tap');
             if (!result.ok) {
                 patch(sending ? { hold: null, messages: [...(state?.messages ?? []), ...describeFailure(result)] } : { messages: describeFailure(result) });
                 return;
@@ -401,9 +416,12 @@ export function createVoiceBrowserWork(host: Readonly<{
             const { review } = state;
             // The answer was to an earlier draft: read the present one out and ask again.
             if (review.id !== reviewId) return by === 'voice' ? handReviewToVoice(review) : cancelled;
+            const answer = takeAnswer();
             if (decision === 'reject') {
+                const result = { ok: true, result: { status: 'not_sent' } } as const;
                 work.cancel();
-                return { ok: true, result: { status: 'not_sent' } };
+                answer?.(result, by);
+                return result;
             }
             const alreadyHeld = humanHasControl();
             patch({ phase: 'sending' });
@@ -414,12 +432,35 @@ export function createVoiceBrowserWork(host: Readonly<{
                 ...next.proposal, form: review.form, ...(next.formReviewId ? { formReviewId: next.formReviewId } : {}),
             } })
                 .catch(() => ({ ok: false, errorCode: 'outcome_unknown', error: 'outcome_unknown' } as const));
-            if (submit !== next) return result;
+            if (submit !== next) {
+                answer?.(result, by);
+                return result;
+            }
             const held = humanHasControl();
             const allowReview = gate !== null && (alreadyHeld || (!held && !state?.hold));
             openGate(true);
             if (held) patch({ hold: 'taken' });
-            return settleOutcome(next, result, by, allowReview);
+            const outcome = await settleOutcome(next, result, by, allowReview);
+            if (answer && submit?.proposal === next.proposal && state?.review && state.review.id !== reviewId) answerReview ??= answer;
+            else answer?.(outcome, by);
+            return outcome;
+        },
+        followReview(reviewId, guidance, signal) {
+            if (state?.phase !== 'review' || state.review?.id !== reviewId || signal?.aborted) return Promise.resolve(cancelled);
+            if (answerReview) return null;
+            if (guidance === 'spoken_decision') {
+                answerReview = (result, by) => { if (by === 'tap') host.reportReview(result); };
+                return null;
+            }
+            return new Promise(resolve => {
+                const abort = () => { if (answerReview === answer) work.cancel(); };
+                const answer = (result: ActionExecuteResult) => {
+                    signal?.removeEventListener('abort', abort);
+                    resolve(result);
+                };
+                answerReview = answer;
+                signal?.addEventListener('abort', abort, { once: true });
+            });
         },
         readRequest() {
             const review = state?.phase === 'review' ? state.review : null;

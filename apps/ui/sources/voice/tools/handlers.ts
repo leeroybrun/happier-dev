@@ -717,7 +717,8 @@ export function createVoiceToolHandlers(
       ...(serverId ? { serverId } : {}), ...(ctx?.signal ? { signal: ctx.signal } : {}) }))?.find(run => run.runId === namedRunId) : undefined;
     if (namedRun) actionInput = { ...asPlainObject(actionInput), sessionId: namedRun.sessionId ?? null };
     const actionRequestId = resolveVoiceActionRequestId(ctx);
-    const waitingRequests = actionRequestId && !ctx?.approvalStaysWithCaller
+    const decidesApproval = actionId === APPROVAL_REQUEST_DECIDE_ACTION_ID_V1;
+    const waitingRequests = actionRequestId && (!ctx?.approvalStaysWithCaller || decidesApproval)
       ? (await getRegisteredVoiceVisualFeature())?.waitingRequests : undefined;
     const invoke = (sendExecute = invocationExecute, signal = ctx?.signal) => executeSpokenAction(sendExecute, allRuns ? 'action.options.resolve' : actionId, allRuns
       ? allRunsInput : actionInput, {
@@ -738,7 +739,8 @@ export function createVoiceToolHandlers(
         ...(heldItem ? { reviewOnCard: true } : {}), ...(waitingRequests || ctx?.approvalStaysWithCaller ? {} : { unasked: true }) });
     let res: Awaited<ReturnType<typeof invoke>>;
     try {
-      if (!heldItem?.success && waitingRequests && actionId === APPROVAL_REQUEST_DECIDE_ACTION_ID_V1) {
+      if (!heldItem?.success && waitingRequests && decidesApproval
+        && (!ctx?.approvalStaysWithCaller || waitingRequests.readAsked(input?.artifactId))) {
         let title: string | null = null;
         if (input?.decision === 'reject' || input?.decision === 'cancel') {
           // A no counts at once, so Voice names what it left and a misheard one is noticed. A decided request no longer holds what it was about.
@@ -753,7 +755,7 @@ export function createVoiceToolHandlers(
         waitingRequests.decided(input?.artifactId, answer);
         res = await answer;
         if (title && res.ok) res = { ...res, result: { ...asPlainObject(res.result), title } };
-      } else if (!heldItem?.success && waitingRequests && actionRequestId) {
+      } else if (!heldItem?.success && waitingRequests && actionRequestId && !ctx?.approvalStaysWithCaller) {
         res = await waitingRequests.follow({ actionId, input: actionInput, signal: ctx?.signal, stopSignal: ctx?.stopSignal,
           cardKey: actionRequestId, once: true, run: async ({ signal, ask, onSending }) => {
             const result = await invoke(undefined, signal);

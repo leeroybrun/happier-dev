@@ -1,16 +1,17 @@
 import { VoiceRunActionDispatchRequestV1Schema, UiActionDispatchResultV1Schema,
   voiceRunActionClientRpcMethod } from '@happier-dev/protocol/actions/clientDispatchV1';
 import { getActionSpec } from '@happier-dev/protocol/actions/actionSpecs';
+import { ActionApprovalRequestCreatedResultSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { normalizeActionExecutorThrownError } from '@happier-dev/protocol/actions/executor/resultProjection';
 import { readRecord } from '@happier-dev/protocol/inputs/inputRecords';
 import { projectKnownAccountAuthorityRetirementReceipt } from '@happier-dev/protocol/actions/accountAuthorityRetirement';
 import { apiSocket } from '@/sync/api/session/apiSocket';
 import { storage } from '@/sync/domains/state/storage';
 import { resolveVoiceBindingBySessionId } from '@/voice/binding/resolveVoiceBindingBySessionId';
-import { readAdmittedVoiceSessionExecutionTarget } from '@/voice/session/voiceSessionStore';
+import { getRegisteredVoiceVisualFeature, readAdmittedVoiceSessionExecutionTarget } from '@/voice/session/voiceSessionStore';
 import { createVoiceToolHandlers } from '@/voice/tools/handlers';
 import { announceVoiceApprovalTap } from '@/voice/tools/executeSpokenAction';
-import { readLocalVoiceSpokenDecisionLedger, readVoiceApprovalGuidance } from '@/sync/ops/actions/voiceActionApprovalAuthority';
+import { readLocalVoiceSpokenDecisionLedger, splitVoiceApprovalAsk } from '@/sync/ops/actions/voiceActionApprovalAuthority';
 import { projectVoiceActionExecutionResult } from '@/voice/tools/voiceActionResult';
 import { resolveToolSessionAddress, resolveToolSessionId } from '@/voice/tools/resolveToolSessionId';
 import { redactVoiceActionExecutionResultForProvider } from '@/voice/context/redactVoiceToolResult';
@@ -21,6 +22,7 @@ import { showApprovalReview } from '@/components/approvals/ApprovalReviewInPlace
 import { Modal } from '@/modal';
 import { captureLazyActionAccountContext, withActionAccountRequestSignal } from '@/sync/ops/actions/actionAccountContext';
 import { mergeAbortSignals } from '@/utils/runtime/abortSignals';
+import { isVoiceBrowserReviewId } from '@/voice/visual/voiceBrowserWork';
 import type { VoiceAgentHandle } from './types';
 
 /** The Machine-authenticated per-Run room owns provenance; the request carries only operands. */
@@ -71,10 +73,12 @@ export function createVoiceRunActionReverseHandler(handle: VoiceAgentHandle, con
         const execution: unknown = JSON.parse(await tools.action_execute!({ actionId: request.actionId, input: request.input }, {
           signal, serverId, turnOrigin, personTurnSeq: turn?.personTurnSeq, effectId: request.voiceRun.actionRequestId, approvalStaysWithCaller: true,
         }));
-        const { voiceApprovalGuidance, ...canonicalExecution } = readRecord(projectVoiceActionExecutionResult(request.actionId, execution));
+        const { ask, body: canonicalExecution } = splitVoiceApprovalAsk(readRecord(projectVoiceActionExecutionResult(request.actionId, execution)));
         const result = UiActionDispatchResultV1Schema.safeParse({ v: 1, execution: canonicalExecution });
         if (!result.success) return failure('invalid_action_output');
-        const settled = await resumeActionExecutionResult({ result: result.data.execution, actionId: request.actionId,
+        const initial = result.data.execution;
+        const approval = initial.ok ? ActionApprovalRequestCreatedResultSchema.safeParse(initial.result) : null;
+        const resumeHome = () => resumeActionExecutionResult({ result: initial, actionId: request.actionId,
           scope: handle.accountLifetime.scope, signal,
           aborted: () => failure(dismissal.signal.aborted ? 'cancelled' : 'action_account_scope_changed').execution,
           requestId: request.voiceRun.actionRequestId,
@@ -97,8 +101,21 @@ export function createVoiceRunActionReverseHandler(handle: VoiceAgentHandle, con
                 if (!answered && !signal?.aborted) dismissal.abort();
               },
             });
-            announceVoiceApprovalTap(readVoiceApprovalGuidance(voiceApprovalGuidance), turn?.playHostText, signal);
+            announceVoiceApprovalTap(ask.voiceApprovalGuidance, turn?.playHostText, signal);
           } });
+        const artifactId = approval?.success ? approval.data.artifactId : undefined;
+        const feature = artifactId ? await getRegisteredVoiceVisualFeature() : null;
+        let settled = initial;
+        if (artifactId && isVoiceBrowserReviewId(artifactId)) {
+          if (!feature?.available) return failure('tool_cancelled');
+          const answer = feature.browserWork.followReview(artifactId, ask.voiceApprovalGuidance, signal);
+          if (answer) {
+            announceVoiceApprovalTap(ask.voiceApprovalGuidance, turn?.playHostText, signal);
+            settled = await answer;
+          }
+        } else if (artifactId && !feature?.waitingRequests.readAsked(artifactId)) {
+          settled = await resumeHome();
+        }
         if (!handle.accountLifetime.isCurrent()) {
           const receipt = projectKnownAccountAuthorityRetirementReceipt(spec, settled);
           if (!receipt) return failure(spec.sideEffectClass === 'read' || spec.sideEffectClass === 'none'
@@ -106,7 +123,7 @@ export function createVoiceRunActionReverseHandler(handle: VoiceAgentHandle, con
           return { v: 1 as const, execution: receipt };
         }
         return UiActionDispatchResultV1Schema.parse({ v: 1, execution: redactVoiceActionExecutionResultForProvider(
-          request.actionId, settled === result.data.execution ? { ...settled, voiceApprovalGuidance } : settled,
+          request.actionId, settled === initial ? { ...settled, ...ask } : settled,
           readVoicePrivacySettings(storage.getState().settings)) });
       });
     } catch (error) {

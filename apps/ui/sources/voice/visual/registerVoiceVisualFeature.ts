@@ -423,6 +423,10 @@ export async function registerVoiceVisualFeature(
             const text = resolveOpenRequestOutcome(question);
             if (text) voiceHooks.onWatchReport(Object.assign(() => ({ text, continuesPersonTurn: false }), { exact: { signal, heard } }), isWanted);
         },
+        reportReview(result) {
+            voiceHooks.onWatchReport(() => ({ text: formatVoiceRequestReport({ actionId: 'browser.automation.click',
+                input: {}, result, continues: () => false }, false), continuesPersonTurn: false }), () => !attempt.signal.aborted);
+        },
         present: presentVoiceCard,
         withdraw: artifactId => { waitingRequests.withdraw(artifactId); },
     });
