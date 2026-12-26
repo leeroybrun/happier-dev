@@ -159,7 +159,11 @@ export const SESSION_SEND_PRESENTATION: ActionCliPresentation = {
     const localId = typeof result.localId === 'string' && result.localId.length > 0
       ? result.localId
       : null;
-    const summary = context.input.kind === 'notice' ? 'Note added' : startFailure ? 'Message accepted and waiting' : 'Message sent';
+    let summary = 'Message sent';
+    if (context.input.kind === 'notice') summary = 'Note added';
+    else if (startFailure) summary = 'Message accepted and waiting';
+    else if (result.status === 'accepted') summary = 'Message queued';
+    else if (result.status === 'alreadyAccepted') summary = 'Message already accepted';
     console.log(ok(localId ? `${summary} (local id ${localId})` : summary));
     if (startFailure) console.log(`Its Session could not start: ${startFailure}.`);
     if (replied) {

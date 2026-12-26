@@ -65,7 +65,7 @@ describe('happier session send (action executor)', () => {
     }
   });
 
-  it('prints concise human success output without dumping the Action result', async () => {
+  it('says the message was queued when the Action confirms only admission', async () => {
     execute.mockResolvedValueOnce({
       ok: true,
       result: { status: 'accepted', localId: 'local-1' },
@@ -81,7 +81,7 @@ describe('happier session send (action executor)', () => {
         }),
       });
 
-      expect(output.text()).toBe(ok('Message sent (local id local-1)'));
+      expect(output.text()).toBe(ok('Message queued (local id local-1)'));
       expect(output.text()).not.toContain('"sessionId"');
       expect(output.text()).not.toContain('"localId"');
     } finally {
@@ -821,7 +821,7 @@ describe('happier session send truthfulness over the canonical admission status'
     }
   });
 
-  it('keeps alreadyAccepted as a delivered send', async () => {
+  it('says the replay was already accepted without claiming delivery', async () => {
     const { handleSessionCommand } = await import('./handleSessionCommand');
     execute.mockResolvedValueOnce({ ok: true, result: { status: 'alreadyAccepted', localId: 'local-1' } });
     const text = captureConsoleText();
@@ -830,7 +830,7 @@ describe('happier session send truthfulness over the canonical admission status'
     } finally {
       text.restore();
     }
-    expect(text.text()).toContain('Message sent');
+    expect(text.text()).toContain('Message already accepted');
     expect(process.exitCode).toBeUndefined();
   });
 

@@ -134,7 +134,7 @@ describe('dispatchCli compiled Action entrypoint', () => {
     async (literal) => {
       execute.mockResolvedValue({
         ok: true,
-        result: { sessionId: 'session_exact', localId: 'local_1', waited: false },
+        result: { status: 'accepted', localId: 'local_1' },
       });
       const stdout = captureStdout();
       const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -149,7 +149,7 @@ describe('dispatchCli compiled Action entrypoint', () => {
           expect.objectContaining({ surface: 'cli' }),
         );
         expect(stdout.text()).toBe('');
-        expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('Message sent'));
+        expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('Message queued'));
       } finally {
         consoleLog.mockRestore();
         stdout.restore();
