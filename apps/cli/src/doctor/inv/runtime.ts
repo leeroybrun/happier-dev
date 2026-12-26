@@ -23,15 +23,19 @@ export type DoctorRuntimeInventory = Readonly<{
 }>;
 
 export async function readDoctorRuntimeInventory(): Promise<DoctorRuntimeInventory> {
-  const [settings, credentials, daemonStatus, installations, services, localRelays, accountChangesCursors, serverProfileObservations] = await Promise.all([
+  // Our own files first. On Windows the queries below ask the service manager synchronously
+  // and can block the program for longer than these reads wait for their file lock.
+  const [settings, credentials, accountChangesCursors, serverProfileObservations] = await Promise.all([
     readSettings(),
     readStoredCredentials().catch(returnNullOnCliReloginRequired),
+    readAccountChangesCursors(),
+    readServerProfileObservations(),
+  ]);
+  const [daemonStatus, installations, services, localRelays] = await Promise.all([
     readDaemonStatusSnapshot().catch(() => undefined),
     readDoctorInstallations(),
     readDoctorServices(),
     readDoctorRelays().catch(() => ({ relays: [] })),
-    readAccountChangesCursors(),
-    readServerProfileObservations(),
   ]);
 
   const [warnings, rawResourceVitals] = await Promise.all([

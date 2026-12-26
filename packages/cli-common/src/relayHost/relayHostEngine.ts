@@ -1393,7 +1393,6 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
   const resolveLocalWindowsScheduledTaskState = (params: Readonly<{
     label: string;
   }>): Readonly<{ loadState: string; activeState: string; enabledState: string }> => {
-    const result = runLocalText('schtasks', ['/Query', '/TN', `Happier\\${params.label}`, '/FO', 'LIST', '/V']);
     const powerShellStatus = runLocalText('powershell.exe', [
       '-NoProfile',
       '-Command',
@@ -1413,6 +1412,7 @@ export function createRelayHostEngine(deps: RelayHostEngineDeps): RelayHostEngin
           }
         : { loadState: 'not-found', activeState: '', enabledState: '' };
     }
+    const result = runLocalText('schtasks', ['/Query', '/TN', `Happier\\${params.label}`, '/FO', 'LIST', '/V']);
     if (result.status !== 0) {
       return { loadState: 'indeterminate', activeState: '', enabledState: '' };
     }

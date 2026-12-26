@@ -111,6 +111,29 @@ describe('readDoctorRuntimeInventory', () => {
     expect(inventory.resourceVitals).toEqual(vitalsPayload);
   });
 
+  it('finishes its own files before it starts the Machine queries, which can block the program for longer than a file lock waits', async () => {
+    readSettingsMock.mockResolvedValue({ servers: {} });
+    readStoredCredentialsMock.mockResolvedValue(null);
+    readAccountChangesCursorsMock.mockResolvedValue({});
+    let releaseObservations!: (value: Record<string, never>) => void;
+    readServerProfileObservationsMock.mockReturnValue(new Promise((resolve) => { releaseObservations = resolve; }));
+    readDaemonStatusSnapshotMock.mockResolvedValue({ daemon: { running: false } });
+    readDoctorInstallationsMock.mockResolvedValue([]);
+    readDoctorServicesMock.mockResolvedValue([]);
+    readDoctorRelaysMock.mockResolvedValue({ relays: [] });
+    readDoctorWarningsMock.mockResolvedValue([]);
+
+    const pending = readDoctorRuntimeInventory();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(readDoctorServicesMock).not.toHaveBeenCalled();
+    expect(readDoctorRelaysMock).not.toHaveBeenCalled();
+
+    releaseObservations({});
+    await pending;
+    expect(readDoctorServicesMock).toHaveBeenCalledTimes(1);
+    expect(readDoctorRelaysMock).toHaveBeenCalledTimes(1);
+  });
+
   it('skips daemonPost(/doctor/vitals) when daemon is not running', async () => {
     readSettingsMock.mockResolvedValue({ servers: {} });
     readStoredCredentialsMock.mockResolvedValue(null);

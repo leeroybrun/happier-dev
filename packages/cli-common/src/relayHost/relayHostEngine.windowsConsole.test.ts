@@ -22,27 +22,29 @@ describe('local Windows relay status consoles', () => {
     spawnSyncMock.mockReset();
   });
 
-  it('keeps repeated scheduler and PowerShell probes hidden when no relay is installed', async () => {
+  it('asks the scheduler tool only when PowerShell gave no answer, and keeps both hidden', async () => {
     state.home = await mkdtemp(join(tmpdir(), 'happier-relay-console-'));
     try {
       Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
-      spawnSyncMock.mockImplementation((command: string) => ({
-        status: command === 'schtasks' ? 1 : 0,
-        stdout: command === 'powershell.exe' ? '{"exists":false,"enabled":false,"active":false}' : '', stderr: '',
-      }));
+      let powerShellAnswers = true;
+      spawnSyncMock.mockImplementation((command: string) => (command === 'powershell.exe' && powerShellAnswers
+        ? { status: 0, stdout: '{"exists":false,"enabled":false,"active":false}', stderr: '' }
+        : { status: 1, stdout: '', stderr: '' }));
       const unavailableRemote = async (): Promise<never> => { throw new Error('remote operation was not requested'); };
       const engine = createRelayHostEngine({
         resolveRemoteReleaseTarget: unavailableRemote, runRemoteText: unavailableRemote,
         copyLocalDirectoryToRemote: unavailableRemote, installRemoteComponent: unavailableRemote,
       });
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      for (const answers of [true, false]) {
+        powerShellAnswers = answers;
+        spawnSyncMock.mockClear();
         expect(await engine.readStatus({ target: { kind: 'local' }, channel: 'stable', mode: 'user' })).toMatchObject({
           installed: false, service: { enabled: null, active: null },
         });
+        expect(spawnSyncMock.mock.calls.some(([command]) => command === 'powershell.exe')).toBe(true);
+        expect(spawnSyncMock.mock.calls.some(([command]) => command === 'schtasks')).toBe(!answers);
+        for (const [, , options] of spawnSyncMock.mock.calls) expect(options.windowsHide).toBe(true);
       }
-      expect(spawnSyncMock.mock.calls.some(([command]) => command === 'powershell.exe')).toBe(true);
-      expect(spawnSyncMock.mock.calls.some(([command]) => command === 'schtasks')).toBe(true);
-      for (const [, , options] of spawnSyncMock.mock.calls) expect(options.windowsHide).toBe(true);
     } finally {
       await rm(state.home, { recursive: true, force: true });
     }
