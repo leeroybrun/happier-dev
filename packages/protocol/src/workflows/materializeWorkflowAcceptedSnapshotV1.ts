@@ -799,6 +799,10 @@ async function materializeWorkflowV1(input: MaterializeWorkflowAcceptedSnapshotV
     ? new Map<string, WorkflowMaterializedLeafV1>(replay.snapshot.materializedLeaves.map((entry) => [`${entry.sourceKey}\u0000${entry.blockId}`, entry]))
     : undefined;
   const profiles = new Map<string, AiLaunchProfile | null>();
+  const readPreset = async (profileId: string): Promise<AiLaunchProfile | undefined> => {
+    if (!profiles.has(profileId)) profiles.set(profileId, await input.effects.readLaunchProfile?.(profileId) ?? null);
+    return profiles.get(profileId) ?? undefined;
+  };
   let defaultSessionAgent: Promise<SessionStartRoutingV1 | undefined> | undefined;
   const readDefaultSessionAgent = () => defaultSessionAgent ??=
     Promise.resolve(input.effects.readDefaultSessionAgentTarget?.()).then(target =>
@@ -820,18 +824,23 @@ async function materializeWorkflowV1(input: MaterializeWorkflowAcceptedSnapshotV
       ...roleEngineModelFieldsV1(completed.fields.modelSelection?.ref) } } : { installedAgents: inventory?.map(({ title }) => title) };
   })();
   const readRoleStepSelection = async (roleId: string, step: Pick<RoleStepSelection, 'workflowRoles' | 'runOverrides'> = {},
-    scheduledFreshStart = false): Promise<RoleStepSelection> => {
+    scheduledFreshStart = false, profileId?: string | null): Promise<RoleStepSelection> => {
     const roleSelection = { ...await readRoleSelection(roleId), ...step };
+    const preset = profileId ? await readPreset(profileId) : undefined;
+    const presetTarget = preset && getProfileDefaultBackendTarget(preset);
+    const presetEngine = presetTarget?.kind === 'agent' ? { agentTargetKey: buildBackendTargetKeyV2(presetTarget) } : undefined;
     if (scheduledFreshStart) {
       const { defaultEngine: _origin, availableAgentTargetKeys: _originInventory, ...authored } = roleSelection;
       const role = resolveRoleSelectionV1({ ...authored, roleId });
       if (!role.ok || role.selection.engine) return roleSelection;
-      const fallback = await readScheduledRoleAgent();
+      const fallback = presetEngine ? { engine: presetEngine, installedAgents: undefined } : await readScheduledRoleAgent();
       if (!fallback.engine) throw new WorkflowStepSelectionErrorV1({ code: 'target_unavailable', reason: 'engine_unavailable',
         roleId, roleName: role.selection.name,
         ...(fallback.installedAgents === undefined ? {} : { installedAgents: fallback.installedAgents }) });
       return { ...authored, defaultEngine: fallback.engine };
     }
+    // A Role without its own Agent uses the Preset's Agent before the ambient default.
+    if (presetEngine) return { ...roleSelection, defaultEngine: presetEngine };
     if (roleSelection.defaultEngine) return roleSelection;
     const role = resolveRoleSelectionV1({ ...roleSelection, roleId });
     const fallback = role.ok && !role.selection.engine ? await readDefaultSessionAgent() : undefined;
@@ -842,8 +851,7 @@ async function materializeWorkflowV1(input: MaterializeWorkflowAcceptedSnapshotV
     workflowRoles: WorkflowDefinitionV1['roles'], existingRole?: ResolvedRoleV1, secretReferenceOverlay?: SecretReferenceOverlayV1,
   ): Promise<WorkflowMaterializationFailure | { ok: true; profile?: AiLaunchProfile; role?: ResolvedRoleV1;
     admittedPresetSecretBindingsV1?: AdmittedPresetSecretBindingsV1 }> => {
-    if (profileId !== undefined && !profiles.has(profileId)) profiles.set(profileId, await input.effects.readLaunchProfile?.(profileId) ?? null);
-    const profile = profileId === undefined ? undefined : profiles.get(profileId) ?? undefined;
+    const profile = profileId === undefined ? undefined : await readPreset(profileId);
     if (profileId !== undefined && !profile) return unavailable(blockId, { code: 'target_unavailable', reason: 'profile_unavailable' });
     if (profile && !profileAllowsWorkflowExecutionTarget(profile, target)) return unavailable(blockId);
     const captured = profile && target.kind === 'session' ? capturePresetSecretBindingsV1({
@@ -1332,11 +1340,13 @@ async function materializeWorkflowV1(input: MaterializeWorkflowAcceptedSnapshotV
             roleSelection: { ...roleSelection, workflowRoles: definition.roles, runOverrides: overrides.data },
           };
           const engine = resolveWorkflowEngineSelectionV1(selectionInput);
-          return resolveWorkflowStepSelectionV1({ ...selectionInput,
-            ...(engine && 'role' in engine ? { roleSelection: await readRoleStepSelection(engine.role,
-              { workflowRoles: definition.roles, runOverrides: overrides.data }, useScheduledRoleAgentDefaults
-              && leaf.kind === 'step' && !writesIntoExistingSession({ conversation: selectionInput.step?.conversation ?? definition.defaults.conversation })) } : {}),
-          });
+          if (!engine || !('role' in engine)) return resolveWorkflowStepSelectionV1(selectionInput);
+          const startsAgent = leaf.kind === 'step'
+            && !writesIntoExistingSession({ conversation: selectionInput.step?.conversation ?? definition.defaults.conversation });
+          const profileId = startsAgent
+            ? resolveWorkflowStepSelectionV1({ ...selectionInput, purpose: 'authoring' }).selection.profileId : undefined;
+          return resolveWorkflowStepSelectionV1({ ...selectionInput, roleSelection: await readRoleStepSelection(engine.role,
+            { workflowRoles: definition.roles, runOverrides: overrides.data }, useScheduledRoleAgentDefaults && startsAgent, profileId) });
         };
         if (frozen?.engineBindings && !agentOverride) boundEngines = structuredClone(frozen.engineBindings);
         else if (!frozen && binding && (binding.kind === 'item' || sourceKey !== '$root')) {

@@ -74,6 +74,28 @@ describe('accepted Workflow selection bindings', () => {
     })).toMatchObject({ ok: false, error: { code: 'target_unavailable', reason: 'engine_unavailable', roleId, blockId: 'work' } });
   });
 
+  it('starts a Workflow step with Builder and a saved Preset on a shared computer with only the Preset Agent', async () => {
+    const target = { kind: 'agent' as const, identity: { pluginId: 'happier.agent.opencode', localId: 'opencode' } };
+    const key = buildBackendTargetKeyV2(target);
+    const preset = LaunchProfileV2Schema.parse({ ...emptyProfile('saved-opencode'),
+      preferredAgentTargetKey: key, compatibilityByTargetKey: { [key]: true },
+    });
+    const result = await materialize({
+      definition: { ...definition, defaults: {}, blocks: [{ ...definition.blocks[0],
+        execution: { roleId: 'builder', profileId: preset.id },
+      }] },
+      effects: {
+        readRoleSelection: async () => ({ availableAgentTargetKeys: [key] }),
+        readLaunchProfile: async id => id === preset.id ? preset : null,
+        resolveTargetAvailability: async leaf => leaf.selection.agentTarget !== undefined
+          && buildBackendTargetKeyV2(leaf.selection.agentTarget) === key,
+      },
+    });
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true, snapshot: { materializedLeaves: [{
+      role: { roleId: 'builder' }, selection: { agentTarget: target, profileId: preset.id },
+    }] } });
+  });
+
   it('keeps the Agent a Role names and never asks for the default', async () => {
     const chosen = { kind: 'agent' as const, identity: { pluginId: 'happier.agent.claude', localId: 'claude' } };
     expect(await materialize({ definition: { ...definition, defaults: { roleId: 'scout' } }, effects: { resolveTargetAvailability: available,
