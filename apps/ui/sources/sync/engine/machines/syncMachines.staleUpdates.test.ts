@@ -488,3 +488,53 @@ describe('buildUpdatedMachineFromSocketUpdate stale guards', () => {
         errorSpy.mockRestore()
     })
 })
+
+describe('a daemon state this device cannot open', () => {
+    it.each(['list refresh', 'live update'] as const)('keeps the last opened state and opens a readable copy of the same version (%s)', async (via) => {
+        const initialState = storage.getState()
+        const accountSecret = new Uint8Array(32).fill(1)
+        const encryption = await Encryption.create(accountSecret)
+        encryption.configureNativeCryptoWorker({ routing: { mode: 'off' } })
+        const machine = createMachineFixture({ id: 'unreadable-daemon-state', daemonState: { status: 'running', pid: 1 } })
+        const dataKey = new Uint8Array(32).fill(2)
+        await encryption.initializeMachines(new Map([[machine.id, dataKey]]))
+        const cipher = encryption.getMachineEncryption(machine.id)!
+        const plainRow = createPlainMachineRowFixture({ id: machine.id, accountId: 'bob', machine })
+        let row = { ...plainRow,
+            dataEncryptionKey: encodeBase64(await encryption.encryptEncryptionKey(dataKey, { suite: 'legacy', purpose: 'machine' }), 'base64'),
+            access: { ...plainRow.access!, resourceMode: 'e2ee' as const },
+            metadata: await cipher.encryptMetadata(machine.metadata!), daemonState: await cipher.encryptDaemonState(machine.daemonState) }
+        const refresh = () => fetchAndApplyMachines({
+            credentials: { token: 'header.eyJzdWIiOiJib2IifQ==.signature', secret: encodeBase64(accountSecret, 'base64url') },
+            sourceServerId: 'installation-test-home', expectedAccountMode: 'e2ee', encryption, machineDataKeys: new Map(), replace: true,
+            getMachineSnapshot: () => storage.getState().machines,
+            getExistingMachine: id => storage.getState().machines[id],
+            request: async () => Response.json([row]),
+            applyMachines: (machines, replace) => storage.getState().applyMachines(machines, replace),
+        })
+        const publish = async (daemonState: string, version: number) => {
+            if (via === 'list refresh') {
+                row = { ...row, seq: row.seq + 1, daemonState, daemonStateVersion: version }
+                await refresh()
+                return
+            }
+            const updated = await buildUpdatedMachineFromSocketUpdate({ existingMachine: storage.getState().machines[machine.id],
+                machineUpdate: { machineId: machine.id, daemonState: { value: daemonState, version } },
+                updateSeq: 2, updateCreatedAt: 2, getMachineEncryption: id => encryption.getMachineEncryption(id) })
+            storage.getState().applyMachines([updated!], false)
+        }
+        const shownPid = () => storage.getState().machines[machine.id]?.daemonState?.pid
+        storage.setState({ machines: {}, machineDisplayById: {}, machineListByServerId: {} })
+        try {
+            await refresh()
+            expect(shownPid()).toBe(1)
+            const next = row.daemonStateVersion + 1
+            await publish('!!!', next)
+            expect(shownPid()).toBe(1)
+            await publish(await cipher.encryptDaemonState({ status: 'running', pid: 2 }), next)
+            expect(shownPid()).toBe(2)
+        } finally {
+            storage.setState(initialState, true)
+        }
+    })
+})

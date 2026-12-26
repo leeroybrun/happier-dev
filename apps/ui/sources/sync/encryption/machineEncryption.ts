@@ -202,16 +202,13 @@ export class MachineEncryption {
             const decrypted = await this.decryptPayload(encrypted, 'sync.encryption.machine.decryptDaemonState');
             if (!this.isCurrent()) return null;
             const parsed = StoredMachinePublishedDaemonStateV1Schema.safeParse(decrypted);
-            const result = parsed.success ? parsed.data : null;
-            
-            // Cache the result (including null values)
-            this.cache.setCachedDaemonState(this.machineId, version, result);
-            return result;
+            // A copy that can't be read isn't kept, so a readable copy of the same version still opens.
+            if (!parsed.success) return null;
+            this.cache.setCachedDaemonState(this.machineId, version, parsed.data);
+            return parsed.data;
         } catch (error) {
             if (!this.isCurrent()) return null;
             console.error('Failed to decrypt daemon state:', error);
-            // Cache null result to avoid repeated decryption attempts
-            this.cache.setCachedDaemonState(this.machineId, version, null);
             return null;
         }
     }

@@ -313,9 +313,12 @@ export async function buildUpdatedMachineFromSocketUpdate(params: {
         } else {
             try {
                 const daemonState = await machineEncryption.decryptDaemonState(daemonStateUpdate.version, daemonStateUpdate.value);
-                updatedMachine.daemonState = daemonState;
-                updatedMachine.daemonStateVersion = daemonStateUpdate.version;
-                delete updatedMachine.offlineDaemonStateOmitted;
+                // A copy that can't be read leaves the last opened one in place.
+                if (daemonState) {
+                    updatedMachine.daemonState = daemonState;
+                    updatedMachine.daemonStateVersion = daemonStateUpdate.version;
+                    delete updatedMachine.offlineDaemonStateOmitted;
+                }
             } catch (error) {
                 console.error(`Failed to decrypt machine daemonState for ${machineId}:`, error);
             }
@@ -1003,9 +1006,11 @@ export async function fetchAndApplyMachines(params: {
                 return openDaemonState(machineEncryption, daemonStateCipher);
             }) : opened.machine.daemonState;
             if (!isMachineCurrent(machine.id) || encryption?.getMachineEncryption(machine.id) !== machineEncryption) return null;
-            const hydrated: Machine = { ...opened.machine, daemonState, daemonStateVersion: machine.daemonStateVersion || 0,
+            // A copy that can't be read leaves the last opened one and its version in place, so the next read tries again.
+            const unread = Boolean(daemonStateCipher) && !daemonState;
+            const hydrated: Machine = { ...opened.machine, ...(unread ? {} : { daemonState, daemonStateVersion: machine.daemonStateVersion || 0 }),
                 availability: { kind: 'available' } };
-            if (daemonStateCipher) delete hydrated.offlineDaemonStateOmitted;
+            if (daemonStateCipher && !unread) delete hydrated.offlineDaemonStateOmitted;
             return hydrated;
         } catch (error) {
             if (!isMachineCurrent(machine.id) || encryption?.getMachineEncryption(machine.id) !== machineEncryption) return null;
