@@ -129,29 +129,28 @@ export type SessionServerStartSpawnDraftV1 = {
     approvalProfileId?: null | string | undefined;
     permissionMode?: 'default' | 'plan' | 'read-only' | 'safe-yolo' | 'yolo' | undefined;
     manager?: ActionDtoShape_79a33c9da1502d9e;
-    modelSelection?: ActionDtoShape_1c6757e3e9cbec0c;
-    connectedServices?: ActionDtoShape_79cba83f81f119b1;
     roleId?: string | undefined;
     executionTarget: {
         serverId: string;
         machineId: string;
     };
-    crewId?: string | undefined;
-    unlistedTools?: 'ask' | 'deny' | undefined;
-    capabilitySelection?: ActionDtoShape_2f4d08f4b1dd834b;
-    sessionPlacement?: ActionDtoShape_b91c767c0ea89c89;
-    placementOrigin?: ActionDtoShape_7422862546408acd;
     organizationPlacement?: ActionDtoShape_beea9a08a1d1e054;
+    placementOrigin?: ActionDtoShape_7422862546408acd;
     projectContext?: ActionDtoShape_332d7bf5230aed05;
     agentTarget: ActionDtoShape_b219889d3bedadb8;
+    modelSelection?: ActionDtoShape_1c6757e3e9cbec0c;
     secretReferenceOverlay?: ActionDtoShape_161712a45994bb6d;
     agentModeId?: string | undefined;
+    unlistedTools?: 'ask' | 'deny' | undefined;
+    connectedServices?: ActionDtoShape_79cba83f81f119b1;
     multiProviderPoolId?: null | string | undefined;
+    capabilitySelection?: ActionDtoShape_2f4d08f4b1dd834b;
     initialToolCalls?: 'grouped' | 'hidden' | 'shown' | undefined;
     codingPromptBehaviorOverrides?: ActionDtoShape_37f329a0f10a822d;
     transcriptStorage?: 'direct' | 'persisted' | undefined;
     checkoutCreationDraft?: ActionDtoShape_cc0fb58e1e5db216;
     teamCredentialBindings?: ActionDtoShape_738d1177ad25b6e3;
+    crewId?: string | undefined;
     crewRowId?: string | undefined;
     keepRunningAsBot?: boolean | undefined;
     profileRevision?: ActionDtoShape_8d772d247f79ccb9;
@@ -159,6 +158,7 @@ export type SessionServerStartSpawnDraftV1 = {
     machineSetupPlanInput?: ActionDtoShape_da87e382a1e1c912;
     managedTargetPlacement?: ActionDtoShape_574900dd7ab957d9;
     isolationOverride?: 'directly' | undefined;
+    sessionPlacement?: ActionDtoShape_b91c767c0ea89c89;
     agentInstallConsent?: undefined | {
         vendorRecipe: boolean;
     };

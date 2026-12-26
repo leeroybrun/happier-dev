@@ -71,8 +71,8 @@ export type SessionControlActionInputById = {
         keep: 'list_pin' | 'none';
         ruleSuggestions: {
             source: ActionDtoShape_a752e472bea1605d;
-            ruleDefinition: ActionDtoShape_396e38ae1b2b8b73;
             expectedVersion: number;
+            ruleDefinition: ActionDtoShape_396e38ae1b2b8b73;
         }[];
         sessionId: SessionTargetV1<true>;
         answersWorkerQuestions?: boolean | undefined;
