@@ -97,7 +97,6 @@ export function spawnWorkspaceCheckoutNativeBoundary(spawnChild: typeof spawn, o
     if (!home) throw new Error('Missing native member home');
     const child = spawnMemberEffectWorker({ actualSpawn: spawnChild, options, backing: home.backing, checkout,
       ...(workspace ? { workspace: { root: workspace.path, backing: workspace.backing } } : {}) });
-    if (!child.stdin || !child.stdout || !child.stderr) throw new Error('Native worker pipes are unavailable');
     const closed = new Promise<void>(resolve => child.once('close', () => {
       boundary.phases.push('native_worker_ended', 'native_closed');
       resolve();
@@ -106,7 +105,7 @@ export function spawnWorkspaceCheckoutNativeBoundary(spawnChild: typeof spawn, o
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       await closed;
     });
-    return Object.assign(child, { stdin: child.stdin, stdout: child.stdout, stderr: child.stderr });
+    return child;
   }
   class NativeOutput extends PassThrough {
     override emit(event: string | symbol, ...values: unknown[]): boolean {

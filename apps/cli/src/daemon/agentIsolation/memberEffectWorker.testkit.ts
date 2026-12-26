@@ -1,6 +1,6 @@
 import {
   spawn,
-  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
   type SpawnOptions,
 } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -121,7 +121,7 @@ export function spawnMemberEffectWorker(
     workspace?: Readonly<{ root: string; backing: string }>;
     checkout?: MemberCheckoutWorkerObservation;
   }>,
-): ChildProcess {
+): ChildProcessWithoutNullStreams {
   return input.actualSpawn(
     process.execPath,
     [
@@ -134,6 +134,7 @@ export function spawnMemberEffectWorker(
     {
       ...input.options,
       cwd: cliRoot,
+      stdio: 'pipe',
       env: {
         PATH: '/usr/bin:/bin',
         TSX_TSCONFIG_PATH: resolve(cliRoot, 'tsconfig.runtime.json'),
