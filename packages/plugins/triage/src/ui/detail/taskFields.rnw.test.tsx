@@ -835,7 +835,9 @@ async function mountEditor(options: Readonly<{ readOnly?: boolean; uncertain?: b
               sourceInstanceId: observation.sourceInstanceId }} actions={[]} workflowSubject="issue" viewerIsAuthor={false}
               reviewPreparation="unsupported" leading={(verbs) => task.lead?.(verbs) ?? verbs} onAction={() => undefined} />
             {options.reading ? null : <TriageDetailStory kind="report"><Text value="The checkout stays disabled." /></TriageDetailStory>}
-          </> : <>{task.lead?.()}{task.controls}<TriageTaskStory task={task} notes={null} renderAgentStep={() => null} /></>}
+          </> : <>{task.lead?.()}{task.controls}<TriageTaskStory task={task}
+            notes={typeof detail.exactRead?.taskFields?.body === 'string' ? <Text value={detail.exactRead.taskFields.body} /> : null}
+            renderAgentStep={() => null} /></>}
         </TriageEditTaskScope>;
         return options.storyPlacement
           ? <TriageTaskControlsPlacementContext.Provider value="story">{scoped}</TriageTaskControlsPlacementContext.Provider>
@@ -896,10 +898,10 @@ async function mountEditor(options: Readonly<{ readOnly?: boolean; uncertain?: b
   };
   return { fixture, saved, transitioned, colored, opened, notifications, sourceUrl: observation.outcome.locator.webUrl,
     rereads: () => rereads, reads: () => reads, entryRef, settleRelationRows, sourceValues: () => sourceValues,
-    async changeNotesOnOtherDevice(body: string) {
+    async changeNotesOnOtherDevice(body: string, refreshDetail = true) {
       sourceValues = { ...sourceValues, body };
       sourceVersion = (sourceVersion ?? 0) + 1;
-      await act(async () => { await refresh(); });
+      if (refreshDetail) await act(async () => { await refresh(); });
     } };
 }
 
@@ -1102,6 +1104,36 @@ it.each(['title', 'body'] as const)('protects a stale %s draft after another dev
   await save();
   expect(saved.at(-1)).toMatchObject({ expectedVersion: 1, fields: { [field]: draft } });
   expect(sourceValues()).toEqual({ title: 'Original title', body: 'Laptop notes', [field]: draft });
+});
+
+it.each([false, true])('cancels a conflicting notes draft and shows stored notes (checked again: %s)', async (check) => {
+  const { fixture, changeNotesOnOtherDevice } = await mountEditor({ version: 0,
+    values: { title: 'Original title', body: 'Original notes' } });
+  const press = async (name: string) => {
+    await act(async () => { await fixture.press(await fixture.getByRole('button', { name })); });
+  };
+  await press('Edit title and notes');
+  const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Notes"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Phone draft');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await changeNotesOnOtherDevice('Laptop notes', false);
+  await press('Save changes');
+  expect(document.body.textContent).toContain('This task changed while you were editing');
+  expect.soft(document.body.textContent).not.toContain('Request failed.');
+  expect.soft(await fixture.queryByRole('button', { name: 'Details' })).toBeUndefined();
+  expect(await fixture.queryByRole('button', { name: 'Open in Example forge' })).toBeUndefined();
+  if (check) {
+    await press('Check again');
+    expect(input.value).toBe('Phone draft');
+    expect(document.body.textContent).toContain('Laptop notes');
+    await changeNotesOnOtherDevice('Newer laptop notes', false);
+  }
+  await press('Cancel');
+  expect(document.querySelector('textarea[aria-label="Notes"]')).toBeNull();
+  expect.soft(document.body.textContent).toContain(check ? 'Newer laptop notes' : 'Laptop notes');
+  expect.soft(document.body.textContent).not.toContain('This task changed while you were editing');
 });
 
 it('edits the full body independently of truncated display facts and sends only the changed field', async () => {

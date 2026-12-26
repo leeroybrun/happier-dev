@@ -864,11 +864,15 @@ function TriageTaskTextEditor(props: Readonly<{
         text('plugins.triage.tasks.invalidField', 'Check this value before saving.')])));
       return null;
     }
-    if (Object.keys(fields.data).length === 0) { props.onClose(); return null; }
+    if (Object.keys(fields.data).length === 0) { cancel(); return null; }
     return props.write.prepare(TRIAGE_TASKS_EDIT_ACTION_LOCAL_ID_V1, { ...props.address, fields: fields.data,
       ...(base.version === undefined ? {} : { expectedVersion: base.version }) });
   };
   const conflict = isTaskVersionConflict(props.write.result);
+  const cancel = () => {
+    props.write.dismissConflict();
+    props.onClose();
+  };
   const checkAgain = async () => {
     const { applied, rebase } = await props.write.checkAgain();
     if (applied || (!conflict && rebase !== null)) props.onClose();
@@ -901,7 +905,7 @@ function TriageTaskTextEditor(props: Readonly<{
         controller={{ prepare: prepareSaveText, onSettled: execution => {
           if (props.write.settle(execution)?.kind === 'applied') props.onClose();
         } }} />
-      <Button title={text('plugins.triage.tasks.cancel', 'Cancel')} variant="secondary" disabled={props.write.busy} onPress={props.onClose} />
+      <Button title={text('plugins.triage.tasks.cancel', 'Cancel')} variant="secondary" disabled={props.write.busy} onPress={cancel} />
     </Form.Actions>
     <TaskWriteNotice result={props.write.result} sessionLink={props.write.sessionLink} sessionLinkFailure={props.write.sessionLinkFailure} checking={props.write.checking} onCheckAgain={checkAgain}
       context={{ sourceName: props.sourceName, operation: 'edit', target: props.write.progress }}

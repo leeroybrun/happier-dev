@@ -31,13 +31,14 @@ export function TaskWriteNotice({ result, checking, onCheckAgain, sourceUrl, ses
   // A write that landed is confirmed by the change itself (the value, the row, the draft becoming the task); it is
   // said in one quiet line, never a card. Only a write that needs the reader takes the warning banner.
   if (result.kind === 'applied') return <Status tone="muted" label={taskWriteMessage(text, result, context)} />;
+  const conflict = isTaskVersionConflict(result);
   return <Stack gap="small">
     <Banner tone="warning" title={taskWriteMessage(text, { ...result, message: undefined }, context)} />
-    <TaskWriteFailureDetails result={result} />
-    {result.kind !== 'uncertain' && !isTaskVersionConflict(result) ? null : <Row gap="small" wrap>
+    {conflict ? null : <TaskWriteFailureDetails result={result} />}
+    {result.kind !== 'uncertain' && !conflict ? null : <Row gap="small" wrap>
       {onCheckAgain === undefined ? null : <Button variant="secondary" size="small" busy={checking} disabled={checking}
         title={text('plugins.triage.tasks.write.checkAgain', 'Check again')} onPress={() => { void onCheckAgain(); }} />}
-      {sourceUrl === undefined ? null : <Button variant="secondary" size="small"
+      {conflict || sourceUrl === undefined ? null : <Button variant="secondary" size="small"
         title={taskSourceLinkLabel(text, context?.sourceName)} onPress={() => host.openExternalLink(sourceUrl)} />}
     </Row>}
   </Stack>;

@@ -72,6 +72,14 @@ function createTaskWriteOperation() {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     abort() { active?.abort(); },
     dispose() { retired = true; active?.abort(); listeners.clear(); },
+    dismissConflict() {
+      if (retired || !isTaskVersionConflict(snapshot.result)) return false;
+      active?.abort();
+      active = null;
+      intent = null;
+      publish({ ...snapshot, result: null, rebase: null, checking: false });
+      return true;
+    },
     adoptCreated(created: TaskWriteSnapshot) {
       if (!retired && !snapshot.busy && snapshot.result === null) publish({ ...created });
     },
@@ -237,8 +245,10 @@ function createTaskWriteOperation() {
       } catch { return false; }
       finally {
         merged.dispose();
-        active = null;
-        if (!retired && snapshot.checking) publish({ ...snapshot, checking: false });
+        if (active === controller) {
+          active = null;
+          if (!retired && snapshot.checking) publish({ ...snapshot, checking: false });
+        }
       }
     },
   };
@@ -319,6 +329,12 @@ export function useTriageTaskCommit(onApplied: () => Promise<void>, address?: Ta
       return preparedOwner?.prepareOriginRepair() ?? null;
     },
     settleOriginRepair: (execution: PluginUiActionControlExecution) => preparedOwner?.settleOriginRepair(hostTaskExecution(execution)) ?? false,
+    dismissConflict: () => {
+      if (operation()?.dismissConflict()) void Promise.resolve().then(onApplied).catch(() => {
+        host.diagnostic({ code: 'triage_task_reread_unavailable', severity: 'warning',
+          message: 'The current task could not be read after dismissing its edit conflict.' });
+      });
+    },
     checkAgain: async () => {
       let resolved = false;
       try {
