@@ -3,9 +3,11 @@
 # Unified-diff context lines for blank lines are a single space, so patches carry trailing whitespace by design.
 patches/*.patch text eol=lf -whitespace
 
-# Protocol generators compare checked-in TypeScript and JSON outputs byte for byte.
+# Protocol and plugin generators compare checked-in outputs byte for byte.
 packages/protocol/src/**/*.generated.ts text eol=lf
 packages/protocol/src/**/*.generated.json text eol=lf
+packages/plugins/**/*.generated.ts text eol=lf
+packages/plugins/**/*.generated.go text eol=lf
 
 # Generated minified WebView runtimes shipped as packaged assets: byte-exact (freshness checks and
 # the runtime compare bytes), and their string literals keep whitespace that diff checks would flag.
