@@ -114,10 +114,14 @@ test('browser locale demand and portal preload work without script unsafe-eval',
     await page.locator('#load-retry').click();
     await page.waitForFunction(() => document.getElementById('result').textContent.length > 0);
     assert.equal(typeof JSON.parse(await page.locator('#result').textContent()).error, 'string');
+    const failedRequests = reads.slice(1).map(path => new URL(path, 'http://localhost'));
+    assert.deepEqual(failedRequests.map(url => url.searchParams.get('happierLocaleRetry')), [null, '1'],
+        'one acquisition may retry once under a fresh module URL');
     unavailable = false;
     await page.locator('#load-retry').click();
     await page.waitForFunction(() => document.getElementById('result').textContent.length > 0);
     assert.deepEqual(JSON.parse(await page.locator('#result').textContent()), { greeting: 'Hallo Ada' });
-    assert.equal(reads.length, 3, 'a failed acquisition can be retried without an automatic retry loop');
+    assert.deepEqual(reads.slice(3).map(path => new URL(path, 'http://localhost').searchParams.get('happierLocaleRetry')), ['2'],
+        'a later acquisition can recover without revisiting either failed module URL');
     assert.deepEqual(violations, []);
 });

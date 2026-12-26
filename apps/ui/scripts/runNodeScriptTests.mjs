@@ -22,7 +22,6 @@ const exclude = [
   'apps/ui/scripts/studioHostedMetro.test.mjs',
   'apps/ui/scripts/syncLazyMetroGraph.test.mjs',
   'apps/ui/scripts/webCliCommonBoundary.test.mjs',
-  'apps/ui/scripts/webExecutableAssets.test.mjs',
   // Build-input, native package, QA and worker-shard fixtures disagree with current source or host tools.
   'apps/ui/scripts/ensureWorkspacePackagesBuilt.test.mjs',
   'apps/ui/scripts/nativeModulesPackageContract.test.mjs',
