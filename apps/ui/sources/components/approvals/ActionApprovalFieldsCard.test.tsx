@@ -1759,11 +1759,11 @@ it('labels a grouped value by its declared words, never its translation key (VC 
 });
 
 it('leads a folded card that cannot be approved with only the reason why (VC p342, p347)', async () => {
-    // A new Session request without the Agent it runs: the field cannot be shown, so Approve stays off.
+    // A request without its required folder cannot be approved.
     const presentation = describeApprovalActionFields({ actionId: 'session.spawn_new', actionArgs: {
-        executionTarget: { serverId: 'home-a', machineId: 'machine-1' }, directory: { kind: 'path', path: '/repo' },
+        executionTarget: { serverId: 'home-a', machineId: 'machine-1' },
         title: 'Child session', approvalProfileId: 'profile-1' } });
-    expect(presentation.rows.some(row => row.kind === 'unrepresentable')).toBe(true);
+    expect(presentation.unrepresentable).toEqual({ path: 'directory', reason: 'missing_required_context' });
     const screen = await renderScreen(<ActionApprovalFieldsCard collapsed serverId="home-a" presentation={presentation} />);
     const shut = screen.getTextContent();
     expect(shut.indexOf(t('approvals.unsafeDetailsTitle'))).toBeGreaterThanOrEqual(0);
