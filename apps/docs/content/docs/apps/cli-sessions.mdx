@@ -471,8 +471,11 @@ Stop a session:
 hdev stop <session-id-or-prefix-or-tag>
 ```
 
-In 0.3 development source, CLI Stop holds the session until you explicitly
-resume it. Another ordinary message does not release that hold. See
+In 0.3 development source, CLI Stop holds the session against automatic
+work. To continue your session, choose **Resume** or send a new message.
+For messages sent from the app, the **Inactive sessions** setting controls
+when Happier tries to resume. Previously queued messages, Agent updates,
+and approval results wait for the session to continue. See
 [resuming inactive sessions](/sessions/session-resume) for the distinction
 between explicit Stop and machine resource controls.
 
