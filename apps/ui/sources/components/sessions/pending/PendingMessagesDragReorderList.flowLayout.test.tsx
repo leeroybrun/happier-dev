@@ -72,6 +72,18 @@ describe('PendingMessagesDragReorderList · shared reorder and flow layout', () 
         await screen.unmount();
     });
 
+    it('gives simultaneous composer and outbox projections of the same Embed send distinct list keys', async () => {
+        const composer = { ...message('embed-send'), id: 'embed-send', source: 'local_outbound' as const, deliveryStatus: 'queued' as const };
+        const outbox = { ...composer, id: 'pending-outbox:embed-send', pendingOutboxScope: scope };
+        const screen = await renderScreen(<PendingMessagesDragReorderList scope={null} sessionId="session"
+            recipient={recipient} messages={[composer, outbox]}
+            renderItem={({ message: row }) => <View testID={row.id} />} />);
+        const list = screen.findHostByTestId('pendingMessages.scroll')!;
+        expect(list.props.data.map(list.props.keyExtractor)).toEqual([composer.id, outbox.id]);
+        expect(screen.findHostByTestId(composer.id)).not.toBeNull();
+        expect(screen.findHostByTestId(outbox.id)).not.toBeNull();
+    });
+
     it('mounts only viewport rows while keeping offscreen reorder destinations addressable', async () => {
         const backlog = Array.from({ length: 517 }, (_, index) => message(String(index)));
         const hook = await renderHook(() => useEntityDragDropRuntime());

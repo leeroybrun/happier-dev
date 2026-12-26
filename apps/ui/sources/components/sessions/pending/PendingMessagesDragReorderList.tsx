@@ -34,14 +34,14 @@ export type PendingMessagesDragReorderListProps = Readonly<{
 }>;
 
 function durableId(message: PendingMessage): string { return message.localId ?? message.id; }
-const pendingRowKey = (row: PendingMessagePresentation) => durableId(row.message);
+const pendingRowKey = (row: PendingMessagePresentation) => row.message.id;
 const ORGANIZE_CONTROL_STYLE = Object.freeze({ alignSelf: 'flex-end' } as const);
 
 const PendingMessagesVirtualizedBody = React.memo(function PendingMessagesVirtualizedBody(props: Readonly<{
     listRef: React.RefObject<VirtualizedListRef | null>;
     scroll: PendingMessagesDragReorderListProps['scroll'];
     rows: readonly PendingMessagePresentation[];
-    itemsById: ReadonlyMap<string, PendingMessagePresentation>;
+    rowsByDurableId: ReadonlyMap<string, PendingMessagePresentation>;
     order: readonly string[];
     retainedItemKeys: readonly string[];
     organizeControl: React.ReactNode;
@@ -50,13 +50,19 @@ const PendingMessagesVirtualizedBody = React.memo(function PendingMessagesVirtua
     onContentSizeChange: (width: number, height: number) => void;
     renderListItem: (info: { item: PendingMessagePresentation }) => React.ReactElement;
 }>) {
-    const { rows, itemsById, order, organizeControl, footer } = props;
-    // Ineligible rows keep their normal positions while the saved order catches up.
+    const { rows, rowsByDurableId, order, organizeControl, footer } = props;
+    // A semantic reorder applies only when each displayed row has a distinct durable input.
     const data = React.useMemo(
-        () => (order.length === rows.length && order.some((id, index) => id !== pendingRowKey(rows[index]!))
-            ? order.map(id => itemsById.get(id)!) : rows),
-        [itemsById, order, rows],
+        () => (order.length === rows.length && rowsByDurableId.size === rows.length
+            && order.some((id, index) => id !== durableId(rows[index]!.message))
+            ? order.map(id => rowsByDurableId.get(id)!) : rows),
+        [rowsByDurableId, order, rows],
     );
+    const retainedRowKeys = React.useMemo(() =>
+        props.retainedItemKeys.flatMap(id => {
+            const row = rowsByDurableId.get(id);
+            return row ? [pendingRowKey(row)] : [];
+        }), [props.retainedItemKeys, rowsByDurableId]);
     const listFooter = React.useMemo(
         () => (organizeControl || footer
             ? <>{organizeControl && <View style={ORGANIZE_CONTROL_STYLE}>{organizeControl}</View>}{footer}</>
@@ -72,7 +78,7 @@ const PendingMessagesVirtualizedBody = React.memo(function PendingMessagesVirtua
             scrollEventThrottle={16}
             data={data}
             keyExtractor={pendingRowKey}
-            retainedItemKeys={props.retainedItemKeys}
+            retainedItemKeys={retainedRowKeys}
             recycleItems={false}
             onScroll={props.onScroll}
             onContentSizeChange={props.onContentSizeChange}
@@ -135,7 +141,7 @@ export const PendingMessagesDragReorderList = React.memo<PendingMessagesDragReor
         contentHeight.value = height;
         notifyContentSize?.(width, height);
     }, [contentHeight, notifyContentSize]);
-    const itemsById = React.useMemo(() => new Map(presentation.shownRows.map(row => [pendingRowKey(row), row])), [presentation]);
+    const rowsByDurableId = React.useMemo(() => new Map(presentation.shownRows.map(row => [durableId(row.message), row])), [presentation]);
     // Rows redraw exactly when their drawing changes, so the caller keeps `renderItem` stable otherwise.
     const { renderItem } = props;
     const renderListItem = React.useCallback(({ item: { message, index, canReorder } }: { item: PendingMessagePresentation }) => (
@@ -153,7 +159,7 @@ export const PendingMessagesDragReorderList = React.memo<PendingMessagesDragReor
                     listRef={listRef}
                     scroll={props.scroll}
                     rows={presentation.shownRows}
-                    itemsById={itemsById}
+                    rowsByDurableId={rowsByDurableId}
                     order={order}
                     retainedItemKeys={retainedItemKeys}
                     organizeControl={organizeControl}
