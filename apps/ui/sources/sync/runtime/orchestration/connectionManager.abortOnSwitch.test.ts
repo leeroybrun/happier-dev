@@ -400,18 +400,21 @@ describe('switchConnectionToActiveServer', () => {
         }
     });
 
+    // Each row opens its own Home so the App's observed credential state stays local to the row.
     it.each([
         { transport: 'HTTP', detail: 'a same-sign-in renewal', sameSignIn: true, released: false },
         { transport: 'HTTP', detail: 'a replacement sign-in for the same Account', sameSignIn: false, released: false },
         { transport: 'HTTP', detail: 'a fresh sign-in replacing a released Plain bearer', sameSignIn: false, released: true },
         { transport: 'socket', detail: 'a same-sign-in renewal', sameSignIn: true, released: false },
         { transport: 'socket', detail: 'a fresh sign-in replacing a released Plain bearer', sameSignIn: false, released: true },
-    ])('checks App $transport continuity when another browser tab stores $detail', async ({ transport, sameSignIn, released }) => {
+    ].map((scenario, index) => ({
+        ...scenario,
+        serverUrl: `https://cross-tab-home-${index}.example.test`,
+    })))('checks App $transport continuity when another browser tab stores $detail', async ({ transport, sameSignIn, released, serverUrl }) => {
         vi.stubGlobal('__TAURI_INTERNALS__', undefined);
         const installedBrowser = await installBrowserRuntimeForTests({ url: 'https://other-tab-storage.test' });
         browser = installedBrowser;
         const accountId = 'cross-tab-account';
-        const serverUrl = 'https://cross-tab-home.example.test';
         const credentials = released ? { token: createAccountTokenForTests(accountId) } : {
             token: createAccountTokenForTests(accountId, { currentAccount: true, signInId: 'original-sign-in' }),
             refreshCredential: 'hpr1.original-sign-in.' + 'A'.repeat(43),
