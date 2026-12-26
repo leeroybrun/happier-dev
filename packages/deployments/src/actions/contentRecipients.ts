@@ -257,8 +257,9 @@ export function withDeploymentEnvironmentRecipientDeliveryV1(route: DeploymentAc
       if (!created.success || !created.data.projectSourceId) return result;
       const ports = portsFor(context);
       if (!ports) return result;
+      const environmentId = saved.data.environmentId;
       await deliver(ports, context, async heads => {
-        await collectEnvironmentAndLinkHeads(ports, created.data.serverId, saved.data.environmentId, context, heads);
+        await collectEnvironmentAndLinkHeads(ports, created.data.serverId, environmentId, context, heads);
       });
       return result;
     }
