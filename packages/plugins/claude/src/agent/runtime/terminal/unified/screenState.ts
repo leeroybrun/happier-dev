@@ -126,7 +126,7 @@ export type ClaudeScreenParseContext = Readonly<{
 const MAX_CURSOR_PROVEN_PLAIN_PLACEHOLDER_CHARS = 120;
 
 // An item of its own: `(10s · esc to interrupt)`, or in the footer `auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents`.
-const ESC_TO_INTERRUPT = /(?:^|[(·])[^\S\n]*esc to interrupt[^\S\n]*(?:$|[)·])/im;
+const ESC_TO_INTERRUPT = /(?:^|[(\u00b7])[^\S\n]*esc to interrupt[^\S\n]*(?:$|[)\u00b7])/im;
 // Real spinner lines do not always carry "esc to interrupt" (remote-dev live capture 2026-06-11:
 // `✽ Billowing… (10m 24s · ↓ 20.4k tokens)`). Detect the spinner-line shape: an
 // animation glyph, a status word, an ellipsis, then a parenthesized status group. Completion lines
