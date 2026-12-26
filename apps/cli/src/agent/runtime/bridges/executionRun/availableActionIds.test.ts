@@ -17,12 +17,14 @@ describe('getExecutionRunAvailableActionIds', () => {
     const catalog = buildExecutionRunProfileCatalog([{
       pluginId, sourceCustody, definition: PluginExecutionRunProfileContributionV2Schema.parse(createCodeRabbitReviewExecutionProfile()),
     }]);
-    const output = createCodeRabbitAgentOutput();
+    const chunks: string[] = [];
+    const output = createCodeRabbitAgentOutput(chunk => chunks.push(chunk));
     output.write(new TextEncoder().encode([
       { type: 'finding', severity: 'major', fileName: 'src/a.ts', startLine: 3, title: 'Handle failure', comment: 'Report the error.' },
       { type: 'complete', status: 'review_completed', findings: 1 },
     ].map(event => JSON.stringify(event)).join('\n')));
-    const review = JSON.parse(output.finish(0).output);
+    expect(output.finish(0).hasReviewResult).toBe(true);
+    const review = JSON.parse(chunks.join(''));
     expect(review.findings).toHaveLength(1);
     expect(review.proposedComments).toHaveLength(1);
     const run: ExecutionRunState = {
