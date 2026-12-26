@@ -2216,6 +2216,10 @@ jobs:
         with:
           args: --frozen-lockfile
 
+      - name: Check published docs content and generated references
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        run: pnpm --dir apps/docs run check:content
+
       - name: Restore public SDK Turbo cache
         if: ${{ !cancelled() && matrix.part == 1 && env.ACT != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
