@@ -47,7 +47,7 @@ it.skipIf(process.platform !== 'linux')('ignores a pinned service from another r
         child.stdout.emit('data', Buffer.from(JSON.stringify({ ok: true, data: {
           activeServerId: 'company', profiles: [{ id: 'company', serverUrl: 'https://company.test' }],
         } })));
-        child.emit('exit', 0);
+        child.emit('close', 0);
       });
       return child;
     });

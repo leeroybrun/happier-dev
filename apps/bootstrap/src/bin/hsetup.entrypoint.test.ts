@@ -8,7 +8,7 @@ describe('hsetup executable entrypoint', () => {
     // Bun's executable owns main-module identity, while argv[1] names the embedded executable.
     // The loader preserves every task internal and changes only the runtime module metadata.
     const loader = new URL('./hsetup.entrypointLoader.mjs', import.meta.url);
-    const registerLoader = `import { register } from 'node:module'; register(${JSON.stringify(loader.href)});`;
+    const registerLoader = `import { registerHooks } from 'node:module'; import { load } from ${JSON.stringify(loader.href)}; registerHooks({ load });`;
     const entrypoint = fileURLToPath(new URL('./hsetup.ts', import.meta.url));
     const result = spawnSync(process.execPath, [
       '--import', 'tsx', '--import', `data:text/javascript,${encodeURIComponent(registerLoader)}`, entrypoint, 'system-tasks', 'run',

@@ -2,8 +2,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export async function load(url, context, nextLoad) {
-  const loaded = await nextLoad(url, context);
+export function load(url, context, nextLoad) {
+  const loaded = nextLoad(url, context);
   if (!url.endsWith('/src/bin/hsetup.ts')) return loaded;
 
   const sourcePath = join(tmpdir(), 'hsetup source.ts');

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { buildScpCommand, buildSshCommand, redactSshText } from './index.js';
@@ -87,8 +89,9 @@ describe('buildSshCommand', () => {
     expect(invocation.env).toMatchObject({
       HAPPIER_SSH_PASSWORD: 'super-secret',
       SSH_ASKPASS_REQUIRE: 'force',
-      SSH_ASKPASS: expect.stringContaining('happier-ssh-askpass'),
+      SSH_ASKPASS: expect.any(String),
     });
+    expect(readFileSync(invocation.env?.SSH_ASKPASS ?? '', 'utf8')).toContain('HAPPIER_SSH_PASSWORD');
   });
 });
 
@@ -178,8 +181,9 @@ describe('buildScpCommand', () => {
     expect(invocation.env).toMatchObject({
       HAPPIER_SSH_PASSWORD: 'super-secret',
       SSH_ASKPASS_REQUIRE: 'force',
-      SSH_ASKPASS: expect.stringContaining('happier-ssh-askpass'),
+      SSH_ASKPASS: expect.any(String),
     });
+    expect(readFileSync(invocation.env?.SSH_ASKPASS ?? '', 'utf8')).toContain('HAPPIER_SSH_PASSWORD');
   });
 });
 

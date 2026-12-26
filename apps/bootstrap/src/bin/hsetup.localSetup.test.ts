@@ -737,7 +737,7 @@ describe('hsetup local setup and repair dispatch', () => {
         ['server', 'set', '--server-url', 'https://relay.example.test', '--webapp-url', 'https://app.example.test', '--no-use', '--json'],
         ['--server', 'relay', 'auth', 'status', '--json'],
         ['--server', 'relay', 'auth', 'request', '--json'],
-        ['--server', 'relay', 'auth', 'approve', '--public-key', 'public-key-local-2', '--json'],
+        ['--server', 'relay', 'auth', 'approve', '--public-key', 'public-key-local-2', '--request-json-stdin', '--json'],
         ['--server', 'relay', 'auth', 'wait', '--public-key', 'public-key-local-2', '--json'],
         ['--server', 'relay', 'service', 'install', '--json'],
         ['--server', 'relay', 'service', 'start', '--json'],
