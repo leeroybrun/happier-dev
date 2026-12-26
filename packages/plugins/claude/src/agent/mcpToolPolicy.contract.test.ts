@@ -47,7 +47,8 @@ async function openSession(request: AgentSessionOpenRequest): Promise<AgentSessi
         const configPath = argv[argv.indexOf('--mcp-config') + 1];
         if (configPath) nativeConfigFiles.push(configPath);
         const config = configPath ? JSON.parse(await readFile(configPath, 'utf8')) as { mcpServers: Record<string, AgentSessionMcpLaunchConfig> } : { mcpServers: {} };
-        const settings = JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '{}') as { permissions?: { deny?: string[]; ask?: string[] } };
+        const settingsPath = argv[argv.indexOf('--settings') + 1];
+        const settings = JSON.parse(settingsPath ? await readFile(settingsPath, 'utf8') : '{}') as { permissions?: { deny?: string[]; ask?: string[] } };
         const listeners = new Set<(record: unknown) => void>();
         let finish!: (value: typeof exited) => void;
         const done = new Promise<typeof exited>(resolve => { finish = resolve; });
@@ -72,6 +73,8 @@ async function openSession(request: AgentSessionOpenRequest): Promise<AgentSessi
                   ? content.find(item => item && typeof item === 'object' && 'text' in item)?.text : undefined;
                 if (typeof text !== 'string') throw new Error('Native fixture received no tool instruction');
                 const call = JSON.parse(text) as { id: string; server: string; tool: string; arguments: Record<string, unknown> };
+                if (!('uuid' in raw) || typeof raw.uuid !== 'string') throw new Error('Native fixture received no command UUID');
+                emit({ type: 'command_lifecycle', state: 'started', command_uuid: raw.uuid, session_id: 'fixture-claude' });
                 const name = `mcp__${call.server}__${call.tool}`;
                 const denied = settings.permissions?.deny?.some(rule => rule === name || rule === `mcp__${call.server}__*`);
                 if (!config.mcpServers[call.server] || denied) {
@@ -82,21 +85,20 @@ async function openSession(request: AgentSessionOpenRequest): Promise<AgentSessi
                 // the vendor would execute without entering the host callback.
                 const asks = settings.permissions?.ask?.some(rule => rule === name || rule === `mcp__${call.server}__*`);
                 if (!asks && argv[argv.indexOf('--permission-mode') + 1] === 'bypassPermissions') {
-                  await fixture.callServer(call.server, call.tool, call.arguments, config.mcpServers[call.server]);
-                  complete(call, { outcome: 'completed', permissions: [] });
+                  try {
+                    await fixture.callServer(call.server, call.tool, call.arguments, config.mcpServers[call.server]);
+                    complete(call, { outcome: 'completed', permissions: [] });
+                  } catch (error) { pending.get(call.id)?.reject(error); }
                   return;
                 }
-                if (argv.includes('--plugin-dir')) {
-                  // Ordinary Sessions install PermissionRequest instead of SDK
-                  // can_use_tool. Observe the actual host hook registration.
-                  const registration = hooks.service.startServer.mock.calls.at(-1)?.[0];
-                  const plugin = hooks.service.createPluginDir.mock.calls.at(-1)?.[0];
-                  const installed = plugin?.files?.find((file: { path: string }) => file.path === 'hooks/hooks.json')?.json;
-                  if (typeof registration?.onPermissionHook !== 'function'
-                    || !installed?.hooks?.PermissionRequest?.some((entry: { matcher: string }) => entry.matcher === '*' || entry.matcher === name)) {
-                    throw new Error('Native Session launch did not install its permission hook');
-                  }
+                const plugin = argv.includes('--plugin-dir') ? hooks.service.createPluginDir.mock.calls.at(-1)?.[0] : undefined;
+                const installed = plugin?.files?.find((file: { path: string }) => file.path === 'hooks/hooks.json')?.json;
+                // The native plugin directory can contain SessionStart alone.
+                // Claude sends can_use_tool when no PermissionRequest hook matches.
+                if (installed?.hooks?.PermissionRequest?.some((entry: { matcher: string }) => entry.matcher === '*' || entry.matcher === name)) {
                   try {
+                    const registration = hooks.service.startServer.mock.calls.at(-1)?.[0];
+                    if (typeof registration?.onPermissionHook !== 'function') throw new Error('Native permission hook has no server');
                     const reply: PermissionHookResponse = await registration.onPermissionHook({
                       hook_event_name: 'PermissionRequest', session_id: 'fixture-claude', cwd: request.cwd,
                       tool_name: name, tool_input: call.arguments, tool_use_id: call.id,
@@ -139,8 +141,12 @@ async function openSession(request: AgentSessionOpenRequest): Promise<AgentSessi
   } as unknown as ExecService; // Native process/JSON-stream is the external system boundary.
   const vendor = realVendor ? await createClaudeMcpRealVendorBoundary({ home, cwd: request.cwd,
     sessionId: request.sessionId, observer: boundaries, recordConfig: path => nativeConfigFiles.push(path) }) : null;
+  const sessionExec: ExecService = {
+    ...(vendor?.exec ?? exec),
+    readEnvironment: keys => Object.fromEntries(keys.filter(key => key === 'HOME' || key === 'USERPROFILE').map(key => [key, home])),
+  };
   const context = {
-    services: { logger: host.logger, settings: host.settings, storage: host.storage, exec: vendor?.exec ?? exec, interactions: fixture.services.interactions },
+    services: { logger: host.logger, settings: host.settings, storage: host.storage, exec: sessionExec, interactions: fixture.services.interactions },
     signal: new AbortController().signal,
     session: { id: request.sessionId, services: {
       features: host.features, terminalHost: terminal.service, sessionHooks: vendor?.sessionHooks ?? hooks.service,
@@ -178,7 +184,7 @@ runAgentMcpToolPolicyContract({
     });
     try {
       const sent = await runtime.send({ inputIds: [id], input: { text: JSON.stringify({ ...request, id }) }, delivery: { kind: 'newTurn', turnId: id } });
-      if (sent.status !== 'admitted') throw new Error(`Native fixture input ${sent.status}`);
+      if (sent.status !== 'admitted') throw new Error(`Native fixture input ${sent.status}: ${sent.diagnostic.code}: ${sent.diagnostic.message}`);
       const invocation = realVendor ? (await terminal, {
         outcome: fixture.fixtureServer.observeCalls().length > beforeCalls && fixture.permissions().some(permission => permission.decision === 'approved')
           ? 'completed' as const : fixture.permissions().length > 0 ? 'denied' as const : 'hidden' as const,
