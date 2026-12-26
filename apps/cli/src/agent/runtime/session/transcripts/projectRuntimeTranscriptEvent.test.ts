@@ -14,6 +14,9 @@ import { getSessionCommittedTranscriptLocalIds, loadCommittedTranscriptLocalIdBa
 import { projectSessionUsageWorkEvidence } from '@happier-dev/protocol/usage/usageWorkEvidence';
 import { readAssistantTurnOutcomeAfterCurrentUserTurn, type AssistantTurnTranscriptReader } from '@happier-dev/session-core/transcript';
 import { assertCommittedTranscriptAdmission } from '@/api/session/transcriptPort';
+import { buildUsageObservedMeasurementFromTokenCountMessage } from '@/agent/acp/runtime/tokenCountForwarding';
+import { buildAcpUsageUpdateObservation } from '@/agent/acp/usage/buildAcpUsageObservation';
+import { buildTokenCountAgentMessageFromUsageObservation } from '@/usage/legacy/legacyUsageTransport';
 import {
   applyReducedMessages,
   createRawMessageNormalizationSequenceState,
@@ -102,6 +105,50 @@ function canonicalRuntimeEvent(input: Readonly<Record<string, unknown>>): AgentS
 }
 
 describe('projectRuntimeTranscriptEvent', () => {
+  it('restores ACP occupancy and the newer window independently from committed rows', async () => {
+    const { projectRuntimeTranscriptEvent } = await import('./projectRuntimeTranscriptEvent');
+    const { normalizeRawMessage } = await import('@happier-dev/session-core/raw');
+    const rows: NonNullable<ReturnType<typeof normalizeRawMessage>>[] = [];
+    const session: RuntimeTranscriptProjectionSession = {
+      sessionId: 'acp-context',
+      enqueueAgentMessageCommitted: async (provider, body, options) => {
+        const seq = rows.length + 1;
+        if (seq === 2) expect(body).toEqual({ type: 'token_count', context_window_tokens: 100_000 });
+        const row = normalizeRawMessage(options.localId, options.localId, options.createdAt ?? seq,
+          buildAcpAgentMessageEnvelope({ provider, body }), { seq });
+        if (!row) throw new Error('Expected the committed observation to normalize');
+        rows.push(row);
+        return { persisted: true, delivered: true, committedSequence: seq };
+      },
+    };
+
+    for (const [index, update] of [
+      { used: 13_981, size: 256_000, cost: { amount: 0, currency: 'USD' }, inputTokens: 700, outputTokens: 250 },
+      { size: 100_000 },
+      { size: 100_000 },
+      { used: 13_981 },
+    ].entries()) {
+      const observedAtMs = index + 1;
+      const observation = buildAcpUsageUpdateObservation({ provider: 'gemini', update });
+      if (!observation) throw new Error('Expected the provider update to normalize');
+      const measurement = buildUsageObservedMeasurementFromTokenCountMessage({
+        provider: 'gemini', body: buildTokenCountAgentMessageFromUsageObservation(observation), observedAtMs,
+      });
+      await projectRuntimeTranscriptEvent({ session, provider: 'gemini', event: canonicalRuntimeEvent({
+        kind: 'usage-observed', sessionId: session.sessionId, emittedAtMs: observedAtMs,
+        observationId: `usage-${observedAtMs}`, ...measurement,
+      }) });
+    }
+
+    expect(rows).toHaveLength(2);
+    const reopened = createReducer();
+    reducer(reopened, [rows[1]!], null);
+    reducer(reopened, [rows[0]!], null);
+    expect(reopened.latestUsage).toMatchObject({
+      contextSize: 13_981, contextWindowTokens: 100_000, inputTokens: 0, outputTokens: 0,
+    });
+  });
+
   it('projects native context-only usage into the existing Session usage reducer', async () => {
     const { projectRuntimeTranscriptEvent } = await import('./projectRuntimeTranscriptEvent');
     const { createNativeAgentSessionUsageObserver } = await import('../../registry/engineRegistry/nativeAgentSession');

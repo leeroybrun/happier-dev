@@ -14,7 +14,7 @@ import { buildTokenCountSessionMessageFromUsageObservation } from '../../../usag
  */
 export type UsageObservedRuntimeMeasurement = Readonly<Pick<
   Extract<AgentSessionRuntimeEvent, { kind: 'usage-observed' }>,
-  'source' | 'scope' | 'modelId' | 'accounting' | 'tokens' | 'cost' | 'context'
+  'source' | 'scope' | 'modelId' | 'accounting' | 'tokens' | 'cost' | 'context' | 'contextWindowTokens'
 >>;
 
 function clampTokenCountCostForForwarding(
@@ -51,20 +51,18 @@ function truncateNonNegative(value: number | null): number | null {
 }
 
 /**
- * The canonical runtime event carries context usage only as a full snapshot, so
- * a provider that reports bare used/window token counts needs one derived here.
- * A snapshot the provider supplied itself always wins.
+ * A snapshot needs measured occupancy. Capacity on its own travels separately.
  */
 function resolveContextSnapshot(
   observation: UsageObservation,
   observedAtMs: number,
 ): SessionContextUsageSnapshotV1 | null {
   if (observation.contextSnapshot) return observation.contextSnapshot;
-  if (observation.contextUsedTokens == null && observation.contextWindowTokens == null) return null;
+  if (observation.contextUsedTokens === null) return null;
   return {
     v: 1,
     modelId: observation.modelId,
-    usedTokens: truncateNonNegative(observation.contextUsedTokens ?? 0),
+    usedTokens: truncateNonNegative(observation.contextUsedTokens),
     windowTokens: observation.contextWindowTokens == null
       ? null
       : truncateNonNegative(observation.contextWindowTokens),
@@ -109,7 +107,8 @@ export function buildUsageObservedMeasurementFromTokenCountMessage(params: Reado
       }
     : null;
   const context = resolveContextSnapshot(observation, params.observedAtMs);
-  if (!tokens && !observation.cost && !context) return null;
+  const contextWindowTokens = context ? null : truncateNonNegative(observation.contextWindowTokens);
+  if (!tokens && !observation.cost && !context && contextWindowTokens === null) return null;
 
   return {
     source: observation.source,
@@ -119,5 +118,6 @@ export function buildUsageObservedMeasurementFromTokenCountMessage(params: Reado
     ...(tokens ? { tokens } : {}),
     ...(observation.cost ? { cost: observation.cost } : {}),
     ...(context ? { context } : {}),
+    ...(contextWindowTokens !== null ? { contextWindowTokens } : {}),
   };
 }

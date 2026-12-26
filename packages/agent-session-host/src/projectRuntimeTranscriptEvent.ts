@@ -92,6 +92,7 @@ type SessionTranscriptProjection = {
   stream?: Readonly<{ provider: ACPProvider; bridge: RuntimeMessageDeltaBridge }>;
   sessionScopedToolIds?: true;
   liveToolOutput: ReturnType<typeof createLiveToolOutputJoiner>;
+  acpContextUsage?: Readonly<{ usedTokens?: number; windowTokens?: number }>;
   /** The main answer a person's Stop cut off. The Agent hands the same text over once more afterwards. */
   stoppedAnswer?: StreamedTranscriptFlushSummary['segments'][number]['interrupted'];
   /** Settles once everything the Agent streamed so far, and a Stop, reached the writer. */
@@ -703,7 +704,7 @@ function readSteerReplyBoundary(provider: ACPProvider | undefined, session: obje
 }
 
 /** The Home reads local ids in the clear, and an accounting observation is named after the Agent's own ids. */
-function contextReadingLocalId(observationId: string, context: Readonly<{ usedTokens: number; windowTokens: number | null }>): string {
+function contextReadingLocalId(observationId: string, context: Readonly<{ usedTokens?: number; windowTokens?: number | null }>): string {
   const digest = createHash('sha256').update(JSON.stringify([observationId, context.usedTokens, context.windowTokens])).digest('hex');
   return `context-usage:${digest}`;
 }
@@ -731,9 +732,17 @@ async function projectRuntimeTranscriptEventContent(
   }
   if (event.kind === 'usage-observed') {
     const context = event.context?.source === 'provider_live' ? event.context : undefined;
+    const projection = event.source === ACP_USAGE_UPDATE_SOURCE && !context
+      ? getSessionTranscriptProjection(params.session) : undefined;
+    const previous = projection?.acpContextUsage;
+    const reportedUsed = projection ? event.context?.usedTokens : undefined;
+    const reportedWindow = projection ? event.context?.windowTokens ?? event.contextWindowTokens : undefined;
+    const changed = (reportedUsed !== undefined && reportedUsed !== previous?.usedTokens)
+      || (reportedWindow !== undefined && reportedWindow !== previous?.windowTokens);
+    const acpContext = changed ? { usedTokens: reportedUsed, windowTokens: reportedWindow } : undefined;
     const turnId = event.scope === 'turn_delta' && event.turnId && (event.tokens || event.cost)
       && params.session.isWorkflowTurn?.(event.turnId) ? event.turnId : undefined;
-    if (context || turnId) {
+    if (context || acpContext || turnId) {
       if (!params.provider || !params.session.enqueueAgentMessageCommitted) {
         return { projected: false, reason: 'unsupported_event' };
       }
@@ -742,9 +751,12 @@ async function projectRuntimeTranscriptEventContent(
       const result = await params.session.enqueueAgentMessageCommitted(params.provider, {
         type: 'token_count',
         ...(context ? { contextSnapshot: context } : {}),
+        ...(acpContext?.usedTokens !== undefined ? { context_used_tokens: acpContext.usedTokens } : {}),
+        ...(acpContext?.windowTokens !== undefined ? { context_window_tokens: acpContext.windowTokens } : {}),
       }, {
         localId: key ? `turn-usage:${key}:${event.sequence}`
           : context && !isNativeContextOnlyUsageObservation(event) ? contextReadingLocalId(event.observationId, context)
+          : acpContext ? contextReadingLocalId(event.observationId, acpContext)
           : event.observationId,
         createdAt: context?.observedAtMs ?? event.emittedAtMs,
         provenance: { kind: 'non_dependent', source: 'external' },
@@ -757,7 +769,13 @@ async function projectRuntimeTranscriptEventContent(
           },
         } } : {}),
       });
-      if (!result.persisted) throw new Error('Native usage could not be published');
+      if (!result.persisted) throw new Error('Usage could not be published');
+      if (projection && acpContext) {
+        projection.acpContextUsage = {
+          usedTokens: acpContext.usedTokens ?? previous?.usedTokens,
+          windowTokens: acpContext.windowTokens ?? previous?.windowTokens,
+        };
+      }
       return { projected: true, kind: event.kind, ...closedReply };
     }
     if (closedReply?.finalAssistantMessageSeq !== undefined) return { projected: true, kind: event.kind, ...closedReply };

@@ -68,6 +68,8 @@ const UsageMeasurementShape = {
   tokens: z.optional(UsageTokensSchema),
   cost: z.optional(UsageCostSchema),
   context: z.optional(ContextUsageSchema),
+  /** Capacity reported on its own, without an occupancy snapshot. */
+  contextWindowTokens: z.optional(SafeIntegerSchema),
 };
 
 /** Shared Session/finite-Run payload. Missing measurements remain unknown, never zero. */
@@ -96,6 +98,7 @@ export const AgentUsageObservedPayloadV1Schema = lazyZodSchema(() => z.strictObj
     })),
     ...UsageMeasurementShape,
 }).check(z.refine((value) => value.accounting?.nativeSessionId !== undefined
-  || value.tokens !== undefined || value.cost !== undefined || value.context !== undefined || value.promptCache !== undefined,
+  || value.tokens !== undefined || value.cost !== undefined || value.context !== undefined
+  || value.contextWindowTokens !== undefined || value.promptCache !== undefined,
   'A native accounting identity or usage measurement is required')));
 export type AgentUsageObservedPayloadV1 = z.infer<typeof AgentUsageObservedPayloadV1Schema>;

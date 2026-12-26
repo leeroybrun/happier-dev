@@ -21,7 +21,7 @@ export function toNativeAgentUsageObservation(
         tokens: event.tokens ?? null,
         cost: event.cost ?? null,
         contextUsedTokens: event.context?.usedTokens ?? null,
-        contextWindowTokens: event.context?.windowTokens ?? null,
+        contextWindowTokens: event.context?.windowTokens ?? event.contextWindowTokens ?? null,
         availability: {
             inputTokens: event.tokens?.input != null,
             outputTokens: event.tokens?.output != null,

@@ -1,3 +1,6 @@
+import { computeContextPercentUsed } from '@happier-dev/protocol/usage/contextUsage';
+import { createReducer, reducer } from '@happier-dev/session-core/reducer';
+
 import { withCustomAcpEngine, withDroidEngine, withGeminiEngine, withKiloEngine } from './acp';
 import { expect, it, vi } from 'vitest';
 import { describeEngine } from './engineContract';
@@ -5,6 +8,40 @@ import { openSession, startRun } from './host';
 
 describeEngine('Gemini', withGeminiEngine);
 describeEngine('Kilo', withKiloEngine);
+
+it('shows the same Droid context occupancy and capacity after reopening a Session', () => withDroidEngine(async engine => {
+  const { vendor } = engine;
+  const conversation = await openSession(engine, 'First message');
+  const live = createReducer();
+  const readContext = ({ latestUsage }: typeof live) => {
+    const snapshot = latestUsage?.contextSnapshot;
+    return snapshot ? { used: snapshot.usedTokens, size: snapshot.windowTokens, percent: computeContextPercentUsed(snapshot) } : null;
+  };
+  try {
+    await vi.waitFor(() => expect(vendor.prompts).toHaveLength(1), { timeout: 5_000 });
+    // Droid's two usage_update frames in recordings/droid-approval.conversation.json.
+    vendor.acp!.notify('session/update', { sessionUpdate: 'usage_update', used: 12_775, size: 250_000 });
+    await vendor.say('Done');
+    vendor.acp!.notify('session/update', { sessionUpdate: 'usage_update', used: 12_814, size: 250_000 });
+    await vendor.finishTurn();
+    expect(await conversation.outcome()).toMatchObject({ status: 'completed' });
+
+    let read = 0;
+    await vi.waitFor(() => {
+      const { rows, agentState } = conversation.readTranscriptSources();
+      reducer(live, rows.slice(read), agentState);
+      read = rows.length;
+      expect(readContext(live)).toEqual({ used: 12_814, size: 250_000, percent: 5.1256 });
+    });
+
+    const { rows, agentState } = conversation.readTranscriptSources();
+    const reopened = createReducer();
+    reducer(reopened, rows, agentState, [], { mainHistoryStartLoaded: true });
+    expect(readContext(reopened)).toEqual(readContext(live));
+  } finally {
+    await conversation.dispose();
+  }
+}));
 
 it.each([
   { surface: 'Session', open: openSession, oldestReply: 'before the next message' },
