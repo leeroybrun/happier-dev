@@ -265,7 +265,7 @@ function buildFrames(
           seq: 1,
           createdAt: now - 2 * 24 * 60 * MINUTE,
           updatedAt: now - 5 * MINUTE,
-          body: `${BEFORE} Retries back off for up to a minute.`,
+          body: `${revision === NEXT ? AFTER : BEFORE} Retries back off for up to a minute.`,
           revision,
         },
       },

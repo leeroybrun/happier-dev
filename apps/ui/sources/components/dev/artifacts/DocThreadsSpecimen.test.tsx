@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushHookEffects, renderScreen, standardCleanup } from '@/dev/testkit';
 
 vi.mock('@/text', async () => {
-  const { createTextModuleMock } = await import('@/dev/testkit');
+  const { createTextModuleMock } = await import('@/dev/testkit/mocks/text');
   return createTextModuleMock();
 });
 vi.mock('expo-router', async () => {
-  const { createExpoRouterMock } = await import('@/dev/testkit');
+  const { createExpoRouterMock } = await import('@/dev/testkit/mocks/router');
   return createExpoRouterMock().module;
 });
 
