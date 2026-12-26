@@ -13,6 +13,7 @@ import { sanitizeOpenCodeStyleMcpName as sanitizeOpenCodeMcpName } from '@happie
 import { buildOpenCodeSessionMcpProjection } from './mcpRegistration.js';
 import { PLUGIN_MANIFEST } from '../../../manifest.js';
 import { buildOpenCodeManagedLaunchEnvironment } from './spawnSpec.js';
+import { unsetAccountSettings } from './assembly.managedServices.testkit.js';
 import type { AcpMcpPolicyVendorBoundary } from '@/agent/acp/testkit/mcpToolPolicyHarness';
 
 export function createOpenCodeMcpToolPolicyFixture(onTrace: (message: string) => void = () => undefined, vendor?: AcpMcpPolicyVendorBoundary): AgentMcpToolPolicyContractInput {
@@ -143,6 +144,7 @@ async function openSession(request: AgentSessionOpenRequest): Promise<AgentSessi
   // SDK host services are the process/storage/interaction boundaries; internal
   // native codecs, assembly and the permission Handler remain real.
   const context = { signal: controller.signal, services: {
+    settings: unsetAccountSettings,
     interactions: fixture.services.interactions, logger: { debug: noop, info: noop, warn: noop, error: noop },
     connectedAccounts: { watch(_purpose: string, listener: (event: { kind: 'resync' }) => void) { listener({ kind: 'resync' }); return { dispose() {} }; }, getBinding: async () => null },
     exec: { systemTools: { resolve: async () => ({ executablePath: '/fixture/opencode' }) } },
@@ -169,6 +171,7 @@ async function openVendorSession(request: AgentSessionOpenRequest): Promise<Agen
   const storage = new Map<string, unknown>();
   let owned: ManagedServiceHandle | undefined;
   const context = { signal: controller.signal, services: {
+    settings: unsetAccountSettings,
     interactions: fixture.services.interactions,
     logger: { debug: onTrace, info: onTrace, warn: onTrace, error: onTrace },
     connectedAccounts: { watch(_purpose: string, listener: (event: { kind: 'resync' }) => void) { listener({ kind: 'resync' }); return { dispose() {} }; }, getBinding: async () => null },

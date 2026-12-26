@@ -103,7 +103,7 @@
     "project:finite": "node --experimental-strip-types ../../../apps/cli/scripts/build-owned/checkBundledPluginWorkspace.mjs",
     "test": "../../../apps/stack/bin/hstack-exec --script=test:local",
     "test:local": "vitest run && vitest run --config vitest.mcpToolPolicy.config.ts",
-    "test:unit:checks": "vitest run --config vitest.mcpToolPolicy.config.ts src/agent/runtime/server/runtime.test.ts src/agent/runtime/server/openCodeServerClient.test.ts",
+    "test:unit:checks": "vitest run --config vitest.mcpToolPolicy.config.ts",
     "typecheck": "../../../apps/stack/bin/hstack-exec --script=typecheck:local",
     "typecheck:local": "node ../../../scripts/workspaces/runTypeScriptCli.mjs --noEmit -p tsconfig.json"
   },
