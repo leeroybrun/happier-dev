@@ -15953,6 +15953,10 @@ const ca: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `El que informa ${provider}: saldos, despesa i límits.`,
             scopeKey: 'Aquesta clau',
+            resetNever: 'No es restableix',
+            keyCapReached: 'S’ha esgotat el límit de despesa d’aquesta clau.',
+            keyCapRecovery: 'S’ha esgotat el límit de despesa d’aquesta clau. Augmenta el límit al proveïdor o substitueix la clau d’aquesta connexió.',
+            manageKey: 'Gestiona la clau',
             scopeAccount: 'Compte',
             amountLeft: ({ amount }: { amount: string }) => `Queden ${amount}`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `Queden ${amount} de ${limit}`,

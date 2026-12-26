@@ -65,14 +65,14 @@ export function projectOpenCodeLimitEvidence(
   input: unknown,
   timing: ReturnType<typeof parseProviderResetAt>,
 ): Pick<OpenCodeRuntimeIssue, 'usageLimit' | 'usageLimitEvidence'> {
-  const { category, quotaScope, provenance } = classifyProviderLimitEvidence(input);
+  const { category, quotaScope, provenance, resetsNever } = classifyProviderLimitEvidence(input);
   if (category !== 'usage_limit' && category !== 'rate_limit') return {};
   return {
     usageLimit: {
       v: 1,
-      ...timing,
+      ...(resetsNever ? { recoveryDecision: 'manual_intervention', resetAtMs: null, retryAfterMs: null } : timing),
       quotaScope: quotaScope === 'project' ? 'workspace' : quotaScope,
-      recoverability: 'wait',
+      recoverability: resetsNever ? 'manual' : 'wait',
       limitCategory: category,
     },
     ...(provenance.kind === 'stableProviderMessage' ? { usageLimitEvidence: 'terminal_text' } : {}),
@@ -82,7 +82,7 @@ export function projectOpenCodeLimitEvidence(
 type OpenCodeFailureCause = ReturnType<typeof projectSessionRuntimeFailureCause>;
 
 /** Events carry the model provider's own sentence, redacted, never the text of a local connection or sign-in error. */
-function withOpenCodeReason(cause: OpenCodeFailureCause, reason: string | undefined): OpenCodeFailureCause {
+export function withOpenCodeReason(cause: OpenCodeFailureCause, reason: string | undefined): OpenCodeFailureCause {
   if (!cause) return undefined;
   const { providerErrorMessage: _privateMessage, ...safeCause } = cause;
   return reason ? { ...safeCause, providerErrorMessage: projectPluginFailureText(new Error(reason)) } : safeCause;
@@ -141,7 +141,7 @@ export function buildOpenCodeProviderErrorIssue(params: Readonly<{
       : params.error,
   );
   // What the person reads about a failed turn: the model provider's own sentence, where OpenCode passes one on.
-  const reason = (params.phase ?? 'turn') === 'turn' && !(params.error instanceof Error)
+  const wrapperReason = (params.phase ?? 'turn') === 'turn' && !(params.error instanceof Error)
     && (normalizeString(record?.message) || normalizeString(data?.message)) ? message.replace(/^error: /iu, '')
     : readOpenCodeRefusalReason(params.error);
   const nativeAuthEvidence = nativeType === 'provider.auth' && httpStatus !== 403
@@ -174,9 +174,12 @@ export function buildOpenCodeProviderErrorIssue(params: Readonly<{
     data: params.error,
   }, parseProviderResetAt({
     nowMs: params.occurredAt,
+    timestampEvidence: [asRecord(responseError?.metadata)?.resets_at],
     headers: data?.responseHeaders ?? asRecord(record?.response)?.headers ?? record?.headers,
     body: { ...response, ...(record?.retryAfterMs === undefined ? {} : { retryAfterMs: record.retryAfterMs }) },
   }));
+  const reason = (limit.usageLimit?.limitCategory === 'usage_limit' && normalizeString(responseError?.message))
+    || wrapperReason;
   // OpenCode V2 cannot route the selected model or variant: the selection failed, and retrying it fails again.
   const typedFailureCause = nativeType === 'provider.no-route'
     ? { ...(failureCause ?? { phase: params.phase ?? 'turn', providerErrorCode: nativeType }),

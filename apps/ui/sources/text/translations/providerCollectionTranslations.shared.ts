@@ -9,6 +9,10 @@ export const en = {
         usage: {
             description: ({ provider }: { provider: string }) => `What ${provider} reports: balances, spend and limits.`,
             scopeKey: 'This key',
+            resetNever: 'Does not reset',
+            keyCapReached: 'This key’s spending cap is used up.',
+            keyCapRecovery: 'This key’s spending cap is used up. Raise the cap at the provider or replace the key on this connection.',
+            manageKey: 'Manage key',
             scopeAccount: 'Account',
             amountLeft: ({ amount }: { amount: string }) => `${amount} left`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `${amount} of ${limit} left`,

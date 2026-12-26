@@ -376,6 +376,26 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
         }));
     });
 
+    it('shows how to resolve a spent key cap without offering to wait', () => {
+        const presentation = buildSessionUsageLimitRecoveryPresentation({
+            featureEnabled: true,
+            lastRuntimeIssue: {
+                ...usageLimitIssue,
+                usageLimit: { v: 1, quotaScope: 'account', recoverability: 'manual', resetAtMs: null,
+                    retryAfterMs: null, recoveryDecision: 'manual_intervention' },
+            },
+            latestTurnStatus: 'failed',
+            recoveryState: null,
+            settings: { v: 1, mode: 'auto_wait' },
+            translate: translateUsageLimitRecoveryKeyForTest,
+        });
+
+        expect(presentation?.banner).toMatchObject({
+            mode: null, body: 'settingsProvidersCollection.usage.keyCapRecovery', secondaryActions: [],
+        });
+        expect(presentation?.banner).not.toHaveProperty('resetAtMs');
+    });
+
     it('switches the primary action to cancel while the recovery intent is waiting', () => {
         const recoveryState = readSessionUsageLimitRecoveryFromMetadata({
             sessionUsageLimitRecoveryV1: {

@@ -19,6 +19,7 @@ export type ProviderLimitEvidenceClassification = Readonly<{
   category: ProviderLimitCategory;
   confidence: ProviderLimitEvidenceConfidence;
   quotaScope: ProviderAccountUsageQuotaScopeV1;
+  resetsNever?: true;
   provenance: ProviderLimitEvidenceProvenance;
 }>;
 
@@ -234,6 +235,7 @@ function readStatusCode(value: unknown, seen = new Set<object>()): number | null
 type CollectedEvidence = {
   text: string[];
   codes: string[];
+  openRouterKeyCapNeverResets?: true;
   /** Whose allowance a vendor field beside the general error code says is used up. */
   spentAllowance: 'account' | 'model' | null;
 };
@@ -269,6 +271,15 @@ function collectEvidence(
   }
   const record = readRecord(value);
   if (!record) return;
+  const metadata = readRecord(record.metadata);
+  if (typeof metadata?.limit_source === 'string') {
+    output.codes.push(metadata.limit_source);
+    // OpenRouter's budget refusal uses explicit null for an all-time budget.
+    // A refusal that omits the field has no confirmed reset policy.
+    if (metadata.limit_source === 'openrouter_key_limit' && metadata.resets_at === null) {
+      output.openRouterKeyCapNeverResets = true;
+    }
+  }
   for (const field of ['code', 'type', 'reason', 'name'] as const) {
     const value = record[field];
     const code = normalizeString(typeof value === 'number' ? String(value) : value);
@@ -384,10 +395,13 @@ export function classifyProviderLimitEvidence(
   for (const code of evidence.codes) {
     const structuredProviderCode = classifyStructuredProviderCode(code.toLowerCase());
     if (!structuredProviderCode) continue;
-    return structuredClassification(structuredProviderCode.category, {
+    const classification = structuredClassification(structuredProviderCode.category, {
       providerCode: code,
       quotaScope: structuredProviderCode.quotaScope,
     });
+    return code === 'openrouter_key_limit' && evidence.openRouterKeyCapNeverResets
+      ? { ...classification, resetsNever: true }
+      : classification;
   }
 
   // xAI flattens the subscription allowance code into ACP error detail.

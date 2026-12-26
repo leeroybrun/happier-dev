@@ -33,6 +33,7 @@ export type ProviderUsageMeterPresentation = Readonly<{
   /** What is left of the provider's own cap; null without one, so no bar is drawn. */
   remainingPct: number | null;
   resetAtMs?: number;
+  resetsNever?: true;
   tone: 'neutral' | 'success' | 'warning' | 'danger';
   estimated: boolean;
 }>;
@@ -153,6 +154,7 @@ function presentMeter(
     amount,
     remainingPct,
     ...(resetAtMs == null ? {} : { resetAtMs }),
+    ...(meter.details.resetsNever ? { resetsNever: meter.details.resetsNever } : {}),
     tone: isOverdrawnProviderAmount(amount)
       ? 'danger'
       : resolveQuotaMeterTone({ remainingPct, status: meter.status }),

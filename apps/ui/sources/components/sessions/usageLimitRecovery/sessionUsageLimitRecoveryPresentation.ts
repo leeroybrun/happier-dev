@@ -90,6 +90,7 @@ export type SessionUsageLimitRecoverySecondaryActionPresentation = Readonly<{
 }>;
 
 export type SessionUsageLimitRecoveryTranslationKey =
+    | 'settingsProvidersCollection.usage.keyCapRecovery'
     | 'multiProviderPools.exhausted'
     | 'multiProviderPools.missingMapping'
     | 'session.usageLimitRecovery.overloadTitle'
@@ -438,7 +439,8 @@ export function buildSessionUsageLimitRecoveryPresentation(params: Readonly<{
         latestTurnStatus: params.latestTurnStatus,
         hasActivityAfterRuntimeIssue: params.hasActivityAfterRuntimeIssue })) return null;
 
-    const resetAtMs = readUsageLimitResetAtMs(lastRuntimeIssue, params.recoveryState);
+    const resetsNever = lastRuntimeIssue.usageLimit?.recoveryDecision === 'manual_intervention';
+    const resetAtMs = resetsNever ? null : readUsageLimitResetAtMs(lastRuntimeIssue, params.recoveryState);
     const resetElapsed = hasSessionUsageLimitResetElapsed(resetAtMs, params.nowMs);
     const ready = params.operationStatus === 'ready'
         || (
@@ -454,7 +456,7 @@ export function buildSessionUsageLimitRecoveryPresentation(params: Readonly<{
     );
     const issueFingerprint = params.recoveryState?.issueFingerprint ?? buildUsageLimitIssueFingerprint(lastRuntimeIssue);
     // The daemon keeps a cancelled wait and can take it up again beside the switch.
-    const keptWait = !ready && !waiting && params.recoveryState?.status === 'cancelled'
+    const keptWait = !resetsNever && !ready && !waiting && params.recoveryState?.status === 'cancelled'
         && params.recoveryState.runtimeAuthRecoveryAttemptId && !params.recoveryState.multiProviderPoolRecoveryV1;
     const primaryMode = resolvePrimaryAction({
         issue: lastRuntimeIssue,
@@ -468,7 +470,7 @@ export function buildSessionUsageLimitRecoveryPresentation(params: Readonly<{
     // After the reset a running Session goes on through its wait, which is then due at once.
     const lifted = ready || (resetElapsed && !waiting && !poolRecovery && (primaryMode === 'enable' || Boolean(keptWait)));
     const mode = lifted && !ready ? 'enable' : primaryMode;
-    const mayAct = mayViewerAct(params.guest, mode) && !(params.keepsNoWait && mode === 'enable');
+    const mayAct = mayViewerAct(params.guest, mode) && !((params.keepsNoWait || resetsNever) && mode === 'enable');
     const title = poolRecovery ? params.translate(poolRecovery.titleKey) : lifted
         ? params.translate('session.usageLimitRecovery.banner.readyTitle')
         : waiting
@@ -479,6 +481,7 @@ export function buildSessionUsageLimitRecoveryPresentation(params: Readonly<{
             : 'session.usageLimitRecovery.banner.ownerReadyBody')
         : waiting
         ? params.translate('session.usageLimitRecovery.banner.waitingBody')
+        : resetsNever ? params.translate('settingsProvidersCollection.usage.keyCapRecovery')
         : params.translate(params.keepsNoWait ? 'session.usageLimitRecovery.banner.noWaitBody'
             : mayAct ? 'session.usageLimitRecovery.banner.body'
             : 'session.usageLimitRecovery.banner.ownerBody'));
@@ -522,7 +525,7 @@ export function buildSessionUsageLimitRecoveryPresentation(params: Readonly<{
             title,
             body: bodyWithRecoveryCreditSummary,
             // A pool says each provider's own time in its rows, and a limit that has lifted has nothing left to wait for.
-            ...(resetAtMs === null && (poolRecovery || lifted) ? {} : { resetAtMs }),
+            ...(resetsNever || (resetAtMs === null && (poolRecovery || lifted)) ? {} : { resetAtMs }),
             ...(poolRecovery ? { multiProviderPoolId: poolRecovery.poolId } : {}),
             ...(mayAct ? { mode, actionLabel, actionAccessibilityLabel: actionLabel } : { mode: null }),
             secondaryActions: [
@@ -543,7 +546,7 @@ export function buildSessionUsageLimitRecoveryPresentation(params: Readonly<{
                     accessibilityLabel: checkNowLabel,
                     testID: 'session-usageLimit-recovery-checkNow',
                 }] : []),
-                ...(params.guest || params.keepsNoWait ? [] : [{
+                ...(params.guest || params.keepsNoWait || resetsNever ? [] : [{
                     kind: rememberActionKind,
                     label: rememberLabel,
                     accessibilityLabel: rememberLabel,

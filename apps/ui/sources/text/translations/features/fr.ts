@@ -15984,6 +15984,10 @@ const fr: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `Ce que ${provider} indique : soldes, dépenses et limites.`,
             scopeKey: 'Cette clé',
+            resetNever: 'Ne se réinitialise pas',
+            keyCapReached: 'Le plafond de dépenses de cette clé est atteint.',
+            keyCapRecovery: 'Le plafond de dépenses de cette clé est atteint. Relève le plafond chez le fournisseur ou remplace la clé de cette connexion.',
+            manageKey: 'Gérer la clé',
             scopeAccount: 'Compte',
             amountLeft: ({ amount }: { amount: string }) => `${amount} restants`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `${amount} restants sur ${limit}`,

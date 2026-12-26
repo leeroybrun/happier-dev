@@ -15961,6 +15961,10 @@ const it: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `Ciò che riporta ${provider}: saldi, spesa e limiti.`,
             scopeKey: 'Questa chiave',
+            resetNever: 'Non si azzera',
+            keyCapReached: 'Il limite di spesa di questa chiave è esaurito.',
+            keyCapRecovery: 'Il limite di spesa di questa chiave è esaurito. Aumenta il limite sul sito del provider o sostituisci la chiave di questa connessione.',
+            manageKey: 'Gestisci chiave',
             scopeAccount: 'Account',
             amountLeft: ({ amount }: { amount: string }) => `${amount} rimanenti`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `${amount} rimanenti su ${limit}`,

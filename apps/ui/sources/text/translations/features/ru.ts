@@ -15996,6 +15996,10 @@ const ru: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `Что сообщает ${provider}: баланс, расходы и лимиты.`,
             scopeKey: 'Этот ключ',
+            resetNever: 'Не сбрасывается',
+            keyCapReached: 'Лимит расходов этого ключа исчерпан.',
+            keyCapRecovery: 'Лимит расходов этого ключа исчерпан. Увеличьте лимит у поставщика или замените ключ этого подключения.',
+            manageKey: 'Управление ключом',
             scopeAccount: 'Аккаунт',
             amountLeft: ({ amount }: { amount: string }) => `Осталось ${amount}`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `Осталось ${amount} из ${limit}`,

@@ -303,7 +303,9 @@ const ProviderConnectionDetailContent = React.memo(function ProviderConnectionDe
     const models = useProviderConnectionModels({
         connectionId: props.connectionId,
         enabled: enabled && accountAddressAvailable,
-        active: focused, open: connection !== null && helperModelsOpen,
+        active: focused,
+        open: connection !== null && (helperModelsOpen
+            || (connection.deployment.kind === 'external' && connection.probeCapability === 'catalog' && connection.authorized)),
         machineId,
         serverId,
     });
@@ -1657,6 +1659,7 @@ const ProviderConnectionDetailContent = React.memo(function ProviderConnectionDe
                     sources={usageSources}
                     active={focused}
                     onChooseBillingKey={apiKeyActionsDisabled ? null : chooseBillingKey}
+                    keyUrl={keyUrl}
                     onChooseApiKey={apiKeyActionsDisabled || !connection.credential ? null : chooseApiKey}
                     localizeText={localizeContributionText}
                 />

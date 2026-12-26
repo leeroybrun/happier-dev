@@ -15971,6 +15971,10 @@ const de: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `Was ${provider} meldet: Guthaben, Ausgaben und Limits.`,
             scopeKey: 'Dieser Schlüssel',
+            resetNever: 'Wird nicht zurückgesetzt',
+            keyCapReached: 'Das Ausgabenlimit dieses Schlüssels ist ausgeschöpft.',
+            keyCapRecovery: 'Das Ausgabenlimit dieses Schlüssels ist ausgeschöpft. Erhöhe das Limit beim Anbieter oder ersetze den Schlüssel dieser Verbindung.',
+            manageKey: 'Schlüssel verwalten',
             scopeAccount: 'Konto',
             amountLeft: ({ amount }: { amount: string }) => `${amount} übrig`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `${amount} von ${limit} übrig`,

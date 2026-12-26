@@ -463,6 +463,7 @@ export type ConnectedServiceQuotaRecoveryCreditDetailsByIdV1 = z.infer<typeof Co
 
 export const ConnectedServiceQuotaMeterDetailsV1Schema = lazyZodSchema(() => z.object({
     note: z.optional(z.nullable(z.string().check(z.minLength(1)))),
+    resetsNever: z.optional(z.literal(true)),
     code: z.optional(z.string().check(z.trim(), z.minLength(1))),
     rawScope: z.optional(z.string().check(z.trim(), z.minLength(1))),
     remainingPct: z.optional(z.nullable(z.number().check(z.minimum(0), z.maximum(100)))),

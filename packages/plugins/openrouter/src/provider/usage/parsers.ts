@@ -40,6 +40,7 @@ export const parseOpenRouterKeyUsage: ProviderUsageParser = (body) => {
   const remaining = amount(data.limit_remaining);
   meters.push(meter('key-allowance', 'Allowance', limit !== null && remaining !== null ? limit - remaining : null,
     { limit, remaining, providerLimitId: OPENROUTER_KEY_LIMIT_ID,
+      ...(limit !== null && data.limit_reset === null ? { details: { resetsNever: true } } : {}),
       ...(limit !== null && remaining !== null ? {
         remainingPct: remaining <= 0 ? 0 : limit > 0 ? Math.min(100, 100 * remaining / limit) : null,
       } : {}),

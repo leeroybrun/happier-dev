@@ -4257,7 +4257,7 @@ describe('ProviderConnectionDetailScreen', () => {
     });
 
     it('lists the connection models on its Models page, with no second scroll owner', async () => {
-        state.connection = connection({ manualModelPolicy: 'allowed', probeCapability: 'catalog' });
+        state.connection = connection({ manualModelPolicy: 'allowed', probeCapability: 'catalog', authorized: true });
         providerHarness.intercept(RPC_METHODS.DAEMON_PROVIDERS_MODELS, async () => createProviderModelsFixture({
             connectionId: 'pc_a',
             connectionRevision: 0,
@@ -4268,6 +4268,12 @@ describe('ProviderConnectionDetailScreen', () => {
                 { id: 'model-two', name: 'Model two', source: 'static', stale: false, loadState: 'unknown', visibility: 'hidden_all_agents' },
             ],
         }));
+        const detail = await renderReadyProviderDetail(<ProviderConnectionDetailScreen connectionId="pc_a" />);
+        await waitForHomeGovernance(() => expect(
+            findComposite(detail, 'provider-connection-header', 'meta')?.props.meta
+                .find((entry: { key: string }) => entry.key === 'models')?.text,
+        ).toBe('settingsProvidersCollection.modelsShown(shown=1,total=2)'));
+        await detail.unmount();
         const { ProviderModelManager } = await import('@/providers/models/ProviderModelManager');
         const { SelectionListScreen } = await import('@/components/ui/selectionList');
         const { ProviderConnectionModelsScreen } = await import('./models/ProviderConnectionModelsScreen');
@@ -4421,6 +4427,8 @@ describe('ProviderConnectionDetailScreen', () => {
         });
 
         it('shows what one explicit Refresh reported: amounts as reported, unknown as unknown, and no account credits without a billing key', async () => {
+            const keyUrl = 'https://vendor.example.test/keys';
+            state.connection = connection({ credential: { required: true, accountBound: true, boundMachineIds: [], keyUrl } });
             installUsageConnection();
             const { buildProviderAccountUsageRecordId } = await import('@happier-dev/protocol/connect/account-usage-primitives');
             const recordKey = { providerId: 'openrouter', accountSubjectId: 'subject', subjectKind: 'unknown', quotaScope: 'provider' } as const;
@@ -4431,6 +4439,7 @@ describe('ProviderConnectionDetailScreen', () => {
                     meters: [
                         { ...usd, meterId: 'key-spend-daily', label: 'Today', used: 1.25, limit: null },
                         { ...usd, meterId: 'key-allowance', label: 'Allowance', used: null, limit: null, remaining: null },
+                        { ...usd, meterId: 'key-cap', label: 'Cap', used: 5, limit: 5, remaining: 0, details: { resetsNever: true } },
                     ] } },
                 { sourceId: 'account-credits', status: 'not_configured' },
             ] }));
@@ -4446,6 +4455,10 @@ describe('ProviderConnectionDetailScreen', () => {
             expect(screen.findByTestId('provider-connection-usage:meter:key-spend-daily:bar')).toBeNull();
             expect(screen.findByTestId('provider-connection-usage:meter:key-allowance')?.props.accessibilityLabel).toBe('Allowance, common.unavailable');
             expect(screen.findByTestId('provider-connection-usage:meter:key-allowance:bar')).toBeNull();
+            expect(screen.findByTestId('provider-connection-usage:meter:key-cap')?.props.accessibilityLabel)
+                .toContain('settingsProvidersCollection.usage.resetNever');
+            await screen.pressByTestIdAsync('provider-connection-usage:key-cap:action');
+            expect(openUrl).toHaveBeenCalledWith(keyUrl);
             expect(screen.findByTestId('provider-connection-usage:account')).toBeNull();
             expect(screen.findByTestId('provider-connection-usage:not-checked')).toBeNull();
         });

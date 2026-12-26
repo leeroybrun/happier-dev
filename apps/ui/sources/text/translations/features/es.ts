@@ -15848,6 +15848,10 @@ const es: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `Lo que informa ${provider}: saldos, gasto y límites.`,
             scopeKey: 'Esta clave',
+            resetNever: 'No se restablece',
+            keyCapReached: 'Se ha agotado el límite de gasto de esta clave.',
+            keyCapRecovery: 'Se ha agotado el límite de gasto de esta clave. Aumenta el límite en el proveedor o sustituye la clave de esta conexión.',
+            manageKey: 'Gestionar clave',
             scopeAccount: 'Cuenta',
             amountLeft: ({ amount }: { amount: string }) => `Quedan ${amount}`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `Quedan ${amount} de ${limit}`,

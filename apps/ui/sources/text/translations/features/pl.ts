@@ -15986,6 +15986,10 @@ const pl: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `Co podaje ${provider}: salda, wydatki i limity.`,
             scopeKey: 'Ten klucz',
+            resetNever: 'Nie resetuje się',
+            keyCapReached: 'Limit wydatków tego klucza został wyczerpany.',
+            keyCapRecovery: 'Limit wydatków tego klucza został wyczerpany. Podnieś limit u dostawcy lub wymień klucz w tym połączeniu.',
+            manageKey: 'Zarządzaj kluczem',
             scopeAccount: 'Konto',
             amountLeft: ({ amount }: { amount: string }) => `Pozostało ${amount}`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `Pozostało ${amount} z ${limit}`,

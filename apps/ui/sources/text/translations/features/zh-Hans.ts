@@ -15846,6 +15846,10 @@ const zhHans: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `${provider} 报告的余额、支出和限额。`,
             scopeKey: '此密钥',
+            resetNever: '不会重置',
+            keyCapReached: '此密钥的支出已达到上限。',
+            keyCapRecovery: '此密钥的支出已达到上限。在提供商处提高上限，或替换此连接的密钥。',
+            manageKey: '管理密钥',
             scopeAccount: '账户',
             amountLeft: ({ amount }: { amount: string }) => `剩余 ${amount}`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `剩余 ${amount}，共 ${limit}`,

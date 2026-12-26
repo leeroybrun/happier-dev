@@ -1,5 +1,5 @@
 import { parseProviderResetAt } from '@happier-dev/plugin-sdk/connected-accounts';
-import { buildOpenCodeRuntimeIssue, projectOpenCodeLimitEvidence, publishOpenCodeTurnFailed } from './openCodeRuntimeEvents.js';
+import { buildOpenCodeRuntimeIssue, projectOpenCodeLimitEvidence, publishOpenCodeTurnFailed, withOpenCodeReason } from './openCodeRuntimeEvents.js';
 import { buildOpenCodeRetryStatusError } from './openCodeRetryStatus.js';
 import {
   claimOpenCodeActiveTurnForTerminalEvent,
@@ -39,9 +39,10 @@ export async function maybeFailOnOpenCodeRetryStatus(params: Readonly<{
       phase: 'turn',
       code: retryError.code,
       failureReason: 'unclassified_provider_error',
-    } } : retryError.allowanceCode ? { failureCause: {
-      phase: 'turn', failureReason: 'usage_limit', providerErrorCode: retryError.allowanceCode,
-    } } : {}),
+    } } : isUsageLimitRetry ? { failureCause: withOpenCodeReason({
+      phase: 'turn', failureReason: 'usage_limit',
+      ...(retryError.allowanceCode ? { providerErrorCode: retryError.allowanceCode } : {}),
+    }, retryError.message) } : {}),
     ...(isUsageLimitRetry ? limit : {}),
     ...(isUsageLimitRetry && retryError.providerId ? { nativeProviderFailure: { providerId: retryError.providerId } } : {}),
   });

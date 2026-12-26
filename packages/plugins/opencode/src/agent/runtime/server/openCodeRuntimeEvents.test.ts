@@ -28,6 +28,31 @@ describe('projectOpenCodeTurnCancellationCause', () => {
       data: { statusCode: 429, responseHeaders: headers, responseBody: JSON.stringify(body) } } })).toMatchObject({ source });
   });
 
+  it.each([
+    { reset: { resets_at: null }, recoverability: 'manual', recoveryDecision: 'manual_intervention' },
+    { reset: {}, recoverability: 'wait', recoveryDecision: undefined },
+  ])('keeps the reset policy from a key spending refusal ($recoverability)', ({ reset, recoverability, recoveryDecision }) => {
+    const body = { error: { code: 403, message: 'Key limit exceeded (total limit).', metadata: {
+      limit_source: 'openrouter_key_limit', scope: 'key_limit', ...reset,
+    } } };
+    const issue = buildOpenCodeProviderErrorIssue({ code: 'opencode_provider_error', occurredAt: 1,
+      error: { name: 'APIError', data: { statusCode: 403, responseBody: JSON.stringify(body) } },
+    });
+    expect(issue).toMatchObject({ source: 'usage_limit', usageLimit: { recoverability } });
+    expect(issue.usageLimit?.recoveryDecision).toBe(recoveryDecision);
+  });
+
+  it('retains the free daily refusal reason with its UTC reset', () => {
+    const message = 'Rate limit exceeded: free-models-per-day.';
+    const reset = Date.UTC(2026, 11, 27);
+    const body = { error: { code: 429, message, metadata: { limit_source: 'openrouter_free_tier_daily' } } };
+    expect(buildOpenCodeProviderErrorIssue({ code: 'opencode_provider_error', occurredAt: reset - 60_000,
+      error: { name: 'APIError', data: { statusCode: 429, responseBody: JSON.stringify(body),
+        responseHeaders: { 'x-ratelimit-reset': String(reset) } } },
+    })).toMatchObject({ source: 'usage_limit', usageLimit: { resetAtMs: reset, recoverability: 'wait' },
+      failureCause: { providerErrorMessage: message } });
+  });
+
   it.each([true, false])('retains the native APIError retryability decision (%s)', (retryable) => {
     const issue = buildOpenCodeProviderErrorIssue({ code: 'opencode_provider_error', occurredAt: 1,
       error: { name: 'APIError', data: { statusCode: 503, isRetryable: retryable,

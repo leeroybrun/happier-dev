@@ -32,4 +32,10 @@ describe('OpenRouter usage', () => {
     expect(() => parseOpenRouterKeyUsage({ data: { usage: '3' } })).toThrow();
     expect(() => parseOpenRouterCredits({ data: { total_credits: null, total_usage: 2 } })).toThrow();
   });
+  it.each([null, 'daily', undefined])('reads the key reset policy from the usage response (%s)', limit_reset => {
+    const response = { data: { usage: 9, limit: 9, limit_remaining: 0,
+      ...(limit_reset === undefined ? {} : { limit_reset }) } };
+    const allowance = ProviderUsageParseResultV1Schema.parse(parseOpenRouterKeyUsage(response)).meters.at(-1);
+    expect(allowance?.details.resetsNever).toBe(limit_reset === null ? true : undefined);
+  });
 });

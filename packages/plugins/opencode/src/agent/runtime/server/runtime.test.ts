@@ -7225,7 +7225,9 @@ describe('createOpenCodeServerRuntime', () => {
       .rejects.toMatchObject({ type: 'opencode_session_retry' });
     const failed = events.find(event => event.kind === 'turn-failed');
     expect(failed).toMatchObject({ diagnostic: { details: { usageLimit: { limitCategory: 'usage_limit',
-      resetAtMs: (Math.floor(Date.now() / day) + 1) * day } } } });
+      resetAtMs: (Math.floor(Date.now() / day) + 1) * day }, failureCause: {
+      providerErrorMessage: 'Rate limit exceeded: free-models-per-day. Add 5 credits to unlock 1000 free model requests per day',
+    } } } });
   });
 
   it.each(['session', 'run'] as const)('projects correlated retry progress and one recovery for the %s scope', async (scope) => {

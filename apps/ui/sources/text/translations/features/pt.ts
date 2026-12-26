@@ -15947,6 +15947,10 @@ const pt: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `O que ${provider} indica: saldos, despesas e limites.`,
             scopeKey: 'Esta chave',
+            resetNever: 'Não é reposto',
+            keyCapReached: 'O limite de gastos desta chave foi atingido.',
+            keyCapRecovery: 'O limite de gastos desta chave foi atingido. Aumenta o limite no fornecedor ou substitui a chave desta ligação.',
+            manageKey: 'Gerir chave',
             scopeAccount: 'Conta',
             amountLeft: ({ amount }: { amount: string }) => `Restam ${amount}`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `Restam ${amount} de ${limit}`,

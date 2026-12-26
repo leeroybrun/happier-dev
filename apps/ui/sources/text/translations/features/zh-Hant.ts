@@ -15866,6 +15866,10 @@ const zhHant: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `${provider} 回報的餘額、支出和限額。`,
             scopeKey: '此金鑰',
+            resetNever: '不會重設',
+            keyCapReached: '此金鑰的支出已達上限。',
+            keyCapRecovery: '此金鑰的支出已達上限。在供應商處提高上限，或更換此連線的金鑰。',
+            manageKey: '管理金鑰',
             scopeAccount: '帳戶',
             amountLeft: ({ amount }: { amount: string }) => `剩餘 ${amount}`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `剩餘 ${amount}，共 ${limit}`,

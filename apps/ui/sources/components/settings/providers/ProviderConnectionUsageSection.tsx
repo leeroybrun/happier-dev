@@ -60,6 +60,7 @@ export const ProviderConnectionUsageSection = React.memo(function ProviderConnec
     identity: string;
     providerName: string;
     websiteUrl?: string;
+    keyUrl?: string;
     serverId: string | null;
     scope: ServerAccountScope | null;
     machineId: string | null;
@@ -102,6 +103,7 @@ export const ProviderConnectionUsageSection = React.memo(function ProviderConnec
         <ProviderConnectionUsageSectionView
             providerName={props.providerName}
             websiteUrl={props.websiteUrl}
+            keyUrl={props.keyUrl}
             presentation={presentation}
             refreshing={usage.refreshing}
             failed={usage.failed}
@@ -120,6 +122,7 @@ export const ProviderConnectionUsageSectionView = React.memo(function ProviderCo
     providerName: string;
     /** Where the person adds credit when the provider reports none left. */
     websiteUrl?: string;
+    keyUrl?: string;
     presentation: ProviderConnectionUsagePresentation;
     refreshing: boolean;
     failed: boolean;
@@ -133,8 +136,17 @@ export const ProviderConnectionUsageSectionView = React.memo(function ProviderCo
 }>) {
     const styles = stylesheet;
     const { presentation, websiteUrl } = props;
-    const creditRequired = presentation.groups.some(group => group.meters.some(meter => isOverdrawnProviderAmount(meter.amount)));
+    const spentKeyCap = (meter: ProviderUsageMeterPresentation) => meter.resetsNever === true
+        && meter.amount?.kind === 'remainingOfLimit' && meter.amount.remaining <= 0;
+    const keyCapReached = presentation.groups.some(group => group.scope === 'key' && group.meters.some(spentKeyCap));
+    const creditRequired = presentation.groups.some(group => group.meters.some(meter =>
+        isOverdrawnProviderAmount(meter.amount) && (group.scope !== 'key' || !spentKeyCap(meter))));
+    const keyUrl = props.keyUrl;
+    const keyCapAction = keyUrl ? { label: t('settingsProvidersCollection.usage.manageKey'),
+        onPress: () => openExternalUrlWithFeedback(keyUrl) }
+        : props.onChooseApiKey ? { label: t('settingsProvidersCollection.replace'), onPress: props.onChooseApiKey } : undefined;
     const testID = 'provider-connection-usage';
+    const usageWarningTestID = `${testID}:${keyCapReached ? 'key-cap' : 'credit-required'}`;
     const retry = props.refresh ? { label: t('common.retry'), onPress: props.refresh } : undefined;
     const withTestID = (action: SurfaceStateAction | undefined, id: string) => action ? { ...action, testID: `${id}:action` } : undefined;
     // A stale Account or Machine grant is said once, by the switch that repairs it (Availability or Machines).
@@ -191,6 +203,7 @@ export const ProviderConnectionUsageSectionView = React.memo(function ProviderCo
                                     : formatProviderUsageAmount(meter.amount, meter.unit, meter.currency)}
                                 remainingPct={meter.remainingPct}
                                 resetsAt={meter.resetAtMs ?? null}
+                                resetText={meter.resetsNever ? t('settingsProvidersCollection.usage.resetNever') : undefined}
                                 tone={meter.tone}
                                 estimated={meter.estimated}
                             />
@@ -198,11 +211,11 @@ export const ProviderConnectionUsageSectionView = React.memo(function ProviderCo
                     </UsageMeterStack>
                 </SectionContentRow>
             ))}
-            {creditRequired ? (
-                <SurfaceStateCard testID={`${testID}:credit-required`} size="line" kind="warning"
-                    title={t('session.runtimeFailure.providerCreditRequired')}
-                    action={withTestID(websiteUrl ? { label: t('settingsProviders.links.providerWebsite'),
-                        onPress: () => openExternalUrlWithFeedback(websiteUrl) } : undefined, `${testID}:credit-required`)} />
+            {keyCapReached || creditRequired ? (
+                <SurfaceStateCard testID={usageWarningTestID} size="line" kind="warning"
+                    title={t(keyCapReached ? 'settingsProvidersCollection.usage.keyCapReached' : 'session.runtimeFailure.providerCreditRequired')}
+                    action={withTestID(keyCapReached ? keyCapAction : websiteUrl ? { label: t('settingsProviders.links.providerWebsite'),
+                        onPress: () => openExternalUrlWithFeedback(websiteUrl) } : undefined, usageWarningTestID)} />
             ) : null}
             {/* Each failed source says what failed; one Retry refreshes them all. */}
             {sourceFailures.map(({ failure, recovery }, index) => (

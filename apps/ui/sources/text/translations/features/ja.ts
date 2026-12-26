@@ -15906,6 +15906,10 @@ const ja: ProviderCollectionCopy = {
         usage: {
             description: ({ provider }: { provider: string }) => `${provider} が報告する残高、支出、上限です。`,
             scopeKey: 'このキー',
+            resetNever: 'リセットされません',
+            keyCapReached: 'このキーの利用額が上限に達しました。',
+            keyCapRecovery: 'このキーの利用額が上限に達しました。プロバイダーで上限を引き上げるか、この接続のキーを交換してください。',
+            manageKey: 'キーを管理',
             scopeAccount: 'アカウント',
             amountLeft: ({ amount }: { amount: string }) => `残り ${amount}`,
             amountLeftOfLimit: ({ amount, limit }: { amount: string; limit: string }) => `${limit} 中 残り ${amount}`,

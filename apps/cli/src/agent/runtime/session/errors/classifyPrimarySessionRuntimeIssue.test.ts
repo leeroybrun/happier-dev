@@ -11,7 +11,7 @@ import { runWithServerHttpBaseUrl } from '@/api/client/serverHttpBaseUrl';
 import { AccountEncryptionCurrentnessUnavailableError } from '@/api/client/accountEncryptionCurrentness';
 import { McpServerCatalogUnavailableError } from '@/mcp/servers/readMcpServersSettingsFromAccountSettings';
 import { createProviderErrorV1, ProviderErrorCodeV1Schema } from '@happier-dev/protocol/providers/errors';
-import { projectProviderSessionFailureCause, readSessionStartupFailurePreview } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
+import { projectProviderSessionFailureCause, readSessionStartupFailurePreview, SessionRuntimeIssueV1Schema } from '@happier-dev/protocol/sessions/control/runtimeIssueV1';
 import { PluginError } from '@happier-dev/plugin-sdk';
 import { PairingContentRelinkRequiredError } from '@happier-dev/protocol/crypto/pairingProvisioning';
 import { SessionInputDispatchAdmissionError } from '@/api/session/sessionInputDispatchAdmissionError';
@@ -727,6 +727,36 @@ describe('classifyPrimarySessionRuntimeIssue', () => {
     });
     expect(issue.usageLimit?.connectedService).toBeUndefined();
   });
+
+  it.each([[null, 'manual'], ['pool-a', 'switch_account']] as const)(
+    'publishes a key cap using the existing recovery decision with account group %s', async (groupId, recoverability) => {
+      const { buildOpenCodeProviderErrorIssue } = await import('../../../../../../../packages/plugins/opencode/src/agent/runtime/server/openCodeRuntimeEvents');
+      const body = { error: { code: 403, message: 'Key limit exceeded (total limit).', metadata: {
+        limit_source: 'openrouter_key_limit', scope: 'key_limit', resets_at: null,
+      } } };
+      const nativeIssue = buildOpenCodeProviderErrorIssue({
+        code: 'opencode_provider_error', occurredAt: 1_000,
+        error: { name: 'APIError', data: { statusCode: 403, responseBody: JSON.stringify(body) } },
+      });
+      const issue = classifyPrimarySessionRuntimeIssue({
+        provider: 'opencode', cause: 'status_error', occurredAt: 1_000,
+        error: { details: {
+          ...nativeIssue,
+          runtimeAuthClassification: {
+            kind: 'usage_limit', serviceId: 'happier.provider.openrouter/openrouter', profileId: groupId ? 'member-a' : null,
+            groupId, resetsAtMs: 10_000, retryAfterMs: 9_000, limitCategory: 'usage_limit',
+            quotaScope: 'account', source: 'structured_provider_error',
+          },
+        } },
+      });
+      const wireIssue: unknown = JSON.parse(JSON.stringify(projectRuntimeIssueForServer(issue)));
+      const published = SessionRuntimeIssueV1Schema.parse(wireIssue);
+      expect(published).toMatchObject({ source: 'usage_limit', usageLimit: {
+        recoverability, recoveryDecision: 'manual_intervention', resetAtMs: null, retryAfterMs: null,
+      } });
+      expect(wireIssue).not.toHaveProperty('usageLimit.resetsNever');
+    },
+  );
 
   it('sanitizes runtime auth classification metadata before surfacing session-visible usage-limit details', () => {
     const error = new Error('provider limit reached') as Error & {

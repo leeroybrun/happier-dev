@@ -430,14 +430,16 @@ function buildUsageLimitDetailsFromRuntimeAuthClassification(
   const actionKind = normalizeNonEmptyString(action?.kind);
   const actionUrl = actionKind === 'open_url' ? normalizeUrl(action?.url) : null;
   const actionLabelKey = normalizeNonEmptyString(action?.labelKey);
+  const requiresManualIntervention = measured?.recoveryDecision === 'manual_intervention';
   return {
     v: 1,
-    resetAtMs: normalizeNonNegativeInteger(classification.resetsAtMs),
-    retryAfterMs: normalizeNonNegativeInteger(classification.retryAfterMs),
+    resetAtMs: requiresManualIntervention ? null : normalizeNonNegativeInteger(classification.resetsAtMs),
+    retryAfterMs: requiresManualIntervention ? null : normalizeNonNegativeInteger(classification.retryAfterMs),
     quotaScope: quotaScope === 'workspace' || quotaScope === 'organization' || quotaScope === 'model' || quotaScope === 'provider' || quotaScope === 'unknown'
       ? quotaScope
       : 'account',
-    recoverability: groupId && hasConnectedServiceRecovery ? 'switch_account' : 'wait',
+    recoverability: groupId && hasConnectedServiceRecovery ? 'switch_account' : requiresManualIntervention ? 'manual' : 'wait',
+    ...(requiresManualIntervention ? { recoveryDecision: 'manual_intervention' } : {}),
     ...(limitCategory ? { limitCategory } : {}),
     ...(providerLimitId ? { providerLimitId } : {}),
     // The failed turn owns these observations. Recovery identity comes from the

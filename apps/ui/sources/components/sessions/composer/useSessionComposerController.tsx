@@ -12,7 +12,8 @@ import { readSessionConnectedAccountRouteBindings } from '@/providers/session/re
 import { followSignal } from '@/components/ui/presentation/PluginSurfaceFocusEligibility';
 import type { SessionSurfacePresenceSignal } from '@/components/sessions/shell/sessionSurfacePresence';
 import { resolveSessionContinuationDaemonGeneration } from '@/components/sessions/agentPicker/resolveSessionAgentContinuationEligibility';
-import { providerDeclarationContext } from '@/providers/catalog/accountProviderDeclarations';
+import { providerDeclarationContext, readAccountProviderDeclaration } from '@/providers/catalog/accountProviderDeclarations';
+import { openExternalUrlWithFeedback } from '@/hooks/ui/useOpenExternalUrl';
 import type { PromptPickerOpenRequest } from '@/components/sessions/agentInput/commandMenu/promptPickerActionPort';
 import type { CliAuthStatusData } from "@/sync/api/capabilities/capabilitiesProtocol";
 import { createStoredReadSchema } from "@happier-dev/protocol/json/storedReadSchema";
@@ -6369,6 +6370,24 @@ export function useSessionComposerController({
                 machine: readMachineAdministrationTargetRouteParams({ machineId: ownerMetadata?.machineId,
                     serverIdentityId: resolvePortableServerIdentityForRoutingId(session.serverId) ?? undefined }) ?? undefined } });
         }, [ownerMetadata?.machineId, providerLaunchBinding, router, session.serverId]);
+        const keyCapRecovery = visibleUsageLimitRecoveryPresentation?.banner.mode === null
+            && !visibleUsageLimitRecoveryPresentation.waiting
+            && sessionRuntimeStatusSource.lastRuntimeIssue?.usageLimit?.recoveryDecision === 'manual_intervention'
+            && ownsSession && providerLaunchBinding && sessionAccountLifetime?.isCurrent()
+            && sessionAccountScope && areServerAccountScopesEqual(sessionAccountScope, getActiveServerAccountScope())
+            ? (() => {
+                const keyUrl = providerLaunchBinding.contributionKey
+                    ? readAccountProviderDeclaration(providerLaunchBinding.contributionKey, declarationContext)?.definition.credential?.keyUrl
+                    : undefined;
+                return {
+                    label: t(keyUrl ? 'settingsProvidersCollection.usage.manageKey' : 'settingsProvidersCollection.replace'),
+                    onPress: () => {
+                        if (!sessionAccountLifetime.isCurrent()) return;
+                        if (keyUrl) void openExternalUrlWithFeedback(keyUrl);
+                        else void openSessionProviderConnection();
+                    },
+                };
+            })() : null;
         const handlePendingQueueAction = React.useCallback(async (action: Exclude<SessionViewPendingQueueAction, 'restart' | 'deliver_and_resume'>) => {
             if (action === 'review_start') openSessionStartApproval();
             else if (action === 'resume' || action === 'retry') await handleResumeSession();
@@ -7462,14 +7481,14 @@ export function useSessionComposerController({
                         resetAtMs={visibleUsageLimitRecoveryPresentation.banner.resetAtMs}
                         surfaceFocus={surfaceFocusSignal}
                         testID={visibleUsageLimitRecoveryPresentation.banner.testID}
-                        actionTestID={visibleUsageLimitRecoveryPresentation.banner.actionTestID}
+                        actionTestID={keyCapRecovery ? 'session-usageLimit-recovery-manageKey' : visibleUsageLimitRecoveryPresentation.banner.actionTestID}
                         title={visibleUsageLimitRecoveryPresentation.banner.title}
                         body={visibleUsageLimitRecoveryPresentation.banner.body}
-                        actionLabel={visibleUsageLimitRecoveryPresentation.banner.actionLabel}
-                        actionAccessibilityLabel={visibleUsageLimitRecoveryPresentation.banner.actionAccessibilityLabel}
+                        actionLabel={keyCapRecovery?.label ?? visibleUsageLimitRecoveryPresentation.banner.actionLabel}
+                        actionAccessibilityLabel={keyCapRecovery?.label ?? visibleUsageLimitRecoveryPresentation.banner.actionAccessibilityLabel}
                         disabled={usageLimitRecoveryActionsDisabled || !hasWriteAccess || visibleUsageLimitRecoveryPresentation.banner.actionsDisabled}
-                        onActionPress={() => visibleUsageLimitRecoveryPresentation.banner.mode
-                            ? handleUsageLimitRecoveryAction(visibleUsageLimitRecoveryPresentation.banner.mode) : undefined}
+                        onActionPress={keyCapRecovery?.onPress ?? (() => visibleUsageLimitRecoveryPresentation.banner.mode
+                            ? handleUsageLimitRecoveryAction(visibleUsageLimitRecoveryPresentation.banner.mode) : undefined)}
                         secondaryActions={[
                             // The quiet Hide leads, farthest from the primary action, like "Not now".
                             buildComposerBannerHideAction({
