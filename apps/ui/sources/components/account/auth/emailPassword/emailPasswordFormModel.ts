@@ -207,7 +207,7 @@ export function describeEmailPasswordFailure(
     if (code === 'challenge_unavailable') {
         return { field: 'form', messageKey: 'settingsAccount.nativePassword.serverUnavailable' };
     }
-    if (code === 'verification_invalid') {
+    if (code === 'verification_invalid' || code === 'invalid_reset') {
         return { field: 'form', messageKey: 'settingsAccount.nativePassword.linkExpired' };
     }
     if (code === 'password_hash_overloaded' || status === 429) {

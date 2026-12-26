@@ -9105,7 +9105,7 @@ const zhHans: typeof en = {
         title: '邮件',
         status: '状态',
         sendingMail: '发送邮件',
-        sendingReady: ({ host }: { host: string }) => `就绪 · 通过 ${host} 发送`,
+        sendingConfigured: ({ host }: { host: string }) => `已配置 · ${host}`,
         sendingNotSetUp: '未设置',
         links: '邮件中的链接',
         linksReady: '在这个 Home 的网页应用中打开',

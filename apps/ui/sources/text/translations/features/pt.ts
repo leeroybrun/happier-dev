@@ -9202,7 +9202,7 @@ const pt: typeof en = {
         title: 'E-mail',
         status: 'Estado',
         sendingMail: 'Envio de e-mail',
-        sendingReady: ({ host }: { host: string }) => `Pronto · envia através de ${host}`,
+        sendingConfigured: ({ host }: { host: string }) => `Configurado · ${host}`,
         sendingNotSetUp: 'Não configurado',
         links: 'Links nos e-mails',
         linksReady: 'Abrem na app web deste Home',

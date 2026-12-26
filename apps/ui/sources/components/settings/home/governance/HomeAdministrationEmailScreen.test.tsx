@@ -349,9 +349,14 @@ describe('HomeAdministrationEmailScreen', () => {
         expect(ids).not.toContain('home-email-password-saved');
     });
 
-    it('reports a failed test send by its class only', async () => {
+    it('describes the saved SMTP host as configured even when the test mail fails', async () => {
         const home = await addHome();
-        harness.answer(home, SETTINGS_GET, { body: homeSettingsProjectionFixture() });
+        const smtpHost = '127.0.0.2';
+        harness.answer(home, SETTINGS_GET, {
+            body: homeSettingsProjectionFixture({
+                entries: homeEmailSettingEntriesFixture({ [HOST]: { value: smtpHost } }),
+            }),
+        });
         harness.answer(home, MAIL_GET, { body: homeMailDeliveryReadinessFixture() });
         harness.answer(home, MAIL_TEST, { body: { status: 'failed', reason: 'transport_failed' } });
 
@@ -366,6 +371,8 @@ describe('HomeAdministrationEmailScreen', () => {
         await waitForHomeGovernance(() => {
             expect(collectRenderedTestIds(screen.tree.toJSON())).toContain('home-email-test-failed:transport_failed');
         });
+        expect(textUnder(screen.findByTestId('home-email-status-sending')))
+            .toContain(`homeGovernance.email.sendingConfigured(host=${smtpHost})`);
         expect(harness.requestsFor(MAIL_TEST)[0]?.input).toEqual({ to: 'ada@example.com' });
     });
 

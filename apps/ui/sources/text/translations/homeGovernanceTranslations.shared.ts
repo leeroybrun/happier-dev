@@ -364,7 +364,7 @@ export const en = {
         title: 'Email',
         status: 'Status',
         sendingMail: 'Sending mail',
-        sendingReady: ({ host }: { host: string }) => `Ready · sends through ${host}`,
+        sendingConfigured: ({ host }: { host: string }) => `Configured · ${host}`,
         sendingNotSetUp: 'Not set up',
         links: 'Links in emails',
         linksReady: 'Open in this Home’s web app',

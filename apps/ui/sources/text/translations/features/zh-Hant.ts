@@ -9125,7 +9125,7 @@ const zhHant: typeof en = {
         title: '郵件',
         status: '狀態',
         sendingMail: '傳送郵件',
-        sendingReady: ({ host }: { host: string }) => `就緒 · 透過 ${host} 傳送`,
+        sendingConfigured: ({ host }: { host: string }) => `已設定 · ${host}`,
         sendingNotSetUp: '未設定',
         links: '郵件中的連結',
         linksReady: '在這個 Home 的網頁應用程式中開啟',

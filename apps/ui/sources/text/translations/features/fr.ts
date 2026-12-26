@@ -9241,7 +9241,7 @@ const fr: typeof en = {
         title: 'E-mail',
         status: 'État',
         sendingMail: 'Envoi d’e-mails',
-        sendingReady: ({ host }: { host: string }) => `Prêt · envoie via ${host}`,
+        sendingConfigured: ({ host }: { host: string }) => `Configuré · ${host}`,
         sendingNotSetUp: 'Non configuré',
         links: 'Liens dans les e-mails',
         linksReady: 'S’ouvrent dans l’app web de ce Home',

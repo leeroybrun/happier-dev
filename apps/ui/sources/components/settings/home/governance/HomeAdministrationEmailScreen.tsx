@@ -274,7 +274,7 @@ const EmailStatusSection = React.memo(function EmailStatusSection(props: Readonl
                 testID="home-email-status-sending"
                 title={t('homeGovernance.email.sendingMail')}
                 subtitle={readiness.transportConfigured
-                    ? (props.host ? t('homeGovernance.email.sendingReady', { host: props.host }) : t('homeGovernance.email.valueSet'))
+                    ? (props.host ? t('homeGovernance.email.sendingConfigured', { host: props.host }) : t('homeGovernance.email.valueSet'))
                     : t('homeGovernance.email.sendingNotSetUp')}
                 mode="info"
                 showChevron={false}

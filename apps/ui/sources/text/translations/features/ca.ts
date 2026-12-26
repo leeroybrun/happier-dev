@@ -9208,7 +9208,7 @@ const ca: typeof en = {
         title: 'Correu',
         status: 'Estat',
         sendingMail: 'Enviament de correu',
-        sendingReady: ({ host }: { host: string }) => `A punt · envia a través de ${host}`,
+        sendingConfigured: ({ host }: { host: string }) => `Configurat · ${host}`,
         sendingNotSetUp: 'Sense configurar',
         links: 'Enllaços als correus',
         linksReady: 'S’obren a l’app web d’aquest Home',

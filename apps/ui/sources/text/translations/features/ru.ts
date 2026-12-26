@@ -9245,7 +9245,7 @@ const ru: typeof en = {
         title: 'Почта',
         status: 'Состояние',
         sendingMail: 'Отправка почты',
-        sendingReady: ({ host }: { host: string }) => `Готово · отправляет через ${host}`,
+        sendingConfigured: ({ host }: { host: string }) => `Настроено · ${host}`,
         sendingNotSetUp: 'Не настроено',
         links: 'Ссылки в письмах',
         linksReady: 'Открываются в веб-приложении этого Home',

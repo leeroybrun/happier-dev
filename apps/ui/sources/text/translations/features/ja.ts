@@ -9165,7 +9165,7 @@ const ja: typeof en = {
         title: 'メール',
         status: '状態',
         sendingMail: 'メール送信',
-        sendingReady: ({ host }: { host: string }) => `準備完了 · ${host} 経由で送信`,
+        sendingConfigured: ({ host }: { host: string }) => `設定済み · ${host}`,
         sendingNotSetUp: '未設定',
         links: 'メール内のリンク',
         linksReady: 'この Home のウェブアプリで開きます',

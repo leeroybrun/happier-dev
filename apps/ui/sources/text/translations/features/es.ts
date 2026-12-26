@@ -9103,7 +9103,7 @@ const es: typeof en = {
         title: 'Correo',
         status: 'Estado',
         sendingMail: 'Envío de correo',
-        sendingReady: ({ host }: { host: string }) => `Listo · envía a través de ${host}`,
+        sendingConfigured: ({ host }: { host: string }) => `Configurado · ${host}`,
         sendingNotSetUp: 'Sin configurar',
         links: 'Enlaces en los correos',
         linksReady: 'Se abren en la app web de este Home',

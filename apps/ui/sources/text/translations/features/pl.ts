@@ -9236,7 +9236,7 @@ const pl: typeof en = {
         title: 'E-mail',
         status: 'Stan',
         sendingMail: 'Wysyłanie poczty',
-        sendingReady: ({ host }: { host: string }) => `Gotowe · wysyła przez ${host}`,
+        sendingConfigured: ({ host }: { host: string }) => `Skonfigurowano · ${host}`,
         sendingNotSetUp: 'Nieskonfigurowane',
         links: 'Linki w e-mailach',
         linksReady: 'Otwierają się w aplikacji webowej tego Home',
