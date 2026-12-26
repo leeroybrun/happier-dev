@@ -35,6 +35,7 @@ import { ActionsSettingsV1Schema } from '@happier-dev/protocol/actions/actionSet
 import { actionSpecToActionDefinitionV1 } from '@happier-dev/protocol/actions/actionCatalog';
 import { getActionSpec, SessionSendMessageInputSchema, type SessionMessageSendAuthoredInput } from '@happier-dev/protocol/actions/actionSpecs';
 import { SessionMessageSendResultV1Schema } from '@happier-dev/protocol/sessions/messages/sessionInputAdmission';
+import { SessionExecutionRunPendingEnqueueRequestV1Schema } from '@happier-dev/protocol/sessions/messages/sessionPendingExecutionRunMachineAdmissionV2';
 import { SessionMessagesPageV1Schema } from '@happier-dev/protocol/sessions/messages/sessionMessagesPageV1';
 import { buildSessionTurnsProjectionV1 } from '@happier-dev/protocol/sessions/turns/sessionTurnV1';
 import { buildQualifiedPluginContributionKey } from '@happier-dev/protocol/plugins/contribution-identity';
@@ -246,6 +247,7 @@ let rolesGate: Promise<void> | null = null;
 let startResults: Array<unknown | Promise<unknown>>;
 let listedRuns: Run[];
 let listResult: Promise<unknown> | null;
+const runPendingPath = '/v2/sessions/session_1/execution-runs/run_1/pending';
 let emittedStarts: Array<Record<string, unknown>>;
 let reviewTranscriptAvailable = false;
 /** Optional real producer behind the Review inventory HTTP boundary. */
@@ -800,6 +802,13 @@ describe('SessionInteractiveExecutionRunDraftView — real composer and Action p
                         ...(engineId === reviewCostEngineId && reviewCostConsent ? { costConsent: reviewCostConsent } : {}),
                     })) } },
                 }));
+                if (request.method === 'POST' && request.path === runPendingPath) {
+                    const { localId, content, requestedAction } = SessionExecutionRunPendingEnqueueRequestV1Schema.parse(request.body);
+                    const recipient = { kind: 'execution_run', runId: 'run_1' };
+                    return Response.json({ didWrite: true, pendingVersion: 1, recipient, requestedAction,
+                        pending: { localId, content, recipient, requestedAction, status: 'queued', position: 1,
+                            createdAt: 1, updatedAt: 1, discardedAt: null, discardedReason: null } });
+                }
                 if (request.path === '/v1/features') return Response.json(FeaturesResponseSchema.parse({
                     features: { workflows: { enabled: true }, execution: { runs: { enabled: true } }, teams: { enabled: true, credentialResources: { enabled: true } }, encryption: { plaintextStorage: { enabled: true }, accountOptOut: { enabled: true } } },
                     // As the server's connected-services feature advertises them (apps/server connectedServicesFeature.ts).
@@ -2662,6 +2671,14 @@ describe('SessionInteractiveExecutionRunDraftView — real composer and Action p
         await waitFor(() => expect(opened, screen.getTextContent()).toHaveBeenCalledWith('run_1', undefined, { title: 'Inspect this' }));
         expect(resumes).toHaveLength(1);
         expect(emittedStarts).toHaveLength(1);
+        expect(home.requests.filter(({ method, path }) => method === 'POST' && path === runPendingPath))
+            .toEqual([expect.objectContaining({ body: expect.objectContaining({
+                targetMachineId: 'machine_1',
+                content: expect.objectContaining({ t: 'plain', v: expect.objectContaining({
+                    role: 'user', content: { type: 'text', text: 'Inspect this' },
+                }) }),
+            }) })]);
+        expect(outbound).toEqual([]);
         if (roleId) expect(emittedStarts[0]).toMatchObject({ roleId });
     });
     it('says in words that the chosen computer did not answer what it supports, and keeps the draft', async () => {
