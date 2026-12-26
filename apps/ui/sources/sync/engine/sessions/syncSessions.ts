@@ -29,6 +29,7 @@ import { shouldRetireSessionCarrierForServer } from '@/sync/store/domains/sessio
 import { classifySessionTupleApplyCurrentness } from '@/sync/domains/session/sessionTupleApplyCurrentness';
 import { retireSessionListQueryAddress } from '@/sync/domains/session/listing/sessionListQueryInvalidation';
 import { retireSideChatSession } from '@/sync/domains/session/sideChatDeviceState';
+import { forgetHeldSessionDraft } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
 import { areServerProfileIdentifiersEquivalent } from '@/sync/domains/server/serverProfiles';
 import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
 import { readRollbackEligibleTurnStarts } from '@/sync/domains/session/rollback/rollbackEligibleTurnStarts';
@@ -497,9 +498,10 @@ export function handleDeleteSessionSocketUpdate(params: {
 
     // An addressed remote retirement carries its captured Account. Unscoped local
     // callers may prune only the admitted local view for this Home.
-    const sideChatScope = params.accountScope === undefined ? storage.getState().sessionLocalStateScope : params.accountScope;
-    if (sideChatScope && (!serverId || areServerProfileIdentifiersEquivalent(sideChatScope.serverId, serverId))) {
-        retireSideChatSession(sideChatScope, sessionId);
+    const retiredScope = params.accountScope === undefined ? storage.getState().sessionLocalStateScope : params.accountScope;
+    if (retiredScope && (!serverId || areServerProfileIdentifiersEquivalent(retiredScope.serverId, serverId))) {
+        retireSideChatSession(retiredScope, sessionId);
+        forgetHeldSessionDraft(retiredScope, sessionId);
     }
 
     if (retireActiveCarrier) {

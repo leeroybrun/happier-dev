@@ -2935,6 +2935,10 @@ export class SessionDraftRepository {
         if (this.storage.flush) await this.flushStorage(params.scope, params.address);
     }
 
+    forgetHeldSessionDraft(scope: SessionDraftRepositoryScope, sessionId: string): void {
+        this.exactMaterialized.delete(this.replicaListenerKey(scope, { kind: 'session', sessionId }));
+    }
+
     /**
      * `held` is a revisit's demand (a Session shown again): a replica this runtime already read stays
      * current, because socket wakes and the changes catch-up materialize every newer revision.
@@ -2961,7 +2965,14 @@ export class SessionDraftRepository {
             batch,
             isCurrent: () => this.isCurrentRuntime(runtime),
             flushRebasedLocalMutations: () => this.flushSessionDraft({ scope, address }).then(() => undefined),
-        }).then(() => { if (this.isCurrentRuntime(runtime)) this.exactMaterialized.set(key, runtime); });
+        }).then(status => {
+            if (!status || !this.isCurrentRuntime(runtime)) return;
+            // A catch-up read can hide a retained draft while access is withdrawn.
+            // Only a foreground visit may hold an empty Session answer.
+            if (address.kind === 'session' && status === 'absent'
+                && (demand !== 'held' || invalidationRevision !== undefined)) return;
+            this.exactMaterialized.set(key, runtime);
+        });
         // A newer socket revision requires a read captured after the earlier
         // demand settles. Serialize it so an older present response cannot land
         // after a fresh tombstone; duplicate wakes share this same follow-up.
@@ -3072,7 +3083,7 @@ export class SessionDraftRepository {
         invalidationRevision?: number;
         batch?: SessionDraftExactBatch;
         flushRebasedLocalMutations?: () => Promise<void>;
-    }>): Promise<void> {
+    }>): Promise<SessionDraftReadResponseV2['status'] | undefined> {
         if (!params.batch && this.storage.prepare) await this.storage.prepare();
         const activeFlush = this.flushInFlight.get(this.replicaListenerKey(params.scope, params.address));
         if (activeFlush) await activeFlush;
@@ -3118,6 +3129,7 @@ export class SessionDraftRepository {
         if (shouldFlush) await params.flushRebasedLocalMutations?.();
         if (!params.isCurrent()) return;
         if (this.storage.flush) await this.flushStorage(params.scope, params.address);
+        return response.status;
     }
 
     private async openRequiredDocument(
@@ -3169,6 +3181,7 @@ export class SessionDraftRepository {
             return false;
         }
         if (response.status === 'absent') {
+            if (address.kind === 'session') this.exactMaterialized.delete(key);
             if (!local) return false;
             // Absence has no server revision to order against a completed local
             // save. An acknowledgement since this read/snapshot was requested
@@ -3183,6 +3196,9 @@ export class SessionDraftRepository {
                 if (local.deleteWhenEmpty) this.deleteReplica(scope, address);
                 return local.pendingFieldMutations.length > 0 && !local.deleteWhenEmpty;
             }
+            // Access-filtered absence says nothing about the saved base. Rebase pending
+            // edits against the actual row when a later read can see it again.
+            if (address.kind === 'session' && local.pendingFieldMutations.length > 0) return false;
             if (local.pendingFieldMutations.length === 0 || !local.localRawDocument
                 || !hasMeaningfulContent(local.localRawDocument, address, { localSupplement: local.localSupplement })) {
                 this.deleteReplica(scope, address, { authoritativeRemoval: true });
@@ -3641,6 +3657,7 @@ export const purgeSessionDraftPresentation = singleton.purgeSessionDraftPresenta
 export const flushSessionDraft = singleton.flushSessionDraft.bind(singleton);
 export const retryPendingSessionDrafts = singleton.retryPendingSessionDrafts.bind(singleton);
 export const resolveSessionDraftConflict = singleton.resolveSessionDraftConflict.bind(singleton);
+export const forgetHeldSessionDraft = singleton.forgetHeldSessionDraft.bind(singleton);
 export const materializeExactSessionDraft = singleton.materializeExact.bind(singleton);
 export const materializeExactSessionDraftWithScopedRuntime = singleton.materializeExactWithScopedRuntime.bind(singleton);
 export const ensureSessionDraftAddressesHydrated = singleton.ensureSessionDraftAddressesHydrated.bind(singleton);

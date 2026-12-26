@@ -17,7 +17,10 @@ import {
     createSessionDraftPrivatePayloadV2} from '@happier-dev/protocol/drafts/sessionDraftsV2';
 
 import { createDeferred, requireComposerDraftDocument } from '@/dev/testkit';
-import { createSessionDraftCipher } from '@/sync/encryption/sessionDraftEncryption';
+import { createSessionDraftCipher, type SessionDraftContext } from '@/sync/encryption/sessionDraftEncryption';
+import { EncryptionCache } from '@/sync/encryption/encryptionCache';
+import { SecretBoxEncryption } from '@/sync/encryption/encryptor';
+import { SessionEncryption } from '@/sync/encryption/sessionEncryption';
 
 import {
     createSessionDraftRepository,
@@ -3413,61 +3416,90 @@ describe('sessionDraftRepository', () => {
         expect(repository.getSessionDraftSnapshot(scope, sessionAddress)).toBeNull();
     });
 
-    it('removes a clean numeric-base replica when an exact read returns absent', async () => {
-        const cipher = plainCipher();
+    it('restores a saved Session draft on a held visit after catch-up saw it absent', async () => {
+        const cipher = createSessionDraftCipher({
+            accountStorage: createSessionDraftAccountStorageFixture('plain'),
+            getSessionContext: () => ({ mode: 'plain' }),
+            randomBytes: length => new Uint8Array(length),
+        });
         const remote = createRemote({
             revision: 1,
-            content: await cipher.seal(sessionAddress, createSessionDocument('base', uuid(260))),
+            content: await cipher.seal(sessionAddress, createSessionDocument('saved text', uuid(260))),
             createdAt: 1,
             updatedAt: 1,
         });
         const repository = createSessionDraftRepository({
-            storage: createMemoryStorage(),
-            transport: remote.transport,
-            syncEnabled: true,
-            cipher,
-            randomUUID: () => uuid(261),
-            now: () => 2,
+            storage: createMemoryStorage(), scope, transport: remote.transport, syncEnabled: true, cipher,
         });
-        await repository.materializeExact(scope, sessionAddress);
-        const writesBeforeAbsence = vi.mocked(remote.transport.mutate).mock.calls.length;
-        vi.mocked(remote.transport.read).mockResolvedValue({ status: 'absent' });
+        const visit = () => repository.materializeExact(scope, sessionAddress, undefined, 'held');
+        const text = () => repository.getSessionComposerDraftSnapshot(scope, sessionAddress)?.composer.text.value;
 
-        await repository.materializeExact(scope, sessionAddress);
+        await visit();
+        expect(text()).toBe('saved text');
+        // A newer draft wake arrives after access was withdrawn. The Home retains the row.
+        remote.replaceCurrent({ ...remote.readCurrent()!, revision: 2, updatedAt: 2 });
+        vi.mocked(remote.transport.read).mockResolvedValueOnce({ status: 'absent' });
+        await Promise.all([repository.materializeExact(scope, sessionAddress, 2), visit()]);
+        expect(text()).toBeUndefined();
 
-        expect(repository.getSessionDraftSnapshot(scope, sessionAddress)).toBeNull();
-        expect(vi.mocked(remote.transport.mutate)).toHaveBeenCalledTimes(writesBeforeAbsence);
+        await visit();
+        expect(text()).toBe('saved text');
+        expect(remote.transport.mutate).not.toHaveBeenCalled();
+
+        remote.replaceCurrent({ revision: 3, content: null, createdAt: 1, updatedAt: 3 });
+        await repository.materializeExact(scope, sessionAddress, 3);
+        await visit();
+        expect(text()).toBeUndefined();
     });
 
-    it('preserves a numeric-base pending edit as an explicit conflict when an exact read returns absent', async () => {
-        const cipher = plainCipher();
+    it('saves a pending encrypted Session edit after catch-up saw its retained base as absent', async () => {
+        const encryption = new SessionEncryption(sessionAddress.sessionId,
+            new SecretBoxEncryption(new Uint8Array(32).fill(7)), new EncryptionCache());
+        const admittedContext = { mode: 'e2ee', encryption } as const;
+        let context: SessionDraftContext = admittedContext;
+        const cipher = createSessionDraftCipher({
+            accountStorage: () => null,
+            getSessionContext: () => context,
+            randomBytes: length => new Uint8Array(length),
+        });
         const remote = createRemote({
             revision: 1,
-            content: await cipher.seal(sessionAddress, createSessionDocument('base', uuid(270))),
+            content: await cipher.seal(sessionAddress, createSessionDocument('saved text', uuid(270))),
             createdAt: 1,
             updatedAt: 1,
         });
         const repository = createSessionDraftRepository({
-            storage: createMemoryStorage(),
-            transport: remote.transport,
-            syncEnabled: true,
-            cipher,
-            randomUUID: () => uuid(271),
-            now: () => 2,
+            storage: createMemoryStorage(), scope, transport: remote.transport, syncEnabled: true, cipher,
         });
-        await repository.materializeExact(scope, sessionAddress);
-        repository.writeExistingSessionDraft({ scope, sessionId: 'session-a', patch: { text: 'recoverable' } });
-        const writesBeforeAbsence = vi.mocked(remote.transport.mutate).mock.calls.length;
-        vi.mocked(remote.transport.read).mockResolvedValue({ status: 'absent' });
+        const visit = () => repository.materializeExact(scope, sessionAddress, undefined, 'held');
+        const snapshot = () => repository.getSessionDraftSnapshot(scope, sessionAddress);
 
-        await repository.materializeExact(scope, sessionAddress);
+        await visit();
+        expect(repository.getSessionComposerDraftSnapshot(scope, sessionAddress)?.composer.text.value).toBe('saved text');
+        repository.writeExistingSessionDraft({ scope, sessionId: sessionAddress.sessionId, patch: { text: 'newer offline text' } });
 
-        expect(repository.getSessionDraftSnapshot(scope, sessionAddress)).toMatchObject({
-            status: 'conflict',
-            document: { composer: { text: { value: 'recoverable' } } },
-            conflict: { fields: [{ fieldId: 'composer.text', mine: 'recoverable', synced: null }] },
+        remote.replaceCurrent({ ...remote.readCurrent()!, revision: 2, updatedAt: 2 });
+        context = null;
+        vi.mocked(remote.transport.read).mockResolvedValueOnce({ status: 'absent' });
+        await Promise.all([repository.materializeExact(scope, sessionAddress, 2), visit()]);
+        expect(snapshot()).toMatchObject({
+            conflict: null,
+            document: { composer: { text: { value: 'newer offline text' } } },
         });
-        expect(vi.mocked(remote.transport.mutate)).toHaveBeenCalledTimes(writesBeforeAbsence);
+        expect(remote.transport.mutate).not.toHaveBeenCalled();
+
+        context = admittedContext;
+        await visit();
+        expect(snapshot()).toMatchObject({
+            status: 'clean', conflict: null,
+            document: { composer: { text: { value: 'newer offline text' } } },
+        });
+        expect(remote.transport.mutate).toHaveBeenCalledTimes(1);
+        const saved = remote.readCurrent()?.content;
+        expect(saved?.t).toBe('encrypted');
+        if (!saved) throw new Error('Expected the Home to keep the edited draft');
+        const document = await cipher.open(sessionAddress, saved);
+        expect(requireComposerDraftDocument(document ?? undefined)?.composer.text.value).toBe('newer offline text');
     });
 
     it.each(['first hydration', 'refresh'] as const)('retains a draft created and edited during %s while applying other-device deletion', async (phase) => {
