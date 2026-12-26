@@ -128,6 +128,7 @@ export function useNewSessionWizardProps(params: Readonly<{
     selectedTeamCredentialModel?: NewSessionWizardAgentProps['selectedTeamCredentialModel'];
     onSelectTeamCredentialModel?: NewSessionWizardAgentProps['onSelectTeamCredentialModel'];
     providerModelGroups?: NewSessionWizardAgentProps['providerModelGroups'];
+    hiddenProviderModelSources?: NewSessionWizardAgentProps['hiddenProviderModelSources'];
     declarationContext?: NewSessionWizardAgentProps['declarationContext'];
     providerModelProjectionAuthoritative?: NewSessionWizardAgentProps['providerModelProjectionAuthoritative'];
     providerModelProjectionResolving?: boolean;
@@ -456,6 +457,7 @@ export function useNewSessionWizardProps(params: Readonly<{
             selectedTeamCredentialModel: params.selectedTeamCredentialModel,
             onSelectTeamCredentialModel: params.onSelectTeamCredentialModel,
             providerModelGroups: params.providerModelGroups,
+            hiddenProviderModelSources: params.hiddenProviderModelSources,
             declarationContext: params.declarationContext,
             providerModelProjectionAuthoritative: params.providerModelProjectionAuthoritative,
             providerModelProjectionResolving: params.providerModelProjectionResolving,
@@ -492,6 +494,7 @@ export function useNewSessionWizardProps(params: Readonly<{
         params.modelMode,
         params.modelSelection,
         params.providerModelGroups,
+        params.hiddenProviderModelSources,
         params.declarationContext,
         params.providerModelProjectionAuthoritative,
         params.providerModelProjectionResolving,

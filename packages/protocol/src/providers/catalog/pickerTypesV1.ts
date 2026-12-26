@@ -38,6 +38,7 @@ export type ProviderPickerCatalogGroup = Readonly<{
 }>;
 export type ProviderPickerHiddenSource = Readonly<{
   connectionId: ProviderConnectionId; providerName: string; connectionName: string; modelCount: number;
+  browsableRows?: readonly ProviderPickerCatalogRow[];
   upstreamModels?: Readonly<{
     upstreamRef: NonNullable<ProviderMergedCatalogRowV1['descriptor']['upstreamRef']>;
     endpointHealth: ProviderEndpointRuntimeStateV1['status'];

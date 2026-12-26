@@ -1204,6 +1204,8 @@ export const DaemonProviderModelProjectionHiddenSourceV1Schema = lazyZodSchema((
   connectionDisplayNameMode: z.enum(['automatic', 'custom']),
   // Withheld rows only: zero when every compatible model is retained as an exception.
   modelCount: z.number().check(z.int(), z.nonnegative()),
+  /** The source pane can reuse these rows from an already observed Account picker. */
+  browsableGroup: z.optional(DaemonProviderModelProjectionGroupV1Schema),
   /** Exact matches and endpoint observations withheld from ordinary browse on this authorized source. */
   upstreamModels: z.optional(z.array(z.strictObject({
     upstreamRef: ProviderModelUpstreamRefV1Schema,

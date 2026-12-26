@@ -195,6 +195,7 @@ export interface NewSessionWizardAgentProps {
     modelCatalogConnectedServices?: React.ComponentProps<typeof NewSessionModelSelectionContent>['connectedServices'];
     selectedProviderModelGroups?: readonly SessionModelProjectionGroup[];
     providerModelGroups?: readonly SessionModelProjectionGroup[];
+    hiddenProviderModelSources?: React.ComponentProps<typeof NewSessionModelSelectionContent>['hiddenProviderSources'];
     declarationContext?: React.ComponentProps<typeof NewSessionModelSelectionContent>['declarationContext'];
     teamCredentialResources?: React.ComponentProps<typeof NewSessionModelSelectionContent>['teamCredentialResources'];
     teamCredentialDisplayNames?: React.ComponentProps<typeof NewSessionModelSelectionContent>['teamCredentialDisplayNames'];
@@ -518,6 +519,7 @@ export const NewSessionWizard = React.memo(function NewSessionWizard(props: NewS
         modelCatalogConnectedServices,
         selectedProviderModelGroups,
         providerModelGroups,
+        hiddenProviderModelSources,
         teamCredentialResources,
         teamCredentialDisplayNames,
         teamNameById,
@@ -1171,6 +1173,7 @@ export const NewSessionWizard = React.memo(function NewSessionWizard(props: NewS
                                                     favoriteModelSelections={favoriteModelSelections}
                                                     onFavoriteModelSelectionsChange={setFavoriteModelSelections}
                                                     providerGroups={providerModelGroups}
+                                                    hiddenProviderSources={hiddenProviderModelSources}
                                                     selectedProviderGroups={selectedProviderModelGroups}
                                                     sourceBrowse={modelSourceBrowse}
                                                     connectedServices={modelCatalogConnectedServices}

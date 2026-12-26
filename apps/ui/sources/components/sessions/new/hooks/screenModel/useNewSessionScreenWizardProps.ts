@@ -112,6 +112,7 @@ export function useNewSessionScreenWizardProps(params: Readonly<{
         | 'selectedTeamCredentialModel'
         | 'onSelectTeamCredentialModel'
         | 'providerModelGroups'
+        | 'hiddenProviderModelSources'
         | 'declarationContext'
         | 'providerModelProjectionAuthoritative'
         | 'providerModelProjectionResolving'

@@ -5,7 +5,7 @@ import * as React from 'react';
 import { Modal } from '@/modal';
 import { t } from '@/text';
 import { act } from 'react-test-renderer';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AccountProfileSchema} from '@happier-dev/protocol/account/profile';
 import { PluginProjectionV2Schema} from '@happier-dev/protocol/daemon/contributionRegistryProjection';
 import { buildConfiguredAcpAgentSelectionV1 } from '@happier-dev/protocol/agents/executionTargetV1';
@@ -23,10 +23,10 @@ import type { NewSessionPathSelectionContentProps } from '../components/NewSessi
 import { SelectionList, type SelectionListOption, type SelectionListProps } from '@/components/ui/selectionList';
 import { createDeferred, createMachineFixture, createPlainMachineRowFixture, flushHookEffects, renderHook, renderScreen, standardCleanup } from '@/dev/testkit';
 import type { Machine } from '@/sync/domains/state/storageTypes';
-import { AcpCatalogRecordV1Schema, ACP_CATALOG_ROWS_ROUTE_V1 } from '@happier-dev/protocol/acp/catalog/catalogRowsV1';
+import { AcpCatalogRecordV1Schema, ACP_CATALOG_ROWS_ROUTE_V1, sealAcpCatalogContentV1 } from '@happier-dev/protocol/acp/catalog/catalogRowsV1';
 import { PROFILE_ROWS_ROUTE_V1, PROFILE_REFERENCE_GUARD_ROUTE_V1, ProfileRecordV1Schema, ProfileRowsListResponseV1Schema,
     ProfileReferenceGuardReadResponseV1Schema } from '@happier-dev/protocol/profiles/profileRecordSchemaV1';
-import { PROFILE_TRANSFER_ROUTE_V1, ProfileTransferRowReadResponseV1Schema } from '@happier-dev/protocol/profiles/profileTransferV1';
+import { PROFILE_TRANSFER_ROUTE_V1, ProfileTransferRowReadResponseV1Schema, sealProfileTransferContentV1 } from '@happier-dev/protocol/profiles/profileTransferV1';
 import { type PersistedBackendTargetRefV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { storage } from '@/sync/domains/state/storage';
 import { buildServerFeaturesResponse } from '@/hooks/server/serverFeaturesTestUtils';
@@ -142,6 +142,27 @@ function nativeFacts(status: 'signedIn' | 'signedOut') {
     });
     return facts;
 }
+
+const packaged = { artifacts: [], declarations: [], files: new Map<number, Uint8Array>(), reads: 0 };
+let restorePackagedOpenRouter: (() => void) | undefined;
+
+beforeAll(async () => {
+    const { prepareAuthenticationInventory } = await import('@/dev/testkit/fixtures/connectedAccountAuthentication');
+    const { installBundledPluginUiDeclarationsForTests, installBundledPluginUiArtifactsForTests } = await import('@/dev/testkit/mocks/bundledPluginUiAssets');
+    const { PLUGIN_MANIFEST } = await import('../../../../../../../packages/plugins/openrouter/src/manifest');
+    await prepareAuthenticationInventory(packaged, {
+        manifest: PLUGIN_MANIFEST, target: { artifactId: 'provider-parsers', exportName: 'activate' },
+        packageName: '@happier-dev/plugins-openrouter', projectPath: 'packages/plugins/openrouter',
+        entryPath: 'packages/plugins/openrouter/src/accountProviderParsers.ts',
+        additionalArtifacts: [{ target: { artifactId: 'connected-account-authentication', exportName: 'activate' },
+            entryPath: 'packages/plugins/openrouter/src/auth/account.ts' }],
+    });
+    const restoreDeclarations = installBundledPluginUiDeclarationsForTests(packaged.declarations);
+    const restoreArtifacts = installBundledPluginUiArtifactsForTests(packaged.artifacts);
+    restorePackagedOpenRouter = () => { restoreArtifacts(); restoreDeclarations(); };
+});
+
+afterAll(() => restorePackagedOpenRouter?.());
 
 afterEach(async () => { await standardCleanup(); await mountedConnection?.dispose(); mountedConnection = null;
     mountedBridge?.dispose(); mountedBridge = null;
@@ -1503,6 +1524,7 @@ describe('New Session ACP catalog authority and retained authoring', () => {
         rememberedProfile?: 'missing' | 'available';
         definitionInventory?: boolean;
         includeCodex?: boolean;
+        includeOpenCode?: boolean;
         serverIdentityId?: string;
         prepareHome?: Parameters<typeof restoreServerAccountForTest>[0]['prepareHome'];
         isolated?: boolean;
@@ -1510,8 +1532,11 @@ describe('New Session ACP catalog authority and retained authoring', () => {
         actionDefault?: NewSessionDraft['actionDefault'];
         actionsSettings?: import('@happier-dev/protocol/actions/actionSettings').ActionsSettingsV1;
         credentials?: import('@/auth/storage/tokenStorage').AuthCredentials;
+        accountEncryption?: ReturnType<typeof createE2eeAccountScopedStorageFixture>;
         mutableSettings?: boolean;
         providersEnabled?: boolean;
+        providerParsersEnabled?: boolean;
+        additionalRequestOrigins?: readonly string[];
         externalActionRequest?: (request: URL, init?: RequestInit) => Promise<Response | null>;
         /** The chosen computer is a cloud computer without the bundled Agent. */
         cloudComputerWithoutAgent?: Machine['managedMachineRef'];
@@ -1565,9 +1590,11 @@ describe('New Session ACP catalog authority and retained authoring', () => {
                 createdAt: 1, updatedAt: 1,
             } },
         });
+        const transferRecord = { v: 1, phase: 'active', sourceSettingsVersion: 1, migratedLogicalRevision: 1,
+            inventory: input.profile ? [{ kind: 'account_row', id: profileId, revision: 1 }] : [] } as const;
         const transfer = ProfileTransferRowReadResponseV1Schema.parse({ status: 'present', revision: 1,
-            content: { t: 'plain', v: { v: 1, phase: 'active', sourceSettingsVersion: 1, migratedLogicalRevision: 1,
-                inventory: input.profile ? [{ kind: 'account_row', id: profileId, revision: 1 }] : [] } },
+            content: input.accountEncryption ? sealProfileTransferContentV1({ ...input.accountEncryption,
+                record: { ...transferRecord, inventory: [...transferRecord.inventory] } }) : { t: 'plain', v: transferRecord },
         });
         const profileRows = ProfileRowsListResponseV1Schema.parse({ status: 'listed',
             rows: input.profile ? [{ id: profileId, revision: 1, content: { t: 'plain', v: profileRecord } }] : [],
@@ -1575,6 +1602,8 @@ describe('New Session ACP catalog authority and retained authoring', () => {
         });
         const features = buildServerFeaturesResponse();
         if (input.providersEnabled) features.features.providers.enabled = true;
+        if (input.providerParsersEnabled) features.features.plugins = { enabled: true,
+            ui: { enabled: true, hostedWeb: { enabled: false }, reactNativeBundles: { enabled: true } } };
         const serverUrl = `https://${accountId}.test`;
         const settingsSnapshot = { version: 1, content: { t: 'plain' as const, v: {
             useEnhancedSessionWizard: false,
@@ -1589,6 +1618,7 @@ describe('New Session ACP catalog authority and retained authoring', () => {
             credentials: input.credentials,
             serverIdentityId: input.serverIdentityId,
             prepareHome: input.prepareHome,
+            additionalRequestOrigins: input.additionalRequestOrigins,
             request: async (request, init) => {
                 const actionResponse = await input.externalActionRequest?.(new URL(String(request)), init);
                 if (actionResponse) return actionResponse;
@@ -1603,7 +1633,8 @@ describe('New Session ACP catalog authority and retained authoring', () => {
                 if (path === ACP_CATALOG_ROWS_ROUTE_V1) {
                     if (acpPhase === 'loading') await acpRead.promise;
                     if (acpPhase === 'unavailable') return Response.json({ error: 'unavailable' }, { status: 503 });
-                    return Response.json({ status: 'present', revision: 1, content: { t: 'plain', v: acpRecord } });
+                    return Response.json({ status: 'present', revision: 1, content: input.accountEncryption
+                        ? sealAcpCatalogContentV1({ ...input.accountEncryption, record: acpRecord }) : { t: 'plain', v: acpRecord } });
                 }
                 if (path === PROFILE_ROWS_ROUTE_V1) return Response.json(profileRows);
                 if (path === PROFILE_REFERENCE_GUARD_ROUTE_V1) return Response.json(ProfileReferenceGuardReadResponseV1Schema.parse({ status: 'ready', revision: 1 }));
@@ -1627,6 +1658,9 @@ describe('New Session ACP catalog authority and retained authoring', () => {
             ...(input.includeCodex ? { codex: { id: 'codex',
                 identity: { pluginId: 'happier.agent.codex', localId: 'codex' }, isBuiltIn: true,
                 title: 'Codex', capabilities: agentCapabilities } } : {}),
+            ...(input.includeOpenCode ? { opencode: { id: 'opencode',
+                identity: { pluginId: 'happier.agent.opencode', localId: 'opencode' }, isBuiltIn: true,
+                title: 'OpenCode', capabilities: agentCapabilities } } : {}),
             kiro: { id: 'kiro', identity: { pluginId: 'happier.agent.kiro', localId: 'kiro' }, isBuiltIn: true,
                 title: 'Kiro', capabilities: agentCapabilities },
             'acme.review/provider': { id: 'acme.review/provider', identity: pluginTarget.identity,
@@ -2638,6 +2672,212 @@ describe('New Session ACP catalog authority and retained authoring', () => {
             await screen.pressByTestIdAsync(model()!.props.testID);
             await vi.waitFor(() => expect(screen.findByType(SessionModelPicker).props.selected)
                 .toMatchObject({ providerConnectionId: connection.id, modelId: 'private-model' }));
+            expect(rpc.mock.calls.filter(([request]) => request.method === RPC_METHODS.DAEMON_PROVIDERS_MODEL_PROJECTION)).toEqual([]);
+        } finally { await screen.unmount(); }
+    });
+
+    it.each(['bound', 'native', 'encrypted'] as const)('reads the %s OpenCode choice on opening the cold picker', async (choice) => {
+        const { createAccountTokenForTests } = await import('@/dev/testkit/harness/homeGovernanceHarness');
+        const { installRealActionExecutorModuleLoader } = await import('@/dev/testkit/harness/actionHomesHttpHarness');
+        const { managedMachinePresetOrigin } = await import('@/sync/domains/state/newSessionManagedMachineDraft');
+        const { createAccountProviderActionExecuteV1 } = await import('@happier-dev/protocol/providers/connections/accountProviderActionV1');
+        const { parseProviderActionRequestV1 } = await import('@happier-dev/protocol/providers/providerActionsV1');
+        const { readAccountProviderDeclarations } = await import('@/providers/catalog/accountProviderDeclarations');
+        const { sealProviderConnectionsContentV1 } = await import('@happier-dev/protocol/providers/connections/connectionRowsV1');
+        const { readPluginAccountAvailability, replacePluginAccountAvailabilityProjection } = await import('@/sync/domains/plugins/availability/projection');
+        const { reconcileProjectedPluginUiClientExecutables } = await import('@/components/plugins/reactNative/clientExecutableActivation');
+        const { createPluginUiCommonJsLoaderBackend } = await import('@/components/plugins/reactNative/commonJsLoaderBackend');
+        const { createInstalledPluginUiReactNativeRuntimeProjectionSource } = await import('@/components/plugins/reactNative/projectionInvalidation');
+        const { PLUGIN_MANIFEST } = await import('../../../../../../../packages/plugins/openrouter/src/manifest');
+        const { Asset } = await import('expo-asset');
+        const { File } = await import('expo-file-system');
+        const uriFor = (id: number) => `file:///cold-provider-picker-${choice}-${id}.js`;
+        const files = [...packaged.files].map(([id, bytes]) => {
+            const file = new File(uriFor(id));
+            file.writeSync(bytes);
+            return file;
+        });
+        const fromModule = Asset.fromModule;
+        const assetBoundary = vi.spyOn(Asset, 'fromModule').mockImplementation(id => {
+            if (typeof id !== 'number' || !packaged.files.has(id)) return fromModule(id);
+            const uri = uriFor(id);
+            const asset = Asset.fromURI(uri);
+            asset.localUri = uri;
+            asset.downloaded = true;
+            return asset;
+        });
+        onTestFinished(() => {
+            assetBoundary.mockRestore();
+            for (const file of files) file.delete();
+        });
+        onTestFinished(await installRealActionExecutorModuleLoader());
+        const launch = { provider: { pluginId: 'happier.machine.e2b', localId: 'e2b' }, schemaVersion: 1, name: 'Box', choices: {} };
+        const presses: { originalActionEnvelope?: { input?: { agentStart?: unknown } } }[] = [];
+        const openCodeTarget = { kind: 'backend', backendId: 'opencode' } as const;
+        const openCodeKey = resolveBackendTargetKeyV2(openCodeTarget);
+        const vendorModel = 'nvidia/nemotron-3.5-lightning:free';
+        const typedModel = `openrouter/${vendorModel}`;
+        const connectionId = 'pc_openrouter';
+        const savedSecretId = formatSharedSavedSecretRefV1('secret-account');
+        const vendorCatalogRequests: string[] = [];
+        let catalog = DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1;
+        const save = createAccountProviderActionExecuteV1({ assertCurrent() {}, now: () => 1,
+            readCatalog: async () => ({ status: 'ready', revision: 1, catalog }),
+            writeCatalog: async input => { catalog = input.catalog; return { status: 'updated' }; },
+            readDefinitions: async () => readAccountProviderDeclarations({ kind: 'account' }),
+        });
+        expect(await save(parseProviderActionRequestV1('providers.connections.create_contribution', { action: 'createContribution',
+            connectionId, contributionKey: 'happier.provider.openrouter/openrouter', displayName: 'Work', savedSecretId, enable: true,
+        }), {})).toMatchObject({ ok: true });
+        if (choice !== 'bound') {
+            expect(await save(parseProviderActionRequestV1('providers.models.source_visibility.set', {
+                action: 'setConnectionVisibility', connectionId, shown: true,
+            }), {})).toMatchObject({ ok: true });
+        }
+        const name = `preset-router-${choice}`;
+        const token = createAccountTokenForTests(`catalog-authoring-${name}`, { currentAccount: true });
+        const accountKey = Buffer.alloc(32, 7);
+        const credentials = choice === 'encrypted' ? { token, secret: accountKey.toString('base64') } : { token };
+        const accountEncryption = choice === 'encrypted' ? createE2eeAccountScopedStorageFixture(credentials) : undefined;
+        const catalogContent = accountEncryption
+            ? sealProviderConnectionsContentV1({ ...accountEncryption, catalog })
+            : { t: 'plain' as const, v: catalog };
+        const fixture = await restoreCatalogAuthoringFixture({ name, target: openCodeTarget,
+            includeOpenCode: true, seedDraft: false, providersEnabled: true, providerParsersEnabled: true, serverIdentityId: `srv_preset_router_${choice}`,
+            credentials, accountEncryption,
+            additionalRequestOrigins: ['https://openrouter.ai'],
+            externalActionRequest: async (request, init) => {
+                if (choice === 'encrypted') {
+                    if (request.pathname === '/v1/account/encryption') return Response.json({ mode: 'e2ee', updatedAt: 1 });
+                    if (request.pathname === '/v1/account/encryption/currentness') {
+                        return Response.json(createLegacyAccountEncryptionCurrentnessFixture({ secret: accountKey }));
+                    }
+                    if (request.pathname === '/v2/account/settings') return Response.json({ content: null, version: 0 });
+                }
+                if (request.origin === 'https://openrouter.ai') {
+                    if (request.pathname === '/api/v1/models/user') {
+                        vendorCatalogRequests.push(request.pathname);
+                        return choice !== 'native' ? Response.json({ data: [{ id: vendorModel, name: 'Nemotron',
+                            supported_parameters: ['tools'], architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+                        }] }) : Response.json({ error: { code: 401, message: 'Unauthorized' } }, { status: 401 });
+                    }
+                    if (request.pathname === '/api/v1/presets') {
+                        vendorCatalogRequests.push(request.pathname);
+                        return Response.json({ data: [], total_count: 0 });
+                    }
+                }
+                if (request.pathname === '/v1/account/saved-secrets/resources/materials') return Response.json({ resources: [{
+                    resourceId: 'secret-account', encryptionMode: 'plain', recipientEnvelope: null,
+                    storedContent: { t: 'plain', v: { v: 1, name: 'Work', kind: 'apiKey', value: 'synthetic-key' } },
+                    entry: { ref: savedSecretId, source: 'shared_resource', relationship: 'owner', name: 'Work', kind: 'apiKey',
+                        revision: 1, materialStatus: 'ready', capabilities: { use: true, rename: true, rotate: true, manageAccess: true, delete: true } },
+                }] });
+                if (request.pathname === '/v1/machines/presets/get') return Response.json({ kind: 'not_found' });
+                if (request.pathname === '/v1/machines/managed/controller/admit') {
+                    presses.push(JSON.parse(String(init?.body)));
+                    return Response.json({ error: 'acquisition_disabled', code: 'acquisition_disabled' }, { status: 409 });
+                }
+                return request.pathname === PROVIDER_CONNECTIONS_ROWS_ROUTE_V1
+                    ? Response.json(ProviderConnectionsRowReadResponseV1Schema.parse({ status: 'present', revision: 1,
+                        content: catalogContent })) : null;
+            } });
+        const accountLifetime = captureActiveServerAccountScopeLifetime();
+        if (!accountLifetime) throw new Error('Expected the picker Account');
+        replacePluginAccountAvailabilityProjection({ scope: accountLifetime.scope,
+            snapshot: { availabilityCursor: 1, intentReads: [], materializations: [], snapshots: [] } });
+        const reader = readPluginAccountAvailability(accountLifetime.scope);
+        const admission = await reader.ensureCurrentAccountExecution(PLUGIN_MANIFEST.id);
+        expect(admission.kind, JSON.stringify(admission)).toBe('available');
+        const projection = reader.readAccountUiProjection();
+        if (!projection) throw new Error('Expected the OpenRouter Account parser declaration');
+        const artifactSource = createInstalledPluginUiReactNativeRuntimeProjectionSource();
+        onTestFinished(() => artifactSource.dispose());
+        artifactSource.update({ projection, accountLifetime, isCurrent: () => accountLifetime.isCurrent() });
+        const activations = await reconcileProjectedPluginUiClientExecutables({ actionProjection: { projection }, reader, accountLifetime,
+            platform: 'web', loaderBackend: createPluginUiCommonJsLoaderBackend() });
+        expect(activations).toEqual(expect.arrayContaining([expect.objectContaining({ result: expect.objectContaining({ ok: true }) })]));
+        await publishMachineInventoryForTest(fixture.scope, []);
+        storage.getState().applyMachines([], true, { sourceServerId: fixture.scope.serverId });
+        authoringRoute.prompt = undefined;
+        authoringRoute.machineId = undefined;
+        authoringRoute.directory = undefined;
+        const selection = { kind: 'preset' as const, homeId: fixture.scope.serverId, id: 'box', revision: 2 };
+        const managedMachineSelection = createManagedMachineSelectionDraft({ deferredAuthorPreset: true, selection,
+            presetContentOverride: { content: { t: 'plain', v: { v: 1, name: 'Box', launch } } },
+            presetOrigin: { ...managedMachinePresetOrigin({ id: 'box', homeId: selection.homeId, revision: 2,
+                owner: { kind: 'account', accountId: fixture.scope.accountId }, contentEncryptionMode: 'plain', launch,
+                hostedProviderSecretRef: { resourceId: 'key', resourceRevision: 1 } }), name: 'Box' } });
+        writeNewSessionDraftToRepository({ ...fixture, draft: { input: 'Reply once', targetServerId: fixture.scope.serverId,
+            selectedMachineId: null, selectedPath: '', agentType: 'opencode', backendTarget: openCodeTarget, acpSessionModeId: null,
+            selectedProfileId: null, selectedSecretId: null, permissionMode: 'default', updatedAt: 1, managedMachineSelection } });
+        const { SessionModelPicker } = await import('@/components/sessions/modelPicker/SessionModelPicker');
+        const { AgentInputChipPickerPanel } = await import('@/components/sessions/agentInput/components/AgentInputChipPickerPanel');
+        let current!: ReturnType<typeof useNewSessionScreenModel>;
+        let openPicker!: () => void;
+        const close = () => {};
+        function PickerHarness() {
+            const [open, setOpen] = React.useState(false);
+            openPicker = () => setOpen(true);
+            current = useNewSessionScreenModel({ draftId: fixture.draftId });
+            if (current.variant !== 'simple') throw new Error('Expected simple launcher');
+            return open ? <InjectedAuthProvider credentials={fixture.credentials}><AgentInputChipPickerPanel title="Agent" options={current.simpleProps.agentPickerOptions ?? []}
+                selectedOptionId={current.simpleProps.agentPickerSelectedOptionId}
+                onSelect={current.simpleProps.onAgentPickerSelect ?? close} onRequestClose={close} /></InjectedAuthProvider> : null;
+        }
+        rpc.mockClear();
+        const screen = await renderScreen(<PickerHarness />);
+        try {
+            expect(vendorCatalogRequests).toEqual([]);
+            await act(async () => {
+                if (current.variant === 'simple') current.simpleProps.onAgentPickerVisibilityChange?.(true);
+                openPicker();
+            });
+            await screen.pressByTestIdAsync(`agent-input-chip-picker.option:${openCodeKey}`);
+            await vi.waitFor(() => expect(screen.findByType(SessionModelPicker).props.providerProjectionAuthoritative).toBe(true));
+            if (choice !== 'native') {
+                const row = `model-picker-overlay-option:${JSON.stringify([openCodeKey, connectionId, vendorModel])}`;
+                expect(vendorCatalogRequests).toEqual(['/api/v1/models/user', '/api/v1/presets']);
+                if (choice === 'bound') {
+                    expect(screen.findByTestId(row)).toBeNull();
+                    await screen.pressByTestIdAsync(`model-picker-hidden-source:${connectionId}`);
+                }
+                await vi.waitFor(() => expect(screen.findByTestId(row)).not.toBeNull());
+                await screen.pressByTestIdAsync(row);
+                if (choice === 'encrypted') {
+                    await vi.waitFor(() => expect(screen.findByType(SessionModelPicker).props.selected)
+                        .toMatchObject({ providerConnectionId: connectionId, modelId: vendorModel }));
+                    return;
+                }
+            } else {
+                expect(screen.findByType(SessionModelPicker).props.projectionFailures).toMatchObject([
+                    { connectionId, error: { code: 'provider_endpoint_unauthorized' } },
+                ]);
+                expect(screen.findByTestId('provider-error:provider_endpoint_unauthorized')).not.toBeNull();
+                expect(screen.findByTestId('model-picker-overlay-refresh')).not.toBeNull();
+                expect(vendorCatalogRequests).toEqual(['/api/v1/models/user']);
+                await screen.pressByTestIdAsync('model-picker-overlay-custom');
+                act(() => screen.changeTextByTestId('model-picker-overlay-custom-input', typedModel));
+                const field = screen.findByTestId('model-picker-overlay-custom-input');
+                await act(async () => { field!.props.onSubmitEditing(); });
+            }
+            const composer = () => {
+                if (current.variant !== 'simple') throw new Error('Expected simple composer');
+                return current.simpleProps;
+            };
+            await vi.waitFor(() => expect(composer().canCreate, composer().connectionStatus?.text).toBe(true));
+            expect(vendorCatalogRequests).toEqual(choice === 'bound'
+                ? ['/api/v1/models/user', '/api/v1/presets']
+                : ['/api/v1/models/user']);
+            vi.mocked(Modal.confirm).mockResolvedValue(true);
+            onTestFinished(() => { vi.mocked(Modal.confirm).mockReset(); });
+            act(() => { void composer().handleCreateSession(); });
+            await vi.waitFor(() => expect(presses, JSON.stringify({ progress: current.managedMachineDraft?.progress, line: composer().connectionStatus?.text,
+                creating: composer().isCreating })).toHaveLength(1), { timeout: 10_000 });
+            expect(presses[0]?.originalActionEnvelope?.input).toMatchObject({ selection, agentStart: {
+                modelSelection: { v: 1, ref: { agentTargetKey: openCodeKey,
+                    providerConnectionId: choice === 'bound' ? connectionId : null, modelId: choice === 'bound' ? vendorModel : typedModel } },
+                initialInput: { text: 'Reply once' },
+            } });
             expect(rpc.mock.calls.filter(([request]) => request.method === RPC_METHODS.DAEMON_PROVIDERS_MODEL_PROJECTION)).toEqual([]);
         } finally { await screen.unmount(); }
     });

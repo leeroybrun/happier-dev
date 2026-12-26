@@ -122,8 +122,17 @@ export const PROVIDER_ACTION_INPUT_SCHEMAS_V1 = {
   'providers.connections.enabled.set': lazyZodSchema(() => accountInput(connectionInput('setEnabled'))),
   'providers.connections.secrets.bind': lazyZodSchema(() => accountInput(connectionInput('bindSecret'))),
   'providers.models.list': lazyZodSchema(() => accountInput(DaemonProviderModelsRequestV1Schema)),
-  // Refresh contacts external Providers and cannot be smuggled into a safe read.
-  'providers.models.projection': lazyZodSchema(() => accountInput(z.safeExtend(DaemonProviderModelProjectionRequestV1Schema, { forceRefresh: z.optional(z.never()) }))),
+  // Only an open Account picker can request discovery here. Forced Machine refresh belongs to its RPC.
+  'providers.models.projection': lazyZodSchema(() => accountInput(z.safeExtend(DaemonProviderModelProjectionRequestV1Schema, {
+    forceRefresh: z.optional(z.never()),
+    /** A person opened an Account-only picker that can ask their saved connections for models. */
+    observeSavedCatalogs: z.optional(z.literal(true)),
+  })).check(z.superRefine((value, ctx) => {
+    if (value.observeSavedCatalogs && (value.machineId || value.connectedServices || value.providerConnection
+      || value.application || value.connectedAccountTarget || value.teamCredentialResources || (value.mode && value.mode !== 'picker'))) {
+      ctx.addIssue({ code: 'custom', path: ['observeSavedCatalogs'], message: 'Requires the saved Account model picker' });
+    }
+  }))),
   'providers.models.refresh': lazyZodSchema(() => z.union([
     DaemonProviderModelRefreshRequestV1Schema,
     z.strictObject({ ...accountConnectionOperationFields, forceRefresh: z.literal(true) }),

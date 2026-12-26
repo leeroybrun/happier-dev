@@ -61,6 +61,8 @@ export function projectProviderCatalogForPicker(input: Readonly<{
   mode?: 'picker' | 'management';
   /** Account declarations are manageable without asserting machine authorization. */
   observationScope?: 'machine' | 'account';
+  /** Carry the scoped view when the picker already obtained the catalog on opening. */
+  includeBrowsableRows?: boolean;
 }>): ProviderPickerCatalogProjection {
   const catalogs = [...input.catalogs].sort((left, right) =>
     compareText(left.providerName, right.providerName)
@@ -72,6 +74,9 @@ export function projectProviderCatalogForPicker(input: Readonly<{
       const sourceShown = resolveProviderModelPickerVisibility({ connectionId: catalog.connectionId,
         kind: catalog.sourceKind, modelPickerVisibilityByConnectionId: input.modelPickerVisibilityByConnectionId }).shown;
       const rows: ProviderPickerCatalogRow[] = [];
+      const folded = !sourceShown && input.mode !== 'management' && !input.sourceConnectionId;
+      const browsableRows: ProviderPickerCatalogRow[] | undefined = input.includeBrowsableRows && folded
+        ? [] : undefined;
       const exception = (row: ProviderConnectionCatalogRow) => sameRef(row.ref, input.currentSelection)
         || sameRef(row.ref, input.defaultSelection) || (input.favoriteSelections?.some(ref => sameRef(row.ref, ref)) ?? false);
       const candidates = [...catalog.rows, ...catalog.staleRows.filter(exception)];
@@ -86,7 +91,22 @@ export function projectProviderCatalogForPicker(input: Readonly<{
           && row.presentation.compatibility.result.status !== 'incompatible';
         if (((input.observationScope !== 'account' && !catalog.authorization.authorized) || !compatible) && !retained) continue;
         if (hidden && !current && input.mode !== 'management') continue;
-        if (!sourceShown && input.mode !== 'management' && !input.sourceConnectionId && !retained) {
+        const rowWithheld = folded && !retained;
+        if (!rowWithheld || browsableRows) {
+          const projectedRow: ProviderPickerCatalogRow = {
+            ...row,
+            visibility: hidden
+              ? current && input.mode !== 'management'
+                ? 'hidden_current_selection'
+                : hiddenScope === 'allAgents'
+                  ? 'hidden_all_agents'
+                  : 'hidden_agent'
+              : 'visible',
+          };
+          browsableRows?.push(projectedRow);
+          if (!rowWithheld) rows.push(projectedRow);
+        }
+        if (rowWithheld) {
           withheld += 1;
           const upstreamRef = row.descriptor.upstreamRef;
           if (catalog.authorization.authorized && upstreamRef) {
@@ -96,24 +116,13 @@ export function projectProviderCatalogForPicker(input: Readonly<{
               withheldUpstreamModels.set(key, { upstreamRef, endpointHealth: row.presentation.endpointHealth?.status ?? 'not_checked' });
             }
           }
-          continue;
         }
-        rows.push({
-          ...row,
-          visibility: hidden
-            ? current && input.mode !== 'management'
-              ? 'hidden_current_selection'
-              : hiddenScope === 'allAgents'
-                ? 'hidden_all_agents'
-                : 'hidden_agent'
-            : 'visible',
-        });
       }
       // Source visibility is independent of exception rows retained for current/default/favorite models.
-      if (!sourceShown && input.mode !== 'management' && !input.sourceConnectionId
-          && (withheld > 0 || rows.length > 0)) {
+      if (folded && (withheld > 0 || rows.length > 0)) {
         hiddenSources.push({ connectionId: catalog.connectionId, providerName: catalog.providerName,
           connectionName: catalog.connectionName, modelCount: withheld,
+          ...(browsableRows ? { browsableRows } : {}),
           ...(withheldUpstreamModels.size > 0 ? { upstreamModels: [...withheldUpstreamModels.values()] } : {}),
         });
       }

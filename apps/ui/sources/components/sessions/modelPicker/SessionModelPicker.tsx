@@ -259,7 +259,7 @@ export type SessionModelPickerProps = Readonly<{
      * Where to project one source while it is browsed in place. Hosts that omit it offer no browsing.
      * Browsing is local to this picker: it never writes the selection; only picking a model does.
      */
-    sourceBrowse?: Readonly<{ machineId: string | null; serverId: string | null }>;
+    sourceBrowse?: Readonly<{ machineId: string | null; serverId: string | null; observeSavedCatalogs?: true }>;
 }>;
 
 /**
@@ -339,7 +339,8 @@ function SessionAccountModelPickerSourceRead({ picker, accountSources, sourceBro
     accountSources: ConnectedServiceBindingsV2;
     sourceBrowse: NonNullable<SessionModelPickerProps['sourceBrowse']>;
 }>) {
-    const projection = useProviderModelProjection({ enabled: accountSources !== null, ...sourceBrowse,
+    const projection = useProviderModelProjection({ enabled: accountSources !== null,
+        machineId: sourceBrowse.machineId, serverId: sourceBrowse.serverId,
         agentTargetKey: picker.agentTargetKey, ...(accountSources ? { connectedServices: accountSources } : {}),
         ...(picker.selected && !('source' in picker.selected) ? { currentSelection: picker.selected } : {}) });
     if (projection.status === 'disabled') return <SessionModelPickerContent {...picker} />;
@@ -560,49 +561,66 @@ function SessionModelSourceBrowse(props: Readonly<{
     attachEntry: ReturnType<typeof useInlineLevelFocusReturn>['attachEntry'];
 }>) {
     const { picker } = props;
+    const observedGroup = picker.hiddenSources?.find(source => source.connectionId === props.scope.connectionId)?.browsableGroup;
+    const [refreshRequested, setRefreshRequested] = React.useState(false);
     const sharedMachine = useProviderPickerMachineIsShared(props.sourceBrowse.serverId, props.sourceBrowse.machineId);
     const sourceUsage = useProviderConnectionUsageForSource({ ...props.sourceBrowse,
         connectionId: props.scope.connectionId, declarationContext: picker.declarationContext, active: !sharedMachine });
     const projection = useProviderModelProjection({
         enabled: true,
+        ...(observedGroup ? { readOnOpen: false as const } : {}),
         machineId: props.sourceBrowse.machineId,
         serverId: props.sourceBrowse.serverId,
         agentTargetKey: picker.agentTargetKey,
         sourceConnectionId: props.scope.connectionId,
+        ...(props.sourceBrowse.observeSavedCatalogs ? { observeSavedCatalogs: true as const } : {}),
         ...(picker.selected ? { currentSelection: picker.selected } : {}),
     });
-    const gatewaySlotTitle = useGatewaySlotTitle(projection.data?.groups ?? EMPTY_PROJECTION_GROUPS, props.sourceBrowse.serverId);
-    const sourceGroup = projection.data?.groups.find(group => group.connectionId === props.scope.connectionId);
+    const usingPickerResult = observedGroup !== undefined && (!refreshRequested || projection.status === 'pending');
+    const groups = usingPickerResult ? [observedGroup] : projection.data?.groups ?? EMPTY_PROJECTION_GROUPS;
+    const status = usingPickerResult ? 'success' : projection.status;
+    const sourceLoading = !usingPickerResult || refreshRequested ? projection.loading : false;
+    const gatewaySlotTitle = useGatewaySlotTitle(groups, props.sourceBrowse.serverId);
+    const sourceGroup = groups.find(group => group.connectionId === props.scope.connectionId);
     const sourceAuthorization = sourceGroup?.authorization;
     // Another person's Machine that takes no sign-in isn't asked: these are the saved models, and a model it would have listed can be typed.
     const notAsked = sharedMachine && sourceAuthorization?.authorized === true && sourceGroup?.modelLoadAction === 'machine_required';
     const notes = React.useMemo(() => [...(notAsked ? [t('agentInput.model.sourceNotChecked')] : []), t('agentInput.model.nativeSubagentNote')], [notAsked]);
-    const projectionError = projection.error ?? (sourceAuthorization?.authorized === false ? sourceAuthorization.error : null);
+    const sourceAuthorizationError = sourceAuthorization?.authorized === false ? sourceAuthorization.error : null;
+    // A cold picker is saving a preference. Launch will check the new computer's authorization.
+    const projectionError = (usingPickerResult ? null : projection.error) ?? (props.sourceBrowse.observeSavedCatalogs
+        && sourceAuthorizationError?.code === 'provider_machine_unavailable' ? null : sourceAuthorizationError);
     const source = useBrowsedSource({ scope: props.scope, picker, sourceBrowse: props.sourceBrowse, sharedMachine,
-        groups: projection.status === 'success' && !projectionError ? projection.data?.groups : undefined, onExit: props.onExit });
+        groups: status === 'success' && !projectionError ? groups : undefined, onExit: props.onExit });
     const scope = React.useMemo(() => ({ scope: source.label ? { ...props.scope, label: source.label } : props.scope,
         onExit: props.onExit, attachEntry: props.attachEntry }), [source.label, props.onExit, props.scope, props.attachEntry]);
     const favoriteEntries = React.useMemo(() => picker.favoriteEntries
         ?.filter(entry => readSessionModelRefProviderConnectionId(entry.ref) === props.scope.connectionId),
     [picker.favoriteEntries, props.scope.connectionId]);
     // One refresh for the whole source: its models and its balance.
-    const probe = React.useMemo<OptionPickerProbeState>(() => projection.loading || sourceUsage.refreshing
+    const refresh = React.useCallback(async () => {
+        if (observedGroup) setRefreshRequested(true);
+        await projection.refresh();
+    }, [observedGroup, projection.refresh]);
+    const probe = React.useMemo<OptionPickerProbeState>(() => sourceLoading || sourceUsage.refreshing
         ? { phase: 'loading' }
-        : { phase: 'idle', onRefresh: () => { void projection.refresh(); void sourceUsage.refresh?.(); } },
-    [projection.loading, projection.refresh, sourceUsage.refreshing, sourceUsage.refresh]);
+        : { phase: 'idle', onRefresh: () => { void refresh(); void sourceUsage.refresh?.(); } },
+    [sourceLoading, refresh, sourceUsage.refreshing, sourceUsage.refresh]);
     return (
         <SessionModelPickerPane
             agentTargetKey={picker.agentTargetKey}
             declarationContext={picker.declarationContext}
             sourceBrowse={picker.sourceBrowse}
             nativeModels={EMPTY_NATIVE_MODELS}
-            providerGroups={source.refusal ? EMPTY_PROJECTION_GROUPS : projection.data?.groups ?? EMPTY_PROJECTION_GROUPS}
+            providerGroups={source.refusal ? EMPTY_PROJECTION_GROUPS : groups}
             providerProtocols={picker.providerProtocols}
-            providerProjectionAuthoritative={projection.status === 'success'}
-            providerProjectionResolving={projection.status === 'pending'}
+            providerProjectionAuthoritative={status === 'success'}
+            providerProjectionResolving={status === 'pending'}
             projectionError={projectionError ?? source.refusal}
-            projectionFailures={projection.refreshFailures}
-            retryProjection={projection.refresh}
+            projectionFailures={usingPickerResult
+                ? picker.projectionFailures?.filter(failure => failure.connectionId === props.scope.connectionId)
+                : projection.refreshFailures}
+            retryProjection={refresh}
             projectionApproval={projection.pendingApproval}
             allowAutomatic={false}
             canEnterCustomValue={notAsked}

@@ -441,7 +441,7 @@ export function createAccountProviderActionExecuteV1(host: Readonly<{
       applyProviderCatalogRefreshV1({ snapshot: null, staleProbeModels: [] },
         { status: 'success', observedAt: host.now(), models: observation.models });
     const observeConnectionCatalog = async (connection: ProviderConnectionV1, source: ReturnType<typeof requireSource>,
-      intent: 'list' | 'refresh'): Promise<DaemonProviderProbeResponseV1> => {
+      intent: 'list' | 'picker' | 'refresh'): Promise<DaemonProviderProbeResponseV1> => {
       const { probe } = host;
       if (!probe || connection.deployment.kind !== 'external') return { status: 'not_supported' };
       const contributionKey = connection.source.kind === 'contribution' ? connection.source.contributionKey : null;
@@ -452,9 +452,9 @@ export function createAccountProviderActionExecuteV1(host: Readonly<{
       const authorization = resolveAccountConnectionGrant(connection, source,
         settings.accountGrants.find(candidate => candidate.connectionId === connection.id));
       if (!authorization.authorized) {
-        if (intent === 'list' && readAccountProviderConnectionCatalogV1({
+        if (intent === 'picker' || (intent === 'list' && readAccountProviderConnectionCatalogV1({
           catalog: captured.catalog, connection, source: source.definition,
-        }).rows.length > 0) return { status: 'not_supported' };
+        }).rows.length > 0)) return { status: 'not_supported' };
         refuse(authorization.errorCode, connection.id);
       }
       const slots = readOwnRecordValue(settings.secretBindingsByConnectionId, connection.id);
@@ -738,8 +738,26 @@ export function createAccountProviderActionExecuteV1(host: Readonly<{
         }
         case 'providers.models.projection': {
           mutation = false;
-          output = projectAccountProviderModelsV1({ catalog: captured.catalog, definitions,
-            agent: await host.readAgentProviderRequirements?.(request.input.agentTargetKey) ?? null, request: request.input,
+          const agent = await host.readAgentProviderRequirements?.(request.input.agentTargetKey) ?? null;
+          const { sourceConnectionId } = request.input;
+          const observeSavedCatalogs = agent && readingInApp && request.input.observeSavedCatalogs;
+          const observations = observeSavedCatalogs
+            ? await Promise.all(settings.connections.filter(connection => !sourceConnectionId || connection.id === sourceConnectionId)
+              .flatMap(connection => {
+                const source = sourceFor(connection, definitions);
+                return source && 'probes' in source.definition.catalog
+                  ? [observeConnectionCatalog(connection, source, 'picker').catch((error): DaemonProviderProbeResponseV1 => {
+                    const typed = ProviderErrorV1Schema.safeParse(error);
+                    if (!typed.success) throw error;
+                    return { status: 'error', error: typed.data };
+                  }).then(result => ({ connectionId: connection.id, result }))] : [];
+              })) : [];
+          const observedCatalogs = new Map(observations.flatMap(({ connectionId, result }) =>
+            result.status === 'success' ? [[connectionId, catalogProbeState(result)] as const] : []));
+          const refreshFailures = observations.flatMap(({ connectionId, result }) =>
+            result.status === 'error' ? [{ connectionId, error: result.error }] : []);
+          const projection = projectAccountProviderModelsV1({ catalog: captured.catalog, definitions, agent, request: request.input,
+            ...(observeSavedCatalogs ? { observedCatalogs } : {}),
             ...(notAsked ? { machine: { machineId: notAsked.machineId, readError: (connection: ProviderConnectionV1) => {
               const source = sourceFor(connection, definitions);
               const { error } = readMachineGrantState(settings, connection, source, notAsked);
@@ -748,6 +766,7 @@ export function createAccountProviderActionExecuteV1(host: Readonly<{
                 notAsked.machineId, credential.slotId) === null
                 ? createProviderErrorV1('provider_secret_missing', { connectionId: connection.id, machineId: notAsked.machineId }) : null);
             } } } : {}) });
+          output = projection.status === 'success' && refreshFailures.length > 0 ? { ...projection, refreshFailures } : projection;
           break;
         }
         case 'providers.connections.create_contribution':

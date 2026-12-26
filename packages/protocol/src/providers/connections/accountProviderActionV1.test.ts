@@ -121,6 +121,60 @@ describe('shared Provider Account Action producer', () => {
       .resolves.toMatchObject({ ok: true, result: { status: 'error', error: { code: 'provider_machine_unavailable', action: 'retry' } } });
   });
 
+  it('projects the saved OpenRouter model on personal picker demand and preserves failures beside the rows', async () => {
+    const contributionKey = 'happier.provider.openrouter/openrouter';
+    const connectionId = 'pc_catalog_demand';
+    const modelId = 'nvidia/nemotron-3.5-lightning:free';
+    const savedSecretId = formatSharedSavedSecretRefV1('catalog-key');
+    const agentTargetKey = 'agent:happier.agent.opencode/opencode';
+    const refusal = createProviderErrorV1('provider_endpoint_unauthorized', { connectionId });
+    let requests = 0;
+    let refused = false;
+    const row = accountRow(DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1, async () => ({
+      acceptsProtocols: ['openai-chat'], required: {},
+      credentialSupport: { supportsNoAuth: false, apiKeyTransports: [{ protocol: 'openai-chat',
+        destination: { kind: 'httpHeader', names: 'anyValidated', formats: ['bearer'] } }] },
+      authIsolation: { suppressConnectedServiceIds: [], ownedEnvKeys: [] }, materialization: 'spawnEnv',
+      applyPolicy: 'restart_session', supportsFreeformModelIds: true,
+    }), async request => {
+      requests++;
+      expect(request).toMatchObject({ connectionId, contributionKey, primary: { path: '/api/v1/models/user' },
+        credentials: [{ savedSecretId }] });
+      return refused ? { status: 'error', error: refusal } : { status: 'success', models: [{ id: modelId }] };
+    });
+    row.setDefinitions([{ contributionKey, definition: ProviderContributionV1Schema.parse(OPENROUTER_PROVIDER_CONTRIBUTION),
+      provenance: 'first_party' }]);
+    const person = { surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' } } as const;
+    const passive = parseProviderActionRequestV1('providers.models.projection', { agentTargetKey });
+    const picker = () => parseProviderActionRequestV1('providers.models.projection', { agentTargetKey, observeSavedCatalogs: true });
+    await expect(row.execute(picker(), person)).resolves.toMatchObject({ ok: true, result: { status: 'success', groups: [] } });
+    expect(await row.execute(parseProviderActionRequestV1('providers.connections.create_contribution', {
+      action: 'createContribution', contributionKey, connectionId, displayName: 'Catalog', savedSecretId, enable: true,
+    }), person)).toMatchObject({ ok: true, result: { status: 'success' } });
+    await expect(row.execute(passive, person)).resolves.toMatchObject({ ok: true, result: { status: 'success', groups: [] } });
+    await expect(row.execute(picker(), {})).resolves.toMatchObject({ ok: true, result: { status: 'success', groups: [] } });
+    expect(requests).toBe(0);
+
+    await expect(row.execute(picker(), person)).resolves.toMatchObject({ ok: true, result: { status: 'success', groups: [],
+      hiddenSources: [{ connectionId, modelCount: 1, browsableGroup: { connectionId,
+        rows: [{ ref: { agentTargetKey, providerConnectionId: connectionId, modelId } }],
+      } }],
+    } });
+    expect(await row.execute(parseProviderActionRequestV1('providers.models.source_visibility.set', {
+      action: 'setConnectionVisibility', connectionId, shown: true,
+    }), person)).toMatchObject({ ok: true });
+    await expect(row.execute(picker(), person)).resolves.toMatchObject({ ok: true, result: { status: 'success', groups: [{
+      connectionId, rows: [{ ref: { agentTargetKey, providerConnectionId: connectionId, modelId }, sources: { probe: true },
+        compatibility: { confirmed: true, result: { selectedProtocol: 'openai-chat' } } }],
+    }] } });
+    refused = true;
+    await expect(row.execute(picker(), person)).resolves.toMatchObject({ ok: true, result: { status: 'success', groups: [],
+      refreshFailures: [{ connectionId, error: refusal }],
+    } });
+    expect(requests).toBe(3);
+    expect(row.writes).toBe(2);
+  });
+
   it('describes the selected saved external binding on Account only after enablement', async () => {
     const connection = ProviderConnectionV1Schema.parse({ v: 1, id: 'pc_deepseek',
       source: { kind: 'contribution', contributionKey: 'happier.provider.deepseek/deepseek' },

@@ -436,6 +436,7 @@ export function NewSessionEngineOptionDetail(props: NewSessionEngineOptionDetail
         machineId: props.selectedMachineId,
         serverId: props.capabilityServerId,
         agentTargetKey,
+        ...(readsAccountCatalog ? { observeSavedCatalogs: true as const } : {}),
         ...(combinedPickerConnectedServices ? {
             connectedServices: combinedPickerConnectedServices,
             includeSavedConnections: true as const,
@@ -480,7 +481,8 @@ export function NewSessionEngineOptionDetail(props: NewSessionEngineOptionDetail
     const providerSourceBrowse = React.useMemo(() => ({
         machineId: props.selectedMachineId,
         serverId: props.capabilityServerId,
-    }), [props.capabilityServerId, props.selectedMachineId]);
+        ...(readsAccountCatalog ? { observeSavedCatalogs: true as const } : {}),
+    }), [props.capabilityServerId, props.selectedMachineId, readsAccountCatalog]);
     const hiddenNativeModelKeys = React.useMemo(() => hiddenModelVisibilityKeys(
         providerSettings,
         { providersFeatureEnabled },

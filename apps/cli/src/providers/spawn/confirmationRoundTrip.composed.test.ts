@@ -42,6 +42,7 @@ it.each([
   { agentId: 'codex', provider: 'vercel-ai-gateway', modelId: 'openai/gpt-4.1-mini' },
   { agentId: 'codex', provider: 'openrouter', modelId: 'liquid/lfm-3-1.7b:free' },
   { agentId: 'opencode', provider: 'openrouter', modelId: 'openai/gpt-4.1-mini' },
+  { agentId: 'opencode', provider: 'openrouter', modelId: 'nvidia/nemotron-3.5-lightning:free' },
   { agentId: 'opencode', provider: 'vercel-ai-gateway', modelId: 'anthropic/claude-sonnet-5' },
 ] as const)(
   'launches an experimental $provider model without a question for $agentId from a cold requester Home', async ({ agentId, provider, modelId }) => {

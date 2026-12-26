@@ -20,6 +20,44 @@ import { StructuredInputComposerAttachmentResolutionError, StructuredInputCompos
   StructuredInputSessionMediaProjectionError } from '@/agent/runtime/turns/resolveStructuredInputProviderContext';
 
 describe('classifyPrimarySessionRuntimeIssue', () => {
+  it.each([false, true])('opens a native OpenCode cold selection when the vendor offers it (%s)', async (offered) => {
+    const [{ createOpenCodeServerRuntimeAssembly }, { createContextFixture }] = await Promise.all([
+      import('../../../../../../../packages/plugins/opencode/src/agent/runtime/server/assembly'),
+      import('../../../../../../../packages/plugins/opencode/src/agent/runtime/server/assembly.managedServices.testkit'),
+    ]);
+    const providerId = 'openrouter';
+    const modelId = 'nvidia/nemotron-3.5-lightning:free';
+    const selectedModel = `${providerId}/${modelId}`;
+    const paths: string[] = [];
+    const baseUrl = 'http://127.0.0.1:49213';
+    const ctx = createContextFixture({ managedServerBaseUrl: baseUrl, async managedServerRequest(input) {
+      const path = input.pathAndQuery.split('?')[0]!;
+      paths.push(path);
+      const body = path === '/session' ? { id: 'cold-open' }
+        : path === '/provider' ? { all: [{ id: providerId, models: offered ? {
+            [modelId]: { id: modelId, name: modelId },
+          } : {} }], connected: [providerId], default: {} }
+        : {};
+      return { ok: true, status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' },
+        body: new Response(JSON.stringify(body)).body };
+    } });
+    const admission = createOpenCodeServerRuntimeAssembly({ ctx, directory: '/repo',
+      happierSessionId: 'native-open', endpoint: { mode: 'external-attach', baseUrl, credential: null },
+      request: { kind: 'create', sessionId: 'native-open', cwd: '/repo', configuration: {
+        model: { value: selectedModel, updatedAtMs: 1 }, options: {},
+      } },
+    });
+    if (offered) {
+      const assembly = await admission;
+      await assembly.dispose();
+    } else {
+      await expect(admission.catch((error: unknown) => classifyPrimarySessionRuntimeIssue({
+        cause: 'session_error', startupPhase: 'client_start', error, occurredAt: 100,
+      }))).resolves.toMatchObject({ code: 'agent_startup_model_reconciliation_failed',
+        failureCause: { phase: 'client_start', failureReason: 'model_selection_invalid', code: 'native_model_not_selectable' } });
+    }
+    expect(paths).toContain('/provider');
+  });
   it('retains the validated native diagnostic code for agent status errors', () => {
     const issue = classifyPrimarySessionRuntimeIssue({ cause: 'session_error', provider: 'opencode', occurredAt: 100,
       error: { code: 'opencode_session_retry', severity: 'error', message: 'Temporary upstream failure',

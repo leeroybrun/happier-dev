@@ -70,6 +70,7 @@ export type NewSessionModelSelectionContentProps = Readonly<{
     providerGroups?: readonly SessionModelProjectionGroup[];
     declarationContext?: React.ComponentProps<typeof SessionModelPicker>['declarationContext'];
     sourceBrowse?: React.ComponentProps<typeof SessionModelPicker>['sourceBrowse'];
+    hiddenProviderSources?: React.ComponentProps<typeof SessionModelPicker>['hiddenSources'];
     connectedServices?: React.ComponentProps<typeof SessionModelPicker>['connectedServices'];
     /** The models are the Account's catalog, read without a computer: a choice to save. */
     accountCatalog?: boolean;
@@ -280,6 +281,7 @@ export function NewSessionModelSelectionContent(props: NewSessionModelSelectionC
             agentTargetKey={agentTargetKey ?? ''}
             declarationContext={props.declarationContext}
             sourceBrowse={props.sourceBrowse}
+            hiddenSources={props.hiddenProviderSources}
             connectedServices={props.connectedServices}
             purpose={props.accountCatalog ? 'preference' : undefined}
             notes={notes}

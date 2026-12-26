@@ -1471,7 +1471,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
         ? managedMachineSelection.selection.id : managedPlacementPreset?.presetId) ?? null;
     const managedPlacementPresetRecord = useMachinePreset(targetServerId ?? '', managedPresetId ?? '');
     const modelMachineId = useModelCatalogMachineId(targetServerId ?? null, selectedMachineId, managedPresetId);
-    const readsAccountModelCatalog = managedPresetId !== null && modelMachineId === null;
+    const readsAccountModelCatalog = managedPresetId !== null && modelMachineId === null && !hostSpawnExecutor;
     const machines = useEnhancedSessionWizard ? readPlacementMachines() : EMPTY_PLACEMENT_MACHINES;
     const [managedMachineAcquisition, setManagedMachineAcquisition] = React.useState<ManagedMachineAcquisitionDraft | null>(
         () => !tempSessionData?.managedMachineSelection && persistedTargetMatches ? persistedDraft?.managedMachineAcquisition ?? null : null,
@@ -2470,12 +2470,13 @@ export function useNewSessionScreenModel(input?: Readonly<{
     const providerModelProjection = useProviderModelProjection({
         enabled: providersFeatureEnabled && (modelMachineId !== null || readsAccountModelCatalog) && hostDemanded,
         // Selected-model readiness is handled by the exact source while the picker is closed.
-        open: modelPickerDemanded,
+        open: readsAccountModelCatalog ? modelSurfacePresented && useEnhancedSessionWizard && wizardModelPickerOpen : modelPickerDemanded,
         machineId: modelMachineId,
         serverId: capabilityServerId,
         agentTargetKey: selectedBackendTargetKey,
         // Models of a signed-in account are read on a computer; without one the Account's saved Providers answer.
-        ...(readsAccountModelCatalog ? {} : { connectedServices: modelCatalogConnectedServices, includeSavedConnections: true as const }),
+        ...(readsAccountModelCatalog ? { observeSavedCatalogs: true as const }
+            : { connectedServices: modelCatalogConnectedServices, includeSavedConnections: true as const }),
         favoriteSelections: favoriteSelectionRefs,
         ...(pickerModelSelection ? { currentSelection: pickerModelSelection } : {}),
     });
@@ -3814,7 +3815,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
         onExplicitBackendTargetSelection: clearBackendTargetRouteParamsAfterExplicitSelection,
         refreshProbe: modelCatalogRefreshProbe ?? null,
         modelMachineId: managedPresetId === null ? undefined : modelMachineId,
-        providerProjection: providerModelProjection,
+        providerProjection: readsAccountModelCatalog ? undefined : providerModelProjection,
         selectedNativeSourceLabel: connectedServicesNativeSourceLabel,
         includeSelectedConfiguredDefaultModel: includeConfiguredDefaultModel,
         teamModels,
@@ -5782,7 +5783,8 @@ export function useNewSessionScreenModel(input?: Readonly<{
             modelSelection,
             setModelMode: setDraftModelMode,
             setModelSelection: setDraftModelSelection,
-            modelSourceBrowse: providersFeatureEnabled ? { machineId: modelMachineId, serverId: capabilityServerId } : undefined,
+            modelSourceBrowse: providersFeatureEnabled ? { machineId: modelMachineId, serverId: capabilityServerId,
+                ...(readsAccountModelCatalog ? { observeSavedCatalogs: true as const } : {}) } : undefined,
             modelCatalogConnectedServices: readsAccountModelCatalog ? undefined : modelCatalogConnectedServices,
             modelAccountCatalog: readsAccountModelCatalog,
             selectedProviderModelGroups: selectedRouteProviderSources,
@@ -5795,6 +5797,7 @@ export function useNewSessionScreenModel(input?: Readonly<{
             selectedTeamCredentialModel,
             onSelectTeamCredentialModel: selectDraftTeamModel,
             providerModelGroups: providersFeatureEnabled ? providerModelProjection.shownData?.groups ?? [] : [],
+            hiddenProviderModelSources: providersFeatureEnabled ? providerModelProjection.shownData?.hiddenSources : undefined,
             declarationContext: teamCredentialCatalog.declarationContext,
             providerModelProjectionAuthoritative: providerModelProjection.status === 'success',
             providerModelProjectionResolving: providerModelProjection.status === 'pending',

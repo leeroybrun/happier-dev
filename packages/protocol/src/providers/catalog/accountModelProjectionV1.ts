@@ -13,7 +13,7 @@ import { resolveProviderBindingDeclarationCompatibilityV1 } from '../compatibili
 import { mergeProviderCatalogV1, providerCatalogPermitsUnlistedModelIdV1, type ProviderCatalogTransitionStateV1 } from './merge.js';
 import { resolveProviderCurrentSelectionRecoveryV1 } from './currentSelectionRecoveryV1.js';
 import { projectProviderCatalogForPicker } from './pickerProjectionV1.js';
-import type { ProviderConnectionCatalog } from './pickerTypesV1.js';
+import type { ProviderConnectionCatalog, ProviderPickerCatalogRow } from './pickerTypesV1.js';
 import { readOwnRecordValue } from '../ownRecordValue.js';
 import { canonicalizeProviderContributionKeyV1 } from '../contributionIdentityV1.js';
 import { serializeModelVisibilityRefV1 } from '../selection/v1.js';
@@ -31,6 +31,7 @@ export type AccountProviderModelProjectionInputV1 = Readonly<{
   definitions: readonly AccountProviderDeclarationV1[];
   agent: AgentProviderRequirementsV1 | null;
   request: Omit<DaemonProviderModelProjectionRequestV1, 'machineId' | 'forceRefresh'>;
+  observedCatalogs?: ReadonlyMap<ProviderConnectionId, ProviderCatalogTransitionStateV1>;
   defaultsByAgentTargetKey?: ProviderDefaultModelSelectionsByAgentTargetKeyV1;
   /** Another person's Machine the models are chosen for. It isn't asked: the person's own yes for it says whether they can be chosen. */
   machine?: Readonly<{ machineId: string; readError(connection: ProviderConnectionV1): ProviderErrorV1 | null }>;
@@ -138,7 +139,8 @@ export function projectAccountProviderModelsV1(input: AccountProviderModelProjec
       ? declarations.get(canonicalizeProviderContributionKeyV1(connection.source.contributionKey)) : undefined;
     const source = connection.source.kind === 'custom' ? connection.source.template : declaration?.definition;
     if (!source) continue;
-    const merged = readAccountProviderConnectionCatalogV1({ catalog: input.catalog, connection, source });
+    const observed = input.observedCatalogs?.get(connection.id);
+    const merged = readAccountProviderConnectionCatalogV1({ catalog: input.catalog, connection, source, probeState: observed });
     const runtimeCredentialConfigured = connection.deployment.kind === 'external'
       && source.credential?.required === false
       && (input.machine ? resolveSavedSecretSlotBindingIdV1(readOwnRecordValue(input.catalog.secretBindingsByConnectionId, connection.id),
@@ -184,35 +186,39 @@ export function projectAccountProviderModelsV1(input: AccountProviderModelProjec
     mode: request.mode, sourceConnectionId: request.sourceConnectionId,
     currentSelection: request.currentSelection, favoriteSelections: request.favoriteSelections,
     defaultSelection: input.defaultsByAgentTargetKey?.[request.agentTargetKey]?.ref,
+    includeBrowsableRows: input.observedCatalogs !== undefined,
   });
   // A source whose models only that Machine could list stays, so the person can name one.
   const unlisted = input.machine ? catalogs.filter(catalog => catalog.connectionId === request.sourceConnectionId
     && catalog.authorization.authorized && catalog.rows.length === 0) : [];
-  const groups = [...projection.groups, ...unlisted.map(catalog => ({ ...catalog, rows: [] }))].map(group => {
-    const catalog = catalogs.find(candidate => candidate.connectionId === group.connectionId)!;
-    const connection = input.catalog.connections.find(candidate => candidate.id === group.connectionId)!;
+  const projectGroup = (connectionId: ProviderConnectionId, rows: readonly ProviderPickerCatalogRow[]) => {
+    const catalog = catalogs.find(candidate => candidate.connectionId === connectionId)!;
+    const connection = input.catalog.connections.find(candidate => candidate.id === connectionId)!;
     const error = readError(connection);
-    return DaemonProviderModelProjectionGroupV1Schema.parse({ connectionId: group.connectionId, providerName: group.providerName, connectionName: group.connectionName,
+    return DaemonProviderModelProjectionGroupV1Schema.parse({ connectionId, providerName: catalog.providerName, connectionName: catalog.connectionName,
       connectionRole: catalog.connectionRole, connectionDisplayNameMode: catalog.connectionDisplayNameMode,
       connectionRevision: connection.revision, modelLoadAction: 'machine_required',
-      ...(unlisted.some(catalog => catalog.connectionId === group.connectionId) ? { catalogObserved: false } : {}),
+      ...(unlisted.some(catalog => catalog.connectionId === connectionId) ? { catalogObserved: false } : {}),
       authorization: error ? { authorized: false, error } : { authorized: true },
       manualModelPolicy: catalog.manualModelPolicy, supportsFreeformModelIds: agent.supportsFreeformModelIds,
       suppressedConnectedServiceIds: [...agent.authIsolation.suppressConnectedServiceIds],
-      rows: group.rows.map(row => ({ ref: row.ref, descriptor: row.descriptor, sources: row.sources,
+      rows: rows.map(row => ({ ref: row.ref, descriptor: row.descriptor, sources: row.sources,
         confidence: row.confidence,
         compatibility: { ...row.presentation.compatibility!, confirmed: row.presentation.compatibility!.result.status !== 'incompatible' },
         endpointHealth: 'not_checked', catalog: row.presentation.catalog, loadState: 'unknown', visibility: row.visibility,
       })),
     });
-  });
+  };
+  const groups = [...projection.groups, ...unlisted.map(catalog => ({ ...catalog, rows: [] }))]
+    .map(group => projectGroup(group.connectionId, group.rows));
   return { status: 'success', agentTargetKey: request.agentTargetKey, groups,
     currentSelectionRecovery: resolveProviderCurrentSelectionRecoveryV1({ currentSelection: request.currentSelection,
       settings: input.catalog, projectedGroups: groups,
       readContribution: key => declarations.get(canonicalizeProviderContributionKeyV1(key))?.definition ?? null }),
-    hiddenSources: projection.hiddenSources.map(source => {
+    hiddenSources: projection.hiddenSources.map(({ browsableRows, ...source }) => {
       const catalog = catalogs.find(candidate => candidate.connectionId === source.connectionId)!;
-      return { ...source, connectionRole: catalog.connectionRole, connectionDisplayNameMode: catalog.connectionDisplayNameMode };
+      return { ...source, connectionRole: catalog.connectionRole, connectionDisplayNameMode: catalog.connectionDisplayNameMode,
+        ...(browsableRows ? { browsableGroup: projectGroup(source.connectionId, browsableRows) } : {}) };
     }),
   };
 }
