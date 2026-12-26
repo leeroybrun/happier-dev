@@ -12,8 +12,7 @@
 //      exports the symbol the page calls — otherwise the graph check could pass
 //      vacuously against a stale or misspelled path.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -53,19 +52,19 @@ const PRODUCTION_ENTRY_POINTS = [
     },
 ];
 
-test('the seam builds with the app\'s own Metro config, not a proof-local resolver', async () => {
-    const builder = await import(resolve(toolsIrohDir, 'buildProductionProofPageBundle.mjs'));
-    assert.equal(builder.PRODUCTION_PROOF_PAGE_METRO_CONFIG, resolve(uiDir, 'metro.config.js'));
-
-    const canonical = createRequire(import.meta.url)(resolve(uiDir, 'metro.config.js'));
-    const loaded = await builder.loadProductionProofPageMetroConfig();
-    assert.equal(loaded.projectRoot, uiDir);
-    assert.equal(
-        loaded.resolver.resolveRequest,
-        canonical.resolver.resolveRequest,
-        'the builder must bundle with the app config resolver, not a proof-local one',
-    );
-    assert.deepEqual(loaded.resolver.blockList, canonical.resolver.blockList);
+test('the proof uses the Expo SDK web asset registry for legacy dependencies', async () => {
+    const { buildProductionProofPageBundle } = await import('./buildProductionProofPageBundle.mjs');
+    const fixtureParent = resolve(uiDir, '.expo');
+    mkdirSync(fixtureParent, { recursive: true });
+    const fixture = mkdtempSync(join(fixtureParent, 'proof-registry-'));
+    try {
+        const entryFile = join(fixture, 'entry.js');
+        writeFileSync(entryFile, `import * as registry from '@react-native/assets-registry/registry';\nglobalThis.registry = registry;`);
+        const built = await buildProductionProofPageBundle({ entryFile, outFile: join(fixture, 'proof.js') });
+        assert.ok(built.graphFiles.some(file => file.replaceAll('\\', '/').endsWith('/react-native-web/asset-registry.js')));
+    } finally {
+        rmSync(fixture, { recursive: true, force: true });
+    }
 });
 
 /**
