@@ -498,6 +498,16 @@ it('offers the same rebind once when the new revision is also blocking launch', 
   expect(materialReads()).toBe(0);
 });
 
+it('rebinds to the saved revision when deploy needs it before any runtime reports rotation', async () => {
+  const { screen, entry, readBindings } = await mount(false, undefined, { secretRevisions: [], bindingRevision: 2 },
+    undefined, undefined, {
+      scope: { status: 'actionNeeded', reason: 'secret_scope_resource_revision_changed', requiredGrantCount: 1, missingGrantCount: 1 },
+    });
+  await screen.pressByTestIdAsync(`${scopeNoticeId}.repair`);
+  expect(readBindings()[0]?.source).toEqual({ kind: 'secret', ref: entry.ref, resourceRevision: entry.revision });
+  expect(screen.findByTestId('project-deployments.environment.variables.save')).not.toBeNull();
+});
+
 it('updates every stale variable sharing a saved secret in one revision edit', async () => {
   const second = createDeploymentSecretVariableBindingV1({ name: 'SECOND_KEY', phase: 'runtime',
     resourceId: 'resource-a', resourceRevision: 3 });

@@ -223,10 +223,17 @@ export const DeploymentVariablesPanel = React.memo(
       items: providerOnly, keyOf: providerKeyOf, openKey: null, onOpenChange: noop,
     });
     const rotated = React.useMemo(() => rotatedSecrets(props.secretRevisions ?? null), [props.secretRevisions]);
-    // Rows still bound to an older revision than the newest one saved: "Use the new revision" re-binds them here.
-    const stale = React.useMemo(() => rows.filter(row => row.binding.source.kind === 'secret'
-      && (row.phase === 'both' || isEnvironmentVariableBindingPhaseAllowedV1(row.binding, { railpack }))
-      && (rowRotation(row, rotated) ?? 0) > row.binding.source.resourceRevision), [railpack, rotated, rows]);
+    const revisionRefused = props.secretScope?.status === 'actionNeeded'
+      && props.secretScope.reason === 'secret_scope_resource_revision_changed';
+    // Deploy can refuse a stale binding before any running release has reported a rotation.
+    const stale = React.useMemo(() => rows.flatMap(row => {
+      const { source } = row.binding;
+      if (source.kind !== 'secret'
+        || (row.phase !== 'both' && !isEnvironmentVariableBindingPhaseAllowedV1(row.binding, { railpack }))) return [];
+      const savedRevision = revisionRefused ? catalogByRef.get(source.ref)?.revision : null;
+      const revision = Math.max(rowRotation(row, rotated) ?? 0, savedRevision ?? 0);
+      return revision > source.resourceRevision ? [{ row, source, revision }] : [];
+    }), [catalogByRef, railpack, revisionRefused, rotated, rows]);
     const referenceStatuses = props.referenceFacts?.statuses ?? NO_REFERENCE_STATUSES;
     const referenceRows = React.useMemo(() => new Map(rows.flatMap(row => {
       const status = rowReferenceStatus(row, referenceStatuses);
@@ -246,10 +253,7 @@ export const DeploymentVariablesPanel = React.memo(
     function useNewSecretRevision() {
       const bindings: VariableBinding[] = [];
       const identities: string[] = [];
-      for (const row of stale) {
-        const source = row.binding.source;
-        const revision = rowRotation(row, rotated);
-        if (source.kind !== 'secret' || revision === null) continue;
+      for (const { row, source, revision } of stale) {
         const phases = row.phase === 'both' ? (['build', 'runtime'] as const) : [row.phase];
         bindings.push(...phases.filter(phase => isEnvironmentVariableBindingPhaseAllowedV1({ phase, source }, { railpack }))
           .map(phase => ({ ...row.binding, phase, source: { ...source, resourceRevision: revision } })));
@@ -258,8 +262,6 @@ export const DeploymentVariablesPanel = React.memo(
       editor.putMany(bindings, identities);
     }
     const rebindRotated = stale.length > 0 && editable ? useNewSecretRevision : undefined;
-    const revisionRefused = props.secretScope?.status === 'actionNeeded'
-      && props.secretScope.reason === 'secret_scope_resource_revision_changed';
     const [fact, setFact] = React.useState<DeploymentVariableFactV1>('primaryUrl');
     const [factOpen, setFactOpen] = React.useState(false);
     const [factDomainId, setFactDomainId] = React.useState<string | null>(null);

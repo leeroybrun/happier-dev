@@ -10,6 +10,8 @@ import {
   DeploymentBindingsSetInputV1Schema,
   DeploymentBindingsSetResultV1Schema,
   DeploymentDomainListResultV1Schema,
+  DeploymentEnvironmentCreateActionInputV1Schema,
+  DeploymentEnvironmentCreateResultV1Schema,
   DeploymentEnvironmentGetResultV1Schema,
   DeploymentEnvironmentListResultV1Schema,
   DeploymentEnvironmentTelemetrySetInputV1Schema,
@@ -25,6 +27,7 @@ import {
 import {
   DEPLOYMENT_BACKUP_CONFIGURE_ACTION_ID_V1,
   DEPLOYMENT_BINDINGS_SET_ACTION_ID_V1,
+  DEPLOYMENT_ENVIRONMENT_CREATE_ACTION_ID_V1,
   DEPLOYMENT_ENVIRONMENT_TELEMETRY_SET_ACTION_ID_V1,
   DEPLOYMENT_ENVIRONMENT_UPDATE_ACTION_ID_V1,
   DEPLOYMENT_TARGET_LINK_ACTION_ID_V1,
@@ -84,16 +87,23 @@ async function collectActiveReceiptsAndDomains(ports: DeploymentContentRecipient
   if (domainsResult.status === 'rejected') throw domainsResult.reason;
 }
 
+async function collectEnvironmentAndLinkHeads(ports: DeploymentContentRecipientPortsV1, serverId: string, environmentId: string,
+  context: ActionExecutorContext, heads: string[]) {
+  const detail = readResult(DeploymentEnvironmentGetResultV1Schema,
+    await ports.deploymentAction('deployments.environments.get', { serverId, environmentId }, context));
+  if (!detail?.ok) return null;
+  heads.push(detail.environment.contentArtifactId, ...detail.targetLinks.map(link => link.contentArtifactId));
+  return detail;
+}
+
 /** Every private content head an Environment's readers open: its content, every target link, each link's active
  * receipt and its Domains. A native database read opens the active receipt for its approved input basis; receipt
  * history stays with its key holder and is never listed. */
 async function collectEnvironmentHeads(ports: DeploymentContentRecipientPortsV1, serverId: string, environmentId: string,
   context: ActionExecutorContext, heads: string[], knownReceiptArtifactIds?: ReadonlyMap<string, string>,
   domainsCovered = false): Promise<void> {
-  const detail = readResult(DeploymentEnvironmentGetResultV1Schema,
-    await ports.deploymentAction('deployments.environments.get', { serverId, environmentId }, context));
-  if (!detail?.ok) return;
-  heads.push(detail.environment.contentArtifactId, ...detail.targetLinks.map(link => link.contentArtifactId));
+  const detail = await collectEnvironmentAndLinkHeads(ports, serverId, environmentId, context, heads);
+  if (!detail) return;
   await collectActiveReceiptsAndDomains(
     ports, serverId, environmentId,
     detail.targetLinks.flatMap(link => link.activeDeploymentId ? [link.activeDeploymentId] : []),
@@ -233,13 +243,25 @@ async function collectRotatedEnvironmentHeads(
   }
 }
 
-/** Trigger 2 for every host: a committed Environment/Link content rotation or Permissions Save delivers
+/** A committed Environment creation, content rotation or Permissions Save delivers
  * its current heads to the Source audience after the route returns. `portsFor` returns null where this host
  * holds no keys of its own. */
 export function withDeploymentEnvironmentRecipientDeliveryV1(route: DeploymentActionRoute,
   portsFor: (context: ActionExecutorContext) => DeploymentContentRecipientPortsV1 | null): DeploymentActionRoute {
   return async (actionId, input, context, review) => {
     const result = await route(actionId, input, context, review);
+    if (actionId === DEPLOYMENT_ENVIRONMENT_CREATE_ACTION_ID_V1) {
+      const saved = DeploymentEnvironmentCreateResultV1Schema.safeParse(result);
+      if (!saved.success || !saved.data.ok) return result;
+      const created = DeploymentEnvironmentCreateActionInputV1Schema.safeParse(input);
+      if (!created.success || !created.data.projectSourceId) return result;
+      const ports = portsFor(context);
+      if (!ports) return result;
+      await deliver(ports, context, async heads => {
+        await collectEnvironmentAndLinkHeads(ports, created.data.serverId, saved.data.environmentId, context, heads);
+      });
+      return result;
+    }
     if (actionId === DEPLOYMENT_TARGET_LINK_ACTION_ID_V1) {
       const saved = DeploymentTargetLinkResultV1Schema.safeParse(result);
       if (!saved.success || !saved.data.ok) return result;

@@ -2,10 +2,33 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { runAddedHostedSession } from '@/agent/runtime/lifecycle/hostedSessionScope';
 import { withTempDir } from '@/testkit/fs/tempDir';
 import { executeFilesystemEffectOperation } from './filesystemEffectOperation';
 
 describe('admitted native filesystem operation', () => {
+  it.each(['osUser', 'restrictedRoots'] as const)('lists the selected home workspace under %s', async kind => {
+    await withTempDir('happier-native-home-reads-', async root => {
+      const workspace = join(root, 'workspace');
+      const other = join(root, 'other');
+      await mkdir(workspace);
+      await mkdir(other);
+      await writeFile(join(workspace, 'workspace-marker.txt'), 'fixture');
+      await writeFile(join(other, 'other-marker.txt'), 'fixture');
+      await runAddedHostedSession({ environment: { NODE_ENV: 'test', HOME: workspace, USERPROFILE: workspace },
+        workingDirectory: other, end() {} }, async () => {
+        const invoke = (rootPath: string) => executeFilesystemEffectOperation({
+          actionId: 'daemon.filesystem.listFiles', input: { rootPath, query: 'marker' }, workingDirectory: other,
+          accessPolicy: kind === 'restrictedRoots' ? { kind, roots: [workspace] } : { kind },
+        });
+        await expect(invoke('~')).resolves.toEqual({ ok: true, paths: ['workspace-marker.txt'], truncated: false });
+        if (kind === 'restrictedRoots') {
+          await expect(invoke(other)).resolves.toMatchObject({ ok: false, errorCode: 'path_not_allowed' });
+        }
+      });
+    });
+  });
+
   it('keeps browser roots, directory and filename reads at existing restricted-root effect owners', async () => {
     await withTempDir('happier-native-browser-reads-', async root => {
       const member = join(root, 'member');

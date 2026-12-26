@@ -3106,16 +3106,18 @@ Links, Domains and deployment receipts. Artifact access and recipient census
 derive this from the actual parent relation and Source custody; no Artifact grant
 is copied. Independent Artifact grants retain their own lifetime. For E2EE
 content, a keyholder must still supply current recipient envelopes before another
-reader can open it; the server never creates or opens these keys. Two committed
+reader can open it; the server never creates or opens these keys. Committed
 changes deliver them through the existing Artifact recipient preparation (census
 plus key-envelope commit), run by the keyholding app or CLI that made the change:
 a Source owner or audience edit delivers every Environment's content, all of its
 target links (retained ones included), the receipt each link names as active, its
 Domains and the Source's deployment defaults; an Environment Permissions Save that
 changes deployers or data editors delivers that one Environment's content, links,
-active receipts and Domains to the audience already present. A native database
-read opens the active receipt for its approved input basis, so a reader needs that
-envelope. `packages/deployments/src/actions/contentRecipients.ts` owns both
+active receipts and Domains to the audience already present. Creating an
+Environment in an existing Project delivers its content and initial links to that
+audience. A native database read opens the active receipt for its approved input
+basis, so a reader needs that envelope.
+`packages/deployments/src/actions/contentRecipients.ts` owns these
 selections. Receipt history is not listed or delivered, as described for receipt
 history. Delivery is
 best effort after the commit: an audience member whose envelope is missing (the

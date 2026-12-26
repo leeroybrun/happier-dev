@@ -24,12 +24,13 @@ import { readAccountIdFromToken } from '../../../../apps/cli/src/cloud/decodeJwt
 import { startDatabaseWorkbenchFixture } from '../../src/testkit/databaseWorkbench';
 import { fetchJson } from '../../src/testkit/http';
 import { repoRootDir } from '../../src/testkit/paths';
+import { addFriend, setUsername } from '../../src/testkit/socialFriends';
 
 // CLI Action executor → real server on PostgreSQL → enrolled daemon. Nothing internal is mocked.
 // A Source audience reads the Source's E2EE deployment content once the keyholder has delivered
-// recipient envelopes (docs/deployment.md "effective Source audience"). The two committed-change
-// triggers deliver them: Environment Permissions Save and a Source audience edit.
-it('E2EE Source audience receives Environment and target-link envelopes at Permissions Save and Source audience edit', async () => {
+// recipient envelopes (docs/deployment.md "effective Source audience"). Exercise delivery on
+// Environment Permissions Save, a Source audience edit, and creation in an already shared Project.
+it.each(['Team audience', 'direct Can use grant'] as const)('E2EE deployment recipients for a %s', async scenario => {
   const started = Date.now();
   const step = (label: string) =>
     console.info(
@@ -39,8 +40,6 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
   const fixture = await startDatabaseWorkbenchFixture({ testDir });
   try {
     const owner = await fixture.createAccount('recipients-owner');
-    const member = await fixture.createAccount('recipients-member');
-    const viewer = await fixture.createAccount('recipients-viewer');
     const outsider = await fixture.createAccount('recipients-outsider');
     await fixture.claimHomeOwner(owner);
     const machine = await fixture.enrollDaemon(owner, {
@@ -67,14 +66,8 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
       ),
     );
     const ownerAccountId = readAccountIdFromToken(owner.credentials.token);
-    const accountIds = {
-      member: readAccountIdFromToken(member.credentials.token),
-      viewer: readAccountIdFromToken(viewer.credentials.token),
-      outsider: readAccountIdFromToken(outsider.credentials.token),
-    };
-    if (!ownerAccountId || !accountIds.member || !accountIds.viewer || !accountIds.outsider) {
-      throw new Error('Team deployment fixture requires all Account IDs');
-    }
+    const outsiderId = readAccountIdFromToken(outsider.credentials.token);
+    if (!ownerAccountId || !outsiderId) throw new Error('Expected owner and unshared Account IDs');
     async function invoke(
       account: typeof owner,
       actionId: ActionId,
@@ -125,69 +118,75 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
     ) {
       throw new Error('setup PostgreSQL app is unavailable');
     }
-    const created = await owner.executeReviewed(
-      'deployments.environments.create',
-      DeploymentEnvironmentCreateIntentInputV1Schema.parse({
-        serverId: fixture.serverId,
-        name: 'Team recipients',
-        requestKey: randomUUID(),
-        newProject: {
-          name: 'Team recipients',
+    const templateRef = {
+      sourceId: catalog.id,
+      itemId: 'postgresql',
+      version: item.summary.version,
+      ref: item.payload.ref,
+    };
+    const creationClient = scenario === 'direct Can use grant' ? await owner.actionsFromEnrolledCli(machine) : owner;
+    async function createEnvironment(name: string, project: { projectSourceId: string } | {
+      newProject: { name: string; requestKey: string; owner: { kind: 'account'; accountId: string } };
+    }) {
+      const created = await creationClient.executeReviewed(
+        'deployments.environments.create',
+        DeploymentEnvironmentCreateIntentInputV1Schema.parse({
+          serverId: fixture.serverId,
+          name,
           requestKey: randomUUID(),
-          owner: { kind: 'account', accountId: ownerAccountId },
-        },
-        definition: {
-          from: 'catalogApp',
-          templateRef: {
-            sourceId: catalog.id,
-            itemId: 'postgresql',
-            version: item.summary.version,
-            ref: item.payload.ref,
+          ...project,
+          definition: {
+            from: 'catalogApp',
+            templateRef,
+          },
+          protection: 'nonProduction',
+          purpose: 'standard',
+          deployerMode: 'managers',
+          controllerMachineId: machine.target.machineId,
+          buildMachineId: machine.target.machineId,
+          firstTargetLink: {
+            machines: [
+              {
+                machineId: machine.target.machineId,
+                installationId: installation.installationId,
+              },
+            ],
+          },
+        }),
+        {
+          externalActionTarget: {
+            kind: 'machine',
+            machineId: machine.target.machineId,
+          },
+          presentUserConfirmation: {
+            actionId: 'deployments.environments.create',
           },
         },
-        protection: 'nonProduction',
-        purpose: 'standard',
-        deployerMode: 'managers',
-        controllerMachineId: machine.target.machineId,
-        buildMachineId: machine.target.machineId,
-        firstTargetLink: {
-          machines: [
-            {
-              machineId: machine.target.machineId,
-              installationId: installation.installationId,
-            },
-          ],
-        },
-      }),
-      {
-        externalActionTarget: {
-          kind: 'machine',
-          machineId: machine.target.machineId,
-        },
-        presentUserConfirmation: {
-          actionId: 'deployments.environments.create',
-        },
+      );
+      if (!created.ok)
+        throw new Error(
+          `setup Environment creation refused (${created.errorCode})`,
+        );
+      const environmentResult = DeploymentEnvironmentCreateResultV1Schema.parse(
+        created.result,
+      );
+      if (!environmentResult.ok)
+        throw new Error(
+          `setup Environment creation failed (${environmentResult.error})`,
+        );
+      return { serverId: fixture.serverId, environmentId: environmentResult.environmentId };
+    }
+    const address = await createEnvironment('Team recipients', {
+      newProject: {
+        name: 'Team recipients',
+        requestKey: randomUUID(),
+        owner: { kind: 'account', accountId: ownerAccountId },
       },
-    );
-    if (!created.ok)
-      throw new Error(
-        `setup Environment creation refused (${created.errorCode})`,
-      );
-    const environmentResult = DeploymentEnvironmentCreateResultV1Schema.parse(
-      created.result,
-    );
-    if (!environmentResult.ok)
-      throw new Error(
-        `setup Environment creation failed (${environmentResult.error})`,
-      );
-    const address = {
-      serverId: fixture.serverId,
-      environmentId: environmentResult.environmentId,
-    };
-    async function read(account: typeof owner) {
+    });
+    async function read(account: typeof owner, requestedEnvironment = address) {
       const result = await account.execute(
         'deployments.environments.get',
-        address,
+        requestedEnvironment,
       );
       if (!result.ok)
         return { ok: false as const, errorCode: result.errorCode };
@@ -213,9 +212,9 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
       return ArtifactAccessRecipientCensusResponseV1Schema.parse(response.data)
         .recipients;
     }
-    async function enveloped(accountId: string) {
+    async function enveloped(accountId: string, artifactIds = contentArtifactIds) {
       return Promise.all(
-        contentArtifactIds.map(async (artifactId) =>
+        artifactIds.map(async (artifactId) =>
           (await census(artifactId)).some(
             (row) =>
               row.recipientAccountId === accountId &&
@@ -255,8 +254,46 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
       return source.source;
     };
 
+    if (scenario === 'direct Can use grant') {
+      const guest = await fixture.createAccount('recipients-guest');
+      const guestId = readAccountIdFromToken(guest.credentials.token);
+      if (!guestId) throw new Error('Expected guest Account ID');
+      expect(await read(guest)).toMatchObject({ ok: false, errorCode: 'deployment_unavailable' });
+      await setUsername(fixture.server.baseUrl, owner.credentials.token, 'recipient_owner');
+      await setUsername(fixture.server.baseUrl, guest.credentials.token, 'recipient_guest');
+      await addFriend(fixture.server.baseUrl, owner.credentials.token, guestId);
+      await addFriend(fixture.server.baseUrl, guest.credentials.token, ownerAccountId);
+      const current = await readSource();
+      const shared = ProjectSourcesUpdateOutputV1Schema.parse(
+        await asPerson(owner, 'projects.sources.update', {
+          ...sourceAddress,
+          expectedRevision: current.revision,
+          patch: { audience: [{ principal: { kind: 'account', accountId: guestId }, level: 'view' }] },
+        }),
+      );
+      if (!shared.ok) throw new Error(`setup Project share failed (${shared.error})`);
+      expect(await enveloped(guestId)).toEqual(contentArtifactIds.map(() => true));
+      expect(await read(guest)).toMatchObject({ ok: true, environment: { capabilities: { deploy: false } } });
+      step('guest opened Environment made before sharing');
+
+      const after = await createEnvironment('After sharing', { projectSourceId: sourceAddress.sourceId });
+      const afterOwner = await read(owner, after);
+      if (!afterOwner.ok || !('environment' in afterOwner) || afterOwner.targetLinks.length === 0)
+        throw new Error('Expected the new Environment and its initial link');
+      expect(await read(guest, after)).toMatchObject({ ok: true, environment: { capabilities: { deploy: false } } });
+      const newHeads = [afterOwner.environment.contentArtifactId, ...afterOwner.targetLinks.map(link => link.contentArtifactId)];
+      expect(await enveloped(guestId, newHeads)).toEqual(newHeads.map(() => true));
+      expect(await read(outsider, after)).toMatchObject({ ok: false, errorCode: 'deployment_unavailable' });
+      return;
+    }
+
+    const member = await fixture.createAccount('recipients-member');
+    const viewer = await fixture.createAccount('recipients-viewer');
+    const memberId = readAccountIdFromToken(member.credentials.token);
+    const viewerId = readAccountIdFromToken(viewer.credentials.token);
+    if (!memberId || !viewerId) throw new Error('Expected Team member Account IDs');
     // An audience that predates delivery: written below every client, so no keyholder ran.
-    const deployers = await createTeam('Deployers', accountIds.member);
+    const deployers = await createTeam('Deployers', memberId);
     const deployerRef = { kind: 'team' as const, teamId: deployers.id };
     const before = await readSource();
     const patched = await fetchJson(
@@ -282,7 +319,7 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
       ok: false,
       errorCode: 'deployment_content_unavailable',
     });
-    expect(await enveloped(accountIds.member)).toEqual(
+    expect(await enveloped(memberId)).toEqual(
       contentArtifactIds.map(() => false),
     );
     step('pre-existing audience without envelopes');
@@ -318,7 +355,7 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
     );
     expect(saved).toMatchObject({ ok: true });
     step('permissions saved');
-    expect(await enveloped(accountIds.member)).toEqual(
+    expect(await enveloped(memberId)).toEqual(
       contentArtifactIds.map(() => true),
     );
     const memberView = await read(member);
@@ -331,7 +368,7 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
     });
 
     // Trigger 1: a Source audience edit through the client Action delivers to the new audience.
-    const readers = await createTeam('Readers', accountIds.viewer);
+    const readers = await createTeam('Readers', viewerId);
     const current = await readSource();
     const updated = ProjectSourcesUpdateOutputV1Schema.parse(
       await invoke(owner, 'projects.sources.update', {
@@ -347,7 +384,7 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
     );
     expect(updated).toMatchObject({ ok: true });
     step('source audience edited');
-    expect(await enveloped(accountIds.viewer)).toEqual(
+    expect(await enveloped(viewerId)).toEqual(
       contentArtifactIds.map(() => true),
     );
     expect(await read(viewer)).toMatchObject({
@@ -360,13 +397,13 @@ it('E2EE Source audience receives Environment and target-link envelopes at Permi
       ok: false,
       errorCode: 'deployment_unavailable',
     });
-    expect(await enveloped(accountIds.outsider)).toEqual(
+    expect(await enveloped(outsiderId)).toEqual(
       contentArtifactIds.map(() => false),
     );
     const admitted = new Set([
       ownerAccountId,
-      accountIds.member,
-      accountIds.viewer,
+      memberId,
+      viewerId,
     ]);
     for (const artifactId of contentArtifactIds) {
       for (const row of await census(artifactId))

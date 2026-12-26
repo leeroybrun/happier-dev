@@ -9,6 +9,8 @@ import type { DaemonWorkspaceFileListResponse } from '@happier-dev/protocol';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 import { isSafeRelativeWorkspacePath, workspaceFileExclusionArguments } from './workspaceFilePaths';
 import { logger } from '@/ui/logger';
+import { expandHomeDirPath } from '@/utils/path/expandHomeDirPath';
+import { currentWorkspaceSource } from '@/workspaces/source/workspaceSource';
 import { listWorkspaceFolders } from './workspaceFolderList';
 
 
@@ -103,8 +105,12 @@ export function registerWorkspaceFileListHandler(
             const parsed = DaemonWorkspaceFileListRequestSchema.safeParse(raw);
             if (!parsed.success) return { ok: false, errorCode: 'invalid_request' };
 
+            // Native Session launch resolves a home spelling in its selected executor.
+            const rootPath = currentWorkspaceSource().kind === 'local'
+                ? expandHomeDirPath(parsed.data.rootPath)
+                : parsed.data.rootPath;
             const authorization = authorizeFilesystemPath({
-                targetPath: parsed.data.rootPath,
+                targetPath: rootPath,
                 defaultDirectory: workingDirectory,
                 accessPolicy,
             });
