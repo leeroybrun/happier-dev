@@ -114,6 +114,7 @@ const os = vi.hoisted(() => ({
   runAs: [] as Array<{ args: readonly string[]; uid?: number }>,
   memberHomes: new Map<string, { path: string; uid: number }>(),
   subprocessWorker: false,
+  subprocessPreload: undefined as string | undefined,
   terminalLaunch: false,
   workerFailure: undefined as Error | undefined,
   failedRetirements: 0,
@@ -226,6 +227,7 @@ vi.mock('node:child_process', async original => {
           if (os.subprocessWorker) {
             const run = actual.spawn(process.execPath, ['--conditions=happier-source', '--import',
               new URL('../../../../../packages/cli-common/registerSourceRuntime.mjs', import.meta.url).pathname,
+              ...(os.subprocessPreload ? ['--import', os.subprocessPreload] : []),
               new URL('../../index.ts', import.meta.url).pathname, 'workspace-effect'],
               { cwd: frame.cwd, env: environment });
             child.stdin.pipe(run.stdin); run.stdout.pipe(child.stdout, { end: false }); run.stderr.pipe(child.stderr, { end: false });
@@ -248,7 +250,7 @@ vi.mock('node:child_process', async original => {
   } };
 });
 afterEach(() => { os.repository = ''; os.privateRepository = ''; os.secret = ''; os.daemonTouches.length = 0; os.memberReads.length = 0;
-  os.direct.length = 0; os.runAs.length = 0; os.memberHomes.clear(); os.terminalLaunch = false; os.subprocessWorker = false;
+  os.direct.length = 0; os.runAs.length = 0; os.memberHomes.clear(); os.terminalLaunch = false; os.subprocessWorker = false; os.subprocessPreload = undefined;
   os.workerFailure = undefined; os.failNativeRetirement = false; os.failedRetirements = 0; vi.restoreAllMocks(); });
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Owner test', '-c', 'user.email=owner@example.invalid', ...args],
@@ -312,7 +314,7 @@ async function fixture(options: Readonly<{ projectCleanupUnavailable?: boolean;
       machine: { read: () => daemonIsolation, readMember: async () => { throw options.memberReadFailure; } },
     });
     // Stand-in for the requester material owner (Home's Account store): the requester's OWN accounts, by admitted custody.
-    const requesterAccounts = request.requesterAccount ? options.hostingAccounts?.get(request.requesterAccount.accountId) : undefined;
+    const requesterAccounts = request.requesterAccount ? options.hostingAccounts?.get(request.requesterAccount.authorization.binding.accountId) : undefined;
     if (request.requesterIdentity.kind !== 'isolated') throw Object.assign(new Error('not a member'), { code: 'agent_isolation_unavailable' });
     if (options.memberIdentityUnavailable) return { requesterIdentity: request.requesterIdentity, workingDirectory: memberRoot,
       agentIsolation: { requesterIdentity: request.requesterIdentity, read: () => daemonIsolation }, dispose: async () => {} };
@@ -535,11 +537,12 @@ function hostingAccountOwner(accountId: string, token: string, materialized: str
 /** Home's admitted requester custody, reduced to the host-local facet the SCM ingress reads. */
 function admittedCustody(f: Readonly<{ home: string; machineId: string; installationId: string }>, accountId: string) {
   const projection = {};
-  Object.defineProperty(projection, requesterActionContext, { value: { accountId, savedSecretOperationContext: {} }, enumerable: false });
   // Boundary fixture: the signed Home authorization is not reconstructed here.
-  return { binding: { accountId, custodianAccountId: 'owner-account', serverIdentityId: f.home, machineId: f.machineId,
+  const authorization = { binding: { accountId, custodianAccountId: 'owner-account', serverIdentityId: f.home, machineId: f.machineId,
     installationId: f.installationId, requestId: `custody-${accountId}` },
   requesterAccountProjection: projection } as unknown as ExternalActionExecutionAuthorizationV1;
+  Object.defineProperty(projection, requesterActionContext, { value: { authorization, savedSecretOperationContext: {} }, enumerable: false });
+  return authorization;
 }
 
 // Every network and hosting family a person runs with their own accounts (hostingCredentials), one request each.
@@ -2353,22 +2356,28 @@ describe.skipIf(process.platform !== 'linux')('Session-less Project SCM placemen
     git(f.memberRepository, 'remote', 'add', 'origin', repositoryUrl);
     // A branch the forge does not have yet (its own `main` has unrelated history).
     git(f.memberRepository, 'checkout', '-q', '-b', 'guest-work');
-    const seen: (string | null)[] = [];
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', async (resource: string | URL | Request, init?: RequestInit) => {
-      const url = String(resource instanceof Request ? resource.url : resource);
-      if (!url.startsWith(`${repositoryUrl}/`)) return await realFetch(resource, init);
-      seen.push(new Headers(init?.headers).get('authorization'));
-      return await realFetch(`${forge.url}/${url.slice(repositoryUrl.length + 1)}`, init);
-    });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
+    // The member has its own plugin generation. Route its real HTTP transport to the local forge.
+    const preload = join(f.directory, 'member-forge.mjs');
+    await writeFile(preload, `
+const fetchFromNetwork = globalThis.fetch;
+const repositoryPrefix = ${JSON.stringify(`${repositoryUrl}/`)};
+const forgePrefix = ${JSON.stringify(`${forge.url}/`)};
+globalThis.fetch = (resource, init) => {
+  const url = String(resource);
+  if (!url.startsWith(repositoryPrefix)) throw new Error('Unexpected member HTTP request');
+  return fetchFromNetwork(forgePrefix + url.slice(repositoryPrefix.length), init);
+};
+`);
+    git(f.memberRepository, 'config', 'http.https://github.com.proxy', 'http://127.0.0.1:9');
+    os.subprocessWorker = true;
+    os.subprocessPreload = preload;
     const pushed = await f.invoke(RPC_METHODS.SCM_REMOTE_PUSH, { cwd: f.memberRepository, remote: 'origin', branch: 'guest-work' },
       'member-account', 'use', undefined, undefined, undefined, admittedCustody(f, 'member-account'));
     expect(pushed, JSON.stringify(pushed)).toMatchObject({ success: true });
     expect(execFileSync('git', ['--git-dir', forge.bareRepositoryPath, 'rev-parse', 'guest-work'], { encoding: 'utf8' }).trim())
       .toBe(head(f.memberRepository));
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen.every(header => header === basic(memberToken))).toBe(true);
+    expect(forge.requests.length).toBeGreaterThan(0);
+    expect(forge.requests.every(request => request.hadAuthorizationHeader && request.status !== 401)).toBe(true);
     expect(materialized).toEqual(['member-account']);
     // The same push replayed from an Action whose admitted custody travels only in the retained original ingress
     // (SEC-RU2-1127A F1): the member's own account, in their child, again.
@@ -2378,7 +2387,7 @@ describe.skipIf(process.platform !== 'linux')('Session-less Project SCM placemen
     expect(replayed, JSON.stringify(replayed)).toMatchObject({ success: true });
     expect(execFileSync('git', ['--git-dir', forge.bareRepositoryPath, 'rev-parse', 'guest-work'], { encoding: 'utf8' }).trim())
       .toBe(head(f.memberRepository));
-    expect(seen.every(header => header === basic(memberToken))).toBe(true);
+    expect(forge.requests.every(request => request.hadAuthorizationHeader && request.status !== 401)).toBe(true);
     expect(materialized).toEqual(['member-account', 'member-account']);
     // The other member's own request into this folder never reaches it, and never uses this member's account.
     expect(await f.invoke(RPC_METHODS.SCM_REMOTE_PUSH, { cwd: f.memberRepository, remote: 'origin', branch: 'guest-work' },
