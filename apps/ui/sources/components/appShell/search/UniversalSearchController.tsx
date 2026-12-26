@@ -1438,11 +1438,12 @@ export function UniversalSearchController(props: UniversalSearchControllerProps)
             workspaces: workspaceRefs,
             settingsPages: settingsById,
             resolveSessionWorkspaceTarget: resolveWorkspaceTargetForSession,
-            isWorkspaceScopeReachable: target.kind === 'project'
-                ? workspace => isWorkspaceScopeReachable(workspace, targetBinding?.scope)
-                : isWorkspaceScopeReachable,
+            // Opening an addressed Project on another Home reads its Account row, not its daemon.
+            isWorkspaceScopeReachable: workspace => (target.kind === 'project'
+                && !areServerProfileIdentifiersEquivalent(target.serverId, activeProjectScope?.serverId ?? ''))
+                || isWorkspaceScopeReachable(workspace),
         });
-    }, [credentialBindings, paneContext, profiles, readSymbolsInput, settingsById, workspaceRefs]);
+    }, [activeProjectScope, credentialBindings, paneContext, profiles, readSymbolsInput, settingsById, workspaceRefs]);
 
     const readExactSessionForActivation = React.useCallback(async (target: Readonly<{
         serverId: string;

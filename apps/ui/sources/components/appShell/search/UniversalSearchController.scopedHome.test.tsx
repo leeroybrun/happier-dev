@@ -465,7 +465,6 @@ describe('UniversalSearchController exact Home scope', () => {
         const { UniversalSearchController } = await import('./UniversalSearchController');
         const allHomes = mode === 'all Homes';
         const projectId = allHomes ? 'same-project' : 'cobalt-project';
-        fixture.memoryMachine = { serverId: HOME_B, machine: { id: 'machine-b' } };
         const closeSearch = vi.fn();
         fixture.workspaceRefs = [{ id: 'same-project', serverId: HOME_A, machineId: 'machine-a', rootPath: '/repo/amber', label: 'Orchard Amber', createdAtMs: 1 }];
         fixture.homeBProjectRows = [{ id: projectId, serverId: HOME_B, machineId: 'machine-b', rootPath: '/repo/cobalt', label: 'Orchard Cobalt', createdAtMs: 1 }];
