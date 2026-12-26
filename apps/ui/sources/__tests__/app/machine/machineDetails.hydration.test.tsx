@@ -200,6 +200,15 @@ describe('MachineDetailScreen canonical Stop fallback', () => {
                 [home.storage.getState().machines[machine.id] ?? machine]);
             const screen = await home.render(MachineRunsPage);
             await vi.waitFor(() => expect(screen.findAllByProps({ accessibilityLabel: 'runs.stop.stopRunA11y' }).length).toBeGreaterThan(0));
+            if (settlement === 'route-home') {
+                // Open the Session in the now-focused Home after the earlier Account's cache is retired.
+                await act(async () => {
+                    expect(await home!.sync.ensureSessionVisibleForMessageRoute(session.id, {
+                        serverId: home!.home.id, hydrateMessages: false, includeTurnsProjection: false,
+                    })).toMatchObject({ kind: 'available' });
+                });
+                expect(home.storage.getState().sessions[session.id]).toMatchObject({ serverId: home.home.id, active: true });
+            }
             const stop = screen.findAllByProps({ accessibilityLabel: 'runs.stop.stopRunA11y' })[0]!.props.onPress;
             let stopping: Promise<void> | undefined;
             try {
@@ -245,17 +254,13 @@ describe('MachineDetailScreen canonical Stop fallback', () => {
                     // The separate explicit-Home strategy test covers ambient same-id data.
                     expect(state.profileScope).toMatchObject({ serverId: home.home.id, accountId: 'machine-viewer' });
                     expect(state.settingsScope).toMatchObject({ serverId: home.home.id, accountId: 'machine-viewer' });
-                    expect(state.sessions[session.id]).toBeUndefined();
-                    expect(state.sessionListRowsByServerId[home.home.id]?.[session.id]).toBeUndefined();
-                } else {
-                    // A request receipt is not evidence that the process became inactive.
-                    expect(state.sessions[session.id]?.active).toBe(true);
-                    // The real session.stop Action must preserve lifecycle_control semantics:
-                    // accepting this fallback must not fence the next ordinary-message wake.
-                    expect(readSessionOwnerMetadataView(state.sessions[session.id])?.sessionExplicitStopV1).toBeUndefined();
-                    expect(resolveSessionAutoResumeAdmissionV1({ metadata: readSessionOwnerMetadataView(state.sessions[session.id]),
-                        archivedAt: null, authorityAvailable: true, machineAvailable: true })).toBe('eligible');
                 }
+                // A request receipt leaves the Session in its Home until the lifecycle update arrives.
+                expect(state.sessions[session.id]).toMatchObject({ serverId: home.home.id, active: true });
+                // The fallback uses lifecycle_control and leaves ordinary-message wake eligible.
+                expect(readSessionOwnerMetadataView(state.sessions[session.id])?.sessionExplicitStopV1).toBeUndefined();
+                expect(resolveSessionAutoResumeAdmissionV1({ metadata: readSessionOwnerMetadataView(state.sessions[session.id]),
+                    archivedAt: null, authorityAvailable: true, machineAvailable: true })).toBe('eligible');
             }
             expect(screen.findAllByProps({ accessibilityLabel: 'runs.stop.stopRunA11y' })[0]!.props.disabled).toBe(false);
         },
