@@ -39,7 +39,6 @@ function makeProps(overrides: Partial<React.ComponentProps<typeof PreviewTemplat
   const detail = {
     ...base,
     environment: { ...base.environment, runtimeTargetLinkId },
-    content: { ...base.content, previewTemplate: null },
     runtimeTargetLink: null,
     memberVersions: {},
     secretRevisions: [],
@@ -48,18 +47,14 @@ function makeProps(overrides: Partial<React.ComponentProps<typeof PreviewTemplat
   const controller = createDeploymentReadControllerV1({
     scope: { serverId: detail.environment.serverId, accountId: 'owner', projectSourceId: detail.environment.projectSourceId },
     transport: {
-      listEnvironments: async () => ({ ok: true, items: [], nextCursor: null }),
-      getEnvironment: async () => ({ ok: true, environment: detail.environment, targetLinks: [] }),
-      listDeployments: async () => ({ ok: true, items: [], nextCursor: null }),
-      listDomains: async () => ({ ok: true, items: [], nextCursor: null }),
-      readArtifact: async () => null,
-      readSecretRevisions: async () => [],
-      subscribeAccountChange: () => () => {},
-    } as never,
+      listEnvironments: async () => ({ ok: true, value: { items: [], nextCursor: null } }),
+      readEnvironment: async () => ({ ok: true, value: detail }),
+      listHistory: async () => ({ ok: true, value: { ok: true, items: [], nextCursor: null } }),
+      readReceipt: async () => { throw new Error('Unexpected Preview setup receipt read'); },
+    },
   });
   return {
     detail,
-    previewAvailability: 'eligible',
     controller,
     demand: { mounted: true, visible: true, focused: true },
     machineName: id => id,
@@ -75,6 +70,12 @@ function makeProps(overrides: Partial<React.ComponentProps<typeof PreviewTemplat
     testID: 'preview',
     ...overrides,
   };
+}
+
+async function turnOnPreviews(screen: Awaited<ReturnType<typeof renderScreen>>) {
+  const { onValueChange } = screen.root.findByType(Switch).props;
+  if (!onValueChange) throw new Error('Expected the Preview setup switch to be interactive');
+  await act(async () => { onValueChange(true); });
 }
 
 describe('PreviewTurnOnRow.start concurrency', () => {
@@ -101,8 +102,7 @@ describe('PreviewTurnOnRow.start concurrency', () => {
       return { values: {}, sources: {} } as never;
     });
     const screen = await renderScreen(<PreviewTemplateRows {...makeProps({ prepareWatcher, prepareDefaults })} />);
-    const toggle = screen.root.findByType(Switch);
-    await act(async () => { toggle.props.onValueChange(true); });
+    await turnOnPreviews(screen);
     await vi.waitFor(() => expect(maxInFlight).toBe(2));
     expect(prepareWatcher).toHaveBeenCalledTimes(1);
     expect(prepareDefaults).toHaveBeenCalledTimes(1);
@@ -120,7 +120,7 @@ describe('PreviewTurnOnRow.start concurrency', () => {
     }) as never);
     const prepareDefaults = vi.fn(async () => ({ values: {}, sources: {} }) as never);
     const screen = await renderScreen(<PreviewTemplateRows {...makeProps({ prepareWatcher, prepareDefaults })} />);
-    await act(async () => { screen.root.findByType(Switch).props.onValueChange(true); });
+    await turnOnPreviews(screen);
     await vi.waitFor(() => expect(screen.findByTestId('preview.watcher.connect')).not.toBeNull());
     expect(screen.findByTestId('preview.setup.save')).toBeNull();
     expect(screen.findAllByType(SurfaceStateCard)).toHaveLength(0);
@@ -130,14 +130,14 @@ describe('PreviewTurnOnRow.start concurrency', () => {
     const watcherReject = vi.fn(async () => { throw new Error('watcher_down'); });
     const defaultsReject = vi.fn(async () => { throw new Error('defaults_down'); });
     const screen1 = await renderScreen(<PreviewTemplateRows {...makeProps({ prepareWatcher: watcherReject, prepareDefaults: defaultsReject })} />);
-    await act(async () => { screen1.root.findByType(Switch).props.onValueChange(true); });
+    await turnOnPreviews(screen1);
     await vi.waitFor(() => expect(screen1.findAllByType(SurfaceStateCard).map(card => card.props.title)).toEqual([
       t('projects.deployments.settingsSections.previewEditor.watcherUnavailable'),
     ]));
     await screen1.unmount();
 
     const screen2 = await renderScreen(<PreviewTemplateRows {...makeProps({ prepareDefaults: defaultsReject })} />);
-    await act(async () => { screen2.root.findByType(Switch).props.onValueChange(true); });
+    await turnOnPreviews(screen2);
     await vi.waitFor(() => expect(screen2.findAllByType(SurfaceStateCard).map(card => card.props.title)).toEqual([
       t('projects.deployments.settingsSections.previewsDataUnavailable'),
     ]));
