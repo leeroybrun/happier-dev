@@ -279,7 +279,7 @@ describe('formatTriggerSetSummary', () => {
         const past = Date.now() - 60_000;
         const later = Date.now() + 3_600_000;
         expect(formatTriggerSetSummary([once(past, null)]))
-            .toBe(`${formatTriggerSummary(once(past, null))} · workflows.triggers.once.noMoreOccurrences`);
+            .toBe(`workflows.triggers.once.noMoreOccurrences · ${formatTriggerSummary(once(past, null))}`);
         for (const waiting of [once(past, past), once(later, later), once(later, null)]) {
             expect(formatTriggerSetSummary([waiting])).toBe(formatTriggerSummary(waiting));
         }

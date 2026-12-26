@@ -568,7 +568,7 @@ export function formatTriggerSetSummary(
         ? t('workflows.triggers.summary.schedule')
         : formatTriggerSummary(first, first.kind === 'action' && 'phase' in first && first.phase === 'before'
             ? { ...options, form: 'clause' } : options);
-    const summary = first.enabled !== false && isExpiredOnceSchedule(first) ? `${when} · ${t('workflows.triggers.once.noMoreOccurrences')}`
+    const summary = first.enabled !== false && isExpiredOnceSchedule(first) ? `${t('workflows.triggers.once.noMoreOccurrences')} · ${when}`
         : options?.offSaidElsewhere ? when : withTriggerState(when, first.enabled);
     return more === 0 ? summary : t('workflows.triggers.summary.more', { first: summary, count: more });
 }
