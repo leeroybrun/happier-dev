@@ -32,14 +32,13 @@ const notice = {
 };
 
 describe('SessionStartFailureBanner', () => {
-    it('offers to continue with history when the resume proved the native conversation is gone', async () => {
+    it.each(['AGENT_RESUME_PROVIDER_STATE_MISSING', 'codex_continuation_unreachable'])('explains why Resume failed and offers to continue with history (%s)', async (code) => {
         // The closed startup cause the host publishes when the Agent no longer has the conversation it resumes.
-        const code = 'AGENT_RESUME_PROVIDER_STATE_MISSING';
         const issue = SessionRuntimeIssueV1Schema.parse({ v: 1, scope: 'primary_session', status: 'failed', occurredAt: 1,
             code, source: 'agent_session_error',
             failureCause: { code, phase: 'thread_open', failureReason: 'unknown', retryable: false } });
         const gone = resolveSessionStartFailureNotice({ issue, sessionActive: false });
-        expect(gone).not.toBeNull();
+        expect(gone?.message).toContain(t('workflows.problem.conversationUnavailable'));
         const continueWithHistory = vi.fn();
         const screen = await renderScreen(<SessionStartFailureBanner notice={gone!}
             retry={{ run: vi.fn(), busy: false }} continueWithHistory={continueWithHistory} />);

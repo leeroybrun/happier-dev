@@ -146,6 +146,8 @@ function resolveSessionStartupFailureCause(
 ): string | null {
     const requesterSignIn = presentProjectRequesterSignInFailure(code, failureCause);
     if (requesterSignIn) return requesterSignIn;
+    const unavailableConversation = typeof code === 'string' ? presentUnreachableConversation(code) : null;
+    if (unavailableConversation) return unavailableConversation.message;
     if (code === PAIRING_CONTENT_RELINK_REQUIRED) {
         return t('settingsAccount.encryptionMachineKeyUnavailable', { name: t('machine.thisMachineInSentence') });
     }
