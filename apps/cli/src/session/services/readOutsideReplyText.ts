@@ -35,6 +35,21 @@ export async function selectOutsideReplyText(localId: string, readPage: (cursor:
   }
 }
 
+/** Read the exact running Session through its normal transcript authority. */
+export async function readOutsideTranscriptPage(params: Readonly<{
+  token: string; target: ResolvedSessionTransportTarget; cursor?: string | null; maxItems?: number; signal?: AbortSignal;
+}>) {
+  const { target } = params;
+  const call = { token: params.token, sessionId: target.sessionId, method: RPC_METHODS.TRANSCRIPT_PAGE,
+    ...(params.signal ? { signal: params.signal } : {}) };
+  const request = { sessionId: target.sessionId, maxBytes: 1_000_000,
+    ...(params.cursor ? { cursor: params.cursor } : {}),
+    ...(params.maxItems === undefined ? {} : { maxItems: params.maxItems }) };
+  return ExternalSessionTranscriptPageResponseSchema.parse(target.mode === 'plain'
+    ? await callSessionRpc({ ...call, request, mode: 'plain' })
+    : await callSessionRpc({ ...call, request, mode: 'e2ee', ctx: target.ctx }));
+}
+
 /**
  * The reply of a Session whose messages the Home doesn't keep, asked of the running Session itself.
  * Null when it can't be read; the sender then learns only that the turn ended.
@@ -42,15 +57,9 @@ export async function selectOutsideReplyText(localId: string, readPage: (cursor:
 export async function readOutsideReplyText(params: Readonly<{
   token: string; target: ResolvedSessionTransportTarget; localId: string; sentAtMs: number; signal?: AbortSignal;
 }>): Promise<string | null> {
-  const { target } = params;
-  const call = { token: params.token, sessionId: target.sessionId, method: RPC_METHODS.TRANSCRIPT_PAGE,
-    ...(params.signal ? { signal: params.signal } : {}) };
   try {
     return await selectOutsideReplyText(params.localId, async cursor => {
-      const request = { sessionId: target.sessionId, maxBytes: 1_000_000, ...(cursor ? { cursor } : {}) };
-      const page = ExternalSessionTranscriptPageResponseSchema.parse(target.mode === 'plain'
-        ? await callSessionRpc({ ...call, request, mode: 'plain' })
-        : await callSessionRpc({ ...call, request, mode: 'e2ee', ctx: target.ctx }));
+      const page = await readOutsideTranscriptPage({ ...params, cursor });
       if (!page.ok) throw new Error(`${page.errorCode}: ${page.error}`);
       return page;
     }, params.sentAtMs);

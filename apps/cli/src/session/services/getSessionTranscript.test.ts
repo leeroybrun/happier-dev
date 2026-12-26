@@ -2,6 +2,9 @@ import axios from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { ExternalShareableTranscriptSnapshotV1Schema } from '@happier-dev/protocol/sessions/messages/sessionExternalShareableTranscriptV1';
 
+import { RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
+import { createApiSessionSocketStub } from '@/testkit/backends/apiSessionSocketHarness';
+
 import { createAccountEncryptionCurrentnessFixture, createSessionListResponseFixture, createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 
 const credentials = { token: 'token', encryption: null } as const;
@@ -9,6 +12,12 @@ const sessionId = 'c1234567890123456789012345';
 const transcriptResponse = vi.fn<() => Promise<unknown>>();
 let get: MockInstance<typeof axios.get>;
 let publishedRollback: boolean;
+let directMachineId: string | null;
+const transport = vi.hoisted(() => ({ connect: undefined as (() => ReturnType<typeof createApiSessionSocketStub>) | undefined }));
+vi.mock('socket.io-client', async importOriginal => {
+  const actual = await importOriginal<typeof import('socket.io-client')>();
+  return { ...actual, io: (url: string, options: Parameters<typeof actual.io>[1]) => transport.connect?.() ?? actual.io(url, options) };
+});
 
 function plainTextRow(seq: number, text: string) {
   return {
@@ -25,6 +34,7 @@ describe('getSessionTranscript', () => {
   beforeEach(() => {
     transcriptResponse.mockReset();
     publishedRollback = false;
+    directMachineId = null;
     // HTTP is the only substituted boundary; Account currentness, Session lookup,
     // envelope parsing and both transcript projectors remain real.
     get = vi.spyOn(axios, 'get').mockImplementation(async (url) => {
@@ -33,6 +43,7 @@ describe('getSessionTranscript', () => {
         return { status: 200, data: createAccountEncryptionCurrentnessFixture() };
       }
       const session = createSessionRecordFixture({ id: sessionId, encryptionMode: 'plain',
+        ...(directMachineId ? { active: true, machineId: directMachineId, currentStorageState: 'machine_only' as const } : {}),
         ...(publishedRollback ? { metadata: JSON.stringify({ sessionRollbackRangesV1: {
           v: 1, updatedAt: 8, ranges: [{
             target: { type: 'before_user_message', userMessageSeq: 3 },
@@ -47,7 +58,42 @@ describe('getSessionTranscript', () => {
     });
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    transport.connect = undefined;
+    vi.restoreAllMocks();
+  });
+
+  it.each(['own-machine', 'shared-full-machine'])('reads a Direct history snapshot from its running Session on %s', async machineId => {
+    directMachineId = machineId;
+    transcriptResponse.mockResolvedValue({ messages: [], hasMore: false, nextBeforeSeq: null, nextAfterSeq: null });
+    const raw = { role: 'agent', content: { type: 'text', text: 'a real reply' } };
+    const handler = (event: string, payload: unknown) =>
+      event === 'rpc-call' && Reflect.get(Object(payload), 'method') === `${sessionId}:${RPC_METHODS.TRANSCRIPT_PAGE}`
+        ? { ok: true, result: { ok: true, items: [{ id: 'outside-answer', createdAtMs: 42, raw }], hasMore: false } }
+        : { ok: false, error: 'unexpected_rpc' };
+    transport.connect = () => createApiSessionSocketStub({ emitWithAck: handler, emit: (event, [payload, reply]) => {
+      if (typeof reply === 'function') reply(handler(event, payload));
+    } });
+    const { getSessionTranscript } = await import('./getSessionTranscript');
+
+    await expect(getSessionTranscript({ credentials, idOrPrefix: sessionId, includeInheritedHistory: true, includeRaw: true }))
+      .resolves.toMatchObject({ ok: true, items: [{ id: 'outside-answer', createdAt: 42, role: 'assistant', text: 'a real reply', raw }] });
+    expect(transcriptRequests()).toHaveLength(0);
+  });
+
+  it('preserves a typed refusal when the Direct transcript reader cannot load the history', async () => {
+    directMachineId = 'own-machine';
+    transcriptResponse.mockResolvedValue({ messages: [], hasMore: false, nextBeforeSeq: null, nextAfterSeq: null });
+    const refusal = { ok: true, result: { ok: false, errorCode: 'agent_unavailable', error: 'transcript source unavailable' } };
+    transport.connect = () => createApiSessionSocketStub({ emitWithAckResult: refusal, emit: (_event, [_payload, reply]) => {
+      if (typeof reply === 'function') reply(refusal);
+    } });
+    const { getSessionTranscript } = await import('./getSessionTranscript');
+
+    await expect(getSessionTranscript({ credentials, idOrPrefix: sessionId, includeInheritedHistory: true }))
+      .resolves.toMatchObject({ ok: false, errorCode: 'agent_unavailable' });
+    expect(transcriptRequests()).toHaveLength(0);
+  });
 
   it.each([undefined, null])('preserves a complete large tool result when maxRawPayloadChars is %s', async maxRawPayloadChars => {
     const { getSessionTranscript } = await import('./getSessionTranscript');

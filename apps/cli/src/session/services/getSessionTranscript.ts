@@ -13,7 +13,9 @@ import { projectUncertainInputItems } from './transcript/uncertainInputItems';
 import { fetchTranscriptSemanticPage } from './transcript/fetchTranscriptSemanticPage';
 import { projectExternalShareableTranscriptPage } from './transcript/projectExternalShareableTranscriptPage';
 import type { TranscriptDirection, TranscriptScope } from './transcript/semanticTranscriptItem';
-import { resolveSessionTransportContext } from './resolveSessionTransportContext';
+import { resolveSessionTransportContext, type ResolvedSessionTransportTarget } from './resolveSessionTransportContext';
+import { readOutsideTranscriptPage } from './readOutsideReplyText';
+import { extractSemanticTranscriptItemFromDecryptedPayload } from './transcript/extractSemanticTranscriptItem';
 import type { SessionStoredContentCryptoContext } from '@/session/transport/encryption/sessionStoredContentCodec';
 import type { CliServerFeaturesSnapshot } from '@/features/serverFeaturesClient';
 import type { RawSessionRecord } from '@/session/transport/http/sessionsHttp';
@@ -55,7 +57,7 @@ type GetSessionTranscriptParams = Readonly<{
   maxRawPayloadChars?: number | null;
   /** Internal single-row mode used only by Session-list last-message previews. */
   sessionListPreview?: true;
-  /** The standalone history snapshot has no per-Session cursor. */
+  /** Standalone history snapshots read Direct content or include inherited stored rows. */
   includeInheritedHistory?: true;
   projection?: 'externalShareableV1';
   callerPluginId?: string | null;
@@ -222,6 +224,10 @@ export async function getSessionTranscript(
     }
   }
 
+  if (params.includeInheritedHistory && sessionTarget.rawSession.currentStorageState === 'machine_only') {
+    return readOutsideHistorySnapshot(params, sessionTarget);
+  }
+
   const child = { ...sessionTarget, ownerMetadata };
   const historyView = sessionTarget.historyView;
   if (!params.includeInheritedHistory || !historyView?.ownerMetadata
@@ -285,6 +291,49 @@ export async function getSessionTranscript(
     if (remaining <= 0 || ancestor.hasMore) break;
   }
   return { ...result, items: pages.flat(), diagnostics };
+}
+
+async function readOutsideHistorySnapshot(
+  params: GetSessionTranscriptParams,
+  target: ResolvedSessionTransportTarget,
+): Promise<GetSessionTranscriptResult> {
+  const page = await readOutsideTranscriptPage({
+    target,
+    token: params.credentials.token,
+    maxItems: clampInt(params.limit, { min: 1, max: SESSION_TRANSCRIPT_GET_MAX_LIMIT, fallback: 20 }),
+    ...(params.signal ? { signal: params.signal } : {}),
+  });
+  if (!page.ok) return { ok: false, errorCode: page.errorCode, errorMessage: page.error };
+
+  const extracted = page.items.map((row, index) => extractSemanticTranscriptItemFromDecryptedPayload({
+    decrypted: row.raw,
+    row: { id: row.id, createdAt: row.createdAtMs, messageRole: row.messageRole },
+    index,
+    options: {
+      mode: 'transcript',
+      transcriptRoles: normalizeTranscriptRoles(params.roles),
+      includeTools: params.includeTools,
+      includeReasoning: params.includeReasoning,
+      includeEvents: params.includeEvents,
+      includeRaw: params.includeRaw,
+      includeStructuredPayload: params.includeStructuredPayload,
+      maxTextChars: params.maxCharsPerMessage,
+      maxPayloadChars: params.maxRawPayloadChars ?? null,
+    },
+  }));
+  return {
+    ok: true,
+    sessionId: target.sessionId,
+    items: extracted.flatMap(entry => entry.item ? [entry.item] : []),
+    nextCursor: page.nextCursor ?? null,
+    hasMore: page.hasMore,
+    diagnostics: {
+      rawRowsScanned: page.items.length,
+      pagesFetched: 1,
+      scanLimitReached: page.truncated === true,
+      payloadTruncations: extracted.filter(entry => entry.payloadTruncated).length,
+    },
+  };
 }
 
 /** One logical paged read retains its admitted Session and crypto context. */
