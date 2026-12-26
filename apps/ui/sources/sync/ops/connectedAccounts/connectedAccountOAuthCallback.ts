@@ -55,44 +55,62 @@ export type ConnectedAccountOAuthCallbackController = Readonly<{
     complete(account?: ConnectedAccountOAuthCallbackInput['account']): Promise<ConnectedAccountOAuthCallbackOutcome>;
 }>;
 
-type Rejection = Extract<ConnectedAccountAttemptResponse, { status: 'rejected' }>;
+type OAuthSettlement = Extract<ConnectedAccountAttemptResponse, { status: 'connected' | 'rejected' }>;
 type AccountAddress = Pick<NonNullable<ConnectedAccountOAuthCallbackInput['account']>, 'serverId' | 'expectedAccountId'>;
-const denialListeners = new Map<string, Set<(response: Rejection) => void>>();
+const settlementListeners = new Map<string, Set<(response: OAuthSettlement) => void>>();
 
-function denialAddress(account: AccountAddress, state: string): string {
-    return JSON.stringify(['happier.connected-account.oauth-denial', account.serverId, account.expectedAccountId, state]);
+function settlementAddress(account: AccountAddress, state: string): string {
+    return JSON.stringify(['happier.connected-account.oauth-settlement', account.serverId, account.expectedAccountId, state]);
 }
 
-function openDenialChannel(address: string): BroadcastChannel | undefined {
+function openSettlementChannel(address: string): BroadcastChannel | undefined {
     if (typeof window === 'undefined' || typeof BroadcastChannel !== 'function') return;
     try { return new BroadcastChannel(address); } catch { return; }
     return undefined;
 }
 
 /** Observe the settled result for the exact state minted for this mounted sheet. */
-export function subscribeToConnectedAccountOAuthDenial(account: AccountAddress, authorizationUrl: string,
-    listener: (response: Rejection) => void): (() => void) | undefined {
+export function subscribeToConnectedAccountOAuthSettlement(account: AccountAddress, authorizationUrl: string,
+    listener: (response: OAuthSettlement) => void): (() => void) | undefined {
     let state: string | null;
     try { state = new URL(authorizationUrl).searchParams.get('state'); } catch { return; }
     if (!state) return;
-    const address = denialAddress(account, state);
-    const channel = openDenialChannel(address);
+    const address = settlementAddress(account, state);
+    const channel = openSettlementChannel(address);
     if (channel) {
         channel.onmessage = event => {
             const parsed = ConnectedAccountAttemptResponseSchema.safeParse(event.data);
-            if (parsed.success && parsed.data.status === 'rejected' && parsed.data.code === 'connected_account_oauth_denied') {
+            if (parsed.success && (parsed.data.status === 'connected'
+                || (parsed.data.status === 'rejected' && parsed.data.code === 'connected_account_oauth_denied'))) {
                 listener(parsed.data);
             }
         };
         return () => channel.close();
     }
-    const listeners = denialListeners.get(address) ?? new Set();
+    const listeners = settlementListeners.get(address) ?? new Set();
     listeners.add(listener);
-    denialListeners.set(address, listeners);
+    settlementListeners.set(address, listeners);
     return () => {
         listeners.delete(listener);
-        if (listeners.size === 0) denialListeners.delete(address);
+        if (listeners.size === 0) settlementListeners.delete(address);
     };
+}
+
+function publishOAuthSettlement(account: AccountAddress, state: string, response: OAuthSettlement): void {
+    const address = settlementAddress(account, state);
+    const channel = openSettlementChannel(address);
+    if (!channel) {
+        for (const listener of settlementListeners.get(address) ?? []) listener(response);
+        return;
+    }
+    // The state stays in the per-attempt address. The message carries the result only.
+    try {
+        channel.postMessage(response);
+    } catch {
+        // Delivery to another tab cannot undo the settled sign-in.
+    } finally {
+        channel.close();
+    }
 }
 
 async function settleDenial(account: ConnectedAccountOAuthCallbackInput['account'], attemptId: string,
@@ -112,14 +130,7 @@ async function settleDenial(account: ConnectedAccountOAuthCallbackInput['account
         if (settled.code !== 'connected_account_oauth_denied') return fallback;
         const diagnostic = ConnectedAccountOAuthDenialDiagnosticSchema.safeParse(settled.diagnostic);
         if (!diagnostic.success) return fallback;
-        const address = denialAddress(account, completion.state);
-        // Send only the attempt result. The state stays in the private per-attempt address.
-        const channel = openDenialChannel(address);
-        if (channel) {
-            try { channel.postMessage(settled); } finally { channel.close(); }
-        } else {
-            for (const listener of denialListeners.get(address) ?? []) listener(settled);
-        }
+        publishOAuthSettlement(account, completion.state, settled);
         const { denial, providerName, retry, machineId } = diagnostic.data;
         return { kind: 'denied', denial, providerName,
             retry: () => runConnectedAccountAuthenticationAction({ ...account, machineId, command: retry }),
@@ -212,6 +223,9 @@ async function completeCapturedCallback(
         && (settled.account.service.pluginId !== protocol.service.pluginId || settled.account.service.localId !== protocol.service.localId))) {
         return { kind: 'unfinished', answer, response: settled };
     }
+    const { requestId: _requestId, ...receipt } = settled;
+    publishOAuthSettlement(account, response.state, receipt);
+
     const { normalizeInternalReturnPath } = await import('@/utils/path/routeUtils');
     assertCurrent();
     let retainedReturn: string | null = null;

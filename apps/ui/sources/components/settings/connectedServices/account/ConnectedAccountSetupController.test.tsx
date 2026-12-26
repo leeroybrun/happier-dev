@@ -1694,7 +1694,7 @@ describe('ConnectedAccountSetupController real ownership', () => {
         } finally { await screen.unmount(); }
     });
 
-    it.each(['oauth', 'device', 'oauthDenial'] as const)('retires the acknowledged %s form when the attempt settles', async settlement => {
+    it.each(['oauth', 'device', 'oauthDenial', 'oauthReturn'] as const)('retires the acknowledged %s form when the attempt settles', async settlement => {
         const kind = settlement === 'device' ? 'device' : 'oauth';
         const denial = { error: 'invalid_scope', errorDescription: 'Workspace and project access must be requested at the same level.' };
         const callbackUrl = 'http://127.0.0.1:4000/auth/callback';
@@ -1780,11 +1780,24 @@ describe('ConnectedAccountSetupController real ownership', () => {
                 expect(transactions.size).toBe(0);
                 return;
             }
-            if (kind === 'oauth') {
-                await act(async () => screen.changeTextByTestId(formId, `${callbackUrl}?code=accepted-code&state=${state}`));
-                expect(getActiveUnsavedChangesGuard()?.isDirtyRef.current).toBe(true);
+            if (settlement === 'oauthReturn') {
+                const { completeConnectedAccountOAuthCallback, CONNECTED_ACCOUNT_OAUTH_CALLBACK_PROTOCOL } =
+                    await import('@/sync/ops/connectedAccounts/connectedAccountOAuthCallback');
+                const scope = getActiveServerAccountScope()!;
+                await act(async () => {
+                    const url = `${callbackUrl}?${new URLSearchParams({ code: 'accepted-code', state })}`;
+                    const outcome = await completeConnectedAccountOAuthCallback({ callbackUrl: url, account: {
+                        serverId: scope.serverId, expectedAccountId: scope.accountId, assertCurrent: captured.assertCurrent,
+                    } }, { ...CONNECTED_ACCOUNT_OAUTH_CALLBACK_PROTOCOL, callbackUrl });
+                    expect(outcome).toMatchObject({ kind: 'connected' });
+                });
+            } else {
+                if (kind === 'oauth') {
+                    await act(async () => screen.changeTextByTestId(formId, `${callbackUrl}?code=accepted-code&state=${state}`));
+                    expect(getActiveUnsavedChangesGuard()?.isDirtyRef.current).toBe(true);
+                }
+                await screen.pressByTestIdAsync(kind === 'device' ? 'connected-account-device:poll' : 'connected-account-oauth:submit');
             }
-            await screen.pressByTestIdAsync(kind === 'device' ? 'connected-account-device:poll' : 'connected-account-oauth:submit');
             await vi.waitFor(() => expect(onConnected).toHaveBeenCalledWith({ service, accountId: 'new-account' }));
             expect(completions).toEqual([{ dirty: false, formPresent: false }]);
             await screen.update(element());

@@ -100,7 +100,7 @@ import {
     captureActiveServerAccountScopeCurrentness,
 } from '@/sync/domains/scope/activeServerAccountScope';
 import { serverAccountScopeKeySuffix } from '@/sync/domains/scope/serverAccountScope';
-import { subscribeToConnectedAccountOAuthDenial } from '@/sync/ops/connectedAccounts/connectedAccountOAuthCallback';
+import { subscribeToConnectedAccountOAuthSettlement } from '@/sync/ops/connectedAccounts/connectedAccountOAuthCallback';
 
 import {
     readConnectedServiceSettingsErrorCode,
@@ -1109,7 +1109,7 @@ const ConnectedAccountServiceController = React.memo(
     React.useEffect(() => {
         if (attempt?.status !== 'awaitingOAuth' || !attempt.authorizationUrl || !('scope' in accountLifetime)) return;
         const requestEpoch = setupAttemptEpochRef.current;
-        return subscribeToConnectedAccountOAuthDenial({ serverId: accountLifetime.scope.serverId,
+        return subscribeToConnectedAccountOAuthSettlement({ serverId: accountLifetime.scope.serverId,
             expectedAccountId: accountLifetime.scope.accountId }, attempt.authorizationUrl, response => {
             if (response.attemptId === attempt.attemptId) void acceptAttemptResponse(response, requestEpoch);
         });
