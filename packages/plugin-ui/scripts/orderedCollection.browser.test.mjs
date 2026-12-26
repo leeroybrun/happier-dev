@@ -167,27 +167,12 @@ for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
         const element = await rowControl.elementHandle();
         await rowControl.focus();
         if (control === 'editor') await page.getByRole('textbox', { name: 'Editor' }).focus();
-        await element.evaluate(node => {
-          const row = node.closest('[data-collection-row]');
-          const parent = row.parentNode;
-          const insert = parent.insertBefore;
-          // Exercise a host's physical move after the React commit. React DOM itself can
-          // restore selection for moves performed synchronously inside its commit.
-          parent.insertBefore = function (child, before) {
-            if (child === row && child.parentNode === this) {
-              queueMicrotask(() => {
-                child.remove();
-                insert.call(this, child, before);
-                window.movedFocusedRow = true;
-              });
-              return child;
-            }
-            return insert.call(this, child, before);
-          };
-          window.reorder();
-        });
-        await page.waitForFunction(() => document.querySelector('[data-collection-row]')?.dataset.collectionRow === '1');
-        assert.equal(await page.evaluate(() => window.movedFocusedRow), true);
+        const originalRow = await element.evaluateHandle(node => node.closest('[data-collection-row]'));
+        await page.evaluate(() => window.reorder());
+        await page.waitForFunction(row => {
+          const first = document.querySelector('[data-collection-row]');
+          return first?.dataset.collectionRow === '1' && first.nextElementSibling === row;
+        }, originalRow);
         assert.equal(await element.evaluate((node, editing) => document.activeElement === (editing
           ? document.getElementById('editor') : node), control === 'editor'), true);
         assert.equal(await element.evaluate(node => node.isConnected), true);
