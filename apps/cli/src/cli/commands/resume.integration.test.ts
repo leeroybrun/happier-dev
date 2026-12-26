@@ -10,7 +10,9 @@ import {
   sealEncryptedDataKeyEnvelopeV1,
 } from '@happier-dev/protocol';
 import { createAccountEncryptionCurrentnessFixture } from '@/testkit/backends/sessionFixtures';
+import { resolveRequestedSessionDirectory } from '@/agent/runtime/resolveRequestedSessionDirectory';
 import type { SessionAttachSecret } from '@/agent/runtime/sessionAttach';
+import { partitionProviderSessionArgs } from '@/cli/providerSessionArgPartition';
 import { SESSION_MACHINE_ID, startSessionCommandHome } from './session/run/sessionCommandHome.testkit';
 
 const { mockIo } = vi.hoisted(() => ({ mockIo: vi.fn() }));
@@ -146,7 +148,7 @@ describe('happier resume command (integration)', () => {
     reloadConfiguration();
   });
 
-  it('fetches encrypted session, decrypts metadata, and passes attach file to the agent handler', async () => {
+  it('reopens the saved directory from a different launcher directory and passes the encrypted attach file', async () => {
     const { handleResumeCommand } = await import('./resume');
     const { readSessionAttachFromFile } = await import('@/agent/runtime/sessionAttach');
 
@@ -178,6 +180,12 @@ describe('happier resume command (integration)', () => {
             observedArgs = context.args;
             observedCwdRealpath = await realpath(process.cwd());
             observedAttachEnv = process.env.HAPPIER_SESSION_ATTACH_FILE;
+            const parsed = partitionProviderSessionArgs({ args: context.args, providerSubcommand: agentId });
+            const launchDirectory = resolveRequestedSessionDirectory({
+              requestedDirectory: parsed.directory,
+              env: { HAPPIER_STACK_INVOKED_CWD: previousCwd },
+            });
+            expect(launchDirectory).toBe(sessionDirectory);
             const attach = await readSessionAttachFromFile(context.directSessionLaunch!.sessionAttachFilePath!);
             expect(attach).not.toBeNull();
             observedAttach = attach;
@@ -205,6 +213,7 @@ describe('happier resume command (integration)', () => {
       'sess_integration_123',
       '--resume',
       'claude_vendor_session_1',
+      `--cd=${sessionDirectory}`,
       '--started-by',
       'terminal',
     ]);

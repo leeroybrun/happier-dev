@@ -403,6 +403,8 @@ export async function handleResumeCommand(
   });
 
   try {
+    // Backend launchers prefer explicit directory intent over the original terminal's cwd hints.
+    const directoryArg = `--cd=${directory}`;
     chdirFn(directory);
 
     if (configuredAcpBackendId) {
@@ -416,6 +418,7 @@ export async function handleResumeCommand(
           rawSession.id,
           '--resume',
           vendorResumeId,
+          directoryArg,
           '--started-by',
           'terminal',
           ...(providerResumeSelection
@@ -446,6 +449,7 @@ export async function handleResumeCommand(
           agentId,
           '--existing-session', rawSession.id,
           '--resume', vendorResumeId,
+          directoryArg,
           '--started-by', 'terminal',
           ...(providerResumeSelection
             ? ['--model-selection-v1', serializeSessionModelSelection(providerResumeSelection)]
