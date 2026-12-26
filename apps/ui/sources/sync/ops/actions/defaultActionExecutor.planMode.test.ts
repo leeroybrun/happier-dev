@@ -698,9 +698,10 @@ describe('default Action executor mode and catalog contracts', () => {
     } finally { daemonAnswer = previousAnswer; }
   });
 
-  it.each(['text', 'text, Machine list not settled', 'text, managed folder', 'text while starting', 'text after Stop', 'composer Send after Stop', 'text after Stop, Machine list not settled', 'text after a crash', 'text queued after Stop', 'resume', 'resume, Machine list not settled', 'resume, managed folder', 'resume by an automation', 'resume, start refused', 'resume, computer goes away', 'resume, request cancelled', 'resume, taken before the Session shows', 'resume, access ends', 'reply', 'files', 'files in the composer', 'files gone', 'files after Stop', 'delete'] as const)('sends nothing to a Machine that runs the Session without the person\'s sign-in (%s)', async kind => {
+  it.each(['text', 'text to a conversation', 'text, Machine list not settled', 'text, managed folder', 'text while starting', 'text after Stop', 'composer Send after Stop', 'text after Stop, Machine list not settled', 'text after a crash', 'text queued after Stop', 'resume', 'resume, Machine list not settled', 'resume, managed folder', 'resume by an automation', 'resume, start refused', 'resume, computer goes away', 'resume, request cancelled', 'resume, taken before the Session shows', 'resume, access ends', 'reply', 'files', 'files in the composer', 'files gone', 'files after Stop', 'delete'] as const)('sends nothing to a Machine that runs the Session without the person\'s sign-in (%s)', async kind => {
     const sessionId = `session-without-sign-in-${kind.replaceAll(/[^a-z]+/g, '-')}`;
     const composer = kind === 'composer Send after Stop';
+    const recipient = kind === 'text to a conversation' ? { kind: 'execution_run', runId: 'private-conversation' } as const : undefined;
     const isText = kind.startsWith('text') || composer;
     const isResume = kind.startsWith('resume');
     const hasFiles = kind.startsWith('files');
@@ -734,18 +735,18 @@ describe('default Action executor mode and catalog contracts', () => {
       session: { ...baseline.capabilities.session, pendingInput: { protocolVersion: 3 } } } });
     const { primeServerFeaturesSnapshot } = await import('@/sync/api/capabilities/serverFeaturesClient');
     primeServerFeaturesSnapshot({ serverId, snapshot: { status: 'ready', features } });
-    const pendingPath = `/v2/sessions/${sessionId}/pending`;
+    const pendingPath = recipient ? `/v2/sessions/${sessionId}/execution-runs/${recipient.runId}/pending` : `/v2/sessions/${sessionId}/pending`;
     const waitingInputs: unknown[] = [];
     const sessionCalls: string[] = [];
     homes.answer(serverId, `POST ${pendingPath}`, { select: input => {
       waitingInputs.push(input);
       sessionCalls.push('waits');
-      return { body: { requestedAction: { v: 1, kind: 'send_now' }, pending: { localId: 'without-sign-in' } } };
+      return { body: { requestedAction: { v: 1, kind: 'send_now' }, pending: { localId: 'without-sign-in', ...(recipient ? { recipient } : {}) } } };
     } });
     homes.answer(serverId, `/v1/sessions/${sessionId}`, { body: { success: true } });
     // A message goes out through the Home's own copy of the Session, so it doesn't depend on a mounted one.
     if (isText || hasFiles) storage.setState({ sessions: {} });
-    const send = { sessionId, message: 'Go on', localId: 'without-sign-in',
+    const send = { sessionId, message: 'Go on', localId: 'without-sign-in', ...(recipient ? { recipient } : {}),
       ...(ended && !queued && !composer ? {} : { requestedAction: { v: 1, kind: queued ? 'enqueue' : 'send_now' } }) };
     const { createFrontDoorActionExecute } = await import('./frontDoorRuntimeActionExecutor');
     let execute = createFrontDoorActionExecute(createDefaultActionExecutor());
@@ -841,6 +842,9 @@ describe('default Action executor mode and catalog contracts', () => {
     if (kind === 'files gone') expect(draftFiles().map(draft => draft.targetUploadedCheckpoints)).toEqual([[]]);
     if (filesWait) expect(waitingInputs[0]).toMatchObject({ content: { t: 'plain', v: { meta: { happier: { payload: { attachments: [{ name: 'note.txt' }] } } } } } });
     expect(waitingInputs).toHaveLength(isText || isResume || filesWait ? 1 : 0);
+    if (recipient) expect(waitingInputs[0]).toMatchObject({ content: { t: 'plain', v: {
+      content: { type: 'text', text: 'Go on' }, meta: { happier: { payload: { recipient } } },
+    } } });
     // Their Resume waits at the Home as a message would, and only its sealed content says that it's none.
     if (isResume) expect(waitingInputs[0]).toMatchObject({ messageRole: 'user', requestedAction: { v: 1, kind: 'enqueue' },
       content: { t: 'plain', v: SESSION_OPEN_REQUEST_V1 } });

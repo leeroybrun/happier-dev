@@ -295,7 +295,9 @@ export function connectUiActionClient(params: Readonly<{
         confirmed: PortableActionExecutor['execute'];
         usesDefaultExecutor?: true;
     }>;
-    submitSessionMessage(sessionId: string, text: string): Promise<Readonly<{ type: string; errorCode?: string; errorMessage?: string }>>;
+    submitSessionMessage(sessionId: string, text: string, file?: Readonly<{ name: string; bytes: Uint8Array<ArrayBuffer> }>,
+        recipient?: import('@happier-dev/protocol/messages/structured/participantMessageV1').ParticipantRecipientV1):
+        Promise<Readonly<{ type: string; errorCode?: string; errorMessage?: string }>>;
     openSession(sessionId: string): Promise<Readonly<{ text(): string; close(): void; issue(): unknown; readAgain(): Promise<void>; readOlder(): Promise<void>;
         status(): Promise<Readonly<{ state: string; stop: boolean; active: boolean; presence: unknown; latestTurnStatus: unknown; followEnded: string | null }>>;
         openFile(name: string): Promise<string | null>;

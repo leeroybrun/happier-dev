@@ -1,12 +1,12 @@
-import { REVIEW_START_ACTION_ID_V1, WORKFLOW_RUN_START_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { REVIEW_NEW_ROUND_ACTION_ID_V1, REVIEW_START_ACTION_ID_V1, WORKFLOW_RUN_START_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { actionTargetUnavailable, type ActionExecuteFailure } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { type ActionExecutorContext, type ActionId } from '@happier-dev/protocol/actions';
 import { readHostReviewedChildOperationV1 } from '@happier-dev/protocol/actions/actionExecutor';
 import { WorkflowRunStartRequestV1Schema } from '@happier-dev/protocol/workflows/actionsV1';
-import { ReviewRoundBindingV1Schema } from '@happier-dev/protocol/reviews/reviewRoundBindingV1';
+import { ReviewNewRoundInputV1Schema } from '@happier-dev/protocol/reviews/reviewRoundActionsV1';
+import { ReviewRoundBindingV1Schema, takeNamedReviewV1 } from '@happier-dev/protocol/reviews/reviewRoundBindingV1';
 import { getActionSpec } from '@happier-dev/protocol/actions/actionSpecs';
 import { projectReviewNewRoundRunInvocationV1 } from '@happier-dev/protocol/actions/executor/executionRuns';
-import { takeNamedReviewV1 } from '@happier-dev/protocol/reviews/reviewRoundBindingV1';
 import { projectExternalActionRequesterInvocationV1, type ExternalActionRequesterInvocationV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { randomUUID } from '@/platform/randomUUID';
 import type { LazyActionAccountContext } from './actionAccountContext';
@@ -58,13 +58,17 @@ export function createUiAccountActionTransport(params: Readonly<{
         if (reviewRun) args = { ...args, ...reviewRun };
         const { input, reviewDiscussionId: existingReview } = takeNamedReviewV1(args.actionId, args.input);
         let reviewDiscussionId = existingReview;
-        if (args.actionId === WORKFLOW_RUN_START_ACTION_ID_V1 && args.context.presentUserConfirmation?.requesterDisclosure
-            && readHostReviewedChildOperationV1(args.context, args.actionId, input)?.parent.actionId === REVIEW_START_ACTION_ID_V1) {
-            // Only the original Review's own composed program can lend its Discussion key.
-            const start = WorkflowRunStartRequestV1Schema.safeParse(input);
-            const round = ReviewRoundBindingV1Schema.safeParse(start.success ? start.data.inputs?.reviewRound : undefined);
-            if (!round.success) return { ok: false, errorCode: 'review_record_unavailable', error: 'review_record_unavailable', effectAttempted: false };
-            reviewDiscussionId = round.data.reviewId;
+        if (args.actionId === WORKFLOW_RUN_START_ACTION_ID_V1 && args.context.presentUserConfirmation?.requesterDisclosure) {
+            const parent = readHostReviewedChildOperationV1(args.context, args.actionId, input)?.parent;
+            if (parent?.actionId === REVIEW_START_ACTION_ID_V1) {
+                const start = WorkflowRunStartRequestV1Schema.safeParse(input);
+                const round = ReviewRoundBindingV1Schema.safeParse(start.success ? start.data.inputs?.reviewRound : undefined);
+                if (!round.success) return { ok: false, errorCode: 'review_record_unavailable', error: 'review_record_unavailable', effectAttempted: false };
+                reviewDiscussionId = round.data.reviewId;
+            } else if (parent?.actionId === REVIEW_NEW_ROUND_ACTION_ID_V1) {
+                const round = ReviewNewRoundInputV1Schema.safeParse(parent.input);
+                if (round.success && 'continuedReviewId' in round.data) reviewDiscussionId = round.data.continuedReviewId;
+            }
         }
         args = { ...args, input };
         try {

@@ -22,6 +22,41 @@ import { AutomationActionRunEvidenceV1Schema } from '../automations/automationAc
 import type { ActionExecutorContext, ActionExecutorDeps } from './executor/types.js';
 
 describe('committed Review source admission', () => {
+  it('replays the accepted comparison placement without reopening the requester’s Session', async () => {
+    const records = createInMemoryReviewRecordPortV1();
+    const source = { kind: 'workingTree', area: 'both' } as const;
+    const target = { kind: 'machine', machineId: 'original-computer' } as const;
+    const capture = { cwd: '/guest/worktree', source, sessionId: 'guest-session' };
+    const previousId = 'a'.repeat(64);
+    const nextId = 'b'.repeat(64);
+    const { reviewRound } = await records.start({
+      reviewId: 'guest-round', title: 'Guest Review', sourceKind: 'workflow', subjectKind: 'comparison',
+      sourceSessionId: capture.sessionId, workflowRunId: 'first-run', reviewerIds: ['step-1-reviewer-1'],
+      comparisonId: previousId, comparisonCapture: { target, input: { ...capture, comparisonId: previousId } },
+      startedAt: 1, initialState: 'completed',
+    });
+    const executor = createActionExecutor({
+      reviewRecords: () => records,
+      sessionStatusGet: async () => ({ ok: false, code: 'requester_session_custody_unavailable' }),
+      scmActionExecute: async ({ input, context }) => {
+        expect(input).toMatchObject(capture);
+        expect(context.externalActionTarget).toEqual(target);
+        return { success: true, comparison: { id: nextId, source, repository: { rootPath: capture.cwd },
+          endpoints: { before: 'HEAD', after: 'worktree' }, inventory: { state: 'complete', files: [], reasons: [] } },
+          metadata: { source, sourceKey: nextId } };
+      },
+    });
+    const reviewInput = { sessionId: capture.sessionId, instructions: 'Review again.',
+      reviewers: [{ kind: 'engine', engineId: 'codex' }] };
+    const result = await executor.execute('review.prepare_round', {
+      reviewRound, reviewInput, comparisonCapture: capture, previousRoundContext: { runId: 'first-run' },
+    }, { surface: 'agent', actionCaller: { kind: 'workflowRun', runId: 'next-run',
+      authorization: { principal: { kind: 'host' }, admittedPermissionCeiling: 'default' } },
+    });
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true, result: { comparisonId: nextId } });
+    expect((await records.read('guest-round'))?.rounds[1]?.comparisonCapture?.target).toEqual(target);
+  });
+
   it('links each prepared round to the Workflow that admitted it', async () => {
     const records = createInMemoryReviewRecordPortV1();
     const executor = createActionExecutor({ reviewRecords: () => records });

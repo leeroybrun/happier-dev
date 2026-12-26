@@ -3,14 +3,17 @@ import { DiscussionCreateInputV1Schema, DiscussionCreateResultV1Schema, Discussi
 import { DiscussionSecondOpinionStartInputV1Schema, readDiscussionSecondOpinionReviewerLaunchV1, type DiscussionSecondOpinionStartResultV1 } from '../../discussions/secondOpinionActions.js';
 import { DiscussionSecondOpinionPreviewResponseV1Schema, resolveDiscussionSecondOpinionSourceGrantsV1, type DiscussionSecondOpinionPreviewInputV1,
   type DiscussionSecondOpinionPreviewV1, type DiscussionSecondOpinionSourceV1 } from '../../discussions/secondOpinion.js';
-import { sameStrictJsonValue } from '../../json/strictJsonValue.js';
+import { projectNativeJsonValueForTransport, sameStrictJsonValue, type JsonValue } from '../../json/strictJsonValue.js';
 import { locateDocPassageV1 } from '../../artifacts/artifactPassageV1.js';
 import { DocReadResultV1Schema } from '../../artifacts/artifactCollaborationActionsV1.js';
 import { projectSessionSpawnNewRefusalFailureV1, SessionSpawnNewResultV1Schema } from '../../sessions/creation/sessionSpawnNewResultV1.js';
 import type { DiscussionAddressV1 } from '../../discussions/references.js';
 import type { ActionExecuteFailure, ActionExecuteResult } from '../actionExecutionResult.js';
 import { ActionApprovalRequestCreatedResultSchema } from '../actionExecutionResult.js';
-import type { ActionId } from '../actionIds.js';
+import { DISCUSSION_SECOND_OPINION_START_ACTION_ID_V1 } from '../../discussions/idsV1.js';
+import { WORKFLOW_RUN_START_ACTION_ID_V1, type ActionId } from '../actionIds.js';
+import { isPresentUserHostInvocation } from '../invocationAuthority.js';
+import { invokeHostReviewedChildV1 } from './deploymentRoleChild.js';
 import { SessionTranscriptGetResultSchema } from '../actionSpecs.js';
 import type { ActionExecutorContext, ActionExecutorDeps } from './types.js';
 import { deriveWorkflowReplacementId } from '../../workflows/workflowInvocationIdentityV1.js';
@@ -252,10 +255,20 @@ export async function executeDiscussionSecondOpinionV1(input: unknown, deps: Act
     if (multiple) {
       stage = 'workflow';
       const runId = deriveWorkflowReplacementId(['discussion.second_opinion', discussion, request.retry.questionLocalId]);
-      const started = await child('workflow.run.start', { runId, source: { kind: 'catalog', workflow: 'builtin:fresh-opinions' },
+      const workflowInput = { runId, source: { kind: 'catalog', workflow: 'builtin:fresh-opinions' },
         inputs: { question: request.question, participants: sessionIds.map(sessionId => ({ kind: 'session', session: { serverId: discussion!.serverId, sessionId } })) },
         origin: { kind: 'discussion', discussion, addressingMessageId: message.data.message.id },
-        onComplete: { kind: 'originating_discussion' } }, workflowContext);
+        onComplete: { kind: 'originating_discussion' } };
+      const started = workflowContext.surface === 'ui' && !workflowContext.actionRequestAttributionV1
+        && isPresentUserHostInvocation(workflowContext)
+        ? await invokeHostReviewedChildV1({
+          parent: { actionId: DISCUSSION_SECOND_OPINION_START_ACTION_ID_V1,
+            input: projectNativeJsonValueForTransport(request) as Record<string, JsonValue> },
+          context: workflowContext,
+          child: { action: WORKFLOW_RUN_START_ACTION_ID_V1, role: WORKFLOW_RUN_START_ACTION_ID_V1, input: workflowInput },
+          execute: (input, context) => child(WORKFLOW_RUN_START_ACTION_ID_V1, input, context),
+        })
+        : await child(WORKFLOW_RUN_START_ACTION_ID_V1, workflowInput, workflowContext);
       if (!started.ok) return pending(started);
       const result = WorkflowRunStartResultV1Schema.safeParse(started.result);
       if (!result.success || result.data.run.id !== runId) return pending('invalid_action_output');

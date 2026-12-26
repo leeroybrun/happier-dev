@@ -1,14 +1,17 @@
 import * as React from 'react';
 import { t } from '@/text';
 import { act } from 'react-test-renderer';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { DiscussionSecondOpinionPreviewV1Schema } from '@happier-dev/protocol/discussions/secondOpinion';
 import { DiscussionCreateRequestV1Schema } from '@happier-dev/protocol/discussions/api';
+import { ExternalActionExecutionAuthorizationRequestV1Schema } from '@happier-dev/protocol/actions/externalActionApi';
 import { createDeferred, createMachineFixture, renderScreen, standardCleanup } from '@/dev/testkit';
 import { createPlainSessionByIdResponseFixture, createSessionAccessFixture, createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import { createSessionListQuerySourceHarness, type SessionListQuerySourceHarness } from '@/dev/testkit/harness/sessionListQuerySourceHarness';
 import { setRuntimeFetch } from '@/utils/system/runtimeFetch';
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
+import { createMachineReadBatchResponseFixture, createPlainSharedMachineRowFixture } from '@/dev/testkit/fixtures/machineFixtures';
+import { servedMachineActionRelayInstallationPublicKey } from '@/dev/testkit/harness/externalActionAccountHttpBoundary';
 import { answerDiscussionThreadForTests, waitForHomeGovernance } from '@/dev/testkit/harness/homeGovernanceHarness';
 import { publishMachineActivityForTest } from '@/dev/testkit/harness/machinePresence';
 import { ListOptionPressable } from '@/components/ui/lists/listOptionSetPosition';
@@ -51,10 +54,13 @@ function SourcePaneProbe(props: { scopeId: string }) {
   sourcePane = useAppPaneScope(props.scopeId);
   return null;
 }
-beforeEach(async () => {
-  boundary = await createSessionListQuerySourceHarness();
-});
-afterEach(async () => { await act(async () => Modal.hideAll()); await standardCleanup(); await boundary.dispose(); });
+const workflowHomeId = 'srv_review_discussion_home';
+async function setUpBoundary(options?: Parameters<typeof createSessionListQuerySourceHarness>[0]) {
+  const harness = await createSessionListQuerySourceHarness(options);
+  onTestFinished(() => harness.dispose());
+  boundary = harness;
+}
+afterEach(async () => { await act(async () => Modal.hideAll()); await standardCleanup(); });
 
 async function expectDiagnostic(screen: Awaited<ReturnType<typeof renderScreen>>, state: 'failed' | 'pending', code: string) {
   const prefix = `second-opinion.${state}`;
@@ -64,20 +70,23 @@ async function expectDiagnostic(screen: Awaited<ReturnType<typeof renderScreen>>
   expect(screen.getTextContent()).toContain(code);
 }
 
-function setSharing(serverId: string, enabled: boolean) {
+function setSharing(serverId: string, enabled: boolean, workflowHomeId?: string) {
   const features = createRootLayoutFeaturesResponse({ features: { sharing: { session: { enabled } },
     sessions: { enabled: true, filteredListing: { enabled: true }, conversations: { enabled: true } },
-    encryption: { plaintextStorage: { enabled: true } } } });
+    encryption: { plaintextStorage: { enabled: true } }, ...(workflowHomeId ? {
+      workflows: { enabled: true }, machines: { enabled: true, accessClassRead: { enabled: true } },
+    } : {}) }, ...(workflowHomeId ? { capabilities: { serverIdentity: { serverIdentityId: workflowHomeId } } } : {}) });
   boundary.http.answer(serverId, '/v1/features', { body: features });
   boundary.http.answer(serverId, '/v1/features/authenticated', { body: features });
   primeServerFeaturesSnapshot({ serverId, snapshot: { status: 'ready', features } });
 }
 
 async function mount(options: { sharingEnabled?: boolean; intent?: 'second_opinion' | 'discuss'; pane?: boolean; sheet?: boolean; longList?: boolean;
-  sourceText?: string; directory?: string; resultAndMarkers?: boolean; approvalReview?: boolean; suggestion?: 'pending'; machines?: Readonly<Record<string, 'on' | 'off'>> } = {}) {
+  sourceText?: string; directory?: string; resultAndMarkers?: boolean; approvalReview?: boolean; suggestion?: 'pending'; machines?: Readonly<Record<string, 'on' | 'off'>>; sharedWorkflow?: boolean } = {}) {
+  await setUpBoundary(options.sharedWorkflow ? { secondaryServerIdentityId: workflowHomeId } : undefined);
   const serverId = boundary.serverIds[1]!;
   const sourceText = options.sourceText ?? 'The source answer.';
-  setSharing(serverId, options.sharingEnabled ?? true);
+  setSharing(serverId, options.sharingEnabled ?? true, options.sharedWorkflow ? workflowHomeId : undefined);
   const sessionIds = ['source-session', 'reviewer-session', 'unopened-session', ...(options.longList ? ['extra-reviewer-1', 'extra-reviewer-2', 'extra-reviewer-3', 'extra-reviewer-4', 'extra-reviewer-5'] : [])];
   boundary.setRows(serverId, sessionIds);
   boundary.http.answer(serverId, '/v1/teams/list', { body: { items: [], nextCursor: null } });
@@ -150,7 +159,7 @@ async function mount(options: { sharingEnabled?: boolean; intent?: 'second_opini
     ? await (await import('@/dev/testkit/harness/mountedCurrentUiContext')).renderMountedCurrentUiContext(<ModalProvider>{content}</ModalProvider>)
     : await renderScreen(<AppPaneProvider>{content}</AppPaneProvider>);
   // The start has chosen its first suitable one and read what that one may see; each case begins from the person's own choice.
-  if (options.sharingEnabled !== false && options.intent !== 'discuss' && options.suggestion !== 'pending') {
+  if (!options.sharedWorkflow && options.sharingEnabled !== false && options.intent !== 'discuss' && options.suggestion !== 'pending') {
     await vi.waitFor(() => expect(screen.findByTestId('second-opinion.ask')?.props.disabled).toBe(false));
     const { requests } = boundary.http;
     for (let index = requests.length - 1; index >= 0; index -= 1) if (requests[index]!.path.split('?')[0] === previewPath) requests.splice(index, 1);
@@ -957,6 +966,62 @@ it('demands only the highlighted Session readiness and asks two reviewers as Fre
   await screen.unmount();
 });
 
+it('sends the guest’s Fresh opinions as one Workflow on the selected shared computer', async () => {
+  const { screen, serverId, previewPath } = await mount({ sharedWorkflow: true, approvalReview: true, machines: { 'review-machine': 'on' } });
+  const accountId = boundary.accountId(serverId);
+  answerDiscussionThreadForTests(boundary.http, serverId, { accountId, loseCreate: false, loseFirstRejoin: false });
+  boundary.http.answer(serverId, 'POST /v1/discussions/committed-thread/participants/invite', { body: {
+    discussionId: 'committed-thread', ownerAccountId: accountId, access: 'owner', grants: [], changed: true,
+  } });
+  const custodian = { accountId: 'machine-owner', displayName: 'Machine owner' };
+  const access = { custodian, role: 'use', resourceMode: 'plain', accessState: 'ready', sessionStart: 'scoped' } as const;
+  const machine = { ...createPlainSharedMachineRowFixture({ id: 'review-machine', custodianAccountId: custodian.accountId,
+    machine: createMachineFixture({ id: 'review-machine', active: true, activeAt: Date.now(),
+      installationPublicKey: await servedMachineActionRelayInstallationPublicKey() }) }), access, accessClass: 'full' };
+  boundary.http.answer(serverId, '/v1/machines', { body: [machine] });
+  boundary.http.answer(serverId, '/v1/machines/review-machine', { body: { machine } });
+  boundary.http.answer(serverId, 'POST /v1/machines/read-batch', { select: async input => ({
+    body: await createMachineReadBatchResponseFixture(input, id => id === machine.id ? machine : null).json(),
+  }) });
+  boundary.http.answer(serverId, 'GET /v1/machines/review-machine/access', { body: {
+    machineId: machine.id, custodian, access: { ...access, effectiveAccessClass: 'full' },
+    canManage: false, grants: [], ownDirectGrant: true, ownAccessSources: [],
+  } });
+  const mintPath = '/v1/actions/workflow.run.start/execution-authorization';
+  boundary.http.answer(serverId, mintPath, { status: 409, body: { error: 'invalid_request', code: 'target_unavailable' } });
+  const firstReviewer = 'second-opinion.reviewer:reviewer-session';
+  await vi.waitFor(() => expect(screen.findByTestId(firstReviewer), JSON.stringify({
+    visible: screen.getTextContent(), requests: boundary.http.requests.map(request => request.path),
+  })).not.toBeNull());
+  if (!chosenReviewerTiles(screen).some(tile => tile.props.testID === firstReviewer)) {
+    await screen.pressByTestIdAsync(firstReviewer);
+  }
+  await vi.waitFor(() => expect(boundary.http.requestsFor(previewPath)).toHaveLength(1));
+  await screen.pressByTestIdAsync('second-opinion.reviewer:unopened-session');
+  await vi.waitFor(() => expect(boundary.http.requestsFor(previewPath)).toHaveLength(2));
+  const places = screen.findAllByType(WorkflowProjectTargetControl)
+    .flatMap(control => control.props.onChange ? [control.props.onChange] : []);
+  expect(places.length).toBeGreaterThan(0);
+  await act(async () => { for (const choose of new Set(places)) choose({ machineId: machine.id, directory: '/work' }); });
+  const button = () => screen.findAllByType(RoundButton).find(button => button.props.testID === 'second-opinion.ask'
+    && !button.props.disabled);
+  await vi.waitFor(() => expect(button(), JSON.stringify({
+    visible: screen.getTextContent(), targets: screen.findAllByType(WorkflowProjectTargetControl).map(control => control.props.target),
+    requests: boundary.http.requests.slice(-20).map(request => request.path),
+  })).toBeDefined());
+  await act(async () => { await button()!.props.action(); });
+  await vi.waitFor(() => expect(boundary.http.requestsFor(mintPath), JSON.stringify({
+    requests: boundary.http.requests.slice(-12).map(request => request.path),
+    codes: screen.findAllByType(SurfaceStateCard).map(card => card.props.diagnosticCode),
+  })).toHaveLength(1));
+  expect(ExternalActionExecutionAuthorizationRequestV1Schema.parse(boundary.http.requestsFor(mintPath)[0]!.input))
+    .toMatchObject({ workflowRequesterConfirmation: {
+      runId: expect.any(String), inputDigest: expect.any(String),
+      requesterDisclosure: { custodianAccountId: custodian.accountId, effectiveAccessClass: 'full' },
+    } });
+  await screen.unmount();
+});
+
 it('keeps Fresh opinions from asking until it knows where to run, and surfaces the typed refusal', async () => {
   const { screen, serverId, previewPath } = await mount();
   storage.setState({ machineListByServerId: { ...storage.getState().machineListByServerId, [serverId]: [] } });
@@ -1050,6 +1115,7 @@ it.each([
   ['target_unavailable', { ok: false, errorCode: 'target_unavailable', error: 'target_unavailable',
     details: { reason: 'machine_installation_missing', requiredFact: 'machine_installation', remedy: 'register_machine' } }, null, false],
 ] as const)('words the refusal of a reviewer that could not start (%s) and leads to its repair', async (errorCode, failure, words, signIn) => {
+  await setUpBoundary();
   const { SecondOpinionNotice } = await import('./DiscussionSecondOpinionSheet');
   const serverId = boundary.serverIds[1]!;
   storage.setState({ machineListByServerId: { ...storage.getState().machineListByServerId, [serverId]: [createMachineFixture({ id: 'review-machine',

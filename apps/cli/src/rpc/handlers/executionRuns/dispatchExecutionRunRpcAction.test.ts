@@ -226,7 +226,7 @@ const CURRENT_AGENT_TARGET = {
 
 function createAgentExecutionRunStartExecutor(
   start: ExecutionRunHostBridgeContract['start'],
-  attached: Pick<Parameters<typeof createExecutionRunRpcActionExecutor>[0]['context'], 'attachedRequesterAuthorization'> = {},
+  attached: Pick<Parameters<typeof createExecutionRunRpcActionExecutor>[0]['context'], 'attachedRequesterAuthorization' | 'runtimeAccountId'> = {},
 ) {
   return createExecutionRunRpcActionExecutor({
     manager: {
@@ -823,16 +823,42 @@ describe('createExecutionRunRpcActionExecutor', () => {
   });
 
   // Another person's work this Run host already admitted, opened by Home.
-  const attachedRequester = () => {
+  const attachedRequester = (accountId = 'requester', actionId = 'execution.run.ensure_or_start') => {
     const target = { kind: 'session' as const, sessionId: 'sess_1' };
     const requestId = 'attached-request';
     return { attachedRequesterAuthorization: ExternalActionExecutionAuthorizationV1Schema.parse({ v: 1, token: 'verified-home-root', binding: {
-      accountId: 'requester', custodianAccountId: 'owner', authentication: { kind: 'account', tokenEpoch: 0 },
+      accountId, custodianAccountId: 'owner', authentication: { kind: 'account', tokenEpoch: 0 },
       accountEncryptionMode: 'plain', machineId: 'machine', installationId: 'installation', serverIdentityId: 'home',
-      actionId: 'execution.run.ensure_or_start', requestId, target,
+      actionId, requestId, target,
       requestEnvelopeDigest: computeExternalActionRequestEnvelopeDigestV1({ v: 1, requestId, target, input: {} }),
     } }) };
   };
+
+  it.each([
+    { requester: 'guest', via: 'signed', allowed: true },
+    { requester: 'different-account', via: 'signed', allowed: false },
+    { requester: 'guest', via: 'local peer', allowed: true },
+    { requester: 'different-account', via: 'local peer', allowed: false },
+  ])('binds a carried conversation draft from $requester via $via to the guest’s Session', async ({ requester, via, allowed }) => {
+    const start = vi.fn<ExecutionRunHostBridgeContract['start']>(async () => ({ runId: 'run_started_1', callId: 'call_started_1', sidechainId: 'sidechain_started_1' }));
+    const { attachedRequesterAuthorization } = attachedRequester(requester, 'execution.run.start');
+    const actionAutomationPort = createEmptyActionAutomationPort(requester);
+    onTestFinished(() => { actionAutomationPort.dispose(); });
+    const result = await createAgentExecutionRunStartExecutor(start, { runtimeAccountId: 'guest' }).execute(
+      'execution.run.start', draftStart(ownerDraft),
+      { ...ownerCall, surface: 'ui', actionCaller: { kind: 'host' },
+        ...(via === 'signed' ? { externalActionExecutionAuthorization: attachedRequesterAuthorization }
+          : { authority: 'account_automation' as const, admittedSessionRunStarter: { sessionId: ownerDraft.sessionId, accountId: requester } }),
+        actionAutomationPort },
+    );
+    if (allowed) {
+      expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+      expect(start.mock.calls[0]?.[0]).toMatchObject({ launchOrigin: ownerDraft });
+    } else {
+      expect(result).toMatchObject({ ok: false, errorCode: 'execution_run_invalid_action_input' });
+      expect(start).not.toHaveBeenCalled();
+    }
+  });
 
   it.each([
     ['a Run host attached to another requester', ownerDraft, ownerCall, attachedRequester()],

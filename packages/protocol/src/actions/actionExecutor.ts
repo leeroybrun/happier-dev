@@ -85,6 +85,8 @@ import { dispatchMachineManaged } from './executor/machine/managed.js';
 import { dispatchAgentsSubagents1, dispatchAgentsSubagents2 } from './executor/agents/subagents.js';
 import { dispatchReviewDispatch1, dispatchReviewDispatch2, reviewScopeForInput } from './executor/review/dispatch.js';
 import { prepareReviewEngineAdmissionV1 } from './executor/review/engineAdmission.js';
+import { readAcceptedReviewReplayScmTargetV1 } from './executor/review/rounds.js';
+export { readAcceptedReviewReplayScmTargetV1 };
 import { dispatchRunsDispatch1, dispatchRunsDispatch2 } from './executor/runs/dispatch.js';
 import { dispatchAgentsAcp, projectAcpUpsertRefusal } from './executor/agents/acp.js';
 import { dispatchAgentsCatalog } from './executor/agents/catalog.js';
@@ -4308,11 +4310,13 @@ export function createActionExecutor(deps: ActionExecutorDeps, hostOptions?: Rea
       if (explicitSessionId) {
         const serverId = ctx.sessionTargetsV1?.targets[0]?.serverId ?? ctx.serverId;
         const sameSession = ctx.defaultSessionId === explicitSessionId && ctx.serverId === serverId;
-        // The resolved operational operand selects the Session placement. An
-        // inherited Machine/Run target must not divert that exact Session's SCM.
+        // A replay's stored comparison supplies the Machine and folder for this exact SCM operand.
+        // Otherwise an inherited Machine/Run target must not divert the selected Session's SCM.
+        const replayComparisonTarget = hostInternal
+          ? readAcceptedReviewReplayScmTargetV1(ctx, explicitSessionId, readRecord(parsed.data).cwd) : undefined;
         ctx = { ...ctx, serverId, defaultSessionId: explicitSessionId,
           defaultSessionMachineId: sameSession ? ctx.defaultSessionMachineId : undefined,
-          externalActionTarget: undefined, executionRunTargetMachineId: undefined,
+          externalActionTarget: replayComparisonTarget, executionRunTargetMachineId: undefined,
           admittedProjectActionPlacement: undefined };
       }
     }

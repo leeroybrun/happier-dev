@@ -124,6 +124,7 @@ export const ReviewNativeNewRoundInputV1Schema = lazyZodSchema(() => z.strictObj
 export const ReviewNewRoundInputV1Schema = lazyZodSchema(() => z.union([
   z.strictObject({ reviewId: z.string().check(z.minLength(1)), scope: z.optional(ReviewNewRoundScopeV1Schema) }),
   z.strictObject({ runId: z.string().check(z.minLength(1)), costConsent: z.optional(z.boolean()),
+    continuedReviewId: ReviewNativeNewRoundInputV1Schema.shape.continuedReviewId,
     scope: z.optional(ReviewNewRoundScopeV1Schema),
     /** Retry only these admitted reviewers in a new round; earlier findings carry over by identity. */
     reviewerIds: z.optional(z.array(z.string().check(z.minLength(1))).check(z.minLength(1))),

@@ -45,11 +45,12 @@ import { createWorkflowRunUsageAccumulatorV1, WORKFLOW_INVOCATION_LIFECYCLES_V1,
 import { WorkflowActionInputSchemasV1, WorkflowActionOutputSchemasV1, WorkflowRunWaitSnapshotV1Schema, WorkflowRunListRequestV1Schema, WorkflowRunListResultV1Schema,
   WorkflowRunAcceptedContextV1Schema, WorkflowRepositoryRunReviewCustodyV1Schema,
   type WorkflowRepositoryRunReviewCustodyV1, type WorkflowRepositoryTrustSnapshotV1,
-  readWorkflowFullReplayRequestV1, type WorkflowRepositoryDefinitionGetResultV1, type WorkflowRunPrivateMetadataV1, type WorkflowRunAcceptedContextV1 } from '../../workflows/actionsV1.js';
+  readWorkflowFullReplayRequestV1, type WorkflowRepositoryDefinitionGetResultV1, type WorkflowRunPrivateMetadataV1, type WorkflowRunAcceptedContextV1, type WorkflowRunStartRequestV1 } from '../../workflows/actionsV1.js';
 import { materializeWorkflowAcceptedSnapshotV1, workflowStepStartsAgentV1, resolveWorkflowRunStartedByForActionCallerV1, readWorkflowAcceptedAgentStartLeavesV1, readWorkflowRunLeafStartRequestV1,
   hasUnresolvedWorkflowValueV1, bindWorkflowActionFieldV1 } from '../../workflows/materializeWorkflowAcceptedSnapshotV1.js';
 import { workflowStoredContentReadErrorCodeV1, openWorkflowAcceptedSnapshotListingStoredEnvelopeV1, openWorkflowRunSealedTeamIdV1, openWorkflowRunAcceptedContentStoredEnvelopeV1, openWorkflowCheckpointStoredEnvelopeV1, openWorkflowFinalResultStoredEnvelopeV1, openWorkflowProgressStoredEnvelopeV1, openWorkflowProgressSnapshotV1, openWorkflowRunDisplaySummaryStoredEnvelopeV1, parseWorkflowStoredContentEnvelopeV1, sealWorkflowRunAcceptedEnvelopesV1, sealWorkflowCheckpointStoredEnvelopeV1, sealWorkflowProgressStoredEnvelopeV1, serializeWorkflowStoredContentEnvelopeV1 } from '../../workflows/workflowStoredContentV1.js';
 import { validateWorkflowDefinition, matchesWorkflowAcceptedDefinitionV1 } from '../../workflows/workflowValidationV1.js';
+import { readNamedSessionIdsV1 } from '../../workflows/workflowRunSourcesV1.js';
 import { ActionIdSchema, REVIEW_START_ACTION_ID_V1, WORKFLOW_RUN_CANCEL_ACTION_ID_V1, type ActionId, type WorkflowActionIdV1 } from '../actionIds.js';
 import { workflowReadsPreviousRoundOutcomes } from './workflowRoundContext.js';
 import { getActionSpec } from '../actionSpecs.js';
@@ -410,11 +411,24 @@ function renameRunInReplayInput(value: JsonValue, from: string, to: string): Jso
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, renameRunInReplayInput(entry, from, to)]));
 }
 
-/** The owner's device lends a source key only after it opens that Run's accepted content. */
-export async function prepareOwnedWorkflowReplaySourceKeyV1(params: Readonly<{
+function readWorkflowReplayInputsV1(
+  replay: ReturnType<typeof readWorkflowFullReplayRequestV1>,
+  acceptedInputs: WorkflowRunAcceptedContentV1['inputs'],
+  requestedInputs: WorkflowRunStartRequestV1['inputs'],
+  newRunId?: string,
+) {
+  const inputs = replay?.intent === 'another_round' ? acceptedInputs : requestedInputs ?? acceptedInputs;
+  if (!replay || newRunId === undefined) return inputs;
+  return Object.fromEntries(Object.entries(inputs)
+    .map(([name, value]) => [name, renameRunInReplayInput(value, replay.runId, newRunId)]));
+}
+
+/** The owner's device prepares replay material from the Run it opens for that computer. */
+export async function prepareOwnedWorkflowReplaySourceV1(params: Readonly<{
   accountId: string;
   runId: string;
   targetMachineId: string;
+  request?: Pick<WorkflowRunStartRequestV1, 'source' | 'inputs'>;
   storage: WorkflowAccountRunActionDeps['storage'];
   encryption: WorkflowRunReadEncryptionV1;
   openOwnerKey?: WorkflowRunOwnerKeyOpenerV1;
@@ -438,7 +452,20 @@ export async function prepareOwnedWorkflowReplaySourceKeyV1(params: Readonly<{
   if (enc.runCrypto.mode !== 'e2ee') return undefined;
   const accepted = readStoredAcceptedContent(runId, snapshot, enc);
   if (accepted.machineId !== targetMachineId) return undefined;
-  return { runId, runDataKey: encodeBase64(enc.runCrypto.runDataKey) };
+  const { definition, frozenChildren } = accepted;
+  const replay = params.request && readWorkflowFullReplayRequestV1(params.request.source);
+  const inputs = readWorkflowReplayInputsV1(replay, accepted.inputs, params.request?.inputs);
+  const reviewers = replay?.intent === 'another_round' ? replay.reviewers : undefined;
+  let changedReview: ReturnType<typeof import('../../workflows/builtins/reviewAndConverge.js').changeReviewStepsWorkflowV1> = null;
+  if (reviewers) {
+    const { changeReviewStepsWorkflowV1 } = await import('../../workflows/builtins/reviewAndConverge.js');
+    changedReview = changeReviewStepsWorkflowV1({ inputs, title: accepted.metadata?.title }, reviewers);
+    if (!changedReview) throw workflowError('invalid_input');
+  }
+  const namedSessionIds = changedReview
+    ? readNamedSessionIdsV1(changedReview.inputs, [changedReview.definition, changedReview.inputs])
+    : readNamedSessionIdsV1(inputs, [definition, ...Object.values(frozenChildren), inputs]);
+  return { key: { runId, runDataKey: encodeBase64(enc.runCrypto.runDataKey) }, namedSessionIds };
 }
 
 function principal(args: RunArgs) {
@@ -1570,10 +1597,11 @@ export function createWorkflowAccountRunActionOwner(deps: WorkflowAccountRunActi
         .supportsReviewReviewerRetryV1(replaySource.accepted.authoredDefinition, replayRequest.reviewerIds)) {
       throw workflowError('review_reviewer_retry_unavailable');
     }
-    let startInputs = input.inputs ?? replaySource?.accepted.inputs;
-    if (fullReplay && startInputs) startInputs = Object.fromEntries(Object.entries(startInputs)
-      .map(([name, value]) => [name, renameRunInReplayInput(value, fullReplay.runId, input.runId)]));
-    if (replayRequest?.intent === 'another_round' && replaySource) {
+    const replayInputs = replaySource
+      ? readWorkflowReplayInputsV1(fullReplay, replaySource.accepted.inputs, input.inputs, input.runId)
+      : undefined;
+    let startInputs = replayInputs ?? input.inputs;
+    if (replayRequest?.intent === 'another_round' && replaySource && replayInputs) {
       const { state } = replaySource.snapshot.run;
       // An interrupted Run executes nothing (a reviewer that hit its usage limit leaves one): a person may start anew.
       if (!(isTerminalAutomationRunStateV3(state) || state === 'interrupted')
@@ -1582,7 +1610,7 @@ export function createWorkflowAccountRunActionOwner(deps: WorkflowAccountRunActi
         || (input.inputs !== undefined && !sameStrictJsonValue(input.inputs, replaySource.accepted.inputs))) {
         throw workflowError('invalid_input');
       }
-      const previousInputs = replaySource.accepted.inputs;
+      const previousInputs = replayInputs;
       // Existing authorized invocation readers own paging, encryption and exact attempts.
       // Only committed results are included; private held drafts and execution credentials never become context.
       const graph = workflowReadsPreviousRoundOutcomes([replaySource.accepted.definition,

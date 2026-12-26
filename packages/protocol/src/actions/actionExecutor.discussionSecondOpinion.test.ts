@@ -1,3 +1,4 @@
+import { readHostReviewedChildOperationV1 } from './executor/deploymentRoleChild.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createActionExecutor } from './actionExecutor.js';
 import { ActionIdSchema } from './actionIds.js';
@@ -835,13 +836,20 @@ describe('Second opinion canonical Action composition', () => {
 
   it.each(['home', 'stack_qa'])('previews two reviewers and starts Fresh opinions through the real Workflow admission owner (%s)', async serverId => {
     const reviewers = [request.reviewers[0], { selection: { kind: 'session' as const, session: { serverId: 'home', sessionId: 'other-reviewer' } } }];
-    const f = fixture({ reviewers });
+    const workflowParents: Array<string | undefined> = [];
+    const f = fixture({ reviewers, routeHostChildAction: async ({ actionId, input, context }) => {
+      if (actionId === 'workflow.run.start') {
+        workflowParents.push(readHostReviewedChildOperationV1(context, actionId, input)?.parent.actionId);
+      }
+      return null;
+    } });
     const context = { ...f.context, serverId };
     expect(await f.executor.execute('discussion.second_opinion.start', { ...request, reviewers }, context))
       .toMatchObject({ ok: true, result: { status: 'preview', preview: { reviewers: expect.any(Array) } } });
     const result = await f.executor.execute('discussion.second_opinion.start', { ...request, intent: 'ask', reviewers, confirmedPreview: f.preview(),
       project: { machineId: 'machine', directory: '/repo' } }, context);
     expect(result, JSON.stringify({ result, events: f.events })).toMatchObject({ ok: true, result: { status: 'asked', mode: 'fresh_opinions', runId: expect.any(String) } });
+    expect(workflowParents).toEqual(['discussion.second_opinion.start']);
     expect(f.workflowAdmissions).toHaveLength(1);
     expect(f.posts).toEqual([expect.objectContaining({ content: { v: 1, parts: [{ t: 'text', text: request.question }] } })]);
   });

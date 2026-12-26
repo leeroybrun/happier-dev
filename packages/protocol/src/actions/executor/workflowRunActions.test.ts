@@ -5475,6 +5475,7 @@ definition:
     const priorOwnerEnvelope = priorKey.recipientKeyEnvelopes.find(row => row.recipientAccountId === 'account-1')?.encryptedDataKey ?? null;
     const rounds = { ...definition, inputs: [
       { name: 'reviewInput', valueType: 'json' as const, required: false },
+      { name: 'runPointer', valueType: 'json' as const, required: false },
       { name: 'previousRoundContext', valueType: 'json' as const, required: false },
     ] };
     const reviewInput = { scope: 'repository', instructions: 'Review.', profileId: 'paid-profile',
@@ -5485,7 +5486,7 @@ definition:
         profileSourceCustody: { kind: 'development', registeredRootId: 'free-root' }, options: { effort: 'low' } },
     ] };
     const accepted = WorkflowAcceptedSnapshotV1Schema.parse({ ...acceptedSnapshotResult.snapshot,
-      definition: rounds, authoredDefinition: rounds, inputs: { reviewInput }, metadata: { title: 'Code review · Repository' } });
+      definition: rounds, authoredDefinition: rounds, inputs: { reviewInput, runPointer: { references: [runId, 'stable'] } }, metadata: { title: 'Code review · Repository' } });
     const original = { ...runSnapshot(), run: { ...runSnapshot().run, state: 'succeeded' },
       keyCensus: { ...census, dataEncryptionKey: priorOwnerEnvelope, callerDataEncryptionKey: priorOwnerEnvelope },
       acceptedEnvelope: serializeWorkflowStoredContentEnvelopeV1(sealWorkflowAcceptedSnapshotStoredEnvelopeV1({
@@ -5530,7 +5531,8 @@ definition:
       binding: { v: 1, purpose: 'accepted_snapshot', accountId: 'account-1', runId: request.input.runId },
       envelope: parseWorkflowStoredContentEnvelopeV1(admitted) });
     expect(opened).toMatchObject({ kind: 'available', content: { metadata: { title: 'Code review · Repository' }, inputs: { reviewInput,
-      previousRoundContext: { costConsent: consent === true },
+      runPointer: { references: [request.input.runId, 'stable'] },
+      previousRoundContext: { runId, costConsent: consent === true },
     } } });
   });
   it('reuses accepted placement for a Machine-only reviewer retry and carries the selected reviewers', async () => {

@@ -383,7 +383,7 @@ export async function startProjectDaemonFixture(params: Readonly<{
             compose: Awaited<ReturnType<typeof import('@happier-tests/ui-action-client')['connectUiPersonActionClient']>>['submitSessionMessage'],
             openSession: Awaited<ReturnType<typeof import('@happier-tests/ui-action-client')['connectUiPersonActionClient']>>['openSession']) => Promise<T>,
             options: Readonly<{ presentation?: Readonly<{ action: PluginContributionIdentityV1; machineId: string }>;
-              surface?: 'coreAction'; confirmation?: 'presented' }> = {}): Promise<T> {
+              surface?: 'coreAction'; confirmation?: 'presented' | 'direct' }> = {}): Promise<T> {
             const { connectUiPersonActionClient, connectUiSignedInActionClient } = await (personActions ?? loadPersonActions());
             const signIn = personSignIn;
             const { presentation } = options;
@@ -400,11 +400,12 @@ export async function startProjectDaemonFixture(params: Readonly<{
                 await waitFor(personUi.isPresentedMachineActionReady,
                   { context: `presented Machine Action ${presentation.action.pluginId}/${presentation.action.localId}` });
               }
-              const execute = options.confirmation === 'presented' ? ui.executePresented : ui.executeConfirmed;
+              const execute = options.confirmation === 'direct' ? ui.execute
+                : options.confirmation === 'presented' ? ui.executePresented : ui.executeConfirmed;
               return await run((actionId, input, context = {}) => execute(actionId, input, {
                 ...context, surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' },
                 serverId: ui.serverId, serverIdentityId: serverId,
-                actionRequestId: context.actionRequestId ?? randomUUID(),
+                ...(options.confirmation === 'direct' ? {} : { actionRequestId: context.actionRequestId ?? randomUUID() }),
               }), ui.submitSessionMessage, ui.openSession);
             } finally { await ui.close(); }
           },

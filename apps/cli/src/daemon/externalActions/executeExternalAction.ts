@@ -21,6 +21,8 @@ import { CliAccountModeDowngradeUnverifiedError } from '@/api/client/accountMode
 import { openOwnLimitedTokenRequest, type ProvenOwnLimitedToken } from '@/daemon/sessionEncryption/ownMachineAccountKeys';
 import { admitOwnApiTokenAccountRoot, assertRequesterActionPolicy, prepareApiTokenDeploymentAccountProjection, projectRequesterTelemetryArtifact } from '@/daemon/sessionEncryption/requesterAccountActionProjection';
 import { isProjectWorkspaceSyncPreparationActionV1 } from '@happier-dev/protocol/actions/projectActionFamily';
+import { ExecutionRunLaunchOriginSchema } from '@happier-dev/protocol/execution/runs/startRequest';
+import { isHomeAdmittedPresentUserHostInvocation } from '@happier-dev/protocol/actions/invocationAuthority';
 import { refuseSharedSessionRunStartV1 } from '@happier-dev/protocol/execution/runs/responseSchemas';
 import { REVIEW_START_ACTION_ID_V1, ACTION_INVOKE_ACTION_ID_V1, isComputerVoiceShareActionId, isExecutionRunStartActionIdV1, isWorkspaceSyncConflictInspectActionIdV1, isWorkspaceSyncConflictResolveActionIdV1, isWorkspaceSyncRelationshipWriteActionId, SESSION_MESSAGE_SEND_ACTION_ID_V1, SESSION_SPAWN_NEW_ACTION_ID_V1, WORKFLOW_RUN_START_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { isProjectWorkerCopyInspectActionIdV1, isProjectWorkerCopyRetireActionIdV1 } from '@happier-dev/protocol/actions/specs/projectWorkersActionIdsV1';
@@ -65,7 +67,7 @@ import { isApiTokenActionEffectWithinTargetV1, isApiTokenGrantRestrictedV1, proj
 import { admitSessionSpawnNewTargetedAuthoringInputV2, projectPresentSessionSpawnFirstInputCreationTagV1, SessionSpawnNewMachineActionInputV2Schema } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2';
 
 import { reconcileExternalActionTarget } from './reconcileExternalActionTarget';
-import { SESSION_RUNTIME_REFRESH_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { EXECUTION_RUN_START_ACTION_ID_V1, SESSION_RUNTIME_REFRESH_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
 import { SessionRunnerRuntimeRefreshActionInputV1Schema } from '@happier-dev/protocol/sessions/control/sessionRunnerRestartV2';
 import { refuseExternalActionEnvelope, type StrictOpenPhase } from './externalActionEnvelopeRefusal';
 import type { DeploymentChildDerivationRefusal } from '@/api/externalActionExecutionAuthorization';
@@ -1517,7 +1519,7 @@ async function executeAdmittedExternalAction(input: ExecuteExternalActionInput, 
     ? invocation?.requesterPolicy
     : controllerInvocation?.requesterPolicy && getActionSpec(actionId.data).originalExecution?.requesterCredentials === 'none'
       ? controllerInvocation.requesterPolicy : undefined;
-  const context: RpcActionExecutorContext = {
+  let context: RpcActionExecutorContext = {
     ...(apiTokenPrincipal && requesterContext?.actionsSettings ? { actionsSettings: requesterContext.actionsSettings } : {}),
     // The steps of a Team Preset's start follow the same person's choices, which came with it.
     ...((delegatedPresetStart || guestDeploymentRead || restrictedDeploymentCarrier) && requesterPolicy?.actionChoices
@@ -1677,6 +1679,14 @@ async function executeAdmittedExternalAction(input: ExecuteExternalActionInput, 
       ...(logsReference?.hostRead === 'machines.services.logs' ? { sourceRevision: logsReference.sourceRevision } : {}),
     } } : {}),
   };
+  if (actionId.data === EXECUTION_RUN_START_ACTION_ID_V1 && target.kind === 'session'
+    && context.surface === 'ui' && !context.actionRequestAttributionV1
+    && isHomeAdmittedPresentUserHostInvocation(context, actionId.data)) {
+    const origin = ExecutionRunLaunchOriginSchema.safeParse(readRecord(decodedInput).launchOrigin);
+    if (origin.success && origin.data.kind === 'session' && origin.data.sessionId === target.sessionId && origin.data.draftCorrelationId) {
+      context = { ...context, executionRunLaunchOrigin: origin.data };
+    }
+  }
   const failureRequestId = () => envelope.data.requestId ?? admittedAuthorization?.binding.requestId
     ?? input.transportRequestId ?? randomUUID();
   const recordExecutionThrow = (error: unknown, requestId: string) => {

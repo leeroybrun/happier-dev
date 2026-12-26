@@ -51,6 +51,7 @@ export type RpcActionExecutorContext = ActionExecutorContext & HostRequesterCont
     operationOwnerUpdate?: NonNullable<RpcLocalActionContext['operationOwnerUpdate']>;
     operationCancellation?: ActionOperationCancellation;
     requesterWorkAttributionV1?: RpcLocalActionContext['requesterWorkAttributionV1'];
+    admittedSessionRunStarter?: RpcLocalActionContext['admittedSessionRunStarter'];
     operationReview?: RpcLocalActionContext['operationReview'];
     /** In-process external-operation authority; not accepted from RPC input. */
     externalSessionOperationAdmission?: ExternalSessionOperationAccountAdmission;
@@ -258,6 +259,7 @@ export function buildActionExecutorContextForRpc(
         ...(localActionContext?.actionRequestAttributionV1
             ? { actionRequestAttributionV1: localActionContext.actionRequestAttributionV1 }
             : {}),
+        ...(localActionContext?.admittedSessionRunStarter ? { admittedSessionRunStarter: localActionContext.admittedSessionRunStarter } : {}),
         ...(localActionContext?.requesterWorkAttributionV1
             ? { requesterWorkAttributionV1: localActionContext.requesterWorkAttributionV1 }
             : {}),

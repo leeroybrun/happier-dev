@@ -108,7 +108,7 @@ export function useReviewNewRound(input: Readonly<{
             Modal.show({ component: WorkflowReviewNewRoundDialog, props: { previousRound: previous.ordinal,
                 roster: reviewRosterOf(input.record.rounds), ...rangeOption, onRangeRefusal, pullRequest,
                 onWorkflowStarted: attempt ? runId => setStartAttempt({ ...attempt, outcome: { runId } }) : undefined,
-                runId: workflow.runId, lifetime: execution.binding, execute: execution.execute } });
+                reviewId: input.record.reviewId, runId: workflow.runId, lifetime: execution.binding, execute: execution.execute } });
             return;
         }
         if (native && execution.binding) {
@@ -132,7 +132,7 @@ export function useReviewNewRound(input: Readonly<{
         if (!retryAvailable || !input.record || !previous || !workflow || !execution.binding || reviewers.length === 0) return;
         const attempt = { lifetime: execution.binding, reviewId: input.record.reviewId, roundOrdinal: previous.ordinal };
         const { WorkflowReviewNewRoundDialog } = await import('./ReviewNewRoundDialogs');
-        Modal.show({ component: WorkflowReviewNewRoundDialog, props: { previousRound: previous.ordinal, runId: workflow.runId,
+        Modal.show({ component: WorkflowReviewNewRoundDialog, props: { previousRound: previous.ordinal, reviewId: input.record.reviewId, runId: workflow.runId,
             roster: reviewRosterOf(input.record.rounds),
             lifetime: execution.binding, execute: execution.execute, retried: reviewers,
             onWorkflowStarted: runId => setStartAttempt({ ...attempt, outcome: { runId } }),

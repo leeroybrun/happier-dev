@@ -25,7 +25,7 @@ import { encodeBase64 } from '../../crypto/base64.js';
 import { readConversationTurnOriginV1FromMessageMeta } from '../../messages/structured/conversationTurnOriginV1.js';
 import { SubagentLaunchV1Schema } from '../../messages/structured/subagentLaunchV1.js';
 import { SubagentCommandV1Schema } from '../../messages/structured/subagentCommandV1.js';
-import { ParticipantRecipientRoutingIdentityV1Schema } from '../../messages/structured/participantMessageV1.js';
+import { ParticipantRecipientRoutingIdentityV1Schema, ParticipantRecipientV1Schema } from '../../messages/structured/participantMessageV1.js';
 import { PluginContributionLocalIdSchema } from '../../plugins/contributionIdentity.js';
 import { PluginIdSchema } from '../../plugins/pluginId.js';
 import { AgentPermissionIntentV1Schema, type AgentPermissionIntentV1 } from '../../runtime/permissionIntentV1.js';
@@ -843,10 +843,14 @@ export function supportsAccountPendingForSessionInput(input: Readonly<{
   // Somebody else's Session takes no other route, whoever asks for the answer.
   const observesReply = usesCliAccountPending
     && input.request?.v === 1 && (input.request.producer === 'cli' || input.cliSession?.role === 'recipient');
+  // Home can admit input queued for an exact conversation in the Session.
+  const targetsExecutionRun = input.recipient !== undefined
+    && (!input.cliSession || input.cliSession.role === 'owner')
+    && ParticipantRecipientV1Schema.safeParse(input.recipient).data?.kind === 'execution_run';
   return (!input.cliSession || usesCliAccountPending)
     && (input.reply === undefined || input.reply === 'none' || observesReply && input.reply === 'wait')
     && input.wait !== true
-    && input.recipient === undefined
+    && (input.recipient === undefined || targetsExecutionRun)
     && input.attachments === undefined
     && input.source === undefined
     && input.idempotencyKey === undefined

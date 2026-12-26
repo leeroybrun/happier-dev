@@ -244,10 +244,11 @@ export function createUiExecutionRunActionDeps(
             if (sessionId === null || request.intent === 'side_question' || opts.surface === 'voice' && request.intent === 'voice_agent'
                 || request.intent === 'review' && await bringsReviewKey(sessionId, opts)
                 || await bringsAccount(sessionId, request, opts)) {
-                // Launch provenance belongs to the receiving host. The original
-                // Action ingress re-admits the public input for this exact target.
-                const { launchOrigin: _launchOrigin, ...input } = request;
-                return await requesterRunAction('execution.run.start', { ...input, sessionId }, opts);
+                const { launchOrigin, ...input } = request;
+                return await requesterRunAction('execution.run.start', { ...input, sessionId,
+                    ...(launchOrigin?.kind === 'session' && launchOrigin.sessionId === sessionId && launchOrigin.draftCorrelationId
+                        ? { launchOrigin } : {}),
+                }, opts);
             }
             let issued = false;
             const result = await sessionExecutionRunStart(sessionId, request, {

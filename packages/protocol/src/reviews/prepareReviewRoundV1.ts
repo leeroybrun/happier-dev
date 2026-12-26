@@ -273,6 +273,7 @@ export async function prepareReviewRoundV1(input: ReviewRoundPreparationInputV1,
   readReviewerIdentities?: (input: ReviewStartInput) => Promise<ReturnType<typeof reviewReviewerIdentitiesForStartV1>>;
   cwd?: string;
   comparisonTarget?: ReviewRoundComparisonCaptureV1['target'];
+  previousReview?: ReviewArtifactV1;
   sourceKind?: ReviewSourceKindV1;
   startedAt: number;
   workflowRunId?: string;
@@ -291,7 +292,7 @@ export async function prepareReviewRoundV1(input: ReviewRoundPreparationInputV1,
     const { comparisonId: retainedCaptureId, ...captureOptions } = input.comparisonCapture ?? {};
     let comparisonId = isNewRound ? undefined : input.reviewInput.comparisonId ?? retainedCaptureId;
     const review = isNewRound && (newCommits || !source || source.kind === 'revisionRange')
-      ? await deps.reviewRecords.read?.(input.reviewRound.reviewId, deps.signal) : undefined;
+      ? deps.previousReview ?? await deps.reviewRecords.read?.(input.reviewRound.reviewId, deps.signal) : undefined;
     const previous = review?.rounds.at(-1);
     const cwd = input.comparisonCapture?.cwd ?? input.reviewInput.cwd ?? comparison?.repository.rootPath
       ?? deps.cwd ?? previous?.comparisonCapture?.input.cwd;

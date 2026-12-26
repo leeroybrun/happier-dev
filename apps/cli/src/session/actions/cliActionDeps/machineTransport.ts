@@ -65,6 +65,7 @@ function isOptionsInventoryProbe(rootActionId: string | undefined, method: strin
 export type CliMachineActionCall = (input: Readonly<{
     processEnvironmentRead?: RpcLocalActionContext['processEnvironmentRead'];
     scmSessionWorkspace?: RpcLocalActionContext['scmSessionWorkspace'];
+    scmReviewReplayPlacement?: RpcLocalActionContext['scmReviewReplayPlacement'];
     scmPullRequestComparisonRead?: RpcLocalActionContext['scmPullRequestComparisonRead'];
     machineId: string;
     authority?: ActionExecutorContext['authority'];
@@ -578,6 +579,9 @@ export function createCliMachineActionTransport(
         ...(input.context?.admittedHostWorkflowRequester
           ? { admittedHostWorkflowRequester: input.context.admittedHostWorkflowRequester } : {}),
         ...(admittedProcessRead ? { processEnvironmentRead: input.processEnvironmentRead } : {}),
+        ...(input.method === RPC_METHODS.SCM_DIFF_SUMMARY_CAPTURE && input.scmReviewReplayPlacement
+          && input.scmReviewReplayPlacement.machineId === input.machineId
+          ? { scmReviewReplayPlacement: input.scmReviewReplayPlacement } : {}),
         ...(retainedLocalRequester && input.scmSessionWorkspace
           ? { scmSessionWorkspace: input.scmSessionWorkspace } : {}),
         ...(admittedLocalPrComparisonRead && input.method === RPC_METHODS.SCM_DIFF_SUMMARY_CAPTURE && input.scmPullRequestComparisonRead

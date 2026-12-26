@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { act } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
+import 'fake-indexeddb/auto';
 import { AgentSessionRuntimeEventSchema } from '@happier-dev/protocol';
 import { projectAutomationSessionLifecycleLaunchProfileId } from '@happier-dev/protocol/automations/automationSessionLifecycle';
 import { MACHINE_ACCESS_CLASS_HTTP_HEADER_V1 } from '@happier-dev/protocol/machines/machineAccessV1';
@@ -20,6 +21,10 @@ import { renderScreen } from '@/dev/testkit/render/renderScreen';
 import { addWorkflowTrigger, listWorkflowTriggerSets } from '@/sync/domains/workflows/workflowTriggerActions';
 import { storage } from '@/sync/domains/state/storageStore';
 import { sync } from '@/sync/sync';
+import { captureActiveServerAccountScopeLifetime } from '@/sync/domains/scope/activeServerAccountScope';
+import { getSessionDraftDocumentField } from '@/sync/ops/sessionDrafts/sessionDraftDocumentFields';
+import { executionRunLauncherDraftFieldPath, getSessionDraftSnapshot, prepareLocalSessionDraftScope } from '@/sync/ops/sessionDrafts/sessionDraftRepository';
+import { executionRunLauncherDraftKey } from '@/components/sessions/agents/launch/agentStartDrafts';
 import { decideSessionTurnMutation, resolveSessionTurnTerminalStatus } from '../../../../../server/sources/app/session/turns/decideSessionTurnMutation';
 import { parseStoredSessionTurns, type SessionTurnStoredRow } from '../../../../../server/sources/app/session/turns/parseSessionTurnState';
 import { publishRuntimeTurnChangeSet, type RuntimeTranscriptProjectionSession } from '../../../../../cli/src/agent/runtime/session/transcripts/projectRuntimeTranscriptEvent';
@@ -235,6 +240,15 @@ it('reads a changed-turn Review suggestion on reveal and hides it for an enabled
         await complete('nonmatching-profile', 'src/nonmatching.ts');
         await act(async () => { await hydrate('nonmatching-profile', 'completed', true); });
         await waitForHomeGovernance(() => expect(screen!.findHostByTestId('session-review-suggestion')).not.toBeNull());
+
+        const lifetime = captureActiveServerAccountScopeLifetime();
+        if (!lifetime) throw new Error('Expected the active Review Account');
+        await prepareLocalSessionDraftScope(lifetime.scope);
+        await screen.pressByTestIdAsync('session-review-suggestion:review');
+        const draft = getSessionDraftSnapshot(lifetime.scope, { kind: 'session', sessionId });
+        const selection = executionRunLauncherDraftFieldPath(executionRunLauncherDraftKey({ intent: 'review' }), 'selection');
+        expect(getSessionDraftDocumentField(draft?.document ?? null, selection)?.value)
+            .toMatchObject({ actionInput: { sessionId, instructions: '' } });
     } finally {
         lifecycle.dispose();
         await screen?.unmount();

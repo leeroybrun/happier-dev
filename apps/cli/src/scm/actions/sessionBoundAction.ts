@@ -27,6 +27,7 @@ import type { tryAcquireAuthoritativePluginRuntimeRegistryLease } from '@/plugin
 import { isStoredScmReviewEvidenceAction, type bindScmActionToSessionWorkspace, type isRetainedScmReviewAction } from '@/scm/actions/placement';
 import { resolveSocketRpcSessionAuthorization } from '@happier-dev/protocol/socketRpc';
 import type { ActionExecutorDeps, ActionExecutorContext, ScmComparisonCaptureInput, ScmDiffSummaryGenerateInput } from '@happier-dev/protocol';
+import { readAcceptedReviewReplayScmTargetV1 } from '@happier-dev/protocol/actions/actionExecutor';
 import { loadActionSpecAsync } from '@happier-dev/protocol/actions/actionSpecsAsync';
 import { requiresExplicitScmMachineTarget } from '@happier-dev/protocol/actions/scmGitActionSpecs';
 import { configuration } from '@/configuration';
@@ -243,10 +244,17 @@ export function createSessionBoundScmAction(
     // Capture the current transport authority once per Action, not once per saved body.
     const signedAuthorization = context.externalActionExecutionAuthorization;
     const signedRequester = signedAuthorization?.requesterHttpProjection;
-    const targetMachineId = context.externalActionTarget?.kind === 'machine' ? context.externalActionTarget.machineId : null;
+    const replay = receivingContext?.localActionContext?.scmReviewReplayPlacement;
+    // The local RPC already admitted the requester's Machine execution. Resume the
+    // exact Review capture's placement here; the SCM owner still authorizes the evidence scope.
+    const retainedReplayTarget = actionId === 'scm.diffSummary.capture' && replay && admission?.machineId === replay.machineId
+      && admission.actorAccountId === requesterAccountId && replay.sessionId === inputRecord.sessionId && replay.cwd === inputRecord.cwd
+      ? { kind: 'machine' as const, machineId: replay.machineId } : undefined;
+    const target: ActionExecutorContext['externalActionTarget'] = retainedReplayTarget ?? context.externalActionTarget;
+    const targetMachineId = target?.kind === 'machine' ? target.machineId : null;
     const machineRequesterReviewAccess = isStoredScmReviewEvidenceAction(actionId, inputRecord)
       && !context.rpcSessionAuthorization
-      && context.actionCaller?.kind !== 'session' && context.externalActionTarget?.kind === 'machine'
+      && context.actionCaller?.kind !== 'session' && target?.kind === 'machine'
       && (admission
         ? admission.machineId === targetMachineId
           && admission.actorAccountId === requesterAccountId
@@ -260,7 +268,7 @@ export function createSessionBoundScmAction(
           && !signedAuthorization.binding.sessionActionSource
           && signedAuthorization.binding.actionId === actionId
           && signedAuthorization.binding.machineId === targetMachineId
-          && externalActionTargetsEqualV1(signedAuthorization.binding.target, context.externalActionTarget)
+          && externalActionTargetsEqualV1(signedAuthorization.binding.target, target)
           && signedRequester.accountId === signedAuthorization.binding.accountId
           && signedRequester.accountId === requesterAccountId
           && signedRequester.serverId === (params.serverId ?? configuration.activeServerId)
@@ -271,7 +279,6 @@ export function createSessionBoundScmAction(
     }
     const workspace = actionId === 'scm.commit.create' || actionId === 'scm.remote.push'
       ? (inputRecord as ScmCommitCreateActionInput | ScmRemotePushActionInput).workspace : undefined;
-    const target = context.externalActionTarget;
     const project = target?.kind === 'machine' ? target.project ?? (
       !machineInventory && actionId !== 'scm.repository.clone' && inputRecord.cwd === undefined
         ? readMachineActionProject(context) : undefined
@@ -394,6 +401,10 @@ export function createSessionBoundScmAction(
       const request = workspace ? addressManagedWorkspace(machineInput) : root ? createTargetedActionRpcRequestV1(machineInput,
         { kind: 'machine', machineId, project: project ?? { machineId, directory: root } }, context) : machineInput;
       const capture = method === RPC_METHODS.SCM_DIFF_SUMMARY_CAPTURE ? inputRecord as ScmComparisonCaptureInput : undefined;
+      const acceptedReplay = capture?.sessionId && typeof capture.cwd === 'string'
+        ? readAcceptedReviewReplayScmTargetV1(context, capture.sessionId, capture.cwd) : undefined;
+      const scmReviewReplayPlacement = acceptedReplay?.machineId === machineId && capture?.sessionId && typeof capture.cwd === 'string'
+        ? { machineId, sessionId: capture.sessionId, cwd: capture.cwd } : undefined;
       const sourceAction = !capture?.comparisonId && capture?.source?.kind === 'pullRequest' ? capture.source.locator.sourceAction : undefined;
       const invoke = () => executeCapturedMachineAction({ actionId,
         assertCurrent: async () => {
@@ -406,6 +417,7 @@ export function createSessionBoundScmAction(
           ...(sessionAuthorization ? { authorization: sessionAuthorization } : {}),
           context, effectActionId: actionId,
           ...(scmSessionWorkspace ? { scmSessionWorkspace } : {}),
+          ...(scmReviewReplayPlacement ? { scmReviewReplayPlacement } : {}),
           ...(sourceAction ? { scmPullRequestComparisonRead: { sourceAction, readPage: readPullRequestComparisonPage } } : {}),
           authority: context.authority, exactMachine: true,
           // SCM reads, like effects, belong to the containing Action lifetime.

@@ -107,6 +107,29 @@ it.each([true, false])('admits attached Voice once through the signed Account fr
     expect(machineMethods).not.toContain('voice-session:execution.run.ensureOrStart');
 });
 
+it('carries the mounted conversation draft through the signed Account front door', async () => {
+    const serverId = await homes.addHome({ name: 'Conversation admission', serverUrl: 'https://conversation-admission.test',
+        serverIdentityId: 'srv_conversation_admission', accountId: 'requester', currentAccount: true });
+    const sessionId = 'guest-session';
+    const launchOrigin = { kind: 'session' as const, sessionId, draftCorrelationId: 'my-conversation' };
+    const boundary = await answerExternalActionAccountForHome(homes, serverId, {
+        machineId: 'machine', actionId: 'execution.run.start', tokenEpoch: 0,
+        execute(input) {
+            expect(input).toMatchObject({ sessionId, launchOrigin });
+            return { runId: 'conversation', callId: 'conversation-call', sidechainId: 'conversation-sidechain' };
+        },
+    });
+    homes.answer(serverId, 'GET /v1/machines', { body: [boundary.machine] });
+    const account = await captureLazyActionAccountContext(serverId);
+    if (!account) throw new Error('Missing requester Account');
+    const deps = createUiExecutionRunActionDeps(account.accountLifetime.scope, account);
+    await expect(deps.executionRunStart(sessionId, {
+        intent: 'side_question', backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+        instructions: 'A question for my Session.', launchOrigin, permissionMode: 'read_only',
+    }, { surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' }, exactMachineId: 'machine' }))
+        .resolves.toMatchObject({ runId: 'conversation' });
+});
+
 it("asks about another person's stopped Session on the reader's own computer, with their ready Agent", async () => {
     await loadSyncSingletonForTests();
     const serverId = await homes.addHome({ name: 'Shared question', serverUrl: 'https://shared-question.test',

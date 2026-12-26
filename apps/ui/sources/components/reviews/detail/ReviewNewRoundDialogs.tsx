@@ -123,7 +123,7 @@ function readWorkflowReviewerEngine(reviewer: ReviewReviewerSelectionV1, agentId
 
 /** The accepted Workflow owns the repeat roster and a single replay, including every executable leaf. */
 export function WorkflowReviewNewRoundDialog(props: CustomModalInjectedProps & RoundScopeChoice & Readonly<{
-    previousRound: number; runId: string; lifetime: ServerAccountScopeLifetime; execute: Execution['execute'];
+    previousRound: number; reviewId: string; runId: string; lifetime: ServerAccountScopeLifetime; execute: Execution['execute'];
     onWorkflowStarted?: (runId: string) => void;
     /** The Review's reviewers as its record names them, so they have the same names here as on its page. */
     roster: ReturnType<typeof reviewRosterOf>;
@@ -205,7 +205,7 @@ export function WorkflowReviewNewRoundDialog(props: CustomModalInjectedProps & R
         onRetry={refusal ? retry : undefined}
         onStart={async costConsent => {
             if (preview.kind !== 'ready') return { ok: false, message: t('common.unavailable') };
-            const result = await props.execute('review.new_round', { runId: props.runId,
+            const result = await props.execute('review.new_round', { runId: props.runId, continuedReviewId: props.reviewId,
                 ...(props.scope === undefined ? {} : { scope: props.scope }),
                 ...(retried ? { reviewerIds: [...retried] } : {}),
                 ...(engines.changed.size > 0 ? { reviewers: Object.fromEntries(engines.changed) } : {}), ...(costConsent ? { costConsent: true } : {}) }, {

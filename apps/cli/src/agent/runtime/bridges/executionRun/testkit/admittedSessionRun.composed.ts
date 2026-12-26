@@ -1218,7 +1218,9 @@ export async function runRequesterAttributionCase(source: 'protected child' | 'o
       directory, accountEntries: [], profileEntries: [], projectEntries: [] }),
     sessionInteractionHost: { session, machineId: attribution.machineId, permissionHandler: parentPermissionHandler,
       readOwnerAccountCredentials: async () => credentials,
-      ...(options.fork ? { readAppliedChildSelection: () => {
+      ...(options.parentModel ? { readAppliedChildSelection: () => ({ status: 'applied' as const,
+        backendTarget: { kind: 'agent' as const, identity: agentIdentity }, modelId: null, ...options.parentModel,
+        connectedServices: options.parentConnectedServices ?? null }) } : options.fork ? { readAppliedChildSelection: () => {
         const agentId = readAgentRoutingIdForContributionIdentity(indexAgentRoutingIdsByContributionIdentity(
           admittedFixture.registry.contributes.agents), agentIdentity);
         if (!agentId) throw new Error('Missing applied fixture Agent identity');

@@ -7,7 +7,7 @@ import { SessionSpawnEnvironmentVariablesV2Schema } from '../sessions/creation/s
 import { readWorkflowFullReplayRequestV1, type WorkflowRunStartRequestV1 } from './actionsV1.js';
 import { resolveBuiltinWorkflowDefinitionV1 } from './builtins/catalog.js';
 import { bindWorkflowLeafInputsV1 } from './materializeWorkflowAcceptedSnapshotV1.js';
-import { WorkflowDefinitionArtifactBodyV1ReadSchema } from './workflowDefinitionV1.js';
+import { WorkflowDefinitionArtifactBodyV1ReadSchema, type WorkflowMaterializedLeafV1 } from './workflowDefinitionV1.js';
 import { parseWorkflowDefinitionRefV1 } from './workflowDefinitionRefV1.js';
 import { collectWorkflowLeavesV1 } from './workflowDestinationsV1.js';
 import { readWorkflowValuePathV1 } from './workflowReferenceV1.js';
@@ -17,6 +17,17 @@ import { resolveWorkflowStepSelectionV1 } from './workflowStepSelectionV1.js';
 import { WorkflowDefinitionV1Schema, type WorkflowDefinitionV1 } from './workflowV1.js';
 
 type WorkflowLaunchSelection = Parameters<typeof projectRunStartEnvironmentSelectorV1>[0];
+
+function readParticipantLaunch(selection: ReturnType<typeof normalizeAuthoredExecutableParticipantSelectionV1>): WorkflowLaunchSelection | undefined {
+  if (selection?.kind === 'agent' && selection.choice.kind === 'preset') return { profileId: selection.choice.presetId };
+  if (selection?.kind === 'model') return selection.launch;
+}
+
+function readSpawnLaunchFields(launch: NonNullable<WorkflowMaterializedLeafV1['actionInput']>): WorkflowLaunchSelection {
+  return { profileId: typeof launch.profileId === 'string' ? launch.profileId : undefined,
+    secretReferenceOverlay: SecretReferenceOverlayV1Schema.safeParse(launch.secretReferenceOverlay).data,
+    environmentVariables: SessionSpawnEnvironmentVariablesV2Schema.safeParse(launch.environmentVariables).data };
+}
 
 /** The selections of new Sessions, drawn only from the operands that start them. */
 export function readWorkflowRunLaunchSelectionsV1(input: Readonly<{
@@ -70,8 +81,8 @@ export function readWorkflowRunLaunchSelectionsV1(input: Readonly<{
         if (Array.isArray(values)) for (const value of values) {
           const selected = normalizeAuthoredExecutableParticipantSelectionV1(value === undefined
             ? undefined : readWorkflowValuePathV1(value, participant.path ?? []));
-          if (selected?.kind === 'agent' && selected.choice.kind === 'preset') add({ profileId: selected.choice.presetId });
-          if (selected?.kind === 'model') add(selected.launch);
+          const launch = readParticipantLaunch(selected);
+          if (launch) add(launch);
           if (selected?.kind === 'session') existing.add(leaf.id);
         }
         continue;
@@ -80,9 +91,7 @@ export function readWorkflowRunLaunchSelectionsV1(input: Readonly<{
         const launchFields = Object.fromEntries(Object.entries(leaf.input).filter(([field]) =>
           field === 'profileId' || field === 'secretReferenceOverlay' || field === 'environmentVariables'));
         for (const launch of bindWorkflowLeafInputsV1(definition, { id: leaf.id, input: launchFields }, { inputs }, 'definition')) {
-          add({ profileId: typeof launch.profileId === 'string' ? launch.profileId : undefined,
-            secretReferenceOverlay: SecretReferenceOverlayV1Schema.safeParse(launch.secretReferenceOverlay).data,
-            environmentVariables: SessionSpawnEnvironmentVariablesV2Schema.safeParse(launch.environmentVariables).data });
+          add(readSpawnLaunchFields(launch));
         }
         continue;
       }

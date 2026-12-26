@@ -21,12 +21,8 @@ export function supportsAccountPendingForCliSessionInput(
 ): boolean {
   // Legacy CLI --wait observes the turn after admission. Home still admits
   // the original prompt with the same authenticated Account as a no-wait send.
-  // A message to a Run in the person's own Session waits at Home for that Run, as the App sends it.
-  const toOwnRun = input.cliSession?.role === 'owner' && typeof input.recipient === 'object' && input.recipient !== null
-    && Reflect.get(input.recipient, 'kind') === 'execution_run';
   return supportsAccountPendingForSessionInput({
     ...input,
-    ...(toOwnRun ? { recipient: undefined } : {}),
     wait: input.request?.v === 1 && input.request.producer === 'cli' ? undefined : input.wait,
   });
 }

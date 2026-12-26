@@ -495,7 +495,8 @@ export async function connectUiActionClient(params: Readonly<{ serverUrl: string
             // before the fixture's person confirms through the real UI executor.
             executePresented: confirmed,
             /** `file` goes to the Session first and the message names it, as when the person attaches one. */
-            async submitSessionMessage(sessionId: string, text: string, file?: Readonly<{ name: string; bytes: Uint8Array<ArrayBuffer> }>) {
+            async submitSessionMessage(sessionId: string, text: string, file?: Readonly<{ name: string; bytes: Uint8Array<ArrayBuffer> }>,
+                recipient?: import('@happier-dev/protocol/messages/structured/participantMessageV1').ParticipantRecipientV1) {
                 const [{ submitAppSessionComposerMessage }, { createSyncBackedSubmitPort },
                     { captureActiveServerAccountScopeLifetime }, { getPermissionModeOverrideForSpawn }] = await Promise.all([
                     import('@/components/sessions/transcript/source/appSessionTranscriptActions'),
@@ -532,6 +533,7 @@ export async function connectUiActionClient(params: Readonly<{ serverUrl: string
                     resumeCapabilityOptions: { accountSettings: settings },
                     permissionOverride: getPermissionModeOverrideForSpawn(session),
                     callerSurface: 'session_composer',
+                    ...(recipient ? { recipient } : {}),
                     ...await readFileMeta(),
                 });
             },

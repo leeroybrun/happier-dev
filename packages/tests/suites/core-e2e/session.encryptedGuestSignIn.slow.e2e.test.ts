@@ -20,6 +20,7 @@ import { OpenProjectResultV1Schema } from '@happier-dev/protocol/projects/openPr
 import { readReviewStartActionResultV1, readReviewWorkflowStartActionResultV1 } from '@happier-dev/protocol/actions/specs/executionRunCompletion';
 import { ExecutionRunGetResponseSchema } from '@happier-dev/protocol/execution/runs/responseSchemas';
 import { ReviewCommentListResponseV1Schema } from '@happier-dev/protocol/reviews/comments/actions';
+import { reviewReviewerIdForSelectionV1 } from '@happier-dev/protocol/reviews/reviewStart';
 import { ReviewNativeNewRoundResultV1Schema } from '@happier-dev/protocol/reviews/reviewRoundActionsV1';
 import { SessionSpawnNewActionResultV1Schema } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewResultV1';
 import { TeamSummaryV1Schema } from '@happier-dev/protocol/teams/projections';
@@ -117,6 +118,7 @@ async function shareComputer(scenario: 'echo-user-text' | 'review-json', workspa
   onTestFinished(installBundledPluginUiDeclarationsForTests([await readClaudeSignInDeclaration()]));
   const testDir = createRunDirs({ runLabel: 'core' }).testDir(`encrypted-guest-${randomUUID()}`);
   const plainGuest = guestJourney?.mode === 'plain';
+  const reviewFailurePath = /^\/v1\/reviews(?:\/|$)/u;
   const fixture = await startProjectDaemonFixture({ testDir, dbProvider: 'sqlite',
     ...(guestJourney ? {
       advertiseRequestObservationEndpoint: true,
@@ -124,7 +126,10 @@ async function shareComputer(scenario: 'echo-user-text' | 'review-json', workspa
         captureRequestBody: ({ method, path }) => method === 'POST' && /^\/v1\/sessions\/[^/]+\/machine-secret-grants$/u.test(path),
         captureResponseBody: ({ path }) => /^\/v1\/sessions\/[^/]+\/machine-secret-grants(?:\/lent)?$/u.test(path),
       },
-    } : { personActionSurface: 'coreAction' }),
+    } : { personActionSurface: 'coreAction', ...(scenario === 'review-json' ? {
+      advertiseRequestObservationEndpoint: true,
+      requestObservation: { captureResponseBody: ({ path }) => reviewFailurePath.test(path) },
+    } : {}) }),
     serverEnv: {
       ...(guestJourney ? { HAPPIER_SERVER_LOG_FORMAT: 'json' } : {}),
       ...(plainGuest ? { HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY: 'optional',
@@ -156,11 +161,19 @@ function guestCalls(execute: Execute, { machine, connectedServices }: Awaited<Re
     if (!settled.ok) throw new Error(`${actionId} refused: ${JSON.stringify(settled)}`);
     return settled.result;
   };
-  const start = async (input: Readonly<Record<string, unknown>> = {}) => {
-    const started = await joinSessionStart({ executeAsPerson: execute }, machine.target.serverId, await execute('session.spawn_new', {
+  const start = async (input: Readonly<Record<string, unknown>> = {}, recoverUnknown = false) => {
+    const submit = async () => await joinSessionStart({ executeAsPerson: execute }, machine.target.serverId, await execute('session.spawn_new', {
       executionTarget: machine.target, directory: { kind: 'path', path: machine.workspaceDir }, agentTarget, permissionMode: 'read-only',
       approvalProfileId: null, connectedServices, terminal: { mode: 'plain' }, ...input }));
-    const session = started.ok ? SessionSpawnNewActionResultV1Schema.safeParse(started.result).data : undefined;
+    const read = (result: Awaited<ReturnType<typeof submit>>) =>
+      result.ok ? SessionSpawnNewActionResultV1Schema.safeParse(result.result).data : undefined;
+    let started = await submit();
+    let session = read(started);
+    if (recoverUnknown && typeof input.creationKey === 'string' && session?.type === 'pending'
+      && session.outcome === 'unknown' && session.retryWithSameCreationKey) {
+      started = await submit();
+      session = read(started);
+    }
     if (session?.type !== 'success') throw new Error(`Session start: ${JSON.stringify(started)}`);
     return session.sessionId;
   };
@@ -1016,7 +1029,7 @@ it("gives a template Bot of an encrypted guest its memory rule, its Skill and it
 }, 900_000);
 
 async function printReviewWorkflowDiagnostics({ machine, agent }: Awaited<ReturnType<typeof shareComputer>>) {
-  const events = await readFakeClaudeLogEvents(agent.logPath);
+  const events = await readFakeClaudeLogEvents(agent.logPath).catch(() => []);
   console.info('Review fake Agent lifecycle', events.map(event => ({
     type: event.type, invocationId: event.invocationId,
     reviewPrompt: event.type === 'sdk_stdin' && JSON.stringify(event).includes('Review the changed line.'),
@@ -1045,13 +1058,33 @@ it.each(['Preset', 'several reviewers', 'steps', 'Fix in this Session', 'grant r
   const shared = await shareComputer('review-json', workspaceDir);
   const { owner, guest, machine, connectedServices, agent } = shared;
   onTestFailed(async () => {
+    const observations = shared.fixture.requestProxy?.entries() ?? [];
+    const refusals = observations.filter(entry => entry.statusCode === 400 || entry.path.startsWith('/v1/reviews'))
+      .flatMap(entry => {
+        let body;
+        try { body = JSON.parse(entry.responseBody?.text || '{}'); } catch { return []; }
+        const items: unknown[] = Array.isArray(body?.items) ? body.items : [body];
+        return items.flatMap(item => {
+          const failure = item as { error?: unknown; errorCode?: unknown; message?: unknown } | null;
+          const detail = failure?.message ?? failure?.error;
+          return (failure?.errorCode === 'review_comment_permission_denied' || failure?.error === 'review_comment_permission_denied')
+            && typeof detail === 'string' && /^[a-zA-Z _-]+$/u.test(detail)
+            ? [{ path: entry.path, status: entry.statusCode, detail }] : [];
+        });
+      });
+    console.info('Review Home refusals', refusals, observations
+      .filter(entry => entry.statusCode === 400 || entry.path.startsWith('/v1/reviews'))
+      .map(({ method, path, statusCode }) => ({ method, path: path.split('?')[0], statusCode })));
     await printReviewWorkflowDiagnostics(shared).catch(error => console.warn('Review diagnostics unavailable', String(error)));
   });
 
-  const review = await guest.withPersonActionClient(async execute => {
-    const { act, start } = guestCalls(execute, shared);
+  const sessionId = await guest.withPersonActionClient(async execute => {
+    const { start } = guestCalls(execute, shared);
+    return await start({ creationKey: randomUUID() }, true);
+  });
+  const review = await guest.withPersonActionClient(async (execute, compose) => {
+    const { act } = guestCalls(execute, shared);
     const engine = { kind: 'engine', engineId: 'claude', connectedServices } as const;
-    const sessionId = await start();
     console.info('Review origin Session', { scenario, sessionId });
     const input = { sessionId, reviewers: [engine], instructions: 'Review the changed line.',
       changeType: 'uncommitted', reviewCommentAuthorIntent: 'open' } as const;
@@ -1119,7 +1152,7 @@ it.each(['Preset', 'several reviewers', 'steps', 'Fix in this Session', 'grant r
       const appearances = findings.flatMap(comment => (comment.appearances ?? []).map(appearance => appearance.runId));
       expect(new Set(appearances).size).toBe(2);
     }
-    if (scenario === 'Fix in this Session') {
+    const fixInThisSession = async () => {
       const finding = findings.find(comment => typeof comment.body === 'string' && comment.body.includes('Fake finding summary'));
       if (!finding) throw new Error('Review did not publish the finding to fix');
       await act('reviews.comments.transition', buildReviewTriageTransitionRequestV1({
@@ -1130,13 +1163,62 @@ it.each(['Preset', 'several reviewers', 'steps', 'Fix in this Session', 'grant r
       }));
       console.info('Review Fix result', applied.status);
       expect(applied).toMatchObject({ status: 'accepted' });
+    };
+    if (scenario === 'Fix in this Session') await fixInThisSession();
+    if (scenario === 'Preset') {
+      const round = await execute('review.new_round', {
+        runId, continuedReviewId: started.reviewRound.reviewId,
+        reviewers: { [reviewReviewerIdForSelectionV1(0)]: engine },
+      }, { externalActionTarget: { kind: 'machine', machineId: machine.target.machineId } });
+      if (!round.ok) throw new Error(`The New round press was refused: ${JSON.stringify(round)}`);
+      const { run: next } = WorkflowRunStartResultV1Schema.parse(round.result);
+      expect(next.id).not.toBe(runId);
+      console.info('Review New round accepted', { runId: next.id });
+
+      const waitedNext = WorkflowRunWaitResultV1Schema.parse(await act('workflow.run.wait', {
+        runId: next.id, conditions: ['terminal', 'attention', 'paused'], timeoutSeconds: 120,
+      }));
+      if (waitedNext.observation !== 'terminal' || waitedNext.run.state !== 'succeeded') {
+        const listed = await execute('workflow.run.invocations.list', { runId: next.id, includeContent: true });
+        if (listed.ok) {
+          const { invocationDetails } = WorkflowInvocationListResultV1Schema.parse(listed.result);
+          console.info('Review New round invocation outcomes', invocationDetails?.map(({ progress }) => ({
+            blockId: progress.invocationPath.blockId, reason: progress.reason?.code,
+            failurePhase: progress.reason?.failureCause?.phase,
+            actionId: progress.execution?.kind === 'action' ? progress.execution.actionId : undefined,
+          })));
+        } else {
+          console.info('Review New round invocation list refused', listed.errorCode);
+        }
+      }
+      expect(waitedNext).toMatchObject({ observation: 'terminal', run: { state: 'succeeded' } });
+      await fixInThisSession();
+      await waitForFakeClaudeUserText(agent.logPath, prompt => prompt.includes('Fake finding summary'), { timeoutMs: 30_000 });
+      const { ExecutionRunStartResponseSchema } = await import('@happier-dev/protocol/execution/runs/index');
+      const launchOrigin = { kind: 'session', sessionId, draftCorrelationId: randomUUID() } as const;
+      const conversationStart = await execute('execution.run.start', {
+        sessionId, intent: 'delegate', backendTarget: agentTarget, connectedServices,
+        permissionMode: 'read_only', retentionPolicy: 'resumable', runClass: 'long_lived', ioMode: 'streaming',
+        launchOrigin,
+      }, { defaultSessionId: sessionId, executionRunTargetMachineId: machine.target.machineId, executionRunLaunchOrigin: launchOrigin });
+      if (!conversationStart.ok) throw new Error(`The conversation Start was refused: ${JSON.stringify(conversationStart)}`);
+      const conversation = ExecutionRunStartResponseSchema.parse(conversationStart.result);
+      const message = `Question for the guest conversation: ${randomUUID()}`;
+      const sent = await compose(sessionId, message, undefined, { kind: 'execution_run', runId: conversation.runId });
+      expect(sent, JSON.stringify(sent)).toMatchObject({ type: 'success' });
+      const prompt = await waitForFakeClaudeUserText(agent.logPath, text => text.includes(message), { timeoutMs: 30_000 });
+      const answer = fakeClaudeEchoResponseText(prompt);
+      await waitFor(async () => JSON.stringify(await act('session.transcript.get', {
+        sessionId, scope: 'all', roles: ['assistant'],
+      })).includes(answer), { timeoutMs: 60_000, context: 'the conversation answers' });
+      console.info('Guest conversation answered', { runId: conversation.runId });
     }
     if (scenario === 'steps' || scenario === 'Fix in this Session') {
       const text = scenario === 'steps' ? 'Verify the findings.' : 'Fake finding summary';
       await waitForFakeClaudeUserText(agent.logPath, prompt => prompt.includes(text), { timeoutMs: 30_000 });
     }
     return request;
-  });
+  }, { confirmation: 'direct' });
   if (scenario === 'several reviewers') {
     await printReviewWorkflowDiagnostics(shared).catch(error => console.warn('Review diagnostics unavailable', String(error)));
   }

@@ -1278,6 +1278,11 @@ async function runSdkStreamUntilEof() {
     }
 
     if (scenario === 'review-json') {
+      if (promptText.includes('Question for the guest conversation:')) {
+        emitSdk(createAssistantMessage([{ type: 'text', text: fakeClaudeEchoResponseText(promptText) }]));
+        emitSdk(createResultSuccess());
+        continue;
+      }
       const hold = process.env.HAPPIER_E2E_FAKE_CLAUDE_REVIEW_HOLD_FILE;
       if (hold && fs.existsSync(hold)) {
         safeAppendJsonl(logPath, { type: 'review_held', invocationId });

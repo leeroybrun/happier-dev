@@ -30,7 +30,7 @@ import { AccountEncryptionCurrentnessResponseSchema } from '@happier-dev/protoco
 import { requireAccountSealCurrentnessProofV1 } from '@happier-dev/protocol/teams/resourceRecipientKeyPreparationV1';
 import { SessionSpawnNewInputV2Schema, projectSessionSpawnNewActionInputV2 } from '@happier-dev/protocol/sessions/creation/sessionSpawnNewInputV2';
 import { SessionTurnsProjectionV1Schema, buildSessionTurnsProjectionV1 } from '@happier-dev/protocol/sessions/turns/sessionTurnV1';
-import { prepareOwnedWorkflowReplaySourceKeyV1 } from '@happier-dev/protocol/actions/executor/workflowRunActions';
+import { prepareOwnedWorkflowReplaySourceV1 } from '@happier-dev/protocol/actions/executor/workflowRunActions';
 import { matchesWorkflowRequesterConfirmationInputV1 } from '@happier-dev/protocol/workflows/actionsV1';
 import { sealExternalActionRequesterAccountContextV1 } from '@happier-dev/protocol/sessions/creation/sessionRequesterBootstrapV1';
 import { deriveAccountXWingDraft11PublicKey, loadXWingDraft11 } from '@happier-dev/protocol/crypto/xWingDraft11';
@@ -472,15 +472,15 @@ async function fixture(mode: 'plain' | 'e2ee' = 'plain', laterBlocks: WorkflowDe
             const seed = server.installationXWingSeeds.get(machine.id);
             if (!contentRoot || !seed || !installationRecipient?.installationXWingPublicKey || !guestEncryption.heldRun)
                 throw new Error('guest_rerun_installation_unavailable');
-            const workflowReplaySourceKey = await prepareOwnedWorkflowReplaySourceKeyV1({
+            const replaySource = await prepareOwnedWorkflowReplaySourceV1({
                 accountId: server.guest.accountId, runId: sourceRunId, targetMachineId: authorization.binding.machineId, storage, encryption,
             });
-            if (!workflowReplaySourceKey) throw new Error('guest_rerun_source_key_unavailable');
+            if (!replaySource) throw new Error('guest_rerun_source_key_unavailable');
             const purpose = { kind: 'external_action' as const };
             const sealed = sealExternalActionRequesterAccountContextV1({ authorization, purpose, transportMaterial,
                 credentials: { token: await server.guest.signInFor(machine.id),
                     accountXWingPublicKey: encodeBase64(await deriveAccountXWingDraft11PublicKey(contentRoot)) },
-                workflowRunBirth: guestEncryption.heldRun.birth, workflowReplaySourceKey,
+                workflowRunBirth: guestEncryption.heldRun.birth, workflowReplaySourceKey: replaySource.key,
                 installationPublicKey: machine.keys.publicKey, installationXWing: {
                     publicKey: decodeBase64(installationRecipient.installationXWingPublicKey, 'base64url'), kem: await loadXWingDraft11(),
                 }, randomBytes: tweetnacl.randomBytes,

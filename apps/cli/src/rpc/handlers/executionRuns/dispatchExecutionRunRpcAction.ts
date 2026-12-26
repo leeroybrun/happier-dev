@@ -1818,16 +1818,22 @@ export function createExecutionRunRpcActionExecutor(
       if (startsRun && params.context.sessionId !== null) {
         const sessionId = params.context.sessionId;
         const { rpcSessionAuthorization: ownerReceipt, ...withoutOwnerReceipt } = context;
-        // Only a person's own Session RPC can supply the starter identity and its draft correlation.
-        // Carried requester authority has its own origin.
-        if (ownerReceipt?.kind === 'session.write' && ownerReceipt.authority === 'sessionOwner'
-          && ownerReceipt.sessionId === sessionId && resolveExecutionRunScope(input, context) === sessionId
-          && context.surface === 'rpc' && context.authority === 'present_user' && !context.agentAuthoredContent
+        const localOwner = ownerReceipt?.kind === 'session.write' && ownerReceipt.authority === 'sessionOwner'
+          && ownerReceipt.sessionId === sessionId && context.surface === 'rpc' && context.authority === 'present_user'
           && (!context.actionCaller || context.actionCaller.kind === 'host')
-          && !params.context.attachedRequesterAuthorization && !carriesNonLocalRequesterAuthority(withoutOwnerReceipt)) {
+          && !params.context.attachedRequesterAuthorization && !carriesNonLocalRequesterAuthority(withoutOwnerReceipt);
+        const admittedOwnerAccountId = params.context.runtimeAccountId;
+        const carriedContext = withoutSessionOwnerReceipt(sessionId, context) ?? context;
+        const localStarter = context.admittedSessionRunStarter;
+        const carriedAccountId = localStarter?.sessionId === sessionId ? localStarter.accountId
+          : isHomeAdmittedPresentUserHostInvocation(carriedContext, actionId)
+            ? readAdmittedActionRequesterAccountId(carriedContext) : undefined;
+        const carriedOwner = admittedOwnerAccountId !== undefined && carriedAccountId === admittedOwnerAccountId
+          && !context.actionRequestAttributionV1;
+        if ((localOwner || carriedOwner) && !context.agentAuthoredContent
+          && resolveExecutionRunScope(input, context) === sessionId) {
           const origin = ExecutionRunLaunchOriginSchema.safeParse(runStartInput?.launchOrigin);
-          // Without a Machine receipt, the registrar binds this Account to the receiving Session token.
-          const accountId = context.machineAdmission?.actorAccountId ?? params.context.runtimeAccountId;
+          const accountId = carriedOwner ? admittedOwnerAccountId : context.machineAdmission?.actorAccountId ?? admittedOwnerAccountId;
           context = {
             ...context,
             ...(accountId ? { [personRunStarterAccountId]: accountId } : {}),

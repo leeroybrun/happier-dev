@@ -3038,6 +3038,30 @@ describe('SessionInteractiveExecutionRunDraftView — real composer and Action p
             expect(screen.findByTestId('execution-run-start-foot')?.props.children)
                 .toBe(`${t('agentInput.permissionMode.title')} · ${t('agentInput.permissionMode.safeYolo')} · ${t('agentStart.startsWhenYouSend', { count: 1 })}`);
         });
+        it('starts the conversation following the Session’s Z.AI GLM-4.7 route', async () => {
+            const { MetadataSchema } = await import('@happier-dev/session-core/state');
+            const selection = { agentTargetKey: claude(), providerConnectionId: 'guest-zai', modelId: 'glm-4.7' };
+            getStorage().setState(state => ({ sessions: { ...state.sessions, session_1: { ...state.sessions.session_1!, metadata: MetadataSchema.parse({
+                ...state.sessions.session_1!.metadata!,
+                modelSelectionIntentV1: { v: 1, updatedAt: 1, selection },
+                sessionModelsV1: { v: 1, agentId: 'claude', updatedAt: 2, currentModelId: selection.modelId,
+                    availableModels: [{ id: selection.modelId, name: 'GLM-4.7' }],
+                    activeSelectionV1: { v: 1, source: 'runtime_apply', runner: { pid: 42, processStartTimeMs: 1 }, selection },
+                },
+            }) } } }));
+            const opened = vi.fn();
+            await mount({ onRunStarted: opened });
+            await waitFor(() => expect(screen.getTextContent()).toContain('GLM-4.7'));
+            await send();
+            await waitFor(() => expect(emittedStarts, JSON.stringify({
+                visible: screen.getTextContent(),
+                codes: screen.findAllByType(SurfaceStateCard).map(card => card.props.diagnosticCode),
+                rpc: transport.call.mock.calls.map(([request]) => request.method),
+                http: home.requests.map(request => request.path),
+            })).toHaveLength(1));
+            expect(emittedStarts[0]).not.toHaveProperty('modelSelection');
+            await waitFor(() => expect(opened).toHaveBeenCalledWith('run_1', undefined, { title: 'Inspect this' }));
+        });
         it('keeps the conversation draft and displays the Home refusal for a personal Provider model', async () => {
             const model = { agentTargetKey: claude(), providerConnectionId: 'guest-zai', modelId: 'glm-4.7' };
             setSettings({ agentInputEnterToSend: true, agentInputEnterToSendNative: true });

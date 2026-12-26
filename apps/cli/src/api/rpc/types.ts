@@ -42,6 +42,8 @@ export type RpcLocalActionContext = Readonly<Partial<Pick<
 >> & {
     /** Admitted headless Resume invocation, retained only through the in-process native launcher. */
     resumeActionContext?: ActionExecutorContext;
+    /** A Home-admitted person starting a Run through the peer-admitted local Session channel. */
+    admittedSessionRunStarter?: Readonly<{ sessionId: string; accountId: string }>;
     /** Exact common-issuer child retained by an in-process execution-run handoff. */
     reviewedChildActionContext?: ActionExecutorContext;
     /** Exact Workflow invocation store, admitted only by an in-process host. */
@@ -69,6 +71,8 @@ export type RpcLocalActionContext = Readonly<Partial<Pick<
     processEnvironmentRead?: (target: Readonly<{ serverId: string; environmentId: string }>) => Promise<boolean>;
     /** Home-resolved access to the exact Session supplying this SCM workspace. */
     scmSessionWorkspace?: Readonly<{ sessionId: string; access: 'edit' | 'owner' }>;
+    /** The accepted Review capture's exact location, retained only across a local SCM invocation. */
+    scmReviewReplayPlacement?: Readonly<{ machineId: string; sessionId: string; cwd: string }>;
     /** The originating Action's reader for this captured source, passed only in-process. */
     scmPullRequestComparisonRead?: Readonly<{
         sourceAction: import('@/scm/comparisons/readPullRequestComparisonPage').PullRequestComparisonSourceAction;

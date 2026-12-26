@@ -1,4 +1,8 @@
 import { installationRecipientAnswerFixture, installationXWingFixture } from '../../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
+import { createElement } from 'react';
+import { Pressable } from 'react-native';
+import { renderScreen } from '@/dev/testkit/render/renderScreen';
+import { useMountedActionExecution } from '@/components/approvals/useMountedActionExecution';
 import { createOtherComputerSignInTokenForTests } from '@/dev/testkit/fixtures/otherComputerSignIn';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApprovalRequestSchema } from '@happier-dev/protocol/approvals/approvalRequestV1';
@@ -27,7 +31,7 @@ import { createPlainMachineRowFixture } from '@/dev/testkit/fixtures/machineFixt
 import { createRootLayoutFeaturesResponse } from '@/dev/testkit/fixtures/featureFixtures';
 import { MACHINE_ACCESS_CLASS_HTTP_HEADER_V1 } from '@happier-dev/protocol/machines/machineAccessV1';
 import { WorkflowActionFailureV1Schema } from '@happier-dev/protocol/workflows/workflowProgressV1';
-import { ActionExecuteFailureSchema } from '@happier-dev/protocol/actions/actionExecutionResult';
+import { ActionExecuteFailureSchema, type ActionExecuteResult } from '@happier-dev/protocol/actions/actionExecutionResult';
 import { computeActionInputApprovalDigestV1 } from '@happier-dev/protocol/actions/decisionAuthority';
 import { WorkflowRunStartRequestV1Schema } from '@happier-dev/protocol/workflows/actionsV1';
 import { createWorkflowRunSummaryFixture } from '@/dev/testkit/fixtures/workflowRunFixtures';
@@ -175,7 +179,9 @@ describe('requester credential disclosure at the human Action front door', () =>
     });
     afterEach(() => { vi.useRealTimers(); standardCleanup(); });
 
-    it.each(['their own Preset', 'several reviewers'] as const)('sends the Workflow start disclosure when an encrypted guest starts a Review with %s', async (reviewers) => {
+    it.each([
+        'their own Preset', 'several reviewers', 'a detached folder', 'Fix in this Session', 'native Confirm', 'the native Action front door', 'an Agent caller', 'a plugin caller',
+    ] as const)('brings the encrypted guest’s disclosure to Review for %s', async (scenario) => {
         await loadSyncSingletonForTests();
         const homeId = 'srv_guest_review_start';
         const secret = new Uint8Array(32).fill(7);
@@ -206,11 +212,11 @@ describe('requester credential disclosure at the human Action front door', () =>
         const mintPath = '/v1/actions/workflow.run.start/execution-authorization';
         harness.answer(serverId, mintPath, { select: body => {
             const mint = ExternalActionExecutionAuthorizationRequestV1Schema.parse(body);
-            return { status: 409, body: { error: 'invalid_request',
-                code: mint.workflowRequesterConfirmation ? 'target_unavailable' : 'workflow_requester_confirmation_required' } };
+            return mint.workflowRequesterConfirmation
+                ? { status: 409, body: { error: 'invalid_request', code: 'target_unavailable' } }
+                : { status: 400, body: { error: 'invalid_request', code: 'pq_account_foreign_machine' } };
         } });
         const ask = vi.fn(async () => false);
-        const execute = createFrontDoorActionExecute(createDefaultActionExecutor({ presentUserActionConfirmation: ask }));
         const engine = { kind: 'engine', engineId: 'claude', connectedServices: null } as const;
         const sessionId = 'guest-review-session';
         const metadata = { host: 'host', homeDir: '/home', machineId: machine.id, path: '/project' };
@@ -229,21 +235,55 @@ describe('requester credential disclosure at the human Action front door', () =>
                 ? { turns: { status: 200, body: { v: 1, sessionId, updatedAt: 1, turns: [] } } } : {}),
         }] } }) });
         harness.answer(serverId, `POST ${PROJECT_ACCOUNT_ROWS_ROUTE_V1}/list`, { body: { status: 'listed', rows: [], coverage: 'complete' } });
-        const result = await execute.confirmed('review.start', {
-            sessionId, cwd: '/project', instructions: 'Review this repository', scope: 'repository',
-            reviewers: reviewers === 'their own Preset' ? [{
+        const input = {
+            ...(scenario === 'a detached folder' ? { target: { kind: 'detached' } } : { sessionId }),
+            ...(scenario === 'Fix in this Session' ? { then: 'fix' } : {}),
+            cwd: '/project', instructions: 'Review this repository', scope: 'repository',
+            reviewers: scenario !== 'several reviewers' ? [{
                 kind: 'agent', choice: { kind: 'preset', presetId: 'guest-preset', presetName: 'My guest reviewer' },
                 placement: { executionTarget: { serverId: homeId, machineId: machine.id },
                     directory: { kind: 'path', path: '/project' }, terminal: { mode: 'plain' } },
             }] : [engine, engine],
-        }, { surface: 'ui', authority: 'present_user', serverId, serverIdentityId: homeId, actionRequestId: 'press-review-start',
-            defaultSessionId: sessionId, defaultSessionMachineId: machine.id,
-            externalActionTarget: { kind: 'machine', machineId: machine.id, project: { machineId: machine.id, directory: '/project' } } });
+        };
+        const executorOptions = { presentUserActionConfirmation: ask };
+        let result: ActionExecuteResult | undefined;
+        function ReviewStart() {
+            const mounted = useMountedActionExecution(serverId, { executorOptions });
+            return createElement(Pressable, { testID: 'start-review', disabled: !mounted.ready, onPress: async () => {
+                result = await mounted.execute('review.start', input, {
+                    ...(scenario === 'a detached folder'
+                        ? { externalActionTarget: { kind: 'machine' as const, machineId: machine.id } }
+                        : { defaultSessionId: sessionId }),
+                    executionRunTargetMachineId: machine.id,
+                    ...(scenario === 'native Confirm' ? { confirmed: true as const } : {}),
+                });
+            } });
+        }
+        const unattended = scenario === 'an Agent caller' || scenario === 'a plugin caller';
+        if (unattended || scenario === 'the native Action front door') {
+            const dispatch = createFrontDoorActionExecute(createDefaultActionExecutor(executorOptions));
+            result = await dispatch('review.start', input, {
+                serverId, expectedAccountId: 'bob', defaultSessionId: sessionId, executionRunTargetMachineId: machine.id,
+                ...(scenario === 'an Agent caller' ? { surface: 'agent', authority: 'account_automation', actionCaller: { kind: 'session', sessionId, starterDepth: 0, turnDepth: 0 } }
+                    : scenario === 'a plugin caller' ? { surface: 'plugin', authority: 'account_automation', actionCaller: { kind: 'plugin', pluginId: 'happier.test' } }
+                    : { surface: 'ui', authority: 'present_user', actionCaller: { kind: 'host' } }),
+            });
+        } else {
+            const screen = await renderScreen(createElement(ReviewStart));
+            await vi.waitFor(() => expect(screen.findByTestId('start-review')?.props.disabled).toBe(false));
+            await screen.pressByTestIdAsync('start-review');
+        }
 
-        expect(ask).not.toHaveBeenCalled();
         expect(requesterConsent).not.toHaveBeenCalled();
         expect(choiceAnswer.asked).toEqual([]);
         const mints = harness.requestsFor(mintPath);
+        if (unattended) {
+            expect(result).toMatchObject({ ok: false });
+            expect(mints.map(({ input }) => ExternalActionExecutionAuthorizationRequestV1Schema.parse(input).workflowRequesterConfirmation)
+                .filter(Boolean)).toEqual([]);
+            return;
+        }
+        expect(ask).not.toHaveBeenCalled();
         expect(mints, JSON.stringify(result) + ' requests: ' + harness.requests.map(request => request.path).join(' ')).toHaveLength(1);
         const mint = ExternalActionExecutionAuthorizationRequestV1Schema.parse(mints[0]!.input);
         expect(mint.workflowRequesterConfirmation).toEqual({

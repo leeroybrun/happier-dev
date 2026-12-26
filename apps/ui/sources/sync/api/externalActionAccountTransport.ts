@@ -64,6 +64,7 @@ import { openExternalActionResponseV2, prepareRecipientSealedExternalActionTrans
     type ExternalActionEncryptionMaterialV2, type ExternalActionInvocationMaterialV2, type ExternalActionRetainedWorkflowRootV1 } from '@happier-dev/protocol/actions/externalActionEncryption';
 import { readWorkflowFullReplayRequestV1, WorkflowDefinitionListRequestV1Schema, WorkflowRunStartRequestV1Schema } from '@happier-dev/protocol/workflows/actionsV1';
 import { readWorkflowRunNamedSessionIdsV1, readWorkflowRunSavedSourcesV1 } from '@happier-dev/protocol/workflows/workflowRunSourcesV1';
+import { ReviewReviewerChangeV1Schema } from '@happier-dev/protocol/reviews/reviewStart';
 import { readRequestPluginWorkV1 } from '@happier-dev/protocol/plugins/data/requestPluginWorkV1';
 import type { RequestPluginDataExchange } from '@/sync/api/plugins/data/requestPluginData';
 import { readWorkflowRunLaunchSelectionsV1 } from '@happier-dev/protocol/workflows/workflowRunLaunchProfilesV1';
@@ -1388,26 +1389,25 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                     return parseActionExecuteFailure(error) ?? failure('requester_account_material_unavailable');
                 }
             } else try {
-                const { material: ownerMaterial } = await resolveActionAccountOwnerCrypto(account, params.signal, 'fresh-authority');
-                if (!ownerMaterial.contentRoot) return failure('requester_account_material_unavailable');
+                const { material: { contentRoot } } = await resolveActionAccountOwnerCrypto(account, params.signal, 'fresh-authority');
+                if (!contentRoot) return failure('requester_account_material_unavailable');
                 const dataKey = restrictedSessionDataKey ?? getRandomBytes(32);
                 const dataEncryptionKey = encodeBase64(sealOwnResourceDataKeyEnvelopeV1({ purpose: encryptedForeignReview ? resolveArtifactDataKeyPurposeV1(REVIEW_ARTIFACT_KIND_V1) : 'workflow-run',
-                    contentRoot: ownerMaterial.contentRoot, dataKey, randomBytes: getRandomBytes }));
+                    contentRoot, dataKey, randomBytes: getRandomBytes }));
                 if (encryptedForeignReview) restrictedReviewBirth = { reviewDataKey: encodeBase64(dataKey), dataEncryptionKey };
                 else {
                     // The other computer opens neither this person's Settings nor their saved Workflows, so this start brings both.
                     if (!confirmedRun?.success) return failure('invalid_parameters');
-                    const reviewKey = reviewDiscussionId ? await openReviewKey(reviewDiscussionId) : undefined;
-                    if (reviewDiscussionId && !reviewKey) return { ...failure('review_record_unavailable'), effectAttempted: false };
                     const replay = readWorkflowFullReplayRequestV1(confirmedRun.data.source);
-                    if (replay && replay.runId !== confirmedRun.data.runId) {
+                    const openReplay = async () => {
+                        if (!replay || replay.runId === confirmedRun.data.runId) return undefined;
                         const { createWorkflowRunAccountStorage } = await import('./automations/apiWorkflowRunStorage');
-                        const { prepareOwnedWorkflowReplaySourceKeyV1 } = await import('@happier-dev/protocol/actions/executor/workflowRunActions');
-                        workflowReplaySourceKey = await prepareOwnedWorkflowReplaySourceKeyV1({
-                            accountId: account.accountId, runId: replay.runId, targetMachineId: root.machineId,
+                        const { prepareOwnedWorkflowReplaySourceV1 } = await import('@happier-dev/protocol/actions/executor/workflowRunActions');
+                        return await prepareOwnedWorkflowReplaySourceV1({
+                            accountId: account.accountId, runId: replay.runId, targetMachineId: root.machineId, request: confirmedRun.data,
                             storage: createWorkflowRunAccountStorage(account),
                             encryption: { witness: { mode: 'e2ee' }, material: createAccountScopedCryptoMaterialSnapshotV1({
-                                accountEncryptionMode: 'e2ee', material: { type: 'contentRoot', contentRoot: ownerMaterial.contentRoot },
+                                accountEncryptionMode: 'e2ee', material: { type: 'contentRoot', contentRoot },
                             }) },
                             openOwnerKey: async envelope => (await (await account.resolveAccountEncryption(params.signal)).encryption
                                 ?.decryptEncryptionKey(encodeBase64(envelope), {
@@ -1415,15 +1415,24 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                                 })) ?? null,
                             signal: params.signal,
                         });
-                    }
+                    };
+                    const replaySource = await openReplay();
+                    workflowReplaySourceKey = replaySource?.key;
+                    const reviewKey = reviewDiscussionId ? await openReviewKey(reviewDiscussionId) : undefined;
+                    if (reviewDiscussionId && !reviewKey) return { ...failure('review_record_unavailable'), effectAttempted: false };
                     requesterSettings ??= settingsParse((await readExternalActionRequesterSettingsSnapshot(account, params.signal)).raw);
-                    workflowRunSources = await readWorkflowRunSavedSourcesV1(confirmedRun.data.source,
+                    workflowRunSources = replay ? [] : await readWorkflowRunSavedSourcesV1(confirmedRun.data.source,
                         artifactId => account.workflowArtifacts.read(artifactId, { signal: params.signal, prepareRecipientKeys: false }), account.accountId);
                     const sources = { request: confirmedRun.data, savedSources: workflowRunSources };
                     const launchProfiles = new Map<string, RestrictedStartLaunchProfileV1>();
                     const startEnvironments: RunStartEnvironmentV1[] = [];
                     const cache = new Map<string, ReturnType<typeof readForeignRunLaunchProfile>>();
-                    for (const selection of readWorkflowRunLaunchSelectionsV1(sources)) {
+                    const replacements = replaySource && replay?.intent === 'another_round' && replay.reviewers
+                        ? Object.values(replay.reviewers).map(reviewer => ReviewReviewerChangeV1Schema.parse(reviewer)) : [];
+                    const selections = replay ? replacements.flatMap(({ launchProfileId, secretReferenceOverlay }) =>
+                        launchProfileId || secretReferenceOverlay ? [{ profileId: launchProfileId, secretReferenceOverlay }] : [])
+                        : readWorkflowRunLaunchSelectionsV1(sources);
+                    for (const selection of selections) {
                         const launch = await prepareForeignRunLaunch(account, selection, params.signal, cache);
                         if (!launch.ok) return launch;
                         if (launch.launchProfile) launchProfiles.set(launch.launchProfile.id, launch.launchProfile);
@@ -1431,10 +1440,14 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                     }
                     // A step starts when this device is no longer there, so its Roles and connected accounts go with the start.
                     const { readWorkflowRunSignInsInContext } = await import('@/sync/ops/connectedAccounts/lendConnectedAccounts');
-                    const choices = { ...sources, launchProfiles: [...launchProfiles.values()] };
+                    const selectedProfiles = [...launchProfiles.values()];
+                    const choices = { ...sources, request: replay ? { source: replacements } : sources.request, launchProfiles: selectedProfiles };
                     const roles = await readUiRequesterRoles(account, params.signal, readWorkflowRunSignInNeedsV1(choices).roleIds);
-                    const lentSignIns = await readWorkflowRunSignInsInContext(account, { ...choices, roles },
-                        { machineId: root.machineId, custodianAccountId: root.custodianAccountId }, params.signal);
+                    const signInChoices = replay ? choices : { ...choices, roles };
+                    const lentSignIns = !replay || replacements.length
+                        ? await readWorkflowRunSignInsInContext(account, signInChoices,
+                            { machineId: root.machineId, custodianAccountId: root.custodianAccountId }, params.signal)
+                        : undefined;
                     const signIns = startEnvironments.length
                         ? { defaultsByAgentTargetKey: {}, accounts: [], ...lentSignIns,
                             startEnvironments: await sealWorkflowStartEnvironmentsV1({ environments: startEnvironments,
@@ -1446,7 +1459,7 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                     const { readOwnSessionStartRulesInContext } = await import('@/sync/ops/actions/actionAutomations');
                     const sessionStartRules = await readOwnSessionStartRulesInContext(account, params.signal);
                     // That computer already holds these Sessions; without their key this Run could not write to them.
-                    const namedSessionIds = readWorkflowRunNamedSessionIdsV1({ request: confirmedRun.data, savedSources: workflowRunSources });
+                    const namedSessionIds = replay ? replaySource?.namedSessionIds ?? [] : readWorkflowRunNamedSessionIdsV1(sources);
                     const { readOwnSessionKeysOnMachine } = await import('./session/sessionDataKeyEnvelopesApi');
                     const namedSessions = namedSessionIds.length === 0 ? [] : await runWithServerRequestAuthorityForServerAccountScope({
                         scope: account.accountLifetime.scope, activeRequest: account.request,
@@ -1478,7 +1491,7 @@ async function executeOriginalAccountActionTransportWithAdmission(params: Origin
                         ...(namedSessions.length > 0 ? { namedSessions: namedSessions.map(named => ({ sessionId: named.sessionId,
                             dataKey: encodeBase64(named.dataKey) })) } : {}),
                         // Its steps ask this person under a key that only their own devices derive again.
-                        questionKey: encodeBase64(deriveWorkflowRunQuestionKeyV1(ownerMaterial.contentRoot,
+                        questionKey: encodeBase64(deriveWorkflowRunQuestionKeyV1(contentRoot,
                             { homeId: root.serverIdentityId, runId: confirmedRun.data.runId })) };
                     account.assertCurrent();
                 }

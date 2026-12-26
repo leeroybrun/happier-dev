@@ -2328,7 +2328,7 @@ describe('captured Account Action response decoding', () => {
         expect([secret, contentRoot].some(key => carried.includes(encodeBase64(key)) || carried.includes(encodeBase64(key, 'base64url')))).toBe(false);
     });
 
-    it.each(['signed encrypted', 'encrypted replay', 'unreadable encrypted replay',
+    it.each(['signed encrypted', 'encrypted replay', 'encrypted replay with new input', 'encrypted replay with a participant Preset', 'encrypted Review replay', 'encrypted replay with a replacement engine', 'unreadable encrypted replay',
         'replay away from the computer that ran it', 'signed plain', 'other installation key',
         'Workflow with a chosen Preset', 'Workflow with a typed secret Preset', 'Workflow with an own saved secret Preset',
         'Workflow with an own saved secret only', 'Workflow with a deleted secret Preset',
@@ -2361,7 +2361,12 @@ describe('captured Account Action response decoding', () => {
         const sourceKey = getRandomBytes(32);
         const otherComputer = variant === 'replay away from the computer that ran it';
         const sourceMachineId = otherComputer ? 'machine-source' : machineId;
-        const replay = variant === 'encrypted replay' || variant === 'unreadable encrypted replay' || otherComputer;
+        const replayWithNewInput = variant === 'encrypted replay with new input';
+        const replayWithParticipant = variant === 'encrypted replay with a participant Preset';
+        const replayWithReplacement = variant === 'encrypted replay with a replacement engine';
+        const reviewReplay = variant === 'encrypted Review replay' || replayWithReplacement;
+        const replay = variant === 'encrypted replay' || replayWithParticipant || replayWithNewInput
+            || reviewReplay || variant === 'unreadable encrypted replay' || otherComputer;
         const presetId = 'guest-review-preset';
         const typedSecret = variant === 'Workflow with a typed secret Preset' ? 'typed-start-fixture' : undefined;
         const standalone = variant === 'Workflow with an own saved secret only';
@@ -2377,15 +2382,16 @@ describe('captured Account Action response decoding', () => {
         const reviewDataEncryptionKey = encodeBase64(sealOwnResourceDataKeyEnvelopeV1({
             purpose: 'review', contentRoot: deriveAccountContentRootV2(secret), dataKey: reviewDataKey, randomBytes: getRandomBytes,
         }));
-        if (reviewChild) vi.spyOn(captured, 'openArtifactForCarriedAsk').mockResolvedValue({
+        const readReview = vi.spyOn(captured, 'openArtifactForCarriedAsk');
+        if (reviewChild || reviewReplay) readReview.mockImplementation(async id => ({
             dataKey: reviewDataKey, dataEncryptionKey: reviewDataEncryptionKey,
             artifact: { rawHeader: { kind: 'review.v1', v: 1, title: 'Review',
-                reviewId: variant === 'Review child offered a different record' ? 'different-review' : reviewId } },
-        } as never);
+                reviewId: variant === 'Review child offered a different record' ? 'different-review' : id } },
+        }) as never);
         const chosenAgent = { pluginId: ownCodex.service.pluginId, localId: 'codex' };
         const purpose = { consumer: chosenAgent, purpose: 'model_upstream_api_key' };
         let authored: { definition: unknown; inputs?: Record<string, JsonValue> } | undefined;
-        if (variant.endsWith('Preset') || reviewChild) {
+        if (variant.endsWith('Preset') || reviewChild || replay) {
             const { sealProfileRecordContentV1 } = await import('@happier-dev/protocol/profiles/profileRecordV1');
             const { sealProfileTransferContentV1 } = await import('@happier-dev/protocol/profiles/profileTransferV1');
             const { buildReviewStepsWorkflowV1 } = await import('@happier-dev/protocol/workflows/builtins/reviewAndConverge');
@@ -2396,8 +2402,8 @@ describe('captured Account Action response decoding', () => {
                     ...(usesSaved ? { envVarRequirements: [{ name: 'START_TOKEN', kind: 'secret', required: true }] } : {}),
                     createdAt: 1, updatedAt: 2, preferredAgentTargetKey: 'agent:happier.agent.codex/codex',
                     ...(typedSecret ? { extraEnvironmentVariables: [{ name: 'START_TOKEN', value: typedSecret, isSecret: true }] } : {}),
-                    connectedAccounts: [{ purpose, choice: { account: 'personal', target: { kind: 'account',
-                        account: { service: ownCodex.service, accountId: 'own-account' } } } }],
+                    ...(replayWithReplacement ? {} : { connectedAccounts: [{ purpose, choice: { account: 'personal', target: { kind: 'account',
+                        account: { service: ownCodex.service, accountId: replay ? 'newly-selected-account' : 'own-account' } } } }] }),
                 } } });
             const sealing = { mode: 'e2ee' as const, randomBytes: getRandomBytes,
                 writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: 1 }),
@@ -2411,7 +2417,7 @@ describe('captured Account Action response decoding', () => {
                 transferControl: { status: 'present', revision: 1, content: sealProfileTransferContentV1({ ...sealing,
                     record: { v: 1, phase: 'active', sourceSettingsVersion: 4, migratedLogicalRevision: 4, inventory: [] } }) },
             } });
-            authored = reviewChild
+            if (!replay) authored = reviewChild
                 ? buildReviewStepsWorkflowV1(ReviewStartInputSchema.parse({ scope: 'repository', instructions: 'Review it.',
                     reviewers: [{ kind: 'agent', choice: { kind: 'preset', presetId, presetName: 'Guest reviewer' },
                         placement: { executionTarget: { serverId: root.serverIdentityId, machineId }, directory: { kind: 'path', path: '/repo' } } }],
@@ -2422,8 +2428,12 @@ describe('captured Account Action response decoding', () => {
         if (standalone) authored = { definition: { version: 1, inputs: [], defaults: {}, blocks: [{ kind: 'step', id: 'guest-work',
             document: { text: 'Go' }, execution: { agentTarget: { kind: 'agent', identity: chosenAgent },
                 secretReferenceOverlay: { v: 1, bindings: { START_TOKEN: { ref: savedRef, revision: 2 } } } } }] } };
-        const originalInput = { runId: '3dd1f1f0-6d5a-4f0c-9d62-0f3f7a1c2b3d', source: { kind: 'inline',
-            ...(replay ? { replay: { runId: sourceRunId } } : {}), definition: {
+        const originalInput = { runId: '3dd1f1f0-6d5a-4f0c-9d62-0f3f7a1c2b3d',
+            ...(replayWithNewInput ? { inputs: { params: { sessionId: 'own-here' } } } : {}), source: { kind: 'inline',
+            ...(replay ? { replay: { runId: sourceRunId, ...(reviewReplay ? { intent: 'another_round' } : {}),
+                ...(replayWithReplacement ? { reviewers: { 'step-1-reviewer-2': { kind: 'engine', engineId: 'claude',
+                    connectedServices: ownCodex.selection } } } : {}),
+            } } : {}), definition: {
             version: 1, defaults: {}, inputs: [], blocks: [{ kind: 'workflow', id: 'child', workflowRef: savedWorkflowId },
                 { kind: 'step', id: 'ask', document: { text: 'Go' }, input: [], execution: { agentTarget: { kind: 'agent', identity: { pluginId: ownCodex.service.pluginId, localId: 'codex' } }, connectedServices: ownCodex.selection } },
                 { kind: 'step', id: 'review', document: { text: 'Review it' }, input: [], execution: { roleId: 'reviewer' } },
@@ -2459,17 +2469,47 @@ describe('captured Account Action response decoding', () => {
         const workflowStoragePath = 'POST /v3/automations/runs/workflow-storage';
         let sourceSnapshot: unknown;
         if (replay) {
+            const { LaunchProfileV2Schema } = await import('@happier-dev/protocol/profiles/v2/schema');
+            const preset = LaunchProfileV2Schema.parse({ v: SESSION_PRESET_BODY_VERSION, id: presetId, name: 'Guest reviewer', createdAt: 1, updatedAt: 2 });
             const { materializeWorkflowAcceptedSnapshotV1 } = await import('@happier-dev/protocol/workflows/materializeWorkflowAcceptedSnapshotV1');
             const { sealWorkflowAcceptedSnapshotStoredEnvelopeV1, serializeWorkflowStoredContentEnvelopeV1 } =
                 await import('@happier-dev/protocol/workflows/workflowStoredContentV1');
+            const { buildReviewStepsWorkflowV1 } = await import('@happier-dev/protocol/workflows/builtins/reviewAndConverge');
+            const { ReviewStartInputSchema } = await import('@happier-dev/protocol/reviews/reviewStart');
+            const { ActionIdSchema } = await import('@happier-dev/protocol/actions/actionIds');
+            const { actionSpecToActionDefinitionV1, freezeWorkflowActionContractV1 } = await import('@happier-dev/protocol/actions/actionCatalog');
+            const reviewSource = reviewReplay ? buildReviewStepsWorkflowV1(ReviewStartInputSchema.parse({
+                scope: 'repository', instructions: 'Review it.',
+                reviewers: [
+                    { kind: 'agent', choice: { kind: 'preset', presetId, presetName: 'Guest reviewer' },
+                        placement: { executionTarget: { serverId: root.serverIdentityId, machineId }, directory: { kind: 'path', path: '/repo' } } },
+                    { kind: 'engine', engineId: 'codex', connectedServices: ownCodex.selection },
+                ],
+            }), { reviewId: 'previous-review-discussion', roundOrdinal: 1 }) : undefined;
             const accepted = await materializeWorkflowAcceptedSnapshotV1({
-                definition: { version: 1, defaults: {}, blocks: [{ kind: 'code', id: 'check', code: 'return true;', input: [] }] },
-                context: { source: { kind: 'inline' }, inputs: {}, machineId: sourceMachineId, executionTarget: { kind: 'session' },
+                definition: reviewSource?.definition ?? { version: 1, defaults: {}, inputs: [{ name: 'params', valueType: 'json', required: true },
+                    ...(replayWithParticipant ? [{ name: 'reviewer', valueType: 'json', required: true,
+                        inputType: { hostType: 'agentParticipant' } }] : [])],
+                    blocks: [{ kind: 'step', id: 'accepted-reviewer', document: { text: 'Review the comparison' },
+                        execution: replayWithParticipant ? { participant: { kind: 'input', name: 'reviewer' } } : {
+                            agentTarget: { kind: 'agent', identity: chosenAgent }, connectedServices: ownCodex.selection, profileId: presetId,
+                        } }] },
+                context: { source: { kind: 'inline' }, inputs: reviewSource?.inputs ?? { params: { sessionId: 'own-not-named' },
+                    ...(replayWithParticipant ? { reviewer: { kind: 'model', launch: {
+                        executionTarget: { serverId: root.serverIdentityId, machineId: sourceMachineId },
+                        directory: { kind: 'path', path: '/repo' }, agentTarget: { kind: 'agent', identity: chosenAgent },
+                        connectedServices: ownCodex.selection, profileId: presetId,
+                    } } } : {}) },
+                    machineId: sourceMachineId, executionTarget: { kind: 'session' },
                     workspaceTarget: { project: { machineId: sourceMachineId, directory: '/repo', checkoutRootPath: '/repo' } },
                     origin: { kind: 'direct' }, authorization: { principal: { kind: 'host' } } },
-                effects: { resolveTargetAvailability: async () => true }, admission: { kind: 'user' },
+                effects: { resolveTargetAvailability: async () => true, readLaunchProfile: async id => id === presetId ? preset : null,
+                    readActionContract: async id => freezeWorkflowActionContractV1(actionSpecToActionDefinitionV1(getActionSpec(ActionIdSchema.parse(id)))),
+                    readDefaultSessionAgentTarget: async () => ({ kind: 'agent', identity: chosenAgent }),
+                },
+                admission: { kind: 'user' },
             });
-            if (!accepted.ok) throw new Error(accepted.error.code);
+            if (!accepted.ok) throw new Error(JSON.stringify(accepted.error));
             const contentRoot = deriveAccountContentRootV2(secret);
             const dataEncryptionKey = encodeBase64(sealEncryptedDataKeyEnvelopeV1({ suite: 'self', purpose: 'workflow-run',
                 contentRoot, dataKey: sourceKey, randomBytes: getRandomBytes }));
@@ -2554,7 +2594,7 @@ describe('captured Account Action response decoding', () => {
 
         const dispatched = await executeOriginalAccountActionTransport({ account: captured, accountMode: 'e2ee',
             binding: root, input, authority: 'present_user', workflowRequesterDisclosure: requesterDisclosure,
-            ...(reviewChild ? { reviewDiscussionId: reviewId } : {}),
+            ...(reviewChild || reviewReplay ? { reviewDiscussionId: reviewId } : {}),
             machineCustody: { accountMode: 'e2ee', installationId, installationPublicKey: installation.publicKey, custodian },
         });
 
@@ -2581,7 +2621,7 @@ describe('captured Account Action response decoding', () => {
             expect(JSON.stringify(dispatched).includes(savedValue)).toBe(false);
             return;
         }
-        if (variant !== 'signed encrypted' && variant !== 'encrypted replay' && !otherComputer && !authored) {
+        if (variant !== 'signed encrypted' && !replay && !authored) {
             expect(dispatched).toMatchObject({ ok: false, errorCode: 'admission_unavailable' });
             expect(received).not.toHaveBeenCalled();
             return;
@@ -2592,6 +2632,15 @@ describe('captured Account Action response decoding', () => {
             installationXWing: installationXWingFixture(installation.secretKey), purpose: { kind: 'external_action' as const }, includeInvocation: true as const };
         const opened = openExternalActionRequesterAccountContextV1(address);
         if (!opened?.workflowRunBirth) throw new Error('Expected the Run key');
+        if (reviewReplay) {
+            expect(opened.workflowRunBirth.reviewKey).toMatchObject({ discussionId: reviewId, reviewDataKey: encodeBase64(reviewDataKey) });
+            expect(readReview.mock.calls.map(([id]) => id)).toEqual([reviewId]);
+            expect(opened.workflowRunBirth.launchProfiles).toBeUndefined();
+            expect(opened.workflowRunBirth.signIns?.accounts).toEqual(replayWithReplacement
+                ? [expect.objectContaining({ account: { service: ownCodex.service, accountId: 'own-account' } })] : undefined);
+            expect(opened.workflowReplaySourceKey).toEqual({ runId: sourceRunId, runDataKey: encodeBase64(sourceKey) });
+            return;
+        }
         if (authored) {
             const { materializeWorkflowAcceptedSnapshotV1 } = await import('@happier-dev/protocol/workflows/materializeWorkflowAcceptedSnapshotV1');
             const { ActionIdSchema } = await import('@happier-dev/protocol/actions/actionIds');
@@ -2672,6 +2721,7 @@ describe('captured Account Action response decoding', () => {
                     externalActionTarget: { kind: 'machine', machineId } } })).rejects.toMatchObject({ code: 'waiting_for_keys' });
             expect(opened.workflowReplaySourceKey === undefined).toBe(true);
         } else if (replay) {
+            expect(opened.workflowRunBirth.launchProfiles).toBeUndefined();
             expect(opened).toMatchObject({ workflowReplaySourceKey: { runId: sourceRunId, runDataKey: encodeBase64(sourceKey) } });
             expect(JSON.stringify(authorization).includes(encodeBase64(sourceKey))).toBe(false);
         } else {
@@ -2686,24 +2736,33 @@ describe('captured Account Action response decoding', () => {
             expect(opened.workflowRunBirth.launchFacts).not.toHaveProperty('skillsIncomplete');
             expect(opened.workflowRunBirth.launchFacts).not.toHaveProperty('promptsIncomplete');
         }
-        expect(opened.workflowRunSources).toEqual([savedWorkflow]);
-        // And the Roles its steps name, as this person changed them.
-        expect(opened.workflowRunBirth.roles).toEqual({ changes: { status: 'ready', overrides: { reviewer: changedReviewer } }, own: { status: 'ready', entries: [] }, leftOut: [] });
-        // The account its step names goes along as a Session start lends it: the access token, never the refresh token.
-        // So do the own Agents its steps name, with a key the owner of that computer shared. One that is gone stops only its step.
-        expect(opened.workflowRunBirth.signIns).toEqual({ defaultsByAgentTargetKey: {}, ownAgents, pools: [{ service: ownCodex.service, groupId: 'pool', accountId: 'own-account' }],
-            accounts: [{ account: { service: ownCodex.service, accountId: 'own-account' },
+        expect(opened.workflowRunSources ?? []).toEqual(replay ? [] : [savedWorkflow]);
+        expect(opened.workflowRunBirth.roles).toEqual({ changes: { status: 'ready', overrides: { reviewer: changedReviewer } },
+            own: { status: 'ready', entries: [] }, leftOut: [] });
+        const accounts = [{ account: { service: ownCodex.service, accountId: 'own-account' },
             content: { kind: 'connectedService', authenticationModeId: 'oauth', credentialRevision: ownCodex.revision,
-                payload: { v: 1, values: { accessToken: 'own-access', expiresAtMs: ownCodex.expiry } } } }] });
+                payload: { v: 1, values: { accessToken: 'own-access', expiresAtMs: ownCodex.expiry } } } }];
+        expect(opened.workflowRunBirth.signIns).toEqual(replay ? undefined : {
+            defaultsByAgentTargetKey: {}, accounts, ownAgents, pools: [{ service: ownCodex.service, groupId: 'pool', accountId: 'own-account' }],
+        });
         // That computer checks the person's rule before each step's Session, so only that rule's condition goes along.
         expect(opened.workflowRunBirth.sessionStartRules).toEqual([{ automationId: 'own-rules', triggerId: 'before-session', triggerRevision: 4,
             trigger: rule('before-session', 'session.spawn_new') }]);
         expect(JSON.stringify(opened)).not.toContain('private before-archive');
         // Only the Session this person owns on that same computer brings its key, and the Home never sees that key.
-        expect(askedSessions).toHaveBeenCalledExactlyOnceWith(['own-elsewhere', 'own-here', 'shared-by-carol']);
-        expect(opened.workflowRunBirth).toMatchObject({ namedSessions: [{ sessionId: 'own-here', dataKey: encodeBase64(sessionKeys.get('own-here')!) }] });
+        const namedSessionId = replay && !replayWithNewInput ? 'own-not-named' : 'own-here';
+        if (otherComputer) {
+            expect(askedSessions).not.toHaveBeenCalled();
+            expect(opened.workflowRunBirth.namedSessions).toBeUndefined();
+        } else {
+            // A replay uses the accepted Workflow with the new input if the person supplied one.
+            expect(askedSessions).toHaveBeenCalledExactlyOnceWith(replay
+                ? [namedSessionId] : ['own-elsewhere', 'own-here', 'shared-by-carol']);
+            expect(opened.workflowRunBirth).toMatchObject({ namedSessions: [{ sessionId: namedSessionId,
+                dataKey: encodeBase64(sessionKeys.get(namedSessionId)!) }] });
+        }
         for (const [id, key] of sessionKeys) {
-            expect(JSON.stringify(opened).includes(encodeBase64(key)), id).toBe(id === 'own-here');
+            expect(JSON.stringify(opened).includes(encodeBase64(key)), id).toBe(!otherComputer && id === namedSessionId);
             expect(JSON.stringify(authorization).includes(encodeBase64(key)), id).toBe(false);
         }
         // It can ask this person under a key only their own devices derive again: the value of this Run alone.

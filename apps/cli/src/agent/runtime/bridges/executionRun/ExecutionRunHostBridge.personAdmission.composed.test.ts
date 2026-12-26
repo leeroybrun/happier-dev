@@ -1,6 +1,6 @@
 import { Socket } from 'socket.io-client';
 import { SESSION_MESSAGE_REPLY_MUTATE_EVENT_V1, SESSION_MESSAGE_REPLY_RELEASE_SOURCE_TURN_EVENT_V1 } from '@happier-dev/protocol/sessions/messages/sessionMessageReplyV1';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const { createBundledPluginPublicationFsFixture } = await vi.hoisted(async () =>
     import('@/plugins/projection/registry/builtIn/locators.testkit'));
@@ -10,6 +10,9 @@ vi.mock('node:fs', async importOriginal => {
 });
 
 import { ExecutionRunGetResponseSchema, ExecutionRunStartResponseSchema } from '@happier-dev/protocol';
+import { EXECUTION_RUN_START_ACTION_ID_V1 } from '@happier-dev/protocol/actions/actionIds';
+import { createEmptyActionAutomationPort } from '@/testkit/actionTransportDeps';
+import * as daemonControl from '@/daemon/controlClient';
 import { SESSION_RPC_METHODS } from '@happier-dev/protocol/rpc/methods';
 import { gcExecutionRunMarkers, readExecutionRunMarker, reconcileRetainedExecutionRunRecord } from '@/daemon/executionRunRegistry';
 import { reattestRunningExecutionRunConnectedServices } from '@/daemon/connectedServices/runs/rehydrateExecutionRunTargets';
@@ -18,7 +21,8 @@ import { readRetainedExecutionRunRecord } from '@/daemon/executionRunRegistry';
 import { NON_BYPASSING_SESSION_PERMISSION_MODES } from '@happier-dev/protocol/runtime/permissionIntentV1';
 import { resolveExecutionRunPolicy } from '@/agent/executionRuns/policy/executionRunPolicy';
 import { createExecutionRunRpcActionExecutor } from '@/rpc/handlers/executionRuns/dispatchExecutionRunRpcAction';
-import { withAdmittedSessionRun, type AdmittedSessionRunFixture } from './testkit/admittedSessionRun.composed';
+import { runRequesterAttributionCase, withAdmittedSessionRun, type AdmittedSessionRunFixture } from './testkit/admittedSessionRun.composed';
+import type { ExecutionRunProviderLaunchServices } from './runtime/providerLaunch';
 import { createNativeSessionBoundary } from './testkit/nativeSessionContext';
 import { resolveExecutionRunInitialInputLocalId } from './initialInput';
 import * as sessionRpcTransport from '@/session/transport/rpc/sessionRpc';
@@ -45,6 +49,7 @@ function admittedRunActions(fixture: AdmittedSessionRunFixture) {
         cwd: fixture.directory, sessionId: fixture.session.sessionId,
         ...fixture.requesterWorkAttributionV1,
         runtimeAccountId: fixture.requesterWorkAttributionV1.accountId,
+        readRequesterWorkAttributionV1: async () => fixture.requesterWorkAttributionV1,
     };
     const actions = createExecutionRunRpcActionExecutor({ manager: bridge, context,
         isExecutionRunsEnabled: () => true,
@@ -54,6 +59,53 @@ function admittedRunActions(fixture: AdmittedSessionRunFixture) {
     const { runtimeAccountId } = context;
     return { actions, bridge, context, runtimeAccountId };
 }
+
+it('opens a carried guest conversation on the Session’s inherited Z.AI GLM-4.7 model', { timeout: 75_000 }, async () => {
+    const prepareHome = vi.spyOn(daemonControl, 'requestExecutionRunConnectedServicesMaterialization')
+        .mockImplementation(async request => ({ ok: true, result: { activationId: 'guest-run-activation', env: {},
+            connectedServicesBindings: request.connectedServices } }));
+    const releaseHome = vi.spyOn(daemonControl, 'releaseExecutionRunConnectedServices').mockResolvedValue({ ok: true, released: true });
+    onTestFinished(() => { releaseHome.mockRestore(); prepareHome.mockRestore(); });
+    const modelSelection = { providerConnectionId: 'pc_zai', agentTargetKey: 'agent:test.c42.attribution/agent', modelId: 'glm-4.7' };
+    const prepareLaunch = vi.fn<ExecutionRunProviderLaunchServices['prepareLaunch']>(async () => ({ environment: {}, unsetEnvKeys: [], additionalRedactionValues: [],
+        sanitizeDiagnosticText: (value: string) => value, revalidateBeforeCommit: async () => ({ ok: true as const }), cleanupOnExit: null }));
+    await runRequesterAttributionCase('protected child', false, { directOwner: true, resume: true, computerOwnerAccountId: 'computer-owner',
+        parentModel: { modelId: modelSelection.modelId, modelSelection }, providerLaunch: { prepareLaunch }, run: async fixture => {
+            const native = createNativeSessionBoundary();
+            fixture.nativeOpen.mockImplementation(native.open);
+            const { actions, bridge, runtimeAccountId } = admittedRunActions(fixture);
+            const sessionId = fixture.session.sessionId;
+            const launchOrigin = { kind: 'session' as const, sessionId, draftCorrelationId: 'guest-draft' };
+            const input = {
+                sessionId, intent: 'delegate', backendTarget: { kind: 'agent', identity: fixture.agentIdentity },
+                permissionMode: 'read_only', retentionPolicy: 'resumable',
+                runClass: 'long_lived', ioMode: 'streaming', launchOrigin,
+            };
+            const startFor = async (accountId: string) => {
+                const actionAutomationPort = createEmptyActionAutomationPort(accountId);
+                try {
+                    return await actions.execute(EXECUTION_RUN_START_ACTION_ID_V1, input, { surface: 'ui', authority: 'account_automation',
+                        actionCaller: { kind: 'host' }, admittedSessionRunStarter: { sessionId, accountId }, actionAutomationPort,
+                        requesterWorkAttributionV1: { ...fixture.requesterWorkAttributionV1, accountId } });
+                } finally {
+                    actionAutomationPort.dispose();
+                }
+            };
+            await expect(startFor('another-account')).resolves.toMatchObject({ ok: false, errorCode: 'execution_run_invalid_action_input' });
+            const started = await startFor(runtimeAccountId);
+            if (!started.ok) throw new Error(JSON.stringify(started));
+            const { runId } = ExecutionRunStartResponseSchema.parse(started.result);
+            try {
+                await vi.waitFor(() => expect(native.opens, JSON.stringify(bridge.getPublic(runId)?.error))
+                    .toMatchObject([{ configuration: { model: { value: 'glm-4.7' } } }]), { timeout: 15_000 });
+                expect(prepareLaunch.mock.calls[0]?.[0]).toMatchObject({ selection: modelSelection });
+                expect(bridge.get(runId)?.launch?.launchOrigin).toEqual(launchOrigin);
+            } finally {
+                await bridge.stop(runId);
+            }
+        },
+    });
+});
 
 describe('present-user attached Run admission', () => {
     it.each([false, true])('retains the authenticated caller with narrowed permissions %s', async narrowed => {

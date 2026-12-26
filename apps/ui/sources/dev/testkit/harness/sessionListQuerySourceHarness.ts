@@ -46,7 +46,7 @@ export function waitForSessionListQueryState<T>(assertion: () => T | Promise<T>)
 }
 
 /** Real Home/Account, controller, store and Socket lifetimes; only network replies are synthetic. */
-export async function createSessionListQuerySourceHarness(options: Readonly<{ serverIdentityId?: string }> = {}) {
+export async function createSessionListQuerySourceHarness(options: Readonly<{ serverIdentityId?: string; secondaryServerIdentityId?: string }> = {}) {
     await initializeRealAppRuntimeForTests();
     const previousState = storage.getState();
     storage.setState(storage.getInitialState(), true);
@@ -128,8 +128,10 @@ export async function createSessionListQuerySourceHarness(options: Readonly<{ se
     });
     for (const [index, serverUrl] of urls.entries()) {
         const accountId = `query-account-${index}`;
+        const serverIdentityId = [options.serverIdentityId, options.secondaryServerIdentityId][index];
         const serverId = await http.addHome({ name: `Query Home ${index}`, serverUrl, accountId, active: false,
-            ...(index === 0 && options.serverIdentityId ? { serverIdentityId: options.serverIdentityId } : {}),
+            ...(serverIdentityId ? { serverIdentityId } : {}),
+            ...(index === 1 && options.secondaryServerIdentityId ? { currentAccount: true } : {}),
         });
         serverIds.push(serverId);
         accountIds.set(serverId, accountId);

@@ -1,3 +1,4 @@
+import { DISCUSSION_SECOND_OPINION_START_ACTION_ID_V1 } from '@happier-dev/protocol/discussions/idsV1';
 import { isCommunityIndexPublisherActionIdV1 } from '@happier-dev/protocol/actions/actionIds';
 import { splitCommunityIndexPublisherRequestV1 } from '@happier-dev/protocol/actions/homeDomainActionFamily';
 import { readWorkspacePathSpellingV1 } from '@happier-dev/protocol/workspaces/workspaceRefResolutionV1';
@@ -22,7 +23,7 @@ import { resolveAmbientConnectedAccountModelForModelIntent, resolveAmbientTeamCr
 import { actionInputValidationFailure } from '@happier-dev/protocol/actions/executor/actionInputValidation';
 import { readActionOutputDiagnostic, withActionFailureCauseDiagnostic } from '@happier-dev/protocol/actions/executor/actionFailureDiagnostic';
 import { logPluginSurfaceDiagnostic } from '@/components/plugins/shared/pluginSurfaceDiagnosticLog';
-import { isSessionSpawnNewActionIdV1, keepsReviewedRequestOnConfirmV1, REVIEW_START_ACTION_ID_V1, SESSION_GOAL_ACTION_IDS_V1, SESSION_MESSAGE_SEND_ACTION_ID_V1, SESSION_OPEN_ACTION_ID_V1, SESSION_ROLLBACK_ACTION_ID_V1, SESSION_SPAWN_NEW_ACTION_ID_V1, SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1, PROJECT_SERVICE_RELOCATE_ACTION_ID_V1, EXTERNAL_SESSION_MATERIALIZE_START_ACTION_ID } from '@happier-dev/protocol/actions/actionIds';
+import { isSessionSpawnNewActionIdV1, keepsReviewedRequestOnConfirmV1, REVIEW_NEW_ROUND_ACTION_ID_V1, REVIEW_START_ACTION_ID_V1, SESSION_GOAL_ACTION_IDS_V1, SESSION_MESSAGE_SEND_ACTION_ID_V1, SESSION_OPEN_ACTION_ID_V1, SESSION_ROLLBACK_ACTION_ID_V1, SESSION_SPAWN_NEW_ACTION_ID_V1, SESSION_USAGE_LIMIT_RECOVERY_ACTION_IDS_V1, PROJECT_SERVICE_RELOCATE_ACTION_ID_V1, EXTERNAL_SESSION_MATERIALIZE_START_ACTION_ID } from '@happier-dev/protocol/actions/actionIds';
 import { resolveAuthCredentialsScopeKey } from '@/auth/storage/resolveAuthCredentialsScopeKey';
 import { isComputerRuntimeActionId } from '@happier-dev/protocol/actions/executor/computer';
 import { readLocalServiceControlActionRequest, resolveLocalServiceDomainActionRpcBinding } from '@happier-dev/protocol/actions/specs/localServices';
@@ -132,6 +133,7 @@ import {
 } from '@/sync/ops/sessionUsageLimitRecovery';
 import { buildApprovalDecisionResult } from '@happier-dev/protocol/actions/executor/approvalResults';
 import { observeSentApprovalDecision } from './observeSentApprovalDecision';
+import { requiresReviewWorkflowCompositionV1 } from '@happier-dev/protocol/reviews/reviewStart';
 import { buildActionExecuteResultFromRecordedApprovalExecution, completeActionResult, createActionExecutor, prepareVoiceNamedModelSpawn, readConfirmedRequesterDisclosureV1, readHostReviewedChildOperationV1, readHostReviewedParentV1, readRestrictedSpawnBeforeActionSelectionV1, settleActionOutput } from '@happier-dev/protocol/actions/actionExecutor';
 import { actionAutomationAdmissionUnavailableV1 } from '@happier-dev/protocol/actions/executor/actionAutomationAdmission';
 import { withoutHostReviewedParentV1 } from '@happier-dev/protocol/actions/executor/deploymentRoleChild';
@@ -3073,11 +3075,13 @@ function deferActionPort<T>(create: () => T): () => T {
         if (args.actionId === WORKFLOW_RUN_START_ACTION_ID_V1) {
           await requireAskingSessionComputer(args);
           const { context } = args;
+          const reviewedChild = readHostReviewedChildOperationV1(context, args.actionId, args.input);
+          const parentActionId = reviewedChild?.parent.actionId;
           if (!opts?.workflowAction && readOwnedWorkflowAction && context.surface === 'ui'
-            && context.presentUserApproval?.actionId === REVIEW_START_ACTION_ID_V1
             && !context.actionRequestAttributionV1 && isPresentUserHostInvocation(context)
-            && readHostReviewedChildOperationV1(context, args.actionId, args.input)?.parent.actionId === REVIEW_START_ACTION_ID_V1) {
-            // Start already answered for this Review. Bind its exact Workflow child through the usual start port.
+            && (parentActionId === REVIEW_START_ACTION_ID_V1 || parentActionId === REVIEW_NEW_ROUND_ACTION_ID_V1
+              || parentActionId === DISCUSSION_SECOND_OPINION_START_ACTION_ID_V1)) {
+            // The person’s Review or Discussion names its exact Workflow through the usual start port.
             const startContext = await resolveWorkflowStartTarget(args.actionId, args.input, context);
             if ('ok' in startContext) return normalizeWorkflowActionThrownError(createActionExecuteFailureError(startContext), undefined, true);
             const machineIds = startContext.externalActionTarget?.kind === 'machine' ? [startContext.externalActionTarget.machineId] : [];
@@ -7005,6 +7009,12 @@ function deferActionPort<T>(create: () => T): () => T {
       && actionId !== REVIEW_START_ACTION_ID_V1 && actionId !== SESSION_ROLLBACK_ACTION_ID_V1) return null;
     if (isMachineOwnedAdmissionAction(actionId, input, context)) {
       if (isAnsweredByLiveSession(actionId, input, context)) return null;
+      if (actionId === REVIEW_START_ACTION_ID_V1 && context.surface === 'ui' && !context.actionRequestAttributionV1
+        && isPresentUserHostInvocation(context) && requiresReviewWorkflowCompositionV1(readRecord(input))) {
+        // A guest's App composes the Workflow before Home admits its start, including for a detached folder.
+        const disposition = await readRequesterWorkflowStartDisposition(context);
+        if (disposition !== 'own') return disposition === 'requester' ? null : disposition;
+      }
       if (actionId === PROJECT_SERVICE_RELOCATE_ACTION_ID_V1 && accountContext) {
         const move = ProjectServiceRelocateInputV1Schema.safeParse(input);
         const { movesServiceFromDevice } = await import('./moveServiceFromDevice');
