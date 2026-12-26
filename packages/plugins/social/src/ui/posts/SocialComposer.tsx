@@ -545,7 +545,9 @@ export function SocialComposer(props: SocialComposerProps): ReactElement {
               ? t('plugins.social.compose.hint.designWarnings', '{count} ready · Design warnings are under each image', { count: chosen.length })
               : t('plugins.social.compose.hint.ready', '{count} ready', { count: chosen.length });
   const primary =
-    when === 'now'
+    when === 'now' && settled.size > 0 && chosen.length === 0
+      ? null
+      : when === 'now'
       ? settled.size > 0
         ? chosen.length === 1 ? t('plugins.social.compose.retryOne', 'Retry 1 account')
           : t('plugins.social.compose.retry', 'Retry {count} accounts', { count: chosen.length })
@@ -1239,7 +1241,7 @@ export function SocialComposer(props: SocialComposerProps): ReactElement {
               testID="social.compose.draftState"
             />}
           </Stack>
-          <Button
+          {primary !== null && <Button
             title={primary}
             disabled={!ready || busy || preparing || trackingBusy}
             onPress={async () => {
@@ -1259,7 +1261,7 @@ export function SocialComposer(props: SocialComposerProps): ReactElement {
               }
             }}
             testID="social.compose.submit"
-          />
+          />}
         </Row>
       </ContentInset>
     </Stack>

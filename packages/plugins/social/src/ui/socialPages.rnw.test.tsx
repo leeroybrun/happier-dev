@@ -2496,6 +2496,24 @@ describe('Growth → Social → New post', () => {
     expect(saved).toHaveLength(1);
   });
 
+  it('offers no retry while the published composer clears its saved draft', async () => {
+    const deletion = Promise.withResolvers<{ id: string }>();
+    const page = await liveComposer(['x'], () => ({ status: 'published' }), {}, {
+      [SOCIAL_ACTIONS.draftsList]: () => ({ items: [] }),
+      [SOCIAL_ACTIONS.draftsSave]: () => ({ id: 'draft-1', revision: 1 }),
+      [SOCIAL_ACTIONS.draftsDelete]: () => deletion.promise,
+    });
+    try {
+      await vi.waitFor(() => expect(byTestId('social.compose.draftState')?.textContent).toContain('Saved as a draft'), { timeout: 4_000 });
+      await page.press(await buttonNamed(page, 'Post to 1 account'));
+      await vi.waitFor(() => expect(byTestId('social.compose.networks')?.textContent).toContain('Published'));
+      expect(byTestId('social.compose.submit')).toBeNull();
+    } finally {
+      deletion.resolve({ id: 'draft-1' });
+    }
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Posted to 1 account'));
+  });
+
   it('leaves no draft behind once a post is out, also when its draft could not be saved', async () => {
     const page = await liveComposer(['x', 'bluesky'], () => ({ status: 'published' }), {}, {
       [SOCIAL_ACTIONS.draftsList]: () => ({ items: [] }),
