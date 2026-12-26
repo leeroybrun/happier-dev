@@ -57,7 +57,12 @@ export type VoiceAdapterSurfaceCapabilities = Readonly<{
  */
 export type VoiceHostTextNow = (() => Readonly<{ text: string; continuesPersonTurn: boolean }>) & Readonly<{
   /** Host words spoken as written. Questions supply a playback acknowledgment. */
-  exact?: Readonly<{ signal: AbortSignal; heard?(): void }>;
+  exact?: Readonly<{
+    signal: AbortSignal;
+    heard?(): void;
+    readByModel?(): void;
+    shownOnCard?(): void;
+  }>;
 }>;
 
 /** What to send for host words, read at the moment they go out. */
@@ -168,7 +173,7 @@ export type VoiceAdapterController = Readonly<{
     sessionId: string;
     requestedTargetSessionAddress: SessionAddress | null;
   }>): Promise<void>;
-  interrupt(input: Readonly<{ sessionId: string }>): Promise<void>;
+  interrupt(input: Readonly<{ sessionId: string; replyOnly?: boolean }>): Promise<void>;
   commitInput?(input: Readonly<{ sessionId: string }>): Promise<void>;
   beginHoldToTalk?(input: Readonly<{ sessionId: string }>): import('@/voice/runtime/controller/VoiceConversationController').VoiceHeldInput | null;
   cancelHoldToTalk?(input: Readonly<{ sessionId: string }>): Promise<void>;

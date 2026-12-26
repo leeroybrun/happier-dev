@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { randomUUID } from '@/platform/randomUUID';
+import { fireAndForget } from '@/utils/system/fireAndForget';
 import { VOICE_AGENT_GLOBAL_SESSION_ID } from '@/voice/agent/voiceAgentGlobalSessionId';
 import type { VoiceSessionSnapshot } from './types';
 import { getVoiceSessionLifecycleController } from './voiceSessionLifecycleControllerStore';
@@ -476,7 +477,21 @@ export function getRegisteredVoiceVisualFeature(expectedAttemptId = activeAttemp
     attemptId,
     signal: lifetime.signal,
     readAccountScope: () => lifetime.signal.aborted ? null : activeAttemptConversationContext?.accountScope ?? null,
+    interruptReply: () => {
+      if (lifetime.signal.aborted || activeAttemptId !== attemptId) return;
+      const { adapterId, sessionId, mode } = lastAttemptSnapshot;
+      if (!adapterId || !sessionId || (mode !== 'thinking' && mode !== 'speaking')) return;
+      const adapter = getVoiceAdapterRegistry().get(adapterId);
+      if (adapter) fireAndForget(adapter.interrupt({ sessionId, replyOnly: true }), { tag: 'VoiceBrowser.interruptReply' });
+    },
   }).then(feature => lifetime.signal.aborted ? null : feature);
+}
+
+/** Stop in Voice withdraws the waiting request and stops the work belonging to this call. */
+export async function stopVoiceSessionSharedWork(): Promise<void> {
+  const attempt = getVoiceSessionAttemptId();
+  const feature = await getRegisteredVoiceVisualFeature(attempt);
+  if (feature?.available && getVoiceSessionAttemptId() === attempt) await feature.controlSharedWork('stop');
 }
 
 /** End and provider replacement retire participation before the adapter settles physical cleanup. */

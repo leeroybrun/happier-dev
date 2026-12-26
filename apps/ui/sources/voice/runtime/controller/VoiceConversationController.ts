@@ -188,7 +188,7 @@ export type VoiceConversationController = Readonly<{
     request?: VoiceRealtimeJsonValue;
   }>): Promise<VoiceConversationControllerStartResult>;
   stop(): Promise<void>;
-  stopActiveResponse(): void;
+  stopActiveResponse(options?: { replyOnly?: boolean }): void;
   isResponseStopped(responseId: string): boolean;
   fail(code: string): Promise<void>;
   performTurnControl(
@@ -1593,13 +1593,18 @@ export function createVoiceConversationController(
     return taken;
   };
 
-  const stopActiveResponse = (): void => {
+  const stopActiveResponse = ({ replyOnly = false }: { replyOnly?: boolean } = {}): void => {
     const attempt = current;
     if (!attempt || !owns(attempt)) return;
-    attempt.untoldResults.clear();
-    for (const id of attempt.responseInputs.keys()) readResponseStop(attempt, id).abort();
-    for (const id of attempt.activeToolResponseIds) readResponseStop(attempt, id).abort();
-    if (attempt.outputResponseId) readResponseStop(attempt, attempt.outputResponseId).abort();
+    if (!replyOnly) {
+      attempt.untoldResults.clear();
+      for (const id of attempt.activeToolResponseIds) readResponseStop(attempt, id).abort();
+    }
+    const stopReply = (id: string) => {
+      if (!replyOnly || !attempt.activeToolResponseIds.has(id)) readResponseStop(attempt, id).abort();
+    };
+    for (const id of attempt.responseInputs.keys()) stopReply(id);
+    if (attempt.outputResponseId) stopReply(attempt.outputResponseId);
     if (attempt.responseRequested) {
       // Speech stop can request a response before the provider identifies its input.
       if (deps.clientRequestsResponses) attempt.pendingResponseInput ??= { origin: unattendedTurnOrigin(attempt) };
@@ -1610,7 +1615,9 @@ export function createVoiceConversationController(
       attempt.connection.setOutputFocusState?.('suspended');
     }
     const personTurnSeq = attempt.currentTurnInput?.personTurnSeq;
-    if (personTurnSeq !== undefined) deps.onPersonTurnFinished?.(attempt.decisionLedger, personTurnSeq);
+    if (personTurnSeq !== undefined && (!replyOnly || attempt.activeToolResponseIds.size === 0)) {
+      deps.onPersonTurnFinished?.(attempt.decisionLedger, personTurnSeq);
+    }
     invalidatePendingReadout(attempt);
   };
 

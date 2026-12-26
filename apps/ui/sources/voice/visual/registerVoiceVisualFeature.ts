@@ -271,7 +271,9 @@ export type VoiceVisualFeatureRegistration =
         waitingRequests: VoiceWaitingRequests;
     }>;
 
-type VoiceVisualAttemptHost = Pick<VoiceVisualFeatureHost, 'attemptId' | 'signal' | 'readAccountScope'>;
+type VoiceVisualAttemptHost = Pick<VoiceVisualFeatureHost, 'attemptId' | 'signal' | 'readAccountScope'> & Readonly<{
+    interruptReply?(): void;
+}>;
 
 type OptionalVoiceVisualModule = Readonly<{
     createVoiceVisualFeature(host: VoiceVisualFeatureHost): VoiceVisualFeatureModule;
@@ -416,12 +418,15 @@ export async function registerVoiceVisualFeature(
     const browserWork = createVoiceBrowserWork({
         signal: attempt.signal,
         control: controlBrowser,
+        interruptReply: attempt.interruptReply,
         readController: selection => readSharedBrowserView(selection)?.automationController,
         subscribeController: subscribeRegisteredBrowserViews,
         readApprovalGuidance: () => selectVoiceCanApproveRequests(getStorage().getState().settings) ? 'spoken_decision' : 'tap_required',
-        announceReview(question, signal, isWanted, heard) {
+        announceReview(question, signal, isWanted, heard, readByModel, shownOnCard) {
             const text = resolveOpenRequestOutcome(question);
-            if (text) voiceHooks.onWatchReport(Object.assign(() => ({ text, continuesPersonTurn: false }), { exact: { signal, heard } }), isWanted);
+            if (text) voiceHooks.onWatchReport(Object.assign(() => ({ text, continuesPersonTurn: false }), {
+                exact: { signal, heard, readByModel, shownOnCard },
+            }), isWanted);
         },
         reportReview(result) {
             voiceHooks.onWatchReport(() => ({ text: formatVoiceRequestReport({ actionId: 'browser.automation.click',
@@ -670,8 +675,8 @@ export async function registerVoiceVisualFeature(
                 return;
             }
             switch (control) {
-                case 'pause': return browserWork.work.pause();
-                case 'take_over': return browserWork.work.takeOver();
+                case 'pause': return browserWork.work.pause('voice');
+                case 'take_over': return browserWork.work.takeOver('voice');
                 case 'continue': return browserWork.work.resume();
                 case 'stop': return browserWork.work.cancel();
             }

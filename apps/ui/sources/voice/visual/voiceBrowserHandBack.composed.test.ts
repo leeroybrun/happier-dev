@@ -61,8 +61,8 @@ afterEach(async () => {
 });
 
 /** One connected call: the provider socket and the speaker are the only test-owned parts. */
-async function withCall(run: (call: Awaited<ReturnType<typeof openHostedVoiceCall>>) => Promise<void>): Promise<void> {
-    const call = await openHostedVoiceCall(environment);
+async function withCall(run: (call: Awaited<ReturnType<typeof openHostedVoiceCall>>) => Promise<void>, exactSpeech: boolean): Promise<void> {
+    const call = await openHostedVoiceCall(environment, exactSpeech);
     try { await run(call); } finally { await call.close(); }
 }
 
@@ -73,7 +73,10 @@ describe('a Browser review in a Hosted call', () => {
         { source: 'spoken Continue', alreadyHeld: true, answerWhileHeld: false, tapOnly: false },
         { source: 'Browser toolbar before answering', alreadyHeld: false, answerWhileHeld: false, tapOnly: false },
         { source: 'Browser toolbar with tap-only approval', alreadyHeld: false, answerWhileHeld: false, tapOnly: true },
+        { source: 'Browser toolbar without exact speech', alreadyHeld: true, answerWhileHeld: false, tapOnly: false },
     ] as const)('announces the review after $source hands back control', async ({ source, alreadyHeld, answerWhileHeld, tapOnly }) => {
+        const exactSpeech = source !== 'Browser toolbar without exact speech';
+        const currentRecipient = 'after@example.test';
         const { getRegisteredVoiceVisualFeature } = await import('@/voice/session/voiceSessionStore');
         const { captureActiveServerAccountScopeLifetime } = await import('@/sync/domains/scope/activeServerAccountScope');
         const { publishRegisteredBrowserViews, registerBrowserRuntimeControlAdapter } = await import('@/sync/domains/browser/actions/runtimeControlRegistry');
@@ -189,8 +192,14 @@ describe('a Browser review in a Hosted call', () => {
                     const refusal = t('voicePresence.browserWork.youHaveControl');
                     const wordsBeforeHandBack = alreadyHeld || answerWhileHeld ? [...heardBefore, refusal] : heardBefore;
                     if (alreadyHeld || answerWhileHeld) {
-                        await vi.waitFor(() => expect(call.forcedWords()).toEqual(wordsBeforeHandBack));
-                        await call.playForcedWords();
+                        if (exactSpeech) {
+                            await vi.waitFor(() => expect(call.forcedWords()).toEqual(wordsBeforeHandBack));
+                            await call.playForcedWords();
+                        } else {
+                            const continuation = 'refused-submit-continuation';
+                            call.beginReply(continuation);
+                            call.endReply(continuation);
+                        }
                     }
 
                     if (tapOnly) setSpokenApproval(false);
@@ -204,6 +213,22 @@ describe('a Browser review in a Hosted call', () => {
                         // The open reply can end without saying a word. The form's question belongs to the Host.
                         call.beginReply(reply);
                         call.endReply(reply);
+                    }
+                    if (!exactSpeech) {
+                        await vi.waitFor(() => expect(call.spokenTexts()).toEqual(expect.arrayContaining([
+                            expect.stringContaining(currentRecipient),
+                        ])));
+                        expect(submissions).toEqual([]);
+                        const question = 'review-question';
+                        const before = call.speaker.sources.length;
+                        call.beginReply(question);
+                        call.playReply(question);
+                        call.endReply(question);
+                        await vi.waitFor(() => expect(call.speaker.sources.length).toBeGreaterThan(before));
+                        for (const playback of call.speaker.sources.slice(before)) playback.onended?.();
+                        expect(await call.askFor('Yes', 'approval_request_decide', { artifactId, decision: 'approve' })).toMatchObject({ ok: true });
+                        expect(submissions).toEqual([currentRecipient]);
+                        return;
                     }
                     if (tapOnly) {
                         const tapInstruction = t('voiceSurface.approvalTapRequired');
@@ -231,7 +256,7 @@ describe('a Browser review in a Hosted call', () => {
                     expect(submissions).toEqual(['after@example.test']);
                     expect(call.forcedWords().filter(words => words.includes('after@example.test'))).toHaveLength(1);
                 } finally { unmount(); unpublish(); }
-            });
+            }, exactSpeech);
         } finally {
             machine.service.dispose();
             page.dispose();

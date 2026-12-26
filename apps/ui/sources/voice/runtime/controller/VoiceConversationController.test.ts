@@ -2532,7 +2532,7 @@ describe('VoiceConversationController', () => {
     }
   });
 
-  it('keeps the active tool result after Stop without running the remaining tools or continuing the response', async () => {
+  it.each([false, true])('keeps the active tool result when interrupting a reply (replyOnly: %s)', async (replyOnly) => {
     const connection = createConnectionFixture();
     const first = {
       v: 1 as const, responseId: 'stopped-response', callId: 'admitted-call',
@@ -2564,14 +2564,15 @@ describe('VoiceConversationController', () => {
     try {
       await controller.start({ controlSessionId: 'stop-tools' });
       await entered.promise;
-      controller.stopActiveResponse();
+      controller.stopActiveResponse({ replyOnly });
       release.resolve();
       expect(await submitted.promise).toEqual([
         expect.objectContaining({ callId: first.callId, status: 'success', output: { ok: true, receipt: 'kept' } }),
-        expect.objectContaining({ callId: second.callId, status: 'cancelled' }),
+        expect.objectContaining({ callId: second.callId, status: replyOnly ? 'success' : 'cancelled' }),
       ]);
-      expect(executeCall).toHaveBeenCalledOnce();
-      expect(continueResponse).not.toHaveBeenCalled();
+      expect(executeCall).toHaveBeenCalledTimes(replyOnly ? 2 : 1);
+      if (replyOnly) await vi.waitFor(() => expect(continueResponse).toHaveBeenCalledOnce());
+      else expect(continueResponse).not.toHaveBeenCalled();
     } finally {
       release.resolve();
       await controller.stop();

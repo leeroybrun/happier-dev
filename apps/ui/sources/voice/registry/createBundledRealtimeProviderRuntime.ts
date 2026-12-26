@@ -1773,14 +1773,24 @@ export function createBundledRealtimeProviderRuntime(
     await feature.controlSharedWork(control);
   }
 
+  const retireActiveReply = (replyOnly = false) => {
+    runtime!.stopActiveResponse({ replyOnly });
+    publishAnswering();
+  };
+
+  const holdSharedWork = (control: 'pause' | 'take_over') => {
+    const holding = controlSharedWork(control);
+    retireActiveReply(true);
+    return holding;
+  };
+
   const stopActiveWork = async (
     playback?: Parameters<typeof interruptActiveResponse>[0],
     outputAlreadyInterrupted = false,
   ): Promise<void> => {
     // First, because ending the reply is the quiet moment a finished request waits for to be told.
     const stoppingSharedWork = controlSharedWork('stop');
-    runtime!.stopActiveResponse();
-    publishAnswering();
+    retireActiveReply();
     await Promise.all([
       stoppingSharedWork,
       outputAlreadyInterrupted ? undefined : interruptActiveResponse(playback),
@@ -1863,8 +1873,8 @@ export function createBundledRealtimeProviderRuntime(
     interrupt: interruptActiveResponse,
     takeBackOpenReply: () => runtime!.takeBackOpenReply(),
     onStop: stopActiveWork,
-    onPause: () => controlSharedWork('pause'),
-    onTakeOver: () => controlSharedWork('take_over'),
+    onPause: () => holdSharedWork('pause'),
+    onTakeOver: () => holdSharedWork('take_over'),
     onContinue: () => controlSharedWork('continue'),
     async onHangUp() {
       const sessionId = runtime?.getOwnedControlSessionId();
@@ -2186,7 +2196,18 @@ export function createBundledRealtimeProviderRuntime(
           fireAndForget(play(), { tag: 'VoiceConversation.exactAnnouncement' });
           return;
         }
-        if (!config.playHostText) continue;
+        const askModel = () => {
+          if (!exact.readByModel || runtime!.getOwnedAttemptId() !== next.attemptId) return;
+          sendHostText(() => {
+            exact.readByModel?.();
+            return { text: `Read this question aloud to the person. ${text}`, continuesPersonTurn };
+          }, next.context, () => !exact.signal.aborted && next.admit?.() !== false);
+        };
+        if (!config.playHostText) {
+          if (!exact.readByModel) continue;
+          askModel();
+          return;
+        }
         let started = false;
         const onStarted = () => {
           if (started || exact.signal.aborted) return;
@@ -2195,6 +2216,7 @@ export function createBundledRealtimeProviderRuntime(
         };
         fireAndForget(config.playHostText({ text, signal: exact.signal, onStarted }).then(({ status }) => {
           if (status === 'completed') onStarted();
+          else if (status === 'unavailable' && !started) askModel();
         }), { tag: 'VoiceConversation.exactAnnouncement' });
         return;
       }
@@ -2222,8 +2244,10 @@ export function createBundledRealtimeProviderRuntime(
     async retry() {
       await runtime?.requestReconnect();
     },
-    async interrupt() {
-      await stopActiveWork();
+    async interrupt({ replyOnly }) {
+      if (!replyOnly) return stopActiveWork();
+      retireActiveReply(true);
+      await interruptActiveResponse();
     },
     async commitInput({ sessionId }) {
       if (isPrivateEntryOpen() || !runtime || runtime.getActiveControlSessionId() !== sessionId) return;

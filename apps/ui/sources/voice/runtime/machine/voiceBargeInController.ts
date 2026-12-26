@@ -64,8 +64,9 @@ export type VoiceBargeInSignal = Readonly<{
     bargeInEnabled?: boolean;
     /** A short spoken decision for a request already presented to this person. */
     answersPresentedRequest?: boolean;
+    onStopSharedWork?: () => void;
     /** A directed command for the shared controls, after rejecting playback echo. */
-    onTakeOver?: () => Promise<boolean>;
+    onHoldSharedWork?: (control: 'take_over' | 'pause') => Promise<boolean>;
 }>;
 
 export type VoiceBargeInController = Readonly<{
@@ -86,7 +87,7 @@ export type VoiceBargeInController = Readonly<{
      * barge-in, abort playback + interrupt + rearm. Returns once any rearm has
      * settled so callers can sequence follow-up work.
      */
-    handleUserSpeechDuringPlayback: (signal: VoiceBargeInSignal) => Promise<'ignored' | 'taken_over' | 'stop_only' | 'submit'>;
+    handleUserSpeechDuringPlayback: (signal: VoiceBargeInSignal) => Promise<'ignored' | 'held_shared_work' | 'stop_only' | 'submit'>;
 }>;
 
 type VoiceBargeInControllerDeps = Readonly<{
@@ -211,13 +212,11 @@ export function createVoiceBargeInController(deps: VoiceBargeInControllerDeps): 
             }
 
             const control = resolveDirectedVoicePlaybackControl(signal.transcript ?? '');
-            if (control === 'take_over' && await signal.onTakeOver?.()) {
-                clearCandidate('false_alarm', sessionId);
-                return 'taken_over';
-            }
+            if (control === 'stop') signal.onStopSharedWork?.();
+            const heldSharedWork = (control === 'take_over' || control === 'pause') && await signal.onHoldSharedWork?.(control);
             const stopOnly = control === 'stop' || control === 'stop_speaking';
             // Directed stops and answers to a presented request skip the short-utterance filter after echo rejection.
-            const backchannel = stopOnly || control === 'stop_then_request' || signal.answersPresentedRequest ? null : resolveBackchannelDecision({
+            const backchannel = heldSharedWork || stopOnly || control === 'stop_then_request' || signal.answersPresentedRequest ? null : resolveBackchannelDecision({
                 config: adaptiveConfig,
                 transcript: signal.transcript,
                 durationMs: signal.durationMs,
@@ -244,6 +243,7 @@ export function createVoiceBargeInController(deps: VoiceBargeInControllerDeps): 
             clearCandidate('confirmed', sessionId);
             telemetry.recordBargeIn({ sessionId, source: signal.source });
             echoGuard.onTtsStopped();
+            if (heldSharedWork) return 'held_shared_work';
             await deps.machine.interruptAndRearmListening({
                 controlSessionId: sessionId,
                 startListening: deps.startListening,

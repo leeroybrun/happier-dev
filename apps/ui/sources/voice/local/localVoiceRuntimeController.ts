@@ -32,7 +32,7 @@ function runWithLocalVoiceEngine<T>(run: (engine: LocalVoiceEngineModule) => T):
 }
 
 export type LocalVoiceRuntimeController = Readonly<{
-  abortTurn: (sessionId: string) => Promise<void>;
+  abortTurn: (sessionId: string, resumeListening?: boolean) => Promise<void>;
   commitInput: (sessionId: string) => Promise<void>;
   prepareForReadAloud: () => Promise<void>;
   isInputEndpointDriven: () => boolean;
@@ -62,9 +62,9 @@ export type LocalVoiceRuntimeController = Readonly<{
 
 export function createLocalVoiceRuntimeController(): LocalVoiceRuntimeController {
   return {
-    abortTurn: async (sessionId) => {
+    abortTurn: async (sessionId, resumeListening) => {
       if (!loadedLocalVoiceEngine && !loadingLocalVoiceEngine) return;
-      await runWithLocalVoiceEngine((engine) => engine.abortLocalVoiceTurn(sessionId));
+      await runWithLocalVoiceEngine((engine) => engine.abortLocalVoiceTurn(sessionId, resumeListening));
     },
     commitInput: async (sessionId) => await runWithLocalVoiceEngine((engine) => engine.commitLocalVoiceInput(sessionId)),
     prepareForReadAloud: async () => await runWithLocalVoiceEngine((engine) => engine.prepareLocalVoiceForReadAloud()),

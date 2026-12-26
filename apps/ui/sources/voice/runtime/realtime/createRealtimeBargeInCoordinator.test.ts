@@ -41,6 +41,8 @@ const startPublicPcmConversation = () => createPublicPcmVoiceConversationForTest
 describe('directed realtime playback controls', () => {
   it.each([
     ['Stop.', []],
+    ['Pause.', []],
+    ['Take control.', []],
     ['Stop and change it to Tuesday.', ['response.create']],
     ["Don't stop.", ['response.create']],
     ["Write 'stop' into the title.", ['response.create']],
@@ -57,12 +59,15 @@ describe('directed realtime playback controls', () => {
   });
 
   it.each([
-    ['Stop.', 'stop', false],
-    ['Pause.', 'pause', false],
-    ['Let me take over.', 'take_over', false],
-    ['Hang up!', 'hang_up', false],
-    ['Hang up!', 'hang_up', true],
-  ] as const)('dispatches %s through its own control hook (%s, late=%s)', async (text, control, late) => {
+    ['Stop.', 'stop', 'speaking'],
+    ['Pause.', 'pause', 'speaking'],
+    ['Let me take over.', 'take_over', 'speaking'],
+    ['Let me take over.', 'take_over', 'preparing'],
+    ['Pause.', 'pause', 'late'],
+    ['Hang up!', 'hang_up', 'speaking'],
+    ['Hang up!', 'hang_up', 'late'],
+  ] as const)('dispatches %s through its own control hook (%s, %s)', async (text, control, phase) => {
+    const late = phase === 'late';
     let now = 0;
     const calls: string[] = [];
     const deps = {
@@ -82,7 +87,7 @@ describe('directed realtime playback controls', () => {
     const coordinator = createRealtimeBargeInCoordinator(deps);
     vi.useFakeTimers();
     try {
-      coordinator.onAssistantOutputStarted();
+      if (phase !== 'preparing') coordinator.onAssistantOutputStarted();
       now = 100;
       coordinator.onInputSpeechStarted();
       if (late) {
@@ -95,7 +100,8 @@ describe('directed realtime playback controls', () => {
         coordinator.onAssistantOutputStopped();
         coordinator.onInputSpeechStopped();
       }
-      expect(calls).toEqual(late ? ['stop', control] : [control]);
+      expect(calls).toEqual(late ? ['stop', control]
+        : control === 'pause' || control === 'take_over' ? [control, 'stop'] : [control]);
     } finally {
       coordinator.reset();
       vi.useRealTimers();

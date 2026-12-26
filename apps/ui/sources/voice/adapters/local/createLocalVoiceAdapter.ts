@@ -5,7 +5,7 @@ import {
   getVoiceConversationRuntimeSnapshot,
   useVoiceConversationRuntimeStore,
 } from '@/voice/runtime/machine/voiceConversationRuntimeStore';
-import { getRegisteredVoiceVisualFeature, getVoiceSessionAttemptId } from '@/voice/session/voiceSessionStore';
+import { stopVoiceSessionSharedWork } from '@/voice/session/voiceSessionStore';
 import type {
   VoiceAdapterController,
   VoiceAdapterContextChannel,
@@ -81,12 +81,11 @@ export function createLocalVoiceAdapter(
     await localVoiceRuntimeController.stopSession(opts.reason, opts.signal);
   };
 
-  const interrupt = async (opts: Readonly<{ sessionId: string }>) => {
-    const attempt = getVoiceSessionAttemptId();
+  const interrupt: VoiceAdapterController['interrupt'] = async opts => {
+    if (opts.replyOnly) return localVoiceRuntimeController.abortTurn(opts.sessionId, true);
     await Promise.all([
       // First, because ending the reply is the quiet moment a finished request waits for to be told.
-      getRegisteredVoiceVisualFeature(attempt)?.then(feature => feature?.available && getVoiceSessionAttemptId() === attempt
-        ? feature.controlSharedWork('stop') : undefined),
+      stopVoiceSessionSharedWork(),
       localVoiceRuntimeController.abortTurn(opts.sessionId),
     ]);
   };

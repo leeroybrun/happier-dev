@@ -458,7 +458,8 @@ export function createRealtimeBargeInCoordinator(deps: Deps) {
       const isStop = control === 'stop' || control === 'stop_speaking';
       const hook = controlHook(control);
       const endsSharedWork = control === 'stop_watching' || control === 'stop_sharing';
-      if (hook && !keepsRequest && (isStop || endsSharedWork) && idleSpeech
+      const holdsSharedWork = control === 'pause' || control === 'take_over';
+      if (hook && !keepsRequest && (isStop || endsSharedWork || holdsSharedWork) && idleSpeech
         && (!idleSpeech.itemId || !event.itemId || idleSpeech.itemId === event.itemId)) {
         idleSpeech.stopOnly = true;
       }
@@ -513,7 +514,13 @@ export function createRealtimeBargeInCoordinator(deps: Deps) {
       if (hook) {
         if (keepsRequest && confirmed && !active) return; // It already has its continuation.
         const output = active ?? beginCandidate();
-        if (output) {
+        if (holdsSharedWork) {
+          const holding = hook();
+          await Promise.all([
+            holding,
+            output ? confirmCandidate(output, undefined) : deps.interrupt(),
+          ]);
+        } else if (output) {
           await confirmCandidate(output, keepsRequest ? deps.continueAfterConfirmedSpeech : undefined, { interrupt: hook });
         } else if (keepsRequest && heardLate) {
           await deps.onStop?.(interruptedPlayback(heardLate), true);
