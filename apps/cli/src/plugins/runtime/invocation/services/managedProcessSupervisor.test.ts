@@ -957,7 +957,8 @@ describe('createManagedServiceProcessSupervisorHost', () => {
                 // target exec. Its exit is observed, but supplies no target errno.
                 await vi.waitFor(() => expect(outcome.handle.snapshot()).toMatchObject({ state: 'unhealthy',
                     diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'plugin_managed_server_process_exited',
-                        details: { spawnFailure: { reason: 'other' } } })]) }));
+                        details: { spawnFailure: { reason: 'other' },
+                            establishmentFailure: { cause: 'process_exited', exitCode: expect.any(Number) } } })]) }));
             } finally { await outcome.handle.dispose().catch(() => undefined); }
         } else {
             expect(outcome).toMatchObject({ error: { code: 'plugin_managed_server_process_exited',

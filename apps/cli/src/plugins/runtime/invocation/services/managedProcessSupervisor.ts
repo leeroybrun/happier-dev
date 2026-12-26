@@ -919,6 +919,13 @@ function freezeSnapshot(snapshot: ManagedServiceProcessSnapshot): ManagedService
     return Object.freeze({ ...snapshot });
 }
 
+function processExitEvidence(observed: PluginProcessResult['termination']['observed'] | undefined):
+    Pick<LocalServiceEstablishmentFailureV1, 'exitCode' | 'signal'> {
+    if (observed?.kind === 'exit') return { exitCode: observed.exitCode };
+    if (observed?.kind === 'signal') return { signal: observed.signal };
+    return {};
+}
+
 function processExitCode(result: PluginProcessResult): string {
     const observed = result.termination.observed;
     if (observed.kind === 'exit') return `exit_${observed.exitCode}`;
@@ -1324,7 +1331,10 @@ export function createManagedServiceProcessSupervisorHost(params: Readonly<{
                 const message = processFailureMessage(result);
                 setUnhealthy('plugin_managed_server_process_exited', {
                     ...(observed.kind === 'failed' ? observed.diagnostic
-                        : { details: { spawnFailure: classifySpawnFailure(undefined) } }),
+                        : { details: { spawnFailure: classifySpawnFailure(undefined),
+                            ...(scope.kind === 'project' && snapshot.state !== 'starting'
+                                ? { establishmentFailure: { cause: 'process_exited', ...processExitEvidence(observed) } }
+                                : {}) } }),
                     ...(message ? { message } : {}),
                 });
             }).catch(() => {
@@ -1456,8 +1466,7 @@ export function createManagedServiceProcessSupervisorHost(params: Readonly<{
             if (leftInBackground) programLeftInBackground = true;
             return { cause: port !== undefined && (collision || !result) ? 'port_in_use'
                 : leftInBackground ? 'program_left_in_background' : 'process_exited',
-                ...(observed?.kind === 'exit' ? { exitCode: observed.exitCode } : {}),
-                ...(observed?.kind === 'signal' ? { signal: observed.signal } : {}),
+                ...processExitEvidence(observed),
                 ...(lastStderrLine ? { lastStderrLine } : {}),
                 ...(port !== undefined && (collision || !result) ? { port } : {}),
                 ...(sameProject === undefined ? {} : { sameProject }) };

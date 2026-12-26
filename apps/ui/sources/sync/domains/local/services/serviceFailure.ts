@@ -18,7 +18,8 @@ export function formatLocalServiceDiagnostic(diagnostic: NonNullable<LocalServic
 
 /** The cause the supervisor recorded on the failed service, readable by everybody who sees it and after any reload. */
 function readRecordedEstablishmentFailure(target: Pick<LocalServiceLaunchTarget, 'diagnostics'> | null): LocalServiceEstablishmentFailureV1 | null {
-    for (const { code } of target?.diagnostics ?? []) {
+    for (const { code, establishmentFailure } of target?.diagnostics ?? []) {
+        if (establishmentFailure) return establishmentFailure;
         const failure = LocalServiceEstablishmentFailureV1Schema.safeParse({ cause: code });
         if (failure.success) return failure.data;
     }

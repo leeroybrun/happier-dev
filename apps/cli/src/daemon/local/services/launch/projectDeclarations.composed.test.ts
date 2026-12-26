@@ -557,7 +557,7 @@ describe('accepted Project Service declaration starter', () => {
     response.end('foreground');
     if (request.url === '/crash') {
         console.error('foreground service crashed');
-        setImmediate(() => process.exit(17));
+        setImmediate(() => process.exit(3));
     }
 }).listen(${port}, '127.0.0.1');`);
             const command = `${JSON.stringify(process.execPath)} ${JSON.stringify(server)}`;
@@ -627,7 +627,8 @@ describe('accepted Project Service declaration starter', () => {
             expect(await fetch(`http://127.0.0.1:${port}/`).then(response => response.text())).toBe('foreground');
             await fetch(`http://127.0.0.1:${port}/crash`).then(response => response.text());
             const crash = expect.arrayContaining([
-                expect.objectContaining({ code: 'plugin_managed_server_process_exited', message: expect.stringContaining('foreground service crashed') }),
+                expect.objectContaining({ code: 'plugin_managed_server_process_exited', message: expect.stringContaining('foreground service crashed'),
+                    establishmentFailure: { cause: 'process_exited', exitCode: 3 } }),
             ]);
             await expect.poll(async () => (await readProjectAndSession()).map(target => target?.diagnostics)).toEqual([crash, crash]);
             for (const current of await readProjectAndSession()) {

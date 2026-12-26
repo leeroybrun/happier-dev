@@ -3348,11 +3348,13 @@ Compose publishes sorted, unique `composeServices` in project-level native
 observations using the same member-list owner as `serviceExec`. The supervisor
 retains it as `nativeComposeServices`, and the row presents it under `native`.
 
-The development Local Services launcher feed carries only diagnostic code,
-severity and sanitized message while a managed lifetime is failed or unhealthy.
-The strict launcher target schema and existing Services row target carry those
-facts to the client; recovery omits them even if the supervisor retains earlier
-diagnostics. Private diagnostic details and remediation never enter this projection.
+While a managed lifetime is failed or unhealthy, the development Local Services
+launcher feed carries diagnostic code, severity, sanitized output and any typed
+establishment failure the supervisor recorded. The Services row reads an exit
+code or signal here even if Start already returned. Recovery omits earlier
+diagnostics from the feed. Private diagnostic details and remediation stay on the
+computer. The optional cause uses the existing V1 establishment failure schema;
+the daemon, Protocol and App load together for this unpublished 0.3 change.
 Optional launch integration warnings use the same diagnostic fields on the
 running Service. Project launch preparation produces those warnings independently
 of required environment validation and native Service health.

@@ -1085,6 +1085,17 @@ describe('ServiceRowView', () => {
         expect(start).toHaveBeenCalledOnce();
     });
 
+    it('shows the exit code on the failed service even after its Start response has gone', async () => {
+        const failed = projectRow(projectTarget({ state: 'available', serviceState: 'failed', actions: ['start', 'manage'],
+            diagnostics: [{ code: 'plugin_managed_server_process_exited', severity: 'error',
+                message: 'foreground service crashed', establishmentFailure: { cause: 'process_exited', exitCode: 3 } }] }));
+        const { t } = await import('@/text');
+        const screen = await renderScreen(<ServiceRowView row={failed} onStartLauncherTarget={vi.fn()} testID="row" />);
+        expect(screen.findByTestId('row-status-failed')).toBeTruthy();
+        await pressTestInstanceAsync(screen.findByTestId('row-failure.details'), 'row-failure.details');
+        expect(screen.getTextContent()).toContain(t('localServices.actions.failure.exitCode', { code: '3' }));
+    });
+
     it('does not offer the previous attempt\'s output while a retry is starting', async () => {
         const diagnostics = [{ code: 'native_service_output', severity: 'info', message: 'EADDRINUSE: address already in use :::3005' }] as const;
         const retrying = projectRow(projectTarget({ state: 'starting', actions: ['manage'], diagnostics: [...diagnostics] }));

@@ -1,7 +1,7 @@
 import { createActionExecuteFailureError } from '@happier-dev/protocol/actions/actionExecutionResult';
 import type { ActionOperationSnapshotV1, LocalServiceLauncherSnapshotV1, LocalServiceLaunchTargetV1 } from '@happier-dev/protocol';
 import type { MachineWorkspaceRefV1 } from '@happier-dev/protocol/workspaces/workspaceRefV1';
-import { hasUncertainLocalServiceNativeCustodyV1, type DaemonLocalServiceLauncherSnapshotRequestV1 } from '@happier-dev/protocol/local/services/launcher/v1';
+import { hasUncertainLocalServiceNativeCustodyV1, LocalServiceEstablishmentFailureV1Schema, type DaemonLocalServiceLauncherSnapshotRequestV1 } from '@happier-dev/protocol/local/services/launcher/v1';
 
 import { getHostWorktreePortsOwner, type WorktreePortsOwner } from '@/workspaces/execution/worktreePorts';
 import { canonicalAbsolutePathsEqual, expandHomeDirPath } from '../../../../utils/path/expandHomeDirPath';
@@ -122,8 +122,10 @@ function managedTarget(handle: ProjectManagedServiceHandle): LocalServiceLaunchT
         handle.kind === 'workspace' && active ? [...(handle.launchEnvironmentDiagnostics ?? [])] : [];
     if (snapshot.state === 'failed' || snapshot.state === 'unhealthy') {
         // The supervisor owns sanitization and retention bounds for process output.
-        for (const { code, severity, message } of snapshot.diagnostics) {
-            diagnostics.push({ code, severity, ...(message !== undefined ? { message } : {}) });
+        for (const { code, severity, message, details } of snapshot.diagnostics) {
+            const failure = LocalServiceEstablishmentFailureV1Schema.safeParse(details?.establishmentFailure);
+            diagnostics.push({ code, severity, ...(message !== undefined ? { message } : {}),
+                ...(failure.success ? { establishmentFailure: failure.data } : {}) });
         }
     }
     const previewEndpoint = handle.kind === 'workspace' ? readProjectManagedServicePreviewEndpoint(handle) : null;

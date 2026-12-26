@@ -143,6 +143,7 @@ export const LocalServiceLaunchTargetV1Schema = lazyZodSchema(() => z.strictObje
     /** Supervisor-bounded and sanitized failure presentation; no private diagnostic details. */
     diagnostics: z.optional(z.array(z.extend(z.pick(PluginDiagnosticDataV1Schema, { code: true, severity: true, message: true }), {
         integration: z.optional(asProtocolZod(PluginContributionIdentityV1Schema)),
+        establishmentFailure: z.optional(LocalServiceEstablishmentFailureV1Schema),
     }))),
     readiness: z.optional(z.enum(['ready', 'not_ready', 'not_reported'])),
     endpointUrl: z.optional(z.string().check(z.url())),
