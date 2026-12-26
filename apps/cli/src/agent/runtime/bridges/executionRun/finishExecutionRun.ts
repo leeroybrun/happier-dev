@@ -106,6 +106,7 @@ export async function finishExecutionRun(args: Readonly<{
   sendAcp: ExecutionRunTranscriptPublisher;
   enqueueMarkerWrite: EnqueueMarkerWrite;
   terminalMarkerWritePromises: Map<string, Promise<void>>;
+  settleRequests?: (run: ExecutionRunState, controller: ExecutionRunController | undefined) => Promise<void>;
   onWorkerUpdateRetained?: (input: RetainedExecutionRunWorkerUpdate) => void | Promise<void>;
   profileCatalog?: ExecutionRunProfileContributionCatalog;
   reviewComments?: ReviewRunCommentService;
@@ -304,6 +305,7 @@ export async function finishExecutionRun(args: Readonly<{
     }
   }
   args.runs.set(args.runId, updated);
+  await args.settleRequests?.(updated, currentController);
   args.budgetRegistry?.releaseExecutionRun(args.runId);
 
   const resultSizeBytes = readExecutionRunMarkerResultSizeBytes(toolResult.output);

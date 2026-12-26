@@ -4683,11 +4683,6 @@ export abstract class BasePermissionHandler {
         if (options?.preserveQuestions && request && isAgentStructuredQuestionRequest(request)) {
             this.requestCoordinator.cancelRequest(requestId, reason);
         } else await this.requestCoordinator.cancelRequests([requestId], reason);
-        try {
-            await this.session.flush?.();
-        } catch (error) {
-            logger.debug(`${this.getLogPrefix()} Failed to flush session after permission abort (non-fatal)`, error);
-        }
     }
 
     /**

@@ -533,6 +533,7 @@ export class AgentStateRequestStore {
         cancel: () => void;
     }>>();
     private unsubscribeHomeSaving: (() => void) | null = null;
+    private readonly applyingRunResponses = new Map<string, { runEnded: boolean }>();
     private appliedCompletionOwner: AgentStateRequestStore = this;
     private appliedCompletions = new Map<string, RetainedAppliedCompletion>();
     private target: AgentStateRequestPersistenceOwner;
@@ -1278,8 +1279,23 @@ export class AgentStateRequestStore {
                 if (preview.responseDispatch) {
                     // This target owns the native application. Refusal leaves the same
                     // outstanding occurrence answerable; only a positive ACK completes it.
-                    if (await apply(preview.responseDispatch) !== true) return false;
-                    return await this.completeRequest({ ...acknowledged, applicationAcknowledged: application });
+                    const runId = readRunScopedExecutionPermissionRequestIdentity(params.requestId)?.runId;
+                    const applying = runId ? { runEnded: false } : null;
+                    if (applying) {
+                        if (this.applyingRunResponses.has(params.requestId)) return false;
+                        this.applyingRunResponses.set(params.requestId, applying);
+                    }
+                    let completed = false;
+                    try {
+                        if (await apply(preview.responseDispatch) !== true) return false;
+                        completed = await this.completeRequest({ ...acknowledged, applicationAcknowledged: application });
+                        return completed;
+                    } finally {
+                        if (applying) this.applyingRunResponses.delete(params.requestId);
+                        if (runId && applying?.runEnded && !completed) await this.cancelRunRequests(runId).catch(() => {
+                            logger.warnLocalFile(`${this.logPrefix} Request settlement failed for ended Run`, { runId });
+                        });
+                    }
                 }
                 // An explicit withdrawal cleared its answer target; there is no
                 // native answer to apply before the ordinary terminal write.
@@ -1655,10 +1671,10 @@ export class AgentStateRequestStore {
         await this.cancelRequests(params);
     }
 
-    async cancelRunQuestions(runId: string): Promise<void> {
+    async cancelRunRequests(runId: string): Promise<void> {
         await this.cancelRequests({
             scope: { runId },
-            reason: 'Execution run stopped',
+            reason: 'Execution run ended',
             decision: 'abort',
             requestIds: [],
         });
@@ -1682,7 +1698,12 @@ export class AgentStateRequestStore {
                 && params.cancelledTurnIds.has(entry.turnId) && isStoredQuestion(entry);
             if (params.scope === 'foreground' && readRunScopedExecutionPermissionRequestIdentity(id)) return false;
             if (typeof params.scope === 'object') {
-                return readRunScopedExecutionPermissionRequestIdentity(id)?.runId === params.scope.runId && isStoredQuestion(entry);
+                if (readRunScopedExecutionPermissionRequestIdentity(id)?.runId !== params.scope.runId) return false;
+                // Provider delivery can end the Run before its answer is saved. Its
+                // completion owns this row until it either saves or releases it.
+                const applying = this.applyingRunResponses.get(id);
+                if (applying) applying.runEnded = true;
+                return !applying && !this.appliedCompletions.has(id);
             }
             if (params.preserveQuestions && isDurableAgentStructuredQuestionRequest(readStoredQuestionClassification(entry))) return false;
             if (params.turnId && !isPermissionRequestOwnedByPluginTurn({

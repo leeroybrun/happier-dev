@@ -2738,7 +2738,17 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
   async recoverRetainedRuns(): Promise<void> {
     if (!this.retainedRunRecovery) {
       this.retainedRunRecovery = (async () => {
-        await reconcileRetainedExecutionRunRecords({ nowMs: this.getNowMs(), onReconciled: record => this.mergeRetainedRun(record) });
+        const records = await reconcileRetainedExecutionRunRecords({
+          nowMs: this.getNowMs(), onReconciled: record => this.mergeRetainedRun(record),
+        });
+        if (!this.sessionInteractionHost) return;
+        const affected = new Set<string>();
+        for (const request of this.getPermissionRequestStore?.()?.listOutstandingRequests?.() ?? []) {
+          const identity = readRunScopedExecutionPermissionRequestIdentity(request.requestId);
+          if (identity) affected.add(identity.runId);
+        }
+        await Promise.all(records.filter(({ state }) => affected.has(state.runId))
+          .map(({ state }) => this.settleRecoveredRunRequests(state)));
       })().finally(() => { this.retainedRunRecovery = null; });
     }
     await this.retainedRunRecovery;
@@ -2751,7 +2761,15 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
     });
     if (record === 'unavailable') {
       if (!this.controllers.has(runId)) this.runs.delete(runId);
+    } else if (record) {
+      await this.settleRecoveredRunRequests(record.state);
     }
+  }
+
+  private async settleRecoveredRunRequests(run: ExecutionRunState): Promise<void> {
+    if (run.status === 'running' || this.controllers.has(run.runId)
+      || run.sessionId !== this.sessionInteractionHost?.session.sessionId) return;
+    await this.settleRunRequests(run, undefined);
   }
 
   private mergeRetainedRun(record: RetainedExecutionRunRecord): void {
@@ -3138,6 +3156,16 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
       () => this.finishRunInRunSecretScope(runId, next, toolResult, structuredMeta));
   }
 
+  private async settleRunRequests(run: ExecutionRunState, controller: ExecutionRunController | undefined): Promise<void> {
+    try {
+      const inputStore = controller?.kind === 'backend' ? controller.currentInputPermissionRequestStore?.store : null;
+      const store = inputStore ?? (run.sessionId === null ? null : this.getPermissionRequestStore?.());
+      await store?.cancelRunRequests?.(run.runId);
+    } catch {
+      logger.warnLocalFile('[EXECUTION RUN] Request settlement failed for ended Run', { runId: run.runId });
+    }
+  }
+
   private async finishRunInRunSecretScope(
     runId: string,
     next: Omit<
@@ -3178,6 +3206,7 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
         sendAcp: this.sendAcp,
         enqueueMarkerWrite: this.enqueueMarkerWrite.bind(this),
         terminalMarkerWritePromises: this.terminalMarkerWritePromises,
+        settleRequests: this.settleRunRequests.bind(this),
         onWorkerUpdateRetained: async (input) => {
           this.workerUpdates.set(input.localId, input);
           await this.publishWorkerUpdate(input);
@@ -5069,17 +5098,6 @@ export class ExecutionRunHostBridge implements ExecutionRunHostBridgeContract {
       voiceAgentManager: this.voiceAgentManager,
       getNowMs: this.getNowMs,
       finishRun: this.finishRun.bind(this),
-      ...(intent === 'explicit_stop' ? {
-        closeQuestions: async (run: ExecutionRunState, controller: ExecutionRunController | undefined) => {
-          try {
-            const inputStore = controller?.kind === 'backend' ? controller.currentInputPermissionRequestStore?.store : null;
-            const store = inputStore ?? (run.sessionId === null ? null : this.resolvePermissionRequestStore());
-            await store?.cancelRunQuestions?.(run.runId);
-          } catch {
-            logger.warnLocalFile('[EXECUTION RUN] Question settlement failed during Stop', { runId });
-          }
-        },
-      } : {}),
       onPublicStateUpdated: (updatedRunId) => this.emitPublicStateUpdated(updatedRunId),
       onStopped: async run => await this.emitLifecycleHookEvent({
         eventId: 'executionRun.stopped',

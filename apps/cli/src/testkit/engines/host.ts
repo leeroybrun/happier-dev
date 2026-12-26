@@ -237,6 +237,28 @@ const services = (engine: SimulatedEngine) => async (input: Readonly<{ signal: A
 
 const options = ({ effort, effortOption }: SimulatedEngine) => ({ v: 1 as const, updatedAt: 1, overrides: effort === null ? {} : { [effortOption]: { value: effort, updatedAt: 1 } } });
 
+function normalizeEngineTranscriptRow(row: unknown, index: number): NormalizedMessage[] {
+  if (!Array.isArray(row) || typeof row[0] !== 'string' || !row[1] || typeof row[1] !== 'object') return [];
+  const body: Record<string, unknown> = row[1];
+  const sidechainId = typeof body.sidechainId === 'string' ? body.sidechainId : undefined;
+  const normalized = normalizeRawMessage(`row-${index}`, null, index + 1,
+    { role: 'agent', content: { type: 'acp', agentId: row[0], data: body }, meta: row[2]?.meta },
+    { seq: index + 1, sidechainId });
+  return normalized ? [normalized] : [];
+}
+
+export function createRunParentSession(engine: SimulatedEngine, flush?: () => Promise<void>) {
+  let store: AgentStateRequestStore | null = null;
+  const session = createMutableApiSessionClientFixture({
+    sessionId: 'engine-run-parent',
+    metadata: createTestMetadata({ path: engine.cwd, machineId: ENGINE_MACHINE_ID, permissionMode: 'default' }),
+    overrides: { bindAgentStateRequestStore: value => { store = value; }, getAgentStateRequestStore: () => store,
+      ...(flush ? { flush } : {}) },
+  });
+  const permissionHandler = new ProviderEnforcedPermissionHandler(session, { logPrefix: '[engine Run test]', getWorkspaceWrites: () => undefined });
+  return { session, permissionHandler, getStore: () => store };
+}
+
 function createAskStore() {
   let state: AgentState = {};
   const store = new AgentStateRequestStore({ logPrefix: '[engine test]', target: {
@@ -460,9 +482,7 @@ export async function openSession(
     readMetadata: () => session.getMetadataSnapshot(),
     readRefusals: () => [...refused.values()],
     readTranscriptSources: () => ({ agentState: structuredClone(readState()), rows: written.flatMap((row, index) => {
-      if (!Array.isArray(row) || typeof row[0] !== 'string' || !row[1] || typeof row[1] !== 'object') return [];
-      const normalized = normalizeRawMessage(`row-${index}`, null, index + 1, { role: 'agent', content: { type: 'acp', agentId: row[0], data: row[1] } } as never);
-      return normalized ? [{ ...normalized, seq: index + 1 }] : [];
+      return normalizeEngineTranscriptRow(row, index);
     }) }),
     async answerQuestions(labels) {
       const { requestId: id } = await readAnswer(readState, 'approved');
@@ -554,7 +574,8 @@ export async function startRun(
     accountId?: string;
     requesterAccountId?: string;
     machineId?: string;
-    sessionTitle?: true }>,
+    sessionTitle?: true;
+    attached?: ReturnType<typeof createRunParentSession> }>,
 ) {
   const { agent, profileCatalog, engineRegistry } = await resolveRunEngine(engine, runOptions?.observeMessage);
   const asks = createAskStore();
@@ -600,6 +621,10 @@ export async function startRun(
   })(makeCredentials(accountId)) : {};
   const openHost = (written: unknown[]) => new ExecutionRunHostBridge({ ...signIn, parentProvider: agent.id as never, cwd: engine.cwd, runtimeAccountId: accountId,
     sendAcp: async (...row) => { written.push(row); },
+    ...(session && permissionHandler ? { getPermissionRequestStore: readAskStore, sessionInteractionHost: {
+      session, machineId, permissionHandler, readAppliedChildSelection: async () => ({ status: 'applied' as const,
+        backendTarget: { kind: 'builtInAgent' as const, agentId: agent.id }, modelId: engine.model, connectedServices: null }),
+    } } : {}),
     resolveExecutionRunProfileCatalog: async () => ({ profileCatalog, engineRegistry }),
     ...(launchSecret ? { resolveAccountSettingsSnapshot: async () => ({
       ...accountSnapshot,
@@ -612,11 +637,15 @@ export async function startRun(
       }],
     }) } : {}),
   });
+  const session = runOptions?.attached?.session;
+  const permissionHandler = runOptions?.attached?.permissionHandler;
+  const readAskState = () => session ? session.getAgentStateSnapshot() ?? {} : asks.read();
+  const readAskStore = () => runOptions?.attached?.getStore() ?? asks.store;
   let inputs = 0;
   const nextInput = () => `input-${++inputs}`;
   const written: unknown[] = [];
   const host = openHost(written);
-  const { runId } = await host.start({ localInputId: nextInput(), sessionId: null, admittedAccountId: requesterAccountId,
+  const { runId } = await host.start({ localInputId: nextInput(), sessionId: session?.sessionId ?? null, admittedAccountId: requesterAccountId,
     ...(runOptions?.sessionTitle
       ? { intent: 'task', intentInput: { taskId: 'session_title', input: { userText: text, currentTitle: null } } } as const
       : { intent: 'agent' } as const),
@@ -625,6 +654,7 @@ export async function startRun(
     ...(runOptions?.bounded
       ? { retentionPolicy: 'ephemeral', runClass: 'bounded' } as const
       : { retentionPolicy: 'resumable', runClass: 'long_lived' } as const),
+    ...(session ? { initialInput: { kind: 'deferred_session_pending' as const } } : {}),
     ioMode: 'request_response',
     ...(homeUrl ? { requesterWorkAttributionV1: attribution } : {}),
     // The guest explicitly starts with no Connected Account defaults.
@@ -633,9 +663,22 @@ export async function startRun(
     ...(launchSecret ? { secretReferenceOverlay: { v: 1, bindings: {
       [launchSecret.name]: { ref: `happier:shared-secret:v1:${secretId}`, revision },
     } } } : {}),
-    getPermissionRequestStore: () => asks.store });
+    getPermissionRequestStore: readAskStore });
+  if (session) {
+    const result = await host.send(runId, { message: text, localInputId: nextInput(), permissionRequestStore: readAskStore(),
+      causalPermissionAuthority: { kind: 'admittedSessionInputV1', admittedPermissionCeiling: 'default' },
+      effectiveCallerPermissionMode: 'default',
+    });
+    if (!result.ok) {
+      await host.dispose();
+      throw new Error(`Attached Run could not start: ${JSON.stringify(result)}`);
+    }
+  }
   return Object.assign(converse(host, written), { readRun: () => host.getPublic(runId),
     readUsage: async () => (await projectExecutionRunGetResponse(host.get(runId)!, {}, host)).usage,
+    readRunResponse: () => projectExecutionRunGetResponse(host.get(runId)!, {}, host),
+    readRunAgentState: readAskState,
+    readRunTranscriptSources: () => ({ rows: written.flatMap(normalizeEngineTranscriptRow), agentState: readAskState() }),
     stopRun: () => host.stop(runId),
     waitForRunTerminal: () => host.waitForTerminal(runId),
     reopenAfterHostExit: async (message: string) => {
@@ -671,14 +714,14 @@ export async function startRun(
       send: text => send(text, { localInputId: nextInput(), ...(host.getPublic(runId)?.status === 'running' ? {} : { resume: true }) }),
       sendWhileBusy: (text, choice) => send(text, choice ? { delivery: RUN_CHOICE[choice] } : {}),
       async answerQuestions(labels) {
-        const { requestId } = await readAnswer(asks.read, 'approved');
-        const answers = readQuestionAnswers(asks.read().requests![requestId]!.arguments, labels);
+        const { requestId } = await readAnswer(readAskState, 'approved');
+        const answers = readQuestionAnswers(readAskState().requests![requestId]!.arguments, labels);
         const result = await host.completePermissionRequest(runId, { requestId, answers });
         if (!result.ok) throw new Error(`The answer was refused: ${result.errorCode}`);
         answered++;
       },
       async answer(answer, feedback) {
-        const { requestId, nativeChoice } = await readAnswer(asks.read, answer);
+        const { requestId, nativeChoice } = await readAnswer(readAskState, answer);
         if (answer === 'approved_for_session' && !nativeChoice) {
           throw new Error('The background Run does not offer a session approval choice');
         }
@@ -689,9 +732,9 @@ export async function startRun(
         answered++;
       },
       get working() { return host.getPublic(runId)?.turnInFlight === true; },
-      get openAsks() { return countOpenAsks(asks.read()); },
-      get pendingAsks() { return asks.read().requests ?? {}; },
-      get asked() { return answered + countOpenAsks(asks.read()); },
+      get openAsks() { return countOpenAsks(readAskState()); },
+      get pendingAsks() { return readAskState().requests ?? {}; },
+      get asked() { return answered + countOpenAsks(readAskState()); },
       async stop() {
         const { run, turn } = readTurn();
         if (!run?.inputTurns || !turn) throw new Error('No turn is running');
