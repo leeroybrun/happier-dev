@@ -1,3 +1,4 @@
+// Workbench QA runs this after changing browser/CLI replay: node --conditions=happier-source --import ./packages/cli-common/registerSourceRuntime.mjs --test packages/tests/src/testkit/liveQa/databaseWorkbench.browserCliHarness.test.mjs
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -28,7 +29,8 @@ async function writeCapture(baseDir, component, revision, source) {
         entrypoint,
         cliDir: runtimeDir,
         serverDir: runtimeDir,
-        runtimeDependencyClosure: { captured: true },
+        // This capture only imports Node builtins, so its retained package inventory is empty.
+        runtimeDependencyClosure: { captured: true, packageFiles: [] },
         sourceCapture: { inputIdentity: revision[0].repeat(64), capturedAt: new Date().toISOString(), revision },
     };
     await mkdir(dirname(entrypoint), { recursive: true });
@@ -80,6 +82,15 @@ test('replay rejects a healthy same-route Home replacement before enrolling an A
                         const retained = existsSync(signers) && readdirSync(signers).some(signer =>
                             existsSync(join(signers, signer, 'recovery.json')));
                         appendFileSync(${JSON.stringify(enrollmentLog)}, request.url + ':' + retained + '\\n');
+                        if (request.url === '/v1/auth/challenge') {
+                            response.setHeader('content-type', 'application/json');
+                            response.end(JSON.stringify({
+                                challengeId: 'workbench-fixture', nonce: 'fixture-nonce',
+                                issuedAt: '2026-12-22T00:00:00.000Z', expiresAt: '2026-12-22T00:01:00.000Z',
+                                audience: { origin: 'http://' + request.headers.host },
+                            }));
+                            return;
+                        }
                     }
                     response.writeHead(502);
                     response.end('{}');
@@ -126,7 +137,7 @@ test('replay rejects a healthy same-route Home replacement before enrolling an A
     await t.test('retains present-user recovery before an uncertain Workbench enrolment', async () => {
         await assert.rejects(withDatabaseWorkbenchAccount(config, () => assert.fail('Unexpected replay')),
             /Failed to create test auth token \(status=502\)/);
-        assert.equal(await readFile(enrollmentLog, 'utf8'), '/v1/auth:true\n',
+        assert.equal(await readFile(enrollmentLog, 'utf8'), '/v1/auth/challenge:true\n/v1/auth:true\n',
             'recovery custody must already exist when Home receives Account provisioning');
         const [signer, ...others] = await readdir(signers);
         assert.ok(signer, 'uncertain provisioning must preserve the fixture signer directory');
