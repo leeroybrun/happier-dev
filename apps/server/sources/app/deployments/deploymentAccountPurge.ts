@@ -104,12 +104,9 @@ export async function purgeRetiredAccountDeploymentGraphInTx(tx: Tx, input: Read
             graphSourceIds.add(reference.projectSourceId);
         }
     }
-    const requiredEnvironmentIds = new Set<string>();
-    const rememberDependency = ({ id, projectSourceId }: { id: string; projectSourceId: string }) => {
-        requiredEnvironmentIds.add(id);
-        graphSourceIds.add(projectSourceId);
-    };
-    const environmentIdentity = { id: true, projectSourceId: true } as const;
+    const liveMachineEnvironmentIds = new Set<string>();
+    const environmentMachineFields = ['controllerMachineId', 'buildMachineId', 'edgeMachineId', 'telemetryMachineId'] as const;
+    const retiredEnvironmentMachines = new Map<(typeof environmentMachineFields)[number], string[]>();
     const childSource = { environment: { select: { projectSourceId: true } } } as const;
     for (const row of await tx.deploymentTargetLink.findMany({ where: { createdByAccountId: accountId }, select: childSource })) {
         graphSourceIds.add(row.environment.projectSourceId);
@@ -123,9 +120,19 @@ export async function purgeRetiredAccountDeploymentGraphInTx(tx: Tx, input: Read
     // arm follows its own FK index rather than OR-ing correlated relation arms.
     for (const ids of portableQueryChunks({ values: machines.map(row => row.id), bindingsPerValue: 1 })) {
         const machineIds = [...ids];
-        for (const field of ['controllerMachineId', 'buildMachineId', 'edgeMachineId', 'telemetryMachineId'] as const) {
-            for (const row of await tx.deploymentEnvironment.findMany({ where: { [field]: { in: machineIds } },
-                select: environmentIdentity })) rememberDependency(row);
+        for (const field of environmentMachineFields) {
+            const rows = await tx.deploymentEnvironment.findMany({ where: { [field]: { in: machineIds } },
+                select: { id: true, projectSourceId: true, deletedAt: true } });
+            for (const row of rows) {
+                graphSourceIds.add(row.projectSourceId);
+                if (!row.deletedAt) {
+                    liveMachineEnvironmentIds.add(row.id);
+                    continue;
+                }
+                const retiredIds = retiredEnvironmentMachines.get(field) ?? [];
+                retiredIds.push(row.id);
+                retiredEnvironmentMachines.set(field, retiredIds);
+            }
         }
         const links = await tx.deploymentTargetLink.findMany({ where: { machineId: { in: machineIds } },
             select: childSource });
@@ -148,6 +155,8 @@ export async function purgeRetiredAccountDeploymentGraphInTx(tx: Tx, input: Read
     const handoffs = new Map<string, string>();
     const retiredEnvironmentContent: string[] = [];
     const retiredLinks: string[] = [];
+    const retiredLinkPlacements: string[] = [];
+    const retiredLinkMemberships: string[] = [];
     const retiredDomains: string[] = [];
     const retiringSetups = new Map<string, string>();
     const retainedTeamContent = [];
@@ -174,13 +183,19 @@ export async function purgeRetiredAccountDeploymentGraphInTx(tx: Tx, input: Read
                 environments.push(environment);
                 continue;
             }
-            if (requiredEnvironmentIds.has(environment.id)) return refused('source_sharing', scope);
+            if (liveMachineEnvironmentIds.has(environment.id)) return refused('source_sharing', scope);
             if (environment.contentArtifactId !== null && artifactIds.has(environment.contentArtifactId)) {
                 if (!environment.deletedAt) return refused('source_sharing', scope);
                 retiredEnvironmentContent.push(environment.id);
             }
-            if (environment.targetLinks.some(link => (link.machineId && ownedMachines.has(link.machineId))
-                || link.machines.some(member => ownedMachines.has(member.machineId)))) return refused('source_sharing', scope);
+            for (const link of environment.targetLinks) {
+                const hasPlacement = link.machineId !== null && ownedMachines.has(link.machineId);
+                const hasMember = link.machines.some(member => ownedMachines.has(member.machineId));
+                if (!hasPlacement && !hasMember) continue;
+                if (!link.deletedAt) return refused('source_sharing', scope);
+                if (hasPlacement) retiredLinkPlacements.push(link.id);
+                if (hasMember) retiredLinkMemberships.push(link.id);
+            }
             for (const { children, retired } of [
                 { children: environment.targetLinks, retired: retiredLinks },
                 { children: environment.domains, retired: retiredDomains },
@@ -348,8 +363,21 @@ export async function purgeRetiredAccountDeploymentGraphInTx(tx: Tx, input: Read
     const admitted = { status: 'ok' as const, retiringEnvironmentControllerIds, remainingDeployments: remaining, retiringSetups,
         retiringEnvironments: environments.map(({ id, projectSourceId }) => ({ id, projectSourceId })) };
     if (input.preflight) return admitted;
+    const retiredRowsWhere = (ids: string[]) => ({ id: { in: ids }, deletedAt: { not: null } });
+    for (const [field, ids] of retiredEnvironmentMachines) {
+        await forIds(ids.filter(id => !environmentSet.has(id)), chunk => tx.deploymentEnvironment.updateMany({
+            where: retiredRowsWhere(chunk), data: { [field]: null },
+        }));
+    }
+    await forIds(retiredLinkPlacements, ids => tx.deploymentTargetLink.updateMany({
+        where: { ...retiredRowsWhere(ids), machine: { is: { accountId } } },
+        data: { machineId: null, installationId: null },
+    }), 1);
+    await forIds(retiredLinkMemberships, ids => tx.deploymentTargetLinkMachine.deleteMany({
+        where: { targetLinkId: { in: ids }, targetLink: { deletedAt: { not: null } }, machine: { accountId } },
+    }), 1);
     const retiredContentWhere = (ids: string[]) => ({
-        id: { in: ids }, deletedAt: { not: null }, contentArtifact: { is: { accountId } },
+        ...retiredRowsWhere(ids), contentArtifact: { is: { accountId } },
     });
     await forIds(retiredEnvironmentContent, ids => tx.deploymentEnvironment.updateMany({
         where: retiredContentWhere(ids), data: { contentArtifactId: null },

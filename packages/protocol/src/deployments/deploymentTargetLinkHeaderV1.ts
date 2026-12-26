@@ -37,7 +37,7 @@ export const DeploymentTargetLinkMetadataV1Schema = lazyZodSchema(() => z.strict
   && link.members.every((member, index) => member.machineId === link.machines[index]),
   { message: 'Runtime membership must project one ordered unique relation.' }),
   z.refine(link => link.source.kind === 'host'
-    ? link.role === 'runtime' && link.targetKind === 'ownServer' && link.machines.length > 0
+    ? link.role === 'runtime' && link.targetKind === 'ownServer' && (link.deletedAtMs !== undefined || link.machines.length > 0)
       && link.machineId === undefined && link.installationId === undefined
     : link.machines.length === 0 && link.members.length === 0
       && (link.machineId === undefined) === (link.installationId === undefined),

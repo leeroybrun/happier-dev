@@ -93,7 +93,9 @@ Target lineage and selections. Erasure clears references to your private Artifac
 on removed Environments, Targets and Domains, leaving their history readable
 without those details. Live records still block erasure if they need your Artifact.
 Live Targets and Domains you added to a live Environment also block erasure.
-A removed Target can still block erasure if it references your Machine.
+On removed Targets and Environments, erasure clears references to your Machines
+while preserving Target history and receipts. A live Target on your Machine
+in a surviving Environment still blocks erasure.
 
 A Team admin can replace setup and defaults backed by your Artifacts. Erasure
 returns `source_sharing` unless the Team is archived with no other Source reader,
