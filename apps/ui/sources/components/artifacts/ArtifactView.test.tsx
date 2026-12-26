@@ -1573,6 +1573,19 @@ describe('Artifact composed view reads', () => {
         expect(screen.findByTestId('artifact:history') !== null).toBe(true);
         await screen.unmount();
     });
+    it.each(['decryption_failed', 'invalid_stored_content'] as const)('does not suggest account recovery for %s', async reason => {
+        const { t } = await import('@/text');
+        const artifact: DecryptedArtifact = { id: 'unreadable', title: null, header: null, headerVersion: 1, bodyVersion: 1,
+            seq: 1, createdAt: 1, updatedAt: 1, kind: 'other', kindHint: null, isDecrypted: false, access: 'owner',
+            storageMode: 'e2ee', availability: { kind: 'locked', reason } };
+        const screen = await renderScreen(<ArtifactView artifactId={artifact.id} artifact={artifact} presentation="page" />);
+        expect(screen.findByTestId('artifact:locked')).toBeTruthy();
+        expect(screen.getTextContent()).toContain(t('artifacts.browser.locked.unreadableTitle'));
+        expect(screen.getTextContent()).not.toContain(t('settingsAccount.restoreRequiredTitle'));
+        expect(screen.getTextContent()).not.toContain(t('artifacts.error'));
+        await screen.unmount();
+    });
+
     it('tells a Team member without the key how an encrypted Team item opens, and keeps account recovery for their own item', async () => {
         const { t } = await import('@/text');
         const locked = { id: 'keyless', title: null, header: null, headerVersion: 1, bodyVersion: 1, seq: 1, createdAt: 1, updatedAt: 1,

@@ -4606,6 +4606,7 @@ const artifactsBrowserTranslations = { de: {
             hint: 'Es wird entsperrt, sobald jemand, der es verwaltet, Happier öffnet.',
             deleteTitle: 'Dieses Element löschen?',
             deleteBody: 'Dieses Element lässt sich hier nicht öffnen, du kannst also nicht prüfen, was darin steht. Beim Löschen verschwindet es für alle, und das lässt sich nicht rückgängig machen.',
+            unreadableTitle: 'Dieses Element konnte nicht gelesen werden',
             questionTitle: 'Frage lässt sich nicht bestätigen',
             questionBody: 'Es lässt sich nicht bestätigen, dass diese Frage von deinem Workflow stammt. Wenn du deinen Wiederherstellungsschlüssel danach ersetzt hast, starte den Workflow neu.',
         },

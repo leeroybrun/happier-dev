@@ -4519,6 +4519,7 @@ const artifactsBrowserTranslations = { 'zh-Hant': {
             hint: '管理它的人開啟 Happier 後，它就會解鎖。',
             deleteTitle: '刪除此項目？',
             deleteBody: '此項目無法在這裡開啟，因此你無法查看其中的內容。刪除後所有人都將無法再看到它，且無法復原。',
+            unreadableTitle: '無法讀取此項目',
             questionTitle: '無法確認此問題',
             questionBody: '無法確認此問題來自你的工作流程。如果你在提問之後更換過復原金鑰，請重新啟動工作流程。',
         },

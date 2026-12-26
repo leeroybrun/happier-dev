@@ -100,7 +100,7 @@ export type ArtifactsBrowserTranslations = Readonly<{
     /** A save refused because a newer version was saved meanwhile (`version_mismatch`). */
     conflict: Readonly<{ title: string; body: string }>;
     /** An encrypted item whose key a manager still has to pass on. */
-    locked: Readonly<{ title: string; body: string; hint: string; deleteTitle: string; deleteBody: string; questionTitle: string; questionBody: string }>;
+    locked: Readonly<{ title: string; body: string; hint: string; deleteTitle: string; deleteBody: string; unreadableTitle: string; questionTitle: string; questionBody: string }>;
     open: Readonly<{
         document: string;
         prompt: string;
@@ -538,6 +538,7 @@ export const artifactsBrowserTranslationsEnglish = { en: {
             hint: 'It unlocks when someone who manages it opens Happier.',
             deleteTitle: 'Delete this item?',
             deleteBody: 'This item can’t be opened here, so you can’t check what’s in it. Deleting it removes it for everyone and can’t be undone.',
+            unreadableTitle: 'Couldn’t read this item',
             questionTitle: 'Question can’t be confirmed',
             questionBody: 'This question can’t be confirmed as your Workflow’s own. If you replaced your recovery key after it was asked, start the Workflow again.',
         },

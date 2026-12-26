@@ -249,7 +249,7 @@ function ArtifactDocumentView(props: React.ComponentProps<typeof ArtifactView> &
                 testID="artifact:locked"
                 kind="warning"
                 title={locked.title}
-                reason={locked.body ?? t('artifacts.error')}
+                reason={locked.body ?? null}
                 {...(operations.canManage ? { secondaryAction: { label: t('artifacts.delete'), testID: 'artifact:locked:delete',
                     busy: operations.deleting, onPress: () => operations.remove() } } : {})}
             />,

@@ -4498,6 +4498,7 @@ const artifactsBrowserTranslations = { 'zh-Hans': {
             hint: '管理它的人打开 Happier 后，它就会解锁。',
             deleteTitle: '删除此项目？',
             deleteBody: '此项目无法在这里打开，因此你无法查看其中的内容。删除后所有人都将无法再看到它，且无法撤销。',
+            unreadableTitle: '无法读取此项目',
             questionTitle: '无法确认此问题',
             questionBody: '无法确认此问题来自你的工作流。如果你在提问之后更换过恢复密钥，请重新启动工作流。',
         },

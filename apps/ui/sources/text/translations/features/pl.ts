@@ -4607,6 +4607,7 @@ const artifactsBrowserTranslations = { pl: {
             hint: 'Odblokuje się, gdy osoba, która tym zarządza, otworzy Happier.',
             deleteTitle: 'Usunąć ten element?',
             deleteBody: 'Tego elementu nie można tu otworzyć, więc nie sprawdzisz, co zawiera. Usunięcie dotyczy wszystkich i nie można go cofnąć.',
+            unreadableTitle: 'Nie udało się odczytać tego elementu',
             questionTitle: 'Nie można potwierdzić pytania',
             questionBody: 'Nie można potwierdzić, że to pytanie pochodzi z twojego przepływu pracy. Jeśli po jego zadaniu klucz odzyskiwania został zastąpiony, uruchom przepływ pracy ponownie.',
         },

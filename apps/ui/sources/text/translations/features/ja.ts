@@ -4553,6 +4553,7 @@ const artifactsBrowserTranslations = { ja: {
             hint: '管理する人がHappierを開くと、使えるようになります。',
             deleteTitle: 'この項目を削除しますか？',
             deleteBody: 'この項目はここでは開けないため、内容を確認できません。削除すると全員から見えなくなり、取り消せません。',
+            unreadableTitle: 'この項目を読み取れませんでした',
             questionTitle: '質問を確認できません',
             questionBody: 'この質問があなたのワークフローからのものか確認できません。質問の後に復旧キーを置き換えた場合は、ワークフローをもう一度開始してください。',
         },

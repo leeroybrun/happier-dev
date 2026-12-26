@@ -4594,6 +4594,7 @@ const artifactsBrowserTranslations = { ca: {
             hint: 'Es desbloquejarà quan algú que el gestioni obri Happier.',
             deleteTitle: 'Vols eliminar aquest element?',
             deleteBody: 'Aquest element no es pot obrir aquí, així que no pots comprovar què conté. Si l’elimines, desapareix per a tothom i no es pot desfer.',
+            unreadableTitle: 'No s’ha pogut llegir aquest element',
             questionTitle: 'No es pot confirmar la pregunta',
             questionBody: 'No es pot confirmar que aquesta pregunta sigui del teu flux de treball. Si vas substituir la clau de recuperació després que es fes, torna a iniciar el flux de treball.',
         },

@@ -4629,6 +4629,7 @@ const artifactsBrowserTranslations = { fr: {
             hint: 'Il se déverrouillera quand une personne qui le gère ouvrira Happier.',
             deleteTitle: 'Supprimer cet élément ?',
             deleteBody: 'Cet élément ne peut pas être ouvert ici, tu ne peux donc pas vérifier son contenu. Le supprimer le retire pour tout le monde, et c’est irréversible.',
+            unreadableTitle: 'Impossible de lire cet élément',
             questionTitle: 'Question impossible à confirmer',
             questionBody: 'Impossible de confirmer que cette question vient de ton workflow. Si tu as remplacé ta clé de récupération depuis, relance le workflow.',
         },

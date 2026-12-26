@@ -16,8 +16,10 @@ export function presentLockedArtifact(artifact: LockedArtifactFacts): LockedArti
     if (reason === 'key_not_held' && artifact.access !== 'owner') {
         return { title: t('artifacts.browser.locked.title'), body: t('artifacts.browser.locked.body'), hint: t('artifacts.browser.locked.hint') };
     }
-    return { title: t('settingsAccount.restoreRequiredTitle'),
-        ...(reason === 'key_not_held' || reason === 'encryption_material_unavailable' ? { body: t('settingsAccount.secretKeyMissing'), hint: t('settingsAccount.secretKeyMissing') } : {}) };
+    if (reason === 'key_not_held' || reason === 'encryption_material_unavailable') {
+        return { title: t('settingsAccount.restoreRequiredTitle'), body: t('settingsAccount.secretKeyMissing'), hint: t('settingsAccount.secretKeyMissing') };
+    }
+    return { title: t('artifacts.browser.locked.unreadableTitle') };
 }
 
 /** The same words on one line, for a menu row or a status line. */

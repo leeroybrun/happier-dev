@@ -4489,6 +4489,7 @@ const artifactsBrowserTranslations = { es: {
             hint: 'Se desbloqueará cuando alguien que lo gestione abra Happier.',
             deleteTitle: '¿Eliminar este elemento?',
             deleteBody: 'Este elemento no se puede abrir aquí, así que no puedes comprobar qué contiene. Si lo eliminas, desaparece para todos y no se puede deshacer.',
+            unreadableTitle: 'No se pudo leer este elemento',
             questionTitle: 'No se puede confirmar la pregunta',
             questionBody: 'No se puede confirmar que esta pregunta sea de tu flujo de trabajo. Si sustituiste tu clave de recuperación después de que se hiciera, vuelve a iniciar el flujo de trabajo.',
         },
