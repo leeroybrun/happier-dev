@@ -139,6 +139,8 @@ export function PluginEntityDragSourceView(props: DragSourceProps & Readonly<{ b
         options: destinations.map((destination, index) => ({
             id: String(index), label: destination.label ?? (destination.admission.status === 'allowed'
                 ? destination.admission.effect.preview.verb : destination.admission.reason.message),
+            ...(destination.label === undefined && destination.admission.status === 'allowed'
+                ? { detail: destination.admission.effect.preview.target } : {}),
             refusedReason: destination.admission.status === 'refused' ? destination.admission.reason.message : null,
         })),
         unavailableTitle: t('entityDragDrop.chooser.unavailable'),

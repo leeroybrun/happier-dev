@@ -173,7 +173,7 @@ it('applies the selected Task order when choosing a move from its grip', async (
     const root = createRoot(container);
     const context = createSurfaceContext();
     const findMove = () => Array.from(document.querySelectorAll<HTMLElement>('button, [role="button"], [role="menuitem"]'))
-        .find(node => node.textContent?.trim() === 'Move before');
+        .find(node => node.textContent?.trim().startsWith('Move before'));
     try {
         await act(async () => root.render(
             <PluginUiProvider hostApi={createHostApiStub(context)} context={context}>
@@ -189,6 +189,7 @@ it('applies the selected Task order when choosing a move from its grip', async (
         expect(grip).not.toBeNull();
         await act(async () => grip!.click());
         await vi.waitFor(() => expect(findMove()).toBeDefined());
+        expect(findMove()?.textContent).toContain('03 Run project checks');
         await act(async () => findMove()!.click());
 
         await vi.waitFor(() => expect(executeAction).toHaveBeenCalledExactlyOnceWith('tasks.internal.reorder', input, undefined));
