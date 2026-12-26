@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { act } from 'react-test-renderer';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AccountProfileSchema } from '@happier-dev/protocol/account/profile';
 import { PluginProjectionV2Schema } from '@happier-dev/protocol/daemon/contributionRegistryProjection';
 import { RPC_ERROR_CODES, RPC_METHODS } from '@happier-dev/protocol/rpc';
 import { PluginMachineExecutionOriginV1Schema } from '@happier-dev/protocol/machines/administration/pluginMachineExecutionOriginV1';
@@ -39,6 +40,7 @@ vi.mock('expo-router', async () => {
 const network = await installSessionOpsNetworkBoundary();
 await loadSyncSingletonForTests();
 const { storage } = await import('@/sync/domains/state/storage');
+const { sync } = await import('@/sync/sync');
 const { upsertAndActivateServer } = await import('@/sync/domains/server/serverRuntime');
 const { setServerProfileIdentityForUrl } = await import('@/sync/domains/server/serverProfiles');
 const { restoreConnectionToActiveServer, disconnectActiveServerConnection } = await import('@/sync/runtime/orchestration/connectionManager');
@@ -142,6 +144,7 @@ describe('Discussion Composer installed-plugin contributions', () => {
         serverId = home.id;
         network.setHttpResponder(async (input, init) => {
             const pathname = new URL(String(input)).pathname;
+            if (pathname === '/v1/account/profile') return Response.json(AccountProfileSchema.parse({ id: 'account-discussion' }));
             return pathname === '/v1/machines'
                 ? Response.json([OTHER_MACHINE, SELECTED_MACHINE].map(id => createPlainMachineRowFixture({ id, accountId: 'account-discussion' })))
                 : createEmptyAccountBootstrapHttpResponse(pathname, init);
@@ -413,6 +416,10 @@ describe('Discussion Composer installed-plugin contributions', () => {
     });
 
     it('demands declared reference search only for a query and withdraws it with the selected source', async () => {
+        // Exercise the query against the hydrated Home, after Sync replaces the seeded Machine rows.
+        await waitForHomeGovernance(() => expect(storage.getState().profile?.id).toBe(lifetime.scope.accountId));
+        await sync.refreshMachinesThrottled();
+        await waitForHomeGovernance(() => expect(storage.getState().machines[SELECTED_MACHINE]?.access?.accessState).toBe('ready'));
         const onSend = vi.fn();
         const composer = <ControlledDiscussionComposer lifetime={lifetime} onSend={onSend} />;
         const rendered = await renderWithAppProviders(renderContributions(accountProjection(), true, composer));
