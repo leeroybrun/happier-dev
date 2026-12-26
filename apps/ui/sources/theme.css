@@ -35,6 +35,12 @@ html {
     -moz-osx-font-smoothing: grayscale;
 }
 
+/* Legend's absolutely positioned cells contain paint. Let the unwrapped code determine the
+   cell's minimum width so the list can scroll to the end of the line without clipping it. */
+.legend-list-content-container > div > div:has(> div > [data-code-line-kind] [data-code-unwrapped]) {
+    min-width: max-content;
+}
+
 /*
  * A long path, hash or identifier in rendered Markdown (the enriched renderer's HTML) has no break
  * opportunity, so it ran past the comment bubble or column it sat in. Text breaks inside the column;

@@ -575,6 +575,7 @@ export function CodeLineRow(props: {
     return {
       whiteSpace: wrapLines ? 'pre-wrap' : 'pre',
       wordBreak: 'break-word',
+      ...(!wrapLines ? { minWidth: 'max-content' } : {}),
     } as unknown as TextStyle;
   }, [isWeb, wrapLines]);
 
@@ -693,8 +694,8 @@ export function CodeLineRow(props: {
         <View style={styles.codeContainer}>
           {showPrefix && line.renderPrefixText ? (
             <Text
-              numberOfLines={wrapLines ? undefined : 1}
-              ellipsizeMode={wrapLines ? undefined : 'clip'}
+              numberOfLines={wrapLines || isWeb ? undefined : 1}
+              ellipsizeMode={wrapLines || isWeb ? undefined : 'clip'}
               style={[
                 styles.codeText,
                 webWhitespaceStyle,
@@ -707,7 +708,7 @@ export function CodeLineRow(props: {
             </Text>
           ) : null}
           <Text
-            {...(isWeb ? { dataSet: { codeText: line.id } } : {})}
+            {...(isWeb ? { dataSet: { codeText: line.id, ...(!wrapLines ? { codeUnwrapped: 'true' } : {}) } } : {})}
             onTextLayout={
               canActivateToken
                 ? (event) => {
@@ -725,8 +726,8 @@ export function CodeLineRow(props: {
             onPress={activateText}
             onLongPress={canActivateToken ? onLongPress : undefined}
             selectable={textSelectable}
-            numberOfLines={wrapLines ? undefined : 1}
-            ellipsizeMode={wrapLines ? undefined : 'clip'}
+            numberOfLines={wrapLines || isWeb ? undefined : 1}
+            ellipsizeMode={wrapLines || isWeb ? undefined : 'clip'}
             style={[
               styles.codeText,
               webWhitespaceStyle,
