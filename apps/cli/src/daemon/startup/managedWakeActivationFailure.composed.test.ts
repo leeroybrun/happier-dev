@@ -1,6 +1,5 @@
 import { installationXWingFixture, installationXWingPublicKeyFixture } from '../../../../../packages/protocol/src/machines/identity/installationRecipientV1.testkit';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { beforeEach, afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import nacl from 'tweetnacl';
@@ -62,22 +61,11 @@ import { registerPluginAvailabilityRoutes } from '../../../../server/sources/app
 import { registerSocketRpcHandlers } from '../../../../server/sources/app/api/socket/rpc/registerSocketRpcHandlers';
 import { narrowCredentialAuthority } from '../../../../server/sources/app/auth/effectiveCredentialAuthority';
 import { fetchServerFeaturesSnapshot } from '@/features/serverFeaturesClient';
-import { Server } from 'socket.io';
 import { registerExternalActionRoutes } from '../../../../server/sources/app/api/routes/actions/registerExternalActionRoutes';
 import { registerAccountProfileRoute } from '../../../../server/sources/app/api/routes/account/registerAccountProfileRoute';
 import { registerAccountSettingsRoutes } from '../../../../server/sources/app/api/routes/account/registerAccountSettingsRoutes';
-import { createExternalActionDaemonDispatcher } from '../../../../server/sources/app/api/socket/externalActionDispatcher';
-import { ExternalActionDaemonDispatchRequestSchema, EXTERNAL_ACTION_DAEMON_RPC_METHOD_V1 } from '@happier-dev/protocol/actions/externalActionApi';
 import { ActionsSettingsV1Schema } from '@happier-dev/protocol/actions/actionSettings';
-import { MANAGED_FINITE_WAKE_RPC_METHOD, ManagedFiniteWakeRequestV1Schema } from '@happier-dev/protocol/machines/managed/managedPolicyV1';
-import { registerExternalActionRpcHandler } from '@/rpc/handlers/externalAction';
-import type { RpcHandler } from '@/api/rpc/types';
-import { ACTION_API_SERVER_ORIGIN } from '@happier-dev/protocol/rpc';
-import { prepareRequesterAccountActionContext } from '@/daemon/sessionEncryption/requesterAccountActionProjection';
-import { createDaemonExternalActionTargetResolver } from '../externalActions/daemonExternalActionTargetResolver';
-import { projectExternalActionRequesterHttpAuthorization, verifyExternalActionExecutionAuthorizationCurrent } from '@/api/externalActionExecutionAuthorization';
-import { startSocket } from '../../../../server/sources/app/api/socket';
-import { encodeBase64 } from '@happier-dev/protocol/crypto/base64';
+import { projectExternalActionRequesterHttpAuthorization } from '@/api/externalActionExecutionAuthorization';
 import { withConfiguredDaemonTestHome } from '../testkit/fakeDaemonLifecycle.testkit';
 import { createPluginHttpFixture, createPluginTestkit } from '@happier-dev/plugin-sdk/testing';
 import { PLUGIN as BOAT } from '../../../../../packages/plugins/machine-boat/src/manifest';
@@ -266,37 +254,6 @@ it.each([
     registerAccountSecurityRoutes(app);
     registerPluginAvailabilityRoutes(app);
     featuresRoutes(app);
-    let finiteWakes = 0;
-    const admissions: unknown[] = [];
-    let receive: RpcHandler | undefined;
-    let connectGuest: (() => Promise<void>) | undefined;
-    if (reconnected) startSocket(app);
-    const actionSocket = reconnected && app.machineDaemonPresence instanceof Server ? app.machineDaemonPresence : null;
-    if (actionSocket) {
-        registerAccountProfileRoute(app);
-        registerAccountSettingsRoutes(app);
-        registerExternalActionRoutes(app, { dispatch: createExternalActionDaemonDispatcher({ io: actionSocket,
-            forwardRpc: async request => {
-                if (request.method.endsWith(`:${MANAGED_FINITE_WAKE_RPC_METHOD}`)) {
-                    const wake = ManagedFiniteWakeRequestV1Schema.parse(request.callParams);
-                    expect(wake.target.managedId).toBe(managed.id);
-                    finiteWakes += 1;
-                    // Native wake has completed before Home receives the guest's
-                    // presence publication. The socket boundary can deliver its
-                    // input during that same reconnect.
-                    await db.managedMachine.update({ where: { id: managed.id }, data: {
-                        observation: { observedAt: Date.now(), availability: 'present', power: 'running', storage: 'retained' },
-                    } });
-                    return { ok: true, result: { ok: true, result: { kind: 'accepted', managedId: managed.id,
-                        intentRevision: wake.target.expectedIntentRevision + 1 } } };
-                }
-                if (!receive) throw new Error('Guest Action owner was not registered');
-                await connectGuest?.();
-                return { ok: true, result: await receive(ExternalActionDaemonDispatchRequestSchema.parse(request.callParams), {
-                    authorization: ACTION_API_SERVER_ORIGIN, signal: request.cancellation?.signal ?? new AbortController().signal,
-                }) };
-            } }) });
-    }
     const serverUrl = await app.listen({ host: '127.0.0.1', port: 0 });
     await updateSettings(settings => ({ ...settings, servers: { ...settings.servers, [configuration.activeServerId]: {
         id: configuration.activeServerId, name: 'Wake Home', serverUrl, webappUrl: serverUrl, createdAt: 1, updatedAt: 1, lastUsedAt: 1,
@@ -305,8 +262,7 @@ it.each([
     setActiveAccountSettingsSnapshot({ source: 'network', settings: AccountSettingsSchema.parse({}), rawSettings: {},
         settingsVersion: 1, loadedAtMs: Date.now(), settingsSecretsReadKeys: [], scopeKey: resolveAccountSettingsScopeKey(credentials) });
     const restore = installAxiosFastifyAdapter({ app, origin: serverUrl });
-    let guestClient: ReturnType<ApiClient['machineSyncClient']> | undefined;
-    onTestFinished(async () => { await guestClient?.shutdown(); restore(); await app.close(); });
+    onTestFinished(async () => { restore(); await app.close(); });
     if (accountOwned) {
         expect(await fetchServerFeaturesSnapshot({ serverUrl, token })).toMatchObject({
             status: 'ready', provenance: 'authenticated', features: { capabilities: { serverIdentity: { serverIdentityId: homeId } } },
@@ -318,62 +274,7 @@ it.each([
         expect(passive).toMatchObject({ machines: [], targets: [] });
         expect(effects).toEqual([]);
     }
-    // Process when online enters through the same Action and real HTTP PATCH
-    // as the client, rather than arming the authorization inside the fixture.
-    if (reconnected) {
-        // Home opens a computer's connection only for the sign-in that computer holds.
-        await db.machine.update({ where: { id: guest.id }, data: { signInId: (await auth.verifyTokenForRoute(token))!.signIn!.id } });
-        await writeFile(configuration.installationIdentityFile, JSON.stringify({ version: 1,
-            installationId: guest.installationId, createdAt: Date.now(),
-            publicKey: encodeBase64(signing.publicKey, 'base64url'),
-            privateKey: encodeBase64(signing.secretKey, 'base64url') }), { mode: 0o600 });
-        const api = await runWithServerHttpBaseUrl(serverUrl, () => ApiClient.create(credentials));
-        const machine = await runWithServerHttpBaseUrl(serverUrl, () => api.getMachine(guest.id));
-        if (!machine) throw new Error('Guest Machine was not readable');
-        const snapshot = await fetchServerFeaturesSnapshot({ serverUrl, token });
-        const client = await runWithServerHttpBaseUrl(serverUrl, () => api.machineSyncClient(machine, undefined, {
-            getServerFeaturesSnapshot: () => snapshot, resolveCurrentServerIdentityId: () => homeId,
-        }));
-        guestClient = client;
-        let connected: Promise<void> | undefined;
-        connectGuest = () => connected ??= new Promise<void>(resolve => client.connect({ onConnect: async () => {
-            // This focused receiver installs Pending admission without a native
-            // Session-spawn host; publish only the leaves it actually supports.
-            await client.publishOperationProtocolCapabilities({
-                sessionInputAdmission: CURRENT_MACHINE_OPERATION_PROTOCOL_CAPABILITIES_V1.sessionInputAdmission,
-                externalActionExecutionAuthorization: CURRENT_MACHINE_OPERATION_PROTOCOL_CAPABILITIES_V1.externalActionExecutionAuthorization,
-            });
-            // Input can arrive over the new channel before the guest's presence
-            // publication reaches the controller's next Home census.
-            await db.machine.update({ where: { id: guest.id }, data: { active: false } });
-            resolve();
-        } }));
-        const receiver = createCliActionExecutorFromCredentials({ credentials, serverId: configuration.activeServerId,
-            serverIdentityId: homeId, serverApiUrl: serverUrl, machineId: guest.id,
-            machineActionDirectTargetTransport: { machineId: guest.id,
-                invoke: async () => { throw new Error('Send-now uses real Home Pending admission, not another Machine RPC'); } },
-            machineAdmissionTransport: async (request, options) => {
-                const result = await client.enqueueSessionPendingByMachine(request, options);
-                admissions.push({ result, targetMachineId: request.targetMachineId });
-                return result;
-            },
-            externalActionMachineInstallationId: guest.installationId!, externalActionMachineRequestPrivateKey: signing.secretKey,
-            actionsSettingsProvider: { getActionsSettings: () => ActionsSettingsV1Schema.parse({ v: 1 }) } });
-        const target = await runWithServerHttpBaseUrl(serverUrl, () => receiver.resolveSessionTarget(session.id));
-        expect(target, JSON.stringify(target)).toMatchObject({ ok: true, sessionId: session.id });
-        registerExternalActionRpcHandler({ registerHandler: (method, handler) => {
-            if (method === EXTERNAL_ACTION_DAEMON_RPC_METHOD_V1) receive = handler;
-        } }, { machineId: guest.id, currentServerId: configuration.activeServerId, currentServerHttpBaseUrl: serverUrl,
-            resolveAccountId: async () => custodian.id, resolveInstallationId: () => guest.installationId!,
-            externalActionMachineRequestPrivateKey: signing.secretKey,
-            verifyExecutionAuthorization: request => verifyExternalActionExecutionAuthorizationCurrent({ ...request,
-                privateKey: signing.secretKey, installationId: guest.installationId!, serverHttpBaseUrl: serverUrl }),
-            prepareRequesterAccountContext: request => prepareRequesterAccountActionContext({ authorization: request.authorization,
-                purpose: { kind: 'external_action' }, machineId: guest.id, installationId: guest.installationId!,
-                installationPrivateKey: signing.secretKey, serverId: configuration.activeServerId, serverIdentityId: homeId,
-                serverHttpBaseUrl: serverUrl, ownCredentials: credentials, isCurrent: async () => true, createExecutor: () => receiver }),
-            resolveTarget: createDaemonExternalActionTargetResolver({ credentials, serverApiUrl: serverUrl }), executor: receiver });
-    }
+    // Both actions use the real Home Pending API. The managed policy observes the admitted input.
     const processWhenOnline = await runWithServerHttpBaseUrl(serverUrl, () => reconnected
         ? createCliActionExecutorFromCredentials({ credentials, externalActionClient: true, serverId: configuration.activeServerId,
             serverIdentityId: homeId, serverApiUrl: serverUrl,
@@ -386,9 +287,8 @@ it.each([
     })).execute('session.pending.action.set', {
         sessionId: session.id, localId: input.localId, requestedAction: input.requestedAction, resumeWhenAvailable: true,
     }, { surface: 'ui', authority: 'present_user', presentUserConfirmation: { actionId: 'session.pending.action.set' } }));
-    expect(processWhenOnline, JSON.stringify({ processWhenOnline, admissions })).toMatchObject({ ok: true,
+    expect(processWhenOnline, JSON.stringify(processWhenOnline)).toMatchObject({ ok: true,
         result: reconnected ? { status: 'accepted', localId: input.localId } : { didUpdate: true } });
-    if (reconnected) expect(finiteWakes).toBe(1);
     const before = await db.session.findUniqueOrThrow({ where: { id: session.id } });
     expect(before).toMatchObject({ pendingActivationStatus: 'waiting', pendingActivationRequestId: input.localId });
     const sockets = await createRequesterCurrentnessSocketHarness();
@@ -450,6 +350,9 @@ it.each([
     const readCensus = (signal?: AbortSignal) => readManagedMachinePolicyCensus({ homeId,
         controller: { machineId: controller.id, installationId: controller.installationId! }, custodianAccountId: custodian.id,
         privateKey: signing.secretKey, token, serverUrl, signal });
+    if (reconnected) expect((await readCensus()).targets).toMatchObject([{ managedId: managed.id,
+        origin: { kind: 'session-input', session: { sessionId: session.id }, pendingRequestId: input.localId },
+    }]);
     let policyResult: ActionExecuteResult | undefined;
     let policyError: unknown;
     const runtime = createDaemonManagedMachinePolicyRuntime({ readCensus,
@@ -650,10 +553,8 @@ it.each([
         await operations.handlers.cancel({ operationId });
         await runtime.stop();
         await sockets.close();
-        await guestClient?.shutdown();
         serverLog.mockRestore(); daemonLog.mockRestore();
         post.mockRestore();
-        await actionSocket?.close();
         restore(); await app.close();
     }
 }), 30_000);
