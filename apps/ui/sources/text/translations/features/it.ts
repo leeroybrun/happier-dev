@@ -9089,7 +9089,7 @@ const it: typeof en = {
     errorConflict: 'Qui è stato modificato prima qualcos’altro. Aggiorna questo Home e riprova.',
     changeFailedTitle: 'La modifica non è andata a buon fine',
     errorOutcomeUnknownTitle: 'Questa modifica non è stata confermata',
-    errorOutcomeUnknown: 'La richiesta ha raggiunto questo Home, ma la risposta è andata persa. Potrebbe essere stata applicata. Aggiorna questo Home e controlla prima di riprovare.',
+    errorOutcomeUnknown: 'La modifica potrebbe essere stata applicata. Aggiorna questo Home e controlla prima di riprovare.',
 
     teamCreation: 'Creazione dei team',
     teamCreationSelfService: 'Chiunque può creare team',

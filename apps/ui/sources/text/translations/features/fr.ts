@@ -9114,7 +9114,7 @@ const fr: typeof en = {
     errorConflict: 'Autre chose a été modifié ici entre-temps. Actualise ce Home et réessaie.',
     changeFailedTitle: 'La modification n’a pas abouti',
     errorOutcomeUnknownTitle: 'Cette modification n’a pas été confirmée',
-    errorOutcomeUnknown: 'La requête a atteint ce Home, mais sa réponse a été perdue. Elle a peut-être été appliquée. Actualise ce Home et vérifie avant de réessayer.',
+    errorOutcomeUnknown: 'La modification a peut-être été appliquée. Actualise ce Home et vérifie avant de réessayer.',
 
     teamCreation: 'Création d’équipes',
     teamCreationSelfService: 'Tout le monde peut créer des équipes',

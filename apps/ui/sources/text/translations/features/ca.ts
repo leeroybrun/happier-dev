@@ -9081,7 +9081,7 @@ const ca: typeof en = {
     errorConflict: 'Aquí s’ha canviat una altra cosa abans. Actualitza aquest Home i torna-ho a provar.',
     changeFailedTitle: 'El canvi no s’ha dut a terme',
     errorOutcomeUnknownTitle: 'Aquest canvi no s’ha confirmat',
-    errorOutcomeUnknown: 'La sol·licitud ha arribat a aquest Home, però se n’ha perdut la resposta. Pot ser que s’hagi aplicat. Actualitza aquest Home i comprova-ho abans de tornar-ho a provar.',
+    errorOutcomeUnknown: 'Pot ser que el canvi s’hagi aplicat. Actualitza aquest Home i comprova-ho abans de tornar-ho a provar.',
 
     teamCreation: 'Creació d’equips',
     teamCreationSelfService: 'Tothom pot crear equips',

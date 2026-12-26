@@ -236,7 +236,7 @@ export const en = {
     errorConflict: 'Something else changed here first. Refresh this Home and try again.',
     changeFailedTitle: 'The change did not go through',
     errorOutcomeUnknownTitle: 'This change was not confirmed',
-    errorOutcomeUnknown: 'The request reached this Home, but its answer was lost. It may have been applied. Refresh this Home and check before trying again.',
+    errorOutcomeUnknown: 'The change may have been applied. Refresh this Home and check before trying again.',
 
     teamCreation: 'Team creation',
     teamCreationSelfService: 'Anyone can create Teams',

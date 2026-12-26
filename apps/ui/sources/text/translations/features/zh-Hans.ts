@@ -8978,7 +8978,7 @@ const zhHans: typeof en = {
     errorConflict: '此处已先被其他更改修改。请刷新此 Home 后重试。',
     changeFailedTitle: '更改未完成',
     errorOutcomeUnknownTitle: '此更改未确认',
-    errorOutcomeUnknown: '请求已送达此 Home，但响应丢失。更改可能已生效。请先刷新此 Home 确认后再重试。',
+    errorOutcomeUnknown: '更改可能已生效。请先刷新此 Home 确认后再重试。',
 
     teamCreation: '团队创建',
     teamCreationSelfService: '任何人都可以创建团队',

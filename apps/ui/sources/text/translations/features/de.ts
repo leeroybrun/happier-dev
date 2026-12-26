@@ -9090,7 +9090,7 @@ const de: typeof en = {
     errorConflict: 'Hier wurde zuerst etwas anderes geändert. Lade dieses Home neu und versuche es erneut.',
     changeFailedTitle: 'Die Änderung wurde nicht ausgeführt',
     errorOutcomeUnknownTitle: 'Diese Änderung wurde nicht bestätigt',
-    errorOutcomeUnknown: 'Die Anfrage hat dieses Home erreicht, aber die Antwort ging verloren. Sie wurde möglicherweise ausgeführt. Lade dieses Home neu und prüfe es, bevor du es erneut versuchst.',
+    errorOutcomeUnknown: 'Die Änderung wurde möglicherweise übernommen. Lade dieses Home neu und prüfe es, bevor du es erneut versuchst.',
 
     teamCreation: 'Team-Erstellung',
     teamCreationSelfService: 'Alle können Teams erstellen',

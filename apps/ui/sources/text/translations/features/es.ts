@@ -8976,7 +8976,7 @@ const es: typeof en = {
     errorConflict: 'Aquí ya se cambió otra cosa antes. Actualiza este Home e inténtalo de nuevo.',
     changeFailedTitle: 'El cambio no se realizó',
     errorOutcomeUnknownTitle: 'Este cambio no se confirmó',
-    errorOutcomeUnknown: 'La solicitud llegó a este Home, pero se perdió su respuesta. Puede que se haya aplicado. Actualiza este Home y compruébalo antes de volver a intentarlo.',
+    errorOutcomeUnknown: 'Puede que el cambio se haya aplicado. Actualiza este Home y compruébalo antes de volver a intentarlo.',
 
     teamCreation: 'Creación de equipos',
     teamCreationSelfService: 'Cualquiera puede crear equipos',

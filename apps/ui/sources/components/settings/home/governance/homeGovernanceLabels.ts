@@ -155,11 +155,11 @@ export function homeActionUnavailableReasonLabel(reason: HomeAccountActionUnavai
  *
  * The Home's own typed code comes first, because it names the actual obstacle.
  * Only when it sent none does the transport's own verdict speak — and the two
- * that matter most are the ones a code can never carry: a request that never
- * left, and a request that left and whose answer was lost.
+ * that matter most are a request known not to have left and a request whose
+ * outcome is unknown. An unknown outcome does not establish delivery.
  *
  * Reads use an unavailable notice when no specific cause is known. Mutations
- * remain the default for existing action callers. A lost mutation answer is why
+ * remain the default for existing action callers. An unknown outcome is why
  * this returns a title as well as a body: an unconfirmed mutation cannot be
  * introduced as a change that failed, because the Home may well have applied it. Saying otherwise
  * invites a second press, and a second press is a second non-idempotent

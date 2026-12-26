@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomeGovernanceErrorCodeV1Schema } from '@happier-dev/protocol/home/governance';
 import { adoptPersonalHomeProfileAndComplete, listServerProfiles, removeServerProfile, setActiveServerId, upsertServerProfile } from '@/sync/domains/server/serverProfiles';
+import { classifyHttpMutationRequestFailure } from '@/sync/http/mutationRequestOutcome';
+import { homeGovernanceTranslationsEnglish } from '@/text/translations/homeGovernanceTranslations.shared';
 
 // `t` is a genuine module boundary owned by the testkit. Mocking it here keeps
 // these assertions about which message a failure maps to, rather than about the
@@ -133,7 +135,7 @@ describe('homeGovernanceFailureNotice', () => {
         });
     });
 
-    // The Action owner names a lost answer with its own outcome-unknown code; older paths sent none.
+    // The Action owner can name an unconfirmed outcome with a code; older paths sent none.
     it.each([null, 'outcome_unknown'] as const)('never introduces an unconfirmed mutation as one that did not happen (code %s)', (code) => {
         const notice = homeGovernanceFailureNotice({
             kind: 'outcome_unknown',
@@ -141,11 +143,22 @@ describe('homeGovernanceFailureNotice', () => {
             code,
         });
 
-        // The Home received the request and its answer was lost. Both the title
-        // and the body have to leave that open, because the administrator's next
-        // press would be a second non-idempotent governance mutation.
         expect(notice.title).toBe('homeGovernance.errorOutcomeUnknownTitle');
         expect(notice.body).toBe('homeGovernance.errorOutcomeUnknown');
+    });
+
+    it('does not claim the Home received a change when browser fetch rejects', () => {
+        // Chromium also rejects with this TypeError when the device is offline.
+        const verdict = classifyHttpMutationRequestFailure({
+            error: new TypeError('Failed to fetch'),
+            issued: true,
+        });
+        expect(verdict).toBe('outcome_unknown');
+        const notice = homeGovernanceFailureNotice({ kind: verdict, retryable: false, code: null });
+        expect(notice.body).toBe('homeGovernance.errorOutcomeUnknown');
+        expect(homeGovernanceTranslationsEnglish.en.errorOutcomeUnknown).toBe(
+            'The change may have been applied. Refresh this Home and check before trying again.',
+        );
     });
 
     it('prefers the Home’s own typed reason over the transport verdict', () => {

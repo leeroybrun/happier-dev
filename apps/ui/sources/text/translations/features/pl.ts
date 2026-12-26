@@ -9109,7 +9109,7 @@ const pl: typeof en = {
     errorConflict: 'Coś innego zostało tu zmienione wcześniej. Odśwież ten Home i spróbuj ponownie.',
     changeFailedTitle: 'Zmiana nie została wykonana',
     errorOutcomeUnknownTitle: 'Ta zmiana nie została potwierdzona',
-    errorOutcomeUnknown: 'Żądanie dotarło do tego Home, ale jego odpowiedź została utracona. Zmiana mogła zostać zastosowana. Odśwież ten Home i sprawdź, zanim spróbujesz ponownie.',
+    errorOutcomeUnknown: 'Zmiana mogła zostać zastosowana. Odśwież ten Home i sprawdź, zanim spróbujesz ponownie.',
 
     teamCreation: 'Tworzenie zespołów',
     teamCreationSelfService: 'Każdy może tworzyć zespoły',

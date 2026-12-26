@@ -8998,7 +8998,7 @@ const zhHant: typeof en = {
     errorConflict: '這裡已先被其他變更修改。請重新載入這個 Home 後再試一次。',
     changeFailedTitle: '變更未完成',
     errorOutcomeUnknownTitle: '這個變更未確認',
-    errorOutcomeUnknown: '請求已送達這個 Home，但回應遺失。變更可能已生效。請先重新載入這個 Home 確認後再重試。',
+    errorOutcomeUnknown: '變更可能已生效。請先重新載入這個 Home 確認後再重試。',
 
     teamCreation: '團隊建立',
     teamCreationSelfService: '任何人都可以建立團隊',

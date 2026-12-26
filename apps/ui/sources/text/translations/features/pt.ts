@@ -9075,7 +9075,7 @@ const pt: typeof en = {
     errorConflict: 'Algo mais foi alterado aqui antes. Atualize este Home e tente novamente.',
     changeFailedTitle: 'A alteração não foi concluída',
     errorOutcomeUnknownTitle: 'Esta alteração não foi confirmada',
-    errorOutcomeUnknown: 'O pedido chegou a este Home, mas a resposta perdeu-se. Pode ter sido aplicada. Atualize este Home e verifique antes de tentar novamente.',
+    errorOutcomeUnknown: 'A alteração pode ter sido aplicada. Atualize este Home e verifique antes de tentar novamente.',
 
     teamCreation: 'Criação de equipas',
     teamCreationSelfService: 'Qualquer pessoa pode criar equipas',

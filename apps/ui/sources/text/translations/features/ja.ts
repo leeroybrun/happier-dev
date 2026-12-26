@@ -9038,7 +9038,7 @@ const ja: typeof en = {
     errorConflict: 'ここでは先に別の変更が行われました。この Home を再読み込みしてからやり直してください。',
     changeFailedTitle: '変更は実行されませんでした',
     errorOutcomeUnknownTitle: 'この変更は確認できませんでした',
-    errorOutcomeUnknown: 'リクエストはこの Home に届きましたが、応答が失われました。適用されている可能性があります。もう一度試す前に、この Home を再読み込みして確認してください。',
+    errorOutcomeUnknown: '変更が適用されている可能性があります。もう一度試す前に、この Home を再読み込みして確認してください。',
 
     teamCreation: 'チームの作成',
     teamCreationSelfService: '誰でもチームを作成できる',
