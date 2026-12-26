@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { listActionSpecsForSurface } from '@happier-dev/protocol/actions/actionSpecs';
+import { createActionExecutor } from '@happier-dev/protocol/actions/actionExecutor';
+import { resolveActionExecutionFailureMessage } from './resolveActionExecutionFailureMessage';
 import { isUiMachineOwnedAdmissionAction } from './executeMachineActionAtDaemon';
 
 it('has a dispatch path for every UI-declared Action', () => {
@@ -19,4 +21,14 @@ it('has a dispatch path for every UI-declared Action', () => {
     });
     const { counts, missing } = JSON.parse(output);
     expect(missing, JSON.stringify(counts)).toEqual([]);
+});
+
+it('points App callers to a signed-in computer for Session notes', async () => {
+    const executor = createActionExecutor({ sessionSendMessage: async () => {
+        throw new Error('A note must not be sent as Agent input');
+    } });
+    const result = await executor.execute('session.message.send', { sessionId: 'session', kind: 'notice', message: 'A note' },
+        { surface: 'ui', authority: 'present_user' });
+    expect(result).toMatchObject({ ok: false, errorCode: 'unsupported_action' });
+    expect(resolveActionExecutionFailureMessage(result, 'Request failed')).toContain('signed-in computer');
 });

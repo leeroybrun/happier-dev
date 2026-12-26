@@ -69,7 +69,7 @@ export async function dispatchSessionMessages(inv: Pick<CoreInvocation, 'actionI
             return { ok: false, errorCode: 'permission_denied', error: 'approval_result_local_id_reserved' };
           }
           if (data.kind === 'notice') {
-            if (!deps.sessionNoticeAdd) return { ok: false, errorCode: 'unsupported_action', error: `unsupported_action:${actionId}` };
+            if (!deps.sessionNoticeAdd) return { ok: false, errorCode: 'unsupported_action', error: 'Use a signed-in computer.' };
             const localId = resolveSessionMessageSendLocalId(data, ctx);
             return completeActionResult(await deps.sessionNoticeAdd({ sessionId, message: String(data.message),
               ...(typeof data.from === 'string' ? { from: data.from } : {}), ...(localId ? { localId } : {}),

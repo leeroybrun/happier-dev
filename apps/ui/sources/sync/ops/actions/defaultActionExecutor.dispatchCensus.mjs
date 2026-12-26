@@ -459,7 +459,8 @@ for (const file of [protocol + '/actionExecutor.ts', ...readDispatchers(protocol
             for (const id of dispatch.get(match)) {
                 // UI uses its bound host family. The sibling plugin-caller branch
                 // does not run on UI for these same IDs.
-                if (missingPorts.every(port => hasDefaultPort(id, port))) continue;
+                // Session notes use the signed-in CLI's separate port. Regular sends still need a UI binding.
+                if (missingPorts.every(port => port === 'sessionNoticeAdd' || hasDefaultPort(id, port))) continue;
                 if (missingPorts.includes('externalSessionAction') && isHostExternalSessionActionId(id)
                     && availableNames.has('hostExternalSessionAction')) continue;
                 rows.get(id).missing.add(evidence);
