@@ -2351,7 +2351,9 @@ describe('captured Account Action response decoding', () => {
         expect([secret, contentRoot].some(key => carried.includes(encodeBase64(key)) || carried.includes(encodeBase64(key, 'base64url')))).toBe(false);
     });
 
-    it.each(['signed encrypted', 'predecessor Account with a Session step', 'predecessor Account with a background step', 'encrypted replay', 'encrypted replay with new input', 'encrypted replay with a participant Preset', 'encrypted Review replay', 'encrypted replay with a replacement engine', 'unreadable encrypted replay',
+    it.each(['signed encrypted', 'predecessor Account with a saved Session step and named model',
+        'predecessor Account with a saved Session step and named model after a content key change',
+        'predecessor Account with a background step', 'encrypted replay', 'encrypted replay with new input', 'encrypted replay with a participant Preset', 'encrypted Review replay', 'encrypted replay with a replacement engine', 'unreadable encrypted replay',
         'replay away from the computer that ran it', 'signed plain', 'other installation key',
         'Workflow with a chosen Preset', 'Workflow with a typed secret Preset', 'Workflow with an own saved secret Preset',
         'Workflow with an own saved secret only', 'Workflow with a deleted secret Preset',
@@ -2363,6 +2365,8 @@ describe('captured Account Action response decoding', () => {
         const { openEncryptedDataKeyEnvelopeV1 } = await import('@happier-dev/protocol/crypto/encryptedDataKeyEnvelopeV1');
         const secret = new Uint8Array(32).fill(71);
         const predecessor = variant.startsWith('predecessor Account');
+        const namedModel = variant.startsWith('predecessor Account with a saved Session step');
+        const contentKeyChanged = variant === 'predecessor Account with a saved Session step and named model after a content key change';
         const captured = await captureEncryptedActionHome(secret, predecessor ? null : 1);
         if (!captured) throw new Error('Expected captured encrypted Account');
         if (predecessor) {
@@ -2383,10 +2387,29 @@ describe('captured Account Action response decoding', () => {
         const actionId = WORKFLOW_RUN_START_ACTION_ID_V1;
         const root = { ...binding, actionId, requestId: 'guest-encrypted-workflow' };
         const savedWorkflowId = '5b0c0f7e-8f43-4a53-9f5f-0b2a7a4b8c11';
+        const providerConnectionId = 'pc_guest';
+        const savedStep = namedModel ? { kind: 'step', id: 'guest-work', document: { text: 'Go' }, execution: {
+            agentTarget: { kind: 'agent', identity: { pluginId: ownCodex.service.pluginId, localId: 'codex' } },
+            modelSelection: { v: 2, updatedAt: 1, ref: { source: 'account_provider_connection',
+                agentTargetKey: 'agent:happier.agent.codex/codex', providerConnectionId, modelId: 'guest-model' } },
+        } } : { kind: 'action', id: 'list', actionId: 'session.list', input: {} };
         const savedWorkflow = { artifactId: savedWorkflowId, revision: { headerVersion: 2, bodyVersion: 3 }, header: { kind: 'workflow-definition.v1' },
-            body: JSON.stringify({ kind: 'workflow-definition.v1', definition: { version: 1, defaults: {}, inputs: [], blocks: [{ kind: 'action', id: 'list', actionId: 'session.list', input: {} }] } }),
+            body: JSON.stringify({ kind: 'workflow-definition.v1', definition: { version: 1, defaults: {}, inputs: [], blocks: [savedStep] } }),
             access: 'owner' as const };
-        vi.spyOn(captured.workflowArtifacts, 'read').mockImplementation(async id => id === savedWorkflowId ? savedWorkflow : null);
+        const savedArtifact = { ...savedWorkflow, storageMode: 'e2ee' as const };
+        vi.spyOn(captured.workflowArtifacts, 'read').mockImplementation(async id => id === savedWorkflowId ? savedArtifact : null);
+        if (namedModel) {
+            const catalog = ProviderConnectionsCatalogV1Schema.parse({ ...DEFAULT_PROVIDER_CONNECTIONS_CATALOG_V1,
+                connections: [{ v: 1, id: providerConnectionId, source: { kind: 'contribution', contributionKey: 'happier.provider.deepseek/deepseek' },
+                    role: 'named', displayName: 'Guest connection', displayNameMode: 'custom', revision: 1, createdAt: 1, updatedAt: 1 }],
+                machineGrants: [{ v: 1, connectionId: providerConnectionId, machineId,
+                    connectionSecurityFingerprint: 'connection', endpointSetFingerprint: 'endpoints', confirmedAt: 1 }],
+            });
+            homes.answer(serverId, PROVIDER_CONNECTIONS_ROWS_ROUTE_V1, { body: { status: 'present', revision: 1,
+                content: sealProviderConnectionsContentV1({ mode: 'e2ee', catalog, material: { type: 'legacy', secret },
+                    writePolicy: admitAccountWritePolicy({ mode: 'e2ee', accountScopedWriteV2At: null }) }),
+            } });
+        }
         const sourceRunId = 'ada793c2-d4ee-4ee9-8938-d4619c526ee0';
         const sourceKey = getRandomBytes(32);
         const otherComputer = variant === 'replay away from the computer that ran it';
@@ -2458,13 +2481,10 @@ describe('captured Account Action response decoding', () => {
         if (standalone) authored = { definition: { version: 1, inputs: [], defaults: {}, blocks: [{ kind: 'step', id: 'guest-work',
             document: { text: 'Go' }, execution: { agentTarget: { kind: 'agent', identity: chosenAgent },
                 secretReferenceOverlay: { v: 1, bindings: { START_TOKEN: { ref: savedRef, revision: 2 } } } } }] } };
-        if (predecessor) {
-            const background = variant === 'predecessor Account with a background step';
+        if (variant === 'predecessor Account with a background step') {
             authored = { definition: { version: 1, inputs: [], defaults: {},
-                ...(background ? { roles: [{ roleId: 'helper', name: 'Helper', instructions: [],
-                    runsAs: { kind: 'background_run', intent: 'task' } }] } : {}),
-                blocks: [{ kind: 'step', id: 'guest-work', document: { text: 'Go' },
-                    ...(background ? { execution: { roleId: 'helper' } } : {}) }],
+                roles: [{ roleId: 'helper', name: 'Helper', instructions: [], runsAs: { kind: 'background_run', intent: 'task' } }],
+                blocks: [{ kind: 'step', id: 'guest-work', document: { text: 'Go' }, execution: { roleId: 'helper' } }],
             } };
         }
         const originalInput = { runId: '3dd1f1f0-6d5a-4f0c-9d62-0f3f7a1c2b3d',
@@ -2482,7 +2502,8 @@ describe('captured Account Action response decoding', () => {
                 ...['own-here', 'own-elsewhere', 'shared-by-carol'].map(sessionId => ({ kind: 'action', id: sessionId, actionId: SESSION_MESSAGE_SEND_ACTION_ID_V1,
                     input: { sessionId: { kind: 'literal', value: sessionId }, message: { kind: 'literal', value: 'Go' } } }))],
         } } };
-        const input = authored ? { runId: originalInput.runId, source: { kind: 'inline', definition: authored.definition },
+        const input = namedModel ? { runId: originalInput.runId, source: { kind: 'saved', definitionId: savedWorkflowId, revision: savedWorkflow.revision } }
+            : authored ? { runId: originalInput.runId, source: { kind: 'inline', definition: authored.definition },
             ...(authored.inputs ? { inputs: authored.inputs } : {}) } : originalInput;
         // Four Sessions on the Home. This person owns three of them; Carol owns the fourth and shared it.
         const sessionKeys = new Map(['own-here', 'own-elsewhere', 'shared-by-carol', 'own-not-named'].map(id => [id, getRandomBytes(32)] as const));
@@ -2615,6 +2636,12 @@ describe('captured Account Action response decoding', () => {
             }) } } });
         homes.answer(serverId, authorizationPath, { select: body => {
             const { envelope, workflowRequesterConfirmation } = ExternalActionExecutionAuthorizationRequestV1Schema.parse(body);
+            if (contentKeyChanged) {
+                const newCredentials = { token: captured.credentials.token, secret: encodeBase64(new Uint8Array(32).fill(73), 'base64url') };
+                homes.answer(serverId, '/v1/account/encryption/currentness', { body: {
+                    ...createAccountEncryptionCurrentnessFixtureForCredentials(newCredentials), version: 2, accountScopedWriteV2At: null,
+                } });
+            }
             return { body: { v: 1, token: 'home-workflow-proof',
                 installationRecipient: installationRecipientAnswerFixture(installation, installationId), binding: { ...root, machineId, installationId, admittedMachineRole: 'use',
                     accountEncryptionMode: variant === 'signed plain' ? 'plain' : 'e2ee', custodianAccountId: custodian.accountId,
@@ -2637,6 +2664,11 @@ describe('captured Account Action response decoding', () => {
             machineCustody: { accountMode: 'e2ee', installationId, installationPublicKey: installation.publicKey, custodian },
         });
 
+        if (contentKeyChanged) {
+            expect(dispatched).toMatchObject({ ok: false, errorCode: 're_link_required' });
+            expect(received).not.toHaveBeenCalled();
+            return;
+        }
         if (variant === 'unreadable encrypted replay') {
             expect(dispatched).toMatchObject({ ok: false, errorCode: 'content_unavailable' });
             expect(received).not.toHaveBeenCalled();
@@ -2660,7 +2692,7 @@ describe('captured Account Action response decoding', () => {
             expect(JSON.stringify(dispatched).includes(savedValue)).toBe(false);
             return;
         }
-        if (variant !== 'signed encrypted' && !replay && !authored) {
+        if (variant !== 'signed encrypted' && !replay && !authored && !namedModel) {
             expect(dispatched).toMatchObject({ ok: false, errorCode: 'admission_unavailable' });
             expect(received).not.toHaveBeenCalled();
             return;
@@ -2677,6 +2709,12 @@ describe('captured Account Action response decoding', () => {
             expect([secret, root].some(key =>
                 carried.includes(encodeBase64(key)) || carried.includes(encodeBase64(key, 'base64url')))).toBe(false);
             expect(opened.workflowRunBirth.launchFacts).toMatchObject({ workDepthLimit: 3 });
+            if (namedModel) {
+                expect(opened.workflowRunSources).toEqual([savedWorkflow]);
+                expect(opened.workflowRunBirth.signIns?.providers).toMatchObject([
+                    { connectionId: providerConnectionId, content: { catalog: { connections: [{ id: providerConnectionId }] } } },
+                ]);
+            }
             return;
         }
         if (reviewReplay) {
