@@ -26,6 +26,7 @@ import { Text } from '@/components/ui/text/Text';
 import { Typography } from '@/constants/Typography';
 import { PluginSurfacePlacementHost } from '@/components/plugins/surfaces';
 import { PluginPageColumnEdges, pluginPageContentFrameStyle } from '@/components/plugins/shared/PluginPageIdentityHeader';
+import { FloatingChromeClearedFrame } from '@/components/ui/layout/FloatingChromeClearedFrame';
 import { PluginSurfaceFocusEligibilityProvider } from '@/components/ui/presentation/PluginSurfaceFocusEligibility';
 import type { BoundPluginSurfaceBinding } from '@/components/plugins/surfaces/boundPluginSurfaceController';
 import { readPluginSurfaceFileViewerHostPurpose } from '@/components/plugins/surfaces/pluginSurfaceOpenableContent';
@@ -1468,10 +1469,11 @@ function PluginDetailsDestinationSurfaceMount(props: Readonly<{
         header = null;
     }
     // A Details tab is a plugin page beside the Session: its body takes the App page's column, so the plugin's
-    // toolbars, sheets and editors stand on the page edge its header already keeps.
+    // toolbars, sheets and editors stand on the page edge its header already keeps. As there, the plugin owns its
+    // scrolling, so the body stops above a phone's floating tab bar.
     const placementHost = (
         <PluginSurfaceFocusEligibilityProvider active>
-            <View style={pluginPageContentFrameStyle}>
+            <FloatingChromeClearedFrame style={pluginPageContentFrameStyle}>
             <PluginPageColumnEdges>
             <PluginSurfacePlacementHost
                 {...props.mount}
@@ -1485,7 +1487,7 @@ function PluginDetailsDestinationSurfaceMount(props: Readonly<{
                 subPath={undefined}
             />
             </PluginPageColumnEdges>
-            </View>
+            </FloatingChromeClearedFrame>
         </PluginSurfaceFocusEligibilityProvider>
     );
     return viewerChoice || header

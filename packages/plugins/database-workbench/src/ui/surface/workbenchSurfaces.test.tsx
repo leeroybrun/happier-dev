@@ -6404,6 +6404,46 @@ describe('Database workbench surfaces', () => {
       await fixture.dispose();
     }
   });
+  it.each(['answer', 'failure'] as const)('shows Refresh running over the held rows until the %s arrives', async outcome => {
+    const daemon = daemonAnswers([descriptor]);
+    let reading: PromiseWithResolvers<void> | undefined;
+    const fixture = await createPluginUiTestkit({
+      identity: { instanceId: 'refresh-running', mountNonce: outcome },
+      authorPlugin: { id: 'happier.database', version: '0.0.0' },
+      surface: renderPage,
+      launchInput: projectNativeJsonValueForTransport({ scope, descriptor }),
+      subPath: 'data/public/invoices',
+      surfaceContext: createSurfaceContextFixture({ mount: { kind: 'destination', destination: {
+        pluginId: 'happier.database', localId: WORKBENCH_PAGE_VIEW_ID }, container: 'appPage' }, target: { kind: 'app' } }),
+      adapter: createPluginUiRnwSemanticSurfaceAdapter(),
+      handlers: {
+        ...connectionResourceHandlers(),
+        executeAction: async request => {
+          if (request.action === databaseActionLocalIdV1(DATABASE_ROWS_READ_ACTION_ID_V1)) await reading?.promise;
+          return daemon(request);
+        },
+      },
+    });
+    const refreshBusy = async () => (await fixture.getByRole('button', { name: 'Refresh' })).state?.busy === true;
+    try {
+      await settle(20);
+      expect(await fixture.getByText('48212')).toBeTruthy();
+      expect(await refreshBusy()).toBe(false);
+      reading = Promise.withResolvers<void>();
+      await fixture.press(await fixture.getByRole('button', { name: 'Refresh' }));
+      await settle(20);
+      expect(await refreshBusy()).toBe(true);
+      expect(await fixture.getByText('48212')).toBeTruthy();
+      if (outcome === 'answer') reading.resolve();
+      else reading.reject(new PluginError({ code: 'target_unavailable' }));
+      await settle(20);
+      expect(await refreshBusy()).toBe(false);
+      expect(await fixture.getByText('48212')).toBeTruthy();
+    } finally {
+      reading?.resolve();
+      await fixture.dispose();
+    }
+  });
   it('starts fresh pagination after sorting and goes back only within the new order', async () => {
     const measured = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1440);
     const daemon = daemonAnswers([descriptor]);

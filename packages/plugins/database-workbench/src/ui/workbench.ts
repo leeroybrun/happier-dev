@@ -508,7 +508,8 @@ export function createWorkbenchInstance(options: WorkbenchOptions) {
                 if (owner === targetKey) resource.retryFailed?.();
             }
         },
-        refresh(targetKey?: string, relation?: DatabaseRelationV1) {
+        /** The selected view's Refresh settles with its read, so the control that asked shows it running. */
+        refresh(targetKey?: string, relation?: DatabaseRelationV1): Promise<void> | undefined {
             if (targetKey === undefined) {
                 for (const key of targets.keys()) retryReadDemand(key);
             } else retryReadDemand(targetKey);
@@ -516,8 +517,8 @@ export function createWorkbenchInstance(options: WorkbenchOptions) {
             const location = local.get('location');
             if (!relation || location.targetKey !== targetKey || !sameRelation(location.relation, relation)) return;
             // The selected view's Refresh is demand even if its subscription is being reattached.
-            if (location.mode === 'data') void instance.page(location).demand({ borrow: false });
-            if (location.mode === 'structure') void structure(location.targetKey, relation).demand({ borrow: false });
+            if (location.mode === 'data') return instance.page(location).demand({ borrow: false });
+            if (location.mode === 'structure') return structure(location.targetKey, relation).demand({ borrow: false });
         },
         apply(relation: DatabaseRelationV1, targetKey = local.get('location').targetKey): WorkbenchControlBinding & { disabled: boolean } {
             const scope = { targetKey, relation };

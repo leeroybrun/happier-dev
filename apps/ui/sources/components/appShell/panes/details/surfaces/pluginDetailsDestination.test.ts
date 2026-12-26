@@ -35,6 +35,7 @@ import type { PluginUiProjectionPhase } from '@/sync/domains/plugins/ui/usePlugi
 import { PluginSurfacePlacementHost } from '@/components/plugins/surfaces';
 import { createPluginSurfaceDestinationNavigationBinding } from '@/components/plugins/surfaces/pluginSurfaceDestinationNavigation';
 import { DetailsSurfaceTabLifetimeScope } from '../workspace/detailsTabLifetime';
+import { SessionCockpitBottomChromeHeightContext } from '@/components/workspaceCockpit/session/SessionCockpitChromeRegistry';
 
 import {
     createPluginDetailsDestinationResource,
@@ -439,6 +440,22 @@ describe('pluginDetailsDestination', () => {
         expect(rendered.props).not.toHaveProperty('launchInput');
         expect(rendered.props).not.toHaveProperty('binding');
         expect(placement.binding.container).toBe('detailsTab');
+    });
+
+    // The plugin owns its scrolling, so a control it pins to the bottom (the Database Console's Run) can only be
+    // pressed when its host stops above the phone's floating tab bar, as the plugin's own page does.
+    it.each([84, 0])('ends a plugin viewer above %s px of floating bottom chrome', async chromeHeight => {
+        const { projection } = createDetailsTabProjection();
+        const renderer = createPluginDetailsDestinationSurfaceRenderer({ targetKind: 'session', projection,
+            mount: { machineId: 'machine-1', serverId: runtime.serverId, sessionId: 'session-1', platform: 'web',
+                projectionPhase: 'current', projectionInteractionEnabled: true } });
+        const screen = await renderScreen(React.createElement(SessionCockpitBottomChromeHeightContext.Provider,
+            { value: chromeHeight }, renderer.render(createDetailsRenderInput())));
+        let room = 0;
+        for (let node = screen.root.findByType(PluginSurfacePlacementHost).parent; node; node = node.parent) {
+            if (typeof node.type === 'string') room += Number(flattenStyle(node.props.style).paddingBottom ?? 0);
+        }
+        expect(room).toBe(chromeHeight);
     });
 
     it('routes a Project Details mount through its target binding to the existing right-pane owner', async () => {
