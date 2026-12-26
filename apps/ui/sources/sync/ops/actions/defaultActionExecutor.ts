@@ -121,7 +121,7 @@ import { StoredApprovalRequestSchema, readApprovalRequesterDecisionV1, readLiveC
 import { buildApprovalOriginFailure } from '@happier-dev/protocol/approvals/approvalStaleReason';
 import { verifyExternalActionApprovalInputV1 } from '@happier-dev/protocol/actions/externalActionExecutionAuthorization';
 import { bindSessionStateFieldBasisToApprovalInputV1 } from '@happier-dev/protocol/actions/sessionStateFieldActions';
-import { readOriginalAccountActionMachine, executeOriginalAccountRequesterOperation, type CopiedSessionStart, type MovedSessionStart } from '@/sync/api/externalActionAccountTransport';
+import { readCurrentOwnActionMachine, readOriginalAccountActionMachine, executeOriginalAccountRequesterOperation, type CopiedSessionStart, type MovedSessionStart } from '@/sync/api/externalActionAccountTransport';
 import { isRequesterOperationActionIdV1 } from '@happier-dev/protocol/actions/operations/actionIdsV1';
 import { buildBackendTargetKeyV2 } from '@happier-dev/protocol/backends/targets/backendTargetRefV2';
 import { readSessionModelSelectionFromMetadata } from '@/sync/domains/models/readSessionModelSelectionIntent';
@@ -4741,11 +4741,19 @@ function deferActionPort<T>(create: () => T): () => T {
       // Only finished requests arrive here, with their inputs already cleared. A signed one has no daemon
       // carrier for its answer, so the Session input owner delivers it.
       if (origin.externalActionExecutionAuthorization) return null;
-      return withAccountLifetime(context.signal, signal => replayApprovedApprovalRequestAtExactDaemon({
-        artifactId,
-        executionTarget: { serverId: accountContext.serverId, accountId: accountContext.accountId, machineId },
-        ...(signal ? { signal } : {}),
-      }));
+      return withAccountLifetime(context.signal, async signal => {
+        if (request.v === 1 && request.kind === 'plugin_target_action') {
+          const machine = readCurrentOwnActionMachine(accountContext, machineId)
+            ?? await readOriginalAccountActionMachine(accountContext, machineId, signal);
+          // The signed decision has returned to the App. A shared computer has no Account material on the private replay RPC.
+          if (machine?.access && machine.access.custodian.accountId !== accountContext.accountId) return null;
+        }
+        return replayApprovedApprovalRequestAtExactDaemon({
+          artifactId,
+          executionTarget: { serverId: accountContext.serverId, accountId: accountContext.accountId, machineId },
+          ...(signal ? { signal } : {}),
+        });
+      });
     },
 
     approvalRequestApprovedReplay: async ({ artifactId, request, decision, triggerConsent, narrowedInput, context, requestId, signal, onReplayDispatched }) => {

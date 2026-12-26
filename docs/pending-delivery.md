@@ -82,8 +82,11 @@ readable on the approval record.
 
 When the asking Session's computer is away, or the app loses its connection before
 the answer is sent, an answer given in the app to a signed Session request waits in
-the Home's Pending queue as host input of the Account that decided. This holds for a
-yes, a no and a withdrawal, and only when that Account also asked. An answer for a
+the Home's Pending queue as host input of the Account that decided. For a plugin
+Ask run on another person's computer, the deciding App also sends the recorded
+answer through Session input, even when the Agent's original Ask was unsigned.
+This holds for a yes, a no and a withdrawal, and only when that Account also
+asked. An answer for a
 managed Machine first takes the Machine route, which wakes it; if that fails, the
 Home starts the Machine for a stopped Session. Every other answer
 keeps its Machine route and records the refusal, including an answer given in the

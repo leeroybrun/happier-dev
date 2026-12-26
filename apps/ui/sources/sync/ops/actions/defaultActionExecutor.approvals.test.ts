@@ -1387,7 +1387,7 @@ describe('createDefaultActionExecutor approvals', () => {
 
     /** A finished signed request as settlement leaves it: the inputs are cleared, the recorded result stays. */
     async function seedFinishedSessionAsk(input: Readonly<{ artifactId: string; requesterAccountId?: string; managed?: boolean;
-        online?: boolean; withoutSignIn?: boolean; delivery?: unknown; undecided?: boolean; stopped?: boolean }>): Promise<void> {
+        online?: boolean; withoutSignIn?: boolean; role?: 'use' | 'manage'; delivery?: unknown; undecided?: boolean; stopped?: boolean }>): Promise<void> {
         const { createSessionFixture } = await import('@/dev/testkit/fixtures/sessionFixtures');
         const { createPlainSessionWithDisplayRecordFixture } = await import('@/dev/testkit/fixtures/sessionDisplayFixtures');
         const { createMachineFixture } = await import('@/dev/testkit/fixtures/machineFixtures');
@@ -1402,7 +1402,7 @@ describe('createDefaultActionExecutor approvals', () => {
         const machine = createMachineFixture({ id: 'machine-exact', active: input.online === true, activeAt: Date.now(),
             presenceProtocolVersion: 1, storageMode: 'plain', dataEncryptionKey: MACHINE_PLAIN_DATA_KEY_MARKER,
             managedMachineRef: input.managed ? { homeId: 'srv_approval_home', managedId: 'managed-a' } : null,
-            ...(input.withoutSignIn ? { access: { custodian: { accountId: 'account-b', displayName: 'Owner' }, role: 'manage' as const,
+            ...(input.withoutSignIn ? { access: { custodian: { accountId: 'account-b', displayName: 'Owner' }, role: input.role ?? 'manage',
                 resourceMode: 'plain' as const, accessState: 'ready' as const, sessionStart: 'scoped' as const } } : {}) });
         const row = createPlainMachineRowFixture({ id: 'machine-exact', accountId: 'account-a', machine });
         homes.answer(homeId, '/v1/machines', { body: [row] });
@@ -1446,21 +1446,33 @@ describe('createDefaultActionExecutor approvals', () => {
         { name: 'done', decision: 'approve', outcome: { status: 'executed', execution: { executedAtMs: 3, ok: true, result: { ticket: 7 } } } },
         { name: 'failed', decision: 'approve', outcome: { status: 'failed', execution: { executedAtMs: 3, ok: false, errorCode: 'ticket_closed', error: 'ticket_closed' } } },
         { name: 'declined', decision: 'reject', outcome: { status: 'rejected' } },
-    ] as const)('returns what the computer answered for a plugin Action to the Session that asked, once ($name)', async ({ decision, outcome }) => {
+        { name: 'unsigned Ask from a guest with Full access', decision: 'approve', guest: true,
+            outcome: { status: 'executed', execution: { executedAtMs: 3, ok: true, result: { ticket: 7 } } } },
+    ] as const)('returns what the computer answered for a plugin Action to the Session that asked, once ($name)', async scenario => {
+        const { decision, outcome } = scenario;
+        const guest = 'guest' in scenario;
         const { buildSettledSignedSessionApprovalOrigin } = await import('@/dev/testkit/fixtures/signedSessionApprovalOrigin');
         const artifactId = 'plugin-session-ask';
         // The Session and its computer are the ones of the other finished request.
-        await seedFinishedSessionAsk({ artifactId: 'other-request' });
+        await seedFinishedSessionAsk({ artifactId: 'other-request', withoutSignIn: guest, online: guest, role: 'use' });
+        if (guest) {
+            // The foreign computer lacks this Account's material on the private daemon replay RPC.
+            rpcResponder = () => ({ ok: false, errorCode: 'requester_account_material_unavailable',
+                error: 'requester_account_material_unavailable', effectAttempted: false });
+        }
         const invoke = { action: { pluginId: 'acme.tickets', localId: 'write' }, input: { title: 'private operand' } };
+        const { externalActionExecutionAuthorization, requesterSessionMachineId, ...unsignedOrigin } =
+            buildSettledSignedSessionApprovalOrigin({ serverId: homeId, serverIdentityId: 'srv_approval_home', accountId: 'account-a',
+                sessionId: 's1', machineId: 'machine-exact', installationId: 'installation-1', installationPrivateKey: installation.secretKey,
+                reason: '', invoke });
         const open = TargetActionApprovalRequestV1Schema.parse({
             v: 1, kind: 'plugin_target_action', status: 'open', createdAtMs: 1, updatedAtMs: 1,
             createdBy: { surface: 'agent', sessionId: 's1' }, requestedSurface: 'agent', qualifiedActionId: 'acme.tickets/actions/write',
             input: invoke.input, secretInputPaths: [], sourceCustody: { kind: 'development', registeredRootId: 'tickets' },
             policyFingerprint: 'b'.repeat(64), subjectFingerprint: 'c'.repeat(64), summary: 'Write a ticket',
             replayPlacement: { serverId: homeId, machineId: 'machine-exact', defaultSessionId: 's1' },
-            executionOriginV1: { ...buildSettledSignedSessionApprovalOrigin({ serverId: homeId, serverIdentityId: 'srv_approval_home', accountId: 'account-a',
-                sessionId: 's1', machineId: 'machine-exact', installationId: 'installation-1', installationPrivateKey: installation.secretKey,
-                reason: '', invoke }), sessionId: 's1' },
+            executionOriginV1: { ...unsignedOrigin, sessionId: 's1',
+                ...(guest ? {} : { externalActionExecutionAuthorization, requesterSessionMachineId }) },
         });
         const content = (request: typeof open) => ({ header: encodePlainArtifactStoredContent(buildTargetActionApprovalArtifactHeaderV1(request)),
             body: encodePlainArtifactStoredContent({ body: JSON.stringify(request) }) });
@@ -1470,20 +1482,38 @@ describe('createDefaultActionExecutor approvals', () => {
         const settled = TargetActionApprovalRequestV1Schema.parse({ ...open, ...outcome, updatedAtMs: 3,
             decision: { kind: decision, decidedAtMs: 2, authority: 'present_user', decidingAccountId: 'account-a' } });
         // The computer runs the Action and saves its request before it answers this app.
-        homes.answer(homeId, '/v1/actions/approval.request.decide', { select: async body => {
-            const envelope = ExternalActionRequestEnvelopeV1Schema.parse(body);
+        const settleOnComputer = async () => {
             const saved = await artifacts.handle(`/v1/artifacts/${artifactId}`, { method: 'POST', body: JSON.stringify({ ...content(settled),
                 expectedHeaderVersion: 1, expectedBodyVersion: 1 }) });
             expect(await saved?.json()).toMatchObject({ success: true });
-            return { body: { v: 1, actionId: 'approval.request.decide', requestId: envelope.requestId,
-                execution: { ok: true, result: { ok: true, ...outcome } } } };
-        } });
+            return { ok: true, ...outcome };
+        };
+        if (guest) {
+            const { answerExternalActionAccountForHome } = await import('@/dev/testkit/harness/externalActionAccountHttpBoundary');
+            await answerExternalActionAccountForHome(homes, homeId, {
+                actionId: 'approval.request.decide', machineId: 'machine-exact', sessionId: 's1', tokenEpoch: 0,
+                custodian: { accountId: 'account-b', displayName: 'Owner' }, sharedMachineRole: 'use', accessClass: 'full', sessionStart: 'scoped',
+                requesterInvocation: 'credentials',
+                execute: async input => {
+                    expect(input).toMatchObject({ artifactId, decision });
+                    return await settleOnComputer();
+                },
+            });
+        } else {
+            homes.answer(homeId, '/v1/actions/approval.request.decide', { select: async body => {
+                const envelope = ExternalActionRequestEnvelopeV1Schema.parse(body);
+                return { body: { v: 1, actionId: 'approval.request.decide', requestId: envelope.requestId,
+                    execution: { ok: true, result: await settleOnComputer() } } };
+            } });
+        }
         const queued = answerHomeQueue(artifactId);
 
         const result = await executor.execute('approval.request.decide', { artifactId, decision }, { ...context(), authority: 'present_user' });
 
         expect(result, JSON.stringify(result)).toMatchObject({ ok: true, result: { status: outcome.status, delivery: { status: 'accepted' } } });
         expect(queued).toEqual([expect.objectContaining({ localId: `approval-result:${artifactId}`, requestedAction: { v: 1, kind: 'enqueue' } })]);
+        expect(homes.requestsFor('/v1/actions/approval.request.decide')).toHaveLength(1);
+        if (guest) expect(outgoing).toEqual([]);
         const message = JSON.parse((queued[0] as { content: { v: { content: { text: string } } } }).content.v.content.text);
         expect(message).toMatchObject({ artifactId, actionId: 'acme.tickets/actions/write', status: outcome.status });
         expect(message.execution?.errorCode).toBe('execution' in outcome && outcome.execution?.ok === false ? 'ticket_closed' : undefined);
